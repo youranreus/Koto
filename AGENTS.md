@@ -1,0 +1,13 @@
+## Agent skills
+
+### Issue tracker
+
+本仓库使用 GitHub Issues 追踪任务与需求（通过 `gh` CLI 操作）。详见 `docs/agents/issue-tracker.md`。
+
+### Triage labels
+
+分诊标签使用中文映射（`待分诊`、`待补充信息`、`可由Agent处理`、`需人工处理`、`不予处理`）。详见 `docs/agents/triage-labels.md`。
+
+### Domain docs
+
+单上下文（single-context）结构：根目录 `GLOSSARY.md` 与 `docs/adr/`。详见 `docs/agents/domain.md`。
