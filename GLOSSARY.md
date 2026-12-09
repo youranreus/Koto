@@ -35,3 +35,7 @@ _Avoid_: Thread, Chat, Conversation
 **Stream**:
 **Mind** 基于订阅源、跨机动态与自主研究持续产出的主动信息流条目集合。
 _Avoid_: Feed, Notification, Inbox
+
+**Handoff**:
+当一条 **Coding Session** 需要跨 **Machine** 继续推进时，由 **Mind** 基于 **Hub** 缓存的转录与变更摘要生成结构化交接简报，并在目标 **Machine** 上开启新 **Coding Session** 同时挂接血缘指针的跨机接力机制。
+_Avoid_: Migration, Transfer, Sync Session
