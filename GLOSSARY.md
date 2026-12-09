@@ -1,0 +1,37 @@
+# Koto
+
+Koto 是一个面向单人多机场景的一体化个人智能体与开发工作台系统（"One mind across all your machines"），将分散在多台设备上的开发上下文统一到同一颗个人大脑之下。
+
+## Language
+
+**Mind**:
+归属于单一用户的统一个人智能体（日常亦称 PA），跨所有设备持有长期记忆、主动信息流与全局开发上下文。
+_Avoid_: Bot, Assistant
+
+**Hub**:
+用户自建的常驻中枢，承载 **Mind**、多台 **Machine** 与客户端的互联路由以及全局上下文索引。
+_Avoid_: Server, Relay, Cloud
+
+**Machine**:
+接入 **Hub** 的一台计算设备（如个人电脑、公司电脑、云主机），负责承载本机 **Project** 与 **Harness**。
+_Avoid_: Node, Host, Worker
+
+**Client**:
+面向用户交互的终端应用（v1 涵盖 macOS 桌面端与 iOS 移动端），用于访问 **Hub**（及本机 **Machine**）。
+_Avoid_: App, Frontend, Terminal
+
+**Harness**:
+运行在 **Machine** 上的外部编码 Agent 执行器（如 Claude Code、Codex、Cursor ACP）。
+_Avoid_: Runner, Agent, Backend
+
+**Project**:
+某台 **Machine** 上的代码仓库或工作目录，作为一等上下文对象同时对 ADE 视图与 **Mind** 可见。
+_Avoid_: Workspace, Repo
+
+**Session**:
+一次持续的对话与执行上下文；分为绑定特定 **Project** 与 **Harness** 的 **Coding Session**，以及与 **Mind** 对话的 **Mind Session**。
+_Avoid_: Thread, Chat, Conversation
+
+**Stream**:
+**Mind** 基于订阅源、跨机动态与自主研究持续产出的主动信息流条目集合。
+_Avoid_: Feed, Notification, Inbox
