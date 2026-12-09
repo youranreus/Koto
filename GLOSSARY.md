@@ -5,7 +5,7 @@ Koto 是一个面向单人多机场景的一体化个人智能体与开发工作
 ## Language
 
 **Mind**:
-归属于单一用户的统一个人智能体（日常亦称 PA），跨所有设备持有长期记忆、主动信息流与全局开发上下文。
+归属于单一用户的统一个人智能体（日常亦称 PA），跨所有设备持有长期记忆、自主 **Task** 看板与全局开发上下文。
 _Avoid_: Bot, Assistant
 
 **Hub**:
@@ -32,9 +32,9 @@ _Avoid_: Workspace, Repo
 一次持续的对话与执行上下文；分为绑定特定 **Project** 与 **Harness** 的 **Coding Session**，以及与 **Mind** 对话的 **Mind Session**。
 _Avoid_: Thread, Chat, Conversation
 
-**Stream**:
-**Mind** 基于订阅源、跨机动态与自主研究持续产出的主动信息流条目集合。
-_Avoid_: Feed, Notification, Inbox
+**Task**:
+由 **Mind** 在内嵌看板中维护的自主研究条目或个人待办/复查项，独立于运行在各 **Machine** 上的 **Coding Session**。
+_Avoid_: Card, Ticket, Todo
 
 **Handoff**:
 当一条 **Coding Session** 需要跨 **Machine** 继续推进时，由 **Mind** 基于 **Hub** 缓存的转录与变更摘要生成结构化交接简报，并在目标 **Machine** 上开启新 **Coding Session** 同时挂接血缘指针的跨机接力机制。
