@@ -249,7 +249,7 @@ final class KotoMacWorkbenchModel {
         inlineErrorMessage = nil
         do {
             let project = try await store.registerProject(rootPath: url.path)
-            draftProjectId = project.projectId
+            selectDraftProject(project.projectId)
         } catch {
             inlineErrorMessage = "登记 Project 失败：\(error.localizedDescription)"
         }
@@ -290,7 +290,8 @@ final class KotoMacWorkbenchModel {
                         break
                     case .reuseExisting:
                         guard let selectedWtId = draftSelectedWorktreeId,
-                              store.worktreesById[selectedWtId] != nil else {
+                              let selectedWt = store.worktreesById[selectedWtId],
+                              selectedWt.projectId == projectId else {
                             inlineErrorMessage = "请选择要复用的受管 Worktree"
                             return
                         }
@@ -427,6 +428,37 @@ final class KotoMacWorkbenchModel {
 
     // MARK: - Git Branches & Managed Worktree Lifecycle
 
+    func selectDraftProject(_ projectId: String) {
+        guard draftProjectId != projectId else { return }
+        draftProjectId = projectId
+        draftSelectedWorktreeId = nil
+        draftWorktreeBaseBranch = ""
+        if !draftWorktreeCreateNewBranch {
+            draftWorktreeBranch = ""
+        }
+    }
+
+    func selectDraftWorktreeMode(_ mode: DraftWorktreeMode) {
+        draftWorktreeMode = mode
+        if mode == .reuseExisting {
+            let selected = draftSelectedWorktreeId.flatMap { store.worktreesById[$0] }
+            if selected == nil || selected?.projectId != effectiveDraftProjectId {
+                draftSelectedWorktreeId = draftProjectWorktrees.first?.worktreeId
+            }
+        }
+    }
+
+    func setDraftWorktreeCreateNewBranch(_ createNew: Bool) {
+        draftWorktreeCreateNewBranch = createNew
+        if !createNew {
+            let localBranches = (draftProjectBranches?.branches ?? []).filter { !$0.isRemote }
+            let matchesLocal = localBranches.contains { $0.name == draftWorktreeBranch }
+            if draftWorktreeBranch.isEmpty || !matchesLocal {
+                draftWorktreeBranch = localBranches.first(where: { $0.worktreePath == nil })?.name ?? ""
+            }
+        }
+    }
+
     func loadGitContextForDraftProject() async {
         guard !store.isReadOnly, let projectId = effectiveDraftProjectId else { return }
         isLoadingBranches = true
@@ -434,15 +466,32 @@ final class KotoMacWorkbenchModel {
         do {
             let branchResult = try await store.listProjectBranches(projectId: projectId)
             branchesByProjectId[projectId] = branchResult
+            guard effectiveDraftProjectId == projectId else { return }
+
             if !branchResult.isGitRepository {
                 draftWorktreeMode = .mainWorkspace
-            } else if draftWorktreeBaseBranch.isEmpty {
-                draftWorktreeBaseBranch = branchResult.defaultBranch ?? branchResult.currentBranch ?? ""
+                draftWorktreeBaseBranch = ""
+                draftSelectedWorktreeId = nil
+            } else {
+                let localBranches = branchResult.branches.filter { !$0.isRemote }
+                let localBranchNames = Set(localBranches.map(\.name))
+                if draftWorktreeBaseBranch.isEmpty || !localBranchNames.contains(draftWorktreeBaseBranch) {
+                    draftWorktreeBaseBranch = branchResult.defaultBranch ?? branchResult.currentBranch ?? ""
+                }
+                if !draftWorktreeCreateNewBranch,
+                   !draftWorktreeBranch.isEmpty,
+                   !localBranchNames.contains(draftWorktreeBranch) {
+                    draftWorktreeBranch = localBranches.first(where: { $0.worktreePath == nil })?.name ?? ""
+                }
             }
             _ = try? await store.refreshWorktrees(projectId: projectId, includeDirtyStatus: true)
-            if draftWorktreeMode == .reuseExisting,
-               draftSelectedWorktreeId == nil || store.worktreesById[draftSelectedWorktreeId ?? ""] == nil {
-                draftSelectedWorktreeId = store.worktrees(forProjectId: projectId).first?.worktreeId
+            guard effectiveDraftProjectId == projectId else { return }
+
+            let selectedWorktree = draftSelectedWorktreeId.flatMap { store.worktreesById[$0] }
+            if selectedWorktree == nil || selectedWorktree?.projectId != projectId {
+                draftSelectedWorktreeId = draftWorktreeMode == .reuseExisting
+                    ? store.worktrees(forProjectId: projectId).first?.worktreeId
+                    : nil
             }
         } catch {
             // Keep existing cached branch metadata if query fails

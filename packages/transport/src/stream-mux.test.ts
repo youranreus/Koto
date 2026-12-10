@@ -7,10 +7,12 @@ import { createInMemoryDuplexPair, type FrameChannelCloseEvent } from "./frame-c
 import {
   type ControlWireFrame,
   DEFAULT_MAX_AUTHORITATIVE_BUFFER_BYTES,
+  DEFAULT_RPC_TIMEOUT_MS,
   MAX_TEXT_FRAME_BYTES,
   type PtyStream,
   type PtyStreamCloseEvent,
   StreamMux,
+  WORKTREE_RPC_TIMEOUT_MS,
 } from "./stream-mux.ts";
 
 function makeEvent(
@@ -613,5 +615,103 @@ describe("StreamMux integration", () => {
       expect(errors[0]?.code).toBe("protocol_error");
       expect(left.state).toBe("closed");
     }
+  });
+
+  it("auto-applies 60s timeout for worktree.create and session.create with createWorktree", async () => {
+    vi.useFakeTimers();
+    const { left, right } = createInMemoryDuplexPair();
+    const client = new StreamMux(left, { heartbeat: { enabled: false } });
+    const hub = new StreamMux(right, { heartbeat: { enabled: false } });
+
+    // Never resolve requests on hub so we observe client-side RPC timeouts directly
+    hub.onRequest(() => new Promise(() => {}));
+
+    const regularSessionReq = client.request("session.create", {
+      projectId: "proj-1",
+      harnessId: "codex",
+    });
+    const nullWorktreeSessionReq = client.request("session.create", {
+      projectId: "proj-1",
+      harnessId: "codex",
+      createWorktree: null,
+    });
+    const worktreeCreateReq = client.request("worktree.create", {
+      projectId: "proj-1",
+      branch: "feat/slow-setup",
+    });
+    const sessionWithWorktreeReq = client.request("session.create", {
+      projectId: "proj-1",
+      harnessId: "codex",
+      createWorktree: { branch: "feat/session-wt" },
+    });
+    const explicitOverrideReq = client.request(
+      "worktree.create",
+      { projectId: "proj-1", branch: "feat/custom-timeout" },
+      { timeoutMs: 2_000 },
+    );
+
+    // Attach catch handlers immediately to avoid unhandled rejection warnings while advancing fake timers
+    const settled = {
+      regular: null as unknown,
+      nullWorktree: null as unknown,
+      worktreeCreate: null as unknown,
+      sessionWithWorktree: null as unknown,
+      explicitOverride: null as unknown,
+    };
+    void regularSessionReq.catch((err) => {
+      settled.regular = err;
+    });
+    void nullWorktreeSessionReq.catch((err) => {
+      settled.nullWorktree = err;
+    });
+    void worktreeCreateReq.catch((err) => {
+      settled.worktreeCreate = err;
+    });
+    void sessionWithWorktreeReq.catch((err) => {
+      settled.sessionWithWorktree = err;
+    });
+    void explicitOverrideReq.catch((err) => {
+      settled.explicitOverride = err;
+    });
+
+    // At 2,000ms only explicit override times out
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(isKotoTransportError(settled.explicitOverride)).toBe(true);
+    if (isKotoTransportError(settled.explicitOverride)) {
+      expect(settled.explicitOverride.code).toBe("timeout");
+      expect(settled.explicitOverride.kotoError.details?.timeoutMs).toBe(2_000);
+    }
+    expect(settled.regular).toBeNull();
+    expect(settled.worktreeCreate).toBeNull();
+    expect(settled.sessionWithWorktree).toBeNull();
+
+    // At 15,000ms regular session.create and null-createWorktree time out, but worktree RPCs stay alive
+    await vi.advanceTimersByTimeAsync(DEFAULT_RPC_TIMEOUT_MS - 2_000);
+    expect(isKotoTransportError(settled.regular)).toBe(true);
+    expect(isKotoTransportError(settled.nullWorktree)).toBe(true);
+    if (isKotoTransportError(settled.regular)) {
+      expect(settled.regular.code).toBe("timeout");
+      expect(settled.regular.kotoError.details?.timeoutMs).toBe(DEFAULT_RPC_TIMEOUT_MS);
+    }
+    expect(settled.worktreeCreate).toBeNull();
+    expect(settled.sessionWithWorktree).toBeNull();
+
+    // At 60,000ms both worktree RPCs time out with WORKTREE_RPC_TIMEOUT_MS
+    await vi.advanceTimersByTimeAsync(WORKTREE_RPC_TIMEOUT_MS - DEFAULT_RPC_TIMEOUT_MS);
+    expect(isKotoTransportError(settled.worktreeCreate)).toBe(true);
+    expect(isKotoTransportError(settled.sessionWithWorktree)).toBe(true);
+    if (isKotoTransportError(settled.worktreeCreate)) {
+      expect(settled.worktreeCreate.code).toBe("timeout");
+      expect(settled.worktreeCreate.kotoError.details?.timeoutMs).toBe(WORKTREE_RPC_TIMEOUT_MS);
+    }
+    if (isKotoTransportError(settled.sessionWithWorktree)) {
+      expect(settled.sessionWithWorktree.code).toBe("timeout");
+      expect(settled.sessionWithWorktree.kotoError.details?.timeoutMs).toBe(
+        WORKTREE_RPC_TIMEOUT_MS,
+      );
+    }
+
+    client.close();
+    hub.close();
   });
 });

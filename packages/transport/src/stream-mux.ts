@@ -240,6 +240,17 @@ function assertNonNegativeInt(name: string, value: number): number {
   return value;
 }
 
+function isWorktreeRpc(method: string, params?: JsonObject): boolean {
+  if (method === "worktree.create") {
+    return true;
+  }
+  if (method === "session.create" && params !== undefined) {
+    const createWorktree = params.createWorktree;
+    return createWorktree !== undefined && createWorktree !== null;
+  }
+  return false;
+}
+
 function assertTextFrameWithinLimit(serialized: string): number {
   const bytes = utf8ByteLength(serialized);
   if (bytes > MAX_TEXT_FRAME_BYTES) {
@@ -840,7 +851,13 @@ export class StreamMux implements PtyStreamHost {
       return Promise.reject(err);
     }
 
-    const timeoutMs = options?.timeoutMs ?? this.defaultRpcTimeoutMs;
+    const defaultTimeoutMs =
+      this.defaultRpcTimeoutMs === 0
+        ? 0
+        : isWorktreeRpc(method, params)
+          ? Math.max(this.defaultRpcTimeoutMs, WORKTREE_RPC_TIMEOUT_MS)
+          : this.defaultRpcTimeoutMs;
+    const timeoutMs = options?.timeoutMs ?? defaultTimeoutMs;
 
     return new Promise<JsonValue | undefined>((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout> | null = null;

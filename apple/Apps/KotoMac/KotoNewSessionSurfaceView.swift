@@ -48,7 +48,7 @@ struct KotoNewSessionSurfaceView: View {
                             ForEach(model.store.projects, id: \.projectId) { project in
                                 let isPicked = model.effectiveDraftProjectId == project.projectId
                                 Button {
-                                    model.draftProjectId = project.projectId
+                                    model.selectDraftProject(project.projectId)
                                 } label: {
                                     VStack(alignment: .leading, spacing: 4) {
                                         HStack(spacing: 6) {
@@ -190,13 +190,10 @@ struct KotoNewSessionSurfaceView: View {
                     VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.md) {
                         HStack(spacing: KotoDesignTokens.Spacing.sm) {
                             branchActionChip(title: "新建分支", isSelected: model.draftWorktreeCreateNewBranch) {
-                                model.draftWorktreeCreateNewBranch = true
+                                model.setDraftWorktreeCreateNewBranch(true)
                             }
                             branchActionChip(title: "检出已有分支", isSelected: !model.draftWorktreeCreateNewBranch) {
-                                model.draftWorktreeCreateNewBranch = false
-                                if model.draftWorktreeBranch.isEmpty, let firstAvailable = localBranches.first(where: { $0.worktreePath == nil })?.name {
-                                    model.draftWorktreeBranch = firstAvailable
-                                }
+                                model.setDraftWorktreeCreateNewBranch(false)
                             }
                         }
 
@@ -338,10 +335,7 @@ struct KotoNewSessionSurfaceView: View {
     private func worktreeModePill(_ mode: DraftWorktreeMode, title: String, icon: String) -> some View {
         let isSelected = model.draftWorktreeMode == mode
         return Button {
-            model.draftWorktreeMode = mode
-            if mode == .reuseExisting, model.draftSelectedWorktreeId == nil {
-                model.draftSelectedWorktreeId = model.draftProjectWorktrees.first?.worktreeId
-            }
+            model.selectDraftWorktreeMode(mode)
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: icon)

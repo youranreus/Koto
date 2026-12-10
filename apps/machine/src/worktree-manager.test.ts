@@ -217,7 +217,7 @@ describe("WorktreeManager on real Git repositories", () => {
         setupCommandTimeoutMs: 300,
       });
 
-      // Non-zero exit should clean up worktree and throw
+      // Non-zero exit should clean up worktree and newly created branch, then throw
       await expect(
         manager.createWorktree({
           projectId: project.projectId,
@@ -229,8 +229,23 @@ describe("WorktreeManager on real Git repositories", () => {
       });
       expect(existsSync(join(worktreesDir, project.projectId, "feat-setup-fail"))).toBe(false);
       expect(store.listWorktrees(project.projectId)).toHaveLength(0);
+      expect(() =>
+        execFileSync("git", ["show-ref", "--verify", "--quiet", "refs/heads/feat/setup-fail"], {
+          cwd: repoDir,
+        }),
+      ).toThrow();
 
-      // Timeout should clean up worktree and throw timeout error
+      // Retrying with the same branch name after fixing/skipping setup MUST succeed
+      const retriedAfterFail = await manager.createWorktree({
+        projectId: project.projectId,
+        branch: "feat/setup-fail",
+        createBranch: true,
+        runSetupCommand: false,
+      });
+      expect(retriedAfterFail.worktree.branch).toBe("feat/setup-fail");
+      await manager.removeWorktree({ worktreeId: retriedAfterFail.worktree.worktreeId });
+
+      // Timeout should clean up worktree and newly created branch, then throw timeout error
       store.updateProject({
         projectId: project.projectId,
         worktreeSetupCommand: "sleep 5",
@@ -247,6 +262,42 @@ describe("WorktreeManager on real Git repositories", () => {
       });
       expect(existsSync(join(worktreesDir, project.projectId, "feat-setup-timeout"))).toBe(false);
       expect(store.listWorktrees(project.projectId)).toHaveLength(0);
+      expect(() =>
+        execFileSync("git", ["show-ref", "--verify", "--quiet", "refs/heads/feat/setup-timeout"], {
+          cwd: repoDir,
+        }),
+      ).toThrow();
+
+      // Retrying with the same branch name after timeout rollback MUST succeed
+      const retriedAfterTimeout = await manager.createWorktree({
+        projectId: project.projectId,
+        branch: "feat/setup-timeout",
+        createBranch: true,
+        runSetupCommand: false,
+      });
+      expect(retriedAfterTimeout.worktree.branch).toBe("feat/setup-timeout");
+      await manager.removeWorktree({ worktreeId: retriedAfterTimeout.worktree.worktreeId });
+
+      // Rollback on a pre-existing branch (createBranch: false) must NOT delete the existing branch
+      execFileSync("git", ["branch", "pre-existing-branch"], { cwd: repoDir, stdio: "ignore" });
+      store.updateProject({
+        projectId: project.projectId,
+        worktreeSetupCommand: "exit 1",
+      });
+      await expect(
+        manager.createWorktree({
+          projectId: project.projectId,
+          branch: "pre-existing-branch",
+          createBranch: false,
+        }),
+      ).rejects.toMatchObject({
+        code: "internal_error",
+      });
+      expect(() =>
+        execFileSync("git", ["show-ref", "--verify", "--quiet", "refs/heads/pre-existing-branch"], {
+          cwd: repoDir,
+        }),
+      ).not.toThrow();
     } finally {
       store.close();
     }

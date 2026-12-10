@@ -19,7 +19,7 @@ import {
   worktreeListResultSchema,
   worktreeRemoveResultSchema,
 } from "@koto/protocol";
-import { createKotoError, isKotoTransportError, KotoTransportError } from "@koto/transport";
+import { createKotoError, KotoTransportError } from "@koto/transport";
 import type { MachineStore } from "./store.ts";
 
 const execFileAsync = promisify(execFile);
@@ -509,6 +509,7 @@ export class WorktreeManager {
     const remoteExists = remoteBranchRes.exitCode === 0;
 
     let gitArgs: string[];
+    let createdBranch: string | undefined;
     if (params.createBranch === true) {
       if (localExists) {
         throw new KotoTransportError(
@@ -519,11 +520,13 @@ export class WorktreeManager {
         );
       }
       gitArgs = ["worktree", "add", "-b", branch];
+      createdBranch = branch;
     } else if (params.createBranch === false) {
       if (localExists) {
         gitArgs = ["worktree", "add"];
       } else if (remoteExists) {
         gitArgs = ["worktree", "add", "--track", "-b", branch];
+        createdBranch = branch;
       } else {
         throw new KotoTransportError(
           createKotoError("not_found", `Branch "${branch}" does not exist`, false, {
@@ -538,8 +541,10 @@ export class WorktreeManager {
         gitArgs = ["worktree", "add"];
       } else if (remoteExists) {
         gitArgs = ["worktree", "add", "--track", "-b", branch];
+        createdBranch = branch;
       } else {
         gitArgs = ["worktree", "add", "-b", branch];
+        createdBranch = branch;
       }
     }
 
@@ -597,7 +602,7 @@ export class WorktreeManager {
       );
       setupOutput = setupRes.output;
       if (setupRes.timedOut || setupRes.exitCode !== 0) {
-        await this.cleanupFailedWorktree(project.rootPath, worktreePath);
+        await this.cleanupFailedWorktree(project.rootPath, worktreePath, createdBranch);
         if (setupRes.timedOut) {
           throw new KotoTransportError(
             createKotoError(
@@ -642,7 +647,7 @@ export class WorktreeManager {
         ...(clientActionId !== undefined ? { clientActionId } : {}),
       });
     } catch (err) {
-      await this.cleanupFailedWorktree(project.rootPath, worktreePath);
+      await this.cleanupFailedWorktree(project.rootPath, worktreePath, createdBranch);
       throw err;
     }
 
@@ -731,6 +736,7 @@ export class WorktreeManager {
   private async cleanupFailedWorktree(
     projectRootPath: string,
     worktreePath: string,
+    createdBranch?: string,
   ): Promise<void> {
     try {
       await this.runGit(projectRootPath, ["worktree", "remove", "--force", worktreePath]);
@@ -748,6 +754,13 @@ export class WorktreeManager {
       await this.runGit(projectRootPath, ["worktree", "prune"]);
     } catch {
       // Best-effort prune
+    }
+    if (createdBranch !== undefined) {
+      try {
+        await this.runGit(projectRootPath, ["branch", "-D", "--", createdBranch]);
+      } catch {
+        // Best-effort branch cleanup
+      }
     }
   }
 
@@ -864,18 +877,10 @@ export class WorktreeManager {
       rmSync(worktree.path, { recursive: true, force: true });
     }
 
-    let outcome: ReturnType<MachineStore["removeWorktreeRecord"]>;
-    try {
-      outcome = this.store.removeWorktreeRecord({
-        worktreeId: worktree.worktreeId,
-        ...(clientActionId !== undefined ? { clientActionId } : {}),
-      });
-    } catch (err) {
-      if (isKotoTransportError(err)) {
-        throw err;
-      }
-      throw err;
-    }
+    const outcome = this.store.removeWorktreeRecord({
+      worktreeId: worktree.worktreeId,
+      ...(clientActionId !== undefined ? { clientActionId } : {}),
+    });
 
     if (!outcome.deduplicated && outcome.event !== undefined) {
       this.onMachineEvent(outcome.event);
