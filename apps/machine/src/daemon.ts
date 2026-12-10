@@ -77,6 +77,10 @@ import {
 } from "./fs-atomic.ts";
 import { AcpHarnessAdapter, type AcpHarnessAdapterOptions } from "./harness/acp-adapter.ts";
 import type { HarnessAdapter, HarnessPermissionHandler } from "./harness/adapter.ts";
+import {
+  ClaudeHarnessAdapter,
+  type ClaudeHarnessAdapterOptions,
+} from "./harness/claude-adapter.ts";
 import { CodexHarnessAdapter, type CodexHarnessAdapterOptions } from "./harness/codex-adapter.ts";
 import { SingleInstanceLock } from "./instance-lock.ts";
 import { ensureMachineDirectories, type MachinePaths, resolveMachinePaths } from "./paths.ts";
@@ -92,6 +96,7 @@ export const MACHINE_DAEMON_CAPABILITIES = [
   "sessions",
   "acp",
   "codex",
+  "claude",
   "runtime-requests",
 ] as const;
 
@@ -112,6 +117,7 @@ export interface MachineDaemonOptions {
   readonly streamThrottleMaxBytes?: number;
   readonly acpOptions?: Omit<AcpHarnessAdapterOptions, "getEnv">;
   readonly codexOptions?: Omit<CodexHarnessAdapterOptions, "getEnv">;
+  readonly claudeOptions?: Omit<ClaudeHarnessAdapterOptions, "getEnv">;
   readonly harnessAdapters?: ReadonlyMap<HarnessId, HarnessAdapter>;
   readonly onPermissionRequest?: (
     sessionId: string,
@@ -379,6 +385,16 @@ export class MachineDaemon {
           new CodexHarnessAdapter({
             harnessId: "codex",
             ...this.options.codexOptions,
+            getEnv: () => this.getChildProcessEnv(),
+          }),
+        );
+      }
+      if (!adapters.has("claude")) {
+        adapters.set(
+          "claude",
+          new ClaudeHarnessAdapter({
+            harnessId: "claude",
+            ...this.options.claudeOptions,
             getEnv: () => this.getChildProcessEnv(),
           }),
         );

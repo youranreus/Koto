@@ -65,6 +65,14 @@ export {
   type HarnessToolCallUpdate,
 } from "./harness/adapter.ts";
 export {
+  type ClaudeDerivedPolicy,
+  ClaudeHarnessAdapter,
+  type ClaudeHarnessAdapterOptions,
+  type ClaudeQueryFn,
+  createDefaultClaudeCapabilities,
+  deriveClaudePermissionPolicy,
+} from "./harness/claude-adapter.ts";
+export {
   type CodexDerivedPolicy,
   CodexHarnessAdapter,
   type CodexHarnessAdapterOptions,

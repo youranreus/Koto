@@ -440,3 +440,32 @@ private func makeTestSession(
     #expect(offlineRunningGate.isReadOnly == true)
     #expect(offlineRunningGate.offlineNotice != nil)
 }
+
+@Test func claudeHarnessDescriptorAndSidebarSearchSupportThreeTrackMatrix() {
+    let claudeInfo = KotoHarnessDescriptor.descriptor(for: .claude)
+    #expect(claudeInfo.displayName == "Claude")
+    #expect(claudeInfo.symbolName == "asterisk")
+
+    let project = makeTestProject(id: "p-claude", name: "Koto", rootPath: "/Users/me/Koto")
+    let claudeSession = makeTestSession(
+        id: "s-claude",
+        projectId: "p-claude",
+        harnessId: .claude,
+        title: "Implement Claude adapter",
+        status: .idle
+    )
+    let codexSession = makeTestSession(
+        id: "s-codex",
+        projectId: "p-claude",
+        harnessId: .codex,
+        title: "Implement Codex adapter",
+        status: .idle
+    )
+
+    let filtered = KotoSessionSidebarGrouper.sections(
+        sessions: [claudeSession, codexSession],
+        projectsById: ["p-claude": project],
+        searchQuery: "claude"
+    )
+    #expect(filtered.flatMap(\.sessions).map(\.sessionId) == ["s-claude"])
+}

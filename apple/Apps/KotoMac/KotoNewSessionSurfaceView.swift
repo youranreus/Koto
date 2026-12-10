@@ -103,6 +103,7 @@ struct KotoNewSessionSurfaceView: View {
                     HStack(spacing: KotoDesignTokens.Spacing.sm) {
                         harnessOption(.antigravity)
                         harnessOption(.codex)
+                        harnessOption(.claude)
                         harnessOption(.acp)
                     }
                 }

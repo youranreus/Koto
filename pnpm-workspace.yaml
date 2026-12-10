@@ -3,3 +3,4 @@ packages:
   - "packages/*"
 minimumReleaseAgeExclude:
   - "@types/node@26.6.12"
+  - "@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.340"

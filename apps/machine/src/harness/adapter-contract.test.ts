@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import {
   type EventFrame,
   type HarnessId,
+  sessionCancelResultSchema,
   sessionCreateResultSchema,
   sessionDiffUpdatedPayloadSchema,
   sessionPlanUpdatedPayloadSchema,
@@ -25,7 +26,14 @@ import {
 import { afterEach, describe, expect, it } from "vitest";
 import { saveMachineConfig } from "../config.ts";
 import { MachineDaemon } from "../daemon.ts";
+import type { HarnessAdapter } from "./adapter.ts";
+import {
+  ClaudeHarnessAdapter,
+  createDefaultClaudeCapabilities,
+  deriveClaudePermissionPolicy,
+} from "./claude-adapter.ts";
 import { CodexHarnessAdapter, DEFAULT_CODEX_ARGS, deriveCodexPolicy } from "./codex-adapter.ts";
+import { createFakeClaudeSdk } from "./fake-claude-sdk.ts";
 import { parseUnifiedDiffSummary } from "./unified-diff.ts";
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
@@ -65,6 +73,11 @@ const CONTRACT_TARGETS: readonly ContractTarget[] = [
     harnessId: "codex",
     supportsSteerTurn: true,
   },
+  {
+    name: "ClaudeHarnessAdapter (Fake Claude Agent SDK)",
+    harnessId: "claude",
+    supportsSteerTurn: false,
+  },
 ];
 
 describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
@@ -92,6 +105,7 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
   async function bootTestEnv(
     opts: {
       maxRuntimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
+      mindMaxRuntimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
       projectMaxRuntimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
       idleUnloadMs?: number;
     } = {},
@@ -101,6 +115,7 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
     const projectDir = join(tmpRoot, "demo-project");
     const { mkdirSync } = await import("node:fs");
     mkdirSync(projectDir, { recursive: true });
+    const fakeClaude = createFakeClaudeSdk();
 
     const daemon = new MachineDaemon({
       baseDir,
@@ -116,9 +131,12 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
         command: process.execPath,
         args: [FAKE_CODEX_SERVER],
       },
+      claudeOptions: {
+        queryFn: fakeClaude.queryFn,
+      },
     });
 
-    if (opts.maxRuntimeMode !== undefined) {
+    if (opts.maxRuntimeMode !== undefined || opts.mindMaxRuntimeMode !== undefined) {
       const { ensureMachineDirectories, resolveMachinePaths } = await import("../paths.ts");
       const { createDefaultMachineConfig } = await import("../config.ts");
       const paths = resolveMachinePaths(baseDir);
@@ -126,7 +144,10 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
       const cfg = createDefaultMachineConfig({ name: "test-machine" });
       saveMachineConfig(paths.configPath, {
         ...cfg,
-        maxRuntimeMode: opts.maxRuntimeMode,
+        ...(opts.maxRuntimeMode !== undefined ? { maxRuntimeMode: opts.maxRuntimeMode } : {}),
+        ...(opts.mindMaxRuntimeMode !== undefined
+          ? { mindMaxRuntimeMode: opts.mindMaxRuntimeMode }
+          : {}),
       });
     }
 
@@ -154,6 +175,7 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
     return {
       daemon,
       discovery,
+      fakeClaude,
       mux,
       projectId: projectRes.project.projectId,
       subscribeSession: (sessionId: string) =>
@@ -789,6 +811,180 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
 
       await expect(promptPromise).rejects.toThrow("Simulated turn/start failure");
       await expect(steerPromise).rejects.toThrow("No active Codex turn to steer");
+    });
+  });
+
+  describe("ClaudeHarnessAdapter native SDK integration, interrupt, policy & capabilities", () => {
+    it("declares accurate v1.0 Claude capabilities without external CLI session scanning or steerTurn", () => {
+      const caps = createDefaultClaudeCapabilities();
+      expect(caps).toEqual({
+        resumeSession: true,
+        loadSession: false,
+        listSessions: false,
+        cancelTurn: true,
+        steerTurn: false,
+        requestPermission: true,
+        thinkingStream: true,
+        planStream: false,
+        diffStream: false,
+        imageInput: true,
+        embeddedContext: true,
+        rewindCheckpoint: false,
+      });
+
+      const adapter: HarnessAdapter = new ClaudeHarnessAdapter({
+        queryFn: createFakeClaudeSdk().queryFn,
+      });
+      expect(adapter.steerTurn).toBeUndefined();
+      expect(adapter.listSessions).toBeUndefined();
+    });
+
+    it("enforces orthogonal Claude permissionMode mapping with plan overriding full-access", () => {
+      expect(deriveClaudePermissionPolicy("full-access", "plan")).toEqual({
+        permissionMode: "plan",
+        allowDangerouslySkipPermissions: false,
+      });
+      expect(deriveClaudePermissionPolicy("approval-required", "default")).toEqual({
+        permissionMode: "default",
+        allowDangerouslySkipPermissions: false,
+      });
+      expect(deriveClaudePermissionPolicy("auto-accept-edits", "default")).toEqual({
+        permissionMode: "acceptEdits",
+        allowDangerouslySkipPermissions: false,
+      });
+      expect(deriveClaudePermissionPolicy("auto", "default")).toEqual({
+        permissionMode: "auto",
+        allowDangerouslySkipPermissions: false,
+      });
+      expect(deriveClaudePermissionPolicy("full-access", "default")).toEqual({
+        permissionMode: "bypassPermissions",
+        allowDangerouslySkipPermissions: true,
+      });
+    });
+
+    it("cancels an active Claude turn promptly via Query.interrupt()", async () => {
+      const { fakeClaude, mux, projectId, subscribeSession } = await bootTestEnv();
+
+      const created = sessionCreateResultSchema.parse(
+        await mux.request(
+          "session.create",
+          { projectId, harnessId: "claude" },
+          { clientActionId: "create-claude-cancel" },
+        ),
+      );
+      const sessionId = created.session.sessionId;
+      const sessionEvents: EventFrame[] = [];
+      mux.onEvent((ev) => {
+        if (ev.channel === sessionChannel(sessionId)) {
+          sessionEvents.push(ev);
+        }
+      });
+      await subscribeSession(sessionId);
+
+      await mux.request(
+        "session.prompt",
+        { sessionId, prompt: "SLOW_STREAM cancel me" },
+        { clientActionId: "prompt-claude-cancel" },
+      );
+
+      await waitFor(() => sessionEvents.find((e) => e.event === "session.tool_call"));
+
+      const cancelRes = sessionCancelResultSchema.parse(
+        await mux.request(
+          "session.cancel",
+          { sessionId },
+          { clientActionId: "cancel-claude-turn" },
+        ),
+      );
+      expect(cancelRes.cancelled).toBe(true);
+
+      await waitFor(() => sessionEvents.find((e) => e.event === "session.turn.cancelled"));
+      expect(fakeClaude.interruptCalls.length).toBeGreaterThanOrEqual(1);
+    });
+
+    it("enforces mindMaxRuntimeMode ceiling and maps acceptEdits/decline cleanly", async () => {
+      const { mux, projectId, subscribeSession } = await bootTestEnv({
+        maxRuntimeMode: "auto-accept-edits",
+        mindMaxRuntimeMode: "approval-required",
+      });
+
+      // Mind-origin session exceeding mindMaxRuntimeMode must be forbidden
+      await expect(
+        mux.request(
+          "session.create",
+          {
+            projectId,
+            harnessId: "claude",
+            origin: "mind",
+            runtimeMode: "auto-accept-edits",
+          },
+          { clientActionId: "create-claude-mind-forbidden" },
+        ),
+      ).rejects.toMatchObject({ code: "forbidden" });
+
+      // User-origin session with auto-accept-edits auto-approves FILE_APPROVAL
+      const autoEditSession = sessionCreateResultSchema.parse(
+        await mux.request(
+          "session.create",
+          {
+            projectId,
+            harnessId: "claude",
+            runtimeMode: "auto-accept-edits",
+          },
+          { clientActionId: "create-claude-auto-edit" },
+        ),
+      );
+      const events: EventFrame[] = [];
+      mux.onEvent((ev) => {
+        if (ev.channel === sessionChannel(autoEditSession.session.sessionId)) {
+          events.push(ev);
+        }
+      });
+      await subscribeSession(autoEditSession.session.sessionId);
+
+      await mux.request(
+        "session.prompt",
+        { sessionId: autoEditSession.session.sessionId, prompt: "FILE_APPROVAL" },
+        { clientActionId: "prompt-claude-file-auto" },
+      );
+
+      await waitFor(() => events.find((e) => e.event === "session.turn.completed"));
+      expect(events.some((e) => e.event === "session.runtime_request.created")).toBe(false);
+      const assistant = events.find((e) => e.event === "session.assistant_message");
+      expect(assistant?.payload.text).toBe("FILE_APPROVAL=allow");
+
+      // Switching strategy to approval-required triggers canUseTool -> Runtime Request -> decline
+      await mux.request(
+        "session.strategy.update",
+        {
+          sessionId: autoEditSession.session.sessionId,
+          runtimeMode: "approval-required",
+        },
+        { clientActionId: "strat-claude-approval" },
+      );
+      events.length = 0;
+
+      await mux.request(
+        "session.prompt",
+        { sessionId: autoEditSession.session.sessionId, prompt: "FILE_APPROVAL" },
+        { clientActionId: "prompt-claude-file-decline" },
+      );
+      const reqEv = await waitFor(() =>
+        events.find((e) => e.event === "session.runtime_request.created"),
+      );
+      const req = sessionRuntimeRequestCreatedPayloadSchema.parse(reqEv.payload);
+      await mux.request(
+        "session.runtime_request.respond",
+        {
+          sessionId: autoEditSession.session.sessionId,
+          requestId: req.request.requestId,
+          decision: "decline",
+        },
+        { clientActionId: "resp-claude-decline" },
+      );
+      await waitFor(() => events.find((e) => e.event === "session.turn.completed"));
+      const declinedAssistant = events.find((e) => e.event === "session.assistant_message");
+      expect(declinedAssistant?.payload.text).toBe("FILE_APPROVAL=deny");
     });
   });
 });

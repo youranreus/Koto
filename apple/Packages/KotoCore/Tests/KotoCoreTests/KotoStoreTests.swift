@@ -1249,4 +1249,33 @@ struct KotoStoreTests {
         #expect(detail.latestTelemetry?.tokenUsage?.totalTokens == 3200)
         #expect(detail.latestTelemetry?.quota?.primary?.usedPercent == 12.5)
     }
+
+    @Test func claudeSessionReducesTokenOnlyTelemetryAndHidesAbsentPlanDiffQuota() async throws {
+        let store = KotoStore()
+
+        let tokenOnly = KotoSessionTelemetryUpdatedPayload(
+            sessionId: "sess-claude",
+            turnId: "turn-1",
+            tokenUsage: KotoSessionTokenUsage(
+                totalTokens: 165,
+                inputTokens: 120,
+                outputTokens: 45
+            ),
+            updatedAt: "2026-12-10T11:10:00Z"
+        )
+        store.applySessionEvent(KotoEventFrame(
+            channel: "session:sess-claude",
+            event: "session.telemetry.updated",
+            seq: 1,
+            epochId: "epoch-1",
+            timestamp: "2026-12-10T11:10:00Z",
+            payload: try KotoJSONCodec.encodeToObject(tokenOnly)
+        ))
+
+        let detail = try #require(store.sessionDetailsById["sess-claude"])
+        #expect(detail.latestPlan == nil)
+        #expect(detail.latestDiff == nil)
+        #expect(detail.latestTelemetry?.tokenUsage?.totalTokens == 165)
+        #expect(detail.latestTelemetry?.quota == nil)
+    }
 }
