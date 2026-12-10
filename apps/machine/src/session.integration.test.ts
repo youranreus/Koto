@@ -1,22 +1,31 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type {
-  EphemeralFrame,
-  EventFrame,
-  ResFrame,
-  SessionCancelResult,
-  SessionCreateResult,
-  SessionGetResult,
-  SessionPromptResult,
-  SessionResyncRequiredPayload,
-  SessionSubscribeAckResult,
-  TurnDraftSnapshotPayload,
+import {
+  type EphemeralFrame,
+  type EventFrame,
+  harnessCapabilitiesSchema,
+  type ResFrame,
+  type SessionCancelResult,
+  type SessionCreateResult,
+  type SessionGetResult,
+  type SessionPromptResult,
+  type SessionResyncRequiredPayload,
+  type SessionSubscribeAckResult,
+  type ToolCallSummary,
+  type TurnDraftSnapshotPayload,
 } from "@koto/protocol";
-import { LocalLoopbackAdapter, type StreamMux, sessionChannel } from "@koto/transport";
+import {
+  isKotoTransportError,
+  LocalLoopbackAdapter,
+  type StreamMux,
+  sessionChannel,
+} from "@koto/transport";
 import { afterEach, describe, expect, it } from "vitest";
+import { createDefaultMachineConfig, saveMachineConfig } from "./config.ts";
 import { MachineDaemon, type MachineDaemonOptions } from "./daemon.ts";
+import type { HarnessAdapter, HarnessPromptCallbacks } from "./harness/adapter.ts";
 import { MachineStore } from "./store.ts";
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
@@ -344,10 +353,14 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
       rootPath: projectDir,
     })) as { project: { projectId: string } };
 
-    const createRes = (await client.mux.request("session.create", {
-      projectId: regRes.project.projectId,
-      title: "Idle Unload Test",
-    })) as SessionCreateResult;
+    const createRes = (await client.mux.request(
+      "session.create",
+      {
+        projectId: regRes.project.projectId,
+        title: "Idle Unload Test",
+      },
+      { clientActionId: "idle-create-1" },
+    )) as SessionCreateResult;
     const sessionId = createRes.session.sessionId;
 
     const events: EventFrame[] = [];
@@ -372,10 +385,14 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
     expect(afterUnload.session.harnessLoaded).toBe(false);
 
     // Send a prompt -> should transparently resume and reply with "[resumed] "
-    const promptRes = (await client.mux.request("session.prompt", {
-      sessionId,
-      prompt: "Continue after sleep",
-    })) as SessionPromptResult;
+    const promptRes = (await client.mux.request(
+      "session.prompt",
+      {
+        sessionId,
+        prompt: "Continue after sleep",
+      },
+      { clientActionId: "idle-prompt-1" },
+    )) as SessionPromptResult;
 
     await waitFor(() =>
       events.some(
@@ -400,10 +417,14 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
       rootPath: projectDir,
     })) as { project: { projectId: string } };
 
-    const createRes = (await client.mux.request("session.create", {
-      projectId: regRes.project.projectId,
-      title: "Crash Test",
-    })) as SessionCreateResult;
+    const createRes = (await client.mux.request(
+      "session.create",
+      {
+        projectId: regRes.project.projectId,
+        title: "Crash Test",
+      },
+      { clientActionId: "crash-create-1" },
+    )) as SessionCreateResult;
     const sessionId = createRes.session.sessionId;
 
     const events: EventFrame[] = [];
@@ -419,10 +440,14 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
       afterSeq: 0,
     });
 
-    const promptRes = (await client.mux.request("session.prompt", {
-      sessionId,
-      prompt: "CRASH_NOW",
-    })) as SessionPromptResult;
+    const promptRes = (await client.mux.request(
+      "session.prompt",
+      {
+        sessionId,
+        prompt: "CRASH_NOW",
+      },
+      { clientActionId: "crash-prompt-1" },
+    )) as SessionPromptResult;
 
     await waitFor(() =>
       events.some(
@@ -478,10 +503,14 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
       rootPath: projectDir,
     })) as { project: { projectId: string } };
 
-    const createRes = (await client.mux.request("session.create", {
-      projectId: regRes.project.projectId,
-      title: "Env & Permission Test",
-    })) as SessionCreateResult;
+    const createRes = (await client.mux.request(
+      "session.create",
+      {
+        projectId: regRes.project.projectId,
+        title: "Env & Permission Test",
+      },
+      { clientActionId: "env-create-1" },
+    )) as SessionCreateResult;
     const sessionId = createRes.session.sessionId;
 
     const events: EventFrame[] = [];
@@ -498,10 +527,14 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
     });
 
     // 1. Verify merged shell env reaches ACP child process
-    const envPrompt = (await client.mux.request("session.prompt", {
-      sessionId,
-      prompt: "ECHO_ENV:HTTPS_PROXY",
-    })) as SessionPromptResult;
+    const envPrompt = (await client.mux.request(
+      "session.prompt",
+      {
+        sessionId,
+        prompt: "ECHO_ENV:HTTPS_PROXY",
+      },
+      { clientActionId: "env-prompt-1" },
+    )) as SessionPromptResult;
     await waitFor(() =>
       events.some(
         (e) => e.event === "session.turn.completed" && e.payload.turnId === envPrompt.turn.turnId,
@@ -513,10 +546,14 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
     expect(envReply?.payload.text).toBe("ENV:HTTPS_PROXY=http://proxy.koto.internal:8080");
 
     // 2. Verify session/request_permission seam (for Issue #25)
-    const permPrompt = (await client.mux.request("session.prompt", {
-      sessionId,
-      prompt: "PERMISSION",
-    })) as SessionPromptResult;
+    const permPrompt = (await client.mux.request(
+      "session.prompt",
+      {
+        sessionId,
+        prompt: "PERMISSION",
+      },
+      { clientActionId: "env-prompt-2" },
+    )) as SessionPromptResult;
     await waitFor(() =>
       events.some(
         (e) => e.event === "session.turn.completed" && e.payload.turnId === permPrompt.turn.turnId,
@@ -544,14 +581,489 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
     await c2.conn.close();
 
     // 4. Verify SIGTERM graceful drain tracks active Coding Session turns
-    await client.mux.request("session.prompt", {
-      sessionId,
-      prompt: "SLOW_STREAM",
-    });
+    await client.mux.request(
+      "session.prompt",
+      {
+        sessionId,
+        prompt: "SLOW_STREAM",
+      },
+      { clientActionId: "env-prompt-3" },
+    );
     expect(daemon.getActiveTurnCount()).toBe(1);
     const shutdownResult = await daemon.shutdown({ drainTimeoutMs: 5_000 });
     expect(shutdownResult.drained).toBe(true);
     expect(shutdownResult.timedOutTurnIds).toEqual([]);
+
+    await client.conn.close();
+  });
+
+  it("enforces mindMaxRuntimeMode ceiling for origin='mind' sessions even when maxRuntimeMode is higher", async () => {
+    const baseDir = makeTempDir("koto-mind-ceiling-daemon-");
+    const projectDir = makeTempDir("koto-mind-ceiling-proj-");
+    const userdataDir = join(baseDir, "userdata");
+    mkdirSync(userdataDir, { recursive: true, mode: 0o700 });
+    saveMachineConfig(
+      join(userdataDir, "config.json"),
+      createDefaultMachineConfig({
+        maxRuntimeMode: "full-access",
+        mindMaxRuntimeMode: "approval-required",
+      }),
+    );
+
+    const daemon = new MachineDaemon({
+      baseDir,
+      port: 0,
+      acpOptions: {
+        command: process.execPath,
+        args: [FAKE_ACP_SCRIPT],
+      },
+      shellCapturer: async () => ({}),
+    });
+    daemons.push(daemon);
+    const discovery = await daemon.start();
+    const client = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+
+    const regRes = (await client.mux.request("project.register", {
+      rootPath: projectDir,
+    })) as { project: { projectId: string } };
+
+    // User session CAN use "auto" because maxRuntimeMode is "full-access"
+    const userSess = (await client.mux.request(
+      "session.create",
+      {
+        projectId: regRes.project.projectId,
+        origin: "user",
+        runtimeMode: "auto",
+      },
+      { clientActionId: "mind-test-user-create" },
+    )) as SessionCreateResult;
+    expect(userSess.session.runtimeMode).toBe("auto");
+
+    // Mind session CANNOT exceed mindMaxRuntimeMode ("approval-required")
+    await expect(
+      client.mux.request(
+        "session.create",
+        {
+          projectId: regRes.project.projectId,
+          origin: "mind",
+          runtimeMode: "auto",
+        },
+        { clientActionId: "mind-test-mind-create-blocked" },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "forbidden",
+    );
+
+    // Mind session at or below mindMaxRuntimeMode succeeds, but escalating on prompt is rejected
+    const mindSess = (await client.mux.request(
+      "session.create",
+      {
+        projectId: regRes.project.projectId,
+        origin: "mind",
+        runtimeMode: "approval-required",
+      },
+      { clientActionId: "mind-test-mind-create-ok" },
+    )) as SessionCreateResult;
+
+    await expect(
+      client.mux.request(
+        "session.prompt",
+        {
+          sessionId: mindSess.session.sessionId,
+          prompt: "Try to escalate",
+          runtimeMode: "auto",
+        },
+        { clientActionId: "mind-test-mind-prompt-blocked" },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "forbidden",
+    );
+
+    await client.conn.close();
+  });
+
+  it("steers active turn in place via adapter.steerTurn without launching a second concurrent prompt()", async () => {
+    let promptCallCount = 0;
+    const steerCalls: Array<{ sessionId: string; harnessSessionId: string; prompt: string }> = [];
+    const promptGate: { release: (() => void) | null } = { release: null };
+    let activeCallbacks: HarnessPromptCallbacks | null = null;
+
+    const steerCaps = harnessCapabilitiesSchema.parse({
+      resumeSession: true,
+      loadSession: false,
+      listSessions: false,
+      cancelTurn: true,
+      steerTurn: true,
+      requestPermission: false,
+      thinkingStream: false,
+      planStream: false,
+      diffStream: false,
+      imageInput: false,
+      embeddedContext: false,
+      rewindCheckpoint: false,
+    });
+
+    const loaded = new Set<string>();
+    const stubAdapter: HarnessAdapter = {
+      harnessId: "antigravity",
+      getDefaultCapabilities: () => steerCaps,
+      async createSession(input) {
+        loaded.add(input.sessionId);
+        return {
+          harnessId: "antigravity",
+          harnessSessionId: `steer-hs-${input.sessionId}`,
+          capabilities: steerCaps,
+        };
+      },
+      async resumeSession(input) {
+        loaded.add(input.sessionId);
+        return {
+          harnessId: "antigravity",
+          harnessSessionId: input.harnessSessionId,
+          capabilities: steerCaps,
+        };
+      },
+      async prompt(_input, callbacks) {
+        promptCallCount += 1;
+        activeCallbacks = callbacks;
+        callbacks.onTextDelta("initial-part ");
+        await new Promise<void>((resolvePrompt) => {
+          promptGate.release = resolvePrompt;
+        });
+        callbacks.onTextDelta("after-steer");
+        return { stopReason: "end_turn" };
+      },
+      async steerTurn(sessionId, harnessSessionId, prompt) {
+        steerCalls.push({ sessionId, harnessSessionId, prompt });
+        activeCallbacks?.onTextDelta(`[steered:${prompt}] `);
+      },
+      async cancel() {},
+      async unloadSession(sessionId) {
+        loaded.delete(sessionId);
+      },
+      isSessionLoaded(sessionId) {
+        return loaded.has(sessionId);
+      },
+      async dispose() {
+        loaded.clear();
+      },
+    };
+
+    const { projectDir, discovery } = await startFakeAcpDaemon({
+      harnessAdapters: new Map([["antigravity", stubAdapter]]),
+    });
+    const client = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+
+    const regRes = (await client.mux.request("project.register", {
+      rootPath: projectDir,
+    })) as { project: { projectId: string } };
+
+    const createRes = (await client.mux.request(
+      "session.create",
+      { projectId: regRes.project.projectId, harnessId: "antigravity" },
+      { clientActionId: "steer-create-1" },
+    )) as SessionCreateResult;
+    const sessionId = createRes.session.sessionId;
+    expect(createRes.session.capabilities.steerTurn).toBe(true);
+
+    const events: EventFrame[] = [];
+    client.mux.onEvent((ev) => {
+      if (ev.channel === sessionChannel(sessionId)) {
+        events.push(ev);
+      }
+    });
+    await subscribeSession(client.mux, {
+      id: "sub-steer",
+      channel: sessionChannel(sessionId),
+      epochId: discovery.epochId,
+      afterSeq: 0,
+    });
+
+    const turn1 = (await client.mux.request(
+      "session.prompt",
+      { sessionId, prompt: "First task" },
+      { clientActionId: "steer-prompt-1" },
+    )) as SessionPromptResult;
+    expect(turn1.queued).toBe(false);
+    await waitFor(() => promptCallCount === 1);
+
+    // Send a second prompt while turn 1 is active -> should call steerTurn in place!
+    const steerRes = (await client.mux.request(
+      "session.prompt",
+      { sessionId, prompt: "Change direction" },
+      { clientActionId: "steer-prompt-2" },
+    )) as SessionPromptResult;
+    expect(steerRes.queued).toBe(false);
+    expect(steerRes.turn.turnId).toBe(turn1.turn.turnId);
+    expect(steerCalls).toHaveLength(1);
+    expect(steerCalls[0]?.prompt).toBe("Change direction");
+    expect(promptCallCount).toBe(1);
+
+    // Release the single active turn and verify completion without any second turn
+    promptGate.release?.();
+    await waitFor(() =>
+      events.some(
+        (e) => e.event === "session.turn.completed" && e.payload.turnId === turn1.turn.turnId,
+      ),
+    );
+    expect(promptCallCount).toBe(1);
+    expect(events.filter((e) => e.event === "session.turn.started")).toHaveLength(1);
+    const steeredMsg = events.find(
+      (e) => e.event === "session.user_message" && e.payload.steered === true,
+    );
+    expect(steeredMsg?.payload.text).toBe("Change direction");
+    expect(steeredMsg?.payload.turnId).toBe(turn1.turn.turnId);
+
+    await client.conn.close();
+  });
+
+  it("coalesces concurrent session.create calls with the same clientActionId so only 1 session and 1 subprocess are created", async () => {
+    let createCalls = 0;
+    const caps = harnessCapabilitiesSchema.parse({
+      resumeSession: true,
+      loadSession: false,
+      listSessions: false,
+      cancelTurn: true,
+      steerTurn: false,
+      requestPermission: false,
+      thinkingStream: false,
+      planStream: false,
+      diffStream: false,
+      imageInput: false,
+      embeddedContext: false,
+      rewindCheckpoint: false,
+    });
+
+    const loaded = new Set<string>();
+    const slowCreateAdapter: HarnessAdapter = {
+      harnessId: "antigravity",
+      getDefaultCapabilities: () => caps,
+      async createSession(input) {
+        createCalls += 1;
+        await new Promise((r) => setTimeout(r, 80));
+        loaded.add(input.sessionId);
+        return {
+          harnessId: "antigravity",
+          harnessSessionId: `hs-${createCalls}`,
+          capabilities: caps,
+        };
+      },
+      async resumeSession(input) {
+        loaded.add(input.sessionId);
+        return {
+          harnessId: "antigravity",
+          harnessSessionId: input.harnessSessionId,
+          capabilities: caps,
+        };
+      },
+      async prompt() {
+        return { stopReason: "end_turn" };
+      },
+      async cancel() {},
+      async unloadSession(sessionId) {
+        loaded.delete(sessionId);
+      },
+      isSessionLoaded(sessionId) {
+        return loaded.has(sessionId);
+      },
+      async dispose() {
+        loaded.clear();
+      },
+    };
+
+    const { projectDir, daemon, discovery } = await startFakeAcpDaemon({
+      harnessAdapters: new Map([["antigravity", slowCreateAdapter]]),
+    });
+    const client = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+
+    const regRes = (await client.mux.request("project.register", {
+      rootPath: projectDir,
+    })) as { project: { projectId: string } };
+
+    const [res1, res2] = (await Promise.all([
+      client.mux.request(
+        "session.create",
+        { projectId: regRes.project.projectId, title: "Concurrent Create" },
+        { clientActionId: "concurrent-create-idemp" },
+      ),
+      client.mux.request(
+        "session.create",
+        { projectId: regRes.project.projectId, title: "Concurrent Create" },
+        { clientActionId: "concurrent-create-idemp" },
+      ),
+    ])) as [SessionCreateResult, SessionCreateResult];
+
+    expect(createCalls).toBe(1);
+    expect(res1.session.sessionId).toBe(res2.session.sessionId);
+    expect(daemon.getStore().listSessions(regRes.project.projectId)).toHaveLength(1);
+
+    await client.conn.close();
+  });
+
+  it("preserves prior tool_call title, kind, and rawInput across partial tool_call_update frames", async () => {
+    const { projectDir, discovery } = await startFakeAcpDaemon();
+    const client = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+
+    const regRes = (await client.mux.request("project.register", {
+      rootPath: projectDir,
+    })) as { project: { projectId: string } };
+
+    const createRes = (await client.mux.request(
+      "session.create",
+      { projectId: regRes.project.projectId, title: "Partial Tool Update Test" },
+      { clientActionId: "partial-tool-create-1" },
+    )) as SessionCreateResult;
+    const sessionId = createRes.session.sessionId;
+
+    const events: EventFrame[] = [];
+    client.mux.onEvent((ev) => {
+      if (ev.channel === sessionChannel(sessionId)) {
+        events.push(ev);
+      }
+    });
+    await subscribeSession(client.mux, {
+      id: "sub-partial-tool",
+      channel: sessionChannel(sessionId),
+      epochId: discovery.epochId,
+      afterSeq: 0,
+    });
+
+    const promptRes = (await client.mux.request(
+      "session.prompt",
+      { sessionId, prompt: "PARTIAL_TOOL_UPDATE" },
+      { clientActionId: "partial-tool-prompt-1" },
+    )) as SessionPromptResult;
+
+    await waitFor(() =>
+      events.some(
+        (e) => e.event === "session.turn.completed" && e.payload.turnId === promptRes.turn.turnId,
+      ),
+    );
+
+    const updatedEv = events.find((e) => e.event === "session.tool_call.updated");
+    expect(updatedEv).toBeDefined();
+    const mergedToolCall = updatedEv?.payload.toolCall as unknown as ToolCallSummary;
+    expect(mergedToolCall.toolCallId).toBe("tc-partial-1");
+    expect(mergedToolCall.title).toBe("Run build");
+    expect(mergedToolCall.kind).toBe("execute");
+    expect(mergedToolCall.rawInput).toEqual({ cmd: "pnpm build" });
+    expect(mergedToolCall.status).toBe("completed");
+    expect(mergedToolCall.rawOutput).toEqual({ exitCode: 0 });
+
+    await client.conn.close();
+  });
+
+  it("rejects session.create, session.prompt, and session.cancel without clientActionId, forwards _meta.koto, and fails closed on permission fallback", async () => {
+    const baseDir = makeTempDir("koto-meta-perm-daemon-");
+    const projectDir = makeTempDir("koto-meta-perm-proj-");
+    const userdataDir = join(baseDir, "userdata");
+    mkdirSync(userdataDir, { recursive: true, mode: 0o700 });
+    saveMachineConfig(
+      join(userdataDir, "config.json"),
+      createDefaultMachineConfig({
+        maxRuntimeMode: "auto",
+      }),
+    );
+
+    // No onPermissionRequest registered -> must fail closed even under runtimeMode: "auto"
+    const daemon = new MachineDaemon({
+      baseDir,
+      port: 0,
+      acpOptions: {
+        command: process.execPath,
+        args: [FAKE_ACP_SCRIPT],
+      },
+      shellCapturer: async () => ({}),
+    });
+    daemons.push(daemon);
+    const discovery = await daemon.start();
+    const client = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+
+    const regRes = (await client.mux.request("project.register", {
+      rootPath: projectDir,
+    })) as { project: { projectId: string } };
+
+    // Missing clientActionId on session.create -> invalid_request
+    await expect(
+      client.mux.request("session.create", { projectId: regRes.project.projectId }),
+    ).rejects.toSatisfy(
+      (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "invalid_request",
+    );
+
+    const createRes = (await client.mux.request(
+      "session.create",
+      {
+        projectId: regRes.project.projectId,
+        runtimeMode: "auto",
+        interactionMode: "plan",
+      },
+      { clientActionId: "meta-create-1" },
+    )) as SessionCreateResult;
+    const sessionId = createRes.session.sessionId;
+
+    // Missing clientActionId on session.prompt and session.cancel -> invalid_request
+    await expect(
+      client.mux.request("session.prompt", { sessionId, prompt: "no action id" }),
+    ).rejects.toSatisfy(
+      (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "invalid_request",
+    );
+    await expect(client.mux.request("session.cancel", { sessionId })).rejects.toSatisfy(
+      (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "invalid_request",
+    );
+
+    const events: EventFrame[] = [];
+    client.mux.onEvent((ev) => {
+      if (ev.channel === sessionChannel(sessionId)) {
+        events.push(ev);
+      }
+    });
+    await subscribeSession(client.mux, {
+      id: "sub-meta",
+      channel: sessionChannel(sessionId),
+      epochId: discovery.epochId,
+      afterSeq: 0,
+    });
+
+    // Verify _meta.koto.interactionMode and runtimeMode reach ACP on session/new and session/prompt
+    const metaPrompt = (await client.mux.request(
+      "session.prompt",
+      {
+        sessionId,
+        prompt: "ECHO_META",
+        interactionMode: "plan",
+        runtimeMode: "auto",
+      },
+      { clientActionId: "meta-prompt-1" },
+    )) as SessionPromptResult;
+
+    await waitFor(() =>
+      events.some(
+        (e) => e.event === "session.turn.completed" && e.payload.turnId === metaPrompt.turn.turnId,
+      ),
+    );
+    const metaMsg = events.find(
+      (e) => e.event === "session.assistant_message" && e.payload.turnId === metaPrompt.turn.turnId,
+    );
+    expect(JSON.parse(String(metaMsg?.payload.text ?? "{}"))).toEqual({
+      sessionMeta: { interactionMode: "plan", runtimeMode: "auto" },
+      promptMeta: { interactionMode: "plan", runtimeMode: "auto" },
+    });
+
+    // Verify permission fallback fails closed (reject_once) even under runtimeMode: "auto"
+    const permPrompt = (await client.mux.request(
+      "session.prompt",
+      { sessionId, prompt: "PERMISSION" },
+      { clientActionId: "meta-prompt-2" },
+    )) as SessionPromptResult;
+    await waitFor(() =>
+      events.some(
+        (e) => e.event === "session.turn.completed" && e.payload.turnId === permPrompt.turn.turnId,
+      ),
+    );
+    const permMsg = events.find(
+      (e) => e.event === "session.assistant_message" && e.payload.turnId === permPrompt.turn.turnId,
+    );
+    expect(permMsg?.payload.text).toBe("PERMISSION_OUTCOME=selected:reject_once");
 
     await client.conn.close();
   });

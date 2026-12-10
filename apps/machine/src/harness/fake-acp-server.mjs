@@ -82,6 +82,45 @@ async function handlePrompt(id, params) {
       return;
     }
 
+    if (promptText.includes("ECHO_META")) {
+      const sessionMeta = sessions.get(sessionId);
+      sendUpdate(sessionId, {
+        sessionUpdate: "agent_message_chunk",
+        content: {
+          type: "text",
+          text: JSON.stringify({
+            sessionMeta: sessionMeta?.kotoMeta ?? null,
+            promptMeta: params?._meta?.koto ?? null,
+          }),
+        },
+      });
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+      return;
+    }
+
+    if (promptText.includes("PARTIAL_TOOL_UPDATE")) {
+      sendUpdate(sessionId, {
+        sessionUpdate: "tool_call",
+        toolCallId: "tc-partial-1",
+        title: "Run build",
+        kind: "execute",
+        status: "in_progress",
+        rawInput: { cmd: "pnpm build" },
+      });
+      sendUpdate(sessionId, {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "tc-partial-1",
+        status: "completed",
+        rawOutput: { exitCode: 0 },
+      });
+      sendUpdate(sessionId, {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "partial-tool-done" },
+      });
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+      return;
+    }
+
     if (promptText.includes("PERMISSION")) {
       const decision = await requestClient("session/request_permission", {
         sessionId,
@@ -241,7 +280,12 @@ rl.on("line", (line) => {
 
     case "session/new": {
       const sessionId = `fake-acp-sess-${nextSessionNum++}`;
-      sessions.set(sessionId, { sessionId, cwd: params?.cwd ?? process.cwd(), resumed: false });
+      sessions.set(sessionId, {
+        sessionId,
+        cwd: params?.cwd ?? process.cwd(),
+        resumed: false,
+        kotoMeta: params?._meta?.koto ?? null,
+      });
       send({ jsonrpc: "2.0", id, result: { sessionId } });
       break;
     }
@@ -249,7 +293,12 @@ rl.on("line", (line) => {
     case "session/resume":
     case "session/load": {
       const sessionId = params?.sessionId;
-      sessions.set(sessionId, { sessionId, cwd: params?.cwd ?? process.cwd(), resumed: true });
+      sessions.set(sessionId, {
+        sessionId,
+        cwd: params?.cwd ?? process.cwd(),
+        resumed: true,
+        kotoMeta: params?._meta?.koto ?? null,
+      });
       send({ jsonrpc: "2.0", id, result: {} });
       break;
     }

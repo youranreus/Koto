@@ -4,8 +4,37 @@ import type {
   InteractionMode,
   JsonValue,
   RuntimeMode,
+  ToolCallStatus,
   ToolCallSummary,
 } from "@koto/protocol";
+
+export class HarnessProcessCrashError extends Error {
+  readonly exitCode: number | null;
+  readonly signal: NodeJS.Signals | null;
+  readonly stderrTail: string;
+
+  constructor(
+    message: string,
+    exitCode: number | null = null,
+    signal: NodeJS.Signals | null = null,
+    stderrTail = "",
+  ) {
+    super(message);
+    this.name = "HarnessProcessCrashError";
+    this.exitCode = exitCode;
+    this.signal = signal;
+    this.stderrTail = stderrTail;
+  }
+}
+
+export interface HarnessToolCallUpdate {
+  readonly toolCallId: string;
+  readonly title?: string;
+  readonly kind?: string;
+  readonly status?: ToolCallStatus;
+  readonly rawInput?: JsonValue;
+  readonly rawOutput?: JsonValue;
+}
 
 export interface HarnessPermissionOption {
   readonly optionId: string;
@@ -75,7 +104,7 @@ export interface HarnessPromptCallbacks {
   readonly onTextDelta: (delta: string) => void;
   readonly onThinkingDelta: (delta: string) => void;
   readonly onToolCall: (toolCall: ToolCallSummary) => void;
-  readonly onToolCallUpdate: (toolCall: ToolCallSummary) => void;
+  readonly onToolCallUpdate: (toolCallUpdate: HarnessToolCallUpdate) => void;
   readonly onPermissionRequest?: HarnessPermissionHandler;
 }
 

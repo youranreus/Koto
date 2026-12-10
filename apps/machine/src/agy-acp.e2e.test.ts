@@ -53,11 +53,15 @@ describe.skipIf(!runRealAgyE2E)("Real agy acp end-to-end loopback smoke test", (
       name: "RealAgyTest",
     })) as { project: { projectId: string } };
 
-    const created = (await mux.request("session.create", {
-      projectId: reg.project.projectId,
-      harnessId: "antigravity",
-      title: "Real agy acp smoke",
-    })) as SessionCreateResult;
+    const created = (await mux.request(
+      "session.create",
+      {
+        projectId: reg.project.projectId,
+        harnessId: "antigravity",
+        title: "Real agy acp smoke",
+      },
+      { clientActionId: "real-agy-create-1" },
+    )) as SessionCreateResult;
 
     const sessionId = created.session.sessionId;
     expect(created.session.harnessSessionId).toBeTruthy();
@@ -75,10 +79,14 @@ describe.skipIf(!runRealAgyE2E)("Real agy acp end-to-end loopback smoke test", (
       afterSeq: 0,
     });
 
-    const promptRes = (await mux.request("session.prompt", {
-      sessionId,
-      prompt: "Reply with exactly: PONG",
-    })) as SessionPromptResult;
+    const promptRes = (await mux.request(
+      "session.prompt",
+      {
+        sessionId,
+        prompt: "Reply with exactly: PONG",
+      },
+      { clientActionId: "real-agy-prompt-1" },
+    )) as SessionPromptResult;
 
     const deadline = Date.now() + 60_000;
     while (

@@ -22,6 +22,7 @@ import type {
   HarnessPromptResult,
   HarnessResumeSessionInput,
   HarnessSessionHandle,
+  HarnessToolCallUpdate,
 } from "./adapter.ts";
 
 export interface AcpHarnessAdapterOptions {
@@ -132,22 +133,32 @@ function extractTextFromContent(content: unknown): string {
   return "";
 }
 
+function extractToolCallId(raw: Record<string, unknown>): string | null {
+  if (typeof raw.toolCallId === "string" && raw.toolCallId.length > 0) {
+    return raw.toolCallId;
+  }
+  if (typeof raw.id === "string" && raw.id.length > 0) {
+    return raw.id;
+  }
+  return null;
+}
+
+function extractToolCallTitle(raw: Record<string, unknown>): string | undefined {
+  if (typeof raw.title === "string" && raw.title.length > 0) {
+    return raw.title;
+  }
+  if (typeof raw.name === "string" && raw.name.length > 0) {
+    return raw.name;
+  }
+  return undefined;
+}
+
 function normalizeToolCallSummary(raw: Record<string, unknown>): ToolCallSummary | null {
-  const toolCallId =
-    typeof raw.toolCallId === "string" && raw.toolCallId.length > 0
-      ? raw.toolCallId
-      : typeof raw.id === "string" && raw.id.length > 0
-        ? raw.id
-        : null;
+  const toolCallId = extractToolCallId(raw);
   if (toolCallId === null) {
     return null;
   }
-  const title =
-    typeof raw.title === "string" && raw.title.length > 0
-      ? raw.title
-      : typeof raw.name === "string" && raw.name.length > 0
-        ? raw.name
-        : toolCallId;
+  const title = extractToolCallTitle(raw) ?? toolCallId;
   const kind = typeof raw.kind === "string" && raw.kind.length > 0 ? raw.kind : undefined;
   const status = normalizeToolCallStatus(raw.status);
   const rawInput = raw.rawInput !== undefined ? (raw.rawInput as JsonValue) : undefined;
@@ -163,19 +174,31 @@ function normalizeToolCallSummary(raw: Record<string, unknown>): ToolCallSummary
   });
 }
 
+function normalizeToolCallUpdate(raw: Record<string, unknown>): HarnessToolCallUpdate | null {
+  const toolCallId = extractToolCallId(raw);
+  if (toolCallId === null) {
+    return null;
+  }
+  const title = extractToolCallTitle(raw);
+  const kind = typeof raw.kind === "string" && raw.kind.length > 0 ? raw.kind : undefined;
+  const status = raw.status !== undefined ? normalizeToolCallStatus(raw.status) : undefined;
+  const rawInput = raw.rawInput !== undefined ? (raw.rawInput as JsonValue) : undefined;
+  const rawOutput = raw.rawOutput !== undefined ? (raw.rawOutput as JsonValue) : undefined;
+
+  return {
+    toolCallId,
+    ...(title !== undefined ? { title } : {}),
+    ...(kind !== undefined ? { kind } : {}),
+    ...(status !== undefined ? { status } : {}),
+    ...(rawInput !== undefined ? { rawInput } : {}),
+    ...(rawOutput !== undefined ? { rawOutput } : {}),
+  };
+}
+
 function selectFallbackPermissionDecision(
-  runtimeMode: RuntimeMode,
   options: readonly HarnessPermissionOption[],
 ): HarnessPermissionDecision {
-  if (runtimeMode === "auto" || runtimeMode === "full-access") {
-    const allowOption =
-      options.find((o) => o.kind === "allow_once") ??
-      options.find((o) => o.kind === "allow_always") ??
-      options[0];
-    if (allowOption !== undefined) {
-      return { outcome: "selected", optionId: allowOption.optionId };
-    }
-  }
+  // Fail closed when no onPermissionRequest policy handler is registered (Issue #25 owns approvals).
   const rejectOption =
     options.find((o) => o.kind === "reject_once") ??
     options.find((o) => o.kind === "reject_always");
@@ -223,22 +246,19 @@ export class AcpHarnessAdapter implements HarnessAdapter {
   }
 
   async createSession(input: HarnessCreateSessionInput): Promise<HarnessSessionHandle> {
-    await this.unloadSession(input.sessionId);
-
-    const proc = await this.spawnAndInitialize({
-      sessionId: input.sessionId,
-      cwd: input.cwd,
-      runtimeMode: input.runtimeMode,
-      ...(input.onProcessExit !== undefined ? { onProcessExit: input.onProcessExit } : {}),
-      ...(input.onPermissionRequest !== undefined
-        ? { onPermissionRequest: input.onPermissionRequest }
-        : {}),
-    });
-
-    try {
+    return this.openSession(input, async (proc) => {
       const result = (await proc.client.request(
         "session/new",
-        { cwd: input.cwd, mcpServers: [] },
+        {
+          cwd: input.cwd,
+          mcpServers: [],
+          _meta: {
+            koto: {
+              interactionMode: input.interactionMode,
+              runtimeMode: input.runtimeMode,
+            },
+          },
+        },
         this.initTimeoutMs,
       )) as Record<string, unknown>;
 
@@ -249,33 +269,12 @@ export class AcpHarnessAdapter implements HarnessAdapter {
       if (harnessSessionId === null) {
         throw new Error("ACP session/new response did not include a valid sessionId");
       }
-
-      proc.harnessSessionId = harnessSessionId;
-      return {
-        harnessId: this.harnessId,
-        harnessSessionId,
-        capabilities: proc.capabilities,
-      };
-    } catch (err) {
-      await this.unloadSession(input.sessionId);
-      throw err;
-    }
+      return harnessSessionId;
+    });
   }
 
   async resumeSession(input: HarnessResumeSessionInput): Promise<HarnessSessionHandle> {
-    await this.unloadSession(input.sessionId);
-
-    const proc = await this.spawnAndInitialize({
-      sessionId: input.sessionId,
-      cwd: input.cwd,
-      runtimeMode: input.runtimeMode,
-      ...(input.onProcessExit !== undefined ? { onProcessExit: input.onProcessExit } : {}),
-      ...(input.onPermissionRequest !== undefined
-        ? { onPermissionRequest: input.onPermissionRequest }
-        : {}),
-    });
-
-    try {
+    return this.openSession(input, async (proc) => {
       const method = proc.capabilities.resumeSession ? "session/resume" : "session/load";
       await proc.client.request(
         method,
@@ -283,56 +282,38 @@ export class AcpHarnessAdapter implements HarnessAdapter {
           sessionId: input.harnessSessionId,
           cwd: input.cwd,
           mcpServers: [],
+          _meta: {
+            koto: {
+              interactionMode: input.interactionMode,
+              runtimeMode: input.runtimeMode,
+            },
+          },
         },
         this.initTimeoutMs,
       );
-
-      proc.harnessSessionId = input.harnessSessionId;
-      return {
-        harnessId: this.harnessId,
-        harnessSessionId: input.harnessSessionId,
-        capabilities: proc.capabilities,
-      };
-    } catch (err) {
-      await this.unloadSession(input.sessionId);
-      throw err;
-    }
+      return input.harnessSessionId;
+    });
   }
 
   async loadSession(input: HarnessResumeSessionInput): Promise<HarnessSessionHandle> {
-    await this.unloadSession(input.sessionId);
-
-    const proc = await this.spawnAndInitialize({
-      sessionId: input.sessionId,
-      cwd: input.cwd,
-      runtimeMode: input.runtimeMode,
-      ...(input.onProcessExit !== undefined ? { onProcessExit: input.onProcessExit } : {}),
-      ...(input.onPermissionRequest !== undefined
-        ? { onPermissionRequest: input.onPermissionRequest }
-        : {}),
-    });
-
-    try {
+    return this.openSession(input, async (proc) => {
       await proc.client.request(
         "session/load",
         {
           sessionId: input.harnessSessionId,
           cwd: input.cwd,
           mcpServers: [],
+          _meta: {
+            koto: {
+              interactionMode: input.interactionMode,
+              runtimeMode: input.runtimeMode,
+            },
+          },
         },
         this.initTimeoutMs,
       );
-
-      proc.harnessSessionId = input.harnessSessionId;
-      return {
-        harnessId: this.harnessId,
-        harnessSessionId: input.harnessSessionId,
-        capabilities: proc.capabilities,
-      };
-    } catch (err) {
-      await this.unloadSession(input.sessionId);
-      throw err;
-    }
+      return input.harnessSessionId;
+    });
   }
 
   async listSessions(cwd?: string): Promise<readonly HarnessExternalSessionInfo[]> {
@@ -348,15 +329,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
           env: this.getEnv(),
           requestTimeoutMs: this.initTimeoutMs,
         });
-        await tempClient.request(
-          "initialize",
-          {
-            protocolVersion: 1,
-            clientCapabilities: {},
-            clientInfo: { name: this.clientName, version: this.clientVersion },
-          },
-          this.initTimeoutMs,
-        );
+        await tempClient.request("initialize", this.buildInitializePayload(), this.initTimeoutMs);
         client = tempClient;
       }
 
@@ -403,6 +376,12 @@ export class AcpHarnessAdapter implements HarnessAdapter {
         {
           sessionId: input.harnessSessionId,
           prompt: [{ type: "text", text: input.prompt }],
+          _meta: {
+            koto: {
+              interactionMode: input.interactionMode,
+              runtimeMode: input.runtimeMode,
+            },
+          },
         },
         this.promptTimeoutMs,
       );
@@ -445,6 +424,50 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     await Promise.allSettled(sessionIds.map((id) => this.unloadSession(id)));
   }
 
+  private buildInitializePayload() {
+    return {
+      protocolVersion: 1,
+      clientCapabilities: {},
+      clientInfo: { name: this.clientName, version: this.clientVersion },
+    };
+  }
+
+  private async openSession(
+    input: {
+      readonly sessionId: string;
+      readonly cwd: string;
+      readonly runtimeMode: RuntimeMode;
+      readonly onProcessExit?: (error: Error) => void;
+      readonly onPermissionRequest?: HarnessPermissionHandler;
+    },
+    attach: (proc: ActiveAcpProcess) => Promise<string>,
+  ): Promise<HarnessSessionHandle> {
+    await this.unloadSession(input.sessionId);
+
+    const proc = await this.spawnAndInitialize({
+      sessionId: input.sessionId,
+      cwd: input.cwd,
+      runtimeMode: input.runtimeMode,
+      ...(input.onProcessExit !== undefined ? { onProcessExit: input.onProcessExit } : {}),
+      ...(input.onPermissionRequest !== undefined
+        ? { onPermissionRequest: input.onPermissionRequest }
+        : {}),
+    });
+
+    try {
+      const harnessSessionId = await attach(proc);
+      proc.harnessSessionId = harnessSessionId;
+      return {
+        harnessId: this.harnessId,
+        harnessSessionId,
+        capabilities: proc.capabilities,
+      };
+    } catch (err) {
+      await this.unloadSession(input.sessionId);
+      throw err;
+    }
+  }
+
   private async spawnAndInitialize(params: {
     readonly sessionId: string;
     readonly cwd: string;
@@ -482,11 +505,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     try {
       const initResult = await client.request(
         "initialize",
-        {
-          protocolVersion: 1,
-          clientCapabilities: {},
-          clientInfo: { name: this.clientName, version: this.clientVersion },
-        },
+        this.buildInitializePayload(),
         this.initTimeoutMs,
       );
 
@@ -551,9 +570,9 @@ export class AcpHarnessAdapter implements HarnessAdapter {
         break;
       }
       case "tool_call_update": {
-        const summary = normalizeToolCallSummary(update);
-        if (summary !== null) {
-          callbacks.onToolCallUpdate(summary);
+        const patch = normalizeToolCallUpdate(update);
+        if (patch !== null) {
+          callbacks.onToolCallUpdate(patch);
         }
         break;
       }
@@ -602,9 +621,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
 
     const handler = proc.activeCallbacks?.onPermissionRequest ?? proc.sessionPermissionHandler;
     const decision: HarnessPermissionDecision =
-      handler !== undefined
-        ? await handler(request)
-        : selectFallbackPermissionDecision(proc.runtimeMode, options);
+      handler !== undefined ? await handler(request) : selectFallbackPermissionDecision(options);
 
     if (decision.outcome === "selected") {
       return {

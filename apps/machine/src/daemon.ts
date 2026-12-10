@@ -43,7 +43,6 @@ import {
 } from "@koto/protocol";
 import {
   createKotoError,
-  EVENTS_CHANNEL,
   GLOBAL_EVENTS_MAX_CATCHUP_LAG,
   isKotoTransportError,
   KotoTransportError,
@@ -368,6 +367,7 @@ export class MachineDaemon {
         store: this.store,
         adapters,
         getMaxRuntimeMode: () => this.config?.maxRuntimeMode ?? "approval-required",
+        getMindMaxRuntimeMode: () => this.config?.mindMaxRuntimeMode ?? "approval-required",
         ...(this.options.sessionIdleUnloadMs !== undefined
           ? { idleUnloadMs: this.options.sessionIdleUnloadMs }
           : {}),
@@ -726,6 +726,7 @@ export class MachineDaemon {
 
         case "session.create": {
           this.assertAcceptingMutations();
+          const clientActionId = this.requireClientActionId(req);
           if (this.sessions === null) {
             throw new KotoTransportError(
               createKotoError("internal_error", "Session manager is not initialized", true),
@@ -739,7 +740,7 @@ export class MachineDaemon {
           }
           return (await this.sessions.createSession(
             parsed.data,
-            req.clientActionId,
+            clientActionId,
           )) as unknown as JsonObject;
         }
 
@@ -790,6 +791,7 @@ export class MachineDaemon {
 
         case "session.prompt": {
           this.assertAcceptingMutations();
+          const clientActionId = this.requireClientActionId(req);
           if (this.sessions === null) {
             throw new KotoTransportError(
               createKotoError("internal_error", "Session manager is not initialized", true),
@@ -803,11 +805,12 @@ export class MachineDaemon {
           }
           return (await this.sessions.promptSession(
             parsed.data,
-            req.clientActionId,
+            clientActionId,
           )) as unknown as JsonObject;
         }
 
         case "session.cancel": {
+          const clientActionId = this.requireClientActionId(req);
           if (this.sessions === null) {
             throw new KotoTransportError(
               createKotoError("internal_error", "Session manager is not initialized", true),
@@ -821,7 +824,7 @@ export class MachineDaemon {
           }
           return (await this.sessions.cancelSession(
             parsed.data,
-            req.clientActionId,
+            clientActionId,
           )) as unknown as JsonObject;
         }
 
@@ -865,6 +868,20 @@ export class MachineDaemon {
         createKotoError("conflict", "Machine daemon is draining and not accepting mutations", true),
       );
     }
+  }
+
+  private requireClientActionId(req: ReqFrame): string {
+    if (typeof req.clientActionId !== "string" || req.clientActionId.trim().length === 0) {
+      throw new KotoTransportError(
+        createKotoError(
+          "invalid_request",
+          `RPC method "${req.method}" requires a non-empty clientActionId`,
+          false,
+          { method: req.method },
+        ),
+      );
+    }
+    return req.clientActionId;
   }
 
   private validateProjectRootPath(rawPath: string): string {
@@ -1445,17 +1462,22 @@ export class MachineDaemon {
       this.removeConnectionFromSessionSubscribers(connection);
       return;
     }
-    if (unsub.channel === EVENTS_CHANNEL) {
+    let parsedChannel: ReturnType<typeof parseLogicalChannel>;
+    try {
+      parsedChannel = parseLogicalChannel(unsub.channel);
+    } catch {
+      return;
+    }
+    if (parsedChannel.kind === "events") {
       this.eventSubscribers.delete(connection);
       return;
     }
-    if (unsub.channel.startsWith("session:")) {
-      const sessionId = unsub.channel.slice("session:".length);
-      const map = this.sessionSubscribers.get(sessionId);
+    if (parsedChannel.kind === "session") {
+      const map = this.sessionSubscribers.get(parsedChannel.sessionId);
       if (map !== undefined) {
         map.delete(connection);
         if (map.size === 0) {
-          this.sessionSubscribers.delete(sessionId);
+          this.sessionSubscribers.delete(parsedChannel.sessionId);
         }
       }
     }

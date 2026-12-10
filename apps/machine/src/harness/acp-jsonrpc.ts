@@ -1,4 +1,5 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { HarnessProcessCrashError } from "./adapter.ts";
 
 export interface JsonRpcErrorObject {
   readonly code: number;
@@ -18,22 +19,15 @@ export class AcpJsonRpcError extends Error {
   }
 }
 
-export class AcpProcessCrashError extends Error {
-  readonly exitCode: number | null;
-  readonly signal: NodeJS.Signals | null;
-  readonly stderrTail: string;
-
+export class AcpProcessCrashError extends HarnessProcessCrashError {
   constructor(
     message: string,
     exitCode: number | null,
     signal: NodeJS.Signals | null,
     stderrTail: string,
   ) {
-    super(message);
+    super(message, exitCode, signal, stderrTail);
     this.name = "AcpProcessCrashError";
-    this.exitCode = exitCode;
-    this.signal = signal;
-    this.stderrTail = stderrTail;
   }
 }
 

@@ -23,11 +23,16 @@ import {
   sessionSnapshotSchema,
   type ToolCallSummary,
   type TurnDraftSnapshotPayload,
+  toolCallSummarySchema,
   turnDraftSnapshotPayloadSchema,
 } from "@koto/protocol";
 import { createKotoError, KotoTransportError, sessionChannel } from "@koto/transport";
-import { AcpProcessCrashError } from "./harness/acp-jsonrpc.ts";
-import type { HarnessAdapter, HarnessPermissionHandler } from "./harness/adapter.ts";
+import {
+  type HarnessAdapter,
+  type HarnessPermissionHandler,
+  HarnessProcessCrashError,
+  type HarnessToolCallUpdate,
+} from "./harness/adapter.ts";
 import {
   DEFAULT_STREAM_THROTTLE_INTERVAL_MS,
   DEFAULT_STREAM_THROTTLE_MAX_BYTES,
@@ -42,6 +47,7 @@ export interface SessionManagerOptions {
   readonly adapters: ReadonlyMap<HarnessId, HarnessAdapter>;
   readonly defaultHarnessId?: HarnessId;
   readonly getMaxRuntimeMode: () => RuntimeMode;
+  readonly getMindMaxRuntimeMode: () => RuntimeMode;
   readonly idleUnloadMs?: number;
   readonly streamThrottleIntervalMs?: number;
   readonly streamThrottleMaxBytes?: number;
@@ -77,6 +83,7 @@ export class SessionManager {
   private readonly adapters: ReadonlyMap<HarnessId, HarnessAdapter>;
   private readonly defaultHarnessId: HarnessId;
   private readonly getMaxRuntimeMode: () => RuntimeMode;
+  private readonly getMindMaxRuntimeMode: () => RuntimeMode;
   private readonly idleUnloadMs: number;
   private readonly streamThrottleIntervalMs: number;
   private readonly streamThrottleMaxBytes: number;
@@ -88,6 +95,7 @@ export class SessionManager {
 
   private readonly activeDrafts = new Map<string, ActiveTurnDraft>();
   private readonly idleTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly inFlightClientActions = new Map<string, Promise<unknown>>();
   private disposed = false;
 
   constructor(options: SessionManagerOptions) {
@@ -95,6 +103,7 @@ export class SessionManager {
     this.adapters = options.adapters;
     this.defaultHarnessId = options.defaultHarnessId ?? "antigravity";
     this.getMaxRuntimeMode = options.getMaxRuntimeMode;
+    this.getMindMaxRuntimeMode = options.getMindMaxRuntimeMode;
     this.idleUnloadMs = options.idleUnloadMs ?? DEFAULT_SESSION_IDLE_UNLOAD_MS;
     this.streamThrottleIntervalMs =
       options.streamThrottleIntervalMs ?? DEFAULT_STREAM_THROTTLE_INTERVAL_MS;
@@ -107,18 +116,91 @@ export class SessionManager {
     this.onPermissionRequest = options.onPermissionRequest;
   }
 
-  private assertRuntimeModeAllowed(mode: RuntimeMode): void {
-    const ceiling = this.getMaxRuntimeMode();
-    if (runtimeModeRank(mode) > runtimeModeRank(ceiling)) {
+  private assertRuntimeModeAllowed(mode: RuntimeMode, origin: SessionOrigin): void {
+    const maxCeiling = this.getMaxRuntimeMode();
+    if (origin === "mind") {
+      const mindCeiling = this.getMindMaxRuntimeMode();
+      const effectiveCeiling =
+        runtimeModeRank(mindCeiling) < runtimeModeRank(maxCeiling) ? mindCeiling : maxCeiling;
+      if (runtimeModeRank(mode) > runtimeModeRank(effectiveCeiling)) {
+        throw new KotoTransportError(
+          createKotoError(
+            "forbidden",
+            `Requested runtimeMode "${mode}" for mind session exceeds ceiling "${effectiveCeiling}"`,
+            false,
+            {
+              requested: mode,
+              origin,
+              maxRuntimeMode: maxCeiling,
+              mindMaxRuntimeMode: mindCeiling,
+              effectiveCeiling,
+            },
+          ),
+        );
+      }
+      return;
+    }
+
+    if (runtimeModeRank(mode) > runtimeModeRank(maxCeiling)) {
       throw new KotoTransportError(
         createKotoError(
           "forbidden",
-          `Requested runtimeMode "${mode}" exceeds machine maxRuntimeMode "${ceiling}"`,
+          `Requested runtimeMode "${mode}" exceeds machine maxRuntimeMode "${maxCeiling}"`,
           false,
-          { requested: mode, maxRuntimeMode: ceiling },
+          { requested: mode, maxRuntimeMode: maxCeiling },
         ),
       );
     }
+  }
+
+  private runWithClientActionIdempotency<T>(
+    action: "session.create" | "session.prompt" | "session.cancel",
+    clientActionId: string | undefined,
+    parseCached: (cached: unknown) => T,
+    execute: () => Promise<T>,
+  ): Promise<T> {
+    if (clientActionId === undefined) {
+      return execute();
+    }
+
+    const cached = this.store.getCachedClientAction(clientActionId, action);
+    if (cached !== null) {
+      return Promise.resolve(parseCached(cached));
+    }
+
+    const key = `${action}:${clientActionId}`;
+    const inFlight = this.inFlightClientActions.get(key);
+    if (inFlight !== undefined) {
+      return inFlight as Promise<T>;
+    }
+
+    const promise = execute().finally(() => {
+      if (this.inFlightClientActions.get(key) === promise) {
+        this.inFlightClientActions.delete(key);
+      }
+    });
+    this.inFlightClientActions.set(key, promise);
+    return promise;
+  }
+
+  private wireAdapterCallbacks(sessionId: string): {
+    readonly onProcessExit: (error: Error) => void;
+    readonly onPermissionRequest?: HarnessPermissionHandler;
+  } {
+    const permissionHandler = this.onPermissionRequest;
+    return {
+      onProcessExit: (err) => {
+        this.handleUnexpectedProcessExit(sessionId, err);
+      },
+      ...(permissionHandler !== undefined
+        ? {
+            onPermissionRequest: (req: Parameters<HarnessPermissionHandler>[0]) => {
+              const active = this.activeDrafts.get(sessionId);
+              return permissionHandler(sessionId, active?.turnId ?? "", req);
+            },
+          }
+        : {}),
+    };
   }
 
   private getAdapterOrThrow(harnessId: HarnessId): HarnessAdapter {
@@ -137,13 +219,18 @@ export class SessionManager {
     params: SessionCreateParams,
     clientActionId?: string,
   ): Promise<SessionCreateResult> {
-    if (clientActionId !== undefined) {
-      const cached = this.store.getCachedClientAction(clientActionId, "session.create");
-      if (cached !== null) {
-        return sessionCreateResultSchema.parse(cached);
-      }
-    }
+    return this.runWithClientActionIdempotency(
+      "session.create",
+      clientActionId,
+      (cached) => sessionCreateResultSchema.parse(cached),
+      () => this.executeCreateSession(params, clientActionId),
+    );
+  }
 
+  private async executeCreateSession(
+    params: SessionCreateParams,
+    clientActionId?: string,
+  ): Promise<SessionCreateResult> {
     const project = this.store.getProject(params.projectId);
     if (project === undefined) {
       throw new KotoTransportError(
@@ -158,7 +245,7 @@ export class SessionManager {
     const runtimeMode: RuntimeMode = params.runtimeMode ?? "approval-required";
     const interactionMode: InteractionMode = params.interactionMode ?? "default";
     const origin: SessionOrigin = params.origin ?? "user";
-    this.assertRuntimeModeAllowed(runtimeMode);
+    this.assertRuntimeModeAllowed(runtimeMode, origin);
 
     const title = params.title?.trim() || `${project.name} (${harnessId})`;
     const initialCapabilities = adapter.getDefaultCapabilities();
@@ -186,7 +273,6 @@ export class SessionManager {
     let session = created.session;
     let machineSeq = created.machineSeq;
 
-    const permissionHandler = this.onPermissionRequest;
     // Eagerly initialize the underlying harness session (session/new)
     try {
       const handle = await adapter.createSession({
@@ -194,17 +280,7 @@ export class SessionManager {
         cwd: session.cwd,
         runtimeMode: session.runtimeMode,
         interactionMode: session.interactionMode,
-        onProcessExit: (err) => {
-          this.handleUnexpectedProcessExit(session.sessionId, err);
-        },
-        ...(permissionHandler !== undefined
-          ? {
-              onPermissionRequest: (req) => {
-                const active = this.activeDrafts.get(session.sessionId);
-                return permissionHandler(session.sessionId, active?.turnId ?? "", req);
-              },
-            }
-          : {}),
+        ...this.wireAdapterCallbacks(session.sessionId),
       });
 
       const updated = this.store.updateSession(
@@ -280,13 +356,18 @@ export class SessionManager {
     params: SessionPromptParams,
     clientActionId?: string,
   ): Promise<SessionPromptResult> {
-    if (clientActionId !== undefined) {
-      const cached = this.store.getCachedClientAction(clientActionId, "session.prompt");
-      if (cached !== null) {
-        return sessionPromptResultSchema.parse(cached);
-      }
-    }
+    return this.runWithClientActionIdempotency(
+      "session.prompt",
+      clientActionId,
+      (cached) => sessionPromptResultSchema.parse(cached),
+      () => this.executePromptSession(params, clientActionId),
+    );
+  }
 
+  private async executePromptSession(
+    params: SessionPromptParams,
+    clientActionId?: string,
+  ): Promise<SessionPromptResult> {
     const session = this.store.getSession(params.sessionId);
     if (session === undefined) {
       throw new KotoTransportError(
@@ -298,18 +379,53 @@ export class SessionManager {
 
     const runtimeMode = params.runtimeMode ?? session.runtimeMode;
     const interactionMode = params.interactionMode ?? session.interactionMode;
-    this.assertRuntimeModeAllowed(runtimeMode);
+    this.assertRuntimeModeAllowed(runtimeMode, session.origin);
 
     const hasActiveTurn =
       this.activeDrafts.has(session.sessionId) || session.activeTurnId !== undefined;
 
-    // Degrade to "queue for next turn" whenever a turn is already active and native steerTurn is absent
     const adapter = this.getAdapterOrThrow(session.harnessId);
-    const shouldQueue = hasActiveTurn && (!session.capabilities.steerTurn || !adapter.steerTurn);
 
-    if (hasActiveTurn && !shouldQueue && adapter.steerTurn && session.harnessSessionId) {
-      await adapter.steerTurn(session.sessionId, session.harnessSessionId, params.prompt);
+    // If a turn is active and the adapter supports native steerTurn, steer in place without starting a concurrent turn
+    if (
+      hasActiveTurn &&
+      session.capabilities.steerTurn &&
+      adapter.steerTurn !== undefined &&
+      session.harnessSessionId !== undefined
+    ) {
+      const activeTurn = this.store.getActiveTurn(session.sessionId);
+      if (activeTurn !== undefined) {
+        await adapter.steerTurn(session.sessionId, session.harnessSessionId, params.prompt);
+        const steeredEv = this.store.appendSessionEvent(
+          session.sessionId,
+          "session.user_message",
+          {
+            sessionId: session.sessionId,
+            turnId: activeTurn.turnId,
+            text: params.prompt,
+            steered: true,
+            ...(clientActionId !== undefined ? { clientActionId } : {}),
+          },
+          { ...(clientActionId !== undefined ? { clientActionId } : {}) },
+        );
+        this.onSessionEvent(session.sessionId, steeredEv);
+
+        const result = sessionPromptResultSchema.parse({
+          sessionId: session.sessionId,
+          turn: activeTurn,
+          queued: false,
+          epochId: this.store.getEpochId(),
+          sessionSeq: steeredEv.seq,
+        });
+        if (clientActionId !== undefined) {
+          this.store.saveClientAction(clientActionId, "session.prompt", result);
+        }
+        return result;
+      }
     }
+
+    // Degrade to "queue for next turn" whenever a turn is already active and native steerTurn is absent
+    const shouldQueue = hasActiveTurn;
 
     const outcome = this.store.enqueueSessionTurn({
       sessionId: session.sessionId,
@@ -354,13 +470,18 @@ export class SessionManager {
     params: SessionCancelParams,
     clientActionId?: string,
   ): Promise<SessionCancelResult> {
-    if (clientActionId !== undefined) {
-      const cached = this.store.getCachedClientAction(clientActionId, "session.cancel");
-      if (cached !== null) {
-        return sessionCancelResultSchema.parse(cached);
-      }
-    }
+    return this.runWithClientActionIdempotency(
+      "session.cancel",
+      clientActionId,
+      (cached) => sessionCancelResultSchema.parse(cached),
+      () => this.executeCancelSession(params, clientActionId),
+    );
+  }
 
+  private async executeCancelSession(
+    params: SessionCancelParams,
+    clientActionId?: string,
+  ): Promise<SessionCancelResult> {
     const session = this.store.getSession(params.sessionId);
     if (session === undefined) {
       throw new KotoTransportError(
@@ -646,14 +767,35 @@ export class SessionManager {
 
   private handleToolCallEvent(
     draft: ActiveTurnDraft,
-    toolCall: ToolCallSummary,
+    toolCall: ToolCallSummary | HarnessToolCallUpdate,
     isUpdate: boolean,
   ): void {
     // Flush buffered text/thinking before emitting tool call to preserve order
     draft.throttler.flush();
 
-    const alreadySeen = draft.toolCalls.has(toolCall.toolCallId);
-    draft.toolCalls.set(toolCall.toolCallId, toolCall);
+    const existing = draft.toolCalls.get(toolCall.toolCallId);
+    const merged = toolCallSummarySchema.parse({
+      toolCallId: toolCall.toolCallId,
+      title: toolCall.title ?? existing?.title ?? toolCall.toolCallId,
+      ...(toolCall.kind !== undefined
+        ? { kind: toolCall.kind }
+        : existing?.kind !== undefined
+          ? { kind: existing.kind }
+          : {}),
+      status: toolCall.status ?? existing?.status ?? "in_progress",
+      ...(toolCall.rawInput !== undefined
+        ? { rawInput: toolCall.rawInput }
+        : existing?.rawInput !== undefined
+          ? { rawInput: existing.rawInput }
+          : {}),
+      ...(toolCall.rawOutput !== undefined
+        ? { rawOutput: toolCall.rawOutput }
+        : existing?.rawOutput !== undefined
+          ? { rawOutput: existing.rawOutput }
+          : {}),
+    });
+
+    draft.toolCalls.set(merged.toolCallId, merged);
     draft.chunkIndex += 1;
     draft.updatedAt = new Date().toISOString();
 
@@ -666,17 +808,18 @@ export class SessionManager {
       payload: {
         sessionId: draft.sessionId,
         turnId: draft.turnId,
-        toolCall: toolCall as unknown as JsonObject,
+        toolCall: merged as unknown as JsonObject,
         chunkIndex: draft.chunkIndex,
       },
     });
     this.onSessionEphemeral(draft.sessionId, ephemeral);
 
-    const eventType = alreadySeen || isUpdate ? "session.tool_call.updated" : "session.tool_call";
+    const eventType =
+      existing !== undefined || isUpdate ? "session.tool_call.updated" : "session.tool_call";
     const ev = this.store.appendSessionEvent(draft.sessionId, eventType, {
       sessionId: draft.sessionId,
       turnId: draft.turnId,
-      toolCall: toolCall as unknown as JsonObject,
+      toolCall: merged as unknown as JsonObject,
     });
     this.onSessionEvent(draft.sessionId, ev);
   }
@@ -687,18 +830,7 @@ export class SessionManager {
       return session;
     }
 
-    const onProcessExit = (err: Error) => {
-      this.handleUnexpectedProcessExit(session.sessionId, err);
-    };
-    const permissionHandler = this.onPermissionRequest;
-    const onPermissionRequest =
-      permissionHandler !== undefined
-        ? (req: Parameters<HarnessPermissionHandler>[0]) => {
-            const active = this.activeDrafts.get(session.sessionId);
-            return permissionHandler(session.sessionId, active?.turnId ?? "", req);
-          }
-        : undefined;
-
+    const callbacks = this.wireAdapterCallbacks(session.sessionId);
     const handle =
       session.harnessSessionId !== undefined
         ? await adapter.resumeSession({
@@ -707,16 +839,14 @@ export class SessionManager {
             cwd: session.cwd,
             runtimeMode: session.runtimeMode,
             interactionMode: session.interactionMode,
-            onProcessExit,
-            ...(onPermissionRequest !== undefined ? { onPermissionRequest } : {}),
+            ...callbacks,
           })
         : await adapter.createSession({
             sessionId: session.sessionId,
             cwd: session.cwd,
             runtimeMode: session.runtimeMode,
             interactionMode: session.interactionMode,
-            onProcessExit,
-            ...(onPermissionRequest !== undefined ? { onPermissionRequest } : {}),
+            ...callbacks,
           });
 
     const resumedEv = this.store.appendSessionEvent(session.sessionId, "session.harness.resumed", {
@@ -739,6 +869,38 @@ export class SessionManager {
       this.onMachineEvent(updated.machineEvent);
     }
     return updated.session;
+  }
+
+  private finalizeDraft(sessionId: string, turnId: string, draft: ActiveTurnDraft): boolean {
+    draft.throttler.flush();
+    draft.throttler.dispose();
+
+    // If another path (e.g. crash handler) already finalized this draft, bail out
+    if (this.activeDrafts.get(sessionId) !== draft) {
+      return false;
+    }
+    this.activeDrafts.delete(sessionId);
+
+    // Persist authoritative normalized thinking and assistant message events
+    if (draft.thinking.length > 0) {
+      const thinkingEv = this.store.appendSessionEvent(sessionId, "session.thinking", {
+        sessionId,
+        turnId,
+        text: draft.thinking,
+      });
+      this.onSessionEvent(sessionId, thinkingEv);
+    }
+
+    if (draft.text.length > 0) {
+      const msgEv = this.store.appendSessionEvent(sessionId, "session.assistant_message", {
+        sessionId,
+        turnId,
+        text: draft.text,
+      });
+      this.onSessionEvent(sessionId, msgEv);
+    }
+
+    return true;
   }
 
   private async executeTurn(
@@ -786,36 +948,8 @@ export class SessionManager {
         },
       );
 
-      draft.throttler.flush();
-      draft.throttler.dispose();
-
-      // If another path (e.g. crash handler) already finalized this draft, bail out
-      if (this.activeDrafts.get(session.sessionId) !== draft) {
+      if (!this.finalizeDraft(session.sessionId, turn.turnId, draft)) {
         return;
-      }
-      this.activeDrafts.delete(session.sessionId);
-
-      // Persist authoritative normalized thinking and assistant message events
-      if (draft.thinking.length > 0) {
-        const thinkingEv = this.store.appendSessionEvent(session.sessionId, "session.thinking", {
-          sessionId: session.sessionId,
-          turnId: turn.turnId,
-          text: draft.thinking,
-        });
-        this.onSessionEvent(session.sessionId, thinkingEv);
-      }
-
-      if (draft.text.length > 0) {
-        const msgEv = this.store.appendSessionEvent(
-          session.sessionId,
-          "session.assistant_message",
-          {
-            sessionId: session.sessionId,
-            turnId: turn.turnId,
-            text: draft.text,
-          },
-        );
-        this.onSessionEvent(session.sessionId, msgEv);
       }
 
       const completedAt = new Date().toISOString();
@@ -869,37 +1003,11 @@ export class SessionManager {
 
       this.scheduleIdleUnload(session.sessionId);
     } catch (err) {
-      draft.throttler.flush();
-      draft.throttler.dispose();
-
-      if (this.activeDrafts.get(session.sessionId) !== draft) {
+      if (!this.finalizeDraft(session.sessionId, turn.turnId, draft)) {
         return;
       }
-      this.activeDrafts.delete(session.sessionId);
 
-      // Persist any partial output received prior to crash/failure
-      if (draft.thinking.length > 0) {
-        const thinkingEv = this.store.appendSessionEvent(session.sessionId, "session.thinking", {
-          sessionId: session.sessionId,
-          turnId: turn.turnId,
-          text: draft.thinking,
-        });
-        this.onSessionEvent(session.sessionId, thinkingEv);
-      }
-      if (draft.text.length > 0) {
-        const msgEv = this.store.appendSessionEvent(
-          session.sessionId,
-          "session.assistant_message",
-          {
-            sessionId: session.sessionId,
-            turnId: turn.turnId,
-            text: draft.text,
-          },
-        );
-        this.onSessionEvent(session.sessionId, msgEv);
-      }
-
-      const isProcessCrash = err instanceof AcpProcessCrashError;
+      const isProcessCrash = err instanceof HarnessProcessCrashError;
       const terminalStatus = isProcessCrash ? "interrupted" : "failed";
       const completedAt = new Date().toISOString();
       const errorMessage = err instanceof Error ? err.message : String(err);
@@ -948,7 +1056,7 @@ export class SessionManager {
       return;
     }
 
-    // If a turn is actively running, its in-flight prompt() promise will reject with AcpProcessCrashError
+    // If a turn is actively running, its in-flight prompt() promise will reject with HarnessProcessCrashError
     // and finalize the turn as `interrupted`. Here we only handle idle sessions whose child died.
     if (this.activeDrafts.has(sessionId)) {
       return;
