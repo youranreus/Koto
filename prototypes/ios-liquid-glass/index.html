@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Koto iOS Client — Liquid Glass 交互原型 (Issue #13)</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!--
+    PROTOTYPE — THROWAWAY CODE (Issue #13)
+    Plan: Three structurally different iOS 26 Liquid Glass layouts (A: ChatGPT-First Drawer, B: Floating Glass Tab Bar + Approval Orb, C: Situation Briefing Deck), switchable via ?variant=
+    Run: open prototypes/ios-liquid-glass/index.html  OR  python3 -m http.server 4174 -d prototypes/ios-liquid-glass
+  -->
+  <div class="stage" id="stage" data-theme="light">
+    <div class="stage-main">
+      <!-- iPhone 16 Pro Shell -->
+      <div class="iphone-bezel">
+        <div class="iphone-screen" id="iphone-screen">
+          <!-- Status Bar + Dynamic Island -->
+          <div class="ios-status-bar">
+            <span class="ios-time">15:08</span>
+            <div class="dynamic-island" id="dynamic-island"></div>
+            <div class="ios-status-icons">
+              <span class="sig-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+              <span class="wifi-icon" aria-hidden="true">5G</span>
+              <span class="battery-icon" aria-hidden="true"><span class="battery-fill"></span></span>
+            </div>
+          </div>
+
+          <!-- Active Variant Root -->
+          <div id="app-root" class="ios-app-root"></div>
+
+          <!-- Simulated iOS Lock Screen Notification Overlay -->
+          <div id="lockscreen-overlay" class="lockscreen-overlay hidden"></div>
+
+          <!-- Simulated Face ID Unlock Toast -->
+          <div id="faceid-toast" class="faceid-toast hidden">
+            <div class="faceid-icon">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <path d="M7 3H5a2 2 0 0 0-2 2v2m14-4h2a2 2 0 0 1 2 2v2M7 21H5a2 2 0 0 1-2-2v-2m14 4h2a2 2 0 0 0 2-2v-2"/>
+                <path d="M9 9v1m6-1v1M12 9v3.5a.5.5 0 0 1-.5.5H11m-2 2.5c.8.8 1.9 1.2 3 1.2s2.2-.4 3-1.2"/>
+              </svg>
+            </div>
+            <span>Face ID 已验证</span>
+          </div>
+
+          <!-- Home Indicator -->
+          <div class="ios-home-indicator" aria-hidden="true"></div>
+        </div>
+      </div>
+
+      <!-- Companion Prototype Simulator & Live State Inspector (outside iPhone frame) -->
+      <aside class="inspector-panel" id="inspector-panel">
+        <div class="inspector-header">
+          <div>
+            <div class="inspector-badge">PROTOTYPE · ISSUE #13</div>
+            <h1 class="inspector-title">Koto iOS Liquid Glass 原型台</h1>
+          </div>
+          <button class="btn-chip" id="theme-toggle-btn" type="button">深色模式</button>
+        </div>
+
+        <section class="inspector-section">
+          <h2 class="inspector-label">移动端场景模拟</h2>
+          <div class="sim-grid">
+            <button class="sim-btn" data-sim="apns-dispatch" type="button">
+              <span class="sim-dot amber"></span>锁屏 APNs · Dispatch Proposal
+            </button>
+            <button class="sim-btn" data-sim="apns-runtime" type="button">
+              <span class="sim-dot red"></span>锁屏 APNs · Harness 高危审批
+            </button>
+            <button class="sim-btn" data-sim="stream-tick" type="button">
+              <span class="sim-dot blue"></span>推送实时流式进度 + Diff
+            </button>
+            <button class="sim-btn" data-sim="toggle-offline" type="button">
+              <span class="sim-dot gray"></span>切换 Mac Studio 离线/在线
+            </button>
+            <button class="sim-btn" data-sim="panic-stop" type="button">
+              <span class="sim-dot red"></span>触发 Panic Stop 紧急熔断
+            </button>
+            <button class="sim-btn" data-sim="reset" type="button">
+              <span class="sim-dot green"></span>重置全部原型状态
+            </button>
+          </div>
+        </section>
+
+        <section class="inspector-section">
+          <h2 class="inspector-label">当前方案定位</h2>
+          <div id="variant-notes" class="variant-notes"></div>
+        </section>
+
+        <section class="inspector-section inspector-state-section">
+          <div class="inspector-label-row">
+            <h2 class="inspector-label">实时状态快照（State Surface）</h2>
+            <span class="state-seq" id="state-seq">seq #1</span>
+          </div>
+          <pre id="state-surface" class="state-surface"></pre>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Prototype Floating Bottom Switcher (per prototype/UI.md) -->
+  <div id="prototype-switcher" class="prototype-switcher" role="region" aria-label="Prototype Variant Switcher"></div>
+
+  <script src="./data.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
