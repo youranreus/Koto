@@ -1,5 +1,126 @@
 {
   "$defs": {
+    "AttachmentErrorResponse": {
+      "$id": "#/$defs/AttachmentErrorResponse",
+      "additionalProperties": false,
+      "properties": {
+        "attachment": {
+          "$ref": "#/$defs/AttachmentMetadata"
+        },
+        "error": {
+          "$ref": "#/$defs/KotoError"
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "type": "object"
+    },
+    "AttachmentKind": {
+      "$id": "#/$defs/AttachmentKind",
+      "enum": [
+        "image",
+        "text",
+        "file"
+      ],
+      "type": "string"
+    },
+    "AttachmentMetadata": {
+      "$id": "#/$defs/AttachmentMetadata",
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "createdAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "expiredAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "filename": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/AttachmentKind"
+        },
+        "mimeType": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sha256": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sizeBytes": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source": {
+          "$ref": "#/$defs/AttachmentSource"
+        },
+        "status": {
+          "$ref": "#/$defs/AttachmentStatus"
+        },
+        "textPreview": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "filename",
+        "mimeType",
+        "kind",
+        "sizeBytes",
+        "sha256",
+        "status",
+        "createdAt",
+        "expiresAt"
+      ],
+      "type": "object"
+    },
+    "AttachmentSource": {
+      "$id": "#/$defs/AttachmentSource",
+      "enum": [
+        "upload",
+        "paste_image",
+        "paste_text"
+      ],
+      "type": "string"
+    },
+    "AttachmentStatus": {
+      "$id": "#/$defs/AttachmentStatus",
+      "enum": [
+        "available",
+        "expired"
+      ],
+      "type": "string"
+    },
+    "AttachmentUploadResponse": {
+      "$id": "#/$defs/AttachmentUploadResponse",
+      "additionalProperties": false,
+      "properties": {
+        "attachment": {
+          "$ref": "#/$defs/AttachmentMetadata"
+        }
+      },
+      "required": [
+        "attachment"
+      ],
+      "type": "object"
+    },
     "AuthorizationLevel": {
       "$id": "#/$defs/AuthorizationLevel",
       "enum": [
@@ -2148,6 +2269,14 @@
       "$id": "#/$defs/SessionCreateParams",
       "additionalProperties": false,
       "properties": {
+        "attachmentIds": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 5,
+          "type": "array"
+        },
         "createWorktree": {
           "$ref": "#/$defs/SessionCreateWorktreeSpec"
         },
@@ -2169,7 +2298,6 @@
           "type": "string"
         },
         "prompt": {
-          "minLength": 1,
           "type": "string"
         },
         "runtimeMode": {
@@ -2895,11 +3023,18 @@
       "$id": "#/$defs/SessionPromptParams",
       "additionalProperties": false,
       "properties": {
+        "attachmentIds": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 5,
+          "type": "array"
+        },
         "interactionMode": {
           "$ref": "#/$defs/InteractionMode"
         },
         "prompt": {
-          "minLength": 1,
           "type": "string"
         },
         "runtimeMode": {
@@ -3493,6 +3628,12 @@
       "$id": "#/$defs/SessionTurn",
       "additionalProperties": false,
       "properties": {
+        "attachments": {
+          "items": {
+            "$ref": "#/$defs/AttachmentMetadata"
+          },
+          "type": "array"
+        },
         "clientActionId": {
           "minLength": 1,
           "type": "string"
@@ -3515,7 +3656,6 @@
           "$ref": "#/$defs/InteractionMode"
         },
         "prompt": {
-          "minLength": 1,
           "type": "string"
         },
         "runtimeMode": {
@@ -3650,6 +3790,12 @@
       "$id": "#/$defs/SessionUserMessagePayload",
       "additionalProperties": false,
       "properties": {
+        "attachments": {
+          "items": {
+            "$ref": "#/$defs/AttachmentMetadata"
+          },
+          "type": "array"
+        },
         "clientActionId": {
           "minLength": 1,
           "type": "string"
@@ -3662,7 +3808,6 @@
           "type": "boolean"
         },
         "text": {
-          "minLength": 1,
           "type": "string"
         },
         "turnId": {

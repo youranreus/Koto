@@ -3,6 +3,10 @@ import { copyFileSync, existsSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+  type AttachmentKind,
+  type AttachmentMetadata,
+  type AttachmentSource,
+  attachmentMetadataSchema,
   type CodingSession,
   type CodingSessionStatus,
   codingSessionSchema,
@@ -46,7 +50,7 @@ import {
 } from "@koto/transport";
 import { createDiskSpaceGuard, type DiskSpaceCheckOptions } from "./fs-atomic.ts";
 
-export const MACHINE_DB_SCHEMA_VERSION = 5;
+export const MACHINE_DB_SCHEMA_VERSION = 6;
 export const CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 export interface MachineStoreOptions {
@@ -135,6 +139,7 @@ interface SessionTurnRow {
   session_id: string;
   status: string;
   prompt: string;
+  attachments_json: string | null;
   runtime_mode: string;
   interaction_mode: string;
   client_action_id: string | null;
@@ -144,6 +149,45 @@ interface SessionTurnRow {
   started_at: string | null;
   completed_at: string | null;
   queue_order: number;
+}
+
+interface AttachmentRow {
+  attachment_id: string;
+  filename: string;
+  mime_type: string;
+  kind: string;
+  source: string | null;
+  size_bytes: number;
+  sha256: string;
+  storage_path: string | null;
+  status: string;
+  text_preview: string | null;
+  created_at: string;
+  expires_at: string;
+  expired_at: string | null;
+  created_at_ms: number;
+  expires_at_ms: number;
+}
+
+export interface StoredAttachmentRecord {
+  readonly metadata: AttachmentMetadata;
+  readonly storagePath: string | null;
+  readonly createdAtMs: number;
+  readonly expiresAtMs: number;
+}
+
+export interface CreateAttachmentRecordInput {
+  readonly attachmentId?: string;
+  readonly filename: string;
+  readonly mimeType: string;
+  readonly kind: AttachmentKind;
+  readonly source?: AttachmentSource;
+  readonly sizeBytes: number;
+  readonly sha256: string;
+  readonly storagePath: string;
+  readonly textPreview?: string;
+  readonly createdAtMs: number;
+  readonly expiresAtMs: number;
 }
 
 interface RuntimeRequestRow {
@@ -254,6 +298,7 @@ export interface UpdateCodingSessionPatch {
 export interface EnqueueSessionTurnInput {
   readonly sessionId: string;
   readonly prompt: string;
+  readonly attachments?: readonly AttachmentMetadata[];
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: InteractionMode;
   readonly queued: boolean;
@@ -487,6 +532,7 @@ export class MachineStore {
               session_id TEXT NOT NULL,
               status TEXT NOT NULL,
               prompt TEXT NOT NULL,
+              attachments_json TEXT,
               runtime_mode TEXT NOT NULL,
               interaction_mode TEXT NOT NULL,
               client_action_id TEXT,
@@ -627,6 +673,40 @@ export class MachineStore {
           this.db.exec(`
             CREATE INDEX IF NOT EXISTS idx_coding_sessions_handoff_from
               ON coding_sessions (handoff_from_session_id);
+          `);
+        }
+
+        if (currentVersion < 6) {
+          if (currentVersion > 0) {
+            const turnCols = this.db.prepare("PRAGMA table_info(session_turns)").all() as Array<{
+              name: string;
+            }>;
+            if (!turnCols.some((c) => c.name === "attachments_json")) {
+              this.db.exec("ALTER TABLE session_turns ADD COLUMN attachments_json TEXT;");
+            }
+          }
+
+          this.db.exec(`
+            CREATE TABLE IF NOT EXISTS attachments (
+              attachment_id TEXT PRIMARY KEY,
+              filename TEXT NOT NULL,
+              mime_type TEXT NOT NULL,
+              kind TEXT NOT NULL,
+              source TEXT,
+              size_bytes INTEGER NOT NULL,
+              sha256 TEXT NOT NULL,
+              storage_path TEXT,
+              status TEXT NOT NULL,
+              text_preview TEXT,
+              created_at TEXT NOT NULL,
+              expires_at TEXT NOT NULL,
+              expired_at TEXT,
+              created_at_ms INTEGER NOT NULL,
+              expires_at_ms INTEGER NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_attachments_status_expires
+              ON attachments (status, expires_at_ms);
           `);
         }
 
@@ -1390,6 +1470,9 @@ export class MachineStore {
         sessionId: input.sessionId,
         status: input.queued ? "queued" : "running",
         prompt: input.prompt,
+        ...(input.attachments !== undefined && input.attachments.length > 0
+          ? { attachments: [...input.attachments] }
+          : {}),
         runtimeMode: input.runtimeMode,
         interactionMode: input.interactionMode,
         ...(input.clientActionId !== undefined ? { clientActionId: input.clientActionId } : {}),
@@ -1400,15 +1483,16 @@ export class MachineStore {
       this.db
         .prepare(
           `INSERT INTO session_turns (
-            turn_id, session_id, status, prompt, runtime_mode, interaction_mode,
+            turn_id, session_id, status, prompt, attachments_json, runtime_mode, interaction_mode,
             client_action_id, stop_reason, error_message, created_at, started_at, completed_at, queue_order
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           turn.turnId,
           turn.sessionId,
           turn.status,
           turn.prompt,
+          turn.attachments !== undefined ? JSON.stringify(turn.attachments) : null,
           turn.runtimeMode,
           turn.interactionMode,
           turn.clientActionId ?? null,
@@ -1428,6 +1512,9 @@ export class MachineStore {
           sessionId: input.sessionId,
           turnId: turn.turnId,
           text: turn.prompt,
+          ...(turn.attachments !== undefined
+            ? { attachments: turn.attachments as unknown as JsonObject["attachments"] }
+            : {}),
           ...(turn.clientActionId !== undefined ? { clientActionId: turn.clientActionId } : {}),
         },
         nowMs,
@@ -1765,7 +1852,10 @@ export class MachineStore {
         seq: row.seq,
         epochId: row.epoch_id,
         timestamp: row.timestamp,
-        payload: JSON.parse(row.payload_json) as JsonObject,
+        payload: this.hydrateSessionEventPayload(
+          row.event,
+          JSON.parse(row.payload_json) as JsonObject,
+        ),
         ...(row.client_action_id !== null ? { clientActionId: row.client_action_id } : {}),
       }),
     );
@@ -1796,7 +1886,10 @@ export class MachineStore {
         seq: row.seq,
         epochId: row.epoch_id,
         timestamp: row.timestamp,
-        payload: JSON.parse(row.payload_json) as JsonObject,
+        payload: this.hydrateSessionEventPayload(
+          row.event,
+          JSON.parse(row.payload_json) as JsonObject,
+        ),
         ...(row.client_action_id !== null ? { clientActionId: row.client_action_id } : {}),
       }),
     );
@@ -2890,12 +2983,202 @@ export class MachineStore {
     });
   }
 
+  // ---------------------------------------------------------------------------
+  // Attachments (Metadata & 7-Day TTL Lifecycle)
+  // ---------------------------------------------------------------------------
+
+  createAttachment(input: CreateAttachmentRecordInput): StoredAttachmentRecord {
+    this.assertOpen();
+    this.checkDiskSpace(this.dbDir);
+
+    const attachmentId = input.attachmentId ?? randomUUID();
+    const createdAt = new Date(input.createdAtMs).toISOString();
+    const expiresAt = new Date(input.expiresAtMs).toISOString();
+
+    const metadata = attachmentMetadataSchema.parse({
+      attachmentId,
+      filename: input.filename,
+      mimeType: input.mimeType,
+      kind: input.kind,
+      ...(input.source !== undefined ? { source: input.source } : {}),
+      sizeBytes: input.sizeBytes,
+      sha256: input.sha256,
+      status: "available",
+      ...(input.textPreview !== undefined ? { textPreview: input.textPreview } : {}),
+      createdAt,
+      expiresAt,
+    });
+
+    this.withTransaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO attachments (
+            attachment_id, filename, mime_type, kind, source, size_bytes, sha256,
+            storage_path, status, text_preview, created_at, expires_at, expired_at,
+            created_at_ms, expires_at_ms
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          metadata.attachmentId,
+          metadata.filename,
+          metadata.mimeType,
+          metadata.kind,
+          metadata.source ?? null,
+          metadata.sizeBytes,
+          metadata.sha256,
+          input.storagePath,
+          metadata.status,
+          metadata.textPreview ?? null,
+          metadata.createdAt,
+          metadata.expiresAt,
+          null,
+          input.createdAtMs,
+          input.expiresAtMs,
+        );
+    });
+
+    return {
+      metadata,
+      storagePath: input.storagePath,
+      createdAtMs: input.createdAtMs,
+      expiresAtMs: input.expiresAtMs,
+    };
+  }
+
+  getAttachment(attachmentId: string): StoredAttachmentRecord | undefined {
+    this.assertOpen();
+    const row = this.db
+      .prepare("SELECT * FROM attachments WHERE attachment_id = ?")
+      .get(attachmentId) as AttachmentRow | undefined;
+    return row !== undefined ? this.rowToStoredAttachment(row) : undefined;
+  }
+
+  getAttachmentsByIds(ids: readonly string[]): Map<string, StoredAttachmentRecord> {
+    this.assertOpen();
+    const map = new Map<string, StoredAttachmentRecord>();
+    if (ids.length === 0) {
+      return map;
+    }
+    const uniqueIds = [...new Set(ids)];
+    const placeholders = uniqueIds.map(() => "?").join(", ");
+    const rows = this.db
+      .prepare(`SELECT * FROM attachments WHERE attachment_id IN (${placeholders})`)
+      .all(...uniqueIds) as unknown as AttachmentRow[];
+    for (const row of rows) {
+      const record = this.rowToStoredAttachment(row);
+      map.set(record.metadata.attachmentId, record);
+    }
+    return map;
+  }
+
+  listExpiredAvailableAttachments(nowMs: number = Date.now()): StoredAttachmentRecord[] {
+    this.assertOpen();
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM attachments
+         WHERE status = 'available' AND expires_at_ms <= ?
+         ORDER BY expires_at_ms ASC`,
+      )
+      .all(nowMs) as unknown as AttachmentRow[];
+    return rows.map((row) => this.rowToStoredAttachment(row));
+  }
+
+  markAttachmentExpired(
+    attachmentId: string,
+    expiredAtIso: string = new Date().toISOString(),
+  ): StoredAttachmentRecord | undefined {
+    this.assertOpen();
+    this.withTransaction(() => {
+      this.db
+        .prepare(
+          `UPDATE attachments
+           SET status = 'expired',
+               storage_path = NULL,
+               expired_at = COALESCE(expired_at, ?)
+           WHERE attachment_id = ?`,
+        )
+        .run(expiredAtIso, attachmentId);
+    });
+    return this.getAttachment(attachmentId);
+  }
+
+  private hydrateAttachmentMetadataList(raw: readonly AttachmentMetadata[]): AttachmentMetadata[] {
+    if (raw.length === 0) {
+      return [];
+    }
+    const latestMap = this.getAttachmentsByIds(raw.map((a) => a.attachmentId));
+    return raw.map((item) => {
+      const latest = latestMap.get(item.attachmentId);
+      if (latest === undefined) {
+        return item;
+      }
+      return latest.metadata;
+    });
+  }
+
+  private hydrateSessionEventPayload(event: string, payload: JsonObject): JsonObject {
+    if (event !== "session.user_message" || !Array.isArray(payload.attachments)) {
+      return payload;
+    }
+    const parsed: AttachmentMetadata[] = [];
+    for (const item of payload.attachments) {
+      const res = attachmentMetadataSchema.safeParse(item);
+      if (res.success) {
+        parsed.push(res.data);
+      }
+    }
+    if (parsed.length === 0) {
+      return payload;
+    }
+    const hydrated = this.hydrateAttachmentMetadataList(parsed);
+    return {
+      ...payload,
+      attachments: hydrated as unknown as JsonObject["attachments"],
+    };
+  }
+
+  private rowToStoredAttachment(row: AttachmentRow): StoredAttachmentRecord {
+    return {
+      metadata: attachmentMetadataSchema.parse({
+        attachmentId: row.attachment_id,
+        filename: row.filename,
+        mimeType: row.mime_type,
+        kind: row.kind,
+        ...(row.source !== null ? { source: row.source } : {}),
+        sizeBytes: row.size_bytes,
+        sha256: row.sha256,
+        status: row.status,
+        ...(row.text_preview !== null ? { textPreview: row.text_preview } : {}),
+        createdAt: row.created_at,
+        expiresAt: row.expires_at,
+        ...(row.expired_at !== null ? { expiredAt: row.expired_at } : {}),
+      }),
+      storagePath: row.storage_path,
+      createdAtMs: row.created_at_ms,
+      expiresAtMs: row.expires_at_ms,
+    };
+  }
+
   private rowToSessionTurn(row: SessionTurnRow): SessionTurn {
+    let attachments: AttachmentMetadata[] | undefined;
+    if (row.attachments_json !== null) {
+      const parsed = JSON.parse(row.attachments_json) as unknown;
+      if (Array.isArray(parsed)) {
+        const valid = parsed
+          .map((item) => attachmentMetadataSchema.safeParse(item))
+          .filter((r) => r.success)
+          .map((r) => r.data);
+        if (valid.length > 0) {
+          attachments = this.hydrateAttachmentMetadataList(valid);
+        }
+      }
+    }
     return sessionTurnSchema.parse({
       turnId: row.turn_id,
       sessionId: row.session_id,
       status: row.status,
       prompt: row.prompt,
+      ...(attachments !== undefined ? { attachments } : {}),
       runtimeMode: row.runtime_mode,
       interactionMode: row.interaction_mode,
       ...(row.client_action_id !== null ? { clientActionId: row.client_action_id } : {}),

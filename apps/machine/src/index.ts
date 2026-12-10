@@ -6,6 +6,13 @@ export function createMachineHandshake(capabilities: readonly string[] = []): He
 }
 
 export {
+  AttachmentManager,
+  type AttachmentManagerOptions,
+  DEFAULT_ATTACHMENT_CLEANUP_INTERVAL_MS,
+  inferAttachmentKind,
+  type ResolvedTurnAttachment,
+} from "./attachment-manager.ts";
+export {
   applyRpcConfigPatch,
   createDefaultMachineConfig,
   DEFAULT_DRAIN_TIMEOUT_MS,

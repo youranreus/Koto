@@ -1,3 +1,4 @@
+import AppKit
 import KotoCore
 import KotoDesign
 import KotoProtocol
@@ -47,6 +48,19 @@ struct KotoSessionCanvasView: View {
         }
         .sheet(isPresented: $model.isHandoffSheetPresented) {
             KotoHandoffSheetView(model: model)
+        }
+        .sheet(
+            item: Binding(
+                get: { model.previewingAttachment.map(AttachmentPreviewSheetItem.init) },
+                set: { if $0 == nil { model.previewingAttachment = nil } }
+            )
+        ) { item in
+            KotoAttachmentPreviewSheet(
+                attachment: item.attachment,
+                data: model.attachmentDataCacheById[item.attachment.attachmentId],
+                isExpired: item.attachment.status == .expired
+                    || model.attachmentExpiredIds.contains(item.attachment.attachmentId)
+            )
         }
         .alert(
             "受管 Worktree 存在未提交改动",
@@ -444,8 +458,8 @@ struct KotoSessionCanvasView: View {
     @ViewBuilder
     private func transcriptEntryView(_ entry: TranscriptEntry) -> some View {
         switch entry.kind {
-        case .userMessage(let text, _, let deliveryState):
-            userMessageBubble(text: text, deliveryState: deliveryState)
+        case .userMessage(let text, let attachments, _, let deliveryState):
+            userMessageBubble(text: text, attachments: attachments, deliveryState: deliveryState)
 
         case .assistantMessage(let text):
             KotoStreamingMarkdownView(markdown: text, isStreaming: false)
@@ -469,20 +483,30 @@ struct KotoSessionCanvasView: View {
         }
     }
 
-    private func userMessageBubble(text: String, deliveryState: TranscriptDeliveryState) -> some View {
+    private func userMessageBubble(
+        text: String,
+        attachments: [KotoAttachmentMetadata],
+        deliveryState: TranscriptDeliveryState
+    ) -> some View {
         HStack {
             Spacer(minLength: 64)
-            VStack(alignment: .trailing, spacing: 5) {
-                Text(text)
-                    .font(KotoDesignTokens.Typography.body)
-                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(
-                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xxl, style: .continuous)
-                            .fill(KotoDesignTokens.Colors.surfaceElevated)
-                    )
+            VStack(alignment: .trailing, spacing: 6) {
+                if !attachments.isEmpty {
+                    messageAttachmentsGrid(attachments)
+                }
+
+                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text(text)
+                        .font(KotoDesignTokens.Typography.body)
+                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(
+                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xxl, style: .continuous)
+                                .fill(KotoDesignTokens.Colors.surfaceElevated)
+                        )
+                }
 
                 switch deliveryState {
                 case .pending:
@@ -506,6 +530,167 @@ struct KotoSessionCanvasView: View {
                     }
                 }
             }
+        }
+    }
+
+    // MARK: - Message Stream Attachment Previews & Expired Placeholders
+
+    private func messageAttachmentsGrid(_ attachments: [KotoAttachmentMetadata]) -> some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            ForEach(attachments, id: \.attachmentId) { attachment in
+                messageAttachmentCard(attachment)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func messageAttachmentCard(_ attachment: KotoAttachmentMetadata) -> some View {
+        let isExpired = attachment.status == .expired
+            || model.attachmentExpiredIds.contains(attachment.attachmentId)
+        let cachedData = model.attachmentDataCacheById[attachment.attachmentId]
+
+        if isExpired {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "clock.badge.exclamationmark")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    .padding(.top, 2)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(attachment.filename)
+                            .font(KotoDesignTokens.Typography.caption)
+                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+
+                        Text("已过期")
+                            .font(KotoDesignTokens.Typography.rowMeta)
+                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(
+                                Capsule()
+                                    .fill(KotoDesignTokens.Colors.surfaceSubtle)
+                            )
+                    }
+
+                    Text("\(KotoAttachmentComposerPolicy.formatByteSize(attachment.sizeBytes)) · 本地附件超过 7 天已回收，仅保留元数据占位")
+                        .font(KotoDesignTokens.Typography.rowMeta)
+                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+
+                    if let preview = attachment.textPreview, !preview.isEmpty {
+                        Text(preview)
+                            .font(KotoDesignTokens.Typography.monoCaption)
+                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                            .lineLimit(2)
+                            .padding(.top, 2)
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: 360, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
+                    .fill(KotoDesignTokens.Colors.surfaceSubtle)
+            )
+        } else if attachment.kind == .image {
+            Button {
+                model.loadAttachmentDataIfNeeded(for: attachment)
+                model.previewingAttachment = attachment
+            } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let cachedData, let nsImage = NSImage(data: cachedData) {
+                        Image(nsImage: nsImage)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: 260, maxHeight: 180)
+                            .clipShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous))
+                    } else {
+                        HStack(spacing: 6) {
+                            ProgressView()
+                                .controlSize(.mini)
+                            Text("加载图片预览…")
+                                .font(KotoDesignTokens.Typography.rowMeta)
+                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                        }
+                        .frame(width: 180, height: 80)
+                        .background(
+                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                                .fill(KotoDesignTokens.Colors.surfaceSubtle)
+                        )
+                    }
+
+                    HStack(spacing: 6) {
+                        Image(systemName: "photo")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                        Text(attachment.filename)
+                            .font(KotoDesignTokens.Typography.rowMeta)
+                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Text(KotoAttachmentComposerPolicy.formatByteSize(attachment.sizeBytes))
+                            .font(KotoDesignTokens.Typography.monoCaption)
+                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    }
+                }
+                .padding(8)
+                .background(
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
+                        .fill(KotoDesignTokens.Colors.surfaceElevated)
+                )
+            }
+            .buttonStyle(.plain)
+            .onAppear {
+                model.loadAttachmentDataIfNeeded(for: attachment)
+            }
+        } else {
+            Button {
+                model.loadAttachmentDataIfNeeded(for: attachment)
+                model.previewingAttachment = attachment
+            } label: {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: attachment.kind == .text ? "doc.text.fill" : "paperclip")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(KotoDesignTokens.accentColor)
+                        .padding(.top, 2)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(attachment.filename)
+                                .font(KotoDesignTokens.Typography.caption)
+                                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+
+                            Text(KotoAttachmentComposerPolicy.formatByteSize(attachment.sizeBytes))
+                                .font(KotoDesignTokens.Typography.monoCaption)
+                                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                        }
+
+                        if let preview = attachment.textPreview, !preview.isEmpty {
+                            Text(preview)
+                                .font(KotoDesignTokens.Typography.monoCaption)
+                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                                .lineLimit(3)
+                        } else {
+                            Text(attachment.mimeType)
+                                .font(KotoDesignTokens.Typography.rowMeta)
+                                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(maxWidth: 360, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
+                        .fill(KotoDesignTokens.Colors.surfaceElevated)
+                )
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -582,5 +767,125 @@ struct KotoSessionCanvasView: View {
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
         }
         .padding(.top, KotoDesignTokens.Spacing.xl)
+    }
+}
+
+private struct AttachmentPreviewSheetItem: Identifiable {
+    let attachment: KotoAttachmentMetadata
+    var id: String { attachment.attachmentId }
+}
+
+private struct KotoAttachmentPreviewSheet: View {
+    let attachment: KotoAttachmentMetadata
+    let data: Data?
+    let isExpired: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.md) {
+            HStack(spacing: KotoDesignTokens.Spacing.sm) {
+                Image(systemName: attachment.kind == .image ? "photo" : "doc.text")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(KotoDesignTokens.accentColor)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(attachment.filename)
+                        .font(KotoDesignTokens.Typography.headerCapsuleTitle)
+                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                    Text("\(attachment.mimeType) · \(KotoAttachmentComposerPolicy.formatByteSize(attachment.sizeBytes))")
+                        .font(KotoDesignTokens.Typography.rowMeta)
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                }
+                Spacer(minLength: 0)
+                Button("关闭") {
+                    dismiss()
+                }
+                .keyboardShortcut(.escape, modifiers: [])
+            }
+
+            if isExpired {
+                VStack(spacing: KotoDesignTokens.Spacing.sm) {
+                    Image(systemName: "clock.badge.exclamationmark")
+                        .font(.system(size: 28))
+                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    Text("本地附件已过期（7 天回收）")
+                        .font(KotoDesignTokens.Typography.body)
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                    if let preview = attachment.textPreview, !preview.isEmpty {
+                        Text(preview)
+                            .font(KotoDesignTokens.Typography.monoCaption)
+                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                            .textSelection(.enabled)
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                                    .fill(KotoDesignTokens.Colors.surfaceSubtle)
+                            )
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if attachment.kind == .image {
+                if let data, let nsImage = NSImage(data: data) {
+                    ScrollView([.horizontal, .vertical]) {
+                        Image(nsImage: nsImage)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: 720, maxHeight: 520)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ProgressView("正在拉取图片…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else if attachment.kind == .text {
+                if let data, let text = String(data: data, encoding: .utf8) {
+                    ScrollView {
+                        Text(text)
+                            .font(KotoDesignTokens.Typography.monoCaption)
+                            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
+                    }
+                    .background(
+                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                            .fill(KotoDesignTokens.Colors.surfaceSubtle)
+                    )
+                } else if let preview = attachment.textPreview, !preview.isEmpty {
+                    ScrollView {
+                        Text(preview)
+                            .font(KotoDesignTokens.Typography.monoCaption)
+                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
+                    }
+                    .background(
+                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                            .fill(KotoDesignTokens.Colors.surfaceSubtle)
+                    )
+                } else {
+                    ProgressView("正在拉取文本内容…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else {
+                VStack(spacing: KotoDesignTokens.Spacing.sm) {
+                    Image(systemName: "paperclip")
+                        .font(.system(size: 28))
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                    Text("二进制附件：\(attachment.filename)")
+                        .font(KotoDesignTokens.Typography.body)
+                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                    Text("SHA-256: \(attachment.sha256)")
+                        .font(KotoDesignTokens.Typography.monoCaption)
+                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                        .textSelection(.enabled)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .padding(KotoDesignTokens.Spacing.xl)
+        .frame(minWidth: 520, minHeight: 380)
+        .background(KotoDesignTokens.Colors.canvasBackground)
     }
 }

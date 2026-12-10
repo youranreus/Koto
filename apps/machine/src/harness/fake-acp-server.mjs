@@ -91,6 +91,42 @@ async function handlePrompt(id, params) {
       return;
     }
 
+    if (promptText.includes("ECHO_ATTACHMENTS")) {
+      const summary = promptBlocks.map((block) => {
+        if (block?.type === "text") {
+          return { type: "text", text: block.text };
+        }
+        if (block?.type === "image") {
+          return {
+            type: "image",
+            mimeType: block.mimeType,
+            dataLength: typeof block.data === "string" ? block.data.length : 0,
+          };
+        }
+        if (block?.type === "resource") {
+          const res = block.resource ?? {};
+          return {
+            type: "resource",
+            mimeType: res.mimeType,
+            uri: res.uri,
+            hasText: typeof res.text === "string",
+            textLength: typeof res.text === "string" ? res.text.length : 0,
+            hasBlob: typeof res.blob === "string",
+          };
+        }
+        return { type: String(block?.type ?? "unknown") };
+      });
+      sendUpdate(sessionId, {
+        sessionUpdate: "agent_message_chunk",
+        content: {
+          type: "text",
+          text: `ATTACHMENTS:${JSON.stringify(summary)}`,
+        },
+      });
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+      return;
+    }
+
     if (promptText.includes("ECHO_META")) {
       const sessionMeta = sessions.get(sessionId);
       sendUpdate(sessionId, {

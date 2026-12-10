@@ -1,0 +1,360 @@
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  ATTACHMENT_MACHINE_TTL_MS,
+  ATTACHMENT_MAX_FILE_BYTES,
+  ATTACHMENT_MAX_REQUEST_BODY_BYTES,
+  attachmentErrorResponseSchema,
+  attachmentUploadResponseSchema,
+  sessionCreateResultSchema,
+  sessionPromptResultSchema,
+  sessionSnapshotSchema,
+} from "@koto/protocol";
+import { LocalLoopbackAdapter, StreamMux, sessionChannel } from "@koto/transport";
+import { afterEach, describe, expect, it } from "vitest";
+import { MachineDaemon } from "./daemon.ts";
+
+const FAKE_ACP_SERVER = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "harness/fake-acp-server.mjs",
+);
+
+const tempDirs: string[] = [];
+
+function createTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir !== undefined) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe("koto-machine HTTP Blob attachments, 7-day TTL reclamation, and ACP passthrough", () => {
+  it("enforces Bearer auth, 10 MiB file limit, 12 MiB body limit, and 0700/0600 local permissions", async () => {
+    const baseDir = createTempDir("koto-att-auth-");
+    const daemon = new MachineDaemon({
+      baseDir,
+      port: 0,
+      shellCapturer: async () => ({}),
+      attachmentCleanupIntervalMs: 0,
+      acpOptions: {
+        command: process.execPath,
+        args: [FAKE_ACP_SERVER],
+      },
+    });
+
+    const discovery = await daemon.start();
+    const httpBase = `http://${discovery.host}:${discovery.port}`;
+
+    try {
+      // 1. Reject unauthenticated and wrong-token uploads & downloads
+      const unauthUpload = await fetch(`${httpBase}/api/v1/attachments`, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: "hello",
+      });
+      expect(unauthUpload.status).toBe(401);
+
+      const wrongTokenUpload = await fetch(`${httpBase}/api/v1/attachments`, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer wrong-token",
+          "Content-Type": "text/plain",
+        },
+        body: "hello",
+      });
+      expect(wrongTokenUpload.status).toBe(401);
+
+      // 2. Valid raw binary upload + download round-trip
+      const payloadText = "hello from koto attachment\nline 2";
+      const uploadRes = await fetch(`${httpBase}/api/v1/attachments`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${discovery.loopbackToken}`,
+          "Content-Type": "text/plain",
+          "X-Koto-Filename": encodeURIComponent("notes.txt"),
+          "X-Koto-Attachment-Source": "paste_text",
+        },
+        body: payloadText,
+      });
+      expect(uploadRes.status).toBe(201);
+      const uploaded = attachmentUploadResponseSchema.parse(await uploadRes.json());
+      expect(uploaded.attachment.filename).toBe("notes.txt");
+      expect(uploaded.attachment.mimeType).toBe("text/plain");
+      expect(uploaded.attachment.kind).toBe("text");
+      expect(uploaded.attachment.source).toBe("paste_text");
+      expect(uploaded.attachment.status).toBe("available");
+      expect(uploaded.attachment.sizeBytes).toBe(Buffer.byteLength(payloadText, "utf8"));
+      expect(uploaded.attachment.textPreview).toContain("hello from koto attachment");
+
+      // Verify protected directory (0700) and file (0600) permissions
+      const dirMode = statSync(daemon.paths.tmpAttachmentsDir).mode & 0o777;
+      expect(dirMode).toBe(0o700);
+      const blobPath = join(
+        daemon.paths.tmpAttachmentsDir,
+        `${uploaded.attachment.attachmentId}.blob`,
+      );
+      expect(existsSync(blobPath)).toBe(true);
+      expect(statSync(blobPath).mode & 0o777).toBe(0o600);
+
+      // Unauthenticated GET must fail with 401
+      const unauthGet = await fetch(
+        `${httpBase}/api/v1/attachments/${uploaded.attachment.attachmentId}`,
+      );
+      expect(unauthGet.status).toBe(401);
+
+      // Authenticated GET returns exact bytes
+      const downloadRes = await fetch(
+        `${httpBase}/api/v1/attachments/${uploaded.attachment.attachmentId}`,
+        {
+          headers: { Authorization: `Bearer ${discovery.loopbackToken}` },
+        },
+      );
+      expect(downloadRes.status).toBe(200);
+      expect(downloadRes.headers.get("content-type")).toBe("text/plain");
+      expect(await downloadRes.text()).toBe(payloadText);
+
+      // 3. Multipart upload also works
+      const form = new FormData();
+      form.append("file", new Blob(["multipart-body"], { type: "text/plain" }), "part.txt");
+      form.append("source", "upload");
+      const mpRes = await fetch(`${httpBase}/api/v1/attachments`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${discovery.loopbackToken}` },
+        body: form,
+      });
+      expect(mpRes.status).toBe(201);
+      const mpUploaded = attachmentUploadResponseSchema.parse(await mpRes.json());
+      expect(mpUploaded.attachment.filename).toBe("part.txt");
+      expect(mpUploaded.attachment.sizeBytes).toBe(Buffer.byteLength("multipart-body", "utf8"));
+
+      // 4. Reject single file > 10 MiB (but <= 12 MiB body cap)
+      const overTenMiB = Buffer.alloc(ATTACHMENT_MAX_FILE_BYTES + 1, 0x61);
+      const overFileRes = await fetch(`${httpBase}/api/v1/attachments`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${discovery.loopbackToken}`,
+          "Content-Type": "application/octet-stream",
+          "X-Koto-Filename": "too-big.bin",
+        },
+        body: overTenMiB,
+      });
+      expect(overFileRes.status).toBe(413);
+      const overFileErr = attachmentErrorResponseSchema.parse(await overFileRes.json());
+      expect(overFileErr.error.code).toBe("invalid_request");
+      expect(overFileErr.error.details?.reason).toBe("file_too_large");
+
+      // 5. Reject request body > 12 MiB
+      const overTwelveMiB = Buffer.alloc(ATTACHMENT_MAX_REQUEST_BODY_BYTES + 1024, 0x62);
+      const overBodyRes = await fetch(`${httpBase}/api/v1/attachments`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${discovery.loopbackToken}`,
+          "Content-Type": "application/octet-stream",
+          "X-Koto-Filename": "huge.bin",
+        },
+        body: overTwelveMiB,
+      });
+      expect(overBodyRes.status).toBe(413);
+      const overBodyErr = attachmentErrorResponseSchema.parse(await overBodyRes.json());
+      expect(overBodyErr.error.code).toBe("invalid_request");
+      expect(overBodyErr.error.details?.reason).toBe("request_body_too_large");
+    } finally {
+      await daemon.shutdown({ drainTimeoutMs: 500 });
+    }
+  });
+
+  it("rejects > 5 attachments per message, passes image & text attachments to ACP, and preserves expired metadata placeholder after 7-day TTL cleanup", async () => {
+    const baseDir = createTempDir("koto-att-e2e-");
+    const projectDir = join(baseDir, "repo");
+    mkdirSync(projectDir, { recursive: true });
+
+    let fakeNowMs = Date.parse("2026-12-01T10:00:00.000Z");
+
+    const daemon = new MachineDaemon({
+      baseDir,
+      port: 0,
+      shellCapturer: async () => ({}),
+      attachmentCleanupIntervalMs: 0,
+      attachmentNow: () => fakeNowMs,
+      acpOptions: {
+        command: process.execPath,
+        args: [FAKE_ACP_SERVER],
+      },
+    });
+
+    const discovery = await daemon.start();
+    const httpBase = `http://${discovery.host}:${discovery.port}`;
+
+    const adapter = new LocalLoopbackAdapter({
+      url: discovery.wsUrl,
+      token: discovery.loopbackToken,
+      handshake: { role: "client", capabilities: ["stream-mux", "sessions", "attachments"] },
+    });
+    const conn = await adapter.connect();
+    const mux = new StreamMux(conn.channel);
+
+    try {
+      const regRes = await mux.request(
+        "project.register",
+        {
+          rootPath: projectDir,
+          name: "Attachment Repo",
+        },
+        { clientActionId: "act-reg-1" },
+      );
+      const projectId = (regRes as { project: { projectId: string } }).project.projectId;
+
+      const createRes = sessionCreateResultSchema.parse(
+        await mux.request(
+          "session.create",
+          {
+            projectId,
+            harnessId: "antigravity",
+            title: "Attachment Session",
+          },
+          { clientActionId: "act-create-1" },
+        ),
+      );
+      const sessionId = createRes.session.sessionId;
+
+      // Upload 6 small attachments
+      const uploadedIds: string[] = [];
+      for (let i = 0; i < 6; i++) {
+        const res = await fetch(`${httpBase}/api/v1/attachments`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${discovery.loopbackToken}`,
+            "Content-Type": i === 0 ? "image/png" : "text/plain",
+            "X-Koto-Filename": i === 0 ? "shot.png" : `log-${i}.txt`,
+            "X-Koto-Attachment-Source": i === 0 ? "paste_image" : "paste_text",
+          },
+          body:
+            i === 0
+              ? Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+              : `log content #${i}`,
+        });
+        expect(res.status).toBe(201);
+        const parsed = attachmentUploadResponseSchema.parse(await res.json());
+        uploadedIds.push(parsed.attachment.attachmentId);
+      }
+
+      // 1. Sending > 5 attachments in one message MUST be rejected
+      await expect(
+        mux.request(
+          "session.prompt",
+          {
+            sessionId,
+            prompt: "too many attachments",
+            attachmentIds: uploadedIds,
+          },
+          { clientActionId: "act-too-many" },
+        ),
+      ).rejects.toThrow();
+
+      // 2. Subscribe to session and send a turn with 1 image + 1 text attachment to ACP
+      await mux.subscribe({ id: "sub-1", channel: sessionChannel(sessionId) });
+
+      let completedTurnText = "";
+      let resolveTurnDone!: () => void;
+      const turnDone = new Promise<void>((resolveFn) => {
+        resolveTurnDone = resolveFn;
+      });
+
+      mux.onEvent((frame) => {
+        if (frame.channel !== sessionChannel(sessionId)) return;
+        if (frame.event === "session.assistant_message") {
+          completedTurnText = String(frame.payload.text ?? "");
+        }
+        if (frame.event === "session.turn.completed") {
+          resolveTurnDone();
+        }
+      });
+
+      const promptRes = sessionPromptResultSchema.parse(
+        await mux.request(
+          "session.prompt",
+          {
+            sessionId,
+            prompt: "ECHO_ATTACHMENTS inspect these",
+            attachmentIds: [uploadedIds[0] as string, uploadedIds[1] as string],
+          },
+          { clientActionId: "act-prompt-1" },
+        ),
+      );
+      expect(promptRes.turn.attachments).toHaveLength(2);
+      expect(promptRes.turn.attachments?.[0]?.kind).toBe("image");
+      expect(promptRes.turn.attachments?.[1]?.kind).toBe("text");
+
+      await turnDone;
+
+      expect(completedTurnText.startsWith("ATTACHMENTS:")).toBe(true);
+      const blocks = JSON.parse(completedTurnText.slice("ATTACHMENTS:".length)) as Array<
+        Record<string, unknown>
+      >;
+      expect(blocks).toHaveLength(3);
+      expect(blocks[0]).toEqual({ type: "text", text: "ECHO_ATTACHMENTS inspect these" });
+      expect(blocks[1]).toMatchObject({ type: "image", mimeType: "image/png" });
+      expect(Number(blocks[1]?.dataLength)).toBeGreaterThan(0);
+      expect(blocks[2]).toMatchObject({
+        type: "resource",
+        mimeType: "text/plain",
+        hasText: true,
+        textLength: "log content #1".length,
+      });
+
+      // 3. Advance clock past 7-day TTL and run cleanup sweep
+      fakeNowMs += ATTACHMENT_MACHINE_TTL_MS + 60_000;
+      const swept = daemon.getAttachmentManager().sweepExpired(fakeNowMs);
+      expect(swept).toBe(6);
+
+      // Verify blob files are deleted on disk
+      const imgBlobPath = join(daemon.paths.tmpAttachmentsDir, `${uploadedIds[0]}.blob`);
+      expect(existsSync(imgBlobPath)).toBe(false);
+
+      // GET returns 410 Gone with expired metadata placeholder
+      const expiredGet = await fetch(`${httpBase}/api/v1/attachments/${uploadedIds[0]}`, {
+        headers: { Authorization: `Bearer ${discovery.loopbackToken}` },
+      });
+      expect(expiredGet.status).toBe(410);
+      const expiredBody = attachmentErrorResponseSchema.parse(await expiredGet.json());
+      expect(expiredBody.error.details?.reason).toBe("attachment_expired");
+      expect(expiredBody.attachment?.status).toBe("expired");
+      expect(expiredBody.attachment?.filename).toBe("shot.png");
+      expect(expiredBody.attachment?.expiredAt).toBeDefined();
+
+      // Session snapshot preserves historical message attachment metadata with expired status
+      const snap = sessionSnapshotSchema.parse(
+        await mux.request("session.snapshot", { sessionId }),
+      );
+      const userEvent = snap.recentEvents.find((e) => e.event === "session.user_message");
+      expect(userEvent).toBeDefined();
+      const eventAttachments = userEvent?.payload.attachments as Array<Record<string, unknown>>;
+      expect(eventAttachments).toHaveLength(2);
+      expect(eventAttachments[0]).toMatchObject({
+        attachmentId: uploadedIds[0],
+        filename: "shot.png",
+        status: "expired",
+      });
+      expect(eventAttachments[1]).toMatchObject({
+        attachmentId: uploadedIds[1],
+        filename: "log-1.txt",
+        status: "expired",
+        textPreview: "log content #1",
+      });
+    } finally {
+      mux.close();
+      conn.close();
+      await daemon.shutdown({ drainTimeoutMs: 500 });
+    }
+  });
+});

@@ -1,5 +1,13 @@
 import { z } from "zod";
 import {
+  attachmentErrorResponseSchema,
+  attachmentKindSchema,
+  attachmentMetadataSchema,
+  attachmentSourceSchema,
+  attachmentStatusSchema,
+  attachmentUploadResponseSchema,
+} from "./attachment.ts";
+import {
   diffViewModeSchema,
   gitDiffFileSummarySchema,
   gitFileActionSchema,
@@ -319,6 +327,12 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(ptyCloseParamsSchema, { id: "PtyCloseParams" });
   registry.add(ptyCloseResultSchema, { id: "PtyCloseResult" });
   registry.add(ptyExitedPayloadSchema, { id: "PtyExitedPayload" });
+  registry.add(attachmentKindSchema, { id: "AttachmentKind" });
+  registry.add(attachmentStatusSchema, { id: "AttachmentStatus" });
+  registry.add(attachmentSourceSchema, { id: "AttachmentSource" });
+  registry.add(attachmentMetadataSchema, { id: "AttachmentMetadata" });
+  registry.add(attachmentUploadResponseSchema, { id: "AttachmentUploadResponse" });
+  registry.add(attachmentErrorResponseSchema, { id: "AttachmentErrorResponse" });
 
   const exported = z.toJSONSchema(registry, {
     uri: (id) => `#/$defs/${id}`,

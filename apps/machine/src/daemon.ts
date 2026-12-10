@@ -73,6 +73,7 @@ import {
   type TransportConnection,
   validateSubCursor,
 } from "@koto/transport";
+import { AttachmentManager } from "./attachment-manager.ts";
 import {
   applyRpcConfigPatch,
   DEFAULT_DRAIN_TIMEOUT_MS,
@@ -116,6 +117,7 @@ export const MACHINE_DAEMON_CAPABILITIES = [
   "runtime-requests",
   "git-diff",
   "pty",
+  "attachments",
 ] as const;
 
 export interface MachineDaemonOptions {
@@ -139,6 +141,9 @@ export interface MachineDaemonOptions {
   readonly claudeOptions?: Omit<ClaudeHarnessAdapterOptions, "getEnv">;
   readonly harnessAdapters?: ReadonlyMap<HarnessId, HarnessAdapter>;
   readonly ptyBackend?: PtyBackend;
+  readonly attachmentTtlMs?: number;
+  readonly attachmentCleanupIntervalMs?: number;
+  readonly attachmentNow?: () => number;
   readonly onPermissionRequest?: (
     sessionId: string,
     turnId: string,
@@ -190,6 +195,7 @@ export class MachineDaemon {
   private gitDiff: GitDiffManager | null = null;
   private sessions: SessionManager | null = null;
   private ptyManager: PtyManager | null = null;
+  private attachmentManager: AttachmentManager | null = null;
   private server: LocalLoopbackServer | null = null;
   private config: MachineConfig | null = null;
   private machineId: string | null = null;
@@ -266,6 +272,13 @@ export class MachineDaemon {
       throw new Error("MachineDaemon has not been started");
     }
     return this.ptyManager;
+  }
+
+  getAttachmentManager(): AttachmentManager {
+    if (this.attachmentManager === null) {
+      throw new Error("MachineDaemon has not been started");
+    }
+    return this.attachmentManager;
   }
 
   getMachineState(): MachineState {
@@ -469,9 +482,24 @@ export class MachineDaemon {
         ...(this.options.ptyBackend !== undefined ? { backend: this.options.ptyBackend } : {}),
       });
 
+      this.attachmentManager = new AttachmentManager({
+        store: this.store,
+        storageDir: this.paths.tmpAttachmentsDir,
+        ...(this.options.attachmentTtlMs !== undefined
+          ? { ttlMs: this.options.attachmentTtlMs }
+          : {}),
+        ...(this.options.attachmentCleanupIntervalMs !== undefined
+          ? { cleanupIntervalMs: this.options.attachmentCleanupIntervalMs }
+          : {}),
+        ...(this.options.attachmentNow !== undefined ? { now: this.options.attachmentNow } : {}),
+        diskSpaceCheck,
+      });
+      this.attachmentManager.startCleanupLoop();
+
       this.sessions = new SessionManager({
         store: this.store,
         worktrees: this.worktrees,
+        attachments: this.attachmentManager,
         adapters,
         getMaxRuntimeMode: () => this.config?.maxRuntimeMode ?? "approval-required",
         getMindMaxRuntimeMode: () => this.config?.mindMaxRuntimeMode ?? "approval-required",
@@ -505,6 +533,14 @@ export class MachineDaemon {
           epochId: this.store.getEpochId(),
           allowedPeerRoles: ["client"],
           capabilities: [...MACHINE_DAEMON_CAPABILITIES],
+        },
+        httpRequestHandler: (req, res) => {
+          if (this.attachmentManager === null) {
+            res.statusCode = 503;
+            res.end();
+            return;
+          }
+          return this.attachmentManager.handleHttpRequest(req, res);
         },
       });
 
@@ -636,6 +672,11 @@ export class MachineDaemon {
     this.removeOwnDaemonJson();
     this.eventSubscribers.clear();
     this.sessionSubscribers.clear();
+
+    if (this.attachmentManager !== null) {
+      this.attachmentManager.stopCleanupLoop();
+      this.attachmentManager = null;
+    }
 
     if (this.ptyManager !== null) {
       const ptyManager = this.ptyManager;

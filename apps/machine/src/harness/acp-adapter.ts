@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import {
   type HarnessCapabilities,
   type HarnessId,
@@ -405,11 +407,55 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     proc.runtimeMode = input.runtimeMode;
     proc.activeCallbacks = callbacks;
     try {
+      const promptBlocks: Array<Record<string, unknown>> = [];
+      if (input.prompt.length > 0) {
+        promptBlocks.push({ type: "text", text: input.prompt });
+      }
+      for (const attachment of input.attachments ?? []) {
+        if (attachment.kind === "image" && proc.capabilities.imageInput) {
+          const data = readFileSync(attachment.filePath).toString("base64");
+          promptBlocks.push({
+            type: "image",
+            mimeType: attachment.mimeType,
+            data,
+            uri: pathToFileURL(attachment.filePath).href,
+          });
+        } else if (attachment.kind === "text" && proc.capabilities.embeddedContext) {
+          const text = readFileSync(attachment.filePath, "utf8");
+          promptBlocks.push({
+            type: "resource",
+            resource: {
+              uri: pathToFileURL(attachment.filePath).href,
+              mimeType: attachment.mimeType,
+              text,
+            },
+          });
+        } else if (proc.capabilities.embeddedContext) {
+          const blob = readFileSync(attachment.filePath).toString("base64");
+          promptBlocks.push({
+            type: "resource",
+            resource: {
+              uri: pathToFileURL(attachment.filePath).href,
+              mimeType: attachment.mimeType,
+              blob,
+            },
+          });
+        } else {
+          promptBlocks.push({
+            type: "text",
+            text: `[Attachment: ${attachment.filename} (${attachment.mimeType}, ${attachment.sizeBytes} bytes) at ${attachment.filePath}]`,
+          });
+        }
+      }
+      if (promptBlocks.length === 0) {
+        promptBlocks.push({ type: "text", text: "" });
+      }
+
       const rawResult = await proc.client.request(
         "session/prompt",
         {
           sessionId: input.harnessSessionId,
-          prompt: [{ type: "text", text: input.prompt }],
+          prompt: promptBlocks,
           _meta: {
             koto: {
               interactionMode: input.interactionMode,

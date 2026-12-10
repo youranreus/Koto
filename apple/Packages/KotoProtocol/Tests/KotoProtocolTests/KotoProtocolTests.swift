@@ -445,3 +445,45 @@ private func reencodeAsJSONValue<T: Encodable>(_ value: T) throws -> KotoJSONVal
     #expect(try decoder.decode(KotoPtyCloseReason.self, from: Data("\"timeout\"".utf8)) == .unknown("timeout"))
     #expect(try decoder.decode(KotoPtyEventType.self, from: Data("\"pty.bell\"".utf8)) == .unknown("pty.bell"))
 }
+
+@Test func attachmentSchemasRoundTripAndPreserveOpenEnums() throws {
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
+
+    let metadata = KotoAttachmentMetadata(
+        attachmentId: "att-123",
+        filename: "pasted-text.txt",
+        mimeType: "text/plain",
+        kind: .text,
+        source: .pasteText,
+        sizeBytes: 40_000,
+        sha256: String(repeating: "f", count: 64),
+        status: .expired,
+        textPreview: "First line of pasted log",
+        createdAt: "2026-12-01T10:00:00.000Z",
+        expiresAt: "2026-12-08T10:00:00.000Z",
+        expiredAt: "2026-12-08T10:05:00.000Z"
+    )
+
+    let uploadResp = KotoAttachmentUploadResponse(attachment: metadata)
+    #expect(try decoder.decode(KotoAttachmentUploadResponse.self, from: try encoder.encode(uploadResp)) == uploadResp)
+
+    let promptParams = KotoSessionPromptParams(
+        sessionId: "sess-1",
+        prompt: "",
+        attachmentIds: ["att-123"]
+    )
+    #expect(try decoder.decode(KotoSessionPromptParams.self, from: try encoder.encode(promptParams)) == promptParams)
+
+    let userPayload = KotoSessionUserMessagePayload(
+        sessionId: "sess-1",
+        turnId: "turn-1",
+        text: "See attached",
+        attachments: [metadata]
+    )
+    #expect(try decoder.decode(KotoSessionUserMessagePayload.self, from: try encoder.encode(userPayload)) == userPayload)
+
+    #expect(try decoder.decode(KotoAttachmentKind.self, from: Data("\"audio\"".utf8)) == .unknown("audio"))
+    #expect(try decoder.decode(KotoAttachmentStatus.self, from: Data("\"archived\"".utf8)) == .unknown("archived"))
+    #expect(try decoder.decode(KotoAttachmentSource.self, from: Data("\"drag_drop\"".utf8)) == .unknown("drag_drop"))
+}

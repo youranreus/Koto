@@ -8,7 +8,12 @@ public enum TranscriptDeliveryState: Codable, Sendable, Equatable {
 }
 
 public enum TranscriptEntryKind: Codable, Sendable, Equatable {
-    case userMessage(text: String, clientActionId: String?, deliveryState: TranscriptDeliveryState)
+    case userMessage(
+        text: String,
+        attachments: [KotoAttachmentMetadata] = [],
+        clientActionId: String?,
+        deliveryState: TranscriptDeliveryState
+    )
     case assistantMessage(text: String)
     case thinking(text: String)
     case toolCall(KotoToolCallSummary)

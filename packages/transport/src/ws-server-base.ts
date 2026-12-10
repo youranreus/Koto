@@ -2,6 +2,7 @@ import {
   createServer as createHttpServer,
   type Server as HttpServer,
   type IncomingMessage,
+  type ServerResponse,
 } from "node:http";
 import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
 import type { AddressInfo } from "node:net";
@@ -50,6 +51,7 @@ export interface WebSocketServerBaseConfig {
   readonly handshake: ServerHandshakeOptions | false;
   readonly defaultRole: ProtocolRole;
   readonly maxPayloadBytes: number;
+  readonly httpRequestHandler?: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
 }
 
 export interface WebSocketServerListenInfo {
@@ -102,6 +104,9 @@ export class WebSocketServerBase {
   protected readonly handshakeConfig: ServerHandshakeOptions | false;
   protected readonly defaultRole: ProtocolRole;
   protected readonly maxPayloadBytes: number;
+  protected readonly httpRequestHandler:
+    | ((req: IncomingMessage, res: ServerResponse) => void | Promise<void>)
+    | undefined;
 
   protected readonly server: HttpServer | HttpsServer;
   protected readonly wsServer: WebSocketServer;
@@ -129,6 +134,7 @@ export class WebSocketServerBase {
     this.handshakeConfig = config.handshake;
     this.defaultRole = config.defaultRole;
     this.maxPayloadBytes = config.maxPayloadBytes;
+    this.httpRequestHandler = config.httpRequestHandler;
 
     this.wsServer = new WebSocketServer({
       noServer: true,
@@ -136,12 +142,13 @@ export class WebSocketServerBase {
       maxPayload: this.maxPayloadBytes,
     });
 
-    const requestHandler = (
-      _req: IncomingMessage,
-      res: { statusCode: number; end(): void },
-    ): void => {
-      res.statusCode = 404;
-      res.end();
+    const requestHandler = (req: IncomingMessage, res: ServerResponse): void => {
+      if (this.httpRequestHandler === undefined) {
+        res.statusCode = 404;
+        res.end();
+        return;
+      }
+      void this.handleHttpRequestInternal(req, res);
     };
 
     this.server =
@@ -283,6 +290,84 @@ export class WebSocketServerBase {
         this.server.closeAllConnections?.();
       });
     });
+  }
+
+  protected async handleHttpRequestInternal(
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
+    const sendJsonError = (
+      status: number,
+      code: "unauthorized" | "forbidden" | "internal_error" | "not_found",
+      message: string,
+      extraHeaders?: Record<string, string>,
+    ): void => {
+      if (res.writableEnded) {
+        return;
+      }
+      if (!res.headersSent) {
+        res.writeHead(status, {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store",
+          ...(extraHeaders ?? {}),
+        });
+      }
+      res.end(
+        JSON.stringify({
+          error: createKotoError(code, message, false),
+        }),
+      );
+    };
+
+    try {
+      if (this._closed) {
+        sendJsonError(503, "internal_error", "Service Unavailable");
+        return;
+      }
+
+      if (this.requireLoopbackRemoteAddress) {
+        const remoteAddress = req.socket.remoteAddress;
+        if (!isLoopbackAddress(remoteAddress)) {
+          sendJsonError(403, "forbidden", "Loopback remote address required");
+          return;
+        }
+      }
+
+      if (this.originPolicy !== undefined) {
+        const rawOrigin = req.headers.origin;
+        const originHeader = Array.isArray(rawOrigin) ? rawOrigin[0] : rawOrigin;
+        if (!validateOrigin(originHeader, this.originPolicy)) {
+          sendJsonError(403, "forbidden", "Origin not allowed");
+          return;
+        }
+      }
+
+      if (this.auth !== undefined) {
+        let authorized = false;
+        try {
+          authorized = await verifyBearerToken(req, this.auth);
+        } catch {
+          authorized = false;
+        }
+        if (!authorized) {
+          sendJsonError(401, "unauthorized", "Unauthorized", { "WWW-Authenticate": "Bearer" });
+          return;
+        }
+      }
+
+      if (this.httpRequestHandler === undefined) {
+        sendJsonError(404, "not_found", "Not Found");
+        return;
+      }
+
+      await this.httpRequestHandler(req, res);
+    } catch (err) {
+      sendJsonError(
+        500,
+        "internal_error",
+        err instanceof Error ? err.message : "Internal Server Error",
+      );
+    }
   }
 
   protected async handleUpgradeInternal(

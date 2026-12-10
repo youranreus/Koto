@@ -251,9 +251,12 @@ public struct KotoComposerGateState: Sendable, Equatable {
         isSubmitting: Bool = false,
         isRunningTurn: Bool = false,
         supportsSteerTurn: Bool = false,
-        queuedTurnCount: Int = 0
+        queuedTurnCount: Int = 0,
+        pendingAttachmentCount: Int = 0,
+        isUploadingAttachments: Bool = false
     ) -> KotoComposerGateState {
         let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasPayload = !trimmed.isEmpty || pendingAttachmentCount > 0
 
         let isReadOnly = !connectionState.isConnected
         let offlineNotice: String?
@@ -306,7 +309,7 @@ public struct KotoComposerGateState: Sendable, Equatable {
             hasValidTarget = projectId != nil
         }
 
-        let canSend = !isReadOnly && !isSubmitting && hasValidTarget && !trimmed.isEmpty
+        let canSend = !isReadOnly && !isSubmitting && !isUploadingAttachments && hasValidTarget && hasPayload
 
         return KotoComposerGateState(
             canSend: canSend,
@@ -316,6 +319,54 @@ public struct KotoComposerGateState: Sendable, Equatable {
             offlineNotice: offlineNotice,
             placeholder: placeholder
         )
+    }
+}
+
+// MARK: - Attachment Composer Policy & Formatting
+
+public enum KotoAttachmentComposerPolicy: Sendable {
+    public static func shouldConvertPastedTextToAttachment(_ text: String) -> Bool {
+        text.utf8.count > KotoAttachmentLimits.pasteTextThresholdBytes
+    }
+
+    public static func validateAddition(currentCount: Int, byteSize: Int) -> String? {
+        if currentCount >= KotoAttachmentLimits.maxPerMessage {
+            return "单条消息最多附加 \(KotoAttachmentLimits.maxPerMessage) 个附件"
+        }
+        if byteSize <= 0 {
+            return "附件内容为空，无法添加"
+        }
+        if byteSize > KotoAttachmentLimits.maxFileBytes {
+            return "单个附件不能超过 10 MiB（当前 \(formatByteSize(byteSize))）"
+        }
+        return nil
+    }
+
+    public static func makePastedTextFilename(date: Date = Date()) -> String {
+        "pasted-text-\(timestampSlug(for: date)).txt"
+    }
+
+    public static func makePastedImageFilename(date: Date = Date()) -> String {
+        "screenshot-\(timestampSlug(for: date)).png"
+    }
+
+    public static func formatByteSize(_ bytes: Int) -> String {
+        if bytes < 1024 {
+            return "\(bytes) B"
+        }
+        let kib = Double(bytes) / 1024.0
+        if kib < 1024.0 {
+            return String(format: "%.1f KiB", kib)
+        }
+        let mib = kib / 1024.0
+        return String(format: "%.1f MiB", mib)
+    }
+
+    private static func timestampSlug(for date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "HHmmss"
+        return formatter.string(from: date)
     }
 }
 

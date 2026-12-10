@@ -1,5 +1,7 @@
 import { existsSync } from "node:fs";
 import {
+  ATTACHMENT_MAX_PER_MESSAGE,
+  type AttachmentMetadata,
   type CodingSession,
   type EphemeralFrame,
   type EventFrame,
@@ -44,6 +46,7 @@ import {
   turnDraftSnapshotPayloadSchema,
 } from "@koto/protocol";
 import { createKotoError, KotoTransportError, sessionChannel } from "@koto/transport";
+import type { AttachmentManager } from "./attachment-manager.ts";
 import { buildHandoffBrief } from "./handoff-brief.ts";
 import {
   type HarnessAdapter,
@@ -51,6 +54,7 @@ import {
   type HarnessPermissionHandler,
   type HarnessPermissionRequest,
   HarnessProcessCrashError,
+  type HarnessPromptAttachment,
   type HarnessToolCallUpdate,
 } from "./harness/adapter.ts";
 import {
@@ -66,6 +70,7 @@ export const DEFAULT_SESSION_IDLE_UNLOAD_MS = 20 * 60 * 1000; // 20 minutes per 
 export interface SessionManagerOptions {
   readonly store: MachineStore;
   readonly worktrees?: WorktreeManager;
+  readonly attachments?: AttachmentManager;
   readonly adapters: ReadonlyMap<HarnessId, HarnessAdapter>;
   readonly defaultHarnessId?: HarnessId;
   readonly getMaxRuntimeMode: () => RuntimeMode;
@@ -221,6 +226,7 @@ function buildHarnessDecision(
 export class SessionManager {
   private readonly store: MachineStore;
   private readonly worktrees: WorktreeManager | undefined;
+  private readonly attachments: AttachmentManager | undefined;
   private readonly adapters: ReadonlyMap<HarnessId, HarnessAdapter>;
   private readonly defaultHarnessId: HarnessId;
   private readonly getMaxRuntimeMode: () => RuntimeMode;
@@ -244,6 +250,7 @@ export class SessionManager {
   constructor(options: SessionManagerOptions) {
     this.store = options.store;
     this.worktrees = options.worktrees;
+    this.attachments = options.attachments;
     this.adapters = options.adapters;
     this.defaultHarnessId = options.defaultHarnessId ?? "antigravity";
     this.getMaxRuntimeMode = options.getMaxRuntimeMode;
@@ -623,10 +630,14 @@ export class SessionManager {
     let initialTurn: SessionTurn | undefined;
     let sessionSeq = session.sessionSeq;
 
-    if (params.prompt !== undefined) {
+    if (
+      params.prompt !== undefined ||
+      (params.attachmentIds !== undefined && params.attachmentIds.length > 0)
+    ) {
       const promptRes = await this.promptSession({
         sessionId: session.sessionId,
-        prompt: params.prompt,
+        prompt: params.prompt ?? "",
+        ...(params.attachmentIds !== undefined ? { attachmentIds: params.attachmentIds } : {}),
         runtimeMode,
         interactionMode,
       });
@@ -952,13 +963,54 @@ export class SessionManager {
     const interactionMode = params.interactionMode ?? session.interactionMode;
     this.assertRuntimeModeAllowed(runtimeMode, session.origin, session.projectId);
 
+    const attachmentIds = params.attachmentIds ?? [];
+    if (params.prompt.trim().length === 0 && attachmentIds.length === 0) {
+      throw new KotoTransportError(
+        createKotoError(
+          "invalid_request",
+          "Prompt text or at least one attachment is required",
+          false,
+        ),
+      );
+    }
+    if (attachmentIds.length > ATTACHMENT_MAX_PER_MESSAGE) {
+      throw new KotoTransportError(
+        createKotoError(
+          "invalid_request",
+          `A single message can include at most ${ATTACHMENT_MAX_PER_MESSAGE} attachments`,
+          false,
+          {
+            reason: "too_many_attachments",
+            maxCount: ATTACHMENT_MAX_PER_MESSAGE,
+            actualCount: attachmentIds.length,
+          },
+        ),
+      );
+    }
+
+    let resolvedAttachmentsMeta: AttachmentMetadata[] | undefined;
+    if (attachmentIds.length > 0) {
+      if (this.attachments === undefined) {
+        throw new KotoTransportError(
+          createKotoError("invalid_request", "Attachments are not enabled on this machine", false),
+        );
+      }
+      const resolved = this.attachments.resolveForTurn(attachmentIds);
+      resolvedAttachmentsMeta = resolved.map((r) => r.metadata);
+    }
+
     const activeDraft = this.activeDrafts.get(session.sessionId);
     const hasActiveTurn = activeDraft !== undefined || session.activeTurnId !== undefined;
 
     const adapter = this.getAdapterOrThrow(session.harnessId);
 
-    // If a turn is active and the adapter supports native steerTurn, steer in place without starting a concurrent turn
-    if (hasActiveTurn && session.capabilities.steerTurn && adapter.steerTurn !== undefined) {
+    // If a turn is active and the adapter supports native steerTurn, steer in place without starting a concurrent turn (text-only)
+    if (
+      hasActiveTurn &&
+      attachmentIds.length === 0 &&
+      session.capabilities.steerTurn &&
+      adapter.steerTurn !== undefined
+    ) {
       if (activeDraft !== undefined) {
         await activeDraft.dispatchReady;
       }
@@ -1011,6 +1063,7 @@ export class SessionManager {
     const outcome = this.store.enqueueSessionTurn({
       sessionId: session.sessionId,
       prompt: params.prompt,
+      ...(resolvedAttachmentsMeta !== undefined ? { attachments: resolvedAttachmentsMeta } : {}),
       runtimeMode,
       interactionMode,
       queued: shouldQueue,
@@ -1783,11 +1836,32 @@ export class SessionManager {
         throw new Error("Harness session ID is missing after load/resume");
       }
 
+      let harnessAttachments: HarnessPromptAttachment[] | undefined;
+      if (
+        turn.attachments !== undefined &&
+        turn.attachments.length > 0 &&
+        this.attachments !== undefined
+      ) {
+        const resolved = this.attachments.resolveForTurn(
+          turn.attachments.map((a) => a.attachmentId),
+        );
+        harnessAttachments = resolved.map((r) => ({
+          attachmentId: r.metadata.attachmentId,
+          filename: r.metadata.filename,
+          mimeType: r.metadata.mimeType,
+          kind: r.metadata.kind,
+          sizeBytes: r.metadata.sizeBytes,
+          filePath: r.filePath,
+          ...(r.metadata.textPreview !== undefined ? { textPreview: r.metadata.textPreview } : {}),
+        }));
+      }
+
       const promptPromise = adapter.prompt(
         {
           sessionId: session.sessionId,
           harnessSessionId: session.harnessSessionId,
           prompt: turn.prompt,
+          ...(harnessAttachments !== undefined ? { attachments: harnessAttachments } : {}),
           runtimeMode: effectiveRuntimeMode,
           interactionMode: turn.interactionMode,
         },

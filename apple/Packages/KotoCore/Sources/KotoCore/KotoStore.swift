@@ -84,6 +84,7 @@ public final class KotoStore {
 
     @ObservationIgnored private let router: ConnectionRouter?
     @ObservationIgnored private let cache: KotoCacheDatabase?
+    @ObservationIgnored private let attachmentClient: KotoAttachmentClient
     @ObservationIgnored private var ephemeralBatcher: EphemeralStreamBatcher?
     @ObservationIgnored private var routerEventsTask: Task<Void, Never>?
     @ObservationIgnored private var machineConfigTask: Task<Void, Never>?
@@ -96,10 +97,12 @@ public final class KotoStore {
     public init(
         router: ConnectionRouter? = nil,
         cache: KotoCacheDatabase? = nil,
+        attachmentClient: KotoAttachmentClient? = nil,
         ephemeralFlushInterval: Duration = .milliseconds(16)
     ) {
         self.router = router
         self.cache = cache
+        self.attachmentClient = attachmentClient ?? KotoAttachmentClient()
 
         // Hydrate immediately from GRDB cache for zero-latency cold start
         if let cache, let hydrated = try? cache.loadHydrationState() {
@@ -441,9 +444,11 @@ public final class KotoStore {
         worktreeId: String? = nil,
         createWorktree: KotoSessionCreateWorktreeSpec? = nil,
         prompt: String? = nil,
+        attachments: [KotoAttachmentMetadata] = [],
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoCodingSession {
         let router = try requireWritableRouter()
+        let attachmentIds = attachments.isEmpty ? nil : attachments.map(\.attachmentId)
         let result = try await router.createSession(
             KotoSessionCreateParams(
                 projectId: projectId,
@@ -453,7 +458,8 @@ public final class KotoStore {
                 interactionMode: interactionMode,
                 worktreeId: worktreeId,
                 createWorktree: createWorktree,
-                prompt: prompt
+                prompt: prompt,
+                attachmentIds: attachmentIds
             ),
             clientActionId: clientActionId
         )
@@ -501,6 +507,97 @@ public final class KotoStore {
         return result
     }
 
+    @discardableResult
+    public func uploadAttachment(
+        data: Data,
+        filename: String,
+        mimeType: String,
+        source: KotoAttachmentSource? = nil
+    ) async throws -> KotoAttachmentMetadata {
+        _ = try requireWritableRouter()
+        return try await attachmentClient.upload(
+            data: data,
+            filename: filename,
+            mimeType: mimeType,
+            source: source
+        )
+    }
+
+    public func fetchAttachmentData(
+        for attachment: KotoAttachmentMetadata
+    ) async throws -> AttachmentDownloadResult {
+        if attachment.status == .expired {
+            return .expired(metadata: attachment)
+        }
+        if let cached = await attachmentClient.cachedData(for: attachment.attachmentId) {
+            return .available(data: cached, contentType: attachment.mimeType)
+        }
+        guard !isReadOnly else {
+            throw KotoCoreError.readOnlyDisconnected
+        }
+        let result = try await attachmentClient.download(attachmentId: attachment.attachmentId)
+        if case .expired(let updatedMetadata) = result {
+            markAttachmentExpiredInMemory(
+                attachmentId: attachment.attachmentId,
+                updatedMetadata: updatedMetadata
+            )
+        }
+        return result
+    }
+
+    public func cachedAttachmentData(for attachmentId: String) async -> Data? {
+        await attachmentClient.cachedData(for: attachmentId)
+    }
+
+    private func markAttachmentExpiredInMemory(
+        attachmentId: String,
+        updatedMetadata: KotoAttachmentMetadata?
+    ) {
+        let nowIso = ISO8601DateFormatter().string(from: Date())
+        for (sessionId, var detail) in sessionDetailsById {
+            var changed = false
+            for idx in detail.transcript.indices {
+                if case .userMessage(let text, var atts, let actionId, let deliveryState) = detail.transcript[idx].kind {
+                    var attChanged = false
+                    for attIdx in atts.indices where atts[attIdx].attachmentId == attachmentId {
+                        if let updatedMetadata {
+                            atts[attIdx] = updatedMetadata
+                        } else {
+                            let old = atts[attIdx]
+                            atts[attIdx] = KotoAttachmentMetadata(
+                                attachmentId: old.attachmentId,
+                                filename: old.filename,
+                                mimeType: old.mimeType,
+                                kind: old.kind,
+                                source: old.source,
+                                sizeBytes: old.sizeBytes,
+                                sha256: old.sha256,
+                                status: .expired,
+                                textPreview: old.textPreview,
+                                createdAt: old.createdAt,
+                                expiresAt: old.expiresAt,
+                                expiredAt: old.expiredAt ?? nowIso
+                            )
+                        }
+                        attChanged = true
+                    }
+                    if attChanged {
+                        detail.transcript[idx].kind = .userMessage(
+                            text: text,
+                            attachments: atts,
+                            clientActionId: actionId,
+                            deliveryState: deliveryState
+                        )
+                        changed = true
+                    }
+                }
+            }
+            if changed {
+                sessionDetailsById[sessionId] = detail
+            }
+        }
+    }
+
     /// Sends a user prompt to a Coding Session.
     ///
     /// This is the ONLY operation that inserts a local pending UI placeholder (keyed by `clientActionId`).
@@ -510,6 +607,7 @@ public final class KotoStore {
     public func sendPrompt(
         sessionId: String,
         prompt: String,
+        attachments: [KotoAttachmentMetadata] = [],
         runtimeMode: KotoRuntimeMode? = nil,
         interactionMode: KotoInteractionMode? = nil,
         clientActionId: String = UUID().uuidString
@@ -526,7 +624,12 @@ public final class KotoStore {
                     seq: nil,
                     turnId: nil,
                     timestamp: now,
-                    kind: .userMessage(text: prompt, clientActionId: clientActionId, deliveryState: .pending)
+                    kind: .userMessage(
+                        text: prompt,
+                        attachments: attachments,
+                        clientActionId: clientActionId,
+                        deliveryState: .pending
+                    )
                 )
             )
             sessionDetailsById[sessionId] = detail
@@ -535,11 +638,14 @@ public final class KotoStore {
         // Clear composer draft on send
         setComposerDraft("", for: sessionId)
 
+        let attachmentIds = attachments.isEmpty ? nil : attachments.map(\.attachmentId)
+
         do {
             let result = try await router.promptSession(
                 KotoSessionPromptParams(
                     sessionId: sessionId,
                     prompt: prompt,
+                    attachmentIds: attachmentIds,
                     runtimeMode: runtimeMode,
                     interactionMode: interactionMode
                 ),
@@ -809,7 +915,7 @@ public final class KotoStore {
 
         // Preserve any local unconfirmed pending/failed bubbles whose clientActionId is not yet in snapshot events
         let existingPendingOrFailed: [TranscriptEntry] = (sessionDetailsById[sessionId]?.transcript ?? []).filter { entry in
-            if case .userMessage(_, _, let state) = entry.kind {
+            if case .userMessage(_, _, _, let state) = entry.kind {
                 if case .confirmed = state { return false }
                 return true
             }
@@ -983,10 +1089,11 @@ public final class KotoStore {
         guard var detail = sessionDetailsById[sessionId] else { return }
         let targetId = Self.actionEntryId(clientActionId)
         guard let index = detail.transcript.firstIndex(where: { $0.id == targetId }) else { return }
-        if case .userMessage(let text, let actionId, let state) = detail.transcript[index].kind,
+        if case .userMessage(let text, let attachments, let actionId, let state) = detail.transcript[index].kind,
            case .pending = state {
             detail.transcript[index].kind = .userMessage(
                 text: text,
+                attachments: attachments,
                 clientActionId: actionId,
                 deliveryState: .failed(error)
             )
@@ -1175,6 +1282,7 @@ public final class KotoStore {
             guard let payload = try? KotoJSONCodec.decode(KotoSessionUserMessagePayload.self, from: frame.payload) else {
                 return
             }
+            let attachments = payload.attachments ?? []
             let actionId = payload.clientActionId ?? frame.clientActionId
             if let actionId {
                 let targetId = Self.actionEntryId(actionId)
@@ -1185,6 +1293,7 @@ public final class KotoStore {
                     detail.transcript[existingIndex].timestamp = frame.timestamp
                     detail.transcript[existingIndex].kind = .userMessage(
                         text: payload.text,
+                        attachments: attachments,
                         clientActionId: actionId,
                         deliveryState: .confirmed(seq: frame.seq)
                     )
@@ -1200,6 +1309,7 @@ public final class KotoStore {
                     timestamp: frame.timestamp,
                     kind: .userMessage(
                         text: payload.text,
+                        attachments: attachments,
                         clientActionId: actionId,
                         deliveryState: .confirmed(seq: frame.seq)
                     )

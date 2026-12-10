@@ -1,3 +1,4 @@
+import AppKit
 import KotoCore
 import KotoDesign
 import KotoProtocol
@@ -5,16 +6,17 @@ import SwiftUI
 
 /// Bottom floating minimalist composer shell wrapped in native macOS 26 Liquid Glass.
 /// Preserves draft text across disconnects, exposes ceiling-enforced RuntimeMode × InteractionMode
-/// controls, and supports one-click turn cancellation plus next-turn queueing.
+/// controls, supports file/screenshot/`> 32 KiB` text attachments, and supports one-click turn cancellation plus next-turn queueing.
 struct KotoFloatingComposerView: View {
     @Bindable var model: KotoMacWorkbenchModel
     @FocusState private var isFocused: Bool
+    @State private var pasteKeyMonitor: Any?
 
     var body: some View {
         let gate = model.composerGate
         let draftBinding = Binding<String>(
             get: { model.currentDraftText },
-            set: { model.currentDraftText = $0 }
+            set: { model.handleDraftTextChange($0) }
         )
 
         VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
@@ -58,7 +60,31 @@ struct KotoFloatingComposerView: View {
                 .padding(.horizontal, 4)
             }
 
+            if !model.currentPendingAttachments.isEmpty || model.isUploadingAttachments {
+                pendingAttachmentsStrip
+            }
+
             HStack(alignment: .bottom, spacing: KotoDesignTokens.Spacing.sm) {
+                Button {
+                    model.chooseAttachmentsFromPanel()
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(
+                            canAddMoreAttachments(gate: gate)
+                                ? KotoDesignTokens.Colors.textSecondary
+                                : KotoDesignTokens.Colors.textTertiary
+                        )
+                        .frame(width: 28, height: 28)
+                        .background(
+                            Circle()
+                                .fill(KotoDesignTokens.Colors.surfaceSubtle)
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(!canAddMoreAttachments(gate: gate))
+                .help(attachButtonHelp(gate: gate))
+
                 TextField(gate.placeholder, text: draftBinding, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(KotoDesignTokens.Typography.body)
@@ -130,6 +156,124 @@ struct KotoFloatingComposerView: View {
         .kotoFloatingComposerGlass(cornerRadius: KotoDesignTokens.Radius.pill)
         .shadow(color: Color.black.opacity(0.08), radius: 16, y: 6)
         .frame(maxWidth: 760)
+        .onAppear {
+            installPasteMonitorIfNeeded()
+        }
+        .onDisappear {
+            removePasteMonitor()
+        }
+    }
+
+    // MARK: - Pending Attachment Chips
+
+    private var pendingAttachmentsStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: KotoDesignTokens.Spacing.sm) {
+                ForEach(model.currentPendingAttachments, id: \.attachmentId) { attachment in
+                    pendingAttachmentChip(attachment)
+                }
+
+                if model.isUploadingAttachments {
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text("上传中…")
+                            .font(KotoDesignTokens.Typography.rowMeta)
+                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                            .fill(KotoDesignTokens.Colors.surfaceSubtle)
+                    )
+                }
+            }
+        }
+    }
+
+    private func pendingAttachmentChip(_ attachment: KotoAttachmentMetadata) -> some View {
+        HStack(spacing: 6) {
+            if attachment.kind == .image,
+               let data = model.attachmentDataCacheById[attachment.attachmentId],
+               let nsImage = NSImage(data: data) {
+                Image(nsImage: nsImage)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 22, height: 22)
+                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            } else {
+                Image(systemName: attachment.kind == .text ? "doc.text" : "paperclip")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(KotoDesignTokens.accentColor)
+            }
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(attachment.filename)
+                    .font(KotoDesignTokens.Typography.caption)
+                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: 140, alignment: .leading)
+
+                Text(KotoAttachmentComposerPolicy.formatByteSize(attachment.sizeBytes))
+                    .font(KotoDesignTokens.Typography.monoCaption)
+                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+            }
+
+            Button {
+                model.removePendingAttachment(attachment.attachmentId)
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+            }
+            .buttonStyle(.plain)
+            .help("移除附件")
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                .fill(KotoDesignTokens.Colors.surfaceElevated)
+        )
+    }
+
+    private func canAddMoreAttachments(gate: KotoComposerGateState) -> Bool {
+        !gate.isReadOnly && model.currentPendingAttachments.count < KotoAttachmentLimits.maxPerMessage
+    }
+
+    private func attachButtonHelp(gate: KotoComposerGateState) -> String {
+        if gate.isReadOnly {
+            return "本机 Machine 离线，暂不可上传附件"
+        }
+        if model.currentPendingAttachments.count >= KotoAttachmentLimits.maxPerMessage {
+            return "已达单条消息 5 个附件上限"
+        }
+        return "添加附件（单文件 ≤ 10 MiB，支持粘贴截图与 > 32 KiB 文本）"
+    }
+
+    private func installPasteMonitorIfNeeded() {
+        guard pasteKeyMonitor == nil else { return }
+        pasteKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard isFocused,
+                  flags == .command,
+                  event.charactersIgnoringModifiers?.lowercased() == "v" else {
+                return event
+            }
+            if model.handlePasteFromClipboard() {
+                return nil
+            }
+            return event
+        }
+    }
+
+    private func removePasteMonitor() {
+        if let monitor = pasteKeyMonitor {
+            NSEvent.removeMonitor(monitor)
+            pasteKeyMonitor = nil
+        }
     }
 
     // MARK: - Queued Turns Strip

@@ -61,6 +61,109 @@ public enum KotoJSONValue: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoAttachmentKind: Codable, Sendable, Equatable {
+    case image
+    case text
+    case file
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "image":
+            self = .image
+        case "text":
+            self = .text
+        case "file":
+            self = .file
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .image:
+            try container.encode("image")
+        case .text:
+            try container.encode("text")
+        case .file:
+            try container.encode("file")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoAttachmentSource: Codable, Sendable, Equatable {
+    case upload
+    case pasteImage
+    case pasteText
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "upload":
+            self = .upload
+        case "paste_image":
+            self = .pasteImage
+        case "paste_text":
+            self = .pasteText
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .upload:
+            try container.encode("upload")
+        case .pasteImage:
+            try container.encode("paste_image")
+        case .pasteText:
+            try container.encode("paste_text")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoAttachmentStatus: Codable, Sendable, Equatable {
+    case available
+    case expired
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "available":
+            self = .available
+        case "expired":
+            self = .expired
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .available:
+            try container.encode("available")
+        case .expired:
+            try container.encode("expired")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoAuthorizationLevel: Codable, Sendable, Equatable {
     case contextOnly
     case readOnly
@@ -1330,6 +1433,72 @@ public enum KotoWorktreeStatus: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoAttachmentErrorResponse: Codable, Sendable, Equatable {
+    public let error: KotoError
+    public let attachment: KotoAttachmentMetadata?
+
+    public init(
+        error: KotoError,
+        attachment: KotoAttachmentMetadata? = nil
+    ) {
+        self.error = error
+        self.attachment = attachment
+    }
+}
+
+public struct KotoAttachmentMetadata: Codable, Sendable, Equatable {
+    public let attachmentId: String
+    public let filename: String
+    public let mimeType: String
+    public let kind: KotoAttachmentKind
+    public let source: KotoAttachmentSource?
+    public let sizeBytes: Int
+    public let sha256: String
+    public let status: KotoAttachmentStatus
+    public let textPreview: String?
+    public let createdAt: String
+    public let expiresAt: String
+    public let expiredAt: String?
+
+    public init(
+        attachmentId: String,
+        filename: String,
+        mimeType: String,
+        kind: KotoAttachmentKind,
+        source: KotoAttachmentSource? = nil,
+        sizeBytes: Int,
+        sha256: String,
+        status: KotoAttachmentStatus,
+        textPreview: String? = nil,
+        createdAt: String,
+        expiresAt: String,
+        expiredAt: String? = nil
+    ) {
+        self.attachmentId = attachmentId
+        self.filename = filename
+        self.mimeType = mimeType
+        self.kind = kind
+        self.source = source
+        self.sizeBytes = sizeBytes
+        self.sha256 = sha256
+        self.status = status
+        self.textPreview = textPreview
+        self.createdAt = createdAt
+        self.expiresAt = expiresAt
+        self.expiredAt = expiredAt
+    }
+}
+
+public struct KotoAttachmentUploadResponse: Codable, Sendable, Equatable {
+    public let attachment: KotoAttachmentMetadata
+
+    public init(
+        attachment: KotoAttachmentMetadata
+    ) {
+        self.attachment = attachment
+    }
+}
+
 public struct KotoCodingSession: Codable, Sendable, Equatable {
     public let sessionId: String
     public let projectId: String
@@ -2593,6 +2762,7 @@ public struct KotoSessionCreateParams: Codable, Sendable, Equatable {
     public let worktreeId: String?
     public let createWorktree: KotoSessionCreateWorktreeSpec?
     public let prompt: String?
+    public let attachmentIds: [String]?
 
     public init(
         projectId: String,
@@ -2604,7 +2774,8 @@ public struct KotoSessionCreateParams: Codable, Sendable, Equatable {
         handoffFromSessionId: String? = nil,
         worktreeId: String? = nil,
         createWorktree: KotoSessionCreateWorktreeSpec? = nil,
-        prompt: String? = nil
+        prompt: String? = nil,
+        attachmentIds: [String]? = nil
     ) {
         self.projectId = projectId
         self.harnessId = harnessId
@@ -2616,6 +2787,7 @@ public struct KotoSessionCreateParams: Codable, Sendable, Equatable {
         self.worktreeId = worktreeId
         self.createWorktree = createWorktree
         self.prompt = prompt
+        self.attachmentIds = attachmentIds
     }
 }
 
@@ -3069,17 +3241,20 @@ public struct KotoSessionPlanUpdatedPayload: Codable, Sendable, Equatable {
 public struct KotoSessionPromptParams: Codable, Sendable, Equatable {
     public let sessionId: String
     public let prompt: String
+    public let attachmentIds: [String]?
     public let runtimeMode: KotoRuntimeMode?
     public let interactionMode: KotoInteractionMode?
 
     public init(
         sessionId: String,
         prompt: String,
+        attachmentIds: [String]? = nil,
         runtimeMode: KotoRuntimeMode? = nil,
         interactionMode: KotoInteractionMode? = nil
     ) {
         self.sessionId = sessionId
         self.prompt = prompt
+        self.attachmentIds = attachmentIds
         self.runtimeMode = runtimeMode
         self.interactionMode = interactionMode
     }
@@ -3479,6 +3654,7 @@ public struct KotoSessionTurn: Codable, Sendable, Equatable {
     public let sessionId: String
     public let status: KotoTurnStatus
     public let prompt: String
+    public let attachments: [KotoAttachmentMetadata]?
     public let runtimeMode: KotoRuntimeMode
     public let interactionMode: KotoInteractionMode
     public let clientActionId: String?
@@ -3493,6 +3669,7 @@ public struct KotoSessionTurn: Codable, Sendable, Equatable {
         sessionId: String,
         status: KotoTurnStatus,
         prompt: String,
+        attachments: [KotoAttachmentMetadata]? = nil,
         runtimeMode: KotoRuntimeMode,
         interactionMode: KotoInteractionMode,
         clientActionId: String? = nil,
@@ -3506,6 +3683,7 @@ public struct KotoSessionTurn: Codable, Sendable, Equatable {
         self.sessionId = sessionId
         self.status = status
         self.prompt = prompt
+        self.attachments = attachments
         self.runtimeMode = runtimeMode
         self.interactionMode = interactionMode
         self.clientActionId = clientActionId
@@ -3585,6 +3763,7 @@ public struct KotoSessionUserMessagePayload: Codable, Sendable, Equatable {
     public let sessionId: String
     public let turnId: String
     public let text: String
+    public let attachments: [KotoAttachmentMetadata]?
     public let steered: Bool?
     public let clientActionId: String?
 
@@ -3592,12 +3771,14 @@ public struct KotoSessionUserMessagePayload: Codable, Sendable, Equatable {
         sessionId: String,
         turnId: String,
         text: String,
+        attachments: [KotoAttachmentMetadata]? = nil,
         steered: Bool? = nil,
         clientActionId: String? = nil
     ) {
         self.sessionId = sessionId
         self.turnId = turnId
         self.text = text
+        self.attachments = attachments
         self.steered = steered
         self.clientActionId = clientActionId
     }

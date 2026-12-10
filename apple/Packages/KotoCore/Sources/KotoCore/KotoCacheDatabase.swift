@@ -270,7 +270,7 @@ public final class KotoCacheDatabase: Sendable {
         persistable.activeDraft = nil
         // Strip transient pending-only bubbles from persisted cache; only confirmed/authoritative transcript stays.
         persistable.transcript = detail.transcript.filter { entry in
-            if case .userMessage(_, _, let state) = entry.kind {
+            if case .userMessage(_, _, _, let state) = entry.kind {
                 if case .confirmed = state { return true }
                 return false
             }

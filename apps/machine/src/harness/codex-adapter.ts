@@ -519,11 +519,29 @@ export class CodexHarnessAdapter implements HarnessAdapter {
 
     try {
       const policy = deriveCodexPolicy(input.runtimeMode, input.interactionMode, proc.cwd);
+      const turnInput: Array<Record<string, unknown>> = [];
+      if (input.prompt.length > 0) {
+        turnInput.push({ type: "text", text: input.prompt, text_elements: [] });
+      }
+      for (const attachment of input.attachments ?? []) {
+        if (attachment.kind === "image" && proc.capabilities.imageInput) {
+          turnInput.push({ type: "localImage", path: attachment.filePath });
+        } else {
+          turnInput.push({
+            type: "text",
+            text: `[Attachment: ${attachment.filename} (${attachment.mimeType}, ${attachment.sizeBytes} bytes) at ${attachment.filePath}]`,
+            text_elements: [],
+          });
+        }
+      }
+      if (turnInput.length === 0) {
+        turnInput.push({ type: "text", text: "", text_elements: [] });
+      }
       const startResponse = await proc.client.request<CodexTurnStartResponse>(
         "turn/start",
         {
           threadId: input.harnessSessionId,
-          input: [{ type: "text", text: input.prompt, text_elements: [] }],
+          input: turnInput,
           cwd: proc.cwd,
           approvalPolicy: policy.approvalPolicy,
           sandboxPolicy: policy.sandboxPolicy,

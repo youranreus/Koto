@@ -4,6 +4,7 @@ import KotoCore
 import KotoDesign
 import KotoProtocol
 import Observation
+import UniformTypeIdentifiers
 
 enum DraftWorktreeMode: String, CaseIterable, Identifiable, Sendable {
     case mainWorkspace
@@ -81,6 +82,15 @@ final class KotoMacWorkbenchModel {
     var isTerminalDrawerOpen: Bool = false
     var terminalDrawerHeight: CGFloat = 260
     @ObservationIgnored private var terminalControllersBySessionId: [String: KotoTerminalSessionController] = [:]
+
+    // MARK: - Composer & Message Stream Attachments State
+
+    var pendingAttachmentsByDraftKey: [String: [KotoAttachmentMetadata]] = [:]
+    var pendingUploadCount: Int = 0
+    var attachmentDataCacheById: [String: Data] = [:]
+    var attachmentExpiredIds: Set<String> = []
+    var loadingAttachmentIds: Set<String> = []
+    var previewingAttachment: KotoAttachmentMetadata?
 
     init(store: KotoStore) {
         self.store = store
@@ -187,6 +197,15 @@ final class KotoMacWorkbenchModel {
         set { store.setComposerDraft(newValue, for: composerTarget.draftKey) }
     }
 
+    var currentPendingAttachments: [KotoAttachmentMetadata] {
+        get { pendingAttachmentsByDraftKey[composerTarget.draftKey] ?? [] }
+        set { pendingAttachmentsByDraftKey[composerTarget.draftKey] = newValue }
+    }
+
+    var isUploadingAttachments: Bool {
+        pendingUploadCount > 0
+    }
+
     var effectiveMaxRuntimeMode: KotoRuntimeMode {
         KotoStrategyPolicy.effectiveMaxRuntimeMode(
             machineMax: store.machineConfig?.maxRuntimeMode,
@@ -225,7 +244,9 @@ final class KotoMacWorkbenchModel {
             isSubmitting: isSubmitting,
             isRunningTurn: isActiveSessionRunning,
             supportsSteerTurn: supportsSteerTurn,
-            queuedTurnCount: queuedTurnCount
+            queuedTurnCount: queuedTurnCount,
+            pendingAttachmentCount: currentPendingAttachments.count,
+            isUploadingAttachments: isUploadingAttachments
         )
     }
 
@@ -360,7 +381,9 @@ final class KotoMacWorkbenchModel {
 
     func submitComposer() {
         let prompt = currentDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard composerGate.canSend, !prompt.isEmpty else { return }
+        let draftKey = composerTarget.draftKey
+        let attachments = pendingAttachmentsByDraftKey[draftKey] ?? []
+        guard composerGate.canSend, (!prompt.isEmpty || !attachments.isEmpty) else { return }
 
         inlineErrorMessage = nil
         isSubmitting = true
@@ -370,14 +393,25 @@ final class KotoMacWorkbenchModel {
             do {
                 switch composerTarget {
                 case .existingSession(let sessionId):
-                    _ = try await store.sendPrompt(sessionId: sessionId, prompt: prompt)
+                    pendingAttachmentsByDraftKey[draftKey] = []
+                    do {
+                        _ = try await store.sendPrompt(
+                            sessionId: sessionId,
+                            prompt: prompt,
+                            attachments: attachments
+                        )
+                    } catch {
+                        if (pendingAttachmentsByDraftKey[draftKey] ?? []).isEmpty {
+                            pendingAttachmentsByDraftKey[draftKey] = attachments
+                        }
+                        throw error
+                    }
 
                 case .newSession(let projectId):
                     guard let projectId else {
                         inlineErrorMessage = "请先登记并选择本机 Project"
                         return
                     }
-                    let draftKey = composerTarget.draftKey
                     let rawDraft = currentDraftText
                     let clampedRuntimeMode = KotoStrategyPolicy.clamped(
                         draftRuntimeMode,
@@ -420,18 +454,28 @@ final class KotoMacWorkbenchModel {
                         createWorktree: targetCreateWorktree,
                         prompt: nil
                     )
-                    // Transfer the draft to the newly created session so mid-flight failures
+                    // Transfer the draft & pending attachments to the newly created session so mid-flight failures
                     // during openSession/sendPrompt never lose the user's input.
                     store.setComposerDraft(rawDraft, for: session.sessionId)
+                    pendingAttachmentsByDraftKey[session.sessionId] = attachments
+                    pendingAttachmentsByDraftKey[draftKey] = []
                     selectedSessionId = session.sessionId
                     isComposingNewSession = false
                     do {
                         try await store.openSession(session.sessionId)
-                        _ = try await store.sendPrompt(sessionId: session.sessionId, prompt: prompt)
+                        _ = try await store.sendPrompt(
+                            sessionId: session.sessionId,
+                            prompt: prompt,
+                            attachments: attachments
+                        )
+                        pendingAttachmentsByDraftKey[session.sessionId] = []
                         store.setComposerDraft("", for: draftKey)
                     } catch {
                         if store.composerDraft(for: session.sessionId).isEmpty {
                             store.setComposerDraft(rawDraft, for: session.sessionId)
+                        }
+                        if (pendingAttachmentsByDraftKey[session.sessionId] ?? []).isEmpty {
+                            pendingAttachmentsByDraftKey[session.sessionId] = attachments
                         }
                         store.setComposerDraft("", for: draftKey)
                         throw error
@@ -441,6 +485,248 @@ final class KotoMacWorkbenchModel {
                 inlineErrorMessage = error.localizedDescription
             }
         }
+    }
+
+    // MARK: - Composer Attachments (File Picker, Paste Screenshot, >32 KiB Text Auto-Convert)
+
+    func chooseAttachmentsFromPanel() {
+        guard !store.isReadOnly else {
+            inlineErrorMessage = "本机 Machine 离线，暂不可上传附件"
+            return
+        }
+        let remaining = KotoAttachmentLimits.maxPerMessage - currentPendingAttachments.count
+        guard remaining > 0 else {
+            inlineErrorMessage = "单条消息最多附加 \(KotoAttachmentLimits.maxPerMessage) 个附件"
+            return
+        }
+
+        let panel = NSOpenPanel()
+        panel.title = "选择要附加的文件"
+        panel.message = "单个文件不超过 10 MiB，单条消息最多 5 个附件"
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        addAttachmentFiles(urls: panel.urls)
+    }
+
+    func addAttachmentFiles(urls: [URL]) {
+        guard !store.isReadOnly else {
+            inlineErrorMessage = "本机 Machine 离线，暂不可上传附件"
+            return
+        }
+        let targetKey = composerTarget.draftKey
+        var projectedCount = (pendingAttachmentsByDraftKey[targetKey] ?? []).count
+
+        for url in urls {
+            if projectedCount >= KotoAttachmentLimits.maxPerMessage {
+                inlineErrorMessage = "单条消息最多附加 \(KotoAttachmentLimits.maxPerMessage) 个附件，已忽略超出文件"
+                break
+            }
+            do {
+                let data = try Data(contentsOf: url)
+                if let validationError = KotoAttachmentComposerPolicy.validateAddition(
+                    currentCount: projectedCount,
+                    byteSize: data.count
+                ) {
+                    inlineErrorMessage = "\(url.lastPathComponent)：\(validationError)"
+                    continue
+                }
+                let mimeType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+                projectedCount += 1
+                uploadAndAttach(
+                    data: data,
+                    filename: url.lastPathComponent,
+                    mimeType: mimeType,
+                    source: .upload,
+                    draftKey: targetKey
+                )
+            } catch {
+                inlineErrorMessage = "无法读取文件 \(url.lastPathComponent)：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// Intercepts clipboard paste in the composer:
+    /// - Image/screenshot on pasteboard -> uploads as `image/png` attachment (`paste_image`).
+    /// - Plain text `> 32 KiB` -> automatically converts to `text/plain` attachment (`paste_text`).
+    /// Returns `true` if handled as an attachment, `false` to allow normal text paste.
+    @discardableResult
+    func handlePasteFromClipboard() -> Bool {
+        let pb = NSPasteboard.general
+
+        // 1. Check for pasted image/screenshot (only when there are no file URLs or plain small text taking precedence)
+        if let pngData = Self.extractPNGData(from: pb) {
+            guard !store.isReadOnly else {
+                inlineErrorMessage = "本机 Machine 离线，暂不可粘贴图片附件"
+                return true
+            }
+            let targetKey = composerTarget.draftKey
+            let count = (pendingAttachmentsByDraftKey[targetKey] ?? []).count
+            if let validationError = KotoAttachmentComposerPolicy.validateAddition(
+                currentCount: count,
+                byteSize: pngData.count
+            ) {
+                inlineErrorMessage = validationError
+                return true
+            }
+            uploadAndAttach(
+                data: pngData,
+                filename: KotoAttachmentComposerPolicy.makePastedImageFilename(),
+                mimeType: "image/png",
+                source: .pasteImage,
+                draftKey: targetKey
+            )
+            return true
+        }
+
+        // 2. Check for pasted plain text > 32 KiB -> auto-convert to text/plain attachment
+        if let pastedString = pb.string(forType: .string),
+           KotoAttachmentComposerPolicy.shouldConvertPastedTextToAttachment(pastedString) {
+            guard !store.isReadOnly else {
+                inlineErrorMessage = "本机 Machine 离线，超长文本（> 32 KiB）暂不可转为附件上传"
+                return true
+            }
+            let data = Data(pastedString.utf8)
+            let targetKey = composerTarget.draftKey
+            let count = (pendingAttachmentsByDraftKey[targetKey] ?? []).count
+            if let validationError = KotoAttachmentComposerPolicy.validateAddition(
+                currentCount: count,
+                byteSize: data.count
+            ) {
+                inlineErrorMessage = validationError
+                return true
+            }
+            uploadAndAttach(
+                data: data,
+                filename: KotoAttachmentComposerPolicy.makePastedTextFilename(),
+                mimeType: "text/plain",
+                source: .pasteText,
+                draftKey: targetKey
+            )
+            return true
+        }
+
+        return false
+    }
+
+    /// Safety net for Edit -> Paste or context-menu paste of > 32 KiB text directly into TextField.
+    func handleDraftTextChange(_ newValue: String) {
+        let oldValue = currentDraftText
+        let deltaBytes = newValue.utf8.count - oldValue.utf8.count
+        if deltaBytes > KotoAttachmentLimits.pasteTextThresholdBytes {
+            if store.isReadOnly {
+                inlineErrorMessage = "本机 Machine 离线，超长文本（> 32 KiB）暂不可转为附件上传"
+                return
+            }
+            let pastedText: String
+            if let pbStr = NSPasteboard.general.string(forType: .string),
+               KotoAttachmentComposerPolicy.shouldConvertPastedTextToAttachment(pbStr) {
+                pastedText = pbStr
+            } else {
+                pastedText = newValue
+            }
+            let data = Data(pastedText.utf8)
+            let targetKey = composerTarget.draftKey
+            let count = (pendingAttachmentsByDraftKey[targetKey] ?? []).count
+            if let validationError = KotoAttachmentComposerPolicy.validateAddition(
+                currentCount: count,
+                byteSize: data.count
+            ) {
+                inlineErrorMessage = validationError
+                return
+            }
+            uploadAndAttach(
+                data: data,
+                filename: KotoAttachmentComposerPolicy.makePastedTextFilename(),
+                mimeType: "text/plain",
+                source: .pasteText,
+                draftKey: targetKey
+            )
+            // Keep prior draft text intact instead of flooding the TextField
+            return
+        }
+        currentDraftText = newValue
+    }
+
+    func removePendingAttachment(_ attachmentId: String) {
+        let key = composerTarget.draftKey
+        var list = pendingAttachmentsByDraftKey[key] ?? []
+        list.removeAll { $0.attachmentId == attachmentId }
+        pendingAttachmentsByDraftKey[key] = list
+    }
+
+    private func uploadAndAttach(
+        data: Data,
+        filename: String,
+        mimeType: String,
+        source: KotoAttachmentSource,
+        draftKey: String
+    ) {
+        inlineErrorMessage = nil
+        pendingUploadCount += 1
+
+        Task {
+            defer { pendingUploadCount = max(0, pendingUploadCount - 1) }
+            do {
+                let metadata = try await store.uploadAttachment(
+                    data: data,
+                    filename: filename,
+                    mimeType: mimeType,
+                    source: source
+                )
+                attachmentDataCacheById[metadata.attachmentId] = data
+                var list = pendingAttachmentsByDraftKey[draftKey] ?? []
+                if list.count < KotoAttachmentLimits.maxPerMessage {
+                    list.append(metadata)
+                    pendingAttachmentsByDraftKey[draftKey] = list
+                }
+            } catch {
+                inlineErrorMessage = "上传附件 \(filename) 失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func loadAttachmentDataIfNeeded(for attachment: KotoAttachmentMetadata) {
+        let id = attachment.attachmentId
+        if attachment.status == .expired || attachmentExpiredIds.contains(id) {
+            attachmentExpiredIds.insert(id)
+            return
+        }
+        if attachmentDataCacheById[id] != nil || loadingAttachmentIds.contains(id) {
+            return
+        }
+        loadingAttachmentIds.insert(id)
+        Task {
+            defer { loadingAttachmentIds.remove(id) }
+            do {
+                let result = try await store.fetchAttachmentData(for: attachment)
+                switch result {
+                case .available(let data, _):
+                    attachmentDataCacheById[id] = data
+                case .expired:
+                    attachmentExpiredIds.insert(id)
+                    attachmentDataCacheById.removeValue(forKey: id)
+                case .notFound:
+                    attachmentExpiredIds.insert(id)
+                }
+            } catch {
+                // Offline or transient error: keep metadata card visible without crashing
+            }
+        }
+    }
+
+    private static func extractPNGData(from pasteboard: NSPasteboard) -> Data? {
+        if let png = pasteboard.data(forType: .png), !png.isEmpty {
+            return png
+        }
+        if let tiff = pasteboard.data(forType: .tiff),
+           let rep = NSBitmapImageRep(data: tiff),
+           let png = rep.representation(using: .png, properties: [:]) {
+            return png
+        }
+        return nil
     }
 
     func cancelActiveTurn() {

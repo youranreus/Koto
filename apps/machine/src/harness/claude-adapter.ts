@@ -496,11 +496,19 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       promptTimer.unref();
     }
 
+    const attachmentNotes = (input.attachments ?? []).map(
+      (att) =>
+        `[Attachment: ${att.filename} (${att.mimeType}, ${att.sizeBytes} bytes) at ${att.filePath}]`,
+    );
+    const combinedPrompt = [input.prompt, ...attachmentNotes]
+      .filter((s) => s.length > 0)
+      .join("\n\n");
+
     const userMessage: SDKUserMessage = {
       type: "user",
       message: {
         role: "user",
-        content: input.prompt,
+        content: combinedPrompt,
       },
       parent_tool_use_id: null,
       session_id: session.harnessSessionId,

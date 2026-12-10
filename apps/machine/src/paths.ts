@@ -60,7 +60,6 @@ export function ensureMachineDirectories(paths: MachinePaths): void {
     paths.runtimeDir,
     paths.worktreesDir,
     paths.cachesDir,
-    paths.tmpAttachmentsDir,
     paths.logsDir,
   ];
 
@@ -68,7 +67,12 @@ export function ensureMachineDirectories(paths: MachinePaths): void {
     mkdirSync(dir, { recursive: true, mode: 0o755 });
   }
 
-  const privateDirs = [paths.userdataDir, paths.secretsDir, paths.auditDir];
+  const privateDirs = [
+    paths.userdataDir,
+    paths.secretsDir,
+    paths.auditDir,
+    paths.tmpAttachmentsDir,
+  ];
   for (const dir of privateDirs) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     // Always enforce 0700 on every startup per ADR-0009

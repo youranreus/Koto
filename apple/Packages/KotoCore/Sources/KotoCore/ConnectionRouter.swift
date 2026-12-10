@@ -98,6 +98,7 @@ public struct ConnectionRouterConfiguration: Sendable, Equatable {
             "runtime-requests",
             "git-diff",
             "pty",
+            "attachments",
         ],
         deviceId: String? = nil,
         handshakeTimeout: Duration = .seconds(10),

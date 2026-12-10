@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   assertLoopbackUrl,
   type BearerAuthPolicy,
@@ -32,6 +33,7 @@ export interface LocalLoopbackServerOptions {
   readonly securityDecorator?: TransportSecurityDecorator;
   readonly handshake?: ServerHandshakeOptions | false;
   readonly maxPayloadBytes?: number;
+  readonly httpRequestHandler?: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
 }
 
 export interface LocalLoopbackListenResult {
@@ -81,6 +83,9 @@ export class LocalLoopbackServer extends WebSocketServerBase {
             }),
       defaultRole: "machine",
       maxPayloadBytes: options.maxPayloadBytes ?? MAX_TEXT_FRAME_BYTES,
+      ...(options.httpRequestHandler !== undefined
+        ? { httpRequestHandler: options.httpRequestHandler }
+        : {}),
     });
   }
 

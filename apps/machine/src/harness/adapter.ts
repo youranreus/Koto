@@ -1,4 +1,5 @@
 import type {
+  AttachmentKind,
   HarnessCapabilities,
   HarnessId,
   InteractionMode,
@@ -114,10 +115,21 @@ export interface HarnessExternalSessionInfo {
   readonly updatedAt?: string;
 }
 
+export interface HarnessPromptAttachment {
+  readonly attachmentId: string;
+  readonly filename: string;
+  readonly mimeType: string;
+  readonly kind: AttachmentKind;
+  readonly sizeBytes: number;
+  readonly filePath: string;
+  readonly textPreview?: string;
+}
+
 export interface HarnessPromptInput {
   readonly sessionId: string;
   readonly harnessSessionId: string;
   readonly prompt: string;
+  readonly attachments?: readonly HarnessPromptAttachment[];
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: InteractionMode;
 }

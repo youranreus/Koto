@@ -218,7 +218,7 @@ private func makeTestSession(
                 seq: nil,
                 turnId: nil,
                 timestamp: "2026-04-10T10:00:00Z",
-                kind: .userMessage(text: "Run suite", clientActionId: "act-1", deliveryState: .pending)
+                kind: .userMessage(text: "Run suite", attachments: [], clientActionId: "act-1", deliveryState: .pending)
             ),
             TranscriptEntry(
                 id: "seq:2",
@@ -279,7 +279,7 @@ private func makeTestSession(
                 seq: 1,
                 turnId: "turn-1",
                 timestamp: "2026-04-10T10:00:00Z",
-                kind: .userMessage(text: "Refactor", clientActionId: nil, deliveryState: .confirmed(seq: 1))
+                kind: .userMessage(text: "Refactor", attachments: [], clientActionId: nil, deliveryState: .confirmed(seq: 1))
             ),
             TranscriptEntry(
                 id: "seq:2",
@@ -468,4 +468,48 @@ private func makeTestSession(
         searchQuery: "claude"
     )
     #expect(filtered.flatMap(\.sessions).map(\.sessionId) == ["s-claude"])
+}
+
+@Test func attachmentComposerPolicyValidatesPasteThresholdCountAndSizeLimits() {
+    let atThreshold = String(repeating: "a", count: KotoAttachmentLimits.pasteTextThresholdBytes)
+    let overThreshold = atThreshold + "x"
+    #expect(KotoAttachmentComposerPolicy.shouldConvertPastedTextToAttachment(atThreshold) == false)
+    #expect(KotoAttachmentComposerPolicy.shouldConvertPastedTextToAttachment(overThreshold) == true)
+
+    #expect(KotoAttachmentComposerPolicy.validateAddition(currentCount: 0, byteSize: 1024) == nil)
+    #expect(KotoAttachmentComposerPolicy.validateAddition(currentCount: 5, byteSize: 1024) != nil)
+    #expect(KotoAttachmentComposerPolicy.validateAddition(currentCount: 0, byteSize: 0) != nil)
+    #expect(
+        KotoAttachmentComposerPolicy.validateAddition(
+            currentCount: 0,
+            byteSize: KotoAttachmentLimits.maxFileBytes + 1
+        ) != nil
+    )
+
+    let connected = ConnectionRouterState.connected(
+        ConnectedMachineInfo(
+            machineId: "m-1",
+            ownerId: "o-1",
+            epochId: "e-1",
+            protocolVersion: 1,
+            peerRole: .machine,
+            negotiatedCapabilities: ["attachments"]
+        )
+    )
+    let attachmentOnlyGate = KotoComposerGateState.evaluate(
+        connectionState: connected,
+        draftText: "",
+        target: .existingSession(sessionId: "s-1"),
+        pendingAttachmentCount: 1
+    )
+    #expect(attachmentOnlyGate.canSend == true)
+
+    let uploadingGate = KotoComposerGateState.evaluate(
+        connectionState: connected,
+        draftText: "",
+        target: .existingSession(sessionId: "s-1"),
+        pendingAttachmentCount: 1,
+        isUploadingAttachments: true
+    )
+    #expect(uploadingGate.canSend == false)
 }
