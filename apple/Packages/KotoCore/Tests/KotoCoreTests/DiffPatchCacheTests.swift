@@ -81,17 +81,18 @@ struct DiffPatchCacheTests {
     }
 
     @Test("DiffLineSelectionQuote formats and injects structured code quotes into composer draft")
-    func diffLineQuoteFormattingAndInjection() {
+    func diffLineQuoteFormattingAndInjection() throws {
         let quote = DiffLineSelectionQuote(
             path: "Sources/App.swift",
             startLine: 45,
             endLine: 42,
-            side: "additions",
+            side: .additions,
             snippet: "let x = 1\nlet y = 2",
             diffHash: "abc"
         )
         #expect(quote.startLine == 42)
         #expect(quote.endLine == 45)
+        #expect(quote.side == .additions)
         #expect(quote.displayBadge == "Sources/App.swift:L42-L45")
 
         let injectedEmpty = quote.injectIntoDraft("")
@@ -105,11 +106,17 @@ struct DiffPatchCacheTests {
             path: "Sources/Old.swift",
             startLine: 10,
             endLine: 10,
-            side: "deletions",
+            side: .deletions,
             snippet: "oldCall()"
         )
         #expect(oldSingleLine.displayBadge == "Sources/Old.swift:L10 (old)")
         #expect(oldSingleLine.formattedComposerQuote().contains("`Sources/Old.swift:L10` (old)"))
+
+        // Verify JSON decoding from @koto/diff-web bridge payload
+        let bridgeJSON = Data(#"{"path":"src/a.ts","startLine":3,"endLine":4,"side":"deletions","snippet":"old()"}"#.utf8)
+        let decoded = try JSONDecoder().decode(DiffLineSelectionQuote.self, from: bridgeJSON)
+        #expect(decoded.side == .deletions)
+        #expect(decoded.displayBadge == "src/a.ts:L3-L4 (old)")
     }
 
     @Test("KotoStore caches diff patches by diffHash and skips redundant RPCs")
@@ -164,12 +171,30 @@ struct DiffPatchCacheTests {
                         } else {
                             requestedHash = "hash-auto"
                         }
+                        let requestedScope: KotoGitFileScope
+                        let requestedScopeLabel: String
+                        if case .string(let s) = req.params?["scope"] {
+                            requestedScopeLabel = s
+                            switch s {
+                            case "staged":
+                                requestedScope = .staged
+                            case "unstaged":
+                                requestedScope = .unstaged
+                            case "all":
+                                requestedScope = .all
+                            default:
+                                requestedScope = .unknown(s)
+                            }
+                        } else {
+                            requestedScope = .all
+                            requestedScopeLabel = "all"
+                        }
                         let patchResult = KotoSessionDiffPatchResult(
                             sessionId: "sess-1",
-                            diffHash: requestedHash,
+                            diffHash: requestedScope == .all ? requestedHash : "computed-\(requestedScopeLabel)-\(count)",
                             path: "src/main.swift",
-                            scope: .all,
-                            patch: "diff --git a/src/main.swift b/src/main.swift\n+// call \(count)\n",
+                            scope: requestedScope,
+                            patch: "diff --git a/src/main.swift b/src/main.swift\n+// call \(count) (\(requestedScopeLabel))\n",
                             isBinary: false,
                             truncated: false,
                             byteLength: 60,
@@ -265,6 +290,34 @@ struct DiffPatchCacheTests {
         #expect(third.patch.contains("// call 2"))
         #expect(patchRequestCount.value == 2)
         #expect(store.diffPatchCacheMissCount == 2)
+
+        // Scoped fetches (.staged / .unstaged) keyed by summary diffHash cache separately and hit on repeat
+        let stagedFirst = try await store.fetchSessionDiffPatch(
+            sessionId: "sess-1",
+            diffHash: "summary-hash-1",
+            path: "src/main.swift",
+            scope: .staged
+        )
+        #expect(stagedFirst.patch.contains("(staged)"))
+        #expect(patchRequestCount.value == 3)
+
+        let unstagedFirst = try await store.fetchSessionDiffPatch(
+            sessionId: "sess-1",
+            diffHash: "summary-hash-1",
+            path: "src/main.swift",
+            scope: .unstaged
+        )
+        #expect(unstagedFirst.patch.contains("(unstaged)"))
+        #expect(patchRequestCount.value == 4)
+
+        let stagedSecond = try await store.fetchSessionDiffPatch(
+            sessionId: "sess-1",
+            diffHash: "summary-hash-1",
+            path: "src/main.swift",
+            scope: .staged
+        )
+        #expect(stagedSecond.patch == stagedFirst.patch)
+        #expect(patchRequestCount.value == 4)
 
         // File-level git action updates diffSummariesBySessionId
         let actionResult = try await store.performGitFileAction(

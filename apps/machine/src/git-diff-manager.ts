@@ -69,6 +69,10 @@ function sha256Hex(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
 }
 
+function formatEntryHashPart(entry: ParsedStatusEntry, fileDiffHash: string): string {
+  return `${entry.path}|${entry.status}|${entry.staged ? "S" : "-"}|${entry.unstaged ? "U" : "-"}|${fileDiffHash}`;
+}
+
 function normalizeRelativeRepoPath(rawPath: string, repoRoot: string): string {
   const trimmed = rawPath.trim();
   if (
@@ -299,7 +303,7 @@ export class GitDiffManager {
     }
   }
 
-  private resolveSessionWorkspace(sessionId: string): {
+  private resolveSessionWorkingDirectory(sessionId: string): {
     readonly sessionId: string;
     readonly cwd: string;
   } {
@@ -436,7 +440,7 @@ export class GitDiffManager {
   }
 
   async getSessionDiffSummary(sessionId: string): Promise<SessionDiffSummaryResult> {
-    const { cwd } = this.resolveSessionWorkspace(sessionId);
+    const { cwd } = this.resolveSessionWorkingDirectory(sessionId);
     const repo = await this.inspectRepo(cwd);
     const generatedAt = new Date().toISOString();
 
@@ -494,9 +498,7 @@ export class GitDiffManager {
       if (computed.patch.length > 0) {
         allPatches.push(computed.patch);
       }
-      hashParts.push(
-        `${entry.path}|${entry.status}|${entry.staged ? "S" : "-"}|${entry.unstaged ? "U" : "-"}|${computed.diffHash}`,
-      );
+      hashParts.push(formatEntryHashPart(entry, computed.diffHash));
 
       // Pre-populate per-file patch cache for immediate diffHash hits
       this.setCachedPatch({
@@ -549,7 +551,7 @@ export class GitDiffManager {
 
   async getSessionDiffPatch(params: SessionDiffPatchParams): Promise<SessionDiffPatchResult> {
     const scope: GitFileScope = params.scope ?? "all";
-    const { cwd } = this.resolveSessionWorkspace(params.sessionId);
+    const { cwd } = this.resolveSessionWorkingDirectory(params.sessionId);
 
     const repo = await this.inspectRepo(cwd);
     const normalizedPath =
@@ -616,6 +618,7 @@ export class GitDiffManager {
 
     // Whole-session patch for the requested scope
     const patches: string[] = [];
+    const hashParts: string[] = [];
     let anyBinary = false;
     for (const entry of entries) {
       const computed = await this.computeFilePatch(repo.repoRoot, repo.hasHead, entry, scope);
@@ -625,11 +628,12 @@ export class GitDiffManager {
       if (computed.patch.length > 0) {
         patches.push(computed.patch);
       }
+      hashParts.push(formatEntryHashPart(entry, computed.diffHash));
     }
 
     const combinedRaw = patches.join(patches.length > 1 ? "\n" : "");
     const { patch, truncated, byteLength } = truncatePatchUtf8(combinedRaw, this.maxPatchBytes);
-    const diffHash = sha256Hex(combinedRaw);
+    const diffHash = sha256Hex(hashParts.join("\n"));
 
     const result = sessionDiffPatchResultSchema.parse({
       sessionId: params.sessionId,
@@ -665,14 +669,19 @@ export class GitDiffManager {
       );
     }
 
-    const { cwd } = this.resolveSessionWorkspace(params.sessionId);
+    const { cwd } = this.resolveSessionWorkingDirectory(params.sessionId);
     const repo = await this.inspectRepo(cwd);
     if (!repo.isGitRepository) {
       throw new KotoTransportError(
-        createKotoError("invalid_request", "Session workspace is not a Git repository", false, {
-          sessionId: params.sessionId,
-          cwd,
-        }),
+        createKotoError(
+          "invalid_request",
+          "Session working directory is not a Git repository",
+          false,
+          {
+            sessionId: params.sessionId,
+            cwd,
+          },
+        ),
       );
     }
 

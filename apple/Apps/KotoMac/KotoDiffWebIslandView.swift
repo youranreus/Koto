@@ -80,7 +80,7 @@ final class KotoDiffWebBridgeHost: NSObject, WKScriptMessageHandler {
     func clearSelection() {
         guard isBridgeReady else { return }
         Task {
-            _ = try? await page.callJavaScript("window.KotoDiffBridge?.clearSelection();")
+            _ = try? await page.callJavaScript("window.KotoDiffBridge?.clearSelection(false);")
         }
     }
 
@@ -159,6 +159,7 @@ struct KotoDiffWebIslandView: View {
     let diffHash: String?
     let viewMode: KotoDiffViewMode
     let readOnly: Bool
+    let hasActiveSelection: Bool
     let onLineSelectionChanged: (DiffLineSelectionQuote?) -> Void
     let onQuoteSelection: (DiffLineSelectionQuote) -> Void
     let onRenderError: (String) -> Void
@@ -181,6 +182,11 @@ struct KotoDiffWebIslandView: View {
             .onChange(of: viewMode) { _, _ in syncToWeb() }
             .onChange(of: colorScheme) { _, _ in syncToWeb() }
             .onChange(of: readOnly) { _, _ in syncToWeb() }
+            .onChange(of: hasActiveSelection) { wasActive, isActive in
+                if wasActive && !isActive {
+                    host.clearSelection()
+                }
+            }
     }
 
     private func syncToWeb() {

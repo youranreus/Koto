@@ -411,4 +411,67 @@ describe("koto-machine git diff & file-level actions integration", () => {
       await close();
     }
   });
+
+  it("returns consistent whole-session diffHash matching summary.diffHash on a cold GitDiffManager cache miss", async () => {
+    const root = mkdtempSync(join(tmpdir(), "koto-cold-diffhash-test-"));
+    tempDirs.push(root);
+    const repoDir = createTempGitRepo(root);
+    const baseDir = join(root, "koto-home");
+
+    let sessionId: string;
+    let summaryDiffHash: string;
+
+    // 1. Compute summary on first daemon instance
+    {
+      const { daemon, mux, close } = await startDaemonAndConnect(baseDir);
+      try {
+        const regRes = (await mux.request(
+          "project.register",
+          { rootPath: repoDir, name: "ColdCacheRepo" },
+          { clientActionId: randomUUID() },
+        )) as { project: { projectId: string } };
+        const sessionRes = (await mux.request(
+          "session.create",
+          { projectId: regRes.project.projectId, harnessId: "antigravity", title: "Cold Cache" },
+          { clientActionId: randomUUID() },
+        )) as { session: { sessionId: string } };
+        sessionId = sessionRes.session.sessionId;
+
+        writeFileSync(join(repoDir, "src/index.ts"), "export const version = 99;\n", "utf8");
+        writeFileSync(join(repoDir, "extra.txt"), "untracked line\n", "utf8");
+
+        const summary = sessionDiffSummaryResultSchema.parse(
+          await mux.request("session.diff.summary", { sessionId }),
+        );
+        summaryDiffHash = summary.diffHash;
+        expect(summary.files).toHaveLength(2);
+      } finally {
+        await close();
+        await daemon.shutdown({ drainTimeoutMs: 2_000 });
+        const idx = daemons.indexOf(daemon);
+        if (idx >= 0) {
+          daemons.splice(idx, 1);
+        }
+      }
+    }
+
+    // 2. Restart daemon (fresh GitDiffManager with empty LRU cache) and fetch whole-session patch
+    {
+      const { mux, close } = await startDaemonAndConnect(baseDir);
+      try {
+        const coldPatch = sessionDiffPatchResultSchema.parse(
+          await mux.request("session.diff.patch", {
+            sessionId,
+            diffHash: summaryDiffHash,
+            scope: "all",
+          }),
+        );
+        expect(coldPatch.diffHash).toBe(summaryDiffHash);
+        expect(coldPatch.patch).toContain("export const version = 99;");
+        expect(coldPatch.patch).toContain("+untracked line");
+      } finally {
+        await close();
+      }
+    }
+  });
 });

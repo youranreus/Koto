@@ -222,10 +222,14 @@ class KotoDiffBridgeController {
     document.documentElement.style.colorScheme = theme;
   }
 
+  private isNativeHost(): boolean {
+    return typeof window !== "undefined" && Boolean(window.webkit?.messageHandlers?.kotoDiff);
+  }
+
   private setSelection(selection: DiffWebLineSelection | null, notify = true): void {
     this.currentSelection = selection;
     if (this.selectionBarEl && this.selectionLabelEl) {
-      if (selection === null) {
+      if (selection === null || this.isNativeHost()) {
         this.selectionBarEl.hidden = true;
         this.selectionLabelEl.textContent = "";
       } else {

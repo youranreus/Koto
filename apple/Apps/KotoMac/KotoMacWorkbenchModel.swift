@@ -776,16 +776,14 @@ final class KotoMacWorkbenchModel {
         let summary = store.diffSummariesBySessionId[session.sessionId]
         let targetPath = selectedDiffFilePath
 
-        // Use exact diffHash from summary when scope == .all so KotoCore's diffHash cache hits cleanly.
+        // Use exact per-file diffHash for `.all` (matching server-side pre-populated cache)
+        // and session summary `diffHash` for `.staged`/`.unstaged` (which updates on any content or
+        // stage/unstage change) so `DiffPatchCache` hits across scope switches without stale reads.
         let targetDiffHash: String?
-        if diffScope == .all {
-            if let targetPath {
-                targetDiffHash = summary?.files.first(where: { $0.path == targetPath })?.diffHash
-            } else {
-                targetDiffHash = summary?.diffHash
-            }
+        if diffScope == .all, let targetPath {
+            targetDiffHash = summary?.files.first(where: { $0.path == targetPath })?.diffHash
         } else {
-            targetDiffHash = nil
+            targetDiffHash = summary?.diffHash
         }
 
         isLoadingDiffPatch = true

@@ -443,6 +443,7 @@ struct KotoDiffSidebarView: View {
                 diffHash: model.activeDiffPatch?.diffHash,
                 viewMode: model.diffViewMode,
                 readOnly: model.store.isReadOnly,
+                hasActiveSelection: model.activeLineSelection != nil,
                 onLineSelectionChanged: { selection in
                     model.activeLineSelection = selection
                 },

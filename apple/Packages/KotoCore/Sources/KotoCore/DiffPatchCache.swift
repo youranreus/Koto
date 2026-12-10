@@ -98,12 +98,18 @@ public struct DiffPatchCache: Sendable {
     }
 }
 
+/// Side of a unified or split diff line selection emitted by `@koto/diff-web`.
+public enum DiffLineSide: String, Codable, Sendable, Equatable {
+    case additions
+    case deletions
+}
+
 /// Structured line-level code selection emitted by `@koto/diff-web` for one-click composer follow-up.
 public struct DiffLineSelectionQuote: Codable, Sendable, Equatable {
     public let path: String
     public let startLine: Int
     public let endLine: Int
-    public let side: String
+    public let side: DiffLineSide
     public let snippet: String
     public let diffHash: String?
 
@@ -111,7 +117,7 @@ public struct DiffLineSelectionQuote: Codable, Sendable, Equatable {
         path: String,
         startLine: Int,
         endLine: Int,
-        side: String = "additions",
+        side: DiffLineSide = .additions,
         snippet: String,
         diffHash: String? = nil
     ) {
@@ -131,12 +137,12 @@ public struct DiffLineSelectionQuote: Codable, Sendable, Equatable {
     }
 
     public var displayBadge: String {
-        let sideSuffix = side == "deletions" ? " (old)" : ""
+        let sideSuffix = side == .deletions ? " (old)" : ""
         return "\(path):\(lineRangeLabel)\(sideSuffix)"
     }
 
     public func formattedComposerQuote() -> String {
-        let sideSuffix = side == "deletions" ? " (old)" : ""
+        let sideSuffix = side == .deletions ? " (old)" : ""
         let header = "> `\(path):\(lineRangeLabel)`\(sideSuffix)"
         let trimmedSnippet = snippet.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedSnippet.isEmpty {
