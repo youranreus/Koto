@@ -133,6 +133,7 @@ public struct CachedHydrationState: Sendable, Equatable {
     public let machine: KotoMachineState?
     public let projects: [KotoProject]
     public let sessions: [KotoCodingSession]
+    public let worktrees: [KotoManagedWorktree]
     public let sessionDetails: [String: SessionDetailState]
     public let composerDrafts: [String: String]
 
@@ -142,6 +143,7 @@ public struct CachedHydrationState: Sendable, Equatable {
         machine: KotoMachineState? = nil,
         projects: [KotoProject] = [],
         sessions: [KotoCodingSession] = [],
+        worktrees: [KotoManagedWorktree] = [],
         sessionDetails: [String: SessionDetailState] = [:],
         composerDrafts: [String: String] = [:]
     ) {
@@ -150,8 +152,63 @@ public struct CachedHydrationState: Sendable, Equatable {
         self.machine = machine
         self.projects = projects
         self.sessions = sessions
+        self.worktrees = worktrees
         self.sessionDetails = sessionDetails
         self.composerDrafts = composerDrafts
+    }
+}
+
+public struct WorktreeDirtyConflict: Sendable, Equatable {
+    public let worktreeId: String
+    public let path: String
+    public let branch: String
+    public let changedFilesCount: Int
+    public let dirtySummary: String
+
+    public init(
+        worktreeId: String,
+        path: String,
+        branch: String,
+        changedFilesCount: Int,
+        dirtySummary: String
+    ) {
+        self.worktreeId = worktreeId
+        self.path = path
+        self.branch = branch
+        self.changedFilesCount = changedFilesCount
+        self.dirtySummary = dirtySummary
+    }
+
+    public static func extract(from error: Error) -> WorktreeDirtyConflict? {
+        guard let coreError = error as? KotoCoreError,
+              case .wire(let kotoError) = coreError,
+              kotoError.code == .conflict,
+              let details = kotoError.details,
+              case .string("worktree_dirty") = details["reason"] else {
+            return nil
+        }
+
+        func stringField(_ key: String) -> String {
+            if case .string(let value) = details[key] {
+                return value
+            }
+            return ""
+        }
+
+        let count: Int
+        if case .int(let value) = details["changedFilesCount"] {
+            count = value
+        } else {
+            count = 1
+        }
+
+        return WorktreeDirtyConflict(
+            worktreeId: stringField("worktreeId"),
+            path: stringField("path"),
+            branch: stringField("branch"),
+            changedFilesCount: count,
+            dirtySummary: stringField("dirtySummary")
+        )
     }
 }
 

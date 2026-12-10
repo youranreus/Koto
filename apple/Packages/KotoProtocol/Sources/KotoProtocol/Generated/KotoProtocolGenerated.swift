@@ -392,6 +392,8 @@ public enum KotoMachineEventType: Codable, Sendable, Equatable {
     case projectRegistered
     case projectUpdated
     case projectRemoved
+    case worktreeCreated
+    case worktreeRemoved
     case machineStatusChanged
     case sessionCreated
     case sessionUpdated
@@ -408,6 +410,10 @@ public enum KotoMachineEventType: Codable, Sendable, Equatable {
             self = .projectUpdated
         case "project.removed":
             self = .projectRemoved
+        case "worktree.created":
+            self = .worktreeCreated
+        case "worktree.removed":
+            self = .worktreeRemoved
         case "machine.status_changed":
             self = .machineStatusChanged
         case "session.created":
@@ -430,6 +436,10 @@ public enum KotoMachineEventType: Codable, Sendable, Equatable {
             try container.encode("project.updated")
         case .projectRemoved:
             try container.encode("project.removed")
+        case .worktreeCreated:
+            try container.encode("worktree.created")
+        case .worktreeRemoved:
+            try container.encode("worktree.removed")
         case .machineStatusChanged:
             try container.encode("machine.status_changed")
         case .sessionCreated:
@@ -1073,6 +1083,37 @@ public enum KotoTurnStatus: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoWorktreeStatus: Codable, Sendable, Equatable {
+    case active
+    case removed
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "active":
+            self = .active
+        case "removed":
+            self = .removed
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .active:
+            try container.encode("active")
+        case .removed:
+            try container.encode("removed")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public struct KotoCodingSession: Codable, Sendable, Equatable {
     public let sessionId: String
     public let projectId: String
@@ -1081,6 +1122,9 @@ public struct KotoCodingSession: Codable, Sendable, Equatable {
     public let harnessSessionId: String?
     public let title: String
     public let cwd: String
+    public let worktreeId: String?
+    public let worktreePath: String?
+    public let branch: String?
     public let status: KotoCodingSessionStatus
     public let runtimeMode: KotoRuntimeMode
     public let interactionMode: KotoInteractionMode
@@ -1104,6 +1148,9 @@ public struct KotoCodingSession: Codable, Sendable, Equatable {
         harnessSessionId: String? = nil,
         title: String,
         cwd: String,
+        worktreeId: String? = nil,
+        worktreePath: String? = nil,
+        branch: String? = nil,
         status: KotoCodingSessionStatus,
         runtimeMode: KotoRuntimeMode,
         interactionMode: KotoInteractionMode,
@@ -1126,6 +1173,9 @@ public struct KotoCodingSession: Codable, Sendable, Equatable {
         self.harnessSessionId = harnessSessionId
         self.title = title
         self.cwd = cwd
+        self.worktreeId = worktreeId
+        self.worktreePath = worktreePath
+        self.branch = branch
         self.status = status
         self.runtimeMode = runtimeMode
         self.interactionMode = interactionMode
@@ -1233,6 +1283,31 @@ public struct KotoEventFrame: Codable, Sendable, Equatable {
         self.timestamp = timestamp
         self.payload = payload
         self.clientActionId = clientActionId
+    }
+}
+
+public struct KotoGitBranchInfo: Codable, Sendable, Equatable {
+    public let name: String
+    public let isCurrent: Bool
+    public let isRemote: Bool
+    public let commitSha: String?
+    public let upstream: String?
+    public let worktreePath: String?
+
+    public init(
+        name: String,
+        isCurrent: Bool,
+        isRemote: Bool,
+        commitSha: String? = nil,
+        upstream: String? = nil,
+        worktreePath: String? = nil
+    ) {
+        self.name = name
+        self.isCurrent = isCurrent
+        self.isRemote = isRemote
+        self.commitSha = commitSha
+        self.upstream = upstream
+        self.worktreePath = worktreePath
     }
 }
 
@@ -1409,6 +1484,7 @@ public struct KotoMachineDirectorySnapshot: Codable, Sendable, Equatable {
     public let machine: KotoMachineState
     public let projects: [KotoProject]
     public let sessions: [KotoCodingSession]?
+    public let worktrees: [KotoManagedWorktree]?
     public let generatedAt: String
 
     public init(
@@ -1417,6 +1493,7 @@ public struct KotoMachineDirectorySnapshot: Codable, Sendable, Equatable {
         machine: KotoMachineState,
         projects: [KotoProject],
         sessions: [KotoCodingSession]? = nil,
+        worktrees: [KotoManagedWorktree]? = nil,
         generatedAt: String
     ) {
         self.epochId = epochId
@@ -1424,6 +1501,7 @@ public struct KotoMachineDirectorySnapshot: Codable, Sendable, Equatable {
         self.machine = machine
         self.projects = projects
         self.sessions = sessions
+        self.worktrees = worktrees
         self.generatedAt = generatedAt
     }
 }
@@ -1516,6 +1594,55 @@ public struct KotoMachineSubscribeAckResult: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoManagedWorktree: Codable, Sendable, Equatable {
+    public let worktreeId: String
+    public let projectId: String
+    public let machineId: String
+    public let slug: String
+    public let path: String
+    public let branch: String
+    public let baseBranch: String?
+    public let status: KotoWorktreeStatus
+    public let isDirty: Bool?
+    public let setupCommand: String?
+    public let setupExitCode: Int?
+    public let setupOutput: String?
+    public let createdAt: String
+    public let updatedAt: String
+
+    public init(
+        worktreeId: String,
+        projectId: String,
+        machineId: String,
+        slug: String,
+        path: String,
+        branch: String,
+        baseBranch: String? = nil,
+        status: KotoWorktreeStatus,
+        isDirty: Bool? = nil,
+        setupCommand: String? = nil,
+        setupExitCode: Int? = nil,
+        setupOutput: String? = nil,
+        createdAt: String,
+        updatedAt: String
+    ) {
+        self.worktreeId = worktreeId
+        self.projectId = projectId
+        self.machineId = machineId
+        self.slug = slug
+        self.path = path
+        self.branch = branch
+        self.baseBranch = baseBranch
+        self.status = status
+        self.isDirty = isDirty
+        self.setupCommand = setupCommand
+        self.setupExitCode = setupExitCode
+        self.setupOutput = setupOutput
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+}
+
 public struct KotoProject: Codable, Sendable, Equatable {
     public let projectId: String
     public let machineId: String
@@ -1524,6 +1651,7 @@ public struct KotoProject: Codable, Sendable, Equatable {
     public let repoIdentity: String?
     public let defaultBranch: String?
     public let maxRuntimeMode: KotoRuntimeMode?
+    public let worktreeSetupCommand: String?
     public let createdAt: String
     public let updatedAt: String
 
@@ -1535,6 +1663,7 @@ public struct KotoProject: Codable, Sendable, Equatable {
         repoIdentity: String? = nil,
         defaultBranch: String? = nil,
         maxRuntimeMode: KotoRuntimeMode? = nil,
+        worktreeSetupCommand: String? = nil,
         createdAt: String,
         updatedAt: String
     ) {
@@ -1545,8 +1674,41 @@ public struct KotoProject: Codable, Sendable, Equatable {
         self.repoIdentity = repoIdentity
         self.defaultBranch = defaultBranch
         self.maxRuntimeMode = maxRuntimeMode
+        self.worktreeSetupCommand = worktreeSetupCommand
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+    }
+}
+
+public struct KotoProjectBranchesListParams: Codable, Sendable, Equatable {
+    public let projectId: String
+
+    public init(
+        projectId: String
+    ) {
+        self.projectId = projectId
+    }
+}
+
+public struct KotoProjectBranchesListResult: Codable, Sendable, Equatable {
+    public let projectId: String
+    public let isGitRepository: Bool
+    public let currentBranch: String?
+    public let defaultBranch: String?
+    public let branches: [KotoGitBranchInfo]
+
+    public init(
+        projectId: String,
+        isGitRepository: Bool,
+        currentBranch: String? = nil,
+        defaultBranch: String? = nil,
+        branches: [KotoGitBranchInfo]
+    ) {
+        self.projectId = projectId
+        self.isGitRepository = isGitRepository
+        self.currentBranch = currentBranch
+        self.defaultBranch = defaultBranch
+        self.branches = branches
     }
 }
 
@@ -1570,15 +1732,18 @@ public struct KotoProjectRegisterParams: Codable, Sendable, Equatable {
     public let rootPath: String
     public let name: String?
     public let maxRuntimeMode: KotoRuntimeMode?
+    public let worktreeSetupCommand: String?
 
     public init(
         rootPath: String,
         name: String? = nil,
-        maxRuntimeMode: KotoRuntimeMode? = nil
+        maxRuntimeMode: KotoRuntimeMode? = nil,
+        worktreeSetupCommand: String? = nil
     ) {
         self.rootPath = rootPath
         self.name = name
         self.maxRuntimeMode = maxRuntimeMode
+        self.worktreeSetupCommand = worktreeSetupCommand
     }
 }
 
@@ -1657,15 +1822,18 @@ public struct KotoProjectUpdateParams: Codable, Sendable, Equatable {
     public let projectId: String
     public let name: String?
     public let maxRuntimeMode: KotoRuntimeMode?
+    public let worktreeSetupCommand: String?
 
     public init(
         projectId: String,
         name: String? = nil,
-        maxRuntimeMode: KotoRuntimeMode? = nil
+        maxRuntimeMode: KotoRuntimeMode? = nil,
+        worktreeSetupCommand: String? = nil
     ) {
         self.projectId = projectId
         self.name = name
         self.maxRuntimeMode = maxRuntimeMode
+        self.worktreeSetupCommand = worktreeSetupCommand
     }
 }
 
@@ -1900,6 +2068,8 @@ public struct KotoSessionCreateParams: Codable, Sendable, Equatable {
     public let interactionMode: KotoInteractionMode?
     public let origin: KotoSessionOrigin?
     public let handoffFromSessionId: String?
+    public let worktreeId: String?
+    public let createWorktree: KotoSessionCreateWorktreeSpec?
     public let prompt: String?
 
     public init(
@@ -1910,6 +2080,8 @@ public struct KotoSessionCreateParams: Codable, Sendable, Equatable {
         interactionMode: KotoInteractionMode? = nil,
         origin: KotoSessionOrigin? = nil,
         handoffFromSessionId: String? = nil,
+        worktreeId: String? = nil,
+        createWorktree: KotoSessionCreateWorktreeSpec? = nil,
         prompt: String? = nil
     ) {
         self.projectId = projectId
@@ -1919,6 +2091,8 @@ public struct KotoSessionCreateParams: Codable, Sendable, Equatable {
         self.interactionMode = interactionMode
         self.origin = origin
         self.handoffFromSessionId = handoffFromSessionId
+        self.worktreeId = worktreeId
+        self.createWorktree = createWorktree
         self.prompt = prompt
     }
 }
@@ -1942,6 +2116,28 @@ public struct KotoSessionCreateResult: Codable, Sendable, Equatable {
         self.epochId = epochId
         self.machineSeq = machineSeq
         self.sessionSeq = sessionSeq
+    }
+}
+
+public struct KotoSessionCreateWorktreeSpec: Codable, Sendable, Equatable {
+    public let branch: String
+    public let createBranch: Bool?
+    public let baseBranch: String?
+    public let slug: String?
+    public let runSetupCommand: Bool?
+
+    public init(
+        branch: String,
+        createBranch: Bool? = nil,
+        baseBranch: String? = nil,
+        slug: String? = nil,
+        runSetupCommand: Bool? = nil
+    ) {
+        self.branch = branch
+        self.createBranch = createBranch
+        self.baseBranch = baseBranch
+        self.slug = slug
+        self.runSetupCommand = runSetupCommand
     }
 }
 
@@ -2786,6 +2982,149 @@ public struct KotoUnsubFrame: Codable, Sendable, Equatable {
         self.type = type
         self.id = id
         self.channel = channel
+    }
+}
+
+public struct KotoWorktreeCreateParams: Codable, Sendable, Equatable {
+    public let projectId: String
+    public let branch: String
+    public let createBranch: Bool?
+    public let baseBranch: String?
+    public let slug: String?
+    public let runSetupCommand: Bool?
+
+    public init(
+        projectId: String,
+        branch: String,
+        createBranch: Bool? = nil,
+        baseBranch: String? = nil,
+        slug: String? = nil,
+        runSetupCommand: Bool? = nil
+    ) {
+        self.projectId = projectId
+        self.branch = branch
+        self.createBranch = createBranch
+        self.baseBranch = baseBranch
+        self.slug = slug
+        self.runSetupCommand = runSetupCommand
+    }
+}
+
+public struct KotoWorktreeCreateResult: Codable, Sendable, Equatable {
+    public let worktree: KotoManagedWorktree
+    public let epochId: String
+    public let machineSeq: Int
+
+    public init(
+        worktree: KotoManagedWorktree,
+        epochId: String,
+        machineSeq: Int
+    ) {
+        self.worktree = worktree
+        self.epochId = epochId
+        self.machineSeq = machineSeq
+    }
+}
+
+public struct KotoWorktreeCreatedPayload: Codable, Sendable, Equatable {
+    public let worktree: KotoManagedWorktree
+
+    public init(
+        worktree: KotoManagedWorktree
+    ) {
+        self.worktree = worktree
+    }
+}
+
+public struct KotoWorktreeListParams: Codable, Sendable, Equatable {
+    public let projectId: String?
+    public let includeDirtyStatus: Bool?
+
+    public init(
+        projectId: String? = nil,
+        includeDirtyStatus: Bool? = nil
+    ) {
+        self.projectId = projectId
+        self.includeDirtyStatus = includeDirtyStatus
+    }
+}
+
+public struct KotoWorktreeListResult: Codable, Sendable, Equatable {
+    public let worktrees: [KotoManagedWorktree]
+    public let epochId: String
+    public let machineSeq: Int
+
+    public init(
+        worktrees: [KotoManagedWorktree],
+        epochId: String,
+        machineSeq: Int
+    ) {
+        self.worktrees = worktrees
+        self.epochId = epochId
+        self.machineSeq = machineSeq
+    }
+}
+
+public struct KotoWorktreeRemoveParams: Codable, Sendable, Equatable {
+    public let worktreeId: String
+    public let force: Bool?
+    public let deleteBranch: Bool?
+
+    public init(
+        worktreeId: String,
+        force: Bool? = nil,
+        deleteBranch: Bool? = nil
+    ) {
+        self.worktreeId = worktreeId
+        self.force = force
+        self.deleteBranch = deleteBranch
+    }
+}
+
+public struct KotoWorktreeRemoveResult: Codable, Sendable, Equatable {
+    public let worktreeId: String
+    public let projectId: String
+    public let removed: Bool
+    public let forced: Bool
+    public let epochId: String
+    public let machineSeq: Int
+
+    public init(
+        worktreeId: String,
+        projectId: String,
+        removed: Bool,
+        forced: Bool,
+        epochId: String,
+        machineSeq: Int
+    ) {
+        self.worktreeId = worktreeId
+        self.projectId = projectId
+        self.removed = removed
+        self.forced = forced
+        self.epochId = epochId
+        self.machineSeq = machineSeq
+    }
+}
+
+public struct KotoWorktreeRemovedPayload: Codable, Sendable, Equatable {
+    public let worktreeId: String
+    public let projectId: String
+    public let machineId: String
+    public let path: String
+    public let branch: String
+
+    public init(
+        worktreeId: String,
+        projectId: String,
+        machineId: String,
+        path: String,
+        branch: String
+    ) {
+        self.worktreeId = worktreeId
+        self.projectId = projectId
+        self.machineId = machineId
+        self.path = path
+        self.branch = branch
     }
 }
 

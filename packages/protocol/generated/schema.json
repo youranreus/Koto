@@ -18,6 +18,10 @@
           "minLength": 1,
           "type": "string"
         },
+        "branch": {
+          "minLength": 1,
+          "type": "string"
+        },
         "capabilities": {
           "$ref": "#/$defs/HarnessCapabilities"
         },
@@ -95,6 +99,14 @@
         "updatedAt": {
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "worktreeId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "worktreePath": {
+          "minLength": 1,
           "type": "string"
         }
       },
@@ -309,6 +321,40 @@
         "epochId",
         "timestamp",
         "payload"
+      ],
+      "type": "object"
+    },
+    "GitBranchInfo": {
+      "$id": "#/$defs/GitBranchInfo",
+      "additionalProperties": false,
+      "properties": {
+        "commitSha": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "isCurrent": {
+          "type": "boolean"
+        },
+        "isRemote": {
+          "type": "boolean"
+        },
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "upstream": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "worktreePath": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "isCurrent",
+        "isRemote"
       ],
       "type": "object"
     },
@@ -654,6 +700,12 @@
             "$ref": "#/$defs/CodingSession"
           },
           "type": "array"
+        },
+        "worktrees": {
+          "items": {
+            "$ref": "#/$defs/ManagedWorktree"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -671,6 +723,8 @@
         "project.registered",
         "project.updated",
         "project.removed",
+        "worktree.created",
+        "worktree.removed",
         "machine.status_changed",
         "session.created",
         "session.updated",
@@ -826,6 +880,80 @@
       ],
       "type": "string"
     },
+    "ManagedWorktree": {
+      "$id": "#/$defs/ManagedWorktree",
+      "additionalProperties": false,
+      "properties": {
+        "baseBranch": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "branch": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "createdAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "isDirty": {
+          "type": "boolean"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "setupCommand": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "setupExitCode": {
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        },
+        "setupOutput": {
+          "type": "string"
+        },
+        "slug": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/WorktreeStatus"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "worktreeId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktreeId",
+        "projectId",
+        "machineId",
+        "slug",
+        "path",
+        "branch",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
     "PlanStepStatus": {
       "$id": "#/$defs/PlanStepStatus",
       "enum": [
@@ -875,6 +1003,10 @@
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
+        },
+        "worktreeSetupCommand": {
+          "minLength": 1,
+          "type": "string"
         }
       },
       "required": [
@@ -884,6 +1016,53 @@
         "name",
         "createdAt",
         "updatedAt"
+      ],
+      "type": "object"
+    },
+    "ProjectBranchesListParams": {
+      "$id": "#/$defs/ProjectBranchesListParams",
+      "additionalProperties": false,
+      "properties": {
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId"
+      ],
+      "type": "object"
+    },
+    "ProjectBranchesListResult": {
+      "$id": "#/$defs/ProjectBranchesListResult",
+      "additionalProperties": false,
+      "properties": {
+        "branches": {
+          "items": {
+            "$ref": "#/$defs/GitBranchInfo"
+          },
+          "type": "array"
+        },
+        "currentBranch": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "defaultBranch": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "isGitRepository": {
+          "type": "boolean"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "isGitRepository",
+        "branches"
       ],
       "type": "object"
     },
@@ -926,6 +1105,10 @@
           "type": "string"
         },
         "rootPath": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "worktreeSetupCommand": {
           "minLength": 1,
           "type": "string"
         }
@@ -1052,6 +1235,9 @@
         },
         "projectId": {
           "minLength": 1,
+          "type": "string"
+        },
+        "worktreeSetupCommand": {
           "type": "string"
         }
       },
@@ -1455,6 +1641,9 @@
       "$id": "#/$defs/SessionCreateParams",
       "additionalProperties": false,
       "properties": {
+        "createWorktree": {
+          "$ref": "#/$defs/SessionCreateWorktreeSpec"
+        },
         "handoffFromSessionId": {
           "minLength": 1,
           "type": "string"
@@ -1480,6 +1669,10 @@
           "$ref": "#/$defs/RuntimeMode"
         },
         "title": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "worktreeId": {
           "minLength": 1,
           "type": "string"
         }
@@ -1519,6 +1712,34 @@
         "epochId",
         "machineSeq",
         "sessionSeq"
+      ],
+      "type": "object"
+    },
+    "SessionCreateWorktreeSpec": {
+      "$id": "#/$defs/SessionCreateWorktreeSpec",
+      "additionalProperties": false,
+      "properties": {
+        "baseBranch": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "branch": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "createBranch": {
+          "type": "boolean"
+        },
+        "runSetupCommand": {
+          "type": "boolean"
+        },
+        "slug": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "branch"
       ],
       "type": "object"
     },
@@ -2871,6 +3092,217 @@
           "$ref": "#/$defs/EphemeralFrame"
         }
       ]
+    },
+    "WorktreeCreateParams": {
+      "$id": "#/$defs/WorktreeCreateParams",
+      "additionalProperties": false,
+      "properties": {
+        "baseBranch": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "branch": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "createBranch": {
+          "type": "boolean"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "runSetupCommand": {
+          "type": "boolean"
+        },
+        "slug": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "branch"
+      ],
+      "type": "object"
+    },
+    "WorktreeCreateResult": {
+      "$id": "#/$defs/WorktreeCreateResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "worktree": {
+          "$ref": "#/$defs/ManagedWorktree"
+        }
+      },
+      "required": [
+        "worktree",
+        "epochId",
+        "machineSeq"
+      ],
+      "type": "object"
+    },
+    "WorktreeCreatedPayload": {
+      "$id": "#/$defs/WorktreeCreatedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "worktree": {
+          "$ref": "#/$defs/ManagedWorktree"
+        }
+      },
+      "required": [
+        "worktree"
+      ],
+      "type": "object"
+    },
+    "WorktreeListParams": {
+      "$id": "#/$defs/WorktreeListParams",
+      "additionalProperties": false,
+      "properties": {
+        "includeDirtyStatus": {
+          "type": "boolean"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "WorktreeListResult": {
+      "$id": "#/$defs/WorktreeListResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "worktrees": {
+          "items": {
+            "$ref": "#/$defs/ManagedWorktree"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "worktrees",
+        "epochId",
+        "machineSeq"
+      ],
+      "type": "object"
+    },
+    "WorktreeRemoveParams": {
+      "$id": "#/$defs/WorktreeRemoveParams",
+      "additionalProperties": false,
+      "properties": {
+        "deleteBranch": {
+          "type": "boolean"
+        },
+        "force": {
+          "type": "boolean"
+        },
+        "worktreeId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktreeId"
+      ],
+      "type": "object"
+    },
+    "WorktreeRemoveResult": {
+      "$id": "#/$defs/WorktreeRemoveResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "forced": {
+          "type": "boolean"
+        },
+        "machineSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "removed": {
+          "type": "boolean"
+        },
+        "worktreeId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktreeId",
+        "projectId",
+        "removed",
+        "forced",
+        "epochId",
+        "machineSeq"
+      ],
+      "type": "object"
+    },
+    "WorktreeRemovedPayload": {
+      "$id": "#/$defs/WorktreeRemovedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "worktreeId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktreeId",
+        "projectId",
+        "machineId",
+        "path",
+        "branch"
+      ],
+      "type": "object"
+    },
+    "WorktreeStatus": {
+      "$id": "#/$defs/WorktreeStatus",
+      "enum": [
+        "active",
+        "removed"
+      ],
+      "type": "string"
     }
   },
   "$ref": "#/$defs/WireFrame",

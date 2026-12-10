@@ -110,6 +110,22 @@ import {
   turnToolCallDeltaPayloadSchema,
 } from "./session.ts";
 import { enrollRoleSchema } from "./uri.ts";
+import {
+  gitBranchInfoSchema,
+  managedWorktreeSchema,
+  projectBranchesListParamsSchema,
+  projectBranchesListResultSchema,
+  sessionCreateWorktreeSpecSchema,
+  worktreeCreatedPayloadSchema,
+  worktreeCreateParamsSchema,
+  worktreeCreateResultSchema,
+  worktreeListParamsSchema,
+  worktreeListResultSchema,
+  worktreeRemovedPayloadSchema,
+  worktreeRemoveParamsSchema,
+  worktreeRemoveResultSchema,
+  worktreeStatusSchema,
+} from "./worktree.ts";
 
 export function buildProtocolJsonSchema(): Record<string, unknown> {
   const registry = z.registry<{ id: string }>();
@@ -231,6 +247,20 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   });
   registry.add(sessionStrategyUpdateParamsSchema, { id: "SessionStrategyUpdateParams" });
   registry.add(sessionStrategyUpdateResultSchema, { id: "SessionStrategyUpdateResult" });
+  registry.add(worktreeStatusSchema, { id: "WorktreeStatus" });
+  registry.add(gitBranchInfoSchema, { id: "GitBranchInfo" });
+  registry.add(managedWorktreeSchema, { id: "ManagedWorktree" });
+  registry.add(worktreeCreatedPayloadSchema, { id: "WorktreeCreatedPayload" });
+  registry.add(worktreeRemovedPayloadSchema, { id: "WorktreeRemovedPayload" });
+  registry.add(projectBranchesListParamsSchema, { id: "ProjectBranchesListParams" });
+  registry.add(projectBranchesListResultSchema, { id: "ProjectBranchesListResult" });
+  registry.add(worktreeListParamsSchema, { id: "WorktreeListParams" });
+  registry.add(worktreeListResultSchema, { id: "WorktreeListResult" });
+  registry.add(worktreeCreateParamsSchema, { id: "WorktreeCreateParams" });
+  registry.add(worktreeCreateResultSchema, { id: "WorktreeCreateResult" });
+  registry.add(worktreeRemoveParamsSchema, { id: "WorktreeRemoveParams" });
+  registry.add(worktreeRemoveResultSchema, { id: "WorktreeRemoveResult" });
+  registry.add(sessionCreateWorktreeSpecSchema, { id: "SessionCreateWorktreeSpec" });
 
   const exported = z.toJSONSchema(registry, {
     uri: (id) => `#/$defs/${id}`,

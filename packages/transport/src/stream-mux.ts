@@ -52,6 +52,8 @@ export const DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000;
 export const DEFAULT_HEARTBEAT_TIMEOUT_MS = 5_000;
 export const DEFAULT_HEARTBEAT_MAX_MISSED = 1;
 export const DEFAULT_RPC_TIMEOUT_MS = 15_000;
+/** Extended 60s RPC timeout window for Worktree initialization & session creation per spec §4.1 */
+export const WORKTREE_RPC_TIMEOUT_MS = 60_000;
 export const DEFAULT_EPHEMERAL_MAX_QUEUED_FRAMES = 64;
 export const DEFAULT_EPHEMERAL_MAX_QUEUED_BYTES = 256 * 1024; // 256 KiB
 export const DEFAULT_PTY_INITIAL_CREDIT_BYTES = 256 * 1024; // 256 KiB

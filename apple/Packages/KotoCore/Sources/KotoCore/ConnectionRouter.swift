@@ -74,6 +74,7 @@ public struct ConnectionRouterConfiguration: Sendable, Equatable {
     public let deviceId: String?
     public let handshakeTimeout: Duration
     public let defaultRPCTimeout: Duration
+    public let worktreeRPCTimeout: Duration
     public let backoffPolicy: ReconnectBackoffPolicy
 
     public init(
@@ -82,13 +83,17 @@ public struct ConnectionRouterConfiguration: Sendable, Equatable {
             "stream-mux",
             "local-loopback",
             "projects",
+            "worktrees",
             "sessions",
             "acp",
+            "codex",
+            "claude",
             "runtime-requests",
         ],
         deviceId: String? = nil,
         handshakeTimeout: Duration = .seconds(10),
         defaultRPCTimeout: Duration = .seconds(15),
+        worktreeRPCTimeout: Duration = .seconds(60),
         backoffPolicy: ReconnectBackoffPolicy = ReconnectBackoffPolicy()
     ) {
         self.protocolVersion = protocolVersion
@@ -96,6 +101,7 @@ public struct ConnectionRouterConfiguration: Sendable, Equatable {
         self.deviceId = deviceId
         self.handshakeTimeout = handshakeTimeout
         self.defaultRPCTimeout = defaultRPCTimeout
+        self.worktreeRPCTimeout = worktreeRPCTimeout
         self.backoffPolicy = backoffPolicy
     }
 }
@@ -371,11 +377,48 @@ public actor ConnectionRouter {
         try await sendRequest(method: "project.remove", params: params, clientActionId: clientActionId)
     }
 
+    public func listProjectBranches(
+        _ params: KotoProjectBranchesListParams
+    ) async throws -> KotoProjectBranchesListResult {
+        try await sendRequest(method: "project.branches.list", params: params)
+    }
+
+    public func listWorktrees(
+        _ params: KotoWorktreeListParams = KotoWorktreeListParams()
+    ) async throws -> KotoWorktreeListResult {
+        try await sendRequest(method: "worktree.list", params: params)
+    }
+
+    public func createWorktree(
+        _ params: KotoWorktreeCreateParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoWorktreeCreateResult {
+        try await sendRequest(
+            method: "worktree.create",
+            params: params,
+            clientActionId: clientActionId,
+            timeout: configuration.worktreeRPCTimeout
+        )
+    }
+
+    public func removeWorktree(
+        _ params: KotoWorktreeRemoveParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoWorktreeRemoveResult {
+        try await sendRequest(method: "worktree.remove", params: params, clientActionId: clientActionId)
+    }
+
     public func createSession(
         _ params: KotoSessionCreateParams,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoSessionCreateResult {
-        try await sendRequest(method: "session.create", params: params, clientActionId: clientActionId)
+        let timeout: Duration? = params.createWorktree != nil ? configuration.worktreeRPCTimeout : nil
+        return try await sendRequest(
+            method: "session.create",
+            params: params,
+            clientActionId: clientActionId,
+            timeout: timeout
+        )
     }
 
     public func listSessions(_ params: KotoSessionListParams = KotoSessionListParams()) async throws -> KotoSessionListResult {

@@ -14,6 +14,7 @@ import {
   runtimeModeSchema,
 } from "./enums.ts";
 import { codingSessionSchema } from "./session.ts";
+import { managedWorktreeSchema } from "./worktree.ts";
 
 export {
   AUTHORIZATION_LEVELS,
@@ -43,6 +44,8 @@ export const MACHINE_EVENT_TYPES = [
   "project.registered",
   "project.updated",
   "project.removed",
+  "worktree.created",
+  "worktree.removed",
   "machine.status_changed",
   "session.created",
   "session.updated",
@@ -76,6 +79,7 @@ export const projectSchema = z.object({
   repoIdentity: nonEmptyString.optional(),
   defaultBranch: nonEmptyString.optional(),
   maxRuntimeMode: runtimeModeSchema.optional(),
+  worktreeSetupCommand: nonEmptyString.optional(),
   createdAt: isoTimestamp,
   updatedAt: isoTimestamp,
 });
@@ -87,6 +91,7 @@ export const machineDirectorySnapshotSchema = z.object({
   machine: machineStateSchema,
   projects: z.array(projectSchema),
   sessions: z.array(codingSessionSchema).optional(),
+  worktrees: z.array(managedWorktreeSchema).optional(),
   generatedAt: isoTimestamp,
 });
 export type MachineDirectorySnapshot = z.infer<typeof machineDirectorySnapshotSchema>;
@@ -140,6 +145,7 @@ export const projectRegisterParamsSchema = z.object({
   rootPath: nonEmptyString,
   name: nonEmptyString.optional(),
   maxRuntimeMode: runtimeModeSchema.optional(),
+  worktreeSetupCommand: nonEmptyString.optional(),
 });
 export type ProjectRegisterParams = z.infer<typeof projectRegisterParamsSchema>;
 
@@ -154,6 +160,7 @@ export const projectUpdateParamsSchema = z.object({
   projectId: nonEmptyString,
   name: nonEmptyString.optional(),
   maxRuntimeMode: runtimeModeSchema.optional(),
+  worktreeSetupCommand: z.string().optional(),
 });
 export type ProjectUpdateParams = z.infer<typeof projectUpdateParamsSchema>;
 

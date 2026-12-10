@@ -5,6 +5,25 @@ import KotoDesign
 import KotoProtocol
 import Observation
 
+enum DraftWorktreeMode: String, CaseIterable, Identifiable, Sendable {
+    case mainWorkspace
+    case createNew
+    case reuseExisting
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .mainWorkspace:
+            return "主工作区"
+        case .createNew:
+            return "新建 Worktree"
+        case .reuseExisting:
+            return "复用 Worktree"
+        }
+    }
+}
+
 @MainActor
 @Observable
 final class KotoMacWorkbenchModel {
@@ -19,6 +38,15 @@ final class KotoMacWorkbenchModel {
     var draftHarnessId: KotoHarnessId = .antigravity
     var draftRuntimeMode: KotoRuntimeMode = .approvalRequired
     var draftInteractionMode: KotoInteractionMode = .`default`
+    var draftWorktreeMode: DraftWorktreeMode = .mainWorkspace
+    var draftWorktreeBranch: String = ""
+    var draftWorktreeCreateNewBranch: Bool = true
+    var draftWorktreeBaseBranch: String = ""
+    var draftSelectedWorktreeId: String?
+    var branchesByProjectId: [String: KotoProjectBranchesListResult] = [:]
+    var isLoadingBranches: Bool = false
+    var isRemovingWorktree: Bool = false
+    var pendingDirtyWorktreeConflict: WorktreeDirtyConflict?
     var isSubmitting: Bool = false
     var isUpdatingStrategy: Bool = false
     var inFlightRuntimeRequestIds: Set<String> = []
@@ -75,6 +103,21 @@ final class KotoMacWorkbenchModel {
             return draftProjectId
         }
         return store.projects.first?.projectId
+    }
+
+    var draftProjectBranches: KotoProjectBranchesListResult? {
+        guard let projectId = effectiveDraftProjectId else { return nil }
+        return branchesByProjectId[projectId]
+    }
+
+    var draftProjectWorktrees: [KotoManagedWorktree] {
+        guard let projectId = effectiveDraftProjectId else { return [] }
+        return store.worktrees(forProjectId: projectId)
+    }
+
+    var selectedSessionWorktree: KotoManagedWorktree? {
+        guard let worktreeId = selectedSession?.worktreeId else { return nil }
+        return store.worktreesById[worktreeId]
     }
 
     var currentDraftText: String {
@@ -239,11 +282,40 @@ final class KotoMacWorkbenchModel {
                         draftRuntimeMode,
                         ceiling: effectiveMaxRuntimeMode
                     )
+                    var targetWorktreeId: String?
+                    var targetCreateWorktree: KotoSessionCreateWorktreeSpec?
+
+                    switch draftWorktreeMode {
+                    case .mainWorkspace:
+                        break
+                    case .reuseExisting:
+                        guard let selectedWtId = draftSelectedWorktreeId,
+                              store.worktreesById[selectedWtId] != nil else {
+                            inlineErrorMessage = "请选择要复用的受管 Worktree"
+                            return
+                        }
+                        targetWorktreeId = selectedWtId
+                    case .createNew:
+                        let trimmedBranch = draftWorktreeBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !trimmedBranch.isEmpty else {
+                            inlineErrorMessage = "请指定新建或检出的分支名称"
+                            return
+                        }
+                        let trimmedBase = draftWorktreeBaseBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+                        targetCreateWorktree = KotoSessionCreateWorktreeSpec(
+                            branch: trimmedBranch,
+                            createBranch: draftWorktreeCreateNewBranch,
+                            baseBranch: draftWorktreeCreateNewBranch && !trimmedBase.isEmpty ? trimmedBase : nil
+                        )
+                    }
+
                     let session = try await store.createSession(
                         projectId: projectId,
                         harnessId: draftHarnessId,
                         runtimeMode: clampedRuntimeMode,
                         interactionMode: draftInteractionMode,
+                        worktreeId: targetWorktreeId,
+                        createWorktree: targetCreateWorktree,
                         prompt: nil
                     )
                     // Transfer the draft to the newly created session so mid-flight failures
@@ -351,5 +423,51 @@ final class KotoMacWorkbenchModel {
 
     func dismissTransientNotice() {
         store.clearNotice()
+    }
+
+    // MARK: - Git Branches & Managed Worktree Lifecycle
+
+    func loadGitContextForDraftProject() async {
+        guard !store.isReadOnly, let projectId = effectiveDraftProjectId else { return }
+        isLoadingBranches = true
+        defer { isLoadingBranches = false }
+        do {
+            let branchResult = try await store.listProjectBranches(projectId: projectId)
+            branchesByProjectId[projectId] = branchResult
+            if !branchResult.isGitRepository {
+                draftWorktreeMode = .mainWorkspace
+            } else if draftWorktreeBaseBranch.isEmpty {
+                draftWorktreeBaseBranch = branchResult.defaultBranch ?? branchResult.currentBranch ?? ""
+            }
+            _ = try? await store.refreshWorktrees(projectId: projectId, includeDirtyStatus: true)
+            if draftWorktreeMode == .reuseExisting,
+               draftSelectedWorktreeId == nil || store.worktreesById[draftSelectedWorktreeId ?? ""] == nil {
+                draftSelectedWorktreeId = store.worktrees(forProjectId: projectId).first?.worktreeId
+            }
+        } catch {
+            // Keep existing cached branch metadata if query fails
+        }
+    }
+
+    func requestRemoveWorktree(_ worktreeId: String, force: Bool = false) {
+        guard !store.isReadOnly, !isRemovingWorktree else { return }
+        inlineErrorMessage = nil
+        isRemovingWorktree = true
+        Task {
+            defer { isRemovingWorktree = false }
+            do {
+                _ = try await store.removeWorktree(worktreeId: worktreeId, force: force)
+                pendingDirtyWorktreeConflict = nil
+                if draftSelectedWorktreeId == worktreeId {
+                    draftSelectedWorktreeId = draftProjectWorktrees.first?.worktreeId
+                }
+            } catch {
+                if !force, let dirtyConflict = WorktreeDirtyConflict.extract(from: error) {
+                    pendingDirtyWorktreeConflict = dirtyConflict
+                } else {
+                    inlineErrorMessage = "回收 Worktree 失败：\(error.localizedDescription)"
+                }
+            }
+        }
     }
 }

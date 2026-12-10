@@ -7,6 +7,7 @@ import {
 } from "./enums.ts";
 import { eventFrameSchema } from "./frames.ts";
 import { jsonObjectSchema, jsonValueSchema } from "./json.ts";
+import { sessionCreateWorktreeSpecSchema } from "./worktree.ts";
 
 const nonEmptyString = z.string().min(1);
 const isoTimestamp = z.iso.datetime();
@@ -134,6 +135,9 @@ export const codingSessionSchema = z.object({
   harnessSessionId: nonEmptyString.optional(),
   title: nonEmptyString,
   cwd: nonEmptyString,
+  worktreeId: nonEmptyString.optional(),
+  worktreePath: nonEmptyString.optional(),
+  branch: nonEmptyString.optional(),
   status: codingSessionStatusSchema,
   runtimeMode: runtimeModeSchema,
   interactionMode: interactionModeSchema,
@@ -443,6 +447,8 @@ export const sessionCreateParamsSchema = z.object({
   interactionMode: interactionModeSchema.optional(),
   origin: sessionOriginSchema.optional(),
   handoffFromSessionId: nonEmptyString.optional(),
+  worktreeId: nonEmptyString.optional(),
+  createWorktree: sessionCreateWorktreeSpecSchema.optional(),
   prompt: nonEmptyString.optional(),
 });
 export type SessionCreateParams = z.infer<typeof sessionCreateParamsSchema>;

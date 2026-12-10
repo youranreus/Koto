@@ -77,6 +77,16 @@ public final class KotoCacheDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v2_cached_worktrees") { db in
+            try db.create(table: "cached_worktrees") { t in
+                t.primaryKey("worktreeId", .text)
+                t.column("projectId", .text).notNull()
+                t.column("machineId", .text).notNull()
+                t.column("payloadJson", .blob).notNull()
+                t.column("updatedAt", .text).notNull()
+            }
+        }
+
         try migrator.migrate(dbQueue)
     }
 
@@ -110,6 +120,12 @@ public final class KotoCacheDatabase: Sendable {
                 return try? decoder.decode(KotoCodingSession.self, from: data)
             }
 
+            let worktreeRows = try Row.fetchAll(db, sql: "SELECT payloadJson FROM cached_worktrees ORDER BY updatedAt DESC")
+            let worktrees: [KotoManagedWorktree] = worktreeRows.compactMap { row in
+                guard let data: Data = row["payloadJson"] else { return nil }
+                return try? decoder.decode(KotoManagedWorktree.self, from: data)
+            }
+
             let detailRows = try Row.fetchAll(db, sql: "SELECT sessionId, isStale, detailJson FROM cached_session_details")
             var sessionDetails: [String: SessionDetailState] = [:]
             for row in detailRows {
@@ -139,6 +155,7 @@ public final class KotoCacheDatabase: Sendable {
                 machine: machine,
                 projects: projects,
                 sessions: sessions,
+                worktrees: worktrees,
                 sessionDetails: sessionDetails,
                 composerDrafts: composerDrafts
             )
@@ -153,6 +170,7 @@ public final class KotoCacheDatabase: Sendable {
         machine: KotoMachineState?,
         projects: [KotoProject],
         sessions: [KotoCodingSession],
+        worktrees: [KotoManagedWorktree] = [],
         replaceAll: Bool
     ) throws {
         let encoder = JSONEncoder()
@@ -160,6 +178,7 @@ public final class KotoCacheDatabase: Sendable {
         let machineData = try machine.map { try encoder.encode($0) }
         let encodedProjects = try projects.map { ($0, try encoder.encode($0)) }
         let encodedSessions = try sessions.map { ($0, try encoder.encode($0)) }
+        let encodedWorktrees = try worktrees.map { ($0, try encoder.encode($0)) }
 
         try dbQueue.write { db in
             try Self.upsertSyncMetadata(
@@ -174,6 +193,7 @@ public final class KotoCacheDatabase: Sendable {
             if replaceAll {
                 try db.execute(sql: "DELETE FROM cached_projects")
                 try db.execute(sql: "DELETE FROM cached_sessions")
+                try db.execute(sql: "DELETE FROM cached_worktrees")
             }
 
             for (project, data) in encodedProjects {
@@ -182,6 +202,10 @@ public final class KotoCacheDatabase: Sendable {
 
             for (session, data) in encodedSessions {
                 try Self.upsertSession(session, payloadData: data, in: db)
+            }
+
+            for (worktree, data) in encodedWorktrees {
+                try Self.upsertWorktree(worktree, payloadData: data, in: db)
             }
         }
     }
@@ -224,6 +248,19 @@ public final class KotoCacheDatabase: Sendable {
         let data = try JSONEncoder().encode(session)
         try dbQueue.write { db in
             try Self.upsertSession(session, payloadData: data, in: db)
+        }
+    }
+
+    public func upsertWorktree(_ worktree: KotoManagedWorktree) throws {
+        let data = try JSONEncoder().encode(worktree)
+        try dbQueue.write { db in
+            try Self.upsertWorktree(worktree, payloadData: data, in: db)
+        }
+    }
+
+    public func deleteWorktree(worktreeId: String) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: "DELETE FROM cached_worktrees WHERE worktreeId = ?", arguments: [worktreeId])
         }
     }
 
@@ -376,6 +413,31 @@ public final class KotoCacheDatabase: Sendable {
                 payloadData,
                 session.lastActivityAt,
                 session.updatedAt,
+            ]
+        )
+    }
+
+    private static func upsertWorktree(
+        _ worktree: KotoManagedWorktree,
+        payloadData: Data,
+        in db: Database
+    ) throws {
+        try db.execute(
+            sql: """
+            INSERT INTO cached_worktrees (worktreeId, projectId, machineId, payloadJson, updatedAt)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(worktreeId) DO UPDATE SET
+                projectId = excluded.projectId,
+                machineId = excluded.machineId,
+                payloadJson = excluded.payloadJson,
+                updatedAt = excluded.updatedAt
+            """,
+            arguments: [
+                worktree.worktreeId,
+                worktree.projectId,
+                worktree.machineId,
+                payloadData,
+                worktree.updatedAt,
             ]
         )
     }

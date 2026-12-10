@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import {
   type CodingSession,
   type EphemeralFrame,
@@ -53,11 +54,13 @@ import {
   StreamChunkThrottler,
 } from "./harness/stream-throttler.ts";
 import type { MachineStore } from "./store.ts";
+import type { WorktreeManager } from "./worktree-manager.ts";
 
 export const DEFAULT_SESSION_IDLE_UNLOAD_MS = 20 * 60 * 1000; // 20 minutes per ADR-0004
 
 export interface SessionManagerOptions {
   readonly store: MachineStore;
+  readonly worktrees?: WorktreeManager;
   readonly adapters: ReadonlyMap<HarnessId, HarnessAdapter>;
   readonly defaultHarnessId?: HarnessId;
   readonly getMaxRuntimeMode: () => RuntimeMode;
@@ -212,6 +215,7 @@ function buildHarnessDecision(
 
 export class SessionManager {
   private readonly store: MachineStore;
+  private readonly worktrees: WorktreeManager | undefined;
   private readonly adapters: ReadonlyMap<HarnessId, HarnessAdapter>;
   private readonly defaultHarnessId: HarnessId;
   private readonly getMaxRuntimeMode: () => RuntimeMode;
@@ -234,6 +238,7 @@ export class SessionManager {
 
   constructor(options: SessionManagerOptions) {
     this.store = options.store;
+    this.worktrees = options.worktrees;
     this.adapters = options.adapters;
     this.defaultHarnessId = options.defaultHarnessId ?? "antigravity";
     this.getMaxRuntimeMode = options.getMaxRuntimeMode;
@@ -389,12 +394,88 @@ export class SessionManager {
       );
     }
 
+    if (params.worktreeId !== undefined && params.createWorktree !== undefined) {
+      throw new KotoTransportError(
+        createKotoError(
+          "invalid_request",
+          "Cannot specify both worktreeId and createWorktree when creating a Coding Session",
+          false,
+        ),
+      );
+    }
+
     const harnessId: HarnessId = params.harnessId ?? this.defaultHarnessId;
     const adapter = this.getAdapterOrThrow(harnessId);
     const runtimeMode: RuntimeMode = params.runtimeMode ?? "approval-required";
     const interactionMode: InteractionMode = params.interactionMode ?? "default";
     const origin: SessionOrigin = params.origin ?? "user";
     this.assertRuntimeModeAllowed(runtimeMode, origin, project.projectId);
+
+    let sessionCwd = project.rootPath;
+    let worktreeId: string | undefined;
+    let worktreePath: string | undefined;
+    let branch: string | undefined;
+
+    if (params.worktreeId !== undefined) {
+      const wt = this.store.getWorktree(params.worktreeId);
+      if (wt === undefined || wt.status !== "active") {
+        throw new KotoTransportError(
+          createKotoError("not_found", `Managed Worktree "${params.worktreeId}" not found`, false, {
+            worktreeId: params.worktreeId,
+          }),
+        );
+      }
+      if (wt.projectId !== project.projectId) {
+        throw new KotoTransportError(
+          createKotoError(
+            "invalid_request",
+            `Managed Worktree "${params.worktreeId}" does not belong to Project "${project.projectId}"`,
+            false,
+            { worktreeId: params.worktreeId, projectId: project.projectId },
+          ),
+        );
+      }
+      if (!existsSync(wt.path)) {
+        throw new KotoTransportError(
+          createKotoError(
+            "not_found",
+            `Managed Worktree directory does not exist on disk: ${wt.path}`,
+            false,
+            { worktreeId: wt.worktreeId, path: wt.path },
+          ),
+        );
+      }
+      sessionCwd = wt.path;
+      worktreeId = wt.worktreeId;
+      worktreePath = wt.path;
+      branch = wt.branch;
+    } else if (params.createWorktree !== undefined) {
+      if (this.worktrees === undefined) {
+        throw new KotoTransportError(
+          createKotoError("internal_error", "Worktree manager is not initialized", true),
+        );
+      }
+      const createdWt = await this.worktrees.createWorktree({
+        projectId: project.projectId,
+        branch: params.createWorktree.branch,
+        ...(params.createWorktree.createBranch !== undefined
+          ? { createBranch: params.createWorktree.createBranch }
+          : {}),
+        ...(params.createWorktree.baseBranch !== undefined
+          ? { baseBranch: params.createWorktree.baseBranch }
+          : {}),
+        ...(params.createWorktree.slug !== undefined ? { slug: params.createWorktree.slug } : {}),
+        ...(params.createWorktree.runSetupCommand !== undefined
+          ? { runSetupCommand: params.createWorktree.runSetupCommand }
+          : {}),
+      });
+      sessionCwd = createdWt.worktree.path;
+      worktreeId = createdWt.worktree.worktreeId;
+      worktreePath = createdWt.worktree.path;
+      branch = createdWt.worktree.branch;
+    } else {
+      branch = (await this.worktrees?.getCurrentBranch(project.rootPath)) ?? project.defaultBranch;
+    }
 
     const title = params.title?.trim() || `${project.name} (${harnessId})`;
     const initialCapabilities = adapter.getDefaultCapabilities();
@@ -403,7 +484,10 @@ export class SessionManager {
       projectId: project.projectId,
       harnessId,
       title,
-      cwd: project.rootPath,
+      cwd: sessionCwd,
+      ...(worktreeId !== undefined ? { worktreeId } : {}),
+      ...(worktreePath !== undefined ? { worktreePath } : {}),
+      ...(branch !== undefined ? { branch } : {}),
       runtimeMode,
       interactionMode,
       origin,

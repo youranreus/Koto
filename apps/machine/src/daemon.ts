@@ -19,6 +19,7 @@ import {
   machineStatusResultSchema,
   machineSubscribeAckResultSchema,
   PROTOCOL_VERSION,
+  projectBranchesListParamsSchema,
   projectListResultSchema,
   projectRegisterParamsSchema,
   projectRegisterResultSchema,
@@ -47,6 +48,9 @@ import {
   sessionStrategyUpdateParamsSchema,
   sessionSubscribeAckResultSchema,
   type UnsubFrame,
+  worktreeCreateParamsSchema,
+  worktreeListParamsSchema,
+  worktreeRemoveParamsSchema,
 } from "@koto/protocol";
 import {
   createKotoError,
@@ -88,11 +92,13 @@ import { deriveGitProjectMetadata } from "./repo-identity.ts";
 import { runtimeModeRank, SessionManager } from "./session-manager.ts";
 import { type LoginShellCapturer, ShellEnvManager } from "./shell-env.ts";
 import { MachineStore } from "./store.ts";
+import { WorktreeManager } from "./worktree-manager.ts";
 
 export const MACHINE_DAEMON_CAPABILITIES = [
   "stream-mux",
   "local-loopback",
   "projects",
+  "worktrees",
   "sessions",
   "acp",
   "codex",
@@ -115,6 +121,7 @@ export interface MachineDaemonOptions {
   readonly sessionIdleUnloadMs?: number;
   readonly streamThrottleIntervalMs?: number;
   readonly streamThrottleMaxBytes?: number;
+  readonly worktreeSetupCommandTimeoutMs?: number;
   readonly acpOptions?: Omit<AcpHarnessAdapterOptions, "getEnv">;
   readonly codexOptions?: Omit<CodexHarnessAdapterOptions, "getEnv">;
   readonly claudeOptions?: Omit<ClaudeHarnessAdapterOptions, "getEnv">;
@@ -166,6 +173,7 @@ export class MachineDaemon {
   private lock: SingleInstanceLock | null = null;
   private shellEnv: ShellEnvManager | null = null;
   private store: MachineStore | null = null;
+  private worktrees: WorktreeManager | null = null;
   private sessions: SessionManager | null = null;
   private server: LocalLoopbackServer | null = null;
   private config: MachineConfig | null = null;
@@ -224,6 +232,13 @@ export class MachineDaemon {
     return this.sessions;
   }
 
+  getWorktreeManager(): WorktreeManager {
+    if (this.worktrees === null) {
+      throw new Error("MachineDaemon has not been started");
+    }
+    return this.worktrees;
+  }
+
   getMachineState(): MachineState {
     if (
       this.config === null ||
@@ -260,6 +275,7 @@ export class MachineDaemon {
       machine: this.getMachineState(),
       projects: this.store.listProjects(),
       sessions: this.store.listSessions(),
+      worktrees: this.store.listWorktrees(),
       generatedAt: new Date().toISOString(),
     });
   }
@@ -400,8 +416,19 @@ export class MachineDaemon {
         );
       }
 
+      this.worktrees = new WorktreeManager({
+        store: this.store,
+        worktreesDir: this.paths.worktreesDir,
+        getEnv: () => this.getChildProcessEnv(),
+        onMachineEvent: (ev) => this.broadcastEvent(ev),
+        ...(this.options.worktreeSetupCommandTimeoutMs !== undefined
+          ? { setupCommandTimeoutMs: this.options.worktreeSetupCommandTimeoutMs }
+          : {}),
+      });
+
       this.sessions = new SessionManager({
         store: this.store,
+        worktrees: this.worktrees,
         adapters,
         getMaxRuntimeMode: () => this.config?.maxRuntimeMode ?? "approval-required",
         getMindMaxRuntimeMode: () => this.config?.mindMaxRuntimeMode ?? "approval-required",
@@ -728,6 +755,9 @@ export class MachineDaemon {
             ...(parsed.data.maxRuntimeMode !== undefined
               ? { maxRuntimeMode: parsed.data.maxRuntimeMode }
               : {}),
+            ...(parsed.data.worktreeSetupCommand !== undefined
+              ? { worktreeSetupCommand: parsed.data.worktreeSetupCommand }
+              : {}),
             ...(req.clientActionId !== undefined ? { clientActionId: req.clientActionId } : {}),
           });
 
@@ -761,6 +791,9 @@ export class MachineDaemon {
             ...(parsed.data.name !== undefined ? { name: parsed.data.name } : {}),
             ...(parsed.data.maxRuntimeMode !== undefined
               ? { maxRuntimeMode: parsed.data.maxRuntimeMode }
+              : {}),
+            ...(parsed.data.worktreeSetupCommand !== undefined
+              ? { worktreeSetupCommand: parsed.data.worktreeSetupCommand }
               : {}),
             clientActionId,
           });
@@ -800,6 +833,78 @@ export class MachineDaemon {
             epochId: outcome.epochId,
             machineSeq: outcome.machineSeq,
           });
+        }
+
+        case "project.branches.list": {
+          if (this.worktrees === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Worktree manager is not initialized", true),
+            );
+          }
+          const parsed = projectBranchesListParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return (await this.worktrees.listProjectBranches(
+            parsed.data.projectId,
+          )) as unknown as JsonObject;
+        }
+
+        case "worktree.list": {
+          if (this.worktrees === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Worktree manager is not initialized", true),
+            );
+          }
+          const parsed = worktreeListParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return (await this.worktrees.listWorktrees(parsed.data)) as unknown as JsonObject;
+        }
+
+        case "worktree.create": {
+          this.assertAcceptingMutations();
+          const clientActionId = this.requireClientActionId(req);
+          if (this.worktrees === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Worktree manager is not initialized", true),
+            );
+          }
+          const parsed = worktreeCreateParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return (await this.worktrees.createWorktree(
+            parsed.data,
+            clientActionId,
+          )) as unknown as JsonObject;
+        }
+
+        case "worktree.remove": {
+          this.assertAcceptingMutations();
+          const clientActionId = this.requireClientActionId(req);
+          if (this.worktrees === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Worktree manager is not initialized", true),
+            );
+          }
+          const parsed = worktreeRemoveParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return (await this.worktrees.removeWorktree(
+            parsed.data,
+            clientActionId,
+          )) as unknown as JsonObject;
         }
 
         case "session.create": {

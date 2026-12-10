@@ -1,0 +1,351 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type EventFrame,
+  type HarnessId,
+  machineDirectorySnapshotSchema,
+  projectBranchesListResultSchema,
+  projectRegisterResultSchema,
+  sessionCreateResultSchema,
+  worktreeCreateResultSchema,
+  worktreeListResultSchema,
+  worktreeRemoveResultSchema,
+} from "@koto/protocol";
+import {
+  isKotoTransportError,
+  LocalLoopbackAdapter,
+  type StreamMux,
+  WORKTREE_RPC_TIMEOUT_MS,
+} from "@koto/transport";
+import { afterEach, describe, expect, it } from "vitest";
+import { MachineDaemon } from "./daemon.ts";
+import type {
+  HarnessAdapter,
+  HarnessCreateSessionInput,
+  HarnessResumeSessionInput,
+} from "./harness/adapter.ts";
+
+const activeDaemons: MachineDaemon[] = [];
+const tempDirs: string[] = [];
+
+function createTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function initGitRepo(repoDir: string, initialBranch = "main"): void {
+  mkdirSync(repoDir, { recursive: true });
+  execFileSync("git", ["init", "-b", initialBranch], { cwd: repoDir, stdio: "ignore" });
+  execFileSync("git", ["config", "user.name", "Koto Test"], { cwd: repoDir, stdio: "ignore" });
+  execFileSync("git", ["config", "user.email", "test@koto.local"], {
+    cwd: repoDir,
+    stdio: "ignore",
+  });
+  writeFileSync(join(repoDir, "README.md"), "# Koto Integration Test\n", "utf8");
+  execFileSync("git", ["add", "README.md"], { cwd: repoDir, stdio: "ignore" });
+  execFileSync("git", ["commit", "-m", "initial commit"], { cwd: repoDir, stdio: "ignore" });
+}
+
+function createRecordingHarnessAdapter(
+  harnessId: HarnessId,
+  recordedCreateInputs: HarnessCreateSessionInput[],
+): HarnessAdapter {
+  const loaded = new Set<string>();
+  return {
+    harnessId,
+    getDefaultCapabilities: () => ({
+      resumeSession: true,
+      loadSession: false,
+      listSessions: false,
+      cancelTurn: true,
+      steerTurn: false,
+      requestPermission: true,
+      thinkingStream: false,
+      planStream: false,
+      diffStream: false,
+      imageInput: false,
+      embeddedContext: false,
+      rewindCheckpoint: false,
+    }),
+    async createSession(input: HarnessCreateSessionInput) {
+      recordedCreateInputs.push(input);
+      loaded.add(input.sessionId);
+      return {
+        harnessId,
+        harnessSessionId: `hs-${harnessId}-${recordedCreateInputs.length}`,
+        capabilities: this.getDefaultCapabilities(),
+      };
+    },
+    async resumeSession(input: HarnessResumeSessionInput) {
+      loaded.add(input.sessionId);
+      return {
+        harnessId,
+        harnessSessionId: input.harnessSessionId,
+        capabilities: this.getDefaultCapabilities(),
+      };
+    },
+    async prompt(_input, callbacks) {
+      callbacks.onTextDelta("ok");
+      return { stopReason: "end_turn" };
+    },
+    async cancel() {},
+    async unloadSession(sessionId: string) {
+      loaded.delete(sessionId);
+    },
+    isSessionLoaded(sessionId: string) {
+      return loaded.has(sessionId);
+    },
+    async dispose() {
+      loaded.clear();
+    },
+  };
+}
+
+async function connectLoopback(daemon: MachineDaemon): Promise<{
+  mux: StreamMux;
+  events: EventFrame[];
+  close: () => Promise<void>;
+}> {
+  const discovery = daemon.getDiscoveryInfo();
+  if (discovery === null) {
+    throw new Error("Daemon not started");
+  }
+  const adapter = new LocalLoopbackAdapter({
+    url: discovery.wsUrl,
+    token: discovery.loopbackToken,
+  });
+  const conn = await adapter.connect();
+  const mux = conn.createStreamMux({
+    heartbeat: { enabled: false },
+  });
+  const events: EventFrame[] = [];
+  mux.onEvent((frame) => events.push(frame));
+  return {
+    mux,
+    events,
+    close: async () => {
+      mux.close();
+      conn.close();
+    },
+  };
+}
+
+afterEach(async () => {
+  while (activeDaemons.length > 0) {
+    const d = activeDaemons.pop();
+    if (d !== undefined) {
+      await d.shutdown({ reason: "test_cleanup", drainTimeoutMs: 2_000 });
+    }
+  }
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir !== undefined) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe("MachineDaemon Worktree RPC & CodingSession isolation integration", () => {
+  it("orchestrates managed worktrees over loopback RPC, injects worktree path as standard cwd to all harnesses, and enforces dirty-check removal", async () => {
+    const baseDir = createTempDir("koto-wt-daemon-");
+    const repoDir = join(baseDir, "project-repo");
+    initGitRepo(repoDir, "main");
+    execFileSync("git", ["branch", "release/v1"], { cwd: repoDir, stdio: "ignore" });
+
+    const recordedAntigravity: HarnessCreateSessionInput[] = [];
+    const recordedCodex: HarnessCreateSessionInput[] = [];
+    const recordedClaude: HarnessCreateSessionInput[] = [];
+
+    const adapters = new Map<HarnessId, HarnessAdapter>([
+      ["antigravity", createRecordingHarnessAdapter("antigravity", recordedAntigravity)],
+      ["codex", createRecordingHarnessAdapter("codex", recordedCodex)],
+      ["claude", createRecordingHarnessAdapter("claude", recordedClaude)],
+    ]);
+
+    const daemon = new MachineDaemon({
+      baseDir,
+      port: 0,
+      shellCapturer: async () => ({ PATH: process.env.PATH ?? "/usr/bin:/bin" }),
+      harnessAdapters: adapters,
+    });
+    activeDaemons.push(daemon);
+    await daemon.start();
+
+    const client = await connectLoopback(daemon);
+    try {
+      // Subscribe to machine events
+      await client.mux.subscribe({ id: "sub-1", channel: "events" });
+
+      // 1. Register real Git repo with worktreeSetupCommand
+      const regRes = projectRegisterResultSchema.parse(
+        await client.mux.request(
+          "project.register",
+          {
+            rootPath: repoDir,
+            name: "KotoDemo",
+            worktreeSetupCommand: 'echo "bootstrapped:$KOTO_WORKTREE_BRANCH" > .bootstrap-log',
+          },
+          { clientActionId: "reg-1" },
+        ),
+      );
+      expect(regRes.project.worktreeSetupCommand).toBe(
+        'echo "bootstrapped:$KOTO_WORKTREE_BRANCH" > .bootstrap-log',
+      );
+      const projectId = regRes.project.projectId;
+
+      // 2. Query project branches over RPC
+      const branchesRes = projectBranchesListResultSchema.parse(
+        await client.mux.request("project.branches.list", { projectId }),
+      );
+      expect(branchesRes.isGitRepository).toBe(true);
+      expect(branchesRes.currentBranch).toBe("main");
+      expect(branchesRes.branches.map((b) => b.name)).toEqual(
+        expect.arrayContaining(["main", "release/v1"]),
+      );
+
+      // 3. Create CodingSession with atomic managed worktree initialization (60s timeout window)
+      expect(WORKTREE_RPC_TIMEOUT_MS).toBe(60_000);
+      const createdSess1 = sessionCreateResultSchema.parse(
+        await client.mux.request(
+          "session.create",
+          {
+            projectId,
+            harnessId: "codex",
+            title: "Isolated Codex Session",
+            createWorktree: {
+              branch: "feat/codex-isolated",
+              createBranch: true,
+              baseBranch: "main",
+            },
+          },
+          { clientActionId: "sess-wt-1", timeoutMs: WORKTREE_RPC_TIMEOUT_MS },
+        ),
+      );
+
+      const expectedWorktreePath = join(baseDir, "worktrees", projectId, "feat-codex-isolated");
+      expect(createdSess1.session.cwd).toBe(expectedWorktreePath);
+      expect(createdSess1.session.worktreePath).toBe(expectedWorktreePath);
+      expect(createdSess1.session.branch).toBe("feat/codex-isolated");
+      const worktreeId1 = createdSess1.session.worktreeId;
+      expect(worktreeId1).toBeDefined();
+      if (worktreeId1 === undefined) {
+        throw new Error("Expected worktreeId on session");
+      }
+      expect(existsSync(expectedWorktreePath)).toBe(true);
+
+      // Verify worktreeSetupCommand executed inside the new worktree
+      const bootstrapFile = join(expectedWorktreePath, ".bootstrap-log");
+      expect(readFileSync(bootstrapFile, "utf8").trim()).toBe("bootstrapped:feat/codex-isolated");
+      rmSync(bootstrapFile);
+
+      // Verify Codex harness received the managed worktree path purely via standard `cwd`
+      expect(recordedCodex).toHaveLength(1);
+      expect(recordedCodex[0]?.cwd).toBe(expectedWorktreePath);
+
+      // 4. Reuse the existing managed worktree for a second session (Claude harness)
+      const createdSess2 = sessionCreateResultSchema.parse(
+        await client.mux.request(
+          "session.create",
+          {
+            projectId,
+            harnessId: "claude",
+            title: "Shared Worktree Claude Session",
+            worktreeId: worktreeId1,
+          },
+          { clientActionId: "sess-wt-2" },
+        ),
+      );
+      expect(createdSess2.session.cwd).toBe(expectedWorktreePath);
+      expect(createdSess2.session.worktreeId).toBe(createdSess1.session.worktreeId);
+      expect(recordedClaude).toHaveLength(1);
+      expect(recordedClaude[0]?.cwd).toBe(expectedWorktreePath);
+
+      // 5. Verify directory snapshot includes worktrees & session worktree bindings
+      const snapshot = machineDirectorySnapshotSchema.parse(
+        await client.mux.request("machine.directory.snapshot"),
+      );
+      expect(snapshot.worktrees).toHaveLength(1);
+      expect(snapshot.worktrees?.[0]?.worktreeId).toBe(createdSess1.session.worktreeId);
+
+      // 6. Create a standalone managed worktree for existing branch via worktree.create RPC
+      const createdWt2 = worktreeCreateResultSchema.parse(
+        await client.mux.request(
+          "worktree.create",
+          {
+            projectId,
+            branch: "release/v1",
+            createBranch: false,
+            runSetupCommand: false,
+          },
+          { clientActionId: "wt-create-2", timeoutMs: WORKTREE_RPC_TIMEOUT_MS },
+        ),
+      );
+      expect(createdWt2.worktree.branch).toBe("release/v1");
+
+      // 7. Dirty the first worktree and verify worktree.remove rejects without force
+      writeFileSync(join(expectedWorktreePath, "uncommitted.ts"), "export const x = 1;\n", "utf8");
+
+      const wtList = worktreeListResultSchema.parse(
+        await client.mux.request("worktree.list", { projectId, includeDirtyStatus: true }),
+      );
+      const dirtyItem = wtList.worktrees.find(
+        (w) => w.worktreeId === createdSess1.session.worktreeId,
+      );
+      expect(dirtyItem?.isDirty).toBe(true);
+
+      let removeErr: unknown;
+      try {
+        await client.mux.request(
+          "worktree.remove",
+          { worktreeId: worktreeId1, force: false },
+          { clientActionId: "wt-rm-dirty-1" },
+        );
+      } catch (err) {
+        removeErr = err;
+      }
+      expect(isKotoTransportError(removeErr)).toBe(true);
+      if (isKotoTransportError(removeErr)) {
+        expect(removeErr.code).toBe("conflict");
+        expect(removeErr.kotoError.details?.reason).toBe("worktree_dirty");
+      }
+      expect(existsSync(expectedWorktreePath)).toBe(true);
+
+      // 8. Explicit force removal cleans up directory and Git metadata
+      const removedDirty = worktreeRemoveResultSchema.parse(
+        await client.mux.request(
+          "worktree.remove",
+          { worktreeId: worktreeId1, force: true },
+          { clientActionId: "wt-rm-force-1" },
+        ),
+      );
+      expect(removedDirty.removed).toBe(true);
+      expect(removedDirty.forced).toBe(true);
+      expect(existsSync(expectedWorktreePath)).toBe(false);
+
+      // 9. Clean worktree removes cleanly without force
+      const removedClean = worktreeRemoveResultSchema.parse(
+        await client.mux.request(
+          "worktree.remove",
+          { worktreeId: createdWt2.worktree.worktreeId },
+          { clientActionId: "wt-rm-clean-2" },
+        ),
+      );
+      expect(removedClean.removed).toBe(true);
+      expect(removedClean.forced).toBe(false);
+      expect(existsSync(createdWt2.worktree.path)).toBe(false);
+
+      // Verify Git metadata is clean (only main worktree remains)
+      const gitWorktrees = execFileSync("git", ["worktree", "list", "--porcelain"], {
+        cwd: repoDir,
+        encoding: "utf8",
+      });
+      expect(gitWorktrees).not.toContain(expectedWorktreePath);
+      expect(gitWorktrees).not.toContain(createdWt2.worktree.path);
+    } finally {
+      await client.close();
+    }
+  });
+});

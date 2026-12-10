@@ -45,6 +45,24 @@ struct KotoSessionCanvasView: View {
             .padding(.bottom, KotoDesignTokens.Spacing.lg)
             .padding(.top, KotoDesignTokens.Spacing.xs)
         }
+        .alert(
+            "受管 Worktree 存在未提交改动",
+            isPresented: Binding(
+                get: { model.pendingDirtyWorktreeConflict != nil },
+                set: { if !$0 { model.pendingDirtyWorktreeConflict = nil } }
+            ),
+            presenting: model.pendingDirtyWorktreeConflict
+        ) { conflict in
+            Button("取消", role: .cancel) {
+                model.pendingDirtyWorktreeConflict = nil
+            }
+            Button("强制回收 Worktree", role: .destructive) {
+                model.requestRemoveWorktree(conflict.worktreeId, force: true)
+            }
+        } message: { conflict in
+            let summary = conflict.dirtySummary.isEmpty ? "" : "\n\n\(conflict.dirtySummary)"
+            Text("分支 \(conflict.branch) 上有 \(conflict.changedFilesCount) 处未提交变更，继续强制回收将丢弃未提交工作区内容。\(summary)")
+        }
     }
 
     // MARK: - Top-Left Floating Liquid Glass Header Capsule
@@ -77,6 +95,11 @@ struct KotoSessionCanvasView: View {
                 .padding(.vertical, 8)
                 .kotoFloatingHeaderGlass(cornerRadius: KotoDesignTokens.Radius.xl)
 
+                if let session = model.selectedSession,
+                   (session.branch != nil || session.worktreeId != nil) {
+                    sessionWorktreeBadge(for: session)
+                }
+
                 if model.store.isReadOnly {
                     HStack(spacing: 5) {
                         Circle()
@@ -101,6 +124,55 @@ struct KotoSessionCanvasView: View {
             return session.title.isEmpty ? "未命名会话" : session.title
         }
         return "新建 Coding Session"
+    }
+
+    private func sessionWorktreeBadge(for session: KotoCodingSession) -> some View {
+        let activeWorktree = session.worktreeId.flatMap { model.store.worktreesById[$0] }
+        return HStack(spacing: 6) {
+            if session.worktreeId != nil {
+                Image(systemName: "square.stack.3d.up.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(activeWorktree != nil ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textTertiary)
+            } else {
+                Image(systemName: "arrow.triangle.branch")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+            }
+
+            if let branch = session.branch {
+                Text(branch)
+                    .font(KotoDesignTokens.Typography.monoCaption)
+                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                    .lineLimit(1)
+            }
+
+            if let wt = activeWorktree {
+                Text("Worktree")
+                    .font(KotoDesignTokens.Typography.caption)
+                    .foregroundStyle(KotoDesignTokens.accentColor)
+
+                if !model.store.isReadOnly {
+                    Button {
+                        model.requestRemoveWorktree(wt.worktreeId)
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.isRemovingWorktree)
+                    .help("显式安全回收受管 Worktree：\(wt.path)")
+                }
+            } else if session.worktreeId != nil {
+                Text("已回收")
+                    .font(KotoDesignTokens.Typography.caption)
+                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .kotoFloatingControlGlass(interactive: activeWorktree != nil && !model.store.isReadOnly)
+        .help(session.worktreePath ?? session.cwd)
     }
 
     private func transientNoticeToast(_ notice: TransientNotice) -> some View {

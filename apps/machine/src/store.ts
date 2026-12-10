@@ -14,6 +14,8 @@ import {
   type InteractionMode,
   type JsonObject,
   type MachineEventType,
+  type ManagedWorktree,
+  managedWorktreeSchema,
   type Project,
   projectSchema,
   type RuntimeMode,
@@ -42,7 +44,7 @@ import {
 } from "@koto/transport";
 import { createDiskSpaceGuard, type DiskSpaceCheckOptions } from "./fs-atomic.ts";
 
-export const MACHINE_DB_SCHEMA_VERSION = 3;
+export const MACHINE_DB_SCHEMA_VERSION = 4;
 export const CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 export interface MachineStoreOptions {
@@ -62,6 +64,7 @@ interface ProjectRow {
   repo_identity: string | null;
   default_branch: string | null;
   max_runtime_mode: string | null;
+  worktree_setup_command: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -89,6 +92,9 @@ interface CodingSessionRow {
   harness_session_id: string | null;
   title: string;
   cwd: string;
+  worktree_id: string | null;
+  worktree_path: string | null;
+  branch: string | null;
   status: string;
   runtime_mode: string;
   interaction_mode: string;
@@ -103,6 +109,22 @@ interface CodingSessionRow {
   created_at: string;
   updated_at: string;
   last_activity_at: string;
+}
+
+interface ManagedWorktreeRow {
+  worktree_id: string;
+  project_id: string;
+  machine_id: string;
+  slug: string;
+  path: string;
+  branch: string;
+  base_branch: string | null;
+  status: string;
+  setup_command: string | null;
+  setup_exit_code: number | null;
+  setup_output: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 interface SessionTurnRow {
@@ -192,6 +214,9 @@ export interface CreateCodingSessionInput {
   readonly harnessSessionId?: string;
   readonly title: string;
   readonly cwd: string;
+  readonly worktreeId?: string;
+  readonly worktreePath?: string;
+  readonly branch?: string;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: InteractionMode;
   readonly origin: SessionOrigin;
@@ -264,6 +289,7 @@ export interface RegisterProjectInput {
   readonly repoIdentity?: string;
   readonly defaultBranch?: string;
   readonly maxRuntimeMode?: RuntimeMode;
+  readonly worktreeSetupCommand?: string;
   readonly clientActionId?: string;
 }
 
@@ -271,7 +297,37 @@ export interface UpdateProjectInput {
   readonly projectId: string;
   readonly name?: string;
   readonly maxRuntimeMode?: RuntimeMode;
+  readonly worktreeSetupCommand?: string;
   readonly clientActionId?: string;
+}
+
+export interface CreateWorktreeRecordInput {
+  readonly worktreeId?: string;
+  readonly projectId: string;
+  readonly slug: string;
+  readonly path: string;
+  readonly branch: string;
+  readonly baseBranch?: string;
+  readonly setupCommand?: string;
+  readonly setupExitCode?: number;
+  readonly setupOutput?: string;
+  readonly clientActionId?: string;
+}
+
+export interface CreateWorktreeRecordOutcome {
+  readonly worktree: ManagedWorktree;
+  readonly epochId: string;
+  readonly machineSeq: number;
+  readonly event?: EventFrame;
+  readonly deduplicated: boolean;
+}
+
+export interface RemoveWorktreeRecordOutcome {
+  readonly worktree: ManagedWorktree;
+  readonly epochId: string;
+  readonly machineSeq: number;
+  readonly event?: EventFrame;
+  readonly deduplicated: boolean;
 }
 
 export interface UpdateProjectOutcome {
@@ -361,6 +417,7 @@ export class MachineStore {
             repo_identity TEXT,
             default_branch TEXT,
             max_runtime_mode TEXT,
+            worktree_setup_command TEXT,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
           );
@@ -398,6 +455,9 @@ export class MachineStore {
               harness_session_id TEXT,
               title TEXT NOT NULL,
               cwd TEXT NOT NULL,
+              worktree_id TEXT,
+              worktree_path TEXT,
+              branch TEXT,
               status TEXT NOT NULL,
               runtime_mode TEXT NOT NULL,
               interaction_mode TEXT NOT NULL,
@@ -505,6 +565,50 @@ export class MachineStore {
           `);
         }
 
+        if (currentVersion < 4) {
+          if (currentVersion > 0) {
+            const projectCols = this.db.prepare("PRAGMA table_info(projects)").all() as Array<{
+              name: string;
+            }>;
+            if (!projectCols.some((c) => c.name === "worktree_setup_command")) {
+              this.db.exec("ALTER TABLE projects ADD COLUMN worktree_setup_command TEXT;");
+            }
+            const sessionCols = this.db
+              .prepare("PRAGMA table_info(coding_sessions)")
+              .all() as Array<{ name: string }>;
+            if (!sessionCols.some((c) => c.name === "worktree_id")) {
+              this.db.exec("ALTER TABLE coding_sessions ADD COLUMN worktree_id TEXT;");
+            }
+            if (!sessionCols.some((c) => c.name === "worktree_path")) {
+              this.db.exec("ALTER TABLE coding_sessions ADD COLUMN worktree_path TEXT;");
+            }
+            if (!sessionCols.some((c) => c.name === "branch")) {
+              this.db.exec("ALTER TABLE coding_sessions ADD COLUMN branch TEXT;");
+            }
+          }
+
+          this.db.exec(`
+            CREATE TABLE IF NOT EXISTS managed_worktrees (
+              worktree_id TEXT PRIMARY KEY,
+              project_id TEXT NOT NULL,
+              machine_id TEXT NOT NULL,
+              slug TEXT NOT NULL,
+              path TEXT NOT NULL UNIQUE,
+              branch TEXT NOT NULL,
+              base_branch TEXT,
+              status TEXT NOT NULL,
+              setup_command TEXT,
+              setup_exit_code INTEGER,
+              setup_output TEXT,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_managed_worktrees_project_status
+              ON managed_worktrees (project_id, status, created_at);
+          `);
+        }
+
         this.db.exec(`PRAGMA user_version = ${MACHINE_DB_SCHEMA_VERSION};`);
       });
     }
@@ -586,7 +690,7 @@ export class MachineStore {
     this.assertOpen();
     const rows = this.db
       .prepare(
-        `SELECT project_id, machine_id, root_path, name, repo_identity, default_branch, max_runtime_mode, created_at, updated_at
+        `SELECT project_id, machine_id, root_path, name, repo_identity, default_branch, max_runtime_mode, worktree_setup_command, created_at, updated_at
          FROM projects
          ORDER BY created_at ASC, project_id ASC`,
       )
@@ -598,7 +702,7 @@ export class MachineStore {
     this.assertOpen();
     const row = this.db
       .prepare(
-        `SELECT project_id, machine_id, root_path, name, repo_identity, default_branch, max_runtime_mode, created_at, updated_at
+        `SELECT project_id, machine_id, root_path, name, repo_identity, default_branch, max_runtime_mode, worktree_setup_command, created_at, updated_at
          FROM projects
          WHERE project_id = ?`,
       )
@@ -649,6 +753,9 @@ export class MachineStore {
       ...(input.repoIdentity !== undefined ? { repoIdentity: input.repoIdentity } : {}),
       ...(input.defaultBranch !== undefined ? { defaultBranch: input.defaultBranch } : {}),
       ...(input.maxRuntimeMode !== undefined ? { maxRuntimeMode: input.maxRuntimeMode } : {}),
+      ...(input.worktreeSetupCommand !== undefined && input.worktreeSetupCommand.trim().length > 0
+        ? { worktreeSetupCommand: input.worktreeSetupCommand.trim() }
+        : {}),
       createdAt: nowIso,
       updatedAt: nowIso,
     });
@@ -657,8 +764,8 @@ export class MachineStore {
       this.db
         .prepare(
           `INSERT INTO projects (
-            project_id, machine_id, root_path, name, repo_identity, default_branch, max_runtime_mode, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            project_id, machine_id, root_path, name, repo_identity, default_branch, max_runtime_mode, worktree_setup_command, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           project.projectId,
@@ -668,6 +775,7 @@ export class MachineStore {
           project.repoIdentity ?? null,
           project.defaultBranch ?? null,
           project.maxRuntimeMode ?? null,
+          project.worktreeSetupCommand ?? null,
           project.createdAt,
           project.updatedAt,
         );
@@ -732,12 +840,20 @@ export class MachineStore {
     }
 
     const nowIso = new Date(nowMs).toISOString();
+    const nextSetupCommand =
+      input.worktreeSetupCommand !== undefined
+        ? input.worktreeSetupCommand.trim().length > 0
+          ? input.worktreeSetupCommand.trim()
+          : undefined
+        : existing.worktreeSetupCommand;
+    const { worktreeSetupCommand: _prevSetup, ...existingBase } = existing;
     const updatedProject = projectSchema.parse({
-      ...existing,
+      ...existingBase,
       ...(input.name !== undefined && input.name.trim().length > 0
         ? { name: input.name.trim() }
         : {}),
       ...(input.maxRuntimeMode !== undefined ? { maxRuntimeMode: input.maxRuntimeMode } : {}),
+      ...(nextSetupCommand !== undefined ? { worktreeSetupCommand: nextSetupCommand } : {}),
       updatedAt: nowIso,
     });
 
@@ -745,12 +861,13 @@ export class MachineStore {
       this.db
         .prepare(
           `UPDATE projects
-           SET name = ?, max_runtime_mode = ?, updated_at = ?
+           SET name = ?, max_runtime_mode = ?, worktree_setup_command = ?, updated_at = ?
            WHERE project_id = ?`,
         )
         .run(
           updatedProject.name,
           updatedProject.maxRuntimeMode ?? null,
+          updatedProject.worktreeSetupCommand ?? null,
           updatedProject.updatedAt,
           updatedProject.projectId,
         );
@@ -1007,6 +1124,9 @@ export class MachineStore {
       ...(input.harnessSessionId !== undefined ? { harnessSessionId: input.harnessSessionId } : {}),
       title: input.title,
       cwd: input.cwd,
+      ...(input.worktreeId !== undefined ? { worktreeId: input.worktreeId } : {}),
+      ...(input.worktreePath !== undefined ? { worktreePath: input.worktreePath } : {}),
+      ...(input.branch !== undefined ? { branch: input.branch } : {}),
       status: "idle",
       runtimeMode: input.runtimeMode,
       interactionMode: input.interactionMode,
@@ -1029,11 +1149,11 @@ export class MachineStore {
         .prepare(
           `INSERT INTO coding_sessions (
             session_id, project_id, machine_id, harness_id, harness_session_id,
-            title, cwd, status, runtime_mode, interaction_mode, origin,
+            title, cwd, worktree_id, worktree_path, branch, status, runtime_mode, interaction_mode, origin,
             handoff_from_session_id, capabilities_json, latest_session_seq,
             active_turn_id, queued_turn_count, pending_runtime_request_count, harness_loaded,
             created_at, updated_at, last_activity_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           session.sessionId,
@@ -1043,6 +1163,9 @@ export class MachineStore {
           session.harnessSessionId ?? null,
           session.title,
           session.cwd,
+          session.worktreeId ?? null,
+          session.worktreePath ?? null,
+          session.branch ?? null,
           session.status,
           session.runtimeMode,
           session.interactionMode,
@@ -2297,6 +2420,9 @@ export class MachineStore {
       ...(row.repo_identity !== null ? { repoIdentity: row.repo_identity } : {}),
       ...(row.default_branch !== null ? { defaultBranch: row.default_branch } : {}),
       ...(row.max_runtime_mode !== null ? { maxRuntimeMode: row.max_runtime_mode } : {}),
+      ...(row.worktree_setup_command !== null
+        ? { worktreeSetupCommand: row.worktree_setup_command }
+        : {}),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     });
@@ -2481,6 +2607,9 @@ export class MachineStore {
       ...(row.harness_session_id !== null ? { harnessSessionId: row.harness_session_id } : {}),
       title: row.title,
       cwd: row.cwd,
+      ...(row.worktree_id !== null ? { worktreeId: row.worktree_id } : {}),
+      ...(row.worktree_path !== null ? { worktreePath: row.worktree_path } : {}),
+      ...(row.branch !== null ? { branch: row.branch } : {}),
       status: row.status,
       runtimeMode: row.runtime_mode,
       interactionMode: row.interaction_mode,
@@ -2497,6 +2626,241 @@ export class MachineStore {
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       lastActivityAt: row.last_activity_at,
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Managed Git Worktrees
+  // ---------------------------------------------------------------------------
+
+  listWorktrees(projectId?: string): ManagedWorktree[] {
+    this.assertOpen();
+    const rows = (projectId !== undefined
+      ? this.db
+          .prepare(
+            `SELECT * FROM managed_worktrees
+             WHERE project_id = ? AND status = 'active'
+             ORDER BY created_at ASC, worktree_id ASC`,
+          )
+          .all(projectId)
+      : this.db
+          .prepare(
+            `SELECT * FROM managed_worktrees
+             WHERE status = 'active'
+             ORDER BY created_at ASC, worktree_id ASC`,
+          )
+          .all()) as unknown as ManagedWorktreeRow[];
+    return rows.map((row) => this.rowToManagedWorktree(row));
+  }
+
+  getWorktree(worktreeId: string): ManagedWorktree | undefined {
+    this.assertOpen();
+    const row = this.db
+      .prepare("SELECT * FROM managed_worktrees WHERE worktree_id = ?")
+      .get(worktreeId) as unknown as ManagedWorktreeRow | undefined;
+    return row !== undefined ? this.rowToManagedWorktree(row) : undefined;
+  }
+
+  getWorktreeByPath(path: string): ManagedWorktree | undefined {
+    this.assertOpen();
+    const row = this.db
+      .prepare("SELECT * FROM managed_worktrees WHERE path = ?")
+      .get(path) as unknown as ManagedWorktreeRow | undefined;
+    return row !== undefined ? this.rowToManagedWorktree(row) : undefined;
+  }
+
+  listSessionsByWorktree(worktreeId: string): CodingSession[] {
+    this.assertOpen();
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM coding_sessions
+         WHERE worktree_id = ?
+         ORDER BY updated_at DESC, session_id ASC`,
+      )
+      .all(worktreeId) as unknown as CodingSessionRow[];
+    return rows.map((row) => this.rowToCodingSession(row));
+  }
+
+  createWorktreeRecord(
+    input: CreateWorktreeRecordInput,
+    nowMs: number = Date.now(),
+  ): CreateWorktreeRecordOutcome {
+    this.assertOpen();
+
+    if (input.clientActionId !== undefined) {
+      const cached = this.lookupClientAction(input.clientActionId, "worktree.create", nowMs);
+      if (cached !== null) {
+        const parsed = cached as {
+          worktree: ManagedWorktree;
+          epochId: string;
+          machineSeq: number;
+        };
+        return {
+          worktree: managedWorktreeSchema.parse(parsed.worktree),
+          epochId: parsed.epochId,
+          machineSeq: parsed.machineSeq,
+          deduplicated: true,
+        };
+      }
+    }
+
+    const nowIso = new Date(nowMs).toISOString();
+    const worktree = managedWorktreeSchema.parse({
+      worktreeId: input.worktreeId ?? randomUUID(),
+      projectId: input.projectId,
+      machineId: this.machineId,
+      slug: input.slug,
+      path: input.path,
+      branch: input.branch,
+      ...(input.baseBranch !== undefined ? { baseBranch: input.baseBranch } : {}),
+      status: "active",
+      ...(input.setupCommand !== undefined ? { setupCommand: input.setupCommand } : {}),
+      ...(input.setupExitCode !== undefined ? { setupExitCode: input.setupExitCode } : {}),
+      ...(input.setupOutput !== undefined ? { setupOutput: input.setupOutput } : {}),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+
+    const event = this.withTransaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO managed_worktrees (
+            worktree_id, project_id, machine_id, slug, path, branch, base_branch,
+            status, setup_command, setup_exit_code, setup_output, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          worktree.worktreeId,
+          worktree.projectId,
+          worktree.machineId,
+          worktree.slug,
+          worktree.path,
+          worktree.branch,
+          worktree.baseBranch ?? null,
+          worktree.status,
+          worktree.setupCommand ?? null,
+          worktree.setupExitCode ?? null,
+          worktree.setupOutput ?? null,
+          worktree.createdAt,
+          worktree.updatedAt,
+        );
+
+      const inserted = this.insertEventInTx(
+        "worktree.created",
+        { worktree: worktree as unknown as JsonObject },
+        nowMs,
+        input.clientActionId,
+      );
+
+      if (input.clientActionId !== undefined) {
+        this.recordClientActionInTx(
+          input.clientActionId,
+          "worktree.create",
+          { worktree, epochId: this.epochId, machineSeq: inserted.seq },
+          nowMs,
+        );
+      }
+
+      this.pruneInTx(nowMs);
+      return inserted;
+    });
+
+    this.latestSeq = event.seq;
+    return {
+      worktree,
+      epochId: this.epochId,
+      machineSeq: event.seq,
+      event,
+      deduplicated: false,
+    };
+  }
+
+  removeWorktreeRecord(
+    input: { readonly worktreeId: string; readonly clientActionId?: string },
+    nowMs: number = Date.now(),
+  ): RemoveWorktreeRecordOutcome {
+    this.assertOpen();
+
+    if (input.clientActionId !== undefined) {
+      const cached = this.lookupClientAction(input.clientActionId, "worktree.remove", nowMs);
+      if (cached !== null) {
+        const parsed = cached as {
+          worktree: ManagedWorktree;
+          epochId: string;
+          machineSeq: number;
+        };
+        return {
+          worktree: managedWorktreeSchema.parse(parsed.worktree),
+          epochId: parsed.epochId,
+          machineSeq: parsed.machineSeq,
+          deduplicated: true,
+        };
+      }
+    }
+
+    const existing = this.getWorktree(input.worktreeId);
+    if (existing === undefined) {
+      throw new KotoTransportError(
+        createKotoError("not_found", `Managed Worktree "${input.worktreeId}" not found`, false, {
+          worktreeId: input.worktreeId,
+        }),
+      );
+    }
+
+    const event = this.withTransaction(() => {
+      this.db.prepare("DELETE FROM managed_worktrees WHERE worktree_id = ?").run(input.worktreeId);
+
+      const inserted = this.insertEventInTx(
+        "worktree.removed",
+        {
+          worktreeId: existing.worktreeId,
+          projectId: existing.projectId,
+          machineId: existing.machineId,
+          path: existing.path,
+          branch: existing.branch,
+        },
+        nowMs,
+        input.clientActionId,
+      );
+
+      if (input.clientActionId !== undefined) {
+        this.recordClientActionInTx(
+          input.clientActionId,
+          "worktree.remove",
+          { worktree: existing, epochId: this.epochId, machineSeq: inserted.seq },
+          nowMs,
+        );
+      }
+
+      this.pruneInTx(nowMs);
+      return inserted;
+    });
+
+    this.latestSeq = event.seq;
+    return {
+      worktree: existing,
+      epochId: this.epochId,
+      machineSeq: event.seq,
+      event,
+      deduplicated: false,
+    };
+  }
+
+  private rowToManagedWorktree(row: ManagedWorktreeRow): ManagedWorktree {
+    return managedWorktreeSchema.parse({
+      worktreeId: row.worktree_id,
+      projectId: row.project_id,
+      machineId: row.machine_id,
+      slug: row.slug,
+      path: row.path,
+      branch: row.branch,
+      ...(row.base_branch !== null ? { baseBranch: row.base_branch } : {}),
+      status: row.status,
+      ...(row.setup_command !== null ? { setupCommand: row.setup_command } : {}),
+      ...(row.setup_exit_code !== null ? { setupExitCode: row.setup_exit_code } : {}),
+      ...(row.setup_output !== null ? { setupOutput: row.setup_output } : {}),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
     });
   }
 

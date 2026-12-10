@@ -152,6 +152,7 @@ export {
   type StreamMuxOptions,
   type StreamMuxPtyOptions,
   type StreamMuxStats,
+  WORKTREE_RPC_TIMEOUT_MS,
 } from "./stream-mux.ts";
 export {
   DEFAULT_AUTO_SELECT_FAMILY_ATTEMPT_TIMEOUT_MS,

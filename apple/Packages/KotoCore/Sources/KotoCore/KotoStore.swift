@@ -21,6 +21,7 @@ public final class KotoStore {
     public private(set) var machineConfig: KotoMachineConfigView?
     public private(set) var projectsById: [String: KotoProject] = [:]
     public private(set) var sessionsById: [String: KotoCodingSession] = [:]
+    public private(set) var worktreesById: [String: KotoManagedWorktree] = [:]
     public private(set) var sessionDetailsById: [String: SessionDetailState] = [:]
     public private(set) var pendingRuntimeRequestsById: [String: KotoRuntimeRequest] = [:]
     public private(set) var composerDrafts: [String: String] = [:]
@@ -47,6 +48,19 @@ public final class KotoStore {
             }
             return lhs.sessionId < rhs.sessionId
         }
+    }
+
+    public var worktrees: [KotoManagedWorktree] {
+        worktreesById.values.sorted { lhs, rhs in
+            if lhs.createdAt != rhs.createdAt {
+                return lhs.createdAt < rhs.createdAt
+            }
+            return lhs.worktreeId < rhs.worktreeId
+        }
+    }
+
+    public func worktrees(forProjectId projectId: String) -> [KotoManagedWorktree] {
+        worktrees.filter { $0.projectId == projectId && $0.status == .active }
     }
 
     public var pendingRuntimeRequests: [KotoRuntimeRequest] {
@@ -86,6 +100,9 @@ public final class KotoStore {
             }
             for session in hydrated.sessions {
                 self.sessionsById[session.sessionId] = session
+            }
+            for worktree in hydrated.worktrees {
+                self.worktreesById[worktree.worktreeId] = worktree
             }
             self.sessionDetailsById = hydrated.sessionDetails
             self.composerDrafts = hydrated.composerDrafts
@@ -179,11 +196,17 @@ public final class KotoStore {
         rootPath: String,
         name: String? = nil,
         maxRuntimeMode: KotoRuntimeMode? = nil,
+        worktreeSetupCommand: String? = nil,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoProject {
         let router = try requireWritableRouter()
         let result = try await router.registerProject(
-            KotoProjectRegisterParams(rootPath: rootPath, name: name, maxRuntimeMode: maxRuntimeMode),
+            KotoProjectRegisterParams(
+                rootPath: rootPath,
+                name: name,
+                maxRuntimeMode: maxRuntimeMode,
+                worktreeSetupCommand: worktreeSetupCommand
+            ),
             clientActionId: clientActionId
         )
         // Machine confirmed; update entity (idempotent with authoritative event)
@@ -196,11 +219,17 @@ public final class KotoStore {
         projectId: String,
         name: String? = nil,
         maxRuntimeMode: KotoRuntimeMode? = nil,
+        worktreeSetupCommand: String? = nil,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoProject {
         let router = try requireWritableRouter()
         let result = try await router.updateProject(
-            KotoProjectUpdateParams(projectId: projectId, name: name, maxRuntimeMode: maxRuntimeMode),
+            KotoProjectUpdateParams(
+                projectId: projectId,
+                name: name,
+                maxRuntimeMode: maxRuntimeMode,
+                worktreeSetupCommand: worktreeSetupCommand
+            ),
             clientActionId: clientActionId
         )
         projectsById[result.project.projectId] = result.project
@@ -221,12 +250,87 @@ public final class KotoStore {
         try? cache?.deleteProject(projectId: projectId)
     }
 
+    public func listProjectBranches(projectId: String) async throws -> KotoProjectBranchesListResult {
+        let router = try requireWritableRouter()
+        return try await router.listProjectBranches(KotoProjectBranchesListParams(projectId: projectId))
+    }
+
+    @discardableResult
+    public func refreshWorktrees(
+        projectId: String? = nil,
+        includeDirtyStatus: Bool = true
+    ) async throws -> [KotoManagedWorktree] {
+        let router = try requireWritableRouter()
+        let result = try await router.listWorktrees(
+            KotoWorktreeListParams(projectId: projectId, includeDirtyStatus: includeDirtyStatus)
+        )
+        let incomingIds = Set(result.worktrees.map(\.worktreeId))
+        for existing in worktreesById.values where (projectId == nil || existing.projectId == projectId) && !incomingIds.contains(existing.worktreeId) {
+            worktreesById.removeValue(forKey: existing.worktreeId)
+            try? cache?.deleteWorktree(worktreeId: existing.worktreeId)
+        }
+        for worktree in result.worktrees {
+            worktreesById[worktree.worktreeId] = worktree
+            try? cache?.upsertWorktree(worktree)
+        }
+        return result.worktrees
+    }
+
+    public func createWorktree(
+        projectId: String,
+        branch: String,
+        createBranch: Bool? = nil,
+        baseBranch: String? = nil,
+        slug: String? = nil,
+        runSetupCommand: Bool? = nil,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoManagedWorktree {
+        let router = try requireWritableRouter()
+        let result = try await router.createWorktree(
+            KotoWorktreeCreateParams(
+                projectId: projectId,
+                branch: branch,
+                createBranch: createBranch,
+                baseBranch: baseBranch,
+                slug: slug,
+                runSetupCommand: runSetupCommand
+            ),
+            clientActionId: clientActionId
+        )
+        worktreesById[result.worktree.worktreeId] = result.worktree
+        try? cache?.upsertWorktree(result.worktree)
+        return result.worktree
+    }
+
+    @discardableResult
+    public func removeWorktree(
+        worktreeId: String,
+        force: Bool = false,
+        deleteBranch: Bool = false,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoWorktreeRemoveResult {
+        let router = try requireWritableRouter()
+        let result = try await router.removeWorktree(
+            KotoWorktreeRemoveParams(
+                worktreeId: worktreeId,
+                force: force,
+                deleteBranch: deleteBranch
+            ),
+            clientActionId: clientActionId
+        )
+        worktreesById.removeValue(forKey: worktreeId)
+        try? cache?.deleteWorktree(worktreeId: worktreeId)
+        return result
+    }
+
     public func createSession(
         projectId: String,
         harnessId: KotoHarnessId? = nil,
         title: String? = nil,
         runtimeMode: KotoRuntimeMode? = nil,
         interactionMode: KotoInteractionMode? = nil,
+        worktreeId: String? = nil,
+        createWorktree: KotoSessionCreateWorktreeSpec? = nil,
         prompt: String? = nil,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoCodingSession {
@@ -238,6 +342,8 @@ public final class KotoStore {
                 title: title,
                 runtimeMode: runtimeMode,
                 interactionMode: interactionMode,
+                worktreeId: worktreeId,
+                createWorktree: createWorktree,
                 prompt: prompt
             ),
             clientActionId: clientActionId
@@ -417,6 +523,12 @@ public final class KotoStore {
         }
         sessionsById = nextSessions
 
+        var nextWorktrees: [String: KotoManagedWorktree] = [:]
+        for worktree in snapshot.worktrees ?? [] {
+            nextWorktrees[worktree.worktreeId] = worktree
+        }
+        worktreesById = nextWorktrees
+
         if markSessionDetailsStale {
             let validSessionIds = Set(nextSessions.keys)
             for sessionId in Array(sessionDetailsById.keys) where !validSessionIds.contains(sessionId) {
@@ -432,6 +544,7 @@ public final class KotoStore {
             machine: snapshot.machine,
             projects: snapshot.projects,
             sessions: snapshot.sessions ?? [],
+            worktrees: snapshot.worktrees ?? [],
             replaceAll: true
         )
     }
@@ -477,6 +590,16 @@ public final class KotoStore {
             if let payload = try? KotoJSONCodec.decode(KotoProjectRemovedPayload.self, from: frame.payload) {
                 projectsById.removeValue(forKey: payload.projectId)
                 try? cache?.deleteProject(projectId: payload.projectId)
+            }
+        case .worktreeCreated:
+            if let payload = try? KotoJSONCodec.decode(KotoWorktreeCreatedPayload.self, from: frame.payload) {
+                worktreesById[payload.worktree.worktreeId] = payload.worktree
+                try? cache?.upsertWorktree(payload.worktree)
+            }
+        case .worktreeRemoved:
+            if let payload = try? KotoJSONCodec.decode(KotoWorktreeRemovedPayload.self, from: frame.payload) {
+                worktreesById.removeValue(forKey: payload.worktreeId)
+                try? cache?.deleteWorktree(worktreeId: payload.worktreeId)
             }
         case .machineStatusChanged:
             if let payload = try? KotoJSONCodec.decode(KotoMachineStatusChangedPayload.self, from: frame.payload) {

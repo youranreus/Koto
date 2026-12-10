@@ -131,6 +131,8 @@ export {
   CLIENT_ACTION_TTL_MS,
   type CreateCodingSessionInput,
   type CreateCodingSessionOutcome,
+  type CreateWorktreeRecordInput,
+  type CreateWorktreeRecordOutcome,
   type EnqueueSessionTurnInput,
   type EnqueueSessionTurnOutcome,
   type InterruptedTurnRecovery,
@@ -140,6 +142,16 @@ export {
   type RegisterProjectInput,
   type RegisterProjectOutcome,
   type RemoveProjectOutcome,
+  type RemoveWorktreeRecordOutcome,
   type UpdateCodingSessionPatch,
   type UpdateTurnPatch,
 } from "./store.ts";
+export {
+  DEFAULT_GIT_COMMAND_TIMEOUT_MS,
+  DEFAULT_WORKTREE_SETUP_TIMEOUT_MS,
+  MAX_SETUP_OUTPUT_BYTES,
+  sanitizeWorktreeSlug,
+  type WorktreeDirtyCheck,
+  WorktreeManager,
+  type WorktreeManagerOptions,
+} from "./worktree-manager.ts";
