@@ -244,6 +244,7 @@ export interface EnqueueSessionTurnOutcome {
 
 export interface UpdateTurnPatch {
   readonly status?: TurnStatus;
+  readonly runtimeMode?: RuntimeMode;
   readonly stopReason?: string;
   readonly errorMessage?: string;
   readonly startedAt?: string;
@@ -1520,6 +1521,7 @@ export class MachineStore {
       }
 
       const status = patch.status ?? existing.status;
+      const runtimeMode = patch.runtimeMode ?? existing.runtime_mode;
       const stopReason = patch.stopReason ?? existing.stop_reason;
       const errorMessage = patch.errorMessage ?? existing.error_message;
       const startedAt = patch.startedAt ?? existing.started_at;
@@ -1528,10 +1530,10 @@ export class MachineStore {
       this.db
         .prepare(
           `UPDATE session_turns
-           SET status = ?, stop_reason = ?, error_message = ?, started_at = ?, completed_at = ?
+           SET status = ?, runtime_mode = ?, stop_reason = ?, error_message = ?, started_at = ?, completed_at = ?
            WHERE turn_id = ?`,
         )
-        .run(status, stopReason, errorMessage, startedAt, completedAt, turnId);
+        .run(status, runtimeMode, stopReason, errorMessage, startedAt, completedAt, turnId);
 
       const updated = this.db
         .prepare("SELECT * FROM session_turns WHERE turn_id = ?")
@@ -1720,28 +1722,13 @@ export class MachineStore {
         nowMs,
       );
 
-      const pendingCount = this.countPendingRuntimeRequestsInTx(input.sessionId);
-      this.db
-        .prepare(
-          `UPDATE coding_sessions
-           SET status = 'awaiting_approval',
-               pending_runtime_request_count = ?,
-               updated_at = ?,
-               last_activity_at = ?
-           WHERE session_id = ?`,
-        )
-        .run(pendingCount, nowIso, nowIso, input.sessionId);
-
-      const updatedRow = this.getSessionRowInTx(input.sessionId);
-      if (updatedRow === undefined) {
+      const reconciled = this.reconcileSessionApprovalStateInTx(input.sessionId, nowMs, {
+        touchLastActivity: true,
+      });
+      if (reconciled === undefined) {
         throw new Error(`Coding Session "${input.sessionId}" disappeared during transaction`);
       }
-      const session = this.rowToCodingSession(updatedRow);
-      const machineEvent = this.insertEventInTx(
-        "session.updated",
-        { session: session as unknown as JsonObject },
-        nowMs,
-      );
+      const { session, machineEvent } = reconciled;
 
       this.pruneInTx(nowMs);
       return { request, session, sessionEvent, machineEvent };
@@ -1849,43 +1836,14 @@ export class MachineStore {
         input.clientActionId,
       );
 
-      const pendingCount = this.countPendingRuntimeRequestsInTx(input.sessionId);
-      const sessionRow = this.getSessionRowInTx(input.sessionId);
-      if (sessionRow === undefined) {
+      const reconciled = this.reconcileSessionApprovalStateInTx(input.sessionId, nowMs, {
+        touchLastActivity: true,
+        ...(input.clientActionId !== undefined ? { clientActionId: input.clientActionId } : {}),
+      });
+      if (reconciled === undefined) {
         throw new Error(`Coding Session "${input.sessionId}" disappeared during transaction`);
       }
-
-      const nextStatus: CodingSessionStatus =
-        pendingCount > 0
-          ? "awaiting_approval"
-          : sessionRow.status === "awaiting_approval"
-            ? sessionRow.active_turn_id !== null
-              ? "running"
-              : "idle"
-            : (sessionRow.status as CodingSessionStatus);
-
-      this.db
-        .prepare(
-          `UPDATE coding_sessions
-           SET status = ?,
-               pending_runtime_request_count = ?,
-               updated_at = ?,
-               last_activity_at = ?
-           WHERE session_id = ?`,
-        )
-        .run(nextStatus, pendingCount, nowIso, nowIso, input.sessionId);
-
-      const updatedSessionRow = this.getSessionRowInTx(input.sessionId);
-      if (updatedSessionRow === undefined) {
-        throw new Error(`Coding Session "${input.sessionId}" disappeared during transaction`);
-      }
-      const session = this.rowToCodingSession(updatedSessionRow);
-      const machineEvent = this.insertEventInTx(
-        "session.updated",
-        { session: session as unknown as JsonObject },
-        nowMs,
-        input.clientActionId,
-      );
+      const { session, machineEvent } = reconciled;
 
       const result = sessionRuntimeRequestRespondResultSchema.parse({
         sessionId: input.sessionId,
@@ -1976,37 +1934,8 @@ export class MachineStore {
         sessionEvents.push(ev);
       }
 
-      const pendingCount = this.countPendingRuntimeRequestsInTx(sessionId);
-      const sessionRow = this.getSessionRowInTx(sessionId);
-      let machineEvent: EventFrame | undefined;
-      if (sessionRow !== undefined) {
-        const nextStatus: CodingSessionStatus =
-          pendingCount === 0 && sessionRow.status === "awaiting_approval"
-            ? sessionRow.active_turn_id !== null
-              ? "running"
-              : "idle"
-            : (sessionRow.status as CodingSessionStatus);
-
-        this.db
-          .prepare(
-            `UPDATE coding_sessions
-             SET status = ?,
-                 pending_runtime_request_count = ?,
-                 updated_at = ?
-             WHERE session_id = ?`,
-          )
-          .run(nextStatus, pendingCount, nowIso, sessionId);
-
-        const updatedSessionRow = this.getSessionRowInTx(sessionId);
-        if (updatedSessionRow !== undefined) {
-          const session = this.rowToCodingSession(updatedSessionRow);
-          machineEvent = this.insertEventInTx(
-            "session.updated",
-            { session: session as unknown as JsonObject },
-            nowMs,
-          );
-        }
-      }
+      const reconciled = this.reconcileSessionApprovalStateInTx(sessionId, nowMs);
+      const machineEvent = reconciled?.machineEvent;
 
       this.pruneInTx(nowMs);
       return {
@@ -2395,6 +2324,67 @@ export class MachineStore {
       )
       .get(sessionId) as { cnt: number };
     return row?.cnt ?? 0;
+  }
+
+  private reconcileSessionApprovalStateInTx(
+    sessionId: string,
+    nowMs: number,
+    options?: {
+      readonly touchLastActivity?: boolean;
+      readonly clientActionId?: string;
+    },
+  ): { readonly session: CodingSession; readonly machineEvent: EventFrame } | undefined {
+    const sessionRow = this.getSessionRowInTx(sessionId);
+    if (sessionRow === undefined) {
+      return undefined;
+    }
+
+    const pendingCount = this.countPendingRuntimeRequestsInTx(sessionId);
+    const nextStatus: CodingSessionStatus =
+      pendingCount > 0
+        ? "awaiting_approval"
+        : sessionRow.status === "awaiting_approval"
+          ? sessionRow.active_turn_id !== null
+            ? "running"
+            : "idle"
+          : (sessionRow.status as CodingSessionStatus);
+
+    const nowIso = new Date(nowMs).toISOString();
+    if (options?.touchLastActivity) {
+      this.db
+        .prepare(
+          `UPDATE coding_sessions
+           SET status = ?,
+               pending_runtime_request_count = ?,
+               updated_at = ?,
+               last_activity_at = ?
+           WHERE session_id = ?`,
+        )
+        .run(nextStatus, pendingCount, nowIso, nowIso, sessionId);
+    } else {
+      this.db
+        .prepare(
+          `UPDATE coding_sessions
+           SET status = ?,
+               pending_runtime_request_count = ?,
+               updated_at = ?
+           WHERE session_id = ?`,
+        )
+        .run(nextStatus, pendingCount, nowIso, sessionId);
+    }
+
+    const updatedSessionRow = this.getSessionRowInTx(sessionId);
+    if (updatedSessionRow === undefined) {
+      return undefined;
+    }
+    const session = this.rowToCodingSession(updatedSessionRow);
+    const machineEvent = this.insertEventInTx(
+      "session.updated",
+      { session: session as unknown as JsonObject },
+      nowMs,
+      options?.clientActionId,
+    );
+    return { session, machineEvent };
   }
 
   private rowToRuntimeRequest(row: RuntimeRequestRow): RuntimeRequest {

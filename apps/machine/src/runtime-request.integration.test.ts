@@ -727,6 +727,22 @@ describe("Runtime Request suspension, atomic CAS approval, and policy ceiling (#
       (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "already_resolved",
     );
 
+    // Late arrival with an invalid selectedOptionId on an already-resolved Runtime Request must still return already_resolved (not invalid_request)
+    await expect(
+      clientB.mux.request(
+        "session.runtime_request.respond",
+        {
+          sessionId,
+          requestId: req.requestId,
+          decision: "accept",
+          selectedOptionId: "nonexistent_option_id",
+        },
+        { clientActionId: "cas-client-b-late-invalid-option" },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "already_resolved",
+    );
+
     await waitFor(() =>
       eventsA.some(
         (e) => e.event === "session.turn.completed" && e.payload.turnId === turn.turn.turnId,
@@ -976,6 +992,117 @@ describe("Runtime Request suspension, atomic CAS approval, and policy ceiling (#
     expect(snapB.pendingRuntimeRequests).toHaveLength(0);
     expect(snapB.session.pendingRuntimeRequestCount).toBe(0);
     expect(snapB.session.status).toBe("interrupted");
+
+    await client.conn.close();
+  });
+
+  it("clamps already-queued turn runtimeMode when project.update tightens maxRuntimeMode before dispatch", async () => {
+    const baseDir = makeTempDir("koto-queue-ceil-daemon-");
+    const projectDir = makeTempDir("koto-queue-ceil-proj-");
+    const userdataDir = join(baseDir, "userdata");
+    mkdirSync(userdataDir, { recursive: true, mode: 0o700 });
+    saveMachineConfig(
+      join(userdataDir, "config.json"),
+      createDefaultMachineConfig({ maxRuntimeMode: "auto" }),
+    );
+
+    const daemon = new MachineDaemon({
+      baseDir,
+      port: 0,
+      acpOptions: { command: process.execPath, args: [FAKE_ACP_SCRIPT] },
+      shellCapturer: async () => ({}),
+    });
+    daemons.push(daemon);
+    const discovery = await daemon.start();
+    const client = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+
+    const reg = (await client.mux.request("project.register", {
+      rootPath: projectDir,
+      name: "Queue Ceiling Project",
+      maxRuntimeMode: "auto",
+    })) as { project: { projectId: string } };
+
+    const created = (await client.mux.request(
+      "session.create",
+      { projectId: reg.project.projectId, runtimeMode: "auto" },
+      { clientActionId: "qceil-create-1" },
+    )) as SessionCreateResult;
+    const sessionId = created.session.sessionId;
+
+    const events: EventFrame[] = [];
+    client.mux.onEvent((ev) => {
+      if (ev.channel === sessionChannel(sessionId)) {
+        events.push(ev);
+      }
+    });
+    await client.mux.subscribe({
+      id: "sub-qceil",
+      channel: sessionChannel(sessionId),
+      epochId: discovery.epochId,
+      afterSeq: 0,
+    });
+
+    // Turn 1 suspends on PERMISSION so Turn 2 stays deterministically queued
+    const turn1 = (await client.mux.request(
+      "session.prompt",
+      { sessionId, prompt: "PERMISSION", runtimeMode: "auto" },
+      { clientActionId: "qceil-prompt-1" },
+    )) as SessionPromptResult;
+    expect(turn1.queued).toBe(false);
+
+    await waitFor(() =>
+      events.some(
+        (e) =>
+          e.event === "session.runtime_request.created" && e.payload.turnId === turn1.turn.turnId,
+      ),
+    );
+    const req1 = events.find(
+      (e) =>
+        e.event === "session.runtime_request.created" && e.payload.turnId === turn1.turn.turnId,
+    )?.payload.request as RuntimeRequest;
+
+    // Queue Turn 2 with runtimeMode: "auto" (allowed at enqueue time)
+    const turn2 = (await client.mux.request(
+      "session.prompt",
+      { sessionId, prompt: "ECHO_META", runtimeMode: "auto" },
+      { clientActionId: "qceil-prompt-2" },
+    )) as SessionPromptResult;
+    expect(turn2.queued).toBe(true);
+    expect(turn2.turn.runtimeMode).toBe("auto");
+
+    // Tighten project.maxRuntimeMode to "approval-required" while Turn 2 is queued
+    await client.mux.request(
+      "project.update",
+      { projectId: reg.project.projectId, maxRuntimeMode: "approval-required" },
+      { clientActionId: "qceil-proj-tighten" },
+    );
+
+    // Unblock Turn 1 so Turn 2 is dequeued and dispatched to the Harness
+    await client.mux.request(
+      "session.runtime_request.respond",
+      { sessionId, requestId: req1.requestId, decision: "accept" },
+      { clientActionId: "qceil-accept-1" },
+    );
+
+    await waitFor(() =>
+      events.some(
+        (e) => e.event === "session.turn.completed" && e.payload.turnId === turn2.turn.turnId,
+      ),
+    );
+
+    const msg2 = events.find(
+      (e) => e.event === "session.assistant_message" && e.payload.turnId === turn2.turn.turnId,
+    );
+    expect(msg2).toBeDefined();
+    const meta = JSON.parse(String(msg2?.payload.text)) as {
+      promptMeta: { runtimeMode: string } | null;
+    };
+    expect(meta.promptMeta?.runtimeMode).toBe("approval-required");
+
+    const fetched = (await client.mux.request("session.get", {
+      sessionId,
+    })) as SessionGetResult;
+    expect(fetched.session.runtimeMode).toBe("approval-required");
 
     await client.conn.close();
   });

@@ -215,6 +215,25 @@ function mapAcpOptionKindToDecision(kind: string): RuntimeRequestDecision | unde
   }
 }
 
+function normalizePermissionOptions(raw: unknown, defaultKind: string): HarnessPermissionOption[] {
+  const rawOptions = Array.isArray(raw) ? raw : [];
+  const options: HarnessPermissionOption[] = [];
+  for (const opt of rawOptions) {
+    const rec = asRecord(opt);
+    if (rec && typeof rec.optionId === "string") {
+      const kind = typeof rec.kind === "string" ? rec.kind : defaultKind;
+      const mappedDecision = mapAcpOptionKindToDecision(kind);
+      options.push({
+        optionId: rec.optionId,
+        name: typeof rec.name === "string" ? rec.name : rec.optionId,
+        kind,
+        ...(mappedDecision !== undefined ? { decision: mappedDecision } : {}),
+      });
+    }
+  }
+  return options;
+}
+
 function selectFallbackPermissionDecision(
   options: readonly HarnessPermissionOption[],
 ): HarnessPermissionDecision {
@@ -632,21 +651,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
         status: "pending",
       });
 
-    const rawOptions = Array.isArray(root.options) ? root.options : [];
-    const options: HarnessPermissionOption[] = [];
-    for (const opt of rawOptions) {
-      const rec = asRecord(opt);
-      if (rec && typeof rec.optionId === "string") {
-        const kind = typeof rec.kind === "string" ? rec.kind : "allow_once";
-        const mappedDecision = mapAcpOptionKindToDecision(kind);
-        options.push({
-          optionId: rec.optionId,
-          name: typeof rec.name === "string" ? rec.name : rec.optionId,
-          kind,
-          ...(mappedDecision !== undefined ? { decision: mappedDecision } : {}),
-        });
-      }
-    }
+    const options = normalizePermissionOptions(root.options, "allow_once");
 
     const request: HarnessPermissionRequest = {
       harnessSessionId: typeof root.sessionId === "string" ? root.sessionId : proc.harnessSessionId,
@@ -689,21 +694,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
           : "Input Required";
     const requestedSchema = asRecord(root.requestedSchema) as JsonObject | null;
 
-    const rawOptions = Array.isArray(root.options) ? root.options : [];
-    const options: HarnessPermissionOption[] = [];
-    for (const opt of rawOptions) {
-      const rec = asRecord(opt);
-      if (rec && typeof rec.optionId === "string") {
-        const kind = typeof rec.kind === "string" ? rec.kind : "choice";
-        const mappedDecision = mapAcpOptionKindToDecision(kind);
-        options.push({
-          optionId: rec.optionId,
-          name: typeof rec.name === "string" ? rec.name : rec.optionId,
-          kind,
-          ...(mappedDecision !== undefined ? { decision: mappedDecision } : {}),
-        });
-      }
-    }
+    const options = normalizePermissionOptions(root.options, "choice");
 
     const request: HarnessPermissionRequest = {
       harnessSessionId: typeof root.sessionId === "string" ? root.sessionId : proc.harnessSessionId,

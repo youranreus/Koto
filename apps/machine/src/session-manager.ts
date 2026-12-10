@@ -111,6 +111,18 @@ function buildPermissionRuleSignature(req: HarnessPermissionRequest): string {
   return `${toolKind}:${toolTitle}`;
 }
 
+function buildSessionRuleKey(sessionId: string, ruleSignature: string): string {
+  return `${sessionId}:${ruleSignature}`;
+}
+
+function buildAlwaysRuleKey(
+  projectId: string,
+  harnessId: HarnessId,
+  ruleSignature: string,
+): string {
+  return `${projectId}:${harnessId}:${ruleSignature}`;
+}
+
 function selectOptionForDecision(
   options: readonly RuntimeRequestOption[],
   decision: RuntimeRequestDecision,
@@ -232,19 +244,25 @@ export class SessionManager {
     this.onPermissionRequest = options.onPermissionRequest;
   }
 
+  private getEffectiveRuntimeModeCeiling(origin: SessionOrigin, projectId: string): RuntimeMode {
+    const machineCeiling = this.getMaxRuntimeMode();
+    const projectCeiling = this.store.getProject(projectId)?.maxRuntimeMode;
+    return origin === "mind"
+      ? minRuntimeMode(machineCeiling, projectCeiling, this.getMindMaxRuntimeMode())
+      : minRuntimeMode(machineCeiling, projectCeiling);
+  }
+
   private assertRuntimeModeAllowed(
     mode: RuntimeMode,
     origin: SessionOrigin,
     projectId: string,
   ): void {
     const machineCeiling = this.getMaxRuntimeMode();
-    const project = this.store.getProject(projectId);
-    const projectCeiling = project?.maxRuntimeMode;
+    const projectCeiling = this.store.getProject(projectId)?.maxRuntimeMode;
+    const effectiveCeiling = this.getEffectiveRuntimeModeCeiling(origin, projectId);
 
-    if (origin === "mind") {
-      const mindCeiling = this.getMindMaxRuntimeMode();
-      const effectiveCeiling = minRuntimeMode(machineCeiling, projectCeiling, mindCeiling);
-      if (runtimeModeRank(mode) > runtimeModeRank(effectiveCeiling)) {
+    if (runtimeModeRank(mode) > runtimeModeRank(effectiveCeiling)) {
+      if (origin === "mind") {
         throw new KotoTransportError(
           createKotoError(
             "forbidden",
@@ -255,17 +273,13 @@ export class SessionManager {
               origin,
               maxRuntimeMode: machineCeiling,
               ...(projectCeiling !== undefined ? { projectMaxRuntimeMode: projectCeiling } : {}),
-              mindMaxRuntimeMode: mindCeiling,
+              mindMaxRuntimeMode: this.getMindMaxRuntimeMode(),
               effectiveCeiling,
             },
           ),
         );
       }
-      return;
-    }
 
-    const effectiveCeiling = minRuntimeMode(machineCeiling, projectCeiling);
-    if (runtimeModeRank(mode) > runtimeModeRank(effectiveCeiling)) {
       throw new KotoTransportError(
         createKotoError(
           "forbidden",
@@ -780,17 +794,10 @@ export class SessionManager {
     clientActionId?: string,
   ): SessionRuntimeRequestRespondResult {
     const existing = this.store.getRuntimeRequest(params.requestId);
-    if (
+    const selectedOptionId =
       existing !== undefined &&
       existing.sessionId === params.sessionId &&
       existing.status === "pending"
-    ) {
-      // Validate selectedOptionId before executing CAS
-      selectOptionForDecision(existing.options, params.decision, params.selectedOptionId);
-    }
-
-    const selectedOptionId =
-      existing !== undefined && existing.sessionId === params.sessionId
         ? selectOptionForDecision(existing.options, params.decision, params.selectedOptionId)
         : params.selectedOptionId;
 
@@ -813,14 +820,18 @@ export class SessionManager {
 
     // Persist session/always approval rules only for the CAS winner
     if (outcome.request.kind === "permission" && waiter?.ruleSignature !== undefined) {
-      const sessionRuleKey = `${params.sessionId}:${waiter.ruleSignature}`;
+      const sessionRuleKey = buildSessionRuleKey(params.sessionId, waiter.ruleSignature);
       if (params.decision === "acceptForSession") {
         this.sessionApprovedRules.add(sessionRuleKey);
       } else if (params.decision === "acceptAlways") {
         this.sessionApprovedRules.add(sessionRuleKey);
         const session = this.store.getSession(params.sessionId);
         if (session !== undefined) {
-          const alwaysRuleKey = `${session.projectId}:${session.harnessId}:${waiter.ruleSignature}`;
+          const alwaysRuleKey = buildAlwaysRuleKey(
+            session.projectId,
+            session.harnessId,
+            waiter.ruleSignature,
+          );
           this.store.saveAlwaysAllowRule({
             ruleKey: alwaysRuleKey,
             projectId: session.projectId,
@@ -877,7 +888,7 @@ export class SessionManager {
 
     // Auto-approve if covered by prior acceptForSession or persistent acceptAlways rule
     if (kind === "permission" && ruleSignature !== undefined) {
-      const sessionRuleKey = `${sessionId}:${ruleSignature}`;
+      const sessionRuleKey = buildSessionRuleKey(sessionId, ruleSignature);
       if (this.sessionApprovedRules.has(sessionRuleKey)) {
         const optId = selectOptionForDecision(options, "acceptForSession");
         if (optId !== undefined) {
@@ -888,7 +899,7 @@ export class SessionManager {
           });
         }
       }
-      const alwaysRuleKey = `${session.projectId}:${session.harnessId}:${ruleSignature}`;
+      const alwaysRuleKey = buildAlwaysRuleKey(session.projectId, session.harnessId, ruleSignature);
       if (this.store.hasAlwaysAllowRule(alwaysRuleKey)) {
         const optId = selectOptionForDecision(options, "acceptAlways");
         if (optId !== undefined) {
@@ -1285,6 +1296,28 @@ export class SessionManager {
 
     const permissionHandler = this.onPermissionRequest;
     try {
+      // Re-check effective ceiling right before dispatch in case machine/project policy was tightened while queued
+      const effectiveCeiling = this.getEffectiveRuntimeModeCeiling(
+        session.origin,
+        session.projectId,
+      );
+      const effectiveRuntimeMode = minRuntimeMode(turn.runtimeMode, effectiveCeiling);
+      if (effectiveRuntimeMode !== turn.runtimeMode) {
+        this.store.updateTurn(turn.turnId, { runtimeMode: effectiveRuntimeMode });
+      }
+      const clampedSessionMode = minRuntimeMode(session.runtimeMode, effectiveCeiling);
+      if (clampedSessionMode !== session.runtimeMode) {
+        const clampedUpdate = this.store.updateSession(
+          session.sessionId,
+          { runtimeMode: clampedSessionMode },
+          { emitMachineEvent: true },
+        );
+        session = clampedUpdate.session;
+        if (clampedUpdate.machineEvent !== undefined) {
+          this.onMachineEvent(clampedUpdate.machineEvent);
+        }
+      }
+
       session = await this.ensureHarnessLoaded(session);
       if (session.harnessSessionId === undefined) {
         throw new Error("Harness session ID is missing after load/resume");
@@ -1295,7 +1328,7 @@ export class SessionManager {
           sessionId: session.sessionId,
           harnessSessionId: session.harnessSessionId,
           prompt: turn.prompt,
-          runtimeMode: turn.runtimeMode,
+          runtimeMode: effectiveRuntimeMode,
           interactionMode: turn.interactionMode,
         },
         {
