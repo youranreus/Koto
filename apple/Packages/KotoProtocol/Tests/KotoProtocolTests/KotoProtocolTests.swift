@@ -30,11 +30,17 @@ private struct GoldenVectorsFile: Decodable {
         let payload: KotoJSONValue
     }
 
+    struct SessionSnapshotVector: Decodable {
+        let name: String
+        let snapshot: KotoJSONValue
+    }
+
     let frames: [FrameVector]
     let errors: [ErrorVector]
     let unknownEnumVectors: [UnknownEnumVector]
     let machineDirectorySnapshots: [MachineDirectorySnapshotVector]
     let resyncPayloads: [ResyncPayloadVector]
+    let sessionSnapshots: [SessionSnapshotVector]
 }
 
 private func findFixtureURL(startingAt filePath: String) throws -> URL {
@@ -213,4 +219,29 @@ private func reencodeAsJSONValue<T: Encodable>(_ value: T) throws -> KotoJSONVal
 
     let unknownEvent = try decoder.decode(KotoMachineEventType.self, from: Data("\"project.archived\"".utf8))
     #expect(unknownEvent == .unknown("project.archived"))
+}
+
+@Test func goldenVectorSessionSnapshotsAndOpenEnumsRoundTripLosslessly() throws {
+    let vectors = try loadGoldenVectors()
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
+
+    #expect(!vectors.sessionSnapshots.isEmpty)
+    for entry in vectors.sessionSnapshots {
+        let rawData = try encoder.encode(entry.snapshot)
+        let decoded = try decoder.decode(KotoSessionSnapshot.self, from: rawData)
+        let roundTripped = try reencodeAsJSONValue(decoded)
+        #expect(roundTripped == entry.snapshot, "SessionSnapshot vector \(entry.name) drifted on round-trip")
+        #expect(decoded.session.harnessId == .antigravity)
+        #expect(decoded.draftSnapshot?.chunkIndex == 7)
+    }
+
+    // Verify open enum fallbacks for Coding Session enums
+    #expect(try decoder.decode(KotoHarnessId.self, from: Data("\"future-harness\"".utf8)) == .unknown("future-harness"))
+    #expect(try decoder.decode(KotoInteractionMode.self, from: Data("\"pair\"".utf8)) == .unknown("pair"))
+    #expect(try decoder.decode(KotoCodingSessionStatus.self, from: Data("\"paused\"".utf8)) == .unknown("paused"))
+    #expect(try decoder.decode(KotoTurnStatus.self, from: Data("\"retrying\"".utf8)) == .unknown("retrying"))
+    #expect(try decoder.decode(KotoToolCallStatus.self, from: Data("\"skipped\"".utf8)) == .unknown("skipped"))
+    #expect(try decoder.decode(KotoSessionEventType.self, from: Data("\"session.future\"".utf8)) == .unknown("session.future"))
+    #expect(try decoder.decode(KotoSessionEphemeralEventType.self, from: Data("\"turn.future_delta\"".utf8)) == .unknown("turn.future_delta"))
 }

@@ -1,0 +1,298 @@
+#!/usr/bin/env node
+/**
+ * Fake ACP v1 NDJSON stdio server for Koto Machine integration tests.
+ * Implements initialize, session/new, session/resume, session/load, session/list,
+ * session/prompt, session/cancel, session/update, and session/request_permission.
+ */
+import readline from "node:readline";
+
+const sessions = new Map();
+const activePrompts = new Map(); // sessionId -> { cancel: () => void }
+let nextSessionNum = 1;
+let nextClientReqId = 1000;
+const pendingClientRequests = new Map();
+
+function send(msg) {
+  process.stdout.write(`${JSON.stringify(msg)}\n`);
+}
+
+function sendUpdate(sessionId, update) {
+  send({
+    jsonrpc: "2.0",
+    method: "session/update",
+    params: { sessionId, update },
+  });
+}
+
+function requestClient(method, params) {
+  const id = nextClientReqId++;
+  return new Promise((resolve, reject) => {
+    pendingClientRequests.set(id, { resolve, reject });
+    send({ jsonrpc: "2.0", id, method, params });
+  });
+}
+
+function sleep(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+async function handlePrompt(id, params) {
+  const sessionId = params?.sessionId;
+  const promptBlocks = Array.isArray(params?.prompt) ? params.prompt : [];
+  const promptText = promptBlocks
+    .map((b) => (typeof b?.text === "string" ? b.text : ""))
+    .join("\n");
+
+  const controller = new AbortController();
+  activePrompts.set(sessionId, { cancel: () => controller.abort() });
+
+  try {
+    if (promptText.includes("CRASH_NOW")) {
+      sendUpdate(sessionId, {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "partial-before-crash" },
+      });
+      await sleep(20);
+      process.exit(42);
+      return;
+    }
+
+    if (promptText.includes("ECHO_ENV:")) {
+      const envKey = promptText.split("ECHO_ENV:")[1]?.trim() ?? "";
+      const val = process.env[envKey] ?? "";
+      sendUpdate(sessionId, {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: `ENV:${envKey}=${val}` },
+      });
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+      return;
+    }
+
+    if (promptText.includes("PERMISSION")) {
+      const decision = await requestClient("session/request_permission", {
+        sessionId,
+        toolCall: {
+          toolCallId: "perm-tool-1",
+          title: "Run shell command",
+          kind: "execute",
+          status: "pending",
+          rawInput: { command: "rm -rf /tmp/demo" },
+        },
+        options: [
+          { optionId: "allow_once", name: "Allow Once", kind: "allow_once" },
+          { optionId: "reject_once", name: "Reject", kind: "reject_once" },
+        ],
+      });
+      const outcomeStr =
+        decision?.outcome?.outcome === "selected"
+          ? `selected:${decision.outcome.optionId}`
+          : "cancelled";
+      sendUpdate(sessionId, {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: `PERMISSION_OUTCOME=${outcomeStr}` },
+      });
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+      return;
+    }
+
+    if (promptText.includes("SLOW_STREAM")) {
+      sendUpdate(sessionId, {
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: "Thinking deeply..." },
+      });
+      sendUpdate(sessionId, {
+        sessionUpdate: "tool_call",
+        toolCallId: "tc-slow-1",
+        title: "Inspect workspace",
+        kind: "read",
+        status: "in_progress",
+        rawInput: { path: "README.md" },
+      });
+
+      const chunks = ["chunk-1 ", "chunk-2 ", "chunk-3 ", "chunk-4 ", "chunk-5"];
+      for (const part of chunks) {
+        if (controller.signal.aborted) {
+          send({ jsonrpc: "2.0", id, result: { stopReason: "cancelled" } });
+          return;
+        }
+        sendUpdate(sessionId, {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: part },
+        });
+        await sleep(90, controller.signal);
+      }
+
+      if (controller.signal.aborted) {
+        send({ jsonrpc: "2.0", id, result: { stopReason: "cancelled" } });
+        return;
+      }
+
+      sendUpdate(sessionId, {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "tc-slow-1",
+        title: "Inspect workspace",
+        kind: "read",
+        status: "completed",
+        rawOutput: { ok: true },
+      });
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+      return;
+    }
+
+    // Default fast turn with thinking + tool call + multiple text chunks
+    sendUpdate(sessionId, {
+      sessionUpdate: "agent_thought_chunk",
+      content: { type: "text", text: `Plan for: ${promptText}` },
+    });
+    sendUpdate(sessionId, {
+      sessionUpdate: "tool_call",
+      toolCallId: "tc-1",
+      title: "Read file",
+      kind: "read",
+      status: "in_progress",
+      rawInput: { file: "index.ts" },
+    });
+    sendUpdate(sessionId, {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "tc-1",
+      title: "Read file",
+      kind: "read",
+      status: "completed",
+      rawOutput: { lines: 42 },
+    });
+    const sessionMeta = sessions.get(sessionId);
+    const resumedTag = sessionMeta?.resumed ? "[resumed] " : "";
+    sendUpdate(sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: `${resumedTag}Reply: ` },
+    });
+    sendUpdate(sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: promptText },
+    });
+
+    send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+  } finally {
+    activePrompts.delete(sessionId);
+  }
+}
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Number.POSITIVE_INFINITY });
+
+rl.on("line", (line) => {
+  const trimmed = line.trim();
+  if (!trimmed) {
+    return;
+  }
+  let msg;
+  try {
+    msg = JSON.parse(trimmed);
+  } catch {
+    return;
+  }
+
+  // Response from client to agent request (e.g. session/request_permission)
+  if (msg.id !== undefined && msg.method === undefined) {
+    const entry = pendingClientRequests.get(msg.id);
+    if (entry) {
+      pendingClientRequests.delete(msg.id);
+      if (msg.error) {
+        entry.reject(new Error(msg.error.message ?? "Client error"));
+      } else {
+        entry.resolve(msg.result);
+      }
+    }
+    return;
+  }
+
+  const { id, method, params } = msg;
+
+  switch (method) {
+    case "initialize": {
+      send({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {
+            loadSession: true,
+            promptCapabilities: { image: true, embeddedContext: true },
+            sessionCapabilities: { resume: {}, load: {}, list: {}, close: {} },
+          },
+          agentInfo: { name: "Fake ACP Server", version: "1.0.0" },
+        },
+      });
+      break;
+    }
+
+    case "session/new": {
+      const sessionId = `fake-acp-sess-${nextSessionNum++}`;
+      sessions.set(sessionId, { sessionId, cwd: params?.cwd ?? process.cwd(), resumed: false });
+      send({ jsonrpc: "2.0", id, result: { sessionId } });
+      break;
+    }
+
+    case "session/resume":
+    case "session/load": {
+      const sessionId = params?.sessionId;
+      sessions.set(sessionId, { sessionId, cwd: params?.cwd ?? process.cwd(), resumed: true });
+      send({ jsonrpc: "2.0", id, result: {} });
+      break;
+    }
+
+    case "session/list": {
+      send({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          sessions: [...sessions.values()].map((s) => ({
+            sessionId: s.sessionId,
+            cwd: s.cwd,
+          })),
+        },
+      });
+      break;
+    }
+
+    case "session/prompt": {
+      void handlePrompt(id, params);
+      break;
+    }
+
+    case "session/cancel": {
+      const active = activePrompts.get(params?.sessionId);
+      if (active) {
+        active.cancel();
+      }
+      if (id !== undefined) {
+        send({ jsonrpc: "2.0", id, result: {} });
+      }
+      break;
+    }
+
+    default: {
+      if (id !== undefined) {
+        send({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32601, message: `Method not found: ${method}` },
+        });
+      }
+      break;
+    }
+  }
+});

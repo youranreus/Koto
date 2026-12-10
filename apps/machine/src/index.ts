@@ -33,6 +33,40 @@ export {
   writeFileAtomic,
 } from "./fs-atomic.ts";
 export {
+  AcpHarnessAdapter,
+  type AcpHarnessAdapterOptions,
+  createDefaultAcpCapabilities,
+  DEFAULT_AGY_ACP_ARGS,
+  DEFAULT_AGY_ACP_COMMAND,
+} from "./harness/acp-adapter.ts";
+export {
+  AcpJsonRpcClient,
+  type AcpJsonRpcClientOptions,
+  AcpJsonRpcError,
+  AcpProcessCrashError,
+} from "./harness/acp-jsonrpc.ts";
+export type {
+  HarnessAdapter,
+  HarnessCreateSessionInput,
+  HarnessExternalSessionInfo,
+  HarnessPermissionDecision,
+  HarnessPermissionHandler,
+  HarnessPermissionOption,
+  HarnessPermissionRequest,
+  HarnessPromptCallbacks,
+  HarnessPromptInput,
+  HarnessPromptResult,
+  HarnessResumeSessionInput,
+  HarnessSessionHandle,
+} from "./harness/adapter.ts";
+export {
+  DEFAULT_STREAM_THROTTLE_INTERVAL_MS,
+  DEFAULT_STREAM_THROTTLE_MAX_BYTES,
+  type StreamChunkKind,
+  StreamChunkThrottler,
+  type StreamChunkThrottlerOptions,
+} from "./harness/stream-throttler.ts";
+export {
   DEFAULT_LOCK_WATCHDOG_INTERVAL_MS,
   SingleInstanceLock,
   type SingleInstanceLockOptions,
@@ -51,6 +85,11 @@ export {
   normalizeGitRemoteUrl,
 } from "./repo-identity.ts";
 export {
+  DEFAULT_SESSION_IDLE_UNLOAD_MS,
+  SessionManager,
+  type SessionManagerOptions,
+} from "./session-manager.ts";
+export {
   buildShellCaptureCommand,
   CAPTURED_ENV_KEYS,
   captureLoginShellEnv,
@@ -67,10 +106,17 @@ export {
 } from "./shell-env.ts";
 export {
   CLIENT_ACTION_TTL_MS,
+  type CreateCodingSessionInput,
+  type CreateCodingSessionOutcome,
+  type EnqueueSessionTurnInput,
+  type EnqueueSessionTurnOutcome,
+  type InterruptedTurnRecovery,
   MACHINE_DB_SCHEMA_VERSION,
   MachineStore,
   type MachineStoreOptions,
   type RegisterProjectInput,
   type RegisterProjectOutcome,
   type RemoveProjectOutcome,
+  type UpdateCodingSessionPatch,
+  type UpdateTurnPatch,
 } from "./store.ts";

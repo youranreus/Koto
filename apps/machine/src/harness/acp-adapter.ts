@@ -1,0 +1,623 @@
+import {
+  type HarnessCapabilities,
+  type HarnessId,
+  harnessCapabilitiesSchema,
+  type JsonValue,
+  type RuntimeMode,
+  type ToolCallStatus,
+  type ToolCallSummary,
+  toolCallSummarySchema,
+} from "@koto/protocol";
+import { AcpJsonRpcClient, type AcpProcessCrashError } from "./acp-jsonrpc.ts";
+import type {
+  HarnessAdapter,
+  HarnessCreateSessionInput,
+  HarnessExternalSessionInfo,
+  HarnessPermissionDecision,
+  HarnessPermissionHandler,
+  HarnessPermissionOption,
+  HarnessPermissionRequest,
+  HarnessPromptCallbacks,
+  HarnessPromptInput,
+  HarnessPromptResult,
+  HarnessResumeSessionInput,
+  HarnessSessionHandle,
+} from "./adapter.ts";
+
+export interface AcpHarnessAdapterOptions {
+  readonly harnessId?: HarnessId;
+  readonly command?: string;
+  readonly args?: readonly string[];
+  readonly getEnv?: () => NodeJS.ProcessEnv;
+  readonly clientName?: string;
+  readonly clientVersion?: string;
+  readonly initTimeoutMs?: number;
+  readonly promptTimeoutMs?: number;
+}
+
+interface ActiveAcpProcess {
+  readonly sessionId: string;
+  harnessSessionId: string;
+  readonly cwd: string;
+  runtimeMode: RuntimeMode;
+  readonly client: AcpJsonRpcClient;
+  readonly capabilities: HarnessCapabilities;
+  activeCallbacks: HarnessPromptCallbacks | null;
+  sessionPermissionHandler?: HarnessPermissionHandler;
+  onProcessExit?: (error: Error) => void;
+}
+
+export const DEFAULT_AGY_ACP_COMMAND = "agy";
+export const DEFAULT_AGY_ACP_ARGS = ["acp", "--disable-telemetry"] as const;
+
+export function createDefaultAcpCapabilities(): HarnessCapabilities {
+  return harnessCapabilitiesSchema.parse({
+    resumeSession: true,
+    loadSession: true,
+    listSessions: true,
+    cancelTurn: true,
+    steerTurn: false,
+    requestPermission: true,
+    thinkingStream: true,
+    planStream: true,
+    diffStream: false,
+    imageInput: true,
+    embeddedContext: true,
+    rewindCheckpoint: false,
+  });
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function deriveCapabilitiesFromInitialize(initResult: unknown): HarnessCapabilities {
+  const root = asRecord(initResult);
+  const agentCaps = asRecord(root?.agentCapabilities ?? root?.agent_capabilities);
+  const sessionCaps = asRecord(agentCaps?.sessionCapabilities ?? agentCaps?.session_capabilities);
+  const promptCaps = asRecord(agentCaps?.promptCapabilities ?? agentCaps?.prompt_capabilities);
+
+  return harnessCapabilitiesSchema.parse({
+    resumeSession: sessionCaps?.resume !== undefined,
+    loadSession: Boolean(
+      agentCaps?.loadSession ?? agentCaps?.load_session ?? sessionCaps?.load !== undefined,
+    ),
+    listSessions: sessionCaps?.list !== undefined,
+    cancelTurn: true,
+    steerTurn: false,
+    requestPermission: true,
+    thinkingStream: true,
+    planStream: true,
+    diffStream: false,
+    imageInput: Boolean(promptCaps?.image),
+    embeddedContext: Boolean(promptCaps?.embeddedContext ?? promptCaps?.embedded_context),
+    rewindCheckpoint: false,
+  });
+}
+
+function normalizeToolCallStatus(raw: unknown): ToolCallStatus {
+  switch (raw) {
+    case "pending":
+      return "pending";
+    case "in_progress":
+    case "running":
+      return "in_progress";
+    case "completed":
+    case "succeeded":
+      return "completed";
+    case "failed":
+    case "error":
+      return "failed";
+    case "cancelled":
+    case "canceled":
+      return "cancelled";
+    default:
+      return "in_progress";
+  }
+}
+
+function extractTextFromContent(content: unknown): string {
+  if (typeof content === "string") {
+    return content;
+  }
+  const obj = asRecord(content);
+  if (obj !== null && typeof obj.text === "string") {
+    return obj.text;
+  }
+  if (Array.isArray(content)) {
+    return content.map(extractTextFromContent).join("");
+  }
+  return "";
+}
+
+function normalizeToolCallSummary(raw: Record<string, unknown>): ToolCallSummary | null {
+  const toolCallId =
+    typeof raw.toolCallId === "string" && raw.toolCallId.length > 0
+      ? raw.toolCallId
+      : typeof raw.id === "string" && raw.id.length > 0
+        ? raw.id
+        : null;
+  if (toolCallId === null) {
+    return null;
+  }
+  const title =
+    typeof raw.title === "string" && raw.title.length > 0
+      ? raw.title
+      : typeof raw.name === "string" && raw.name.length > 0
+        ? raw.name
+        : toolCallId;
+  const kind = typeof raw.kind === "string" && raw.kind.length > 0 ? raw.kind : undefined;
+  const status = normalizeToolCallStatus(raw.status);
+  const rawInput = raw.rawInput !== undefined ? (raw.rawInput as JsonValue) : undefined;
+  const rawOutput = raw.rawOutput !== undefined ? (raw.rawOutput as JsonValue) : undefined;
+
+  return toolCallSummarySchema.parse({
+    toolCallId,
+    title,
+    ...(kind !== undefined ? { kind } : {}),
+    status,
+    ...(rawInput !== undefined ? { rawInput } : {}),
+    ...(rawOutput !== undefined ? { rawOutput } : {}),
+  });
+}
+
+function selectFallbackPermissionDecision(
+  runtimeMode: RuntimeMode,
+  options: readonly HarnessPermissionOption[],
+): HarnessPermissionDecision {
+  if (runtimeMode === "auto" || runtimeMode === "full-access") {
+    const allowOption =
+      options.find((o) => o.kind === "allow_once") ??
+      options.find((o) => o.kind === "allow_always") ??
+      options[0];
+    if (allowOption !== undefined) {
+      return { outcome: "selected", optionId: allowOption.optionId };
+    }
+  }
+  const rejectOption =
+    options.find((o) => o.kind === "reject_once") ??
+    options.find((o) => o.kind === "reject_always");
+  if (rejectOption !== undefined) {
+    return { outcome: "selected", optionId: rejectOption.optionId };
+  }
+  return { outcome: "cancelled" };
+}
+
+/**
+ * First-class ACP v1 HarnessAdapter targeting Antigravity (`agy acp`) by default.
+ * Spawns one isolated ACP child process per active Coding Session so idle unload (20m)
+ * and crash isolation remain clean and deterministic.
+ */
+export class AcpHarnessAdapter implements HarnessAdapter {
+  readonly harnessId: HarnessId;
+
+  private readonly command: string;
+  private readonly args: readonly string[];
+  private readonly getEnv: () => NodeJS.ProcessEnv;
+  private readonly clientName: string;
+  private readonly clientVersion: string;
+  private readonly initTimeoutMs: number;
+  private readonly promptTimeoutMs: number;
+
+  private readonly processes = new Map<string, ActiveAcpProcess>();
+
+  constructor(options: AcpHarnessAdapterOptions = {}) {
+    this.harnessId = options.harnessId ?? "antigravity";
+    this.command = options.command ?? DEFAULT_AGY_ACP_COMMAND;
+    this.args = options.args ?? [...DEFAULT_AGY_ACP_ARGS];
+    this.getEnv = options.getEnv ?? (() => ({ ...process.env }));
+    this.clientName = options.clientName ?? "koto-machine";
+    this.clientVersion = options.clientVersion ?? "0.1.0";
+    this.initTimeoutMs = options.initTimeoutMs ?? 30_000;
+    this.promptTimeoutMs = options.promptTimeoutMs ?? 0; // active turns are not artificially timed out
+  }
+
+  getDefaultCapabilities(): HarnessCapabilities {
+    return createDefaultAcpCapabilities();
+  }
+
+  isSessionLoaded(sessionId: string): boolean {
+    return this.processes.get(sessionId)?.client.isAlive() ?? false;
+  }
+
+  async createSession(input: HarnessCreateSessionInput): Promise<HarnessSessionHandle> {
+    await this.unloadSession(input.sessionId);
+
+    const proc = await this.spawnAndInitialize({
+      sessionId: input.sessionId,
+      cwd: input.cwd,
+      runtimeMode: input.runtimeMode,
+      ...(input.onProcessExit !== undefined ? { onProcessExit: input.onProcessExit } : {}),
+      ...(input.onPermissionRequest !== undefined
+        ? { onPermissionRequest: input.onPermissionRequest }
+        : {}),
+    });
+
+    try {
+      const result = (await proc.client.request(
+        "session/new",
+        { cwd: input.cwd, mcpServers: [] },
+        this.initTimeoutMs,
+      )) as Record<string, unknown>;
+
+      const harnessSessionId =
+        typeof result?.sessionId === "string" && result.sessionId.length > 0
+          ? result.sessionId
+          : null;
+      if (harnessSessionId === null) {
+        throw new Error("ACP session/new response did not include a valid sessionId");
+      }
+
+      proc.harnessSessionId = harnessSessionId;
+      return {
+        harnessId: this.harnessId,
+        harnessSessionId,
+        capabilities: proc.capabilities,
+      };
+    } catch (err) {
+      await this.unloadSession(input.sessionId);
+      throw err;
+    }
+  }
+
+  async resumeSession(input: HarnessResumeSessionInput): Promise<HarnessSessionHandle> {
+    await this.unloadSession(input.sessionId);
+
+    const proc = await this.spawnAndInitialize({
+      sessionId: input.sessionId,
+      cwd: input.cwd,
+      runtimeMode: input.runtimeMode,
+      ...(input.onProcessExit !== undefined ? { onProcessExit: input.onProcessExit } : {}),
+      ...(input.onPermissionRequest !== undefined
+        ? { onPermissionRequest: input.onPermissionRequest }
+        : {}),
+    });
+
+    try {
+      const method = proc.capabilities.resumeSession ? "session/resume" : "session/load";
+      await proc.client.request(
+        method,
+        {
+          sessionId: input.harnessSessionId,
+          cwd: input.cwd,
+          mcpServers: [],
+        },
+        this.initTimeoutMs,
+      );
+
+      proc.harnessSessionId = input.harnessSessionId;
+      return {
+        harnessId: this.harnessId,
+        harnessSessionId: input.harnessSessionId,
+        capabilities: proc.capabilities,
+      };
+    } catch (err) {
+      await this.unloadSession(input.sessionId);
+      throw err;
+    }
+  }
+
+  async loadSession(input: HarnessResumeSessionInput): Promise<HarnessSessionHandle> {
+    await this.unloadSession(input.sessionId);
+
+    const proc = await this.spawnAndInitialize({
+      sessionId: input.sessionId,
+      cwd: input.cwd,
+      runtimeMode: input.runtimeMode,
+      ...(input.onProcessExit !== undefined ? { onProcessExit: input.onProcessExit } : {}),
+      ...(input.onPermissionRequest !== undefined
+        ? { onPermissionRequest: input.onPermissionRequest }
+        : {}),
+    });
+
+    try {
+      await proc.client.request(
+        "session/load",
+        {
+          sessionId: input.harnessSessionId,
+          cwd: input.cwd,
+          mcpServers: [],
+        },
+        this.initTimeoutMs,
+      );
+
+      proc.harnessSessionId = input.harnessSessionId;
+      return {
+        harnessId: this.harnessId,
+        harnessSessionId: input.harnessSessionId,
+        capabilities: proc.capabilities,
+      };
+    } catch (err) {
+      await this.unloadSession(input.sessionId);
+      throw err;
+    }
+  }
+
+  async listSessions(cwd?: string): Promise<readonly HarnessExternalSessionInfo[]> {
+    const firstLoaded = [...this.processes.values()].find((p) => p.client.isAlive());
+    let tempClient: AcpJsonRpcClient | null = null;
+    try {
+      let client = firstLoaded?.client;
+      if (client === undefined) {
+        tempClient = new AcpJsonRpcClient({
+          command: this.command,
+          args: this.args,
+          cwd: cwd ?? process.cwd(),
+          env: this.getEnv(),
+          requestTimeoutMs: this.initTimeoutMs,
+        });
+        await tempClient.request(
+          "initialize",
+          {
+            protocolVersion: 1,
+            clientCapabilities: {},
+            clientInfo: { name: this.clientName, version: this.clientVersion },
+          },
+          this.initTimeoutMs,
+        );
+        client = tempClient;
+      }
+
+      const result = (await client.request(
+        "session/list",
+        cwd !== undefined ? { cwd } : {},
+        this.initTimeoutMs,
+      )) as Record<string, unknown>;
+      const rawList = Array.isArray(result?.sessions) ? result.sessions : [];
+      const sessions: HarnessExternalSessionInfo[] = [];
+      for (const item of rawList) {
+        const rec = asRecord(item);
+        if (rec && typeof rec.sessionId === "string" && rec.sessionId.length > 0) {
+          sessions.push({
+            harnessSessionId: rec.sessionId,
+            ...(typeof rec.cwd === "string" ? { cwd: rec.cwd } : {}),
+            ...(typeof rec.title === "string" ? { title: rec.title } : {}),
+            ...(typeof rec.updatedAt === "string" ? { updatedAt: rec.updatedAt } : {}),
+          });
+        }
+      }
+      return sessions;
+    } finally {
+      if (tempClient !== null) {
+        await tempClient.close();
+      }
+    }
+  }
+
+  async prompt(
+    input: HarnessPromptInput,
+    callbacks: HarnessPromptCallbacks,
+  ): Promise<HarnessPromptResult> {
+    const proc = this.processes.get(input.sessionId);
+    if (proc === undefined || !proc.client.isAlive()) {
+      throw new Error(`ACP process for session "${input.sessionId}" is not loaded`);
+    }
+
+    proc.runtimeMode = input.runtimeMode;
+    proc.activeCallbacks = callbacks;
+    try {
+      const rawResult = await proc.client.request(
+        "session/prompt",
+        {
+          sessionId: input.harnessSessionId,
+          prompt: [{ type: "text", text: input.prompt }],
+        },
+        this.promptTimeoutMs,
+      );
+      const rec = asRecord(rawResult);
+      const stopReason =
+        typeof rec?.stopReason === "string" && rec.stopReason.length > 0
+          ? rec.stopReason
+          : "end_turn";
+      return {
+        stopReason,
+        ...(rawResult !== undefined ? { rawResult: rawResult as JsonValue } : {}),
+      };
+    } finally {
+      if (proc.activeCallbacks === callbacks) {
+        proc.activeCallbacks = null;
+      }
+    }
+  }
+
+  async cancel(sessionId: string, harnessSessionId: string): Promise<void> {
+    const proc = this.processes.get(sessionId);
+    if (proc === undefined || !proc.client.isAlive()) {
+      return;
+    }
+    proc.client.notify("session/cancel", { sessionId: harnessSessionId });
+  }
+
+  async unloadSession(sessionId: string): Promise<void> {
+    const proc = this.processes.get(sessionId);
+    if (proc === undefined) {
+      return;
+    }
+    this.processes.delete(sessionId);
+    proc.activeCallbacks = null;
+    await proc.client.close();
+  }
+
+  async dispose(): Promise<void> {
+    const sessionIds = [...this.processes.keys()];
+    await Promise.allSettled(sessionIds.map((id) => this.unloadSession(id)));
+  }
+
+  private async spawnAndInitialize(params: {
+    readonly sessionId: string;
+    readonly cwd: string;
+    readonly runtimeMode: RuntimeMode;
+    readonly onProcessExit?: (error: Error) => void;
+    readonly onPermissionRequest?: HarnessPermissionHandler;
+  }): Promise<ActiveAcpProcess> {
+    let procRef: ActiveAcpProcess | null = null;
+
+    const client = new AcpJsonRpcClient({
+      command: this.command,
+      args: this.args,
+      cwd: params.cwd,
+      env: this.getEnv(),
+      requestTimeoutMs: this.initTimeoutMs,
+      onNotification: (method, notifParams) => {
+        if (procRef !== null) {
+          this.handleNotification(procRef, method, notifParams);
+        }
+      },
+      onRequest: async (method, reqParams) => {
+        if (procRef === null) {
+          return { outcome: { outcome: "cancelled" } };
+        }
+        return this.handleIncomingRequest(procRef, method, reqParams);
+      },
+      onUnexpectedExit: (err: AcpProcessCrashError) => {
+        if (procRef !== null && this.processes.get(params.sessionId) === procRef) {
+          this.processes.delete(params.sessionId);
+          procRef.onProcessExit?.(err);
+        }
+      },
+    });
+
+    try {
+      const initResult = await client.request(
+        "initialize",
+        {
+          protocolVersion: 1,
+          clientCapabilities: {},
+          clientInfo: { name: this.clientName, version: this.clientVersion },
+        },
+        this.initTimeoutMs,
+      );
+
+      const capabilities = deriveCapabilitiesFromInitialize(initResult);
+      const activeProc: ActiveAcpProcess = {
+        sessionId: params.sessionId,
+        harnessSessionId: "",
+        cwd: params.cwd,
+        runtimeMode: params.runtimeMode,
+        client,
+        capabilities,
+        activeCallbacks: null,
+        ...(params.onPermissionRequest !== undefined
+          ? { sessionPermissionHandler: params.onPermissionRequest }
+          : {}),
+        ...(params.onProcessExit !== undefined ? { onProcessExit: params.onProcessExit } : {}),
+      };
+      procRef = activeProc;
+      this.processes.set(params.sessionId, activeProc);
+      return activeProc;
+    } catch (err) {
+      await client.close();
+      throw err;
+    }
+  }
+
+  private handleNotification(proc: ActiveAcpProcess, method: string, params: unknown): void {
+    if (method !== "session/update") {
+      return;
+    }
+    const callbacks = proc.activeCallbacks;
+    if (callbacks === null) {
+      return;
+    }
+    const root = asRecord(params);
+    const update = asRecord(root?.update);
+    if (update === null) {
+      return;
+    }
+
+    const updateKind = update.sessionUpdate;
+    switch (updateKind) {
+      case "agent_message_chunk": {
+        const text = extractTextFromContent(update.content);
+        if (text.length > 0) {
+          callbacks.onTextDelta(text);
+        }
+        break;
+      }
+      case "agent_thought_chunk": {
+        const text = extractTextFromContent(update.content);
+        if (text.length > 0) {
+          callbacks.onThinkingDelta(text);
+        }
+        break;
+      }
+      case "tool_call": {
+        const summary = normalizeToolCallSummary(update);
+        if (summary !== null) {
+          callbacks.onToolCall(summary);
+        }
+        break;
+      }
+      case "tool_call_update": {
+        const summary = normalizeToolCallSummary(update);
+        if (summary !== null) {
+          callbacks.onToolCallUpdate(summary);
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  private async handleIncomingRequest(
+    proc: ActiveAcpProcess,
+    method: string,
+    params: unknown,
+  ): Promise<unknown> {
+    if (method !== "session/request_permission") {
+      throw new Error(`Unsupported ACP client request method "${method}"`);
+    }
+
+    const root = asRecord(params) ?? {};
+    const toolCallRaw = asRecord(root.toolCall) ?? { toolCallId: "unknown", title: "Tool Call" };
+    const toolCall =
+      normalizeToolCallSummary(toolCallRaw) ??
+      toolCallSummarySchema.parse({
+        toolCallId: "unknown",
+        title: "Tool Call",
+        status: "pending",
+      });
+
+    const rawOptions = Array.isArray(root.options) ? root.options : [];
+    const options: HarnessPermissionOption[] = [];
+    for (const opt of rawOptions) {
+      const rec = asRecord(opt);
+      if (rec && typeof rec.optionId === "string") {
+        options.push({
+          optionId: rec.optionId,
+          name: typeof rec.name === "string" ? rec.name : rec.optionId,
+          kind: typeof rec.kind === "string" ? rec.kind : "allow_once",
+        });
+      }
+    }
+
+    const request: HarnessPermissionRequest = {
+      harnessSessionId: typeof root.sessionId === "string" ? root.sessionId : proc.harnessSessionId,
+      toolCall,
+      options,
+    };
+
+    const handler = proc.activeCallbacks?.onPermissionRequest ?? proc.sessionPermissionHandler;
+    const decision: HarnessPermissionDecision =
+      handler !== undefined
+        ? await handler(request)
+        : selectFallbackPermissionDecision(proc.runtimeMode, options);
+
+    if (decision.outcome === "selected") {
+      return {
+        outcome: {
+          outcome: "selected",
+          optionId: decision.optionId,
+        },
+      };
+    }
+    return {
+      outcome: {
+        outcome: "cancelled",
+      },
+    };
+  }
+}

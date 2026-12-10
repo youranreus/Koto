@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { interactionModeSchema } from "./enums.ts";
 import { kotoErrorCodeSchema, kotoErrorSchema } from "./errors.ts";
 import {
   ephemeralFrameSchema,
@@ -41,6 +42,46 @@ import {
   resyncRequiredPayloadSchema,
   runtimeModeSchema,
 } from "./machine.ts";
+import {
+  codingSessionSchema,
+  codingSessionStatusSchema,
+  harnessCapabilitiesSchema,
+  harnessIdSchema,
+  sessionAssistantMessagePayloadSchema,
+  sessionCancelParamsSchema,
+  sessionCancelResultSchema,
+  sessionCreatedPayloadSchema,
+  sessionCreateParamsSchema,
+  sessionCreateResultSchema,
+  sessionEphemeralEventTypeSchema,
+  sessionEventTypeSchema,
+  sessionGetParamsSchema,
+  sessionGetResultSchema,
+  sessionHarnessLifecyclePayloadSchema,
+  sessionListParamsSchema,
+  sessionListResultSchema,
+  sessionOriginSchema,
+  sessionPromptParamsSchema,
+  sessionPromptResultSchema,
+  sessionResyncRequiredPayloadSchema,
+  sessionSnapshotParamsSchema,
+  sessionSnapshotSchema,
+  sessionSubscribeAckResultSchema,
+  sessionThinkingPayloadSchema,
+  sessionToolCallPayloadSchema,
+  sessionTurnEndedPayloadSchema,
+  sessionTurnQueuedPayloadSchema,
+  sessionTurnSchema,
+  sessionTurnStartedPayloadSchema,
+  sessionUpdatedPayloadSchema,
+  sessionUserMessagePayloadSchema,
+  toolCallStatusSchema,
+  toolCallSummarySchema,
+  turnDraftSnapshotPayloadSchema,
+  turnStatusSchema,
+  turnStreamDeltaPayloadSchema,
+  turnToolCallDeltaPayloadSchema,
+} from "./session.ts";
 import { enrollRoleSchema } from "./uri.ts";
 
 export function buildProtocolJsonSchema(): Record<string, unknown> {
@@ -85,6 +126,45 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(machineConfigUpdateParamsSchema, { id: "MachineConfigUpdateParams" });
   registry.add(machineConfigUpdateResultSchema, { id: "MachineConfigUpdateResult" });
   registry.add(machineSubscribeAckResultSchema, { id: "MachineSubscribeAckResult" });
+  registry.add(interactionModeSchema, { id: "InteractionMode" });
+  registry.add(harnessIdSchema, { id: "HarnessId" });
+  registry.add(sessionOriginSchema, { id: "SessionOrigin" });
+  registry.add(codingSessionStatusSchema, { id: "CodingSessionStatus" });
+  registry.add(turnStatusSchema, { id: "TurnStatus" });
+  registry.add(toolCallStatusSchema, { id: "ToolCallStatus" });
+  registry.add(sessionEventTypeSchema, { id: "SessionEventType" });
+  registry.add(sessionEphemeralEventTypeSchema, { id: "SessionEphemeralEventType" });
+  registry.add(harnessCapabilitiesSchema, { id: "HarnessCapabilities" });
+  registry.add(codingSessionSchema, { id: "CodingSession" });
+  registry.add(sessionTurnSchema, { id: "SessionTurn" });
+  registry.add(toolCallSummarySchema, { id: "ToolCallSummary" });
+  registry.add(turnDraftSnapshotPayloadSchema, { id: "TurnDraftSnapshotPayload" });
+  registry.add(turnStreamDeltaPayloadSchema, { id: "TurnStreamDeltaPayload" });
+  registry.add(turnToolCallDeltaPayloadSchema, { id: "TurnToolCallDeltaPayload" });
+  registry.add(sessionCreatedPayloadSchema, { id: "SessionCreatedPayload" });
+  registry.add(sessionUpdatedPayloadSchema, { id: "SessionUpdatedPayload" });
+  registry.add(sessionTurnQueuedPayloadSchema, { id: "SessionTurnQueuedPayload" });
+  registry.add(sessionTurnStartedPayloadSchema, { id: "SessionTurnStartedPayload" });
+  registry.add(sessionUserMessagePayloadSchema, { id: "SessionUserMessagePayload" });
+  registry.add(sessionAssistantMessagePayloadSchema, { id: "SessionAssistantMessagePayload" });
+  registry.add(sessionThinkingPayloadSchema, { id: "SessionThinkingPayload" });
+  registry.add(sessionToolCallPayloadSchema, { id: "SessionToolCallPayload" });
+  registry.add(sessionTurnEndedPayloadSchema, { id: "SessionTurnEndedPayload" });
+  registry.add(sessionHarnessLifecyclePayloadSchema, { id: "SessionHarnessLifecyclePayload" });
+  registry.add(sessionSnapshotSchema, { id: "SessionSnapshot" });
+  registry.add(sessionResyncRequiredPayloadSchema, { id: "SessionResyncRequiredPayload" });
+  registry.add(sessionSubscribeAckResultSchema, { id: "SessionSubscribeAckResult" });
+  registry.add(sessionCreateParamsSchema, { id: "SessionCreateParams" });
+  registry.add(sessionCreateResultSchema, { id: "SessionCreateResult" });
+  registry.add(sessionListParamsSchema, { id: "SessionListParams" });
+  registry.add(sessionListResultSchema, { id: "SessionListResult" });
+  registry.add(sessionGetParamsSchema, { id: "SessionGetParams" });
+  registry.add(sessionGetResultSchema, { id: "SessionGetResult" });
+  registry.add(sessionPromptParamsSchema, { id: "SessionPromptParams" });
+  registry.add(sessionPromptResultSchema, { id: "SessionPromptResult" });
+  registry.add(sessionCancelParamsSchema, { id: "SessionCancelParams" });
+  registry.add(sessionCancelResultSchema, { id: "SessionCancelResult" });
+  registry.add(sessionSnapshotParamsSchema, { id: "SessionSnapshotParams" });
 
   const exported = z.toJSONSchema(registry, {
     uri: (id) => `#/$defs/${id}`,

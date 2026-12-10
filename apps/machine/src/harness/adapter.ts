@@ -1,0 +1,111 @@
+import type {
+  HarnessCapabilities,
+  HarnessId,
+  InteractionMode,
+  JsonValue,
+  RuntimeMode,
+  ToolCallSummary,
+} from "@koto/protocol";
+
+export interface HarnessPermissionOption {
+  readonly optionId: string;
+  readonly name: string;
+  readonly kind: string;
+}
+
+/**
+ * Seam for Issue #25 (Runtime Request CAS & policy ceiling).
+ * Normalized representation of an interactive permission/approval prompt from a Harness.
+ */
+export interface HarnessPermissionRequest {
+  readonly harnessSessionId: string;
+  readonly toolCall: ToolCallSummary;
+  readonly options: readonly HarnessPermissionOption[];
+}
+
+export type HarnessPermissionDecision =
+  | { readonly outcome: "selected"; readonly optionId: string }
+  | { readonly outcome: "cancelled" };
+
+export type HarnessPermissionHandler = (
+  request: HarnessPermissionRequest,
+) => Promise<HarnessPermissionDecision>;
+
+export interface HarnessCreateSessionInput {
+  readonly sessionId: string;
+  readonly cwd: string;
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: InteractionMode;
+  readonly onProcessExit?: (error: Error) => void;
+  readonly onPermissionRequest?: HarnessPermissionHandler;
+}
+
+export interface HarnessResumeSessionInput {
+  readonly sessionId: string;
+  readonly harnessSessionId: string;
+  readonly cwd: string;
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: InteractionMode;
+  readonly onProcessExit?: (error: Error) => void;
+  readonly onPermissionRequest?: HarnessPermissionHandler;
+}
+
+export interface HarnessSessionHandle {
+  readonly harnessId: HarnessId;
+  readonly harnessSessionId: string;
+  readonly capabilities: HarnessCapabilities;
+}
+
+export interface HarnessExternalSessionInfo {
+  readonly harnessSessionId: string;
+  readonly cwd?: string;
+  readonly title?: string;
+  readonly updatedAt?: string;
+}
+
+export interface HarnessPromptInput {
+  readonly sessionId: string;
+  readonly harnessSessionId: string;
+  readonly prompt: string;
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: InteractionMode;
+}
+
+export interface HarnessPromptCallbacks {
+  readonly onTextDelta: (delta: string) => void;
+  readonly onThinkingDelta: (delta: string) => void;
+  readonly onToolCall: (toolCall: ToolCallSummary) => void;
+  readonly onToolCallUpdate: (toolCall: ToolCallSummary) => void;
+  readonly onPermissionRequest?: HarnessPermissionHandler;
+}
+
+export interface HarnessPromptResult {
+  readonly stopReason: string;
+  readonly rawResult?: JsonValue;
+}
+
+/**
+ * Unified HarnessAdapter contract (ADR-0004).
+ * Enforces the 1 Coding Session <-> 1 Harness lifecycle invariant.
+ */
+export interface HarnessAdapter {
+  readonly harnessId: HarnessId;
+  getDefaultCapabilities(): HarnessCapabilities;
+  createSession(input: HarnessCreateSessionInput): Promise<HarnessSessionHandle>;
+  resumeSession(input: HarnessResumeSessionInput): Promise<HarnessSessionHandle>;
+  loadSession?(input: HarnessResumeSessionInput): Promise<HarnessSessionHandle>;
+  listSessions?(cwd?: string): Promise<readonly HarnessExternalSessionInfo[]>;
+  prompt(
+    input: HarnessPromptInput,
+    callbacks: HarnessPromptCallbacks,
+  ): Promise<HarnessPromptResult>;
+  cancel(sessionId: string, harnessSessionId: string): Promise<void>;
+  /**
+   * Optional native mid-turn steer capability.
+   * When omitted (e.g. ACP v1), SessionManager automatically degrades to queuing for the next turn.
+   */
+  steerTurn?(sessionId: string, harnessSessionId: string, prompt: string): Promise<void>;
+  unloadSession(sessionId: string): Promise<void>;
+  isSessionLoaded(sessionId: string): boolean;
+  dispose(): Promise<void>;
+}

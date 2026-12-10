@@ -10,6 +10,122 @@
       ],
       "type": "string"
     },
+    "CodingSession": {
+      "$id": "#/$defs/CodingSession",
+      "additionalProperties": false,
+      "properties": {
+        "activeTurnId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "capabilities": {
+          "$ref": "#/$defs/HarnessCapabilities"
+        },
+        "createdAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "cwd": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "handoffFromSessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "harnessId": {
+          "$ref": "#/$defs/HarnessId"
+        },
+        "harnessLoaded": {
+          "type": "boolean"
+        },
+        "harnessSessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "interactionMode": {
+          "$ref": "#/$defs/InteractionMode"
+        },
+        "lastActivityAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "origin": {
+          "$ref": "#/$defs/SessionOrigin"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "queuedTurnCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "runtimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/$defs/CodingSessionStatus"
+        },
+        "title": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "projectId",
+        "machineId",
+        "harnessId",
+        "title",
+        "cwd",
+        "status",
+        "runtimeMode",
+        "interactionMode",
+        "origin",
+        "capabilities",
+        "sessionSeq",
+        "queuedTurnCount",
+        "harnessLoaded",
+        "createdAt",
+        "updatedAt",
+        "lastActivityAt"
+      ],
+      "type": "object"
+    },
+    "CodingSessionStatus": {
+      "$id": "#/$defs/CodingSessionStatus",
+      "enum": [
+        "idle",
+        "running",
+        "awaiting_approval",
+        "interrupted",
+        "failed",
+        "archived"
+      ],
+      "type": "string"
+    },
     "DaemonDiscoveryInfo": {
       "$id": "#/$defs/DaemonDiscoveryInfo",
       "additionalProperties": false,
@@ -180,6 +296,73 @@
       ],
       "type": "object"
     },
+    "HarnessCapabilities": {
+      "$id": "#/$defs/HarnessCapabilities",
+      "additionalProperties": false,
+      "properties": {
+        "cancelTurn": {
+          "type": "boolean"
+        },
+        "diffStream": {
+          "type": "boolean"
+        },
+        "embeddedContext": {
+          "type": "boolean"
+        },
+        "imageInput": {
+          "type": "boolean"
+        },
+        "listSessions": {
+          "type": "boolean"
+        },
+        "loadSession": {
+          "type": "boolean"
+        },
+        "planStream": {
+          "type": "boolean"
+        },
+        "requestPermission": {
+          "type": "boolean"
+        },
+        "resumeSession": {
+          "type": "boolean"
+        },
+        "rewindCheckpoint": {
+          "type": "boolean"
+        },
+        "steerTurn": {
+          "type": "boolean"
+        },
+        "thinkingStream": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "resumeSession",
+        "loadSession",
+        "listSessions",
+        "cancelTurn",
+        "steerTurn",
+        "requestPermission",
+        "thinkingStream",
+        "planStream",
+        "diffStream",
+        "imageInput",
+        "embeddedContext",
+        "rewindCheckpoint"
+      ],
+      "type": "object"
+    },
+    "HarnessId": {
+      "$id": "#/$defs/HarnessId",
+      "enum": [
+        "antigravity",
+        "codex",
+        "claude",
+        "acp"
+      ],
+      "type": "string"
+    },
     "HelloAckFrame": {
       "$id": "#/$defs/HelloAckFrame",
       "additionalProperties": false,
@@ -264,6 +447,14 @@
         "capabilities"
       ],
       "type": "object"
+    },
+    "InteractionMode": {
+      "$id": "#/$defs/InteractionMode",
+      "enum": [
+        "default",
+        "plan"
+      ],
+      "type": "string"
     },
     "JsonValue": {
       "$id": "#/$defs/JsonValue",
@@ -441,6 +632,12 @@
             "$ref": "#/$defs/Project"
           },
           "type": "array"
+        },
+        "sessions": {
+          "items": {
+            "$ref": "#/$defs/CodingSession"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -458,6 +655,8 @@
         "project.registered",
         "project.removed",
         "machine.status_changed",
+        "session.created",
+        "session.updated",
         "sync.resync_required"
       ],
       "type": "string"
@@ -940,6 +1139,747 @@
       ],
       "type": "string"
     },
+    "SessionAssistantMessagePayload": {
+      "$id": "#/$defs/SessionAssistantMessagePayload",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "turnId",
+        "text"
+      ],
+      "type": "object"
+    },
+    "SessionCancelParams": {
+      "$id": "#/$defs/SessionCancelParams",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "SessionCancelResult": {
+      "$id": "#/$defs/SessionCancelResult",
+      "additionalProperties": false,
+      "properties": {
+        "cancelled": {
+          "type": "boolean"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "cancelled",
+        "epochId",
+        "sessionSeq"
+      ],
+      "type": "object"
+    },
+    "SessionCreateParams": {
+      "$id": "#/$defs/SessionCreateParams",
+      "additionalProperties": false,
+      "properties": {
+        "handoffFromSessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "harnessId": {
+          "$ref": "#/$defs/HarnessId"
+        },
+        "interactionMode": {
+          "$ref": "#/$defs/InteractionMode"
+        },
+        "origin": {
+          "$ref": "#/$defs/SessionOrigin"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "prompt": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "runtimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "title": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId"
+      ],
+      "type": "object"
+    },
+    "SessionCreateResult": {
+      "$id": "#/$defs/SessionCreateResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/$defs/CodingSession"
+        },
+        "sessionSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "turn": {
+          "$ref": "#/$defs/SessionTurn"
+        }
+      },
+      "required": [
+        "session",
+        "epochId",
+        "machineSeq",
+        "sessionSeq"
+      ],
+      "type": "object"
+    },
+    "SessionCreatedPayload": {
+      "$id": "#/$defs/SessionCreatedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/CodingSession"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
+    "SessionEphemeralEventType": {
+      "$id": "#/$defs/SessionEphemeralEventType",
+      "enum": [
+        "turn_draft_snapshot",
+        "turn.text_delta",
+        "turn.thinking_delta",
+        "turn.tool_call_delta"
+      ],
+      "type": "string"
+    },
+    "SessionEventType": {
+      "$id": "#/$defs/SessionEventType",
+      "enum": [
+        "session.turn.queued",
+        "session.turn.started",
+        "session.user_message",
+        "session.assistant_message",
+        "session.thinking",
+        "session.tool_call",
+        "session.tool_call.updated",
+        "session.turn.completed",
+        "session.turn.cancelled",
+        "session.turn.interrupted",
+        "session.turn.failed",
+        "session.harness.unloaded",
+        "session.harness.resumed"
+      ],
+      "type": "string"
+    },
+    "SessionGetParams": {
+      "$id": "#/$defs/SessionGetParams",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "SessionGetResult": {
+      "$id": "#/$defs/SessionGetResult",
+      "additionalProperties": false,
+      "properties": {
+        "activeTurn": {
+          "$ref": "#/$defs/SessionTurn"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "queuedTurns": {
+          "items": {
+            "$ref": "#/$defs/SessionTurn"
+          },
+          "type": "array"
+        },
+        "session": {
+          "$ref": "#/$defs/CodingSession"
+        },
+        "sessionSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "session",
+        "queuedTurns",
+        "epochId",
+        "sessionSeq"
+      ],
+      "type": "object"
+    },
+    "SessionHarnessLifecyclePayload": {
+      "$id": "#/$defs/SessionHarnessLifecyclePayload",
+      "additionalProperties": false,
+      "properties": {
+        "harnessId": {
+          "$ref": "#/$defs/HarnessId"
+        },
+        "harnessSessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "reason": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "harnessId"
+      ],
+      "type": "object"
+    },
+    "SessionListParams": {
+      "$id": "#/$defs/SessionListParams",
+      "additionalProperties": false,
+      "properties": {
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "SessionListResult": {
+      "$id": "#/$defs/SessionListResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sessions": {
+          "items": {
+            "$ref": "#/$defs/CodingSession"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "sessions",
+        "epochId",
+        "machineSeq"
+      ],
+      "type": "object"
+    },
+    "SessionOrigin": {
+      "$id": "#/$defs/SessionOrigin",
+      "enum": [
+        "user",
+        "mind",
+        "handoff"
+      ],
+      "type": "string"
+    },
+    "SessionPromptParams": {
+      "$id": "#/$defs/SessionPromptParams",
+      "additionalProperties": false,
+      "properties": {
+        "interactionMode": {
+          "$ref": "#/$defs/InteractionMode"
+        },
+        "prompt": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "runtimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "prompt"
+      ],
+      "type": "object"
+    },
+    "SessionPromptResult": {
+      "$id": "#/$defs/SessionPromptResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "queued": {
+          "type": "boolean"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "turn": {
+          "$ref": "#/$defs/SessionTurn"
+        }
+      },
+      "required": [
+        "sessionId",
+        "turn",
+        "queued",
+        "epochId",
+        "sessionSeq"
+      ],
+      "type": "object"
+    },
+    "SessionResyncRequiredPayload": {
+      "$id": "#/$defs/SessionResyncRequiredPayload",
+      "additionalProperties": false,
+      "properties": {
+        "expectedEpochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "latestSessionSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "$ref": "#/$defs/ResyncReason"
+        },
+        "requestedEpochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/SessionSnapshot"
+        }
+      },
+      "required": [
+        "reason",
+        "expectedEpochId",
+        "sessionId",
+        "latestSessionSeq",
+        "snapshot"
+      ],
+      "type": "object"
+    },
+    "SessionSnapshot": {
+      "$id": "#/$defs/SessionSnapshot",
+      "additionalProperties": false,
+      "properties": {
+        "activeTurn": {
+          "$ref": "#/$defs/SessionTurn"
+        },
+        "draftSnapshot": {
+          "$ref": "#/$defs/TurnDraftSnapshotPayload"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "generatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "queuedTurns": {
+          "items": {
+            "$ref": "#/$defs/SessionTurn"
+          },
+          "type": "array"
+        },
+        "recentEvents": {
+          "items": {
+            "$ref": "#/$defs/EventFrame"
+          },
+          "type": "array"
+        },
+        "session": {
+          "$ref": "#/$defs/CodingSession"
+        },
+        "sessionSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "epochId",
+        "sessionSeq",
+        "session",
+        "queuedTurns",
+        "recentEvents",
+        "generatedAt"
+      ],
+      "type": "object"
+    },
+    "SessionSnapshotParams": {
+      "$id": "#/$defs/SessionSnapshotParams",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "SessionSubscribeAckResult": {
+      "$id": "#/$defs/SessionSubscribeAckResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "hasActiveTurn": {
+          "type": "boolean"
+        },
+        "mode": {
+          "$ref": "#/$defs/MachineSubscribeMode"
+        },
+        "replayCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "const": "subscribed",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "mode",
+        "epochId",
+        "sessionId",
+        "sessionSeq",
+        "hasActiveTurn"
+      ],
+      "type": "object"
+    },
+    "SessionThinkingPayload": {
+      "$id": "#/$defs/SessionThinkingPayload",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "turnId",
+        "text"
+      ],
+      "type": "object"
+    },
+    "SessionToolCallPayload": {
+      "$id": "#/$defs/SessionToolCallPayload",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "toolCall": {
+          "$ref": "#/$defs/ToolCallSummary"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "turnId",
+        "toolCall"
+      ],
+      "type": "object"
+    },
+    "SessionTurn": {
+      "$id": "#/$defs/SessionTurn",
+      "additionalProperties": false,
+      "properties": {
+        "clientActionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "completedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "createdAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "errorMessage": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "interactionMode": {
+          "$ref": "#/$defs/InteractionMode"
+        },
+        "prompt": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "runtimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "startedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/TurnStatus"
+        },
+        "stopReason": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "turnId",
+        "sessionId",
+        "status",
+        "prompt",
+        "runtimeMode",
+        "interactionMode",
+        "createdAt"
+      ],
+      "type": "object"
+    },
+    "SessionTurnEndedPayload": {
+      "$id": "#/$defs/SessionTurnEndedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "completedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "errorMessage": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/TurnStatus"
+        },
+        "stopReason": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "turnId",
+        "status",
+        "completedAt"
+      ],
+      "type": "object"
+    },
+    "SessionTurnQueuedPayload": {
+      "$id": "#/$defs/SessionTurnQueuedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "turn": {
+          "$ref": "#/$defs/SessionTurn"
+        }
+      },
+      "required": [
+        "sessionId",
+        "turn"
+      ],
+      "type": "object"
+    },
+    "SessionTurnStartedPayload": {
+      "$id": "#/$defs/SessionTurnStartedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "startedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "turnId",
+        "startedAt"
+      ],
+      "type": "object"
+    },
+    "SessionUpdatedPayload": {
+      "$id": "#/$defs/SessionUpdatedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/CodingSession"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
+    "SessionUserMessagePayload": {
+      "$id": "#/$defs/SessionUserMessagePayload",
+      "additionalProperties": false,
+      "properties": {
+        "clientActionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "text": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "turnId",
+        "text"
+      ],
+      "type": "object"
+    },
     "SubFrame": {
       "$id": "#/$defs/SubFrame",
       "additionalProperties": false,
@@ -977,6 +1917,166 @@
         "type",
         "id",
         "channel"
+      ],
+      "type": "object"
+    },
+    "ToolCallStatus": {
+      "$id": "#/$defs/ToolCallStatus",
+      "enum": [
+        "pending",
+        "in_progress",
+        "completed",
+        "failed",
+        "cancelled"
+      ],
+      "type": "string"
+    },
+    "ToolCallSummary": {
+      "$id": "#/$defs/ToolCallSummary",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "rawInput": {
+          "$ref": "#/$defs/JsonValue"
+        },
+        "rawOutput": {
+          "$ref": "#/$defs/JsonValue"
+        },
+        "status": {
+          "$ref": "#/$defs/ToolCallStatus"
+        },
+        "title": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "toolCallId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "toolCallId",
+        "title",
+        "status"
+      ],
+      "type": "object"
+    },
+    "TurnDraftSnapshotPayload": {
+      "$id": "#/$defs/TurnDraftSnapshotPayload",
+      "additionalProperties": false,
+      "properties": {
+        "chunkIndex": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "thinking": {
+          "type": "string"
+        },
+        "toolCalls": {
+          "items": {
+            "$ref": "#/$defs/ToolCallSummary"
+          },
+          "type": "array"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "turnId",
+        "text",
+        "thinking",
+        "toolCalls",
+        "chunkIndex",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "TurnStatus": {
+      "$id": "#/$defs/TurnStatus",
+      "enum": [
+        "queued",
+        "running",
+        "completed",
+        "cancelled",
+        "interrupted",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "TurnStreamDeltaPayload": {
+      "$id": "#/$defs/TurnStreamDeltaPayload",
+      "additionalProperties": false,
+      "properties": {
+        "chunkIndex": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "delta": {
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "turnId",
+        "delta",
+        "chunkIndex"
+      ],
+      "type": "object"
+    },
+    "TurnToolCallDeltaPayload": {
+      "$id": "#/$defs/TurnToolCallDeltaPayload",
+      "additionalProperties": false,
+      "properties": {
+        "chunkIndex": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "toolCall": {
+          "$ref": "#/$defs/ToolCallSummary"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "turnId",
+        "toolCall",
+        "chunkIndex"
       ],
       "type": "object"
     },

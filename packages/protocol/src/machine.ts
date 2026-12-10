@@ -1,46 +1,50 @@
 import { z } from "zod";
+import {
+  AUTHORIZATION_LEVELS,
+  type AuthorizationLevel,
+  authorizationLevelSchema,
+  MACHINE_SUBSCRIBE_MODES,
+  type MachineSubscribeMode,
+  machineSubscribeModeSchema,
+  RESYNC_REASONS,
+  type ResyncReason,
+  RUNTIME_MODES,
+  type RuntimeMode,
+  resyncReasonSchema,
+  runtimeModeSchema,
+} from "./enums.ts";
+import { codingSessionSchema } from "./session.ts";
+
+export {
+  AUTHORIZATION_LEVELS,
+  type AuthorizationLevel,
+  authorizationLevelSchema,
+  MACHINE_SUBSCRIBE_MODES,
+  type MachineSubscribeMode,
+  machineSubscribeModeSchema,
+  RESYNC_REASONS,
+  type ResyncReason,
+  RUNTIME_MODES,
+  type RuntimeMode,
+  resyncReasonSchema,
+  runtimeModeSchema,
+};
 
 const nonEmptyString = z.string().min(1);
 const isoTimestamp = z.iso.datetime();
 const nonNegativeInt = z.number().int().nonnegative();
 const positiveInt = z.number().int().positive();
 
-export const AUTHORIZATION_LEVELS = [
-  "context-only",
-  "read-only",
-  "approve-required",
-  "auto-dispatch",
-] as const;
-export const authorizationLevelSchema = z.enum(AUTHORIZATION_LEVELS);
-export type AuthorizationLevel = z.infer<typeof authorizationLevelSchema>;
-
-export const RUNTIME_MODES = [
-  "approval-required",
-  "auto-accept-edits",
-  "auto",
-  "full-access",
-] as const;
-export const runtimeModeSchema = z.enum(RUNTIME_MODES);
-export type RuntimeMode = z.infer<typeof runtimeModeSchema>;
-
 export const MACHINE_STATUSES = ["online", "draining", "degraded", "offline"] as const;
 export const machineStatusSchema = z.enum(MACHINE_STATUSES);
 export type MachineStatus = z.infer<typeof machineStatusSchema>;
-
-export const RESYNC_REASONS = [
-  "initial_sync",
-  "epoch_mismatch",
-  "lag_exceeded",
-  "cursor_ahead",
-  "history_pruned",
-] as const;
-export const resyncReasonSchema = z.enum(RESYNC_REASONS);
-export type ResyncReason = z.infer<typeof resyncReasonSchema>;
 
 export const MACHINE_EVENT_TYPES = [
   "project.registered",
   "project.removed",
   "machine.status_changed",
+  "session.created",
+  "session.updated",
   "sync.resync_required",
 ] as const;
 export const machineEventTypeSchema = z.enum(MACHINE_EVENT_TYPES);
@@ -80,6 +84,7 @@ export const machineDirectorySnapshotSchema = z.object({
   machineSeq: nonNegativeInt,
   machine: machineStateSchema,
   projects: z.array(projectSchema),
+  sessions: z.array(codingSessionSchema).optional(),
   generatedAt: isoTimestamp,
 });
 export type MachineDirectorySnapshot = z.infer<typeof machineDirectorySnapshotSchema>;
@@ -185,10 +190,6 @@ export const machineConfigUpdateResultSchema = z.object({
   config: machineConfigViewSchema,
 });
 export type MachineConfigUpdateResult = z.infer<typeof machineConfigUpdateResultSchema>;
-
-export const MACHINE_SUBSCRIBE_MODES = ["up_to_date", "incremental"] as const;
-export const machineSubscribeModeSchema = z.enum(MACHINE_SUBSCRIBE_MODES);
-export type MachineSubscribeMode = z.infer<typeof machineSubscribeModeSchema>;
 
 export const machineSubscribeAckResultSchema = z.object({
   status: z.literal("subscribed"),

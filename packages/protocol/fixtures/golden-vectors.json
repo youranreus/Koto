@@ -327,5 +327,108 @@
         }
       }
     }
+  ],
+  "sessionSnapshots": [
+    {
+      "name": "coding_session_active_turn_with_draft",
+      "snapshot": {
+        "epochId": "epoch-machine-001",
+        "sessionSeq": 4,
+        "session": {
+          "sessionId": "sess-01",
+          "projectId": "proj-koto",
+          "machineId": "mac-studio-home",
+          "harnessId": "antigravity",
+          "harnessSessionId": "acp-sess-100",
+          "title": "Implement ACP adapter",
+          "cwd": "/Users/dev/Code/Koto",
+          "status": "running",
+          "runtimeMode": "approval-required",
+          "interactionMode": "default",
+          "origin": "user",
+          "capabilities": {
+            "resumeSession": true,
+            "loadSession": true,
+            "listSessions": true,
+            "cancelTurn": true,
+            "steerTurn": false,
+            "requestPermission": true,
+            "thinkingStream": true,
+            "planStream": true,
+            "diffStream": false,
+            "imageInput": true,
+            "embeddedContext": true,
+            "rewindCheckpoint": false
+          },
+          "sessionSeq": 4,
+          "activeTurnId": "turn-01",
+          "queuedTurnCount": 1,
+          "harnessLoaded": true,
+          "createdAt": "2026-12-10T10:00:00.000Z",
+          "updatedAt": "2026-12-10T10:01:00.000Z",
+          "lastActivityAt": "2026-12-10T10:01:00.000Z"
+        },
+        "activeTurn": {
+          "turnId": "turn-01",
+          "sessionId": "sess-01",
+          "status": "running",
+          "prompt": "Explain the architecture",
+          "runtimeMode": "approval-required",
+          "interactionMode": "default",
+          "clientActionId": "action-turn-01",
+          "createdAt": "2026-12-10T10:00:30.000Z",
+          "startedAt": "2026-12-10T10:00:30.000Z"
+        },
+        "queuedTurns": [
+          {
+            "turnId": "turn-02",
+            "sessionId": "sess-01",
+            "status": "queued",
+            "prompt": "Now write tests",
+            "runtimeMode": "approval-required",
+            "interactionMode": "plan",
+            "clientActionId": "action-turn-02",
+            "createdAt": "2026-12-10T10:00:45.000Z"
+          }
+        ],
+        "recentEvents": [
+          {
+            "type": "event",
+            "channel": "session:sess-01",
+            "event": "session.user_message",
+            "seq": 1,
+            "epochId": "epoch-machine-001",
+            "timestamp": "2026-12-10T10:00:30.000Z",
+            "payload": {
+              "sessionId": "sess-01",
+              "turnId": "turn-01",
+              "text": "Explain the architecture",
+              "clientActionId": "action-turn-01"
+            },
+            "clientActionId": "action-turn-01"
+          }
+        ],
+        "draftSnapshot": {
+          "sessionId": "sess-01",
+          "turnId": "turn-01",
+          "text": "Here is the overview...",
+          "thinking": "Analyzing repo layout",
+          "toolCalls": [
+            {
+              "toolCallId": "tool-1",
+              "title": "Read README.md",
+              "kind": "read",
+              "status": "completed",
+              "rawInput": {
+                "path": "README.md"
+              }
+            }
+          ],
+          "chunkIndex": 7,
+          "updatedAt": "2026-12-10T10:01:00.000Z"
+        },
+        "generatedAt": "2026-12-10T10:01:00.000Z"
+      }
+    }
   ]
 }

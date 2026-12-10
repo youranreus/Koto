@@ -3,7 +3,10 @@ import { existsSync, readFileSync, realpathSync, statSync, unlinkSync } from "no
 import {
   type DaemonDiscoveryInfo,
   daemonDiscoveryInfoSchema,
+  type EphemeralFrame,
   type EventFrame,
+  ephemeralFrameSchema,
+  type HarnessId,
   type JsonObject,
   type JsonValue,
   type MachineDirectorySnapshot,
@@ -26,6 +29,16 @@ import {
   resFrameSchema,
   resyncRequiredPayloadSchema,
   type SubFrame,
+  sessionCancelParamsSchema,
+  sessionCreateParamsSchema,
+  sessionGetParamsSchema,
+  sessionGetResultSchema,
+  sessionListParamsSchema,
+  sessionListResultSchema,
+  sessionPromptParamsSchema,
+  sessionResyncRequiredPayloadSchema,
+  sessionSnapshotParamsSchema,
+  sessionSubscribeAckResultSchema,
   type UnsubFrame,
 } from "@koto/protocol";
 import {
@@ -36,7 +49,10 @@ import {
   KotoTransportError,
   LocalLoopbackAdapter,
   type LocalLoopbackServer,
+  parseLogicalChannel,
+  SESSION_EVENTS_MAX_CATCHUP_LAG,
   type StreamMux,
+  sessionChannel,
   type TransportConnection,
   validateSubCursor,
 } from "@koto/transport";
@@ -53,13 +69,22 @@ import {
   MachineExitError,
   writeFileAtomic,
 } from "./fs-atomic.ts";
+import { AcpHarnessAdapter, type AcpHarnessAdapterOptions } from "./harness/acp-adapter.ts";
+import type { HarnessAdapter, HarnessPermissionHandler } from "./harness/adapter.ts";
 import { SingleInstanceLock } from "./instance-lock.ts";
 import { ensureMachineDirectories, type MachinePaths, resolveMachinePaths } from "./paths.ts";
 import { deriveGitProjectMetadata } from "./repo-identity.ts";
+import { SessionManager } from "./session-manager.ts";
 import { type LoginShellCapturer, ShellEnvManager } from "./shell-env.ts";
 import { MachineStore } from "./store.ts";
 
-export const MACHINE_DAEMON_CAPABILITIES = ["stream-mux", "local-loopback", "projects"] as const;
+export const MACHINE_DAEMON_CAPABILITIES = [
+  "stream-mux",
+  "local-loopback",
+  "projects",
+  "sessions",
+  "acp",
+] as const;
 
 export interface MachineDaemonOptions {
   readonly baseDir?: string;
@@ -72,6 +97,17 @@ export interface MachineDaemonOptions {
   readonly retentionMaxCount?: number;
   readonly retentionMaxAgeMs?: number;
   readonly maxCatchupLag?: number;
+  readonly sessionMaxCatchupLag?: number;
+  readonly sessionIdleUnloadMs?: number;
+  readonly streamThrottleIntervalMs?: number;
+  readonly streamThrottleMaxBytes?: number;
+  readonly acpOptions?: Omit<AcpHarnessAdapterOptions, "getEnv">;
+  readonly harnessAdapters?: ReadonlyMap<HarnessId, HarnessAdapter>;
+  readonly onPermissionRequest?: (
+    sessionId: string,
+    turnId: string,
+    request: Parameters<HarnessPermissionHandler>[0],
+  ) => ReturnType<HarnessPermissionHandler>;
   readonly version?: string;
   readonly watchdogIntervalMs?: number;
   readonly onDrainTimeout?: (pendingTurnIds: readonly string[]) => Promise<void> | void;
@@ -90,17 +126,31 @@ interface EventSubscriber {
   readonly pendingLiveEvents: EventFrame[];
 }
 
+interface SessionSubscriber {
+  readonly sessionId: string;
+  readonly connection: TransportConnection;
+  readonly mux: StreamMux;
+  lastDeliveredSeq: number;
+  activeTurnId: string | null;
+  lastDeliveredChunkIndex: number;
+  replaying: boolean;
+  readonly pendingLiveEvents: EventFrame[];
+  readonly pendingLiveEphemerals: EphemeralFrame[];
+}
+
 export class MachineDaemon {
   readonly paths: MachinePaths;
   readonly ownerId: string;
 
   private readonly options: MachineDaemonOptions;
   private readonly maxCatchupLag: number;
+  private readonly sessionMaxCatchupLag: number;
   private readonly version: string;
 
   private lock: SingleInstanceLock | null = null;
   private shellEnv: ShellEnvManager | null = null;
   private store: MachineStore | null = null;
+  private sessions: SessionManager | null = null;
   private server: LocalLoopbackServer | null = null;
   private config: MachineConfig | null = null;
   private machineId: string | null = null;
@@ -109,6 +159,10 @@ export class MachineDaemon {
   private status: MachineStatus = "offline";
 
   private readonly eventSubscribers = new Map<TransportConnection, EventSubscriber>();
+  private readonly sessionSubscribers = new Map<
+    string,
+    Map<TransportConnection, SessionSubscriber>
+  >();
   private readonly activeTurns = new Map<string, Promise<unknown>>();
   private shutdownPromise: Promise<ShutdownResult> | null = null;
 
@@ -117,6 +171,7 @@ export class MachineDaemon {
     this.paths = resolveMachinePaths(options.baseDir);
     this.ownerId = randomUUID();
     this.maxCatchupLag = options.maxCatchupLag ?? GLOBAL_EVENTS_MAX_CATCHUP_LAG;
+    this.sessionMaxCatchupLag = options.sessionMaxCatchupLag ?? SESSION_EVENTS_MAX_CATCHUP_LAG;
     this.version = options.version ?? "0.1.0";
   }
 
@@ -144,6 +199,13 @@ export class MachineDaemon {
       throw new Error("MachineDaemon has not been started");
     }
     return this.store;
+  }
+
+  getSessionManager(): SessionManager {
+    if (this.sessions === null) {
+      throw new Error("MachineDaemon has not been started");
+    }
+    return this.sessions;
   }
 
   getMachineState(): MachineState {
@@ -181,6 +243,7 @@ export class MachineDaemon {
       machineSeq: this.store.getLatestSeq(),
       machine: this.getMachineState(),
       projects: this.store.listProjects(),
+      sessions: this.store.listSessions(),
       generatedAt: new Date().toISOString(),
     });
   }
@@ -258,7 +321,7 @@ export class MachineDaemon {
         diskSpaceCheck,
       );
 
-      // 4. Open machine.db & run schema migrations
+      // 4. Open machine.db, run schema migrations & crash-recover any interrupted turns
       this.store = new MachineStore({
         dbPath: this.paths.machineDbPath,
         machineId: this.machineId,
@@ -270,6 +333,57 @@ export class MachineDaemon {
           : {}),
         appVersion: this.version,
         diskSpaceCheck,
+      });
+      this.store.recoverInterruptedSessionsOnBoot();
+
+      // 4b. Initialize HarnessAdapter registry & SessionManager (AcpHarnessAdapter for agy acp)
+      const adapters = new Map<HarnessId, HarnessAdapter>();
+      if (this.options.harnessAdapters !== undefined) {
+        for (const [id, adapter] of this.options.harnessAdapters) {
+          adapters.set(id, adapter);
+        }
+      }
+      if (!adapters.has("antigravity")) {
+        adapters.set(
+          "antigravity",
+          new AcpHarnessAdapter({
+            harnessId: "antigravity",
+            ...this.options.acpOptions,
+            getEnv: () => this.getChildProcessEnv(),
+          }),
+        );
+      }
+      if (!adapters.has("acp")) {
+        adapters.set(
+          "acp",
+          new AcpHarnessAdapter({
+            harnessId: "acp",
+            ...this.options.acpOptions,
+            getEnv: () => this.getChildProcessEnv(),
+          }),
+        );
+      }
+
+      this.sessions = new SessionManager({
+        store: this.store,
+        adapters,
+        getMaxRuntimeMode: () => this.config?.maxRuntimeMode ?? "approval-required",
+        ...(this.options.sessionIdleUnloadMs !== undefined
+          ? { idleUnloadMs: this.options.sessionIdleUnloadMs }
+          : {}),
+        ...(this.options.streamThrottleIntervalMs !== undefined
+          ? { streamThrottleIntervalMs: this.options.streamThrottleIntervalMs }
+          : {}),
+        ...(this.options.streamThrottleMaxBytes !== undefined
+          ? { streamThrottleMaxBytes: this.options.streamThrottleMaxBytes }
+          : {}),
+        trackActiveTurn: (turnId, promise) => this.trackActiveTurn(turnId, promise),
+        onMachineEvent: (ev) => this.broadcastEvent(ev),
+        onSessionEvent: (sessionId, ev) => this.broadcastSessionEvent(sessionId, ev),
+        onSessionEphemeral: (sessionId, frame) => this.broadcastSessionEphemeral(sessionId, frame),
+        ...(this.options.onPermissionRequest !== undefined
+          ? { onPermissionRequest: this.options.onPermissionRequest }
+          : {}),
       });
 
       // 5. Start LocalLoopbackServer on 127.0.0.1 with one-time Bearer token
@@ -414,6 +528,17 @@ export class MachineDaemon {
   private async cleanupResources(): Promise<void> {
     this.removeOwnDaemonJson();
     this.eventSubscribers.clear();
+    this.sessionSubscribers.clear();
+
+    if (this.sessions !== null) {
+      const sessions = this.sessions;
+      this.sessions = null;
+      try {
+        await sessions.dispose();
+      } catch {
+        // ignore
+      }
+    }
 
     if (this.server !== null) {
       const server = this.server;
@@ -477,6 +602,7 @@ export class MachineDaemon {
     });
     connection.onClose(() => {
       this.eventSubscribers.delete(connection);
+      this.removeConnectionFromSessionSubscribers(connection);
     });
   }
 
@@ -598,6 +724,122 @@ export class MachineDaemon {
           });
         }
 
+        case "session.create": {
+          this.assertAcceptingMutations();
+          if (this.sessions === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Session manager is not initialized", true),
+            );
+          }
+          const parsed = sessionCreateParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return (await this.sessions.createSession(
+            parsed.data,
+            req.clientActionId,
+          )) as unknown as JsonObject;
+        }
+
+        case "session.list": {
+          const parsed = sessionListParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return sessionListResultSchema.parse({
+            sessions: this.store.listSessions(parsed.data.projectId),
+            epochId: this.store.getEpochId(),
+            machineSeq: this.store.getLatestSeq(),
+          }) as unknown as JsonObject;
+        }
+
+        case "session.get": {
+          const parsed = sessionGetParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          const session = this.store.getSession(parsed.data.sessionId);
+          if (session === undefined) {
+            throw new KotoTransportError(
+              createKotoError(
+                "not_found",
+                `Coding Session "${parsed.data.sessionId}" not found`,
+                false,
+                {
+                  sessionId: parsed.data.sessionId,
+                },
+              ),
+            );
+          }
+          const activeTurn = this.store.getActiveTurn(session.sessionId);
+          const queuedTurns = this.store.listQueuedTurns(session.sessionId);
+          return sessionGetResultSchema.parse({
+            session,
+            ...(activeTurn !== undefined ? { activeTurn } : {}),
+            queuedTurns,
+            epochId: this.store.getEpochId(),
+            sessionSeq: session.sessionSeq,
+          }) as unknown as JsonObject;
+        }
+
+        case "session.prompt": {
+          this.assertAcceptingMutations();
+          if (this.sessions === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Session manager is not initialized", true),
+            );
+          }
+          const parsed = sessionPromptParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return (await this.sessions.promptSession(
+            parsed.data,
+            req.clientActionId,
+          )) as unknown as JsonObject;
+        }
+
+        case "session.cancel": {
+          if (this.sessions === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Session manager is not initialized", true),
+            );
+          }
+          const parsed = sessionCancelParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return (await this.sessions.cancelSession(
+            parsed.data,
+            req.clientActionId,
+          )) as unknown as JsonObject;
+        }
+
+        case "session.snapshot": {
+          if (this.sessions === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Session manager is not initialized", true),
+            );
+          }
+          const parsed = sessionSnapshotParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return this.sessions.getSessionSnapshot(parsed.data.sessionId) as unknown as JsonObject;
+        }
+
         default:
           throw new KotoTransportError(
             createKotoError("not_found", `Unknown RPC method "${req.method}"`, false, {
@@ -672,7 +914,31 @@ export class MachineDaemon {
       return;
     }
 
-    if (sub.channel !== EVENTS_CHANNEL) {
+    let parsedChannel: ReturnType<typeof parseLogicalChannel>;
+    try {
+      parsedChannel = parseLogicalChannel(sub.channel);
+    } catch {
+      const errRes: ResFrame = resFrameSchema.parse({
+        type: "res",
+        id: sub.id,
+        ok: false,
+        error: createKotoError(
+          "not_found",
+          `Unsupported subscription channel "${sub.channel}"`,
+          false,
+          { channel: sub.channel },
+        ),
+      });
+      await mux.sendControlFrame(errRes).catch(() => {});
+      return;
+    }
+
+    if (parsedChannel.kind === "session") {
+      await this.handleSessionSubscribe(connection, mux, sub, parsedChannel.sessionId);
+      return;
+    }
+
+    if (parsedChannel.kind !== "events") {
       const errRes: ResFrame = resFrameSchema.parse({
         type: "res",
         id: sub.id,
@@ -872,9 +1138,388 @@ export class MachineDaemon {
     subscriber.replaying = false;
   }
 
+  private async handleSessionSubscribe(
+    connection: TransportConnection,
+    mux: StreamMux,
+    sub: SubFrame,
+    sessionId: string,
+  ): Promise<void> {
+    if (this.store === null || this.sessions === null || mux.state !== "open") {
+      return;
+    }
+
+    const session = this.store.getSession(sessionId);
+    if (session === undefined) {
+      const errRes: ResFrame = resFrameSchema.parse({
+        type: "res",
+        id: sub.id,
+        ok: false,
+        error: createKotoError("not_found", `Coding Session "${sessionId}" not found`, false, {
+          sessionId,
+        }),
+      });
+      await mux.sendControlFrame(errRes).catch(() => {});
+      return;
+    }
+
+    const currentEpochId = this.store.getEpochId();
+    const latestSeq = session.sessionSeq;
+    const oldestRetainedSeq = this.store.getOldestRetainedSessionSeq(sessionId);
+
+    let evaluation = validateSubCursor(sub, {
+      currentEpochId,
+      latestSeq,
+      ...(oldestRetainedSeq !== undefined ? { oldestRetainedSeq } : {}),
+      maxLag: this.sessionMaxCatchupLag,
+    });
+
+    if (evaluation.mode === "incremental" && oldestRetainedSeq === undefined && latestSeq > 0) {
+      evaluation = {
+        mode: "resync_required",
+        reason: "history_pruned",
+        error: createKotoError(
+          "resync_required",
+          `All retained session event history up to seq ${latestSeq} has been pruned`,
+          true,
+          {
+            reason: "history_pruned",
+            sessionId,
+            afterSeq: sub.afterSeq ?? 0,
+            latestSeq,
+          },
+        ),
+      };
+    }
+
+    const setSubscriber = (subscriber: SessionSubscriber) => {
+      let map = this.sessionSubscribers.get(sessionId);
+      if (map === undefined) {
+        map = new Map();
+        this.sessionSubscribers.set(sessionId, map);
+      }
+      map.set(connection, subscriber);
+    };
+
+    const removeIfSame = (subscriber: SessionSubscriber) => {
+      const map = this.sessionSubscribers.get(sessionId);
+      if (map?.get(connection) === subscriber) {
+        map.delete(connection);
+        if (map.size === 0) {
+          this.sessionSubscribers.delete(sessionId);
+        }
+      }
+    };
+
+    if (evaluation.mode === "up_to_date" || evaluation.mode === "incremental") {
+      const replayEvents =
+        evaluation.mode === "incremental"
+          ? this.store.getSessionEventsAfter(sessionId, sub.afterSeq ?? 0)
+          : [];
+      const lastSeq =
+        replayEvents.length > 0
+          ? (replayEvents[replayEvents.length - 1]?.seq ?? latestSeq)
+          : latestSeq;
+      const draftSnapshot = this.sessions.getTurnDraftSnapshot(sessionId);
+
+      const subscriber: SessionSubscriber = {
+        sessionId,
+        connection,
+        mux,
+        lastDeliveredSeq: lastSeq,
+        activeTurnId: draftSnapshot?.turnId ?? null,
+        lastDeliveredChunkIndex: draftSnapshot?.chunkIndex ?? -1,
+        replaying: true,
+        pendingLiveEvents: [],
+        pendingLiveEphemerals: [],
+      };
+      setSubscriber(subscriber);
+
+      const ackResult = sessionSubscribeAckResultSchema.parse({
+        status: "subscribed",
+        mode: evaluation.mode,
+        epochId: currentEpochId,
+        sessionId,
+        sessionSeq: lastSeq,
+        ...(evaluation.mode === "incremental" ? { replayCount: replayEvents.length } : {}),
+        hasActiveTurn: draftSnapshot !== undefined,
+      });
+      const ackRes: ResFrame = resFrameSchema.parse({
+        type: "res",
+        id: sub.id,
+        ok: true,
+        result: ackResult as unknown as JsonObject,
+      });
+
+      try {
+        await mux.sendControlFrame(ackRes);
+      } catch {
+        removeIfSame(subscriber);
+        return;
+      }
+
+      for (const frame of replayEvents) {
+        if (
+          mux.state !== "open" ||
+          this.sessionSubscribers.get(sessionId)?.get(connection) !== subscriber
+        ) {
+          return;
+        }
+        try {
+          await mux.sendEvent(frame);
+        } catch {
+          removeIfSame(subscriber);
+          return;
+        }
+      }
+
+      // If an active turn is in flight, immediately follow with turn_draft_snapshot before live ephemeral stream
+      if (draftSnapshot !== undefined) {
+        if (
+          mux.state !== "open" ||
+          this.sessionSubscribers.get(sessionId)?.get(connection) !== subscriber
+        ) {
+          return;
+        }
+        const snapshotFrame = ephemeralFrameSchema.parse({
+          type: "ephemeral",
+          channel: sessionChannel(sessionId),
+          event: "turn_draft_snapshot",
+          chunkIndex: draftSnapshot.chunkIndex,
+          timestamp: draftSnapshot.updatedAt,
+          payload: draftSnapshot as unknown as JsonObject,
+        });
+        try {
+          await mux.sendEphemeral(snapshotFrame);
+        } catch {
+          removeIfSame(subscriber);
+          return;
+        }
+      }
+
+      await this.drainSessionSubscriberQueue(connection, subscriber);
+      return;
+    }
+
+    // resync_required: send SessionSnapshot (which includes draftSnapshot if active) and subscribe at snapshot.sessionSeq
+    const snapshot = this.sessions.getSessionSnapshot(sessionId);
+    const payload = sessionResyncRequiredPayloadSchema.parse({
+      reason: evaluation.reason,
+      expectedEpochId: snapshot.epochId,
+      ...(sub.epochId !== undefined ? { requestedEpochId: sub.epochId } : {}),
+      sessionId,
+      latestSessionSeq: snapshot.sessionSeq,
+      snapshot,
+    });
+
+    const subscriber: SessionSubscriber = {
+      sessionId,
+      connection,
+      mux,
+      lastDeliveredSeq: snapshot.sessionSeq,
+      activeTurnId: snapshot.draftSnapshot?.turnId ?? null,
+      lastDeliveredChunkIndex: snapshot.draftSnapshot?.chunkIndex ?? -1,
+      replaying: true,
+      pendingLiveEvents: [],
+      pendingLiveEphemerals: [],
+    };
+    setSubscriber(subscriber);
+
+    const resyncRes: ResFrame = resFrameSchema.parse({
+      type: "res",
+      id: sub.id,
+      ok: false,
+      error: createKotoError(
+        "resync_required",
+        evaluation.error.message,
+        true,
+        payload as unknown as JsonObject,
+      ),
+    });
+
+    try {
+      await mux.sendControlFrame(resyncRes);
+    } catch {
+      removeIfSame(subscriber);
+      return;
+    }
+    await this.drainSessionSubscriberQueue(connection, subscriber);
+  }
+
+  private async drainSessionSubscriberQueue(
+    connection: TransportConnection,
+    subscriber: SessionSubscriber,
+  ): Promise<void> {
+    const isStillActive = () =>
+      subscriber.mux.state === "open" &&
+      this.sessionSubscribers.get(subscriber.sessionId)?.get(connection) === subscriber;
+
+    const removeSelf = () => {
+      const map = this.sessionSubscribers.get(subscriber.sessionId);
+      if (map?.get(connection) === subscriber) {
+        map.delete(connection);
+        if (map.size === 0) {
+          this.sessionSubscribers.delete(subscriber.sessionId);
+        }
+      }
+    };
+
+    while (subscriber.pendingLiveEvents.length > 0 || subscriber.pendingLiveEphemerals.length > 0) {
+      while (subscriber.pendingLiveEvents.length > 0) {
+        if (!isStillActive()) {
+          return;
+        }
+        const next = subscriber.pendingLiveEvents.shift();
+        if (next === undefined || next.seq <= subscriber.lastDeliveredSeq) {
+          continue;
+        }
+        subscriber.lastDeliveredSeq = next.seq;
+        try {
+          await subscriber.mux.sendEvent(next);
+        } catch {
+          removeSelf();
+          return;
+        }
+      }
+
+      while (subscriber.pendingLiveEphemerals.length > 0) {
+        if (!isStillActive()) {
+          return;
+        }
+        const next = subscriber.pendingLiveEphemerals.shift();
+        if (next === undefined) {
+          continue;
+        }
+        if (this.shouldSkipEphemeral(subscriber, next)) {
+          continue;
+        }
+        this.recordDeliveredEphemeral(subscriber, next);
+        try {
+          await subscriber.mux.sendEphemeral(next);
+        } catch {
+          removeSelf();
+          return;
+        }
+      }
+    }
+
+    subscriber.replaying = false;
+  }
+
+  private shouldSkipEphemeral(subscriber: SessionSubscriber, frame: EphemeralFrame): boolean {
+    const turnId = typeof frame.payload.turnId === "string" ? frame.payload.turnId : null;
+    if (
+      turnId !== null &&
+      subscriber.activeTurnId === turnId &&
+      frame.chunkIndex !== undefined &&
+      frame.chunkIndex <= subscriber.lastDeliveredChunkIndex
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  private recordDeliveredEphemeral(subscriber: SessionSubscriber, frame: EphemeralFrame): void {
+    const turnId = typeof frame.payload.turnId === "string" ? frame.payload.turnId : null;
+    if (turnId !== null && frame.chunkIndex !== undefined) {
+      if (subscriber.activeTurnId !== turnId) {
+        subscriber.activeTurnId = turnId;
+        subscriber.lastDeliveredChunkIndex = frame.chunkIndex;
+      } else if (frame.chunkIndex > subscriber.lastDeliveredChunkIndex) {
+        subscriber.lastDeliveredChunkIndex = frame.chunkIndex;
+      }
+    }
+  }
+
+  private removeConnectionFromSessionSubscribers(connection: TransportConnection): void {
+    for (const [sessionId, map] of [...this.sessionSubscribers]) {
+      map.delete(connection);
+      if (map.size === 0) {
+        this.sessionSubscribers.delete(sessionId);
+      }
+    }
+  }
+
   private handleUnsubscribe(connection: TransportConnection, unsub: UnsubFrame): void {
-    if (unsub.channel === undefined || unsub.channel === EVENTS_CHANNEL) {
+    if (unsub.channel === undefined) {
       this.eventSubscribers.delete(connection);
+      this.removeConnectionFromSessionSubscribers(connection);
+      return;
+    }
+    if (unsub.channel === EVENTS_CHANNEL) {
+      this.eventSubscribers.delete(connection);
+      return;
+    }
+    if (unsub.channel.startsWith("session:")) {
+      const sessionId = unsub.channel.slice("session:".length);
+      const map = this.sessionSubscribers.get(sessionId);
+      if (map !== undefined) {
+        map.delete(connection);
+        if (map.size === 0) {
+          this.sessionSubscribers.delete(sessionId);
+        }
+      }
+    }
+  }
+
+  private broadcastSessionEvent(sessionId: string, frame: EventFrame): void {
+    const map = this.sessionSubscribers.get(sessionId);
+    if (map === undefined) {
+      return;
+    }
+    for (const [conn, subscriber] of [...map]) {
+      if (subscriber.mux.state !== "open") {
+        map.delete(conn);
+        continue;
+      }
+      if (subscriber.replaying) {
+        if (frame.seq > subscriber.lastDeliveredSeq) {
+          subscriber.pendingLiveEvents.push(frame);
+        }
+        continue;
+      }
+      if (frame.seq <= subscriber.lastDeliveredSeq) {
+        continue;
+      }
+      subscriber.lastDeliveredSeq = frame.seq;
+      void subscriber.mux.sendEvent(frame).catch(() => {
+        if (map.get(conn) === subscriber) {
+          map.delete(conn);
+        }
+      });
+    }
+    if (map.size === 0) {
+      this.sessionSubscribers.delete(sessionId);
+    }
+  }
+
+  private broadcastSessionEphemeral(sessionId: string, frame: EphemeralFrame): void {
+    const map = this.sessionSubscribers.get(sessionId);
+    if (map === undefined) {
+      return;
+    }
+    for (const [conn, subscriber] of [...map]) {
+      if (subscriber.mux.state !== "open") {
+        map.delete(conn);
+        continue;
+      }
+      if (subscriber.replaying) {
+        subscriber.pendingLiveEphemerals.push(frame);
+        continue;
+      }
+      if (this.shouldSkipEphemeral(subscriber, frame)) {
+        continue;
+      }
+      this.recordDeliveredEphemeral(subscriber, frame);
+      try {
+        subscriber.mux.sendEphemeral(frame);
+      } catch {
+        if (map.get(conn) === subscriber) {
+          map.delete(conn);
+        }
+      }
+    }
+    if (map.size === 0) {
+      this.sessionSubscribers.delete(sessionId);
     }
   }
 

@@ -3,12 +3,25 @@ import { copyFileSync, existsSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+  type CodingSession,
+  type CodingSessionStatus,
+  codingSessionSchema,
   type EventFrame,
   eventFrameSchema,
+  type HarnessCapabilities,
+  type HarnessId,
+  harnessCapabilitiesSchema,
+  type InteractionMode,
   type JsonObject,
   type MachineEventType,
   type Project,
   projectSchema,
+  type RuntimeMode,
+  type SessionEventType,
+  type SessionOrigin,
+  type SessionTurn,
+  sessionTurnSchema,
+  type TurnStatus,
 } from "@koto/protocol";
 import {
   createKotoError,
@@ -16,10 +29,11 @@ import {
   GLOBAL_EVENT_RETENTION_MAX_AGE_MS,
   GLOBAL_EVENT_RETENTION_MAX_COUNT,
   KotoTransportError,
+  sessionChannel,
 } from "@koto/transport";
 import { createDiskSpaceGuard, type DiskSpaceCheckOptions } from "./fs-atomic.ts";
 
-export const MACHINE_DB_SCHEMA_VERSION = 1;
+export const MACHINE_DB_SCHEMA_VERSION = 2;
 export const CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 export interface MachineStoreOptions {
@@ -55,6 +69,117 @@ interface ClientActionRow {
   method: string;
   result_json: string;
   created_at_ms: number;
+}
+
+interface CodingSessionRow {
+  session_id: string;
+  project_id: string;
+  machine_id: string;
+  harness_id: string;
+  harness_session_id: string | null;
+  title: string;
+  cwd: string;
+  status: string;
+  runtime_mode: string;
+  interaction_mode: string;
+  origin: string;
+  handoff_from_session_id: string | null;
+  capabilities_json: string;
+  latest_session_seq: number;
+  active_turn_id: string | null;
+  queued_turn_count: number;
+  harness_loaded: number;
+  created_at: string;
+  updated_at: string;
+  last_activity_at: string;
+}
+
+interface SessionTurnRow {
+  turn_id: string;
+  session_id: string;
+  status: string;
+  prompt: string;
+  runtime_mode: string;
+  interaction_mode: string;
+  client_action_id: string | null;
+  stop_reason: string | null;
+  error_message: string | null;
+  created_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+  queue_order: number;
+}
+
+export interface CreateCodingSessionInput {
+  readonly sessionId?: string;
+  readonly projectId: string;
+  readonly harnessId: HarnessId;
+  readonly harnessSessionId?: string;
+  readonly title: string;
+  readonly cwd: string;
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: InteractionMode;
+  readonly origin: SessionOrigin;
+  readonly handoffFromSessionId?: string;
+  readonly capabilities: HarnessCapabilities;
+  readonly harnessLoaded?: boolean;
+  readonly clientActionId?: string;
+}
+
+export interface CreateCodingSessionOutcome {
+  readonly session: CodingSession;
+  readonly epochId: string;
+  readonly machineSeq: number;
+  readonly event?: EventFrame;
+  readonly deduplicated: boolean;
+}
+
+export interface UpdateCodingSessionPatch {
+  readonly harnessSessionId?: string | null;
+  readonly title?: string;
+  readonly status?: CodingSessionStatus;
+  readonly runtimeMode?: RuntimeMode;
+  readonly interactionMode?: InteractionMode;
+  readonly capabilities?: HarnessCapabilities;
+  readonly activeTurnId?: string | null;
+  readonly queuedTurnCount?: number;
+  readonly harnessLoaded?: boolean;
+  readonly lastActivityAt?: string;
+}
+
+export interface EnqueueSessionTurnInput {
+  readonly sessionId: string;
+  readonly prompt: string;
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: InteractionMode;
+  readonly queued: boolean;
+  readonly clientActionId?: string;
+}
+
+export interface EnqueueSessionTurnOutcome {
+  readonly session: CodingSession;
+  readonly turn: SessionTurn;
+  readonly queued: boolean;
+  readonly epochId: string;
+  readonly sessionSeq: number;
+  readonly sessionEvents: EventFrame[];
+  readonly machineEvent?: EventFrame;
+  readonly deduplicated: boolean;
+}
+
+export interface UpdateTurnPatch {
+  readonly status?: TurnStatus;
+  readonly stopReason?: string;
+  readonly errorMessage?: string;
+  readonly startedAt?: string;
+  readonly completedAt?: string;
+}
+
+export interface InterruptedTurnRecovery {
+  readonly sessionId: string;
+  readonly turnId: string;
+  readonly sessionEvent: EventFrame;
+  readonly machineEvent: EventFrame;
 }
 
 export interface RegisterProjectInput {
@@ -170,6 +295,70 @@ export class MachineStore {
             created_at_ms INTEGER NOT NULL
           );
         `);
+        if (currentVersion < 2) {
+          this.db.exec(`
+            CREATE TABLE IF NOT EXISTS coding_sessions (
+              session_id TEXT PRIMARY KEY,
+              project_id TEXT NOT NULL,
+              machine_id TEXT NOT NULL,
+              harness_id TEXT NOT NULL,
+              harness_session_id TEXT,
+              title TEXT NOT NULL,
+              cwd TEXT NOT NULL,
+              status TEXT NOT NULL,
+              runtime_mode TEXT NOT NULL,
+              interaction_mode TEXT NOT NULL,
+              origin TEXT NOT NULL,
+              handoff_from_session_id TEXT,
+              capabilities_json TEXT NOT NULL,
+              latest_session_seq INTEGER NOT NULL DEFAULT 0,
+              active_turn_id TEXT,
+              queued_turn_count INTEGER NOT NULL DEFAULT 0,
+              harness_loaded INTEGER NOT NULL DEFAULT 0,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              last_activity_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_coding_sessions_project
+              ON coding_sessions (project_id, updated_at);
+
+            CREATE TABLE IF NOT EXISTS session_turns (
+              turn_id TEXT PRIMARY KEY,
+              session_id TEXT NOT NULL,
+              status TEXT NOT NULL,
+              prompt TEXT NOT NULL,
+              runtime_mode TEXT NOT NULL,
+              interaction_mode TEXT NOT NULL,
+              client_action_id TEXT,
+              stop_reason TEXT,
+              error_message TEXT,
+              created_at TEXT NOT NULL,
+              started_at TEXT,
+              completed_at TEXT,
+              queue_order INTEGER NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_session_turns_session_status_order
+              ON session_turns (session_id, status, queue_order);
+
+            CREATE TABLE IF NOT EXISTS session_events (
+              session_id TEXT NOT NULL,
+              seq INTEGER NOT NULL,
+              epoch_id TEXT NOT NULL,
+              event TEXT NOT NULL,
+              payload_json TEXT NOT NULL,
+              client_action_id TEXT,
+              timestamp TEXT NOT NULL,
+              created_at_ms INTEGER NOT NULL,
+              PRIMARY KEY (session_id, seq)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_session_events_session_epoch_seq
+              ON session_events (session_id, epoch_id, seq);
+          `);
+        }
+
         this.db.exec(`PRAGMA user_version = ${MACHINE_DB_SCHEMA_VERSION};`);
       });
     }
@@ -231,6 +420,8 @@ export class MachineStore {
     this.assertOpen();
     this.withTransaction(() => {
       this.db.prepare("DELETE FROM machine_events").run();
+      this.db.prepare("DELETE FROM session_events").run();
+      this.db.prepare("UPDATE coding_sessions SET latest_session_seq = 0").run();
       this.db
         .prepare("INSERT OR REPLACE INTO machine_meta (key, value) VALUES ('epoch_id', ?)")
         .run(newEpochId);
@@ -501,6 +692,825 @@ export class MachineStore {
     );
   }
 
+  // ---------------------------------------------------------------------------
+  // Coding Sessions, Turns & sessionSeq Events
+  // ---------------------------------------------------------------------------
+
+  getCachedClientAction(
+    clientActionId: string,
+    expectedMethod: string,
+    nowMs: number = Date.now(),
+  ): unknown | null {
+    this.assertOpen();
+    return this.lookupClientAction(clientActionId, expectedMethod, nowMs);
+  }
+
+  saveClientAction(
+    clientActionId: string,
+    method: string,
+    result: unknown,
+    nowMs: number = Date.now(),
+  ): void {
+    this.assertOpen();
+    this.withTransaction(() => {
+      this.recordClientActionInTx(clientActionId, method, result, nowMs);
+    });
+  }
+
+  listSessions(projectId?: string): CodingSession[] {
+    this.assertOpen();
+    const rows = (projectId !== undefined
+      ? this.db
+          .prepare(
+            `SELECT * FROM coding_sessions
+               WHERE project_id = ?
+               ORDER BY updated_at DESC, session_id ASC`,
+          )
+          .all(projectId)
+      : this.db
+          .prepare(
+            `SELECT * FROM coding_sessions
+               ORDER BY updated_at DESC, session_id ASC`,
+          )
+          .all()) as unknown as CodingSessionRow[];
+    return rows.map((row) => this.rowToCodingSession(row));
+  }
+
+  getSession(sessionId: string): CodingSession | undefined {
+    this.assertOpen();
+    const row = this.db
+      .prepare("SELECT * FROM coding_sessions WHERE session_id = ?")
+      .get(sessionId) as unknown as CodingSessionRow | undefined;
+    return row !== undefined ? this.rowToCodingSession(row) : undefined;
+  }
+
+  createSession(
+    input: CreateCodingSessionInput,
+    nowMs: number = Date.now(),
+  ): CreateCodingSessionOutcome {
+    this.assertOpen();
+
+    if (input.clientActionId !== undefined) {
+      const cached = this.lookupClientAction(input.clientActionId, "session.create", nowMs);
+      if (cached !== null) {
+        const parsed = cached as {
+          session: CodingSession;
+          epochId: string;
+          machineSeq: number;
+        };
+        return {
+          session: codingSessionSchema.parse(parsed.session),
+          epochId: parsed.epochId,
+          machineSeq: parsed.machineSeq,
+          deduplicated: true,
+        };
+      }
+    }
+
+    const nowIso = new Date(nowMs).toISOString();
+    const session = codingSessionSchema.parse({
+      sessionId: input.sessionId ?? randomUUID(),
+      projectId: input.projectId,
+      machineId: this.machineId,
+      harnessId: input.harnessId,
+      ...(input.harnessSessionId !== undefined ? { harnessSessionId: input.harnessSessionId } : {}),
+      title: input.title,
+      cwd: input.cwd,
+      status: "idle",
+      runtimeMode: input.runtimeMode,
+      interactionMode: input.interactionMode,
+      origin: input.origin,
+      ...(input.handoffFromSessionId !== undefined
+        ? { handoffFromSessionId: input.handoffFromSessionId }
+        : {}),
+      capabilities: input.capabilities,
+      sessionSeq: 0,
+      queuedTurnCount: 0,
+      harnessLoaded: input.harnessLoaded ?? false,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      lastActivityAt: nowIso,
+    });
+
+    const event = this.withTransaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO coding_sessions (
+            session_id, project_id, machine_id, harness_id, harness_session_id,
+            title, cwd, status, runtime_mode, interaction_mode, origin,
+            handoff_from_session_id, capabilities_json, latest_session_seq,
+            active_turn_id, queued_turn_count, harness_loaded,
+            created_at, updated_at, last_activity_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          session.sessionId,
+          session.projectId,
+          session.machineId,
+          session.harnessId,
+          session.harnessSessionId ?? null,
+          session.title,
+          session.cwd,
+          session.status,
+          session.runtimeMode,
+          session.interactionMode,
+          session.origin,
+          session.handoffFromSessionId ?? null,
+          JSON.stringify(session.capabilities),
+          session.sessionSeq,
+          session.activeTurnId ?? null,
+          session.queuedTurnCount,
+          session.harnessLoaded ? 1 : 0,
+          session.createdAt,
+          session.updatedAt,
+          session.lastActivityAt,
+        );
+
+      const inserted = this.insertEventInTx(
+        "session.created",
+        { session: session as unknown as JsonObject },
+        nowMs,
+        input.clientActionId,
+      );
+
+      if (input.clientActionId !== undefined) {
+        this.recordClientActionInTx(
+          input.clientActionId,
+          "session.create",
+          { session, epochId: this.epochId, machineSeq: inserted.seq },
+          nowMs,
+        );
+      }
+
+      this.pruneInTx(nowMs);
+      return inserted;
+    });
+
+    this.latestSeq = event.seq;
+    return {
+      session,
+      epochId: this.epochId,
+      machineSeq: event.seq,
+      event,
+      deduplicated: false,
+    };
+  }
+
+  updateSession(
+    sessionId: string,
+    patch: UpdateCodingSessionPatch,
+    options?: { readonly emitMachineEvent?: boolean; readonly nowMs?: number },
+  ): { readonly session: CodingSession; readonly machineEvent?: EventFrame } {
+    this.assertOpen();
+    const nowMs = options?.nowMs ?? Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+
+    const result = this.withTransaction(() => {
+      const existing = this.getSessionRowInTx(sessionId);
+      if (existing === undefined) {
+        throw new KotoTransportError(
+          createKotoError("not_found", `Coding Session "${sessionId}" not found`, false, {
+            sessionId,
+          }),
+        );
+      }
+
+      const harnessSessionId =
+        patch.harnessSessionId === undefined ? existing.harness_session_id : patch.harnessSessionId;
+      const title = patch.title ?? existing.title;
+      const status = patch.status ?? existing.status;
+      const runtimeMode = patch.runtimeMode ?? existing.runtime_mode;
+      const interactionMode = patch.interactionMode ?? existing.interaction_mode;
+      const capabilitiesJson =
+        patch.capabilities !== undefined
+          ? JSON.stringify(patch.capabilities)
+          : existing.capabilities_json;
+      const activeTurnId =
+        patch.activeTurnId === undefined ? existing.active_turn_id : patch.activeTurnId;
+      const queuedTurnCount = patch.queuedTurnCount ?? existing.queued_turn_count;
+      const harnessLoaded =
+        patch.harnessLoaded !== undefined ? (patch.harnessLoaded ? 1 : 0) : existing.harness_loaded;
+      const lastActivityAt = patch.lastActivityAt ?? existing.last_activity_at;
+
+      this.db
+        .prepare(
+          `UPDATE coding_sessions
+           SET harness_session_id = ?,
+               title = ?,
+               status = ?,
+               runtime_mode = ?,
+               interaction_mode = ?,
+               capabilities_json = ?,
+               active_turn_id = ?,
+               queued_turn_count = ?,
+               harness_loaded = ?,
+               updated_at = ?,
+               last_activity_at = ?
+           WHERE session_id = ?`,
+        )
+        .run(
+          harnessSessionId,
+          title,
+          status,
+          runtimeMode,
+          interactionMode,
+          capabilitiesJson,
+          activeTurnId,
+          queuedTurnCount,
+          harnessLoaded,
+          nowIso,
+          lastActivityAt,
+          sessionId,
+        );
+
+      const updatedRow = this.getSessionRowInTx(sessionId);
+      if (updatedRow === undefined) {
+        throw new Error(`Session "${sessionId}" disappeared after update`);
+      }
+      const updated = this.rowToCodingSession(updatedRow);
+
+      let machineEvent: EventFrame | undefined;
+      if (options?.emitMachineEvent) {
+        machineEvent = this.insertEventInTx(
+          "session.updated",
+          { session: updated as unknown as JsonObject },
+          nowMs,
+        );
+        this.pruneInTx(nowMs);
+      }
+
+      return {
+        session: updated,
+        ...(machineEvent !== undefined ? { machineEvent } : {}),
+      };
+    });
+
+    if (result.machineEvent !== undefined) {
+      this.latestSeq = result.machineEvent.seq;
+    }
+
+    return result;
+  }
+
+  enqueueSessionTurn(
+    input: EnqueueSessionTurnInput,
+    nowMs: number = Date.now(),
+  ): EnqueueSessionTurnOutcome {
+    this.assertOpen();
+
+    if (input.clientActionId !== undefined) {
+      const cached = this.lookupClientAction(input.clientActionId, "session.prompt", nowMs);
+      if (cached !== null) {
+        const parsed = cached as {
+          sessionId: string;
+          turn: SessionTurn;
+          queued: boolean;
+          epochId: string;
+          sessionSeq: number;
+        };
+        const currentSession = this.getSession(parsed.sessionId);
+        if (currentSession === undefined) {
+          throw new KotoTransportError(
+            createKotoError("not_found", `Coding Session "${parsed.sessionId}" not found`, false, {
+              sessionId: parsed.sessionId,
+            }),
+          );
+        }
+        return {
+          session: currentSession,
+          turn: sessionTurnSchema.parse(parsed.turn),
+          queued: parsed.queued,
+          epochId: parsed.epochId,
+          sessionSeq: parsed.sessionSeq,
+          sessionEvents: [],
+          deduplicated: true,
+        };
+      }
+    }
+
+    const nowIso = new Date(nowMs).toISOString();
+    const outcome = this.withTransaction(() => {
+      const existingRow = this.getSessionRowInTx(input.sessionId);
+      if (existingRow === undefined) {
+        throw new KotoTransportError(
+          createKotoError("not_found", `Coding Session "${input.sessionId}" not found`, false, {
+            sessionId: input.sessionId,
+          }),
+        );
+      }
+
+      const maxOrderRow = this.db
+        .prepare(
+          "SELECT COALESCE(MAX(queue_order), 0) AS max_order FROM session_turns WHERE session_id = ?",
+        )
+        .get(input.sessionId) as { max_order: number };
+      const nextOrder = (maxOrderRow?.max_order ?? 0) + 1;
+
+      const turn = sessionTurnSchema.parse({
+        turnId: randomUUID(),
+        sessionId: input.sessionId,
+        status: input.queued ? "queued" : "running",
+        prompt: input.prompt,
+        runtimeMode: input.runtimeMode,
+        interactionMode: input.interactionMode,
+        ...(input.clientActionId !== undefined ? { clientActionId: input.clientActionId } : {}),
+        createdAt: nowIso,
+        ...(!input.queued ? { startedAt: nowIso } : {}),
+      });
+
+      this.db
+        .prepare(
+          `INSERT INTO session_turns (
+            turn_id, session_id, status, prompt, runtime_mode, interaction_mode,
+            client_action_id, stop_reason, error_message, created_at, started_at, completed_at, queue_order
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          turn.turnId,
+          turn.sessionId,
+          turn.status,
+          turn.prompt,
+          turn.runtimeMode,
+          turn.interactionMode,
+          turn.clientActionId ?? null,
+          null,
+          null,
+          turn.createdAt,
+          turn.startedAt ?? null,
+          null,
+          nextOrder,
+        );
+
+      const sessionEvents: EventFrame[] = [];
+      const userMsgEvent = this.insertSessionEventInTx(
+        input.sessionId,
+        "session.user_message",
+        {
+          sessionId: input.sessionId,
+          turnId: turn.turnId,
+          text: turn.prompt,
+          ...(turn.clientActionId !== undefined ? { clientActionId: turn.clientActionId } : {}),
+        },
+        nowMs,
+        input.clientActionId,
+      );
+      sessionEvents.push(userMsgEvent);
+
+      if (input.queued) {
+        const queuedEv = this.insertSessionEventInTx(
+          input.sessionId,
+          "session.turn.queued",
+          {
+            sessionId: input.sessionId,
+            turn: turn as unknown as JsonObject,
+          },
+          nowMs,
+          input.clientActionId,
+        );
+        sessionEvents.push(queuedEv);
+      } else {
+        const startedEv = this.insertSessionEventInTx(
+          input.sessionId,
+          "session.turn.started",
+          {
+            sessionId: input.sessionId,
+            turnId: turn.turnId,
+            startedAt: nowIso,
+          },
+          nowMs,
+          input.clientActionId,
+        );
+        sessionEvents.push(startedEv);
+      }
+
+      const queuedCount = this.countQueuedTurnsInTx(input.sessionId);
+      const nextActiveTurnId = input.queued ? existingRow.active_turn_id : turn.turnId;
+      const nextStatus: CodingSessionStatus = input.queued
+        ? (existingRow.status as CodingSessionStatus)
+        : "running";
+
+      this.db
+        .prepare(
+          `UPDATE coding_sessions
+           SET status = ?,
+               runtime_mode = ?,
+               interaction_mode = ?,
+               active_turn_id = ?,
+               queued_turn_count = ?,
+               updated_at = ?,
+               last_activity_at = ?
+           WHERE session_id = ?`,
+        )
+        .run(
+          nextStatus,
+          input.runtimeMode,
+          input.interactionMode,
+          nextActiveTurnId,
+          queuedCount,
+          nowIso,
+          nowIso,
+          input.sessionId,
+        );
+
+      const updatedRow = this.getSessionRowInTx(input.sessionId);
+      if (updatedRow === undefined) {
+        throw new Error(`Session "${input.sessionId}" disappeared after enqueue`);
+      }
+      const session = this.rowToCodingSession(updatedRow);
+      const latestSessionSeq = session.sessionSeq;
+
+      const machineEvent = this.insertEventInTx(
+        "session.updated",
+        { session: session as unknown as JsonObject },
+        nowMs,
+        input.clientActionId,
+      );
+
+      if (input.clientActionId !== undefined) {
+        this.recordClientActionInTx(
+          input.clientActionId,
+          "session.prompt",
+          {
+            sessionId: input.sessionId,
+            turn,
+            queued: input.queued,
+            epochId: this.epochId,
+            sessionSeq: latestSessionSeq,
+          },
+          nowMs,
+        );
+      }
+
+      this.pruneInTx(nowMs);
+      return {
+        session,
+        turn,
+        queued: input.queued,
+        epochId: this.epochId,
+        sessionSeq: latestSessionSeq,
+        sessionEvents,
+        machineEvent,
+        deduplicated: false,
+      };
+    });
+
+    if (outcome.machineEvent !== undefined) {
+      this.latestSeq = outcome.machineEvent.seq;
+    }
+    return outcome;
+  }
+
+  getTurn(turnId: string): SessionTurn | undefined {
+    this.assertOpen();
+    const row = this.db
+      .prepare("SELECT * FROM session_turns WHERE turn_id = ?")
+      .get(turnId) as unknown as SessionTurnRow | undefined;
+    return row !== undefined ? this.rowToSessionTurn(row) : undefined;
+  }
+
+  getActiveTurn(sessionId: string): SessionTurn | undefined {
+    this.assertOpen();
+    const session = this.getSession(sessionId);
+    if (session?.activeTurnId === undefined) {
+      return undefined;
+    }
+    return this.getTurn(session.activeTurnId);
+  }
+
+  listQueuedTurns(sessionId: string): SessionTurn[] {
+    this.assertOpen();
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM session_turns
+         WHERE session_id = ? AND status = 'queued'
+         ORDER BY queue_order ASC`,
+      )
+      .all(sessionId) as unknown as SessionTurnRow[];
+    return rows.map((row) => this.rowToSessionTurn(row));
+  }
+
+  startNextQueuedTurn(
+    sessionId: string,
+    nowMs: number = Date.now(),
+  ): {
+    readonly session: CodingSession;
+    readonly turn: SessionTurn;
+    readonly sessionEvent: EventFrame;
+    readonly machineEvent: EventFrame;
+  } | null {
+    this.assertOpen();
+    const nowIso = new Date(nowMs).toISOString();
+    const result = this.withTransaction(() => {
+      const nextRow = this.db
+        .prepare(
+          `SELECT * FROM session_turns
+           WHERE session_id = ? AND status = 'queued'
+           ORDER BY queue_order ASC
+           LIMIT 1`,
+        )
+        .get(sessionId) as unknown as SessionTurnRow | undefined;
+      if (nextRow === undefined) {
+        return null;
+      }
+
+      this.db
+        .prepare("UPDATE session_turns SET status = 'running', started_at = ? WHERE turn_id = ?")
+        .run(nowIso, nextRow.turn_id);
+
+      const sessionEvent = this.insertSessionEventInTx(
+        sessionId,
+        "session.turn.started",
+        {
+          sessionId,
+          turnId: nextRow.turn_id,
+          startedAt: nowIso,
+        },
+        nowMs,
+      );
+
+      const queuedCount = this.countQueuedTurnsInTx(sessionId);
+      this.db
+        .prepare(
+          `UPDATE coding_sessions
+           SET status = 'running',
+               runtime_mode = ?,
+               interaction_mode = ?,
+               active_turn_id = ?,
+               queued_turn_count = ?,
+               updated_at = ?,
+               last_activity_at = ?
+           WHERE session_id = ?`,
+        )
+        .run(
+          nextRow.runtime_mode,
+          nextRow.interaction_mode,
+          nextRow.turn_id,
+          queuedCount,
+          nowIso,
+          nowIso,
+          sessionId,
+        );
+
+      const updatedSessionRow = this.getSessionRowInTx(sessionId);
+      const updatedTurnRow = this.db
+        .prepare("SELECT * FROM session_turns WHERE turn_id = ?")
+        .get(nextRow.turn_id) as unknown as SessionTurnRow;
+      if (updatedSessionRow === undefined) {
+        throw new Error(`Session "${sessionId}" disappeared during dequeue`);
+      }
+      const session = this.rowToCodingSession(updatedSessionRow);
+      const turn = this.rowToSessionTurn(updatedTurnRow);
+      const machineEvent = this.insertEventInTx(
+        "session.updated",
+        { session: session as unknown as JsonObject },
+        nowMs,
+      );
+      this.pruneInTx(nowMs);
+      return { session, turn, sessionEvent, machineEvent };
+    });
+
+    if (result !== null) {
+      this.latestSeq = result.machineEvent.seq;
+    }
+    return result;
+  }
+
+  updateTurn(turnId: string, patch: UpdateTurnPatch): SessionTurn {
+    this.assertOpen();
+    return this.withTransaction(() => {
+      const existing = this.db
+        .prepare("SELECT * FROM session_turns WHERE turn_id = ?")
+        .get(turnId) as unknown as SessionTurnRow | undefined;
+      if (existing === undefined) {
+        throw new KotoTransportError(
+          createKotoError("not_found", `Turn "${turnId}" not found`, false, { turnId }),
+        );
+      }
+
+      const status = patch.status ?? existing.status;
+      const stopReason = patch.stopReason ?? existing.stop_reason;
+      const errorMessage = patch.errorMessage ?? existing.error_message;
+      const startedAt = patch.startedAt ?? existing.started_at;
+      const completedAt = patch.completedAt ?? existing.completed_at;
+
+      this.db
+        .prepare(
+          `UPDATE session_turns
+           SET status = ?, stop_reason = ?, error_message = ?, started_at = ?, completed_at = ?
+           WHERE turn_id = ?`,
+        )
+        .run(status, stopReason, errorMessage, startedAt, completedAt, turnId);
+
+      const updated = this.db
+        .prepare("SELECT * FROM session_turns WHERE turn_id = ?")
+        .get(turnId) as unknown as SessionTurnRow;
+      return this.rowToSessionTurn(updated);
+    });
+  }
+
+  appendSessionEvent(
+    sessionId: string,
+    eventName: SessionEventType,
+    payload: JsonObject,
+    options?: { readonly clientActionId?: string; readonly nowMs?: number },
+  ): EventFrame {
+    this.assertOpen();
+    const nowMs = options?.nowMs ?? Date.now();
+    return this.withTransaction(() => {
+      return this.insertSessionEventInTx(
+        sessionId,
+        eventName,
+        payload,
+        nowMs,
+        options?.clientActionId,
+      );
+    });
+  }
+
+  getLatestSessionSeq(sessionId: string): number {
+    this.assertOpen();
+    const row = this.db
+      .prepare("SELECT latest_session_seq FROM coding_sessions WHERE session_id = ?")
+      .get(sessionId) as { latest_session_seq: number } | undefined;
+    if (row === undefined) {
+      throw new KotoTransportError(
+        createKotoError("not_found", `Coding Session "${sessionId}" not found`, false, {
+          sessionId,
+        }),
+      );
+    }
+    return row.latest_session_seq;
+  }
+
+  getOldestRetainedSessionSeq(sessionId: string): number | undefined {
+    this.assertOpen();
+    const row = this.db
+      .prepare(
+        "SELECT MIN(seq) AS min_seq FROM session_events WHERE session_id = ? AND epoch_id = ?",
+      )
+      .get(sessionId, this.epochId) as { min_seq: number | null } | undefined;
+    if (row?.min_seq === null || row?.min_seq === undefined) {
+      return undefined;
+    }
+    return row.min_seq;
+  }
+
+  getSessionEventsAfter(sessionId: string, afterSeq: number, limit?: number): EventFrame[] {
+    this.assertOpen();
+    const channel = sessionChannel(sessionId);
+    const rows = (limit !== undefined
+      ? this.db
+          .prepare(
+            `SELECT seq, epoch_id, event, payload_json, client_action_id, timestamp
+               FROM session_events
+               WHERE session_id = ? AND epoch_id = ? AND seq > ?
+               ORDER BY seq ASC
+               LIMIT ?`,
+          )
+          .all(sessionId, this.epochId, afterSeq, limit)
+      : this.db
+          .prepare(
+            `SELECT seq, epoch_id, event, payload_json, client_action_id, timestamp
+               FROM session_events
+               WHERE session_id = ? AND epoch_id = ? AND seq > ?
+               ORDER BY seq ASC`,
+          )
+          .all(sessionId, this.epochId, afterSeq)) as unknown as EventRow[];
+
+    return rows.map((row) =>
+      eventFrameSchema.parse({
+        type: "event",
+        channel,
+        event: row.event,
+        seq: row.seq,
+        epochId: row.epoch_id,
+        timestamp: row.timestamp,
+        payload: JSON.parse(row.payload_json) as JsonObject,
+        ...(row.client_action_id !== null ? { clientActionId: row.client_action_id } : {}),
+      }),
+    );
+  }
+
+  getRecentSessionEvents(sessionId: string, limit = 200): EventFrame[] {
+    this.assertOpen();
+    const channel = sessionChannel(sessionId);
+    const rows = this.db
+      .prepare(
+        `SELECT seq, epoch_id, event, payload_json, client_action_id, timestamp
+         FROM (
+           SELECT seq, epoch_id, event, payload_json, client_action_id, timestamp
+           FROM session_events
+           WHERE session_id = ? AND epoch_id = ?
+           ORDER BY seq DESC
+           LIMIT ?
+         )
+         ORDER BY seq ASC`,
+      )
+      .all(sessionId, this.epochId, limit) as unknown as EventRow[];
+
+    return rows.map((row) =>
+      eventFrameSchema.parse({
+        type: "event",
+        channel,
+        event: row.event,
+        seq: row.seq,
+        epochId: row.epoch_id,
+        timestamp: row.timestamp,
+        payload: JSON.parse(row.payload_json) as JsonObject,
+        ...(row.client_action_id !== null ? { clientActionId: row.client_action_id } : {}),
+      }),
+    );
+  }
+
+  /**
+   * Crash recovery on daemon startup (ADR-0004):
+   * Any turn left in `running` state from a prior crashed daemon/subprocess is marked `interrupted`
+   * and NEVER silently replayed. All `harness_loaded` flags are reset to false.
+   */
+  recoverInterruptedSessionsOnBoot(nowMs: number = Date.now()): InterruptedTurnRecovery[] {
+    this.assertOpen();
+    const nowIso = new Date(nowMs).toISOString();
+    const recoveries = this.withTransaction(() => {
+      const results: InterruptedTurnRecovery[] = [];
+      const runningTurns = this.db
+        .prepare("SELECT * FROM session_turns WHERE status = 'running' ORDER BY queue_order ASC")
+        .all() as unknown as SessionTurnRow[];
+
+      for (const turn of runningTurns) {
+        const errorMessage = "Machine daemon restarted while turn was in progress";
+        this.db
+          .prepare(
+            `UPDATE session_turns
+             SET status = 'interrupted', error_message = ?, completed_at = ?
+             WHERE turn_id = ?`,
+          )
+          .run(errorMessage, nowIso, turn.turn_id);
+
+        const sessionEvent = this.insertSessionEventInTx(
+          turn.session_id,
+          "session.turn.interrupted",
+          {
+            sessionId: turn.session_id,
+            turnId: turn.turn_id,
+            status: "interrupted",
+            errorMessage,
+            completedAt: nowIso,
+          },
+          nowMs,
+        );
+
+        const queuedCount = this.countQueuedTurnsInTx(turn.session_id);
+        this.db
+          .prepare(
+            `UPDATE coding_sessions
+             SET status = 'interrupted',
+                 active_turn_id = NULL,
+                 queued_turn_count = ?,
+                 harness_loaded = 0,
+                 updated_at = ?
+             WHERE session_id = ?`,
+          )
+          .run(queuedCount, nowIso, turn.session_id);
+
+        const sessionRow = this.getSessionRowInTx(turn.session_id);
+        if (sessionRow !== undefined) {
+          const session = this.rowToCodingSession(sessionRow);
+          const machineEvent = this.insertEventInTx(
+            "session.updated",
+            { session: session as unknown as JsonObject },
+            nowMs,
+          );
+          results.push({
+            sessionId: turn.session_id,
+            turnId: turn.turn_id,
+            sessionEvent,
+            machineEvent,
+          });
+        }
+      }
+
+      // Reset any remaining stale harness_loaded flags or running statuses without active turns
+      this.db
+        .prepare(
+          `UPDATE coding_sessions
+           SET harness_loaded = 0,
+               status = CASE WHEN status IN ('running', 'awaiting_approval') THEN 'interrupted' ELSE status END,
+               active_turn_id = NULL,
+               updated_at = ?
+           WHERE harness_loaded = 1 OR status IN ('running', 'awaiting_approval')`,
+        )
+        .run(nowIso);
+
+      return results;
+    });
+
+    const lastRecovery = recoveries[recoveries.length - 1];
+    if (lastRecovery !== undefined) {
+      this.latestSeq = lastRecovery.machineEvent.seq;
+    }
+    return recoveries;
+  }
+
   close(): void {
     if (this.closed) {
       return;
@@ -655,6 +1665,120 @@ export class MachineStore {
       ...(row.default_branch !== null ? { defaultBranch: row.default_branch } : {}),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
+    });
+  }
+
+  private getSessionRowInTx(sessionId: string): CodingSessionRow | undefined {
+    return this.db
+      .prepare("SELECT * FROM coding_sessions WHERE session_id = ?")
+      .get(sessionId) as unknown as CodingSessionRow | undefined;
+  }
+
+  private countQueuedTurnsInTx(sessionId: string): number {
+    const row = this.db
+      .prepare(
+        "SELECT COUNT(*) AS cnt FROM session_turns WHERE session_id = ? AND status = 'queued'",
+      )
+      .get(sessionId) as { cnt: number };
+    return row?.cnt ?? 0;
+  }
+
+  private insertSessionEventInTx(
+    sessionId: string,
+    eventName: SessionEventType,
+    payload: JsonObject,
+    nowMs: number,
+    clientActionId?: string,
+  ): EventFrame {
+    const sessionRow = this.getSessionRowInTx(sessionId);
+    if (sessionRow === undefined) {
+      throw new KotoTransportError(
+        createKotoError("not_found", `Coding Session "${sessionId}" not found`, false, {
+          sessionId,
+        }),
+      );
+    }
+
+    const nextSeq = sessionRow.latest_session_seq + 1;
+    const timestamp = new Date(nowMs).toISOString();
+    const frame = eventFrameSchema.parse({
+      type: "event",
+      channel: sessionChannel(sessionId),
+      event: eventName,
+      seq: nextSeq,
+      epochId: this.epochId,
+      timestamp,
+      payload,
+      ...(clientActionId !== undefined ? { clientActionId } : {}),
+    });
+
+    this.db
+      .prepare(
+        `INSERT INTO session_events (
+          session_id, seq, epoch_id, event, payload_json, client_action_id, timestamp, created_at_ms
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        sessionId,
+        frame.seq,
+        frame.epochId,
+        frame.event,
+        JSON.stringify(frame.payload),
+        frame.clientActionId ?? null,
+        frame.timestamp,
+        nowMs,
+      );
+
+    this.db
+      .prepare(
+        "UPDATE coding_sessions SET latest_session_seq = ?, updated_at = ? WHERE session_id = ?",
+      )
+      .run(nextSeq, timestamp, sessionId);
+
+    return frame;
+  }
+
+  private rowToCodingSession(row: CodingSessionRow): CodingSession {
+    return codingSessionSchema.parse({
+      sessionId: row.session_id,
+      projectId: row.project_id,
+      machineId: row.machine_id,
+      harnessId: row.harness_id,
+      ...(row.harness_session_id !== null ? { harnessSessionId: row.harness_session_id } : {}),
+      title: row.title,
+      cwd: row.cwd,
+      status: row.status,
+      runtimeMode: row.runtime_mode,
+      interactionMode: row.interaction_mode,
+      origin: row.origin,
+      ...(row.handoff_from_session_id !== null
+        ? { handoffFromSessionId: row.handoff_from_session_id }
+        : {}),
+      capabilities: harnessCapabilitiesSchema.parse(JSON.parse(row.capabilities_json)),
+      sessionSeq: row.latest_session_seq,
+      ...(row.active_turn_id !== null ? { activeTurnId: row.active_turn_id } : {}),
+      queuedTurnCount: row.queued_turn_count,
+      harnessLoaded: row.harness_loaded === 1,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      lastActivityAt: row.last_activity_at,
+    });
+  }
+
+  private rowToSessionTurn(row: SessionTurnRow): SessionTurn {
+    return sessionTurnSchema.parse({
+      turnId: row.turn_id,
+      sessionId: row.session_id,
+      status: row.status,
+      prompt: row.prompt,
+      runtimeMode: row.runtime_mode,
+      interactionMode: row.interaction_mode,
+      ...(row.client_action_id !== null ? { clientActionId: row.client_action_id } : {}),
+      ...(row.stop_reason !== null ? { stopReason: row.stop_reason } : {}),
+      ...(row.error_message !== null ? { errorMessage: row.error_message } : {}),
+      createdAt: row.created_at,
+      ...(row.started_at !== null ? { startedAt: row.started_at } : {}),
+      ...(row.completed_at !== null ? { completedAt: row.completed_at } : {}),
     });
   }
 }
