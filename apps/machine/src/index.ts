@@ -65,13 +65,14 @@ export {
   type HarnessToolCallUpdate,
 } from "./harness/adapter.ts";
 export {
+  type CodexDerivedPolicy,
   CodexHarnessAdapter,
   type CodexHarnessAdapterOptions,
   createDefaultCodexCapabilities,
   DEFAULT_CODEX_ARGS,
   DEFAULT_CODEX_COMMAND,
+  deriveCodexPolicy,
 } from "./harness/codex-adapter.ts";
-export { parseUnifiedDiffSummary } from "./harness/codex-protocol.ts";
 export {
   DEFAULT_STREAM_THROTTLE_INTERVAL_MS,
   DEFAULT_STREAM_THROTTLE_MAX_BYTES,
@@ -79,6 +80,7 @@ export {
   StreamChunkThrottler,
   type StreamChunkThrottlerOptions,
 } from "./harness/stream-throttler.ts";
+export { parseUnifiedDiffSummary } from "./harness/unified-diff.ts";
 export {
   DEFAULT_LOCK_WATCHDOG_INTERVAL_MS,
   SingleInstanceLock,

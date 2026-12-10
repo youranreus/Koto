@@ -31,36 +31,36 @@ import {
   type HarnessResumeSessionInput,
   type HarnessSessionHandle,
 } from "./adapter.ts";
-import {
-  type CodexAccountRateLimitsUpdatedNotification,
-  type CodexAskForApproval,
-  type CodexCommandExecutionApprovalDecision,
-  type CodexCommandExecutionRequestApprovalParams,
-  type CodexCommandExecutionRequestApprovalResponse,
-  type CodexFileChangeApprovalDecision,
-  type CodexFileChangeRequestApprovalParams,
-  type CodexFileChangeRequestApprovalResponse,
-  type CodexInitializeParams,
-  type CodexMcpServerElicitationRequestParams,
-  type CodexMcpServerElicitationRequestResponse,
-  type CodexRateLimitWindow,
-  type CodexSandboxMode,
-  type CodexSandboxPolicy,
-  type CodexThreadListResponse,
-  type CodexThreadResumeResponse,
-  type CodexThreadStartResponse,
-  type CodexThreadTokenUsageUpdatedNotification,
-  type CodexToolRequestUserInputParams,
-  type CodexToolRequestUserInputResponse,
-  type CodexTurn,
-  type CodexTurnCompletedNotification,
-  type CodexTurnDiffUpdatedNotification,
-  type CodexTurnPlanStepStatus,
-  type CodexTurnPlanUpdatedNotification,
-  type CodexTurnStartedNotification,
-  type CodexTurnStartResponse,
-  parseUnifiedDiffSummary,
+import type {
+  CodexAccountRateLimitsUpdatedNotification,
+  CodexAskForApproval,
+  CodexCommandExecutionApprovalDecision,
+  CodexCommandExecutionRequestApprovalParams,
+  CodexCommandExecutionRequestApprovalResponse,
+  CodexFileChangeApprovalDecision,
+  CodexFileChangeRequestApprovalParams,
+  CodexFileChangeRequestApprovalResponse,
+  CodexInitializeParams,
+  CodexMcpServerElicitationRequestParams,
+  CodexMcpServerElicitationRequestResponse,
+  CodexRateLimitWindow,
+  CodexSandboxMode,
+  CodexSandboxPolicy,
+  CodexThreadListResponse,
+  CodexThreadResumeResponse,
+  CodexThreadStartResponse,
+  CodexThreadTokenUsageUpdatedNotification,
+  CodexToolRequestUserInputParams,
+  CodexToolRequestUserInputResponse,
+  CodexTurn,
+  CodexTurnCompletedNotification,
+  CodexTurnDiffUpdatedNotification,
+  CodexTurnPlanStepStatus,
+  CodexTurnPlanUpdatedNotification,
+  CodexTurnStartedNotification,
+  CodexTurnStartResponse,
 } from "./codex-protocol.ts";
+import { parseUnifiedDiffSummary } from "./unified-diff.ts";
 
 export interface CodexHarnessAdapterOptions {
   readonly harnessId?: HarnessId;
@@ -81,6 +81,12 @@ interface PendingTurnCompletion {
   readonly reject: (err: Error) => void;
 }
 
+interface PendingTurnStart {
+  settled: boolean;
+  readonly promise: Promise<string | null>;
+  readonly resolve: (turnId: string | null) => void;
+}
+
 interface ActiveCodexProcess {
   readonly sessionId: string;
   harnessSessionId: string;
@@ -90,6 +96,7 @@ interface ActiveCodexProcess {
   readonly client: AcpJsonRpcClient;
   readonly capabilities: HarnessCapabilities;
   activeTurnId: string | null;
+  pendingTurnStart: PendingTurnStart | null;
   pendingTurn: PendingTurnCompletion | null;
   earlyCompletedTurn: CodexTurn | null;
   activeCallbacks: HarnessPromptCallbacks | null;
@@ -98,7 +105,7 @@ interface ActiveCodexProcess {
 }
 
 export const DEFAULT_CODEX_COMMAND = "codex";
-export const DEFAULT_CODEX_ARGS = ["app-server", "--stdio"] as const;
+export const DEFAULT_CODEX_ARGS = ["app-server"] as const;
 
 export function createDefaultCodexCapabilities(): HarnessCapabilities {
   return harnessCapabilitiesSchema.parse({
@@ -123,52 +130,58 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-function mapApprovalPolicy(runtimeMode: RuntimeMode): CodexAskForApproval {
-  switch (runtimeMode) {
-    case "full-access":
-      return "never";
-    case "approval-required":
-    case "auto-accept-edits":
-    case "auto":
-      return "on-request";
+function settlePendingTurnStart(pending: PendingTurnStart | null, turnId: string | null): void {
+  if (pending !== null && !pending.settled) {
+    pending.settled = true;
+    pending.resolve(turnId);
   }
 }
 
-function mapSandboxMode(
-  runtimeMode: RuntimeMode,
-  interactionMode: InteractionMode,
-): CodexSandboxMode {
-  if (interactionMode === "plan") {
-    return "read-only";
-  }
-  switch (runtimeMode) {
-    case "full-access":
-      return "danger-full-access";
-    case "approval-required":
-    case "auto-accept-edits":
-    case "auto":
-      return "workspace-write";
-  }
+function normalizeEpochMs(ts: number): number {
+  return ts > 1e12 ? ts : ts * 1000;
 }
 
-function mapSandboxPolicy(
+export interface CodexDerivedPolicy {
+  readonly approvalPolicy: CodexAskForApproval;
+  readonly sandboxMode: CodexSandboxMode;
+  readonly sandboxPolicy: CodexSandboxPolicy;
+}
+
+export function deriveCodexPolicy(
   runtimeMode: RuntimeMode,
   interactionMode: InteractionMode,
   cwd: string,
-): CodexSandboxPolicy {
+): CodexDerivedPolicy {
   if (interactionMode === "plan") {
-    return { type: "readOnly", networkAccess: false };
+    return {
+      approvalPolicy: "on-request",
+      sandboxMode: "read-only",
+      sandboxPolicy: { type: "readOnly", networkAccess: false },
+    };
   }
-  if (runtimeMode === "full-access") {
-    return { type: "dangerFullAccess" };
+
+  switch (runtimeMode) {
+    case "full-access":
+      return {
+        approvalPolicy: "never",
+        sandboxMode: "danger-full-access",
+        sandboxPolicy: { type: "dangerFullAccess" },
+      };
+    case "approval-required":
+    case "auto-accept-edits":
+    case "auto":
+      return {
+        approvalPolicy: "on-request",
+        sandboxMode: "workspace-write",
+        sandboxPolicy: {
+          type: "workspaceWrite",
+          writableRoots: [cwd],
+          networkAccess: false,
+          excludeTmpdirEnvVar: false,
+          excludeSlashTmp: false,
+        },
+      };
   }
-  return {
-    type: "workspaceWrite",
-    writableRoots: [cwd],
-    networkAccess: false,
-    excludeTmpdirEnvVar: false,
-    excludeSlashTmp: false,
-  };
 }
 
 function normalizePlanStepStatus(raw: CodexTurnPlanStepStatus | string): PlanStepStatus {
@@ -192,7 +205,7 @@ function normalizeRateLimitWindow(
   const usedPercent = Math.max(0, Math.min(100, win.usedPercent));
   const resetsAt =
     typeof win.resetsAt === "number" && Number.isFinite(win.resetsAt)
-      ? new Date(win.resetsAt > 1e12 ? win.resetsAt : win.resetsAt * 1000).toISOString()
+      ? new Date(normalizeEpochMs(win.resetsAt)).toISOString()
       : undefined;
   return {
     usedPercent,
@@ -390,12 +403,13 @@ export class CodexHarnessAdapter implements HarnessAdapter {
 
   async createSession(input: HarnessCreateSessionInput): Promise<HarnessSessionHandle> {
     return this.openSession(input, async (proc) => {
+      const policy = deriveCodexPolicy(input.runtimeMode, input.interactionMode, input.cwd);
       const response = await proc.client.request<CodexThreadStartResponse>(
         "thread/start",
         {
           cwd: input.cwd,
-          approvalPolicy: mapApprovalPolicy(input.runtimeMode),
-          sandbox: mapSandboxMode(input.runtimeMode, input.interactionMode),
+          approvalPolicy: policy.approvalPolicy,
+          sandbox: policy.sandboxMode,
         },
         this.initTimeoutMs,
       );
@@ -410,13 +424,14 @@ export class CodexHarnessAdapter implements HarnessAdapter {
 
   async resumeSession(input: HarnessResumeSessionInput): Promise<HarnessSessionHandle> {
     return this.openSession(input, async (proc) => {
+      const policy = deriveCodexPolicy(input.runtimeMode, input.interactionMode, input.cwd);
       const response = await proc.client.request<CodexThreadResumeResponse>(
         "thread/resume",
         {
           threadId: input.harnessSessionId,
           cwd: input.cwd,
-          approvalPolicy: mapApprovalPolicy(input.runtimeMode),
-          sandbox: mapSandboxMode(input.runtimeMode, input.interactionMode),
+          approvalPolicy: policy.approvalPolicy,
+          sandbox: policy.sandboxMode,
         },
         this.initTimeoutMs,
       );
@@ -465,9 +480,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
                 : {}),
             ...(typeof thread.updatedAt === "number"
               ? {
-                  updatedAt: new Date(
-                    thread.updatedAt > 1e12 ? thread.updatedAt : thread.updatedAt * 1000,
-                  ).toISOString(),
+                  updatedAt: new Date(normalizeEpochMs(thread.updatedAt)).toISOString(),
                 }
               : {}),
           });
@@ -495,6 +508,17 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     proc.activeCallbacks = callbacks;
     proc.earlyCompletedTurn = null;
 
+    let resolveTurnStart!: (turnId: string | null) => void;
+    const turnStartPromise = new Promise<string | null>((resolve) => {
+      resolveTurnStart = resolve;
+    });
+    const pendingTurnStart: PendingTurnStart = {
+      settled: false,
+      promise: turnStartPromise,
+      resolve: resolveTurnStart,
+    };
+    proc.pendingTurnStart = pendingTurnStart;
+
     let pendingTurn!: PendingTurnCompletion;
     const turnFinishedPromise = new Promise<CodexTurn>((resolve, reject) => {
       pendingTurn = {
@@ -518,14 +542,15 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     }
 
     try {
+      const policy = deriveCodexPolicy(input.runtimeMode, input.interactionMode, proc.cwd);
       const startResponse = await proc.client.request<CodexTurnStartResponse>(
         "turn/start",
         {
           threadId: input.harnessSessionId,
           input: [{ type: "text", text: input.prompt, text_elements: [] }],
           cwd: proc.cwd,
-          approvalPolicy: mapApprovalPolicy(input.runtimeMode),
-          sandboxPolicy: mapSandboxPolicy(input.runtimeMode, input.interactionMode, proc.cwd),
+          approvalPolicy: policy.approvalPolicy,
+          sandboxPolicy: policy.sandboxPolicy,
         },
         this.initTimeoutMs,
       );
@@ -543,8 +568,11 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         earlyCompleted !== null &&
         (startedTurnId === null || earlyCompleted.id === startedTurnId)
       ) {
+        settlePendingTurnStart(pendingTurnStart, null);
         pendingTurn.settled = true;
         pendingTurn.resolve(earlyCompleted);
+      } else {
+        settlePendingTurnStart(pendingTurnStart, startedTurnId);
       }
 
       const completedTurn = await turnFinishedPromise;
@@ -561,6 +589,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         rawResult: completedTurn as unknown as JsonValue,
       };
     } catch (err) {
+      settlePendingTurnStart(pendingTurnStart, null);
       // Prevent unhandled rejection if turnFinishedPromise rejects after turn/start failed
       if (!pendingTurn.settled) {
         pendingTurn.settled = true;
@@ -569,6 +598,10 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     } finally {
       if (promptTimer !== null) {
         clearTimeout(promptTimer);
+      }
+      settlePendingTurnStart(pendingTurnStart, null);
+      if (proc.pendingTurnStart === pendingTurnStart) {
+        proc.pendingTurnStart = null;
       }
       if (proc.pendingTurn === pendingTurn) {
         proc.pendingTurn = null;
@@ -586,8 +619,17 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     if (proc === undefined || !proc.client.isAlive()) {
       throw new Error(`Codex app-server process for session "${sessionId}" is not loaded`);
     }
-    const expectedTurnId = proc.activeTurnId;
-    if (expectedTurnId === null) {
+    let expectedTurnId = proc.activeTurnId;
+    if (expectedTurnId === null && proc.pendingTurnStart !== null) {
+      expectedTurnId = await proc.pendingTurnStart.promise;
+    }
+    if (
+      expectedTurnId === null ||
+      !proc.client.isAlive() ||
+      proc.activeTurnId !== expectedTurnId ||
+      proc.pendingTurn === null ||
+      proc.pendingTurn.settled
+    ) {
       throw new Error(`No active Codex turn to steer for session "${sessionId}"`);
     }
 
@@ -631,6 +673,8 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       return;
     }
     this.processes.delete(sessionId);
+    settlePendingTurnStart(proc.pendingTurnStart, null);
+    proc.pendingTurnStart = null;
     if (proc.pendingTurn !== null && !proc.pendingTurn.settled) {
       proc.pendingTurn.settled = true;
       proc.pendingTurn.reject(new Error("Codex session unloaded"));
@@ -734,6 +778,8 @@ export class CodexHarnessAdapter implements HarnessAdapter {
             err.signal,
             err.stderrTail,
           );
+          settlePendingTurnStart(current.pendingTurnStart, null);
+          current.pendingTurnStart = null;
           if (current.pendingTurn !== null && !current.pendingTurn.settled) {
             current.pendingTurn.settled = true;
             current.pendingTurn.reject(crashErr);
@@ -756,6 +802,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         client,
         capabilities,
         activeTurnId: null,
+        pendingTurnStart: null,
         pendingTurn: null,
         earlyCompletedTurn: null,
         activeCallbacks: null,
@@ -787,6 +834,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
           if (proc.pendingTurn !== null && proc.pendingTurn.turnId === null) {
             proc.pendingTurn.turnId = started.turn.id;
           }
+          settlePendingTurnStart(proc.pendingTurnStart, started.turn.id);
         }
         return;
       }
@@ -799,6 +847,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         }
         if (proc.pendingTurn !== null && !proc.pendingTurn.settled) {
           if (proc.pendingTurn.turnId === null || proc.pendingTurn.turnId === turn.id) {
+            settlePendingTurnStart(proc.pendingTurnStart, null);
             proc.pendingTurn.settled = true;
             proc.pendingTurn.resolve(turn);
           }
@@ -930,6 +979,37 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     }
   }
 
+  private async requestCodexApproval(
+    proc: ActiveCodexProcess,
+    handler: HarnessPermissionHandler | undefined,
+    params: {
+      readonly title: string;
+      readonly reason?: string | null | undefined;
+      readonly toolCall: ToolCallSummary;
+    },
+  ): Promise<
+    CodexCommandExecutionRequestApprovalResponse & CodexFileChangeRequestApprovalResponse
+  > {
+    const permissionRequest: HarnessPermissionRequest = {
+      harnessSessionId: proc.harnessSessionId,
+      kind: "permission",
+      title: params.title,
+      ...(typeof params.reason === "string" && params.reason.length > 0
+        ? { message: params.reason }
+        : {}),
+      toolCall: params.toolCall,
+      options: buildStandardApprovalOptions(),
+    };
+
+    const decision: HarnessPermissionDecision = handler
+      ? await handler(permissionRequest)
+      : { outcome: "selected", optionId: "decline", decision: "decline" };
+
+    return {
+      decision: mapDecisionToCodexApproval(decision),
+    };
+  }
+
   private async handleServerRequest(
     proc: ActiveCodexProcess,
     method: string,
@@ -961,23 +1041,11 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         },
       });
 
-      const permissionRequest: HarnessPermissionRequest = {
-        harnessSessionId: proc.harnessSessionId,
-        kind: "permission",
+      return this.requestCodexApproval(proc, handler, {
         title: `Run command: ${commandText}`,
-        ...(typeof req.reason === "string" && req.reason.length > 0 ? { message: req.reason } : {}),
+        reason: req.reason,
         toolCall,
-        options: buildStandardApprovalOptions(),
-      };
-
-      const decision: HarnessPermissionDecision = handler
-        ? await handler(permissionRequest)
-        : { outcome: "selected", optionId: "decline", decision: "decline" };
-
-      const res: CodexCommandExecutionRequestApprovalResponse = {
-        decision: mapDecisionToCodexApproval(decision),
-      };
-      return res;
+      });
     }
 
     if (method === "item/fileChange/requestApproval") {
@@ -1001,23 +1069,11 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         ...(typeof req.grantRoot === "string" ? { rawInput: { grantRoot: req.grantRoot } } : {}),
       });
 
-      const permissionRequest: HarnessPermissionRequest = {
-        harnessSessionId: proc.harnessSessionId,
-        kind: "permission",
+      return this.requestCodexApproval(proc, handler, {
         title: toolCall.title,
-        ...(typeof req.reason === "string" && req.reason.length > 0 ? { message: req.reason } : {}),
+        reason: req.reason,
         toolCall,
-        options: buildStandardApprovalOptions(),
-      };
-
-      const decision: HarnessPermissionDecision = handler
-        ? await handler(permissionRequest)
-        : { outcome: "selected", optionId: "decline", decision: "decline" };
-
-      const res: CodexFileChangeRequestApprovalResponse = {
-        decision: mapDecisionToCodexApproval(decision),
-      };
-      return res;
+      });
     }
 
     if (method === "item/tool/requestUserInput") {

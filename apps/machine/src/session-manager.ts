@@ -15,6 +15,7 @@ import {
   type SessionCancelResult,
   type SessionCreateParams,
   type SessionCreateResult,
+  type SessionEventType,
   type SessionOrigin,
   type SessionPromptParams,
   type SessionPromptResult,
@@ -84,6 +85,8 @@ interface ActiveTurnDraft {
   chunkIndex: number;
   updatedAt: string;
   cancelled: boolean;
+  readonly dispatchReady: Promise<void>;
+  readonly resolveDispatchReady: () => void;
   readonly throttler: StreamChunkThrottler;
 }
 
@@ -527,21 +530,27 @@ export class SessionManager {
     const interactionMode = params.interactionMode ?? session.interactionMode;
     this.assertRuntimeModeAllowed(runtimeMode, session.origin, session.projectId);
 
-    const hasActiveTurn =
-      this.activeDrafts.has(session.sessionId) || session.activeTurnId !== undefined;
+    const activeDraft = this.activeDrafts.get(session.sessionId);
+    const hasActiveTurn = activeDraft !== undefined || session.activeTurnId !== undefined;
 
     const adapter = this.getAdapterOrThrow(session.harnessId);
 
     // If a turn is active and the adapter supports native steerTurn, steer in place without starting a concurrent turn
-    if (
-      hasActiveTurn &&
-      session.capabilities.steerTurn &&
-      adapter.steerTurn !== undefined &&
-      session.harnessSessionId !== undefined
-    ) {
+    if (hasActiveTurn && session.capabilities.steerTurn && adapter.steerTurn !== undefined) {
+      if (activeDraft !== undefined) {
+        await activeDraft.dispatchReady;
+      }
+      const latestSession = this.store.getSession(session.sessionId);
       const activeTurn = this.store.getActiveTurn(session.sessionId);
-      if (activeTurn !== undefined) {
-        await adapter.steerTurn(session.sessionId, session.harnessSessionId, params.prompt);
+      const draftStillActive =
+        activeDraft === undefined || this.activeDrafts.get(session.sessionId) === activeDraft;
+
+      if (
+        draftStillActive &&
+        activeTurn !== undefined &&
+        latestSession?.harnessSessionId !== undefined
+      ) {
+        await adapter.steerTurn(session.sessionId, latestSession.harnessSessionId, params.prompt);
         const steeredEv = this.store.appendSessionEvent(
           session.sessionId,
           "session.user_message",
@@ -572,7 +581,10 @@ export class SessionManager {
     }
 
     // Degrade to "queue for next turn" whenever a turn is already active and native steerTurn is absent
-    const shouldQueue = hasActiveTurn;
+    const latestSessionAfterWait = this.store.getSession(session.sessionId);
+    const shouldQueue =
+      this.activeDrafts.has(session.sessionId) ||
+      latestSessionAfterWait?.activeTurnId !== undefined;
 
     const outcome = this.store.enqueueSessionTurn({
       sessionId: session.sessionId,
@@ -1099,6 +1111,11 @@ export class SessionManager {
   private startTurnExecution(session: CodingSession, turn: SessionTurn): void {
     this.clearIdleTimer(session.sessionId);
 
+    let resolveDispatchReady!: () => void;
+    const dispatchReady = new Promise<void>((resolve) => {
+      resolveDispatchReady = resolve;
+    });
+
     const draft: ActiveTurnDraft = {
       sessionId: session.sessionId,
       turnId: turn.turnId,
@@ -1108,6 +1125,8 @@ export class SessionManager {
       chunkIndex: 0,
       updatedAt: new Date().toISOString(),
       cancelled: false,
+      dispatchReady,
+      resolveDispatchReady,
       throttler: new StreamChunkThrottler({
         maxIntervalMs: this.streamThrottleIntervalMs,
         maxBytes: this.streamThrottleMaxBytes,
@@ -1121,6 +1140,21 @@ export class SessionManager {
 
     const executionPromise = this.executeTurn(session, turn, draft);
     void this.trackActiveTurn(turn.turnId, executionPromise);
+  }
+
+  private emitValidatedSessionEvent<TPayload>(
+    sessionId: string,
+    eventType: SessionEventType,
+    schema: { parse(input: unknown): TPayload },
+    rawPayload: unknown,
+  ): void {
+    const payload = schema.parse(rawPayload);
+    const ev = this.store.appendSessionEvent(
+      sessionId,
+      eventType,
+      payload as unknown as JsonObject,
+    );
+    this.onSessionEvent(sessionId, ev);
   }
 
   private handleThrottledChunk(
@@ -1327,7 +1361,7 @@ export class SessionManager {
         throw new Error("Harness session ID is missing after load/resume");
       }
 
-      const result = await adapter.prompt(
+      const promptPromise = adapter.prompt(
         {
           sessionId: session.sessionId,
           harnessSessionId: session.harnessSessionId,
@@ -1349,51 +1383,48 @@ export class SessionManager {
             this.handleToolCallEvent(draft, toolCall, true);
           },
           onPlanUpdate: (update) => {
-            const payload = sessionPlanUpdatedPayloadSchema.parse({
-              sessionId: session.sessionId,
-              turnId: turn.turnId,
-              ...(update.explanation !== undefined ? { explanation: update.explanation } : {}),
-              steps: update.steps,
-              updatedAt: new Date().toISOString(),
-            });
-            const ev = this.store.appendSessionEvent(
+            this.emitValidatedSessionEvent(
               session.sessionId,
               "session.plan.updated",
-              payload as unknown as JsonObject,
+              sessionPlanUpdatedPayloadSchema,
+              {
+                sessionId: session.sessionId,
+                turnId: turn.turnId,
+                ...(update.explanation !== undefined ? { explanation: update.explanation } : {}),
+                steps: update.steps,
+                updatedAt: new Date().toISOString(),
+              },
             );
-            this.onSessionEvent(session.sessionId, ev);
           },
           onDiffUpdate: (update) => {
-            const payload = sessionDiffUpdatedPayloadSchema.parse({
-              sessionId: session.sessionId,
-              turnId: turn.turnId,
-              diffHash: update.diffHash,
-              files: update.files,
-              totalAdditions: update.totalAdditions,
-              totalDeletions: update.totalDeletions,
-              updatedAt: new Date().toISOString(),
-            });
-            const ev = this.store.appendSessionEvent(
+            this.emitValidatedSessionEvent(
               session.sessionId,
               "session.diff.updated",
-              payload as unknown as JsonObject,
+              sessionDiffUpdatedPayloadSchema,
+              {
+                sessionId: session.sessionId,
+                turnId: turn.turnId,
+                diffHash: update.diffHash,
+                files: update.files,
+                totalAdditions: update.totalAdditions,
+                totalDeletions: update.totalDeletions,
+                updatedAt: new Date().toISOString(),
+              },
             );
-            this.onSessionEvent(session.sessionId, ev);
           },
           onTelemetryUpdate: (update) => {
-            const payload = sessionTelemetryUpdatedPayloadSchema.parse({
-              sessionId: session.sessionId,
-              turnId: turn.turnId,
-              ...(update.tokenUsage !== undefined ? { tokenUsage: update.tokenUsage } : {}),
-              ...(update.quota !== undefined ? { quota: update.quota } : {}),
-              updatedAt: new Date().toISOString(),
-            });
-            const ev = this.store.appendSessionEvent(
+            this.emitValidatedSessionEvent(
               session.sessionId,
               "session.telemetry.updated",
-              payload as unknown as JsonObject,
+              sessionTelemetryUpdatedPayloadSchema,
+              {
+                sessionId: session.sessionId,
+                turnId: turn.turnId,
+                ...(update.tokenUsage !== undefined ? { tokenUsage: update.tokenUsage } : {}),
+                ...(update.quota !== undefined ? { quota: update.quota } : {}),
+                updatedAt: new Date().toISOString(),
+              },
             );
-            this.onSessionEvent(session.sessionId, ev);
           },
           onPermissionRequest: (req) =>
             permissionHandler !== undefined
@@ -1401,6 +1432,8 @@ export class SessionManager {
               : this.handleHarnessRuntimeRequest(session.sessionId, turn.turnId, req),
         },
       );
+      draft.resolveDispatchReady();
+      const result = await promptPromise;
 
       this.cancelPendingRuntimeRequests(session.sessionId, "turn_completed");
 
@@ -1459,6 +1492,7 @@ export class SessionManager {
 
       this.scheduleIdleUnload(session.sessionId);
     } catch (err) {
+      draft.resolveDispatchReady();
       const isProcessCrash = err instanceof HarnessProcessCrashError;
       this.cancelPendingRuntimeRequests(
         session.sessionId,

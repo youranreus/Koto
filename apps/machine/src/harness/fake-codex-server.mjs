@@ -548,25 +548,48 @@ rl.on("line", (line) => {
       const threadId = params?.threadId;
       const turnId = `codex-turn-${nextTurnNum++}`;
       const promptText = extractPromptText(params?.input);
-      const controller = new AbortController();
-      const turnState = {
-        turnId,
-        cancel: () => controller.abort(),
-        steeredInputs: [],
+
+      if (promptText.includes("FAIL_TURN_START")) {
+        setTimeout(() => {
+          send({
+            jsonrpc: "2.0",
+            id,
+            error: {
+              code: -32000,
+              message: "Simulated turn/start failure",
+            },
+          });
+        }, 50);
+        break;
+      }
+
+      const startTurn = () => {
+        const controller = new AbortController();
+        const turnState = {
+          turnId,
+          cancel: () => controller.abort(),
+          steeredInputs: [],
+        };
+        activeTurns.set(threadId, turnState);
+
+        send({
+          jsonrpc: "2.0",
+          id,
+          result: {
+            turn: { id: turnId, status: "inProgress", error: null },
+          },
+        });
+
+        setImmediate(() => {
+          void runTurn(threadId, turnId, promptText, controller, turnState);
+        });
       };
-      activeTurns.set(threadId, turnState);
 
-      send({
-        jsonrpc: "2.0",
-        id,
-        result: {
-          turn: { id: turnId, status: "inProgress", error: null },
-        },
-      });
-
-      setImmediate(() => {
-        void runTurn(threadId, turnId, promptText, controller, turnState);
-      });
+      if (promptText.includes("DELAY_TURN_START")) {
+        setTimeout(startTurn, 150);
+      } else {
+        startTurn();
+      }
       break;
     }
 

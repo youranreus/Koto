@@ -25,7 +25,8 @@ import {
 import { afterEach, describe, expect, it } from "vitest";
 import { saveMachineConfig } from "../config.ts";
 import { MachineDaemon } from "../daemon.ts";
-import { parseUnifiedDiffSummary } from "./codex-protocol.ts";
+import { CodexHarnessAdapter, DEFAULT_CODEX_ARGS, deriveCodexPolicy } from "./codex-adapter.ts";
+import { parseUnifiedDiffSummary } from "./unified-diff.ts";
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const FAKE_ACP_SERVER = resolve(currentDir, "fake-acp-server.mjs");
@@ -656,6 +657,138 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
       expect(summary.totalAdditions).toBe(1);
       expect(summary.totalDeletions).toBe(3);
       expect(summary.diffHash).toBe(parseUnifiedDiffSummary(sample).diffHash);
+    });
+
+    it("uses valid default CLI args without --stdio", () => {
+      expect(DEFAULT_CODEX_ARGS).toEqual(["app-server"]);
+      expect(DEFAULT_CODEX_ARGS).not.toContain("--stdio");
+    });
+
+    it("enforces read-only sandbox and safe approval policy in plan mode even under full-access", () => {
+      const planFullAccess = deriveCodexPolicy("full-access", "plan", "/repo");
+      expect(planFullAccess).toEqual({
+        approvalPolicy: "on-request",
+        sandboxMode: "read-only",
+        sandboxPolicy: { type: "readOnly", networkAccess: false },
+      });
+
+      const defaultFullAccess = deriveCodexPolicy("full-access", "default", "/repo");
+      expect(defaultFullAccess).toEqual({
+        approvalPolicy: "never",
+        sandboxMode: "danger-full-access",
+        sandboxPolicy: { type: "dangerFullAccess" },
+      });
+
+      const defaultApproval = deriveCodexPolicy("approval-required", "default", "/repo");
+      expect(defaultApproval).toEqual({
+        approvalPolicy: "on-request",
+        sandboxMode: "workspace-write",
+        sandboxPolicy: {
+          type: "workspaceWrite",
+          writableRoots: ["/repo"],
+          networkAccess: false,
+          excludeTmpdirEnvVar: false,
+          excludeSlashTmp: false,
+        },
+      });
+    });
+
+    it("awaits in-flight turn/start (and resumeSession) when steering immediately", async () => {
+      const { daemon, mux, projectId, subscribeSession } = await bootTestEnv();
+
+      const created = sessionCreateResultSchema.parse(
+        await mux.request(
+          "session.create",
+          { projectId, harnessId: "codex" },
+          { clientActionId: "create-codex-steer-race" },
+        ),
+      );
+      const sessionId = created.session.sessionId;
+      const sessionEvents: EventFrame[] = [];
+      mux.onEvent((ev) => {
+        if (ev.channel === sessionChannel(sessionId)) {
+          sessionEvents.push(ev);
+        }
+      });
+      await subscribeSession(sessionId);
+
+      // Unload session first so the first prompt also has to run resumeSession before turn/start
+      const unloaded = await daemon
+        .getSessionManager()
+        .unloadIdleSession(sessionId, "idle_timeout");
+      expect(unloaded).toBe(true);
+
+      // Send first prompt (triggers resumeSession + delayed turn/start + SLOW_STREAM)
+      const first = sessionPromptResultSchema.parse(
+        await mux.request(
+          "session.prompt",
+          { sessionId, prompt: "DELAY_TURN_START SLOW_STREAM initial" },
+          { clientActionId: "prompt-codex-race-1" },
+        ),
+      );
+      expect(first.queued).toBe(false);
+
+      // Immediately send a second prompt while resumeSession & turn/start are still in flight
+      const midTurn = sessionPromptResultSchema.parse(
+        await mux.request(
+          "session.prompt",
+          { sessionId, prompt: "Early steer during startup" },
+          { clientActionId: "prompt-codex-race-2" },
+        ),
+      );
+      expect(midTurn.queued).toBe(false);
+      expect(midTurn.steered).toBe(true);
+      expect(midTurn.turn.turnId).toBe(first.turn.turnId);
+
+      await waitFor(() => sessionEvents.find((e) => e.event === "session.turn.completed"));
+      const assistantMsgs = sessionEvents.filter((e) => e.event === "session.assistant_message");
+      expect(assistantMsgs).toHaveLength(1);
+      expect(String(assistantMsgs[0]?.payload.text)).toContain(
+        "[steered: Early steer during startup]",
+      );
+    });
+
+    it("fails steerTurn cleanly if in-flight turn/start fails", async () => {
+      const adapter = new CodexHarnessAdapter({
+        command: process.execPath,
+        args: [FAKE_CODEX_SERVER],
+      });
+      cleanups.push(async () => {
+        await adapter.dispose();
+      });
+
+      const handle = await adapter.createSession({
+        sessionId: "sess-fail-start",
+        cwd: process.cwd(),
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+      });
+
+      const promptPromise = adapter.prompt(
+        {
+          sessionId: "sess-fail-start",
+          harnessSessionId: handle.harnessSessionId,
+          prompt: "FAIL_TURN_START",
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+        },
+        {
+          onTextDelta: () => {},
+          onThinkingDelta: () => {},
+          onToolCall: () => {},
+          onToolCallUpdate: () => {},
+        },
+      );
+
+      // Immediately attempt to steer while turn/start is in flight
+      const steerPromise = adapter.steerTurn(
+        "sess-fail-start",
+        handle.harnessSessionId,
+        "Should fail cleanly",
+      );
+
+      await expect(promptPromise).rejects.toThrow("Simulated turn/start failure");
+      await expect(steerPromise).rejects.toThrow("No active Codex turn to steer");
     });
   });
 });
