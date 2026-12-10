@@ -1,7 +1,267 @@
+import Foundation
+import KotoCore
+import KotoProtocol
 import Testing
 @testable import KotoDesign
+
+private func makeTestProject(
+    id: String = "proj-1",
+    name: String = "Koto",
+    rootPath: String = "/Users/dev/Koto"
+) -> KotoProject {
+    KotoProject(
+        projectId: id,
+        machineId: "mach-local",
+        rootPath: rootPath,
+        name: name,
+        createdAt: "2026-04-10T10:00:00Z",
+        updatedAt: "2026-04-10T10:00:00Z"
+    )
+}
+
+private func makeTestSession(
+    id: String,
+    projectId: String = "proj-1",
+    harnessId: KotoHarnessId = .antigravity,
+    title: String = "Implement workbench",
+    status: KotoCodingSessionStatus = .idle,
+    pendingRuntimeRequestCount: Int = 0,
+    lastActivityAt: String = "2026-04-10T10:00:00Z"
+) -> KotoCodingSession {
+    KotoCodingSession(
+        sessionId: id,
+        projectId: projectId,
+        machineId: "mach-local",
+        harnessId: harnessId,
+        title: title,
+        cwd: "/Users/dev/Koto",
+        status: status,
+        runtimeMode: .approvalRequired,
+        interactionMode: .default,
+        origin: .user,
+        capabilities: KotoHarnessCapabilities(
+            resumeSession: true,
+            loadSession: true,
+            listSessions: true,
+            cancelTurn: true,
+            steerTurn: false,
+            requestPermission: true,
+            thinkingStream: true,
+            planStream: false,
+            diffStream: false,
+            imageInput: true,
+            embeddedContext: true,
+            rewindCheckpoint: false
+        ),
+        sessionSeq: 1,
+        queuedTurnCount: 0,
+        pendingRuntimeRequestCount: pendingRuntimeRequestCount,
+        harnessLoaded: true,
+        createdAt: "2026-04-10T09:00:00Z",
+        updatedAt: lastActivityAt,
+        lastActivityAt: lastActivityAt
+    )
+}
 
 @Test func designTokensMatchBaseline() {
     #expect(KotoDesignTokens.accentHex == "#1680F3")
     #expect(KotoDesignTokens.cornerRadii == [2, 4, 6, 8, 12, 14, 16, 20])
+    #expect(KotoDesignTokens.Radius.xs == 2)
+    #expect(KotoDesignTokens.Radius.sm == 4)
+    #expect(KotoDesignTokens.Radius.md == 6)
+    #expect(KotoDesignTokens.Radius.base == 8)
+    #expect(KotoDesignTokens.Radius.lg == 12)
+    #expect(KotoDesignTokens.Radius.xl == 14)
+    #expect(KotoDesignTokens.Radius.xxl == 16)
+    #expect(KotoDesignTokens.Radius.pill == 20)
+}
+
+@Test func harnessDescriptorsCoverAllHarnesses() {
+    #expect(KotoHarnessDescriptor.descriptor(for: .antigravity).displayName == "Antigravity")
+    #expect(KotoHarnessDescriptor.descriptor(for: .codex).displayName == "Codex")
+    #expect(KotoHarnessDescriptor.descriptor(for: .claude).displayName == "Claude")
+    #expect(KotoHarnessDescriptor.descriptor(for: .acp).displayName == "ACP")
+    #expect(KotoHarnessDescriptor.descriptor(for: .unknown("custom-acp")).displayName == "custom-acp")
+}
+
+@Test func sidebarGrouperPartitionsAndSortsSessions() {
+    let project = makeTestProject(id: "proj-1", name: "Koto")
+    let s1 = makeTestSession(
+        id: "s-approval",
+        title: "Need approval",
+        status: .awaitingApproval,
+        pendingRuntimeRequestCount: 1,
+        lastActivityAt: "2026-04-10T10:05:00Z"
+    )
+    let s2 = makeTestSession(
+        id: "s-failed",
+        title: "Failed build",
+        status: .failed,
+        lastActivityAt: "2026-04-10T10:02:00Z"
+    )
+    let s3 = makeTestSession(
+        id: "s-running",
+        title: "Streaming turn",
+        status: .running,
+        lastActivityAt: "2026-04-10T10:08:00Z"
+    )
+    let s4 = makeTestSession(
+        id: "s-idle",
+        title: "Idle ready",
+        status: .idle,
+        lastActivityAt: "2026-04-10T10:01:00Z"
+    )
+    let s5 = makeTestSession(
+        id: "s-archived",
+        title: "Done task",
+        status: .archived,
+        lastActivityAt: "2026-04-10T09:30:00Z"
+    )
+
+    let sections = KotoSessionSidebarGrouper.sections(
+        sessions: [s4, s5, s2, s3, s1],
+        projectsById: [project.projectId: project],
+        searchQuery: ""
+    )
+
+    #expect(sections.map(\.group) == [.needsAttention, .inProgress, .completed])
+    #expect(sections[0].sessions.map(\.sessionId) == ["s-approval", "s-failed"])
+    #expect(sections[1].sessions.map(\.sessionId) == ["s-running", "s-idle"])
+    #expect(sections[2].sessions.map(\.sessionId) == ["s-archived"])
+    #expect(KotoSessionSidebarGroup.completed.isCollapsibleByDefault == true)
+    #expect(KotoSessionSidebarGroup.needsAttention.isCollapsibleByDefault == false)
+}
+
+@Test func sidebarGrouperFiltersByTitleProjectAndHarness() {
+    let projectA = makeTestProject(id: "p-a", name: "AlphaRepo", rootPath: "/code/alpha")
+    let projectB = makeTestProject(id: "p-b", name: "BetaRepo", rootPath: "/code/beta")
+    let sA = makeTestSession(id: "s-a", projectId: "p-a", harnessId: .antigravity, title: "Fix parser")
+    let sB = makeTestSession(id: "s-b", projectId: "p-b", harnessId: .codex, title: "Refactor UI")
+
+    let byProject = KotoSessionSidebarGrouper.sections(
+        sessions: [sA, sB],
+        projectsById: ["p-a": projectA, "p-b": projectB],
+        searchQuery: "alpha"
+    )
+    #expect(byProject.flatMap(\.sessions).map(\.sessionId) == ["s-a"])
+
+    let byHarness = KotoSessionSidebarGrouper.sections(
+        sessions: [sA, sB],
+        projectsById: ["p-a": projectA, "p-b": projectB],
+        searchQuery: "codex"
+    )
+    #expect(byHarness.flatMap(\.sessions).map(\.sessionId) == ["s-b"])
+}
+
+@Test func composerGateDisablesWriteWhenOfflineAndRequiresProjectForNewSession() {
+    let connectedInfo = ConnectedMachineInfo(
+        machineId: "mach-local",
+        ownerId: "owner-1",
+        epochId: "epoch-1",
+        protocolVersion: 1,
+        peerRole: .machine,
+        negotiatedCapabilities: ["sessions"]
+    )
+
+    let offline = KotoComposerGateState.evaluate(
+        connectionState: .reconnecting(attempt: 2, nextRetryIn: .seconds(2), lastError: "refused"),
+        draftText: "Hello",
+        target: .existingSession(sessionId: "s-1")
+    )
+    #expect(offline.canSend == false)
+    #expect(offline.isReadOnly == true)
+    #expect(offline.offlineNotice != nil)
+
+    let noProject = KotoComposerGateState.evaluate(
+        connectionState: .connected(connectedInfo),
+        draftText: "Start session",
+        target: .newSession(projectId: nil)
+    )
+    #expect(noProject.canSend == false)
+    #expect(noProject.isReadOnly == false)
+
+    let readyNew = KotoComposerGateState.evaluate(
+        connectionState: .connected(connectedInfo),
+        draftText: "Start session",
+        target: .newSession(projectId: "proj-1")
+    )
+    #expect(readyNew.canSend == true)
+    #expect(readyNew.offlineNotice == nil)
+
+    let emptyPrompt = KotoComposerGateState.evaluate(
+        connectionState: .connected(connectedInfo),
+        draftText: "   \n  ",
+        target: .existingSession(sessionId: "s-1")
+    )
+    #expect(emptyPrompt.canSend == false)
+}
+
+@Test func timelinePresentationDeduplicatesCommittedToolCallsFromActiveDraft() {
+    let committedTool = KotoToolCallSummary(
+        toolCallId: "tc-1",
+        title: "Read file",
+        kind: "read",
+        status: .completed
+    )
+    let liveTool = KotoToolCallSummary(
+        toolCallId: "tc-2",
+        title: "Run tests",
+        kind: "command",
+        status: .inProgress
+    )
+
+    let detail = SessionDetailState(
+        sessionId: "s-1",
+        transcript: [
+            TranscriptEntry(
+                id: "action:act-1",
+                seq: nil,
+                turnId: nil,
+                timestamp: "2026-04-10T10:00:00Z",
+                kind: .userMessage(text: "Run suite", clientActionId: "act-1", deliveryState: .pending)
+            ),
+            TranscriptEntry(
+                id: "seq:2",
+                seq: 2,
+                turnId: "turn-1",
+                timestamp: "2026-04-10T10:00:01Z",
+                kind: .toolCall(committedTool)
+            ),
+        ],
+        activeDraft: ActiveTurnDraft(
+            sessionId: "s-1",
+            turnId: "turn-1",
+            text: "Working on it...",
+            thinking: "Checking tests",
+            toolCalls: [committedTool, liveTool],
+            lastChunkIndex: 3
+        )
+    )
+
+    let session = makeTestSession(id: "s-1", status: .running)
+    let timeline = KotoTimelinePresentation.build(from: detail, session: session)
+
+    #expect(timeline.entries.count == 2)
+    #expect(timeline.activeStream?.markdown == "Working on it...")
+    #expect(timeline.activeStream?.thinking == "Checking tests")
+    #expect(timeline.activeStream?.toolCalls.map(\.toolCallId) == ["tc-2"])
+    #expect(timeline.activeStream?.isRunning == true)
+}
+
+@Test func jsonFormatterAndRelativeTimeFormatter() {
+    #expect(KotoJSONDisplayFormatter.format(.null) == nil)
+    #expect(KotoJSONDisplayFormatter.format(.string("  hello  ")) == "hello")
+    let formattedObj = KotoJSONDisplayFormatter.format(.object(["path": .string("README.md")]))
+    #expect(formattedObj?.contains("README.md") == true)
+
+    let longString = String(repeating: "a", count: 50)
+    let truncated = KotoJSONDisplayFormatter.format(.string(longString), maxLength: 10)
+    #expect(truncated?.contains("已截断") == true)
+
+    let formatter = ISO8601DateFormatter()
+    let now = formatter.date(from: "2026-04-10T12:00:00Z")!
+    #expect(KotoRelativeTimeFormatter.format(isoTimestamp: "2026-04-10T11:59:45Z", now: now) == "刚刚")
+    #expect(KotoRelativeTimeFormatter.format(isoTimestamp: "2026-04-10T11:55:00Z", now: now) == "5分钟前")
+    #expect(KotoRelativeTimeFormatter.format(isoTimestamp: "2026-04-10T09:00:00Z", now: now) == "3小时前")
+    #expect(KotoRelativeTimeFormatter.format(isoTimestamp: "2026-04-09T12:00:00Z", now: now) == "昨天")
 }

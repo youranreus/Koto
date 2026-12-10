@@ -1,5 +1,10 @@
 import CoreGraphics
 import SwiftUI
+#if canImport(AppKit)
+import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
 
 public enum KotoDesignTokens: Sendable {
     public static let accentHex: String = "#1680F3"
@@ -7,5 +12,142 @@ public enum KotoDesignTokens: Sendable {
 
     public static var accentColor: Color {
         Color(red: 0x16 / 255.0, green: 0x80 / 255.0, blue: 0xF3 / 255.0)
+    }
+
+    public enum Radius: Sendable {
+        public static let xs: CGFloat = 2
+        public static let sm: CGFloat = 4
+        public static let md: CGFloat = 6
+        public static let base: CGFloat = 8
+        public static let lg: CGFloat = 12
+        public static let xl: CGFloat = 14
+        public static let xxl: CGFloat = 16
+        public static let pill: CGFloat = 20
+    }
+
+    public enum Spacing: Sendable {
+        public static let xxs: CGFloat = 4
+        public static let xs: CGFloat = 6
+        public static let sm: CGFloat = 8
+        public static let md: CGFloat = 12
+        public static let lg: CGFloat = 16
+        public static let xl: CGFloat = 24
+        public static let xxl: CGFloat = 32
+    }
+
+    /// Grok-inspired restrained solid surface hierarchy (light & dark).
+    /// Content layers (sidebar, message stream, code blocks) MUST use these solid tokens
+    /// rather than Liquid Glass.
+    public enum Colors: Sendable {
+        public static var canvasBackground: Color {
+            adaptive(light: 0xFFFFFF, dark: 0x121316)
+        }
+
+        public static var sidebarBackground: Color {
+            adaptive(light: 0xF7F7F8, dark: 0x17191D)
+        }
+
+        public static var surfaceElevated: Color {
+            adaptive(light: 0xF3F4F6, dark: 0x1E2127)
+        }
+
+        public static var surfaceSubtle: Color {
+            adaptive(light: 0xEFEFF1, dark: 0x1A1C21)
+        }
+
+        public static var surfaceSelected: Color {
+            adaptive(light: 0xE7ECF3, dark: 0x232934)
+        }
+
+        public static var codeBlockBackground: Color {
+            adaptive(light: 0xF5F6F8, dark: 0x16181D)
+        }
+
+        public static var borderSubtle: Color {
+            adaptive(light: 0xE5E7EB, dark: 0x2A2E37)
+        }
+
+        public static var textPrimary: Color {
+            adaptive(light: 0x111214, dark: 0xF2F4F7)
+        }
+
+        public static var textSecondary: Color {
+            adaptive(light: 0x5B616E, dark: 0xA1A7B5)
+        }
+
+        public static var textTertiary: Color {
+            adaptive(light: 0x8A909E, dark: 0x6D7484)
+        }
+
+        public static var statusOnline: Color {
+            adaptive(light: 0x1F9D55, dark: 0x34C759)
+        }
+
+        public static var statusRunning: Color {
+            KotoDesignTokens.accentColor
+        }
+
+        public static var statusAttention: Color {
+            adaptive(light: 0xD97706, dark: 0xF59E0B)
+        }
+
+        public static var statusDanger: Color {
+            adaptive(light: 0xDC2626, dark: 0xF87171)
+        }
+
+        public static var statusOffline: Color {
+            adaptive(light: 0x6B7280, dark: 0x8E95A5)
+        }
+
+        public static func hex(_ rgb: UInt32, alpha: Double = 1.0) -> Color {
+            let r = Double((rgb >> 16) & 0xFF) / 255.0
+            let g = Double((rgb >> 8) & 0xFF) / 255.0
+            let b = Double(rgb & 0xFF) / 255.0
+            return Color(red: r, green: g, blue: b, opacity: alpha)
+        }
+
+        private static func adaptive(light: UInt32, dark: UInt32) -> Color {
+            #if canImport(AppKit)
+            let nsColor = NSColor(name: nil) { appearance in
+                let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                let rgb = isDark ? dark : light
+                return NSColor(
+                    srgbRed: CGFloat((rgb >> 16) & 0xFF) / 255.0,
+                    green: CGFloat((rgb >> 8) & 0xFF) / 255.0,
+                    blue: CGFloat(rgb & 0xFF) / 255.0,
+                    alpha: 1.0
+                )
+            }
+            return Color(nsColor: nsColor)
+            #elseif canImport(UIKit)
+            let uiColor = UIColor { traits in
+                let rgb = traits.userInterfaceStyle == .dark ? dark : light
+                return UIColor(
+                    red: CGFloat((rgb >> 16) & 0xFF) / 255.0,
+                    green: CGFloat((rgb >> 8) & 0xFF) / 255.0,
+                    blue: CGFloat(rgb & 0xFF) / 255.0,
+                    alpha: 1.0
+                )
+            }
+            return Color(uiColor: uiColor)
+            #else
+            return hex(light)
+            #endif
+        }
+    }
+
+    /// SF Pro & SF Mono typographic hierarchy.
+    public enum Typography: Sendable {
+        public static let pageTitle: Font = .system(size: 18, weight: .semibold, design: .default)
+        public static let headerCapsuleTitle: Font = .system(size: 13.5, weight: .semibold, design: .default)
+        public static let headerCapsuleSubtitle: Font = .system(size: 12.5, weight: .medium, design: .default)
+        public static let sectionLabel: Font = .system(size: 11, weight: .semibold, design: .default)
+        public static let rowTitle: Font = .system(size: 13, weight: .medium, design: .default)
+        public static let rowMeta: Font = .system(size: 11.5, weight: .regular, design: .default)
+        public static let body: Font = .system(size: 14, weight: .regular, design: .default)
+        public static let bodyCompact: Font = .system(size: 13, weight: .regular, design: .default)
+        public static let caption: Font = .system(size: 11.5, weight: .medium, design: .default)
+        public static let monoCode: Font = .system(size: 12.5, weight: .regular, design: .monospaced)
+        public static let monoCaption: Font = .system(size: 11.5, weight: .regular, design: .monospaced)
     }
 }

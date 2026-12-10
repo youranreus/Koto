@@ -1,28 +1,37 @@
+import Foundation
 import KotoCore
 import KotoDesign
-import KotoDiffWeb
-import KotoProtocol
 import SwiftUI
 
 @main
 struct KotoMacApp: App {
-    private let bootstrap = KotoClientBootstrap()
+    @State private var workbenchModel: KotoMacWorkbenchModel
+
+    init() {
+        let cache = Self.openPersistentCache()
+        let router = ConnectionRouter()
+        let store = KotoStore(router: router, cache: cache)
+        _workbenchModel = State(initialValue: KotoMacWorkbenchModel(store: store))
+    }
 
     var body: some Scene {
         WindowGroup("Koto") {
-            VStack(spacing: 12) {
-                Text("Koto macOS Client")
-                    .font(.title2.weight(.semibold))
-                Text("Protocol v\(KotoProtocolMetadata.protocolVersion) • Role: \(String(describing: bootstrap.helloFrame.role))")
-                    .foregroundStyle(.secondary)
-                if let manifest = try? KotoDiffWebBundle.loadManifest() {
-                    Text("Diff Island: \(manifest.bundleVersion)")
-                        .font(.caption)
-                        .foregroundStyle(KotoDesignTokens.accentColor)
-                }
-            }
-            .padding(24)
-            .frame(minWidth: 420, minHeight: 240)
+            KotoMacWorkbenchView(model: workbenchModel)
+                .frame(minWidth: 960, minHeight: 640)
         }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1220, height: 780)
+    }
+
+    private static func openPersistentCache() -> KotoCacheDatabase? {
+        if let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+            let dbURL = appSupport
+                .appendingPathComponent("Koto", isDirectory: true)
+                .appendingPathComponent("cache.sqlite", isDirectory: false)
+            if let db = try? KotoCacheDatabase(path: dbURL.path) {
+                return db
+            }
+        }
+        return try? KotoCacheDatabase(inMemory: true)
     }
 }
