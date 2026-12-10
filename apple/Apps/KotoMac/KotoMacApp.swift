@@ -9,7 +9,8 @@ struct KotoMacApp: App {
 
     init() {
         let cache = Self.openPersistentCache()
-        let router = ConnectionRouter()
+        let discoveryReader = Self.makeDiscoveryReader()
+        let router = ConnectionRouter(discoveryReader: discoveryReader)
         let store = KotoStore(router: router, cache: cache)
         _workbenchModel = State(initialValue: KotoMacWorkbenchModel(store: store))
     }
@@ -21,6 +22,17 @@ struct KotoMacApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1220, height: 780)
+    }
+
+    private static func makeDiscoveryReader() -> FileDaemonDiscoveryReader {
+        if let kotoHome = ProcessInfo.processInfo.environment["KOTO_HOME"],
+           !kotoHome.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let url = URL(fileURLWithPath: kotoHome, isDirectory: true)
+                .appendingPathComponent("userdata", isDirectory: true)
+                .appendingPathComponent("daemon.json", isDirectory: false)
+            return FileDaemonDiscoveryReader(daemonJSONURL: url)
+        }
+        return FileDaemonDiscoveryReader()
     }
 
     private static func openPersistentCache() -> KotoCacheDatabase? {

@@ -25,6 +25,7 @@ public final class KotoStore {
     public private(set) var pendingRuntimeRequestsById: [String: KotoRuntimeRequest] = [:]
     public private(set) var composerDrafts: [String: String] = [:]
     public private(set) var lastNotice: TransientNotice?
+    public var transientNotice: TransientNotice? { lastNotice }
     public private(set) var incompatibleError: KotoError?
 
     public var isReadOnly: Bool {
@@ -66,6 +67,7 @@ public final class KotoStore {
     @ObservationIgnored private var activeSubscribedSessionIds: Set<String> = []
     @ObservationIgnored private var resyncInFlight: Bool = false
     @ObservationIgnored private var sessionResyncInFlight: Set<String> = []
+    @ObservationIgnored private var localRuntimeRequestActionIds: Set<String> = []
 
     public init(
         router: ConnectionRouter? = nil,
@@ -290,6 +292,15 @@ public final class KotoStore {
                 ),
                 clientActionId: clientActionId
             )
+            var updatedDetail = sessionDetailsById[sessionId] ?? SessionDetailState(sessionId: sessionId)
+            if result.queued {
+                if !updatedDetail.queuedTurns.contains(where: { $0.turnId == result.turn.turnId }) {
+                    updatedDetail.queuedTurns.append(result.turn)
+                }
+            } else if updatedDetail.activeTurn?.turnId != result.turn.turnId {
+                updatedDetail.activeTurn = result.turn
+            }
+            sessionDetailsById[sessionId] = updatedDetail
             return result
         } catch {
             let kotoError: KotoError
@@ -353,6 +364,7 @@ public final class KotoStore {
         clientActionId: String = UUID().uuidString
     ) async throws {
         let router = try requireWritableRouter()
+        localRuntimeRequestActionIds.insert(clientActionId)
         do {
             let result = try await router.respondToRuntimeRequest(
                 KotoSessionRuntimeRequestRespondParams(
@@ -366,11 +378,15 @@ public final class KotoStore {
             )
             resolveRuntimeRequestLocally(result.request)
         } catch let error as KotoCoreError {
+            localRuntimeRequestActionIds.remove(clientActionId)
             if case .wire(let kotoErr) = error, kotoErr.code == .alreadyResolved {
                 removePendingRuntimeRequest(sessionId: sessionId, requestId: requestId)
                 lastNotice = .alreadyResolvedOnAnotherDevice(requestId: requestId)
                 return
             }
+            throw error
+        } catch {
+            localRuntimeRequestActionIds.remove(clientActionId)
             throw error
         }
     }
@@ -510,7 +526,7 @@ public final class KotoStore {
         // Replay recentEvents in seq order to construct normalized transcript
         let sortedEvents = snapshot.recentEvents.sorted { $0.seq < $1.seq }
         for eventFrame in sortedEvents {
-            reduceSessionEvent(eventFrame, into: &detail)
+            reduceSessionEvent(eventFrame, into: &detail, emitNotices: false)
         }
 
         // Ensure authoritative snapshot fields win after replay
@@ -567,7 +583,7 @@ public final class KotoStore {
             return
         }
 
-        reduceSessionEvent(frame, into: &detail)
+        reduceSessionEvent(frame, into: &detail, emitNotices: true)
         sessionDetailsById[sessionId] = detail
         rebuildPendingRuntimeRequestsIndex()
         try? cache?.saveSessionDetail(detail)
@@ -836,7 +852,11 @@ public final class KotoStore {
 
     // MARK: - Session Event Reduction
 
-    private func reduceSessionEvent(_ frame: KotoEventFrame, into detail: inout SessionDetailState) {
+    private func reduceSessionEvent(
+        _ frame: KotoEventFrame,
+        into detail: inout SessionDetailState,
+        emitNotices: Bool = false
+    ) {
         detail.epochId = frame.epochId
         detail.lastSessionSeq = max(detail.lastSessionSeq, frame.seq)
         detail.events.append(frame)
@@ -952,7 +972,14 @@ public final class KotoStore {
                 return
             }
             let request = payload.request
+            let wasPending = detail.pendingRuntimeRequests.contains { $0.requestId == request.requestId }
             detail.pendingRuntimeRequests.removeAll { $0.requestId == request.requestId }
+            let resolvedActionId = request.resolvedByClientActionId ?? frame.clientActionId
+            if let resolvedActionId, localRuntimeRequestActionIds.contains(resolvedActionId) {
+                localRuntimeRequestActionIds.remove(resolvedActionId)
+            } else if emitNotices && wasPending && request.status == .resolved {
+                lastNotice = .alreadyResolvedOnAnotherDevice(requestId: request.requestId)
+            }
             let entry = TranscriptEntry(
                 id: "req:\(request.requestId)",
                 seq: frame.seq,
@@ -990,6 +1017,22 @@ public final class KotoStore {
                     startedAt: payload.startedAt,
                     completedAt: nil
                 )
+            } else if detail.activeTurn?.turnId != payload.turnId {
+                let existingSession = sessionsById[detail.sessionId]
+                detail.activeTurn = KotoSessionTurn(
+                    turnId: payload.turnId,
+                    sessionId: detail.sessionId,
+                    status: .running,
+                    prompt: "",
+                    runtimeMode: existingSession?.runtimeMode ?? .approvalRequired,
+                    interactionMode: existingSession?.interactionMode ?? .default,
+                    clientActionId: frame.clientActionId,
+                    stopReason: nil,
+                    errorMessage: nil,
+                    createdAt: payload.startedAt,
+                    startedAt: payload.startedAt,
+                    completedAt: nil
+                )
             }
 
         case .sessionTurnCompleted, .sessionTurnCancelled, .sessionTurnInterrupted, .sessionTurnFailed:
@@ -1022,6 +1065,32 @@ public final class KotoStore {
         case .sessionStrategyUpdated:
             guard let payload = try? KotoJSONCodec.decode(KotoSessionStrategyUpdatedPayload.self, from: frame.payload) else {
                 return
+            }
+            if let existing = sessionsById[detail.sessionId] {
+                let updatedSession = KotoCodingSession(
+                    sessionId: existing.sessionId,
+                    projectId: existing.projectId,
+                    machineId: existing.machineId,
+                    harnessId: existing.harnessId,
+                    harnessSessionId: existing.harnessSessionId,
+                    title: existing.title,
+                    cwd: existing.cwd,
+                    status: existing.status,
+                    runtimeMode: payload.runtimeMode,
+                    interactionMode: payload.interactionMode,
+                    origin: existing.origin,
+                    capabilities: existing.capabilities,
+                    sessionSeq: max(existing.sessionSeq, frame.seq),
+                    activeTurnId: existing.activeTurnId,
+                    queuedTurnCount: existing.queuedTurnCount,
+                    pendingRuntimeRequestCount: existing.pendingRuntimeRequestCount,
+                    harnessLoaded: existing.harnessLoaded,
+                    createdAt: existing.createdAt,
+                    updatedAt: frame.timestamp,
+                    lastActivityAt: existing.lastActivityAt
+                )
+                sessionsById[detail.sessionId] = updatedSession
+                try? cache?.upsertSession(updatedSession)
             }
             detail.transcript.append(
                 TranscriptEntry(

@@ -346,3 +346,81 @@ private func makeTestSession(
     #expect(KotoToolCallStatusPresentation.descriptor(for: .inProgress).isSpinning == true)
     #expect(KotoToolCallStatusPresentation.descriptor(for: .completed).label == "已完成")
 }
+
+@Test func strategyPolicyEnforcesEffectiveCeilingAndClampsModes() {
+    // Fails closed when machineMax is not yet loaded
+    #expect(
+        KotoStrategyPolicy.effectiveMaxRuntimeMode(machineMax: nil, projectMax: .fullAccess) == .approvalRequired
+    )
+
+    // Takes min(machineMax, projectMax)
+    #expect(
+        KotoStrategyPolicy.effectiveMaxRuntimeMode(machineMax: .auto, projectMax: .autoAcceptEdits) == .autoAcceptEdits
+    )
+    #expect(
+        KotoStrategyPolicy.effectiveMaxRuntimeMode(machineMax: .autoAcceptEdits, projectMax: .fullAccess) == .autoAcceptEdits
+    )
+    #expect(
+        KotoStrategyPolicy.effectiveMaxRuntimeMode(machineMax: .auto, projectMax: nil) == .auto
+    )
+
+    // Mind origin also respects mindMaxRuntimeMode
+    #expect(
+        KotoStrategyPolicy.effectiveMaxRuntimeMode(
+            machineMax: .fullAccess,
+            projectMax: .auto,
+            origin: .mind,
+            mindMax: .approvalRequired
+        ) == .approvalRequired
+    )
+
+    // Disallows and clamps modes above ceiling
+    #expect(KotoStrategyPolicy.isAllowed(.approvalRequired, ceiling: .autoAcceptEdits) == true)
+    #expect(KotoStrategyPolicy.isAllowed(.autoAcceptEdits, ceiling: .autoAcceptEdits) == true)
+    #expect(KotoStrategyPolicy.isAllowed(.auto, ceiling: .autoAcceptEdits) == false)
+    #expect(KotoStrategyPolicy.isAllowed(.fullAccess, ceiling: .autoAcceptEdits) == false)
+    #expect(KotoStrategyPolicy.isAllowed(.unknown("custom"), ceiling: .fullAccess) == false)
+
+    #expect(KotoStrategyPolicy.clamped(.fullAccess, ceiling: .autoAcceptEdits) == .autoAcceptEdits)
+    #expect(KotoStrategyPolicy.clamped(.approvalRequired, ceiling: .autoAcceptEdits) == .approvalRequired)
+}
+
+@Test func composerGateAllowsQueueingWhileTurnRunningAndBlocksOffline() {
+    let connected = ConnectionRouterState.connected(
+        ConnectedMachineInfo(
+            machineId: "mach-local",
+            ownerId: "owner-1",
+            epochId: "epoch-1",
+            protocolVersion: 1,
+            peerRole: .machine,
+            negotiatedCapabilities: ["sessions"]
+        )
+    )
+
+    let runningQueueGate = KotoComposerGateState.evaluate(
+        connectionState: connected,
+        draftText: "Follow up after this turn",
+        target: .existingSession(sessionId: "sess-1"),
+        isSubmitting: false,
+        isRunningTurn: true,
+        supportsSteerTurn: false,
+        queuedTurnCount: 1
+    )
+    #expect(runningQueueGate.canSend == true)
+    #expect(runningQueueGate.isReadOnly == false)
+    #expect(runningQueueGate.willQueueNextTurn == true)
+    #expect(runningQueueGate.placeholder.contains("排队"))
+
+    let offlineRunningGate = KotoComposerGateState.evaluate(
+        connectionState: .reconnecting(attempt: 1, nextRetryIn: .seconds(1), lastError: nil),
+        draftText: "Draft while offline",
+        target: .existingSession(sessionId: "sess-1"),
+        isSubmitting: false,
+        isRunningTurn: true,
+        supportsSteerTurn: false,
+        queuedTurnCount: 0
+    )
+    #expect(offlineRunningGate.canSend == false)
+    #expect(offlineRunningGate.isReadOnly == true)
+    #expect(offlineRunningGate.offlineNotice != nil)
+}

@@ -898,4 +898,265 @@ struct KotoStoreTests {
 
         await store.stop()
     }
+
+    @Test func crossClientRuntimeRequestResolvedEventEmitsNoticeAndClearsPendingCard() throws {
+        let store = KotoStore()
+        let session = TestFixtures.makeSession(sessionId: "sess-1", status: .awaitingApproval)
+        let pendingReq = KotoRuntimeRequest(
+            requestId: "req-remote-1",
+            sessionId: "sess-1",
+            turnId: "turn-1",
+            kind: .permission,
+            status: .pending,
+            title: "Run shell command",
+            options: [],
+            createdAt: "2026-12-10T10:00:00Z"
+        )
+        let resolvedReq = KotoRuntimeRequest(
+            requestId: "req-remote-1",
+            sessionId: "sess-1",
+            turnId: "turn-1",
+            kind: .permission,
+            status: .resolved,
+            title: "Run shell command",
+            options: [],
+            decision: .accept,
+            resolvedByClientActionId: "other-device-action-1",
+            createdAt: "2026-12-10T10:00:00Z",
+            resolvedAt: "2026-12-10T10:00:05Z"
+        )
+
+        store.applySessionSnapshot(
+            KotoSessionSnapshot(
+                epochId: "epoch-1",
+                sessionSeq: 1,
+                session: session,
+                activeTurn: nil,
+                queuedTurns: [],
+                pendingRuntimeRequests: [pendingReq],
+                recentEvents: [],
+                draftSnapshot: nil,
+                generatedAt: "2026-12-10T10:00:00Z"
+            )
+        )
+        #expect(store.pendingRuntimeRequests.count == 1)
+        #expect(store.transientNotice == nil)
+
+        // Another client resolves the Runtime Request -> live event arrives
+        let resolvedEvent = KotoEventFrame(
+            channel: "session:sess-1",
+            event: "session.runtime_request.resolved",
+            seq: 2,
+            epochId: "epoch-1",
+            timestamp: "2026-12-10T10:00:05Z",
+            payload: try KotoJSONCodec.encodeToObject(
+                KotoSessionRuntimeRequestResolvedPayload(
+                    sessionId: "sess-1",
+                    turnId: "turn-1",
+                    request: resolvedReq
+                )
+            )
+        )
+        store.applySessionEvent(resolvedEvent)
+
+        #expect(store.pendingRuntimeRequests.isEmpty)
+        #expect(store.sessionDetailsById["sess-1"]?.pendingRuntimeRequests.isEmpty == true)
+        #expect(store.transientNotice == .alreadyResolvedOnAnotherDevice(requestId: "req-remote-1"))
+
+        store.clearNotice()
+        #expect(store.transientNotice == nil)
+
+        // Historical snapshot replay of created + resolved must NOT fire a spurious notice
+        let histCreated = KotoEventFrame(
+            channel: "session:sess-2",
+            event: "session.runtime_request.created",
+            seq: 1,
+            epochId: "epoch-1",
+            timestamp: "2026-12-10T09:00:00Z",
+            payload: try KotoJSONCodec.encodeToObject(
+                KotoSessionRuntimeRequestCreatedPayload(
+                    sessionId: "sess-2",
+                    turnId: "turn-h",
+                    request: KotoRuntimeRequest(
+                        requestId: "req-hist",
+                        sessionId: "sess-2",
+                        turnId: "turn-h",
+                        kind: .permission,
+                        status: .pending,
+                        title: "Historical",
+                        options: [],
+                        createdAt: "2026-12-10T09:00:00Z"
+                    )
+                )
+            )
+        )
+        let histResolved = KotoEventFrame(
+            channel: "session:sess-2",
+            event: "session.runtime_request.resolved",
+            seq: 2,
+            epochId: "epoch-1",
+            timestamp: "2026-12-10T09:00:05Z",
+            payload: try KotoJSONCodec.encodeToObject(
+                KotoSessionRuntimeRequestResolvedPayload(
+                    sessionId: "sess-2",
+                    turnId: "turn-h",
+                    request: KotoRuntimeRequest(
+                        requestId: "req-hist",
+                        sessionId: "sess-2",
+                        turnId: "turn-h",
+                        kind: .permission,
+                        status: .resolved,
+                        title: "Historical",
+                        options: [],
+                        decision: .accept,
+                        resolvedByClientActionId: "other-hist-action",
+                        createdAt: "2026-12-10T09:00:00Z",
+                        resolvedAt: "2026-12-10T09:00:05Z"
+                    )
+                )
+            )
+        )
+        store.applySessionSnapshot(
+            KotoSessionSnapshot(
+                epochId: "epoch-1",
+                sessionSeq: 2,
+                session: TestFixtures.makeSession(sessionId: "sess-2"),
+                activeTurn: nil,
+                queuedTurns: [],
+                pendingRuntimeRequests: [],
+                recentEvents: [histCreated, histResolved],
+                draftSnapshot: nil,
+                generatedAt: "2026-12-10T09:01:00Z"
+            )
+        )
+        #expect(store.transientNotice == nil)
+    }
+
+    @Test func reconnectMidTurnAndQueueTransitionHasZeroDuplicateBubblesAndZeroGhostCards() throws {
+        let store = KotoStore()
+        let session = TestFixtures.makeSession(sessionId: "sess-1", status: .running)
+        store.applyDirectorySnapshot(
+            KotoMachineDirectorySnapshot(
+                epochId: "epoch-1",
+                machineSeq: 1,
+                machine: TestFixtures.makeMachineState(epochId: "epoch-1", machineSeq: 1),
+                projects: [TestFixtures.makeProject()],
+                sessions: [session],
+                generatedAt: "2026-12-10T10:00:00Z"
+            ),
+            markSessionDetailsStale: false
+        )
+
+        // 1. User message + non-queued turn start + queued turn 2
+        let userMsg1 = KotoEventFrame(
+            channel: "session:sess-1",
+            event: "session.user_message",
+            seq: 1,
+            epochId: "epoch-1",
+            timestamp: "2026-12-10T10:00:01Z",
+            payload: try KotoJSONCodec.encodeToObject(
+                KotoSessionUserMessagePayload(sessionId: "sess-1", turnId: "turn-1", text: "First prompt", clientActionId: "act-1")
+            ),
+            clientActionId: "act-1"
+        )
+        let turn1Started = KotoEventFrame(
+            channel: "session:sess-1",
+            event: "session.turn.started",
+            seq: 2,
+            epochId: "epoch-1",
+            timestamp: "2026-12-10T10:00:01Z",
+            payload: try KotoJSONCodec.encodeToObject(
+                KotoSessionTurnStartedPayload(sessionId: "sess-1", turnId: "turn-1", startedAt: "2026-12-10T10:00:01Z")
+            )
+        )
+        let queuedTurn2 = KotoSessionTurn(
+            turnId: "turn-2",
+            sessionId: "sess-1",
+            status: .queued,
+            prompt: "Second queued prompt",
+            runtimeMode: .approvalRequired,
+            interactionMode: .default,
+            clientActionId: "act-2",
+            createdAt: "2026-12-10T10:00:02Z"
+        )
+        let turn2Queued = KotoEventFrame(
+            channel: "session:sess-1",
+            event: "session.turn.queued",
+            seq: 3,
+            epochId: "epoch-1",
+            timestamp: "2026-12-10T10:00:02Z",
+            payload: try KotoJSONCodec.encodeToObject(
+                KotoSessionTurnQueuedPayload(sessionId: "sess-1", turn: queuedTurn2)
+            )
+        )
+
+        store.applySessionEvent(userMsg1)
+        store.applySessionEvent(turn1Started)
+        store.applySessionEvent(turn2Queued)
+
+        #expect(store.sessionDetailsById["sess-1"]?.activeTurn?.turnId == "turn-1")
+        #expect(store.sessionDetailsById["sess-1"]?.queuedTurns.count == 1)
+
+        // 2. Simulate reconnect draft snapshot + duplicate old seq replay
+        let draftSnap = KotoEphemeralFrame(
+            channel: "session:sess-1",
+            event: "turn_draft_snapshot",
+            payload: try KotoJSONCodec.encodeToObject(
+                KotoTurnDraftSnapshotPayload(
+                    sessionId: "sess-1",
+                    turnId: "turn-1",
+                    text: "Recovered partial reply",
+                    thinking: "Thinking...",
+                    toolCalls: [],
+                    chunkIndex: 4,
+                    updatedAt: "2026-12-10T10:00:03Z"
+                )
+            ),
+            timestamp: "2026-12-10T10:00:03Z"
+        )
+        store.applyEphemeralBatch([draftSnap])
+        // Replaying old seq 1 must be deduplicated -> still only 1 user message bubble
+        store.applySessionEvent(userMsg1)
+
+        let userMessages = store.sessionDetailsById["sess-1"]?.transcript.filter {
+            if case .userMessage = $0.kind { return true }
+            return false
+        } ?? []
+        #expect(userMessages.count == 1)
+        #expect(store.sessionDetailsById["sess-1"]?.activeDraft?.text == "Recovered partial reply")
+
+        // 3. Turn 1 completes -> Turn 2 starts from queue
+        let turn1Done = KotoEventFrame(
+            channel: "session:sess-1",
+            event: "session.turn.completed",
+            seq: 4,
+            epochId: "epoch-1",
+            timestamp: "2026-12-10T10:00:05Z",
+            payload: try KotoJSONCodec.encodeToObject(
+                KotoSessionTurnEndedPayload(
+                    sessionId: "sess-1",
+                    turnId: "turn-1",
+                    status: .completed,
+                    stopReason: "end_turn",
+                    completedAt: "2026-12-10T10:00:05Z"
+                )
+            )
+        )
+        let turn2Started = KotoEventFrame(
+            channel: "session:sess-1",
+            event: "session.turn.started",
+            seq: 5,
+            epochId: "epoch-1",
+            timestamp: "2026-12-10T10:00:06Z",
+            payload: try KotoJSONCodec.encodeToObject(
+                KotoSessionTurnStartedPayload(sessionId: "sess-1", turnId: "turn-2", startedAt: "2026-12-10T10:00:06Z")
+            )
+        )
+        store.applySessionEvent(turn1Done)
+        store.applySessionEvent(turn2Started)
+
+        #expect(store.sessionDetailsById["sess-1"]?.activeTurn?.turnId == "turn-2")
+        #expect(store.sessionDetailsById["sess-1"]?.queuedTurns.isEmpty == true)
+        #expect(store.sessionDetailsById["sess-1"]?.activeDraft == nil)
+    }
 }

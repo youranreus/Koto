@@ -17,7 +17,11 @@ final class KotoMacWorkbenchModel {
 
     var draftProjectId: String?
     var draftHarnessId: KotoHarnessId = .antigravity
+    var draftRuntimeMode: KotoRuntimeMode = .approvalRequired
+    var draftInteractionMode: KotoInteractionMode = .`default`
     var isSubmitting: Bool = false
+    var isUpdatingStrategy: Bool = false
+    var inFlightRuntimeRequestIds: Set<String> = []
     var inlineErrorMessage: String?
 
     init(store: KotoStore) {
@@ -78,12 +82,45 @@ final class KotoMacWorkbenchModel {
         set { store.setComposerDraft(newValue, for: composerTarget.draftKey) }
     }
 
+    var effectiveMaxRuntimeMode: KotoRuntimeMode {
+        KotoStrategyPolicy.effectiveMaxRuntimeMode(
+            machineMax: store.machineConfig?.maxRuntimeMode,
+            projectMax: selectedProject?.maxRuntimeMode,
+            origin: selectedSession?.origin ?? .user,
+            mindMax: store.machineConfig?.mindMaxRuntimeMode
+        )
+    }
+
+    var activeRuntimeMode: KotoRuntimeMode {
+        let raw = selectedSession?.runtimeMode ?? draftRuntimeMode
+        return KotoStrategyPolicy.clamped(raw, ceiling: effectiveMaxRuntimeMode)
+    }
+
+    var activeInteractionMode: KotoInteractionMode {
+        selectedSession?.interactionMode ?? draftInteractionMode
+    }
+
+    var queuedTurns: [KotoSessionTurn] {
+        activeSessionDetail?.queuedTurns ?? []
+    }
+
+    var queuedTurnCount: Int {
+        max(queuedTurns.count, selectedSession?.queuedTurnCount ?? 0)
+    }
+
+    var supportsSteerTurn: Bool {
+        selectedSession?.capabilities.steerTurn ?? false
+    }
+
     var composerGate: KotoComposerGateState {
         KotoComposerGateState.evaluate(
             connectionState: store.connectionState,
             draftText: currentDraftText,
             target: composerTarget,
-            isSubmitting: isSubmitting
+            isSubmitting: isSubmitting,
+            isRunningTurn: isActiveSessionRunning,
+            supportsSteerTurn: supportsSteerTurn,
+            queuedTurnCount: queuedTurnCount
         )
     }
 
@@ -198,9 +235,15 @@ final class KotoMacWorkbenchModel {
                     }
                     let draftKey = composerTarget.draftKey
                     let rawDraft = currentDraftText
+                    let clampedRuntimeMode = KotoStrategyPolicy.clamped(
+                        draftRuntimeMode,
+                        ceiling: effectiveMaxRuntimeMode
+                    )
                     let session = try await store.createSession(
                         projectId: projectId,
                         harnessId: draftHarnessId,
+                        runtimeMode: clampedRuntimeMode,
+                        interactionMode: draftInteractionMode,
                         prompt: nil
                     )
                     // Transfer the draft to the newly created session so mid-flight failures
@@ -241,24 +284,72 @@ final class KotoMacWorkbenchModel {
         }
     }
 
+    func updateStrategy(
+        runtimeMode: KotoRuntimeMode? = nil,
+        interactionMode: KotoInteractionMode? = nil
+    ) {
+        let ceiling = effectiveMaxRuntimeMode
+        if let runtimeMode, !KotoStrategyPolicy.isAllowed(runtimeMode, ceiling: ceiling) {
+            return
+        }
+
+        if let session = selectedSession {
+            guard !store.isReadOnly, !isUpdatingStrategy else { return }
+            let targetRuntime = runtimeMode ?? session.runtimeMode
+            let targetInteraction = interactionMode ?? session.interactionMode
+            guard targetRuntime != session.runtimeMode || targetInteraction != session.interactionMode else {
+                return
+            }
+            inlineErrorMessage = nil
+            isUpdatingStrategy = true
+            Task {
+                defer { isUpdatingStrategy = false }
+                do {
+                    _ = try await store.updateSessionStrategy(
+                        sessionId: session.sessionId,
+                        runtimeMode: runtimeMode,
+                        interactionMode: interactionMode
+                    )
+                } catch {
+                    inlineErrorMessage = "切换策略失败：\(error.localizedDescription)"
+                }
+            }
+        } else {
+            if let runtimeMode {
+                draftRuntimeMode = KotoStrategyPolicy.clamped(runtimeMode, ceiling: ceiling)
+            }
+            if let interactionMode {
+                draftInteractionMode = interactionMode
+            }
+        }
+    }
+
     func respondToRuntimeRequest(
         _ request: KotoRuntimeRequest,
         decision: KotoRuntimeRequestDecision,
-        optionId: String? = nil
+        optionId: String? = nil,
+        responsePayload: [String: KotoJSONValue]? = nil
     ) {
-        guard !store.isReadOnly else { return }
+        guard !store.isReadOnly, !inFlightRuntimeRequestIds.contains(request.requestId) else { return }
         inlineErrorMessage = nil
+        inFlightRuntimeRequestIds.insert(request.requestId)
         Task {
+            defer { inFlightRuntimeRequestIds.remove(request.requestId) }
             do {
                 try await store.respondToRuntimeRequest(
                     sessionId: request.sessionId,
                     requestId: request.requestId,
                     decision: decision,
-                    selectedOptionId: optionId
+                    selectedOptionId: optionId,
+                    responsePayload: responsePayload
                 )
             } catch {
                 inlineErrorMessage = "处理审批请求失败：\(error.localizedDescription)"
             }
         }
+    }
+
+    func dismissTransientNotice() {
+        store.clearNotice()
     }
 }

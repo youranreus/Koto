@@ -23,7 +23,18 @@ struct KotoSessionCanvasView: View {
                 .padding(.top, KotoDesignTokens.Spacing.md)
                 .padding(.leading, KotoDesignTokens.Spacing.lg)
                 .padding(.trailing, KotoDesignTokens.Spacing.lg)
+
+            if let notice = model.store.transientNotice {
+                HStack {
+                    Spacer(minLength: 0)
+                    transientNoticeToast(notice)
+                }
+                .padding(.top, KotoDesignTokens.Spacing.md)
+                .padding(.trailing, KotoDesignTokens.Spacing.lg)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
         }
+        .animation(.easeInOut(duration: 0.2), value: model.store.transientNotice)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             HStack {
                 Spacer(minLength: 0)
@@ -92,6 +103,36 @@ struct KotoSessionCanvasView: View {
         return "新建 Coding Session"
     }
 
+    private func transientNoticeToast(_ notice: TransientNotice) -> some View {
+        HStack(spacing: KotoDesignTokens.Spacing.sm) {
+            Image(systemName: "info.circle.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(KotoDesignTokens.accentColor)
+            Text(notice.message)
+                .font(KotoDesignTokens.Typography.caption)
+                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                .lineLimit(1)
+            Button {
+                model.dismissTransientNotice()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+            }
+            .buttonStyle(.plain)
+            .help("关闭提示")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .kotoFloatingControlGlass(interactive: true)
+        .task(id: notice.message) {
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled && model.store.transientNotice == notice {
+                model.dismissTransientNotice()
+            }
+        }
+    }
+
     // MARK: - Active Coding Session Stream
 
     private func sessionStream(for session: KotoCodingSession) -> some View {
@@ -117,9 +158,15 @@ struct KotoSessionCanvasView: View {
                     ForEach(timeline.pendingRuntimeRequests, id: \.requestId) { request in
                         KotoRuntimeRequestCardView(
                             request: request,
-                            isReadOnly: model.store.isReadOnly
-                        ) { decision, optionId in
-                            model.respondToRuntimeRequest(request, decision: decision, optionId: optionId)
+                            isReadOnly: model.store.isReadOnly,
+                            isSubmitting: model.inFlightRuntimeRequestIds.contains(request.requestId)
+                        ) { decision, optionId, responsePayload in
+                            model.respondToRuntimeRequest(
+                                request,
+                                decision: decision,
+                                optionId: optionId,
+                                responsePayload: responsePayload
+                            )
                         }
                         .id("runtime-req-\(request.requestId)")
                     }

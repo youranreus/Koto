@@ -1106,4 +1106,133 @@ describe("Runtime Request suspension, atomic CAS approval, and policy ceiling (#
 
     await client.conn.close();
   });
+
+  it("completes full M1 loop: create session -> stream -> request_permission suspend & approve -> persist -> disconnect & reconnect replay with zero lost events", async () => {
+    const baseDir = makeTempDir("koto-m1-e2e-daemon-");
+    const projectDir = makeTempDir("koto-m1-e2e-proj-");
+
+    const daemon = new MachineDaemon({
+      baseDir,
+      port: 0,
+      acpOptions: { command: process.execPath, args: [FAKE_ACP_SCRIPT] },
+      shellCapturer: async () => ({}),
+    });
+    daemons.push(daemon);
+    const discovery = await daemon.start();
+
+    const client1 = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+    const reg = (await client1.mux.request("project.register", {
+      rootPath: projectDir,
+      name: "M1LoopProject",
+    })) as { project: { projectId: string } };
+
+    const created = (await client1.mux.request(
+      "session.create",
+      {
+        projectId: reg.project.projectId,
+        harnessId: "acp",
+        title: "M1 Full Acceptance Loop",
+      },
+      { clientActionId: "m1-e2e-create" },
+    )) as SessionCreateResult;
+    const sessionId = created.session.sessionId;
+
+    const eventsBeforeDisconnect: EventFrame[] = [];
+    const ephemeralsBeforeDisconnect: Array<{ event: string }> = [];
+    client1.mux.onEvent((ev) => {
+      if (ev.channel === sessionChannel(sessionId)) {
+        eventsBeforeDisconnect.push(ev);
+      }
+    });
+    client1.mux.onEphemeral((ep) => {
+      if (ep.channel === sessionChannel(sessionId)) {
+        ephemeralsBeforeDisconnect.push({ event: ep.event });
+      }
+    });
+    await client1.mux.subscribe({
+      id: "sub-m1-e2e-1",
+      channel: sessionChannel(sessionId),
+      epochId: discovery.epochId,
+      afterSeq: 0,
+    });
+
+    // Trigger turn that suspends on session/request_permission
+    const promptRes = (await client1.mux.request(
+      "session.prompt",
+      { sessionId, prompt: "PERMISSION" },
+      { clientActionId: "m1-e2e-prompt" },
+    )) as SessionPromptResult;
+
+    await waitFor(() =>
+      eventsBeforeDisconnect.some(
+        (e) =>
+          e.event === "session.runtime_request.created" &&
+          e.payload.turnId === promptRes.turn.turnId,
+      ),
+    );
+
+    const createdReqEvent = eventsBeforeDisconnect.find(
+      (e) =>
+        e.event === "session.runtime_request.created" && e.payload.turnId === promptRes.turn.turnId,
+    );
+    const runtimeReq = createdReqEvent?.payload.request as RuntimeRequest;
+    expect(runtimeReq.status).toBe("pending");
+
+    // Record seq cursor right at suspension and simulate disconnect BEFORE approval completes
+    const seqAtSuspend = Math.max(...eventsBeforeDisconnect.map((e) => e.seq));
+
+    // Approve the pending Runtime Request
+    await client1.mux.request(
+      "session.runtime_request.respond",
+      { sessionId, requestId: runtimeReq.requestId, decision: "accept" },
+      { clientActionId: "m1-e2e-approve" },
+    );
+
+    // Wait for completion on client1, then close connection
+    await waitFor(() =>
+      eventsBeforeDisconnect.some(
+        (e) => e.event === "session.turn.completed" && e.payload.turnId === promptRes.turn.turnId,
+      ),
+    );
+    const allSeqsFromClient1 = eventsBeforeDisconnect.map((e) => e.seq);
+    const finalSeq = Math.max(...allSeqsFromClient1);
+    await client1.conn.close();
+
+    // Simulate a reconnecting client resuming from seqAtSuspend (as if disconnected during approval)
+    const client2 = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+    const replayedAfterSuspend: EventFrame[] = [];
+    client2.mux.onEvent((ev) => {
+      if (ev.channel === sessionChannel(sessionId)) {
+        replayedAfterSuspend.push(ev);
+      }
+    });
+    await client2.mux.subscribe({
+      id: "sub-m1-e2e-2",
+      channel: sessionChannel(sessionId),
+      epochId: discovery.epochId,
+      afterSeq: seqAtSuspend,
+    });
+
+    await waitFor(() => replayedAfterSuspend.some((e) => e.seq === finalSeq));
+
+    // Verify contiguous replay with zero lost frames and zero duplicates
+    const expectedTailSeqs = allSeqsFromClient1.filter((s) => s > seqAtSuspend);
+    expect(replayedAfterSuspend.map((e) => e.seq)).toEqual(expectedTailSeqs);
+    expect(replayedAfterSuspend.some((e) => e.event === "session.runtime_request.resolved")).toBe(
+      true,
+    );
+    expect(replayedAfterSuspend.some((e) => e.event === "session.assistant_message")).toBe(true);
+    expect(replayedAfterSuspend.some((e) => e.event === "session.turn.completed")).toBe(true);
+
+    // Verify persisted snapshot has zero ghost pending requests
+    const snap = (await client2.mux.request("session.snapshot", {
+      sessionId,
+    })) as SessionSnapshot;
+    expect(snap.pendingRuntimeRequests).toHaveLength(0);
+    expect(snap.session.status).toBe("idle");
+    expect(snap.session.pendingRuntimeRequestCount).toBe(0);
+    expect(snap.sessionSeq).toBe(finalSeq);
+
+    await client2.conn.close();
+  });
 });

@@ -99,6 +99,108 @@ public enum KotoSessionSidebarGrouper: Sendable {
     }
 }
 
+// MARK: - Dual-Axis Strategy Policy & Ceiling Enforcement
+
+public enum KotoStrategyPolicy: Sendable {
+    public static let allRuntimeModes: [KotoRuntimeMode] = [
+        .approvalRequired,
+        .autoAcceptEdits,
+        .auto,
+        .fullAccess,
+    ]
+
+    public static let allInteractionModes: [KotoInteractionMode] = [
+        .`default`,
+        .plan,
+    ]
+
+    public static func rank(of mode: KotoRuntimeMode) -> Int {
+        switch mode {
+        case .approvalRequired: return 0
+        case .autoAcceptEdits: return 1
+        case .auto: return 2
+        case .fullAccess: return 3
+        case .unknown: return Int.max
+        }
+    }
+
+    /// Computes the effective maximum `RuntimeMode` allowed by the Machine and Project ceilings.
+    /// Fails closed to `.approvalRequired` when `machineMax` has not yet been fetched.
+    public static func effectiveMaxRuntimeMode(
+        machineMax: KotoRuntimeMode?,
+        projectMax: KotoRuntimeMode?,
+        origin: KotoSessionOrigin = .user,
+        mindMax: KotoRuntimeMode? = nil
+    ) -> KotoRuntimeMode {
+        var ceiling = normalizeOrFailClosed(machineMax)
+        if let projectMax {
+            let normalizedProject = normalizeOrFailClosed(projectMax)
+            if rank(of: normalizedProject) < rank(of: ceiling) {
+                ceiling = normalizedProject
+            }
+        }
+        if origin == .mind, let mindMax {
+            let normalizedMind = normalizeOrFailClosed(mindMax)
+            if rank(of: normalizedMind) < rank(of: ceiling) {
+                ceiling = normalizedMind
+            }
+        }
+        return ceiling
+    }
+
+    public static func isAllowed(_ mode: KotoRuntimeMode, ceiling: KotoRuntimeMode) -> Bool {
+        if case .unknown = mode { return false }
+        return rank(of: mode) <= rank(of: normalizeOrFailClosed(ceiling))
+    }
+
+    public static func clamped(_ mode: KotoRuntimeMode, ceiling: KotoRuntimeMode) -> KotoRuntimeMode {
+        let normalizedCeiling = normalizeOrFailClosed(ceiling)
+        return isAllowed(mode, ceiling: normalizedCeiling) ? mode : normalizedCeiling
+    }
+
+    public static func displayName(for mode: KotoRuntimeMode) -> String {
+        switch mode {
+        case .approvalRequired: return "需审批"
+        case .autoAcceptEdits: return "自动改文件"
+        case .auto: return "自动执行"
+        case .fullAccess: return "完全访问"
+        case .unknown(let raw): return raw
+        }
+    }
+
+    public static func shortDescription(for mode: KotoRuntimeMode) -> String {
+        switch mode {
+        case .approvalRequired: return "高危工具与命令逐项确认"
+        case .autoAcceptEdits: return "文件编辑自动批准，命令仍需确认"
+        case .auto: return "常规工具自动执行"
+        case .fullAccess: return "无拦截完全权限"
+        case .unknown(let raw): return raw
+        }
+    }
+
+    public static func displayName(for mode: KotoInteractionMode) -> String {
+        switch mode {
+        case .`default`: return "默认"
+        case .plan: return "计划"
+        case .unknown(let raw): return raw
+        }
+    }
+
+    public static func shortDescription(for mode: KotoInteractionMode) -> String {
+        switch mode {
+        case .`default`: return "直接推进实现与执行"
+        case .plan: return "先输出方案与步骤，确认后再改"
+        case .unknown(let raw): return raw
+        }
+    }
+
+    private static func normalizeOrFailClosed(_ mode: KotoRuntimeMode?) -> KotoRuntimeMode {
+        guard let mode else { return .approvalRequired }
+        if case .unknown = mode { return .approvalRequired }
+        return mode
+    }
+}
+
 // MARK: - Composer Offline / Read-Only Gating
 
 public enum KotoComposerTarget: Sendable, Equatable {
@@ -121,17 +223,20 @@ public enum KotoComposerTarget: Sendable, Equatable {
 public struct KotoComposerGateState: Sendable, Equatable {
     public let canSend: Bool
     public let isReadOnly: Bool
+    public let willQueueNextTurn: Bool
     public let offlineNotice: String?
     public let placeholder: String
 
     public init(
         canSend: Bool,
         isReadOnly: Bool,
+        willQueueNextTurn: Bool = false,
         offlineNotice: String?,
         placeholder: String
     ) {
         self.canSend = canSend
         self.isReadOnly = isReadOnly
+        self.willQueueNextTurn = willQueueNextTurn
         self.offlineNotice = offlineNotice
         self.placeholder = placeholder
     }
@@ -140,7 +245,10 @@ public struct KotoComposerGateState: Sendable, Equatable {
         connectionState: ConnectionRouterState,
         draftText: String,
         target: KotoComposerTarget,
-        isSubmitting: Bool = false
+        isSubmitting: Bool = false,
+        isRunningTurn: Bool = false,
+        supportsSteerTurn: Bool = false,
+        queuedTurnCount: Int = 0
     ) -> KotoComposerGateState {
         let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -159,11 +267,22 @@ public struct KotoComposerGateState: Sendable, Equatable {
             offlineNotice = "协议版本不兼容：\(err.message)"
         }
 
+        let willQueueNextTurn: Bool
         let placeholder: String
         switch target {
         case .existingSession:
-            placeholder = isReadOnly ? "本机 Machine 离线，输入内容将作为草稿保留…" : "继续输入指令…"
+            willQueueNextTurn = isRunningTurn && !supportsSteerTurn
+            if isReadOnly {
+                placeholder = "本机 Machine 离线，输入内容将作为草稿保留…"
+            } else if willQueueNextTurn {
+                placeholder = queuedTurnCount > 0
+                    ? "已有 \(queuedTurnCount) 条排队，继续输入将排队为下一轮…"
+                    : "回合执行中，输入消息将排队为下一轮…"
+            } else {
+                placeholder = "继续输入指令…"
+            }
         case .newSession(let projectId):
+            willQueueNextTurn = false
             if projectId == nil {
                 placeholder = "请先登记并选择本机 Project…"
             } else {
@@ -184,6 +303,7 @@ public struct KotoComposerGateState: Sendable, Equatable {
         return KotoComposerGateState(
             canSend: canSend,
             isReadOnly: isReadOnly,
+            willQueueNextTurn: willQueueNextTurn,
             offlineNotice: offlineNotice,
             placeholder: placeholder
         )
@@ -222,6 +342,7 @@ public struct KotoTimelinePresentation: Sendable, Equatable {
     public let entries: [TranscriptEntry]
     public let items: [KotoTimelineItem]
     public let activeStream: KotoActiveStreamPresentation?
+    public let queuedTurns: [KotoSessionTurn]
     public let pendingRuntimeRequests: [KotoRuntimeRequest]
 
     public static func build(
@@ -229,7 +350,13 @@ public struct KotoTimelinePresentation: Sendable, Equatable {
         session: KotoCodingSession?
     ) -> KotoTimelinePresentation {
         guard let detail else {
-            return KotoTimelinePresentation(entries: [], items: [], activeStream: nil, pendingRuntimeRequests: [])
+            return KotoTimelinePresentation(
+                entries: [],
+                items: [],
+                activeStream: nil,
+                queuedTurns: [],
+                pendingRuntimeRequests: []
+            )
         }
 
         let isTurnRunning = detail.activeTurn != nil || session?.status == .running
@@ -270,6 +397,7 @@ public struct KotoTimelinePresentation: Sendable, Equatable {
             entries: detail.transcript,
             items: groupedItems,
             activeStream: activeStream,
+            queuedTurns: detail.queuedTurns,
             pendingRuntimeRequests: detail.pendingRuntimeRequests
         )
     }
