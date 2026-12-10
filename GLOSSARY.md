@@ -43,3 +43,7 @@ _Avoid_: Migration, Transfer, Sync Session
 **Dispatch Proposal**:
 当 **Mind** 请求向目标 **Machine** 的 **Project** 发起、续写、**Handoff** 或中断 **Coding Session** 且受策略约束需人工审批时，由 **Hub** 持久化生成的带时效异步授权单，供用户在 **Client** 上审阅、微调参数并批准或拒绝。
 _Avoid_: Approval Ticket, Action Request, Pending Command
+
+**Runtime Request**:
+当某条 **Coding Session** 内的 **Harness** 尝试执行受策略限制的工具调用、高危命令或发起结构化追问时，由所属 **Machine** 实时挂起并推送至各在线 **Client** 的会话内交互审批单（独立于跨机派发层的 **Dispatch Proposal**）。
+_Avoid_: Tool Prompt, Permission Popup, Elicitation Dialog
