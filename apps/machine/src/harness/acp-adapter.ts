@@ -26,6 +26,7 @@ import type {
   HarnessSessionHandle,
   HarnessToolCallUpdate,
 } from "./adapter.ts";
+import { asRecord } from "./shared.ts";
 
 export interface AcpHarnessAdapterOptions {
   readonly harnessId?: HarnessId;
@@ -68,12 +69,6 @@ export function createDefaultAcpCapabilities(): HarnessCapabilities {
     embeddedContext: true,
     rewindCheckpoint: false,
   });
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 function deriveCapabilitiesFromInitialize(initResult: unknown): HarnessCapabilities {

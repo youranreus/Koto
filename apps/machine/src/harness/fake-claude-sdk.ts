@@ -3,10 +3,21 @@ import type {
   Options as ClaudeSdkOptions,
   PermissionMode as ClaudeSdkPermissionMode,
   Query as ClaudeSdkQuery,
+  SDKControlSetPermissionModeResponse,
   SDKMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { ClaudeQueryFn } from "./claude-adapter.ts";
+
+export interface FakeClaudeSdkOptions {
+  readonly onSetPermissionMode?: (
+    requestedMode: ClaudeSdkPermissionMode,
+    currentMode: ClaudeSdkPermissionMode,
+  ) =>
+    | Promise<SDKControlSetPermissionModeResponse | undefined>
+    | SDKControlSetPermissionModeResponse
+    | undefined;
+}
 
 export interface FakeClaudeSdkRecorder {
   readonly queryFn: ClaudeQueryFn;
@@ -59,7 +70,7 @@ function extractPromptText(msg: SDKUserMessage): string {
  * In-process Fake Claude Agent SDK implementing the exact `ClaudeQueryFn` / `Query`
  * streaming-input contract for cross-adapter conformance tests and unit tests.
  */
-export function createFakeClaudeSdk(): FakeClaudeSdkRecorder {
+export function createFakeClaudeSdk(fakeOptions: FakeClaudeSdkOptions = {}): FakeClaudeSdkRecorder {
   const capturedOptions: ClaudeSdkOptions[] = [];
   const permissionModeHistory: ClaudeSdkPermissionMode[] = [];
   const interruptCalls: number[] = [];
@@ -154,6 +165,18 @@ export function createFakeClaudeSdk(): FakeClaudeSdkRecorder {
         session_id: sessionId,
       }) as unknown as SDKMessage;
 
+    const emitSingleTextTurn = (messageId: string, text: string) => {
+      emit(makeStreamEvent({ type: "message_start", message: { id: messageId } }));
+      emit(
+        makeStreamEvent({
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text },
+        }),
+      );
+      emit(makeResultSuccess(text));
+    };
+
     const runTurn = async (promptText: string) => {
       const turnController = new AbortController();
       activeTurnController = turnController;
@@ -217,15 +240,7 @@ export function createFakeClaudeSdk(): FakeClaudeSdkRecorder {
               : { behavior: "deny" as const, message: "No handler" };
 
           const summary = `PERMISSION_TWICE=${first?.behavior ?? "deny"},${second?.behavior ?? "deny"}`;
-          emit(makeStreamEvent({ type: "message_start", message: { id: "msg-perm-twice" } }));
-          emit(
-            makeStreamEvent({
-              type: "content_block_delta",
-              index: 0,
-              delta: { type: "text_delta", text: summary },
-            }),
-          );
-          emit(makeResultSuccess(summary));
+          emitSingleTextTurn("msg-perm-twice", summary);
           return;
         }
 
@@ -246,16 +261,7 @@ export function createFakeClaudeSdk(): FakeClaudeSdkRecorder {
                 )
               : { behavior: "deny" as const, message: "No handler" };
 
-          const text = `PERMISSION_OUTCOME=${res?.behavior ?? "deny"}`;
-          emit(makeStreamEvent({ type: "message_start", message: { id: "msg-perm" } }));
-          emit(
-            makeStreamEvent({
-              type: "content_block_delta",
-              index: 0,
-              delta: { type: "text_delta", text },
-            }),
-          );
-          emit(makeResultSuccess(text));
+          emitSingleTextTurn("msg-perm", `PERMISSION_OUTCOME=${res?.behavior ?? "deny"}`);
           return;
         }
 
@@ -281,16 +287,30 @@ export function createFakeClaudeSdk(): FakeClaudeSdkRecorder {
                 : { behavior: "deny" as const, message: "No handler" };
             outcome = res?.behavior ?? "deny";
           }
-          const text = `FILE_APPROVAL=${outcome}`;
-          emit(makeStreamEvent({ type: "message_start", message: { id: "msg-file" } }));
-          emit(
-            makeStreamEvent({
-              type: "content_block_delta",
-              index: 0,
-              delta: { type: "text_delta", text },
-            }),
-          );
-          emit(makeResultSuccess(text));
+          emitSingleTextTurn("msg-file", `FILE_APPROVAL=${outcome}`);
+          return;
+        }
+
+        if (promptText.includes("MULTI_BLOCK_ASSISTANT")) {
+          emit({
+            type: "assistant",
+            message: {
+              id: "msg-multi-block",
+              role: "assistant",
+              model: "claude-sonnet-4-5",
+              content: [
+                { type: "thinking", thinking: "Step 1. " },
+                { type: "text", text: "Part A. " },
+                { type: "thinking", thinking: "Step 2." },
+                { type: "text", text: "Part B." },
+              ],
+              stop_reason: "end_turn",
+            },
+            parent_tool_use_id: null,
+            uuid: randomUUID(),
+            session_id: sessionId,
+          } as unknown as SDKMessage);
+          emit(makeResultSuccess("Part A. Part B."));
           return;
         }
 
@@ -513,9 +533,17 @@ export function createFakeClaudeSdk(): FakeClaudeSdkRecorder {
       return undefined;
     };
     fakeQuery.setPermissionMode = async (mode: ClaudeSdkPermissionMode) => {
+      if (fakeOptions.onSetPermissionMode !== undefined) {
+        const res = await fakeOptions.onSetPermissionMode(mode, currentPermissionMode);
+        if (res?.mode !== undefined) {
+          currentPermissionMode = res.mode;
+          permissionModeHistory.push(res.mode);
+        }
+        return res;
+      }
       currentPermissionMode = mode;
       permissionModeHistory.push(mode);
-      return undefined;
+      return { mode: currentPermissionMode };
     };
     fakeQuery.close = () => {
       closed = true;

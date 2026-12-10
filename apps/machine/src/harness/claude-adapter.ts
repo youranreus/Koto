@@ -28,7 +28,6 @@ import {
   type HarnessCreateSessionInput,
   type HarnessPermissionDecision,
   type HarnessPermissionHandler,
-  type HarnessPermissionOption,
   type HarnessPermissionRequest,
   HarnessProcessCrashError,
   type HarnessPromptCallbacks,
@@ -37,6 +36,7 @@ import {
   type HarnessResumeSessionInput,
   type HarnessSessionHandle,
 } from "./adapter.ts";
+import { asRecord, buildStandardApprovalOptions } from "./shared.ts";
 
 export type ClaudeQueryFn = (params: {
   prompt: string | AsyncIterable<SDKUserMessage>;
@@ -128,6 +128,7 @@ interface ActiveClaudeSession {
   runtimeMode: RuntimeMode;
   interactionMode: InteractionMode;
   appliedPermissionMode: ClaudeSdkPermissionMode;
+  appliedAllowDangerouslySkipPermissions: boolean;
   readonly capabilities: HarnessCapabilities;
   readonly inputQueue: AsyncPushQueue<SDKUserMessage>;
   readonly sdkQuery: ClaudeSdkQuery;
@@ -205,12 +206,6 @@ export function deriveClaudePermissionPolicy(
   }
 }
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
 function toJsonValue(value: unknown): JsonValue | undefined {
   if (value === undefined) {
     return undefined;
@@ -266,37 +261,16 @@ function formatClaudeToolTitle(toolName: string, input: Record<string, unknown> 
   return toolName.length > 0 ? toolName : "Tool call";
 }
 
-function buildStandardApprovalOptions(): HarnessPermissionOption[] {
-  return [
-    { optionId: "accept", name: "Allow Once", kind: "allow_once", decision: "accept" },
-    {
-      optionId: "acceptForSession",
-      name: "Allow for Session",
-      kind: "allow_session",
-      decision: "acceptForSession",
-    },
-    {
-      optionId: "acceptAlways",
-      name: "Allow Always",
-      kind: "allow_always",
-      decision: "acceptAlways",
-    },
-    { optionId: "decline", name: "Decline", kind: "reject_once", decision: "decline" },
-  ];
-}
-
-function mapDecisionToClaudePermissionResult(
+function buildClaudePermissionResult(
   decision: HarnessPermissionDecision,
   input: Record<string, unknown>,
   suggestions?: Parameters<CanUseTool>[2]["suggestions"],
-  toolUseID?: string,
 ): ClaudeSdkPermissionResult {
   if (decision.outcome === "cancelled") {
     return {
       behavior: "deny",
       message: "Permission request cancelled",
       interrupt: true,
-      ...(toolUseID !== undefined ? { toolUseID } : {}),
     };
   }
 
@@ -305,7 +279,6 @@ function mapDecisionToClaudePermissionResult(
       return {
         behavior: "allow",
         updatedInput: input,
-        ...(toolUseID !== undefined ? { toolUseID } : {}),
       };
     }
     return {
@@ -313,7 +286,6 @@ function mapDecisionToClaudePermissionResult(
       message:
         decision.action === "cancel" ? "Permission request cancelled" : "User declined permission",
       ...(decision.action === "cancel" ? { interrupt: true } : {}),
-      ...(toolUseID !== undefined ? { toolUseID } : {}),
     };
   }
 
@@ -323,9 +295,20 @@ function mapDecisionToClaudePermissionResult(
       return {
         behavior: "allow",
         updatedInput: input,
-        ...(toolUseID !== undefined ? { toolUseID } : {}),
       };
     case "acceptForSession":
+      return {
+        behavior: "allow",
+        updatedInput: input,
+        ...(suggestions !== undefined && suggestions.length > 0
+          ? {
+              updatedPermissions: suggestions.map((suggestion) => ({
+                ...suggestion,
+                destination: "session" as const,
+              })),
+            }
+          : {}),
+      };
     case "acceptAlways":
       return {
         behavior: "allow",
@@ -333,21 +316,28 @@ function mapDecisionToClaudePermissionResult(
         ...(suggestions !== undefined && suggestions.length > 0
           ? { updatedPermissions: suggestions }
           : {}),
-        ...(toolUseID !== undefined ? { toolUseID } : {}),
       };
     case "decline":
       return {
         behavior: "deny",
         message: "User declined permission",
-        ...(toolUseID !== undefined ? { toolUseID } : {}),
       };
     default:
       return {
         behavior: "deny",
         message: "Permission declined",
-        ...(toolUseID !== undefined ? { toolUseID } : {}),
       };
   }
+}
+
+export function mapDecisionToClaudePermissionResult(
+  decision: HarnessPermissionDecision,
+  input: Record<string, unknown>,
+  suggestions?: Parameters<CanUseTool>[2]["suggestions"],
+  toolUseID?: string,
+): ClaudeSdkPermissionResult {
+  const result = buildClaudePermissionResult(decision, input, suggestions);
+  return toolUseID !== undefined ? { ...result, toolUseID } : result;
 }
 
 function extractTokenUsageFromResult(
@@ -437,23 +427,46 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
     input: HarnessPromptInput,
     callbacks: HarnessPromptCallbacks,
   ): Promise<HarnessPromptResult> {
-    const session = this.sessions.get(input.sessionId);
+    let session = this.sessions.get(input.sessionId);
     if (session === undefined || !session.alive) {
       throw new Error(`Claude session "${input.sessionId}" is not loaded`);
     }
 
-    session.runtimeMode = input.runtimeMode;
-    session.interactionMode = input.interactionMode;
-
     const nextPolicy = deriveClaudePermissionPolicy(input.runtimeMode, input.interactionMode);
-    if (nextPolicy.permissionMode !== session.appliedPermissionMode) {
+    const needsBypassUpgrade =
+      nextPolicy.allowDangerouslySkipPermissions && !session.appliedAllowDangerouslySkipPermissions;
+    const needsModeChange = nextPolicy.permissionMode !== session.appliedPermissionMode;
+
+    if (needsBypassUpgrade) {
+      // Cannot dynamically enable allowDangerouslySkipPermissions on an already-spawned CLI
+      session = await this.recycleSessionWithPolicy(
+        session,
+        input.runtimeMode,
+        input.interactionMode,
+      );
+    } else if (needsModeChange) {
+      let applied = false;
       try {
-        await session.sdkQuery.setPermissionMode(nextPolicy.permissionMode);
-        session.appliedPermissionMode = nextPolicy.permissionMode;
+        const response = await session.sdkQuery.setPermissionMode(nextPolicy.permissionMode);
+        const effectiveMode = response?.mode;
+        if (effectiveMode === undefined || effectiveMode === nextPolicy.permissionMode) {
+          session.appliedPermissionMode = nextPolicy.permissionMode;
+          applied = true;
+        }
       } catch {
-        // Best-effort update if underlying CLI does not support dynamic mode change
+        // Refused or unsupported by underlying CLI; recycle via resume to enforce policy strictly
+      }
+      if (!applied) {
+        session = await this.recycleSessionWithPolicy(
+          session,
+          input.runtimeMode,
+          input.interactionMode,
+        );
       }
     }
+
+    session.runtimeMode = input.runtimeMode;
+    session.interactionMode = input.interactionMode;
 
     let turn!: ActiveClaudeTurn;
     const turnPromise = new Promise<HarnessPromptResult>((resolve, reject) => {
@@ -547,6 +560,34 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
   async dispose(): Promise<void> {
     const sessionIds = [...this.sessions.keys()];
     await Promise.allSettled(sessionIds.map((id) => this.unloadSession(id)));
+  }
+
+  private async recycleSessionWithPolicy(
+    session: ActiveClaudeSession,
+    runtimeMode: RuntimeMode,
+    interactionMode: InteractionMode,
+  ): Promise<ActiveClaudeSession> {
+    await this.openSession(
+      {
+        sessionId: session.sessionId,
+        cwd: session.cwd,
+        runtimeMode,
+        interactionMode,
+        ...(session.onProcessExit !== undefined ? { onProcessExit: session.onProcessExit } : {}),
+        ...(session.sessionPermissionHandler !== undefined
+          ? { onPermissionRequest: session.sessionPermissionHandler }
+          : {}),
+      },
+      session.harnessSessionId,
+      true,
+    );
+    const reopened = this.sessions.get(session.sessionId);
+    if (reopened === undefined || !reopened.alive) {
+      throw new Error(
+        `Failed to reopen Claude session "${session.sessionId}" with updated permission policy`,
+      );
+    }
+    return reopened;
   }
 
   private async openSession(
@@ -696,6 +737,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       runtimeMode: input.runtimeMode,
       interactionMode: input.interactionMode,
       appliedPermissionMode: policy.permissionMode,
+      appliedAllowDangerouslySkipPermissions: policy.allowDangerouslySkipPermissions,
       capabilities,
       inputQueue,
       sdkQuery,
@@ -911,14 +953,19 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         return;
       }
 
+      const hadStreamedText = turn.streamedTextInCurrentMessage;
+      const hadStreamedThinking = turn.streamedThinkingInCurrentMessage;
+      let emittedTextInMessage = false;
+      let emittedThinkingInMessage = false;
+
       for (const rawBlock of content) {
         const block = asRecord(rawBlock);
         if (block === null) {
           continue;
         }
         if (block.type === "text" && typeof block.text === "string" && block.text.length > 0) {
-          if (!turn.streamedTextInCurrentMessage) {
-            turn.streamedTextInCurrentMessage = true;
+          if (!hadStreamedText) {
+            emittedTextInMessage = true;
             turn.emittedAnyText = true;
             turn.callbacks.onTextDelta(block.text);
           }
@@ -927,8 +974,8 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
           typeof block.thinking === "string" &&
           block.thinking.length > 0
         ) {
-          if (!turn.streamedThinkingInCurrentMessage) {
-            turn.streamedThinkingInCurrentMessage = true;
+          if (!hadStreamedThinking) {
+            emittedThinkingInMessage = true;
             turn.callbacks.onThinkingDelta(block.thinking);
           }
         } else if (block.type === "tool_use") {
@@ -962,6 +1009,13 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
             });
           }
         }
+      }
+
+      if (emittedTextInMessage) {
+        turn.streamedTextInCurrentMessage = true;
+      }
+      if (emittedThinkingInMessage) {
+        turn.streamedThinkingInCurrentMessage = true;
       }
       return;
     }

@@ -31,6 +31,7 @@ import {
   ClaudeHarnessAdapter,
   createDefaultClaudeCapabilities,
   deriveClaudePermissionPolicy,
+  mapDecisionToClaudePermissionResult,
 } from "./claude-adapter.ts";
 import { CodexHarnessAdapter, DEFAULT_CODEX_ARGS, deriveCodexPolicy } from "./codex-adapter.ts";
 import { createFakeClaudeSdk } from "./fake-claude-sdk.ts";
@@ -985,6 +986,260 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
       await waitFor(() => events.find((e) => e.event === "session.turn.completed"));
       const declinedAssistant = events.find((e) => e.event === "session.assistant_message");
       expect(declinedAssistant?.payload.text).toBe("FILE_APPROVAL=deny");
+    });
+
+    it("recycles session via resume when setPermissionMode throws, mismatches, or upgrades to bypassPermissions", async () => {
+      // 1. setPermissionMode throws on tightening full-access -> approval-required
+      const refusingSdk = createFakeClaudeSdk({
+        onSetPermissionMode: () => {
+          throw new Error("Dynamic permissionMode change refused");
+        },
+      });
+      const refusingAdapter = new ClaudeHarnessAdapter({ queryFn: refusingSdk.queryFn });
+      cleanups.push(async () => {
+        await refusingAdapter.dispose();
+      });
+
+      const handle1 = await refusingAdapter.createSession({
+        sessionId: "sess-refuse-tighten",
+        cwd: process.cwd(),
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      expect(refusingSdk.capturedOptions).toHaveLength(1);
+      expect(refusingSdk.capturedOptions[0]?.permissionMode).toBe("bypassPermissions");
+      expect(refusingSdk.capturedOptions[0]?.allowDangerouslySkipPermissions).toBe(true);
+
+      let permissionRequested = false;
+      const text1: string[] = [];
+      await refusingAdapter.prompt(
+        {
+          sessionId: "sess-refuse-tighten",
+          harnessSessionId: handle1.harnessSessionId,
+          prompt: "FILE_APPROVAL",
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+        },
+        {
+          onTextDelta: (d) => text1.push(d),
+          onThinkingDelta: () => {},
+          onToolCall: () => {},
+          onToolCallUpdate: () => {},
+          onPermissionRequest: async () => {
+            permissionRequested = true;
+            return { outcome: "selected", optionId: "decline", decision: "decline" };
+          },
+        },
+      );
+      expect(refusingSdk.capturedOptions).toHaveLength(2);
+      expect(refusingSdk.capturedOptions[1]?.resume).toBe(handle1.harnessSessionId);
+      expect(refusingSdk.capturedOptions[1]?.permissionMode).toBe("default");
+      expect(refusingSdk.capturedOptions[1]?.allowDangerouslySkipPermissions).toBeUndefined();
+      expect(permissionRequested).toBe(true);
+      expect(text1.join("")).toBe("FILE_APPROVAL=deny");
+
+      // 2. setPermissionMode resolves to a mismatched effective mode (full-access -> plan)
+      const mismatchSdk = createFakeClaudeSdk({
+        onSetPermissionMode: (_requested, current) => ({ mode: current }),
+      });
+      const mismatchAdapter = new ClaudeHarnessAdapter({ queryFn: mismatchSdk.queryFn });
+      cleanups.push(async () => {
+        await mismatchAdapter.dispose();
+      });
+
+      const handle2 = await mismatchAdapter.createSession({
+        sessionId: "sess-mismatch-plan",
+        cwd: process.cwd(),
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      await mismatchAdapter.prompt(
+        {
+          sessionId: "sess-mismatch-plan",
+          harnessSessionId: handle2.harnessSessionId,
+          prompt: "Hello in plan mode",
+          runtimeMode: "full-access",
+          interactionMode: "plan",
+        },
+        {
+          onTextDelta: () => {},
+          onThinkingDelta: () => {},
+          onToolCall: () => {},
+          onToolCallUpdate: () => {},
+        },
+      );
+      expect(mismatchSdk.capturedOptions).toHaveLength(2);
+      expect(mismatchSdk.capturedOptions[1]?.resume).toBe(handle2.harnessSessionId);
+      expect(mismatchSdk.capturedOptions[1]?.permissionMode).toBe("plan");
+      expect(mismatchSdk.capturedOptions[1]?.allowDangerouslySkipPermissions).toBeUndefined();
+
+      // 3. Upgrade approval-required -> full-access recycles with allowDangerouslySkipPermissions
+      const upgradeSdk = createFakeClaudeSdk();
+      const upgradeAdapter = new ClaudeHarnessAdapter({ queryFn: upgradeSdk.queryFn });
+      cleanups.push(async () => {
+        await upgradeAdapter.dispose();
+      });
+
+      const handle3 = await upgradeAdapter.createSession({
+        sessionId: "sess-upgrade-bypass",
+        cwd: process.cwd(),
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+      });
+      expect(upgradeSdk.capturedOptions[0]?.allowDangerouslySkipPermissions).toBeUndefined();
+
+      const text3: string[] = [];
+      await upgradeAdapter.prompt(
+        {
+          sessionId: "sess-upgrade-bypass",
+          harnessSessionId: handle3.harnessSessionId,
+          prompt: "FILE_APPROVAL",
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        },
+        {
+          onTextDelta: (d) => text3.push(d),
+          onThinkingDelta: () => {},
+          onToolCall: () => {},
+          onToolCallUpdate: () => {},
+        },
+      );
+      expect(upgradeSdk.capturedOptions).toHaveLength(2);
+      expect(upgradeSdk.capturedOptions[1]?.resume).toBe(handle3.harnessSessionId);
+      expect(upgradeSdk.capturedOptions[1]?.permissionMode).toBe("bypassPermissions");
+      expect(upgradeSdk.capturedOptions[1]?.allowDangerouslySkipPermissions).toBe(true);
+      expect(text3.join("")).toBe("FILE_APPROVAL=allow");
+
+      // 4. Reopen failure rejects prompt instead of continuing under stale mode
+      let callCount = 0;
+      const baseSdk = createFakeClaudeSdk({
+        onSetPermissionMode: () => {
+          throw new Error("Refused");
+        },
+      });
+      const failingReopenAdapter = new ClaudeHarnessAdapter({
+        queryFn: (params) => {
+          callCount += 1;
+          if (callCount > 1) {
+            throw new Error("Failed to spawn resumed CLI");
+          }
+          return baseSdk.queryFn(params);
+        },
+      });
+      cleanups.push(async () => {
+        await failingReopenAdapter.dispose();
+      });
+
+      const handle4 = await failingReopenAdapter.createSession({
+        sessionId: "sess-reopen-fail",
+        cwd: process.cwd(),
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      await expect(
+        failingReopenAdapter.prompt(
+          {
+            sessionId: "sess-reopen-fail",
+            harnessSessionId: handle4.harnessSessionId,
+            prompt: "Should fail",
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+          },
+          {
+            onTextDelta: () => {},
+            onThinkingDelta: () => {},
+            onToolCall: () => {},
+            onToolCallUpdate: () => {},
+          },
+        ),
+      ).rejects.toThrow("Failed to spawn resumed CLI");
+    });
+
+    it("scopes acceptForSession suggestions to destination 'session' while preserving acceptAlways destinations", () => {
+      const suggestions = [
+        {
+          type: "addRules" as const,
+          rules: [{ toolName: "Bash", ruleContent: "echo hi" }],
+          behavior: "allow" as const,
+          destination: "userSettings" as const,
+        },
+        {
+          type: "addDirectories" as const,
+          directories: ["/tmp/work"],
+          destination: "projectSettings" as const,
+        },
+        {
+          type: "setMode" as const,
+          mode: "acceptEdits" as const,
+          destination: "localSettings" as const,
+        },
+      ];
+
+      const sessionResult = mapDecisionToClaudePermissionResult(
+        { outcome: "selected", optionId: "acceptForSession", decision: "acceptForSession" },
+        { command: "echo hi" },
+        suggestions,
+        "tool-use-1",
+      );
+      expect(sessionResult).toEqual({
+        behavior: "allow",
+        updatedInput: { command: "echo hi" },
+        updatedPermissions: [
+          { ...suggestions[0], destination: "session" },
+          { ...suggestions[1], destination: "session" },
+          { ...suggestions[2], destination: "session" },
+        ],
+        toolUseID: "tool-use-1",
+      });
+
+      const alwaysResult = mapDecisionToClaudePermissionResult(
+        { outcome: "selected", optionId: "acceptAlways", decision: "acceptAlways" },
+        { command: "echo hi" },
+        suggestions,
+        "tool-use-2",
+      );
+      expect(alwaysResult).toEqual({
+        behavior: "allow",
+        updatedInput: { command: "echo hi" },
+        updatedPermissions: suggestions,
+        toolUseID: "tool-use-2",
+      });
+    });
+
+    it("emits all text and thinking blocks from non-streamed multi-block assistant messages", async () => {
+      const fakeSdk = createFakeClaudeSdk();
+      const adapter = new ClaudeHarnessAdapter({ queryFn: fakeSdk.queryFn });
+      cleanups.push(async () => {
+        await adapter.dispose();
+      });
+
+      const handle = await adapter.createSession({
+        sessionId: "sess-multi-block",
+        cwd: process.cwd(),
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+      });
+
+      const textChunks: string[] = [];
+      const thinkingChunks: string[] = [];
+      await adapter.prompt(
+        {
+          sessionId: "sess-multi-block",
+          harnessSessionId: handle.harnessSessionId,
+          prompt: "MULTI_BLOCK_ASSISTANT",
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+        },
+        {
+          onTextDelta: (d) => textChunks.push(d),
+          onThinkingDelta: (d) => thinkingChunks.push(d),
+          onToolCall: () => {},
+          onToolCallUpdate: () => {},
+        },
+      );
+
+      expect(thinkingChunks).toEqual(["Step 1. ", "Step 2."]);
+      expect(textChunks).toEqual(["Part A. ", "Part B."]);
     });
   });
 });

@@ -60,6 +60,7 @@ import type {
   CodexTurnStartedNotification,
   CodexTurnStartResponse,
 } from "./codex-protocol.ts";
+import { asRecord, buildStandardApprovalOptions } from "./shared.ts";
 import { parseUnifiedDiffSummary } from "./unified-diff.ts";
 
 export interface CodexHarnessAdapterOptions {
@@ -122,12 +123,6 @@ export function createDefaultCodexCapabilities(): HarnessCapabilities {
     embeddedContext: true,
     rewindCheckpoint: false,
   });
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 function settlePendingTurnStart(pending: PendingTurnStart | null, turnId: string | null): void {
@@ -309,25 +304,6 @@ function normalizeThreadItemToToolCall(
     ...(rawInput !== undefined ? { rawInput } : {}),
     ...(rawOutput !== undefined ? { rawOutput } : {}),
   });
-}
-
-function buildStandardApprovalOptions(): HarnessPermissionOption[] {
-  return [
-    { optionId: "accept", name: "Allow Once", kind: "allow_once", decision: "accept" },
-    {
-      optionId: "acceptForSession",
-      name: "Allow for Session",
-      kind: "allow_session",
-      decision: "acceptForSession",
-    },
-    {
-      optionId: "acceptAlways",
-      name: "Allow Always",
-      kind: "allow_always",
-      decision: "acceptAlways",
-    },
-    { optionId: "decline", name: "Decline", kind: "reject_once", decision: "decline" },
-  ];
 }
 
 function mapDecisionToCodexApproval(
