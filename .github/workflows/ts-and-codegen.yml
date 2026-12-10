@@ -1,0 +1,54 @@
+name: TS & Codegen
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ts-and-codegen:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 26
+        uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Test
+        run: pnpm test
+
+      - name: Run protocol codegen and diff-web build
+        run: |
+          pnpm protocol:codegen
+          pnpm diff-web:build
+
+      - name: Verify zero drift on generated artifacts
+        run: |
+          git diff --exit-code
+          untracked="$(git status --porcelain packages/protocol/generated apple/Packages/KotoProtocol/Sources/KotoProtocol/Generated apple/Packages/KotoDiffWeb/Resources)"
+          if [ -n "$untracked" ]; then
+            echo "Untracked generated files detected:"
+            echo "$untracked"
+            exit 1
+          fi

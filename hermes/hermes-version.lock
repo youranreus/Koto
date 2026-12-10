@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "releaseTag": "v1.0.0",
+  "pythonVersion": "3.14",
+  "contracts": [
+    "gateway-contract.openrpc.json",
+    "control-socket.vectors.json"
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "managedBy": "koto-hub",
+  "profileMode": "single-main-profile",
+  "network": {
+    "loopbackOnly": true,
+    "externalChannelsEnabled": false
+  },
+  "kanban": {
+    "enabled": true,
+    "autoDecompose": false,
+    "reviewDispatch": false
+  }
+}

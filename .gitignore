@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+
+# Build outputs (note: committed generated protocol & diff-web artifacts are NOT ignored)
+apps/*/dist/
+packages/protocol/dist/
+packages/transport/dist/
+packages/diff-web/dist/
+*.tsbuildinfo
+
+# Apple / Xcode local build state
+apple/Packages/*/.build/
+apple/Packages/*/.swiftpm/
+apple/.build/
+apple/DerivedData/
+apple/**/*.xcuserdata/
+apple/**/xcuserdata/
+apple/**/*.xcscmblueprint
+apple/**/*.xccheckout
+
+# Hermes local runtime state
+hermes/.venv/
+hermes/**/__pycache__/
+*.pyc
+
+# OS & editor junk
+.DS_Store
+.env
+.env.local
+*.log

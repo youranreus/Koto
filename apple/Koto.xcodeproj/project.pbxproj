@@ -1,0 +1,409 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		100000010000000000000001 /* KotoMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000001 /* KotoMacApp.swift */; };
+		100000010000000000000002 /* KotoIOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000002 /* KotoIOSApp.swift */; };
+		100000010000000000000011 /* KotoProtocol in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000011 /* KotoProtocol */; };
+		100000010000000000000012 /* KotoCore in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000012 /* KotoCore */; };
+		100000010000000000000013 /* KotoDesign in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000013 /* KotoDesign */; };
+		100000010000000000000014 /* KotoDiffWeb in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000014 /* KotoDiffWeb */; };
+		100000010000000000000021 /* KotoProtocol in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000021 /* KotoProtocol */; };
+		100000010000000000000022 /* KotoCore in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000022 /* KotoCore */; };
+		100000010000000000000023 /* KotoDesign in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000023 /* KotoDesign */; };
+		100000010000000000000024 /* KotoDiffWeb in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000024 /* KotoDiffWeb */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		200000010000000000000001 /* KotoMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoMacApp.swift; sourceTree = "<group>"; };
+		200000010000000000000002 /* KotoIOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoIOSApp.swift; sourceTree = "<group>"; };
+		200000010000000000000003 /* KotoMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KotoMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		200000010000000000000004 /* KotoIOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KotoIOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		300000010000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				100000010000000000000011 /* KotoProtocol in Frameworks */,
+				100000010000000000000012 /* KotoCore in Frameworks */,
+				100000010000000000000013 /* KotoDesign in Frameworks */,
+				100000010000000000000014 /* KotoDiffWeb in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		300000010000000000000002 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				100000010000000000000021 /* KotoProtocol in Frameworks */,
+				100000010000000000000022 /* KotoCore in Frameworks */,
+				100000010000000000000023 /* KotoDesign in Frameworks */,
+				100000010000000000000024 /* KotoDiffWeb in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		400000010000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				400000010000000000000002 /* Apps */,
+				400000010000000000000005 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		400000010000000000000002 /* Apps */ = {
+			isa = PBXGroup;
+			children = (
+				400000010000000000000003 /* KotoMac */,
+				400000010000000000000004 /* KotoIOS */,
+			);
+			path = Apps;
+			sourceTree = "<group>";
+		};
+		400000010000000000000003 /* KotoMac */ = {
+			isa = PBXGroup;
+			children = (
+				200000010000000000000001 /* KotoMacApp.swift */,
+			);
+			path = KotoMac;
+			sourceTree = "<group>";
+		};
+		400000010000000000000004 /* KotoIOS */ = {
+			isa = PBXGroup;
+			children = (
+				200000010000000000000002 /* KotoIOSApp.swift */,
+			);
+			path = KotoIOS;
+			sourceTree = "<group>";
+		};
+		400000010000000000000005 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				200000010000000000000003 /* KotoMac.app */,
+				200000010000000000000004 /* KotoIOS.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		500000010000000000000001 /* KotoMac */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 900000010000000000000002 /* Build configuration list for PBXNativeTarget "KotoMac" */;
+			buildPhases = (
+				600000010000000000000001 /* Sources */,
+				300000010000000000000001 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = KotoMac;
+			packageProductDependencies = (
+				700000010000000000000011 /* KotoProtocol */,
+				700000010000000000000012 /* KotoCore */,
+				700000010000000000000013 /* KotoDesign */,
+				700000010000000000000014 /* KotoDiffWeb */,
+			);
+			productName = KotoMac;
+			productReference = 200000010000000000000003 /* KotoMac.app */;
+			productType = "com.apple.product-type.application";
+		};
+		500000010000000000000002 /* KotoIOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 900000010000000000000003 /* Build configuration list for PBXNativeTarget "KotoIOS" */;
+			buildPhases = (
+				600000010000000000000002 /* Sources */,
+				300000010000000000000002 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = KotoIOS;
+			packageProductDependencies = (
+				700000010000000000000021 /* KotoProtocol */,
+				700000010000000000000022 /* KotoCore */,
+				700000010000000000000023 /* KotoDesign */,
+				700000010000000000000024 /* KotoDiffWeb */,
+			);
+			productName = KotoIOS;
+			productReference = 200000010000000000000004 /* KotoIOS.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		800000010000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2600;
+				LastUpgradeCheck = 2600;
+			};
+			buildConfigurationList = 900000010000000000000001 /* Build configuration list for PBXProject "Koto" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 400000010000000000000001;
+			packageReferences = (
+				710000010000000000000001 /* XCLocalSwiftPackageReference "Packages/KotoProtocol" */,
+				710000010000000000000002 /* XCLocalSwiftPackageReference "Packages/KotoCore" */,
+				710000010000000000000003 /* XCLocalSwiftPackageReference "Packages/KotoDesign" */,
+				710000010000000000000004 /* XCLocalSwiftPackageReference "Packages/KotoDiffWeb" */,
+			);
+			productRefGroup = 400000010000000000000005 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				500000010000000000000001 /* KotoMac */,
+				500000010000000000000002 /* KotoIOS */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		600000010000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				100000010000000000000001 /* KotoMacApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		600000010000000000000002 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				100000010000000000000002 /* KotoIOSApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		A00000010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		A00000010000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		A00000010000000000000011 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.koto.mac;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		A00000010000000000000012 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.koto.mac;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		A00000010000000000000021 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.koto.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A00000010000000000000022 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.koto.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		900000010000000000000001 /* Build configuration list for PBXProject "Koto" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A00000010000000000000001 /* Debug */,
+				A00000010000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		900000010000000000000002 /* Build configuration list for PBXNativeTarget "KotoMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A00000010000000000000011 /* Debug */,
+				A00000010000000000000012 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		900000010000000000000003 /* Build configuration list for PBXNativeTarget "KotoIOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A00000010000000000000021 /* Debug */,
+				A00000010000000000000022 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		710000010000000000000001 /* XCLocalSwiftPackageReference "Packages/KotoProtocol" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/KotoProtocol;
+		};
+		710000010000000000000002 /* XCLocalSwiftPackageReference "Packages/KotoCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/KotoCore;
+		};
+		710000010000000000000003 /* XCLocalSwiftPackageReference "Packages/KotoDesign" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/KotoDesign;
+		};
+		710000010000000000000004 /* XCLocalSwiftPackageReference "Packages/KotoDiffWeb" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/KotoDiffWeb;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		700000010000000000000011 /* KotoProtocol */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 710000010000000000000001 /* XCLocalSwiftPackageReference "Packages/KotoProtocol" */;
+			productName = KotoProtocol;
+		};
+		700000010000000000000012 /* KotoCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 710000010000000000000002 /* XCLocalSwiftPackageReference "Packages/KotoCore" */;
+			productName = KotoCore;
+		};
+		700000010000000000000013 /* KotoDesign */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 710000010000000000000003 /* XCLocalSwiftPackageReference "Packages/KotoDesign" */;
+			productName = KotoDesign;
+		};
+		700000010000000000000014 /* KotoDiffWeb */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 710000010000000000000004 /* XCLocalSwiftPackageReference "Packages/KotoDiffWeb" */;
+			productName = KotoDiffWeb;
+		};
+		700000010000000000000021 /* KotoProtocol */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 710000010000000000000001 /* XCLocalSwiftPackageReference "Packages/KotoProtocol" */;
+			productName = KotoProtocol;
+		};
+		700000010000000000000022 /* KotoCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 710000010000000000000002 /* XCLocalSwiftPackageReference "Packages/KotoCore" */;
+			productName = KotoCore;
+		};
+		700000010000000000000023 /* KotoDesign */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 710000010000000000000003 /* XCLocalSwiftPackageReference "Packages/KotoDesign" */;
+			productName = KotoDesign;
+		};
+		700000010000000000000024 /* KotoDiffWeb */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 710000010000000000000004 /* XCLocalSwiftPackageReference "Packages/KotoDiffWeb" */;
+			productName = KotoDiffWeb;
+		};
+/* End XCSwiftPackageProductDependency section */
+
+	};
+	rootObject = 800000010000000000000001 /* Project object */;
+}

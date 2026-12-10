@@ -1,0 +1,23 @@
+{
+  "name": "koto",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26.0.0"
+  },
+  "packageManager": "pnpm@12.29.0",
+  "scripts": {
+    "typecheck": "pnpm -r typecheck && tsc --noEmit -p tsconfig.json",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "test": "vitest run",
+    "protocol:codegen": "pnpm --filter @koto/protocol run codegen",
+    "diff-web:build": "pnpm --filter @koto/diff-web run build"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@types/node": "^22.15.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

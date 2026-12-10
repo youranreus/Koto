@@ -1,0 +1,27 @@
+name: Hermes
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - "hermes/**"
+      - ".github/workflows/hermes.yml"
+  pull_request:
+    paths:
+      - "hermes/**"
+      - ".github/workflows/hermes.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hermes:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Hermes version lock, managed config, and plugin scaffold
+        run: bash hermes/scripts/validate.sh

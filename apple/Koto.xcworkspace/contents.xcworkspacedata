@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Workspace
+   version = "1.0">
+   <FileRef
+      location = "group:Koto.xcodeproj">
+   </FileRef>
+   <FileRef
+      location = "group:Packages/KotoProtocol">
+   </FileRef>
+   <FileRef
+      location = "group:Packages/KotoCore">
+   </FileRef>
+   <FileRef
+      location = "group:Packages/KotoDesign">
+   </FileRef>
+   <FileRef
+      location = "group:Packages/KotoDiffWeb">
+   </FileRef>
+</Workspace>

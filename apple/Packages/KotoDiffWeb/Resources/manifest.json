@@ -1,0 +1,11 @@
+{
+  "name": "@koto/diff-web",
+  "bundleVersion": "0.1.0-m0",
+  "entry": "index.html",
+  "offline": true,
+  "assets": [
+    "index.html",
+    "diff-web.css",
+    "diff-web.js"
+  ]
+}

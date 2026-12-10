@@ -1,0 +1,62 @@
+name: Apple
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - "apple/**"
+      - "packages/protocol/**"
+      - "packages/diff-web/**"
+      - ".github/workflows/apple.yml"
+  pull_request:
+    paths:
+      - "apple/**"
+      - "packages/protocol/**"
+      - "packages/diff-web/**"
+      - ".github/workflows/apple.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apple:
+    runs-on: macos-26
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run SwiftPM tests without Node.js
+        run: |
+          export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+          if command -v node >/dev/null 2>&1; then
+            echo "Unexpected node binary found in zero-Node Apple build PATH"
+            exit 1
+          fi
+          for pkg in KotoProtocol KotoCore KotoDesign KotoDiffWeb; do
+            echo "=== swift test: $pkg ==="
+            swift test --package-path "apple/Packages/$pkg"
+          done
+
+      - name: Build KotoMac (macOS 26)
+        run: |
+          export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+          xcodebuild \
+            -workspace apple/Koto.xcworkspace \
+            -scheme KotoMac \
+            -destination "generic/platform=macOS" \
+            -derivedDataPath apple/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Build KotoIOS (iOS 26 Simulator)
+        run: |
+          export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+          xcodebuild \
+            -workspace apple/Koto.xcworkspace \
+            -scheme KotoIOS \
+            -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath apple/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            build
