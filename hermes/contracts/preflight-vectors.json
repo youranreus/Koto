@@ -1,0 +1,276 @@
+{
+  "schemaVersion": 1,
+  "hermesReleaseTag": "v1.0.0",
+  "hermesVersionHeader": "Hermes Agent v1.0.0 (2026.9.24)",
+  "managedBaselineEnforcement": {
+    "injectedExternalCredentialsBlocked": true,
+    "gatewayConnectedPlatforms": {},
+    "managedKeyMutationRefused": true,
+    "triageTaskUntouchedByAutoDecompose": true
+  },
+  "gatewayEnsure": {
+    "exitCode": 0,
+    "response": {
+      "client_code_sha": "$CODE_SHA",
+      "detail": null,
+      "endpoint": {
+        "api_origin": "http://127.0.0.1:$PORT",
+        "authority_epoch": 1,
+        "capabilities": [
+          "durable-admission-v1",
+          "event-replay-v1",
+          "session-authority-v1"
+        ],
+        "code_sha": "$CODE_SHA",
+        "control_home": null,
+        "instance_id": "$INSTANCE_ID",
+        "profile_id": "$HERMES_HOME",
+        "runtime_protocol": 1,
+        "supervisor": "none"
+      },
+      "reason_code": null,
+      "state": "ready"
+    }
+  },
+  "controlSocketVectors": {
+    "identify": {
+      "request": {
+        "protocol": 1,
+        "id": 1,
+        "verb": "identify"
+      },
+      "reply": {
+        "ok": true,
+        "protocol": 1,
+        "result": {
+          "protocol": 1,
+          "kind": "hermes-gateway",
+          "pid": "$PID",
+          "start_time": "$START_TIME",
+          "hermes_home": "$HERMES_HOME",
+          "profile": "default",
+          "supervisor": "none",
+          "launch_supervisor": "manual",
+          "code_sha": "$CODE_SHA",
+          "code_version": "1.0.0",
+          "instance_id": "$INSTANCE_ID",
+          "runtime_protocol": 1,
+          "authority_epoch": 1,
+          "state": "ready",
+          "api_origin": "http://127.0.0.1:$PORT",
+          "served_profiles": [
+            {
+              "profile_id": "$HERMES_HOME",
+              "home": "$HERMES_HOME"
+            }
+          ],
+          "parked_profiles": {},
+          "capabilities": [
+            "session-authority-v1",
+            "durable-admission-v1",
+            "event-replay-v1"
+          ]
+        },
+        "id": 1
+      }
+    },
+    "resolveProfile": {
+      "request": {
+        "protocol": 1,
+        "id": 2,
+        "verb": "resolve-profile",
+        "params": {
+          "home": "$HERMES_HOME"
+        }
+      },
+      "reply": {
+        "ok": true,
+        "protocol": 1,
+        "result": {
+          "resolve_protocol": 1,
+          "state": "ready",
+          "reason_code": null,
+          "detail": null,
+          "attachable": true,
+          "update_fenced": false,
+          "control": "self",
+          "message": null,
+          "endpoint": {
+            "profile_id": "$HERMES_HOME",
+            "instance_id": "$INSTANCE_ID",
+            "authority_epoch": 1,
+            "runtime_protocol": 1,
+            "api_origin": "http://127.0.0.1:$PORT",
+            "supervisor": "none",
+            "capabilities": [
+              "durable-admission-v1",
+              "event-replay-v1",
+              "session-authority-v1"
+            ],
+            "control_home": null,
+            "code_sha": "$CODE_SHA",
+            "ws_url": "ws://127.0.0.1:$PORT/api/ws",
+            "ws_protocol": "hermes-gateway-v1",
+            "ticket_protocol_prefix": "hermes-gateway-ticket."
+          },
+          "install_code_sha": "$CODE_SHA"
+        },
+        "id": 2
+      }
+    },
+    "sessionTicketInteractive": {
+      "request": {
+        "protocol": 1,
+        "id": 3,
+        "verb": "session-ticket",
+        "params": {
+          "profile_id": "$HERMES_HOME",
+          "instance_id": "$INSTANCE_ID",
+          "purpose": "interactive"
+        }
+      },
+      "reply": {
+        "ok": true,
+        "protocol": 1,
+        "result": {
+          "ticket": "$TICKET",
+          "expires_in_seconds": 30,
+          "instance_id": "$INSTANCE_ID",
+          "profile_id": "$HERMES_HOME",
+          "runtime_protocol": 1
+        },
+        "id": 3
+      }
+    },
+    "sessionTicketNativeHttp": {
+      "request": {
+        "protocol": 1,
+        "id": 4,
+        "verb": "session-ticket",
+        "params": {
+          "profile_id": "$HERMES_HOME",
+          "instance_id": "$INSTANCE_ID",
+          "purpose": "native-http"
+        }
+      },
+      "reply": {
+        "ok": true,
+        "protocol": 1,
+        "result": {
+          "ticket": "$TICKET",
+          "expires_in_seconds": 30,
+          "instance_id": "$INSTANCE_ID",
+          "profile_id": "$HERMES_HOME",
+          "runtime_protocol": 1
+        },
+        "id": 4
+      }
+    }
+  },
+  "wsAuthMatrix": {
+    "gatewayWsWithInteractiveSubprotocol": {
+      "accepted": true,
+      "httpStatus": 101,
+      "negotiatedSubprotocol": "hermes-gateway-v1",
+      "initialEventEnvelopeMethod": "event",
+      "initialEventType": "gateway.ready",
+      "sessionAuthority": true,
+      "changeEvents": true,
+      "capabilitiesAck": {
+        "server_requests": [
+          "approval",
+          "clarify",
+          "device.authorize",
+          "device.cancel",
+          "device.exec",
+          "device.release",
+          "display.install.sudo",
+          "preview.act",
+          "preview.read",
+          "secret",
+          "setup_beat",
+          "sudo",
+          "terminal.read",
+          "theme.apply",
+          "theme.pick",
+          "tour",
+          "vault.code",
+          "vault.save_login",
+          "vault.unlock_prompt",
+          "window.read"
+        ],
+        "declines_not_shown": true,
+        "canonical_clarify_batch": true,
+        "client_activity": true,
+        "project_sessions_paging": true,
+        "device_bridge": true
+      }
+    },
+    "gatewayWsWithNativeHttpSubprotocol": {
+      "accepted": false,
+      "httpStatus": 403,
+      "detail": "HTTP 403 Forbidden:"
+    },
+    "gatewayWsWithNativeHttpHeader": {
+      "accepted": false,
+      "httpStatus": 403,
+      "detail": "HTTP 403 Forbidden:"
+    },
+    "kanbanRestWithNativeHttpHeader": {
+      "accepted": true,
+      "httpStatus": 200,
+      "boardSlug": null,
+      "responseKeys": [
+        "assignees",
+        "columns",
+        "latest_event_id",
+        "now",
+        "tenants"
+      ]
+    },
+    "kanbanEventsWsWithNativeHttpHeaderAndOrigin": {
+      "accepted": false,
+      "httpStatus": 403,
+      "detail": "HTTP 403 Forbidden:"
+    },
+    "kanbanEventsWsWithInteractiveHeader": {
+      "accepted": false,
+      "httpStatus": 403,
+      "detail": "HTTP 403 Forbidden:"
+    },
+    "kanbanEventsWsWithoutCredential": {
+      "accepted": false,
+      "httpStatus": 403,
+      "detail": "HTTP 403 Forbidden:"
+    },
+    "kanbanEventsWsWithNativeHttpHeader": {
+      "accepted": true,
+      "httpStatus": 101,
+      "observedEventCount": 10,
+      "observedEventKinds": [
+        "commented",
+        "created",
+        "dependency_wait",
+        "scheduled",
+        "unblocked"
+      ]
+    }
+  },
+  "kanbanScheduleAutoWake": {
+    "builtInAutoWakeVerified": true,
+    "wakeTriggerMechanism": "GatewayRunner._kanban_dispatcher_watcher -> _KanbanDispatcher.tick_once -> kanban_db_dispatch._run_reclaim_phase -> kanban_db.recompute_ready -> kanban_db_schedule.wake_due_scheduled(conn, now)",
+    "timedTaskBeforeStatus": "scheduled",
+    "timedTaskAfterStatus": "todo",
+    "timedTaskWakeEvent": {
+      "task_id": "$TASK_ID_TIMED",
+      "kind": "unblocked",
+      "payload": {
+        "reason": "scheduled deadline elapsed",
+        "status": "todo",
+        "deadline": "$EPOCH"
+      }
+    },
+    "eventParkRemainsScheduled": true,
+    "m3HubFallbackTimerRecommendation": "NOT required while kanban.dispatch_in_gateway=true (Hermes v1.0.0 natively wakes timed parks with `until` or `SCHEDULED_UNTIL=<ISO8601>` every `dispatch_interval_seconds`, default 60s). Only needed if a future deployment disables `dispatch_in_gateway` or parks cards without a deadline."
+  }
+}

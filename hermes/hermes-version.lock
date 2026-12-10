@@ -1,9 +1,22 @@
 {
   "schemaVersion": 1,
+  "repository": "NousResearch/hermes-agent",
   "releaseTag": "v1.0.0",
+  "commitSha": "2e0157dd930767521e3f9ed1a7f61a7b59a0576d",
+  "tagObjectSha": "c53eb4ed1981d8343aa7f64dbdf2444b3628a7a1",
   "pythonVersion": "3.14",
   "contracts": [
     "gateway-contract.openrpc.json",
     "control-socket.vectors.json"
-  ]
+  ],
+  "contractSources": {
+    "gateway-contract.openrpc.json": {
+      "upstreamPath": "apps/shared/src/gateway-contract.openrpc.json",
+      "sha256": "9e4f892b0dc2661890db30c8fffe491a62ac0581141a22fcd3ec444342196c05"
+    },
+    "control-socket.vectors.json": {
+      "upstreamPath": "apps/shared/src/node/control-socket.vectors.json",
+      "sha256": "41736b3904e2b5e1cb09abeda53b86b7f2c720de97b32e5f0e3db84de975f46f"
+    }
+  }
 }

@@ -1,8 +1,0 @@
-{
-  "name": "koto-context",
-  "version": "0.1.0",
-  "description": "Zero-fork Koto cross-machine situation snapshot injector for Hermes Mind.",
-  "hooks": [
-    "pre_llm_call"
-  ]
-}

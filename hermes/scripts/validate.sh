@@ -2,44 +2,57 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+REQUIRE_CLI="${HERMES_REQUIRE_CLI:-0}"
+if [ "${CI:-}" = "true" ]; then
+  REQUIRE_CLI="1"
+fi
 
-echo "=== Validating Hermes version lock, managed config, and koto-context plugin ==="
-python3 - "$REPO_ROOT" <<'PY'
-import json
-import pathlib
-import sys
+echo "=== 1. Validating Hermes version lock, HERMES_MANAGED_DIR baseline, plugin manifest, and preflight vectors ==="
+python3 "$REPO_ROOT/hermes/scripts/check_baseline.py" "$REPO_ROOT"
 
-root = pathlib.Path(sys.argv[1])
+echo "=== 2. Running Hermes gate unit tests ==="
+python3 -m unittest discover -s "$REPO_ROOT/hermes/tests" -v
 
-lock_path = root / "hermes" / "hermes-version.lock"
-lock = json.loads(lock_path.read_text(encoding="utf-8"))
-assert lock.get("releaseTag"), "hermes-version.lock missing releaseTag"
-assert lock.get("pythonVersion") == "3.14", "hermes-version.lock must lock pythonVersion 3.14"
-assert set(lock.get("contracts", [])) >= {
-    "gateway-contract.openrpc.json",
-    "control-socket.vectors.json",
-}, "hermes-version.lock missing required contract names"
+echo "=== 3. Checking Python syntax for koto-context plugin and Hermes scripts ==="
+python3 -m py_compile \
+  "$REPO_ROOT/hermes/plugins/koto-context/__init__.py" \
+  "$REPO_ROOT/hermes/scripts/check_baseline.py" \
+  "$REPO_ROOT/hermes/scripts/check_contracts.py" \
+  "$REPO_ROOT/hermes/scripts/preflight_sidecar.py" \
+  "$REPO_ROOT/hermes/tests/test_hermes_gate.py"
 
-managed_path = root / "hermes" / "managed" / "managed-config.json"
-managed = json.loads(managed_path.read_text(encoding="utf-8"))
-assert managed["network"]["loopbackOnly"] is True, "loopbackOnly must be true"
-assert managed["network"]["externalChannelsEnabled"] is False, "externalChannelsEnabled must be false"
-assert managed["kanban"]["autoDecompose"] is False, "autoDecompose must be false"
-assert managed["kanban"]["reviewDispatch"] is False, "reviewDispatch must be false"
-
-plugin_manifest_path = root / "hermes" / "plugins" / "koto-context" / "plugin.json"
-plugin_manifest = json.loads(plugin_manifest_path.read_text(encoding="utf-8"))
-assert plugin_manifest.get("name") == "koto-context"
-assert "pre_llm_call" in plugin_manifest.get("hooks", [])
-
-print("Hermes lock, managed baseline, and plugin manifest validated successfully.")
-PY
-
-python3 -m py_compile "$REPO_ROOT/hermes/plugins/koto-context/__init__.py"
-
+echo "=== 4. Running hermes plugins validate ==="
 if command -v hermes >/dev/null 2>&1; then
-  echo "=== Running hermes plugins validate ==="
   hermes plugins validate "$REPO_ROOT/hermes/plugins/koto-context"
+elif [ "$REQUIRE_CLI" = "1" ]; then
+  echo "ERROR: 'hermes' CLI is required (CI=true or HERMES_REQUIRE_CLI=1) but was not found on PATH." >&2
+  exit 1
 else
-  echo "NOTE: 'hermes' CLI is not installed in this runner; structural & Python syntax checks passed (M0 contract preflight placeholder)."
+  echo "NOTE: 'hermes' CLI not found on PATH; skipping live 'hermes plugins validate' (set HERMES_REQUIRE_CLI=1 to fail closed)."
+fi
+
+echo "=== 5. Checking upstream Hermes contract snapshots ==="
+if [ -n "${HERMES_UPSTREAM_DIR:-}" ]; then
+  python3 "$REPO_ROOT/hermes/scripts/check_contracts.py" \
+    --repo-root "$REPO_ROOT" \
+    --upstream-dir "$HERMES_UPSTREAM_DIR"
+elif [ "${HERMES_FETCH_UPSTREAM:-0}" = "1" ] || [ "${CI:-}" = "true" ]; then
+  python3 "$REPO_ROOT/hermes/scripts/check_contracts.py" \
+    --repo-root "$REPO_ROOT" \
+    --fetch-upstream
+else
+  echo "NOTE: Skipping live upstream contract fetch (set HERMES_UPSTREAM_DIR or HERMES_FETCH_UPSTREAM=1; local SHA-256 lock verified in step 1)."
+fi
+
+if [ "${HERMES_RUN_PREFLIGHT:-0}" = "1" ]; then
+  echo "=== 6. Running live Hermes v1.0.0 sidecar PoC preflight ==="
+  if ! command -v hermes >/dev/null 2>&1; then
+    echo "ERROR: HERMES_RUN_PREFLIGHT=1 requires 'hermes' CLI on PATH." >&2
+    exit 1
+  fi
+  python3 "$REPO_ROOT/hermes/scripts/preflight_sidecar.py" \
+    --repo-root "$REPO_ROOT" \
+    --hermes-bin "$(command -v hermes)" \
+    >/dev/null
+  echo "Live Hermes sidecar PoC preflight passed."
 fi

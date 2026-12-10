@@ -23,5 +23,46 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Validate Hermes version lock, managed config, and plugin scaffold
-        run: bash hermes/scripts/validate.sh
+      - name: Read locked Hermes release metadata
+        id: lock
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          lock = json.load(open("hermes/hermes-version.lock", encoding="utf-8"))
+          print(f"repository={lock['repository']}")
+          print(f"release_tag={lock['releaseTag']}")
+          print(f"commit_sha={lock['commitSha']}")
+          print(f"python_version={lock['pythonVersion']}")
+          PY
+
+      - name: Setup uv and Python ${{ steps.lock.outputs.python_version }}
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: ${{ steps.lock.outputs.python_version }}
+
+      - name: Checkout upstream Hermes Agent ${{ steps.lock.outputs.release_tag }}
+        run: |
+          git clone --depth 1 --branch "${{ steps.lock.outputs.release_tag }}" \
+            "https://github.com/${{ steps.lock.outputs.repository }}.git" \
+            /tmp/hermes-upstream
+          actual_sha="$(git -C /tmp/hermes-upstream rev-parse HEAD)"
+          if [ "$actual_sha" != "${{ steps.lock.outputs.commit_sha }}" ]; then
+            echo "Upstream tag commit mismatch: expected ${{ steps.lock.outputs.commit_sha }}, got $actual_sha" >&2
+            exit 1
+          fi
+
+      - name: Install locked Hermes Agent Python runtime
+        run: |
+          UV_PROJECT_ENVIRONMENT=/tmp/hermes-venv \
+            uv sync --project /tmp/hermes-upstream --frozen --no-dev --python "${{ steps.lock.outputs.python_version }}"
+          /tmp/hermes-venv/bin/hermes --version
+
+      - name: Run Hermes plugin validation, contract diff gate, unit tests, and live PoC preflight
+        env:
+          HERMES_REQUIRE_CLI: "1"
+          HERMES_UPSTREAM_DIR: /tmp/hermes-upstream
+          HERMES_RUN_PREFLIGHT: "1"
+        run: |
+          export PATH="/tmp/hermes-venv/bin:$PATH"
+          bash hermes/scripts/validate.sh

@@ -1,0 +1,134 @@
+# Koto Hub read-only HERMES_MANAGED_DIR baseline for Hermes Agent v1.0.0 (ADR-0003, ADR-0009).
+#
+# Mount this directory read-only (0755 dir, 0644 config.yaml) and point HERMES_MANAGED_DIR here
+# in the Hub container / service environment. Hermes applies managed-scope keys at leaf level
+# over user config.yaml, .env, and shell environment variables while leaving user-configurable
+# layers (model, API keys, SOUL.md, custom MCP/Skills) open for user management.
+
+gateway:
+  allow_all_users: false
+  # Single main profile convergence: do not auto-migrate into multi-profile multiplexing and
+  # never route secondary profiles. (gateway.multiplex_profiles: false is retired in v1.0.0.)
+  auto_multiplex_migration: false
+  profile_routes: []
+
+# Disable all public / non-loopback HTTP surfaces; Hub talks to Hermes solely over loopback
+# (gateway.sock + private loopback runtime listener).
+webapp:
+  enabled: false
+  host: "127.0.0.1"
+  public_url: ""
+
+dashboard:
+  public_url: ""
+  trusted_proxies: []
+
+# Explicit platform-level disablement beats credentials in .env / process environment
+# (Hermes v1.0.0 gateway/config_env.py). Disables every external IM channel plus every
+# core network-listening/relay platform.
+platforms:
+  a2a:
+    enabled: false
+  api_server:
+    enabled: false
+    host: "127.0.0.1"
+  bluebubbles:
+    enabled: false
+  buzz:
+    enabled: false
+  discord:
+    enabled: false
+  email:
+    enabled: false
+  google_chat:
+    enabled: false
+  irc:
+    enabled: false
+  line:
+    enabled: false
+  matrix:
+    enabled: false
+  mattermost:
+    enabled: false
+  msgraph_webhook:
+    enabled: false
+  ntfy:
+    enabled: false
+  photon:
+    enabled: false
+  raft:
+    enabled: false
+  relay:
+    enabled: false
+  signal:
+    enabled: false
+  simplex:
+    enabled: false
+  slack:
+    enabled: false
+  sms:
+    enabled: false
+  teams:
+    enabled: false
+  telegram:
+    enabled: false
+  webhook:
+    enabled: false
+  whatsapp:
+    enabled: false
+  whatsapp_cloud:
+    enabled: false
+
+# Defense-in-depth: also deny-list all 21 bundled external platform plugins so their adapter
+# modules are never loaded into the Mind sidecar process.
+plugins:
+  auto_apply: false
+  disabled:
+    - a2a-platform
+    - bluebubbles-platform
+    - buzz-platform
+    - discord-platform
+    - email-platform
+    - google_chat-platform
+    - irc-platform
+    - line-platform
+    - matrix-platform
+    - mattermost-platform
+    - ntfy-platform
+    - photon-platform
+    - raft-platform
+    - signal-platform
+    - simplex-platform
+    - slack-platform
+    - sms-platform
+    - teams-platform
+    - telegram-platform
+    - whatsapp-platform
+    - whatsapp_cloud-platform
+
+# Native Kanban baseline for Mind's single main Task board (ADR-0003).
+# - dispatch_in_gateway: true keeps the single-profile dispatcher active (Hermes default
+#   dispatch_interval_seconds is 60s; drives built-in wake_due_scheduled on each tick).
+# - auto_decompose & review_dispatch are explicitly disabled to avoid uncontrolled background
+#   LLM fan-out and review worker spawning.
+# - notify_in_gateway is disabled because v1 projects Task board updates directly via Hub's
+#   /api/plugins/kanban/events WebSocket without external IM notifications.
+kanban:
+  dispatch_in_gateway: true
+  auto_decompose: false
+  review_dispatch: false
+  notify_in_gateway: false
+  dispatch_profiles:
+    - default
+  orchestrator_profile: default
+  default_assignee: default
+
+# Security hardening for the encapsulated sidecar (ADR-0009).
+security:
+  allow_lazy_installs: false
+  redact_secrets: true
+  protected_instruction_files: true
+
+# Disable background self-update polling; upgrades are controlled strictly by hermes-version.lock.
+updates:
+  check: false
