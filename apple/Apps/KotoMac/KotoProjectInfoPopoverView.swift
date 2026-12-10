@@ -22,7 +22,7 @@ struct KotoProjectInfoPopoverView: View {
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.md) {
-                machineAndWorkspaceCard
+                machineAndProjectCard
 
                 if model.selectedSession != nil {
                     branchAndWorktreeCard
@@ -55,7 +55,7 @@ struct KotoProjectInfoPopoverView: View {
 
     // MARK: - 1. Machine Status, External Editor & Handoff
 
-    private var machineAndWorkspaceCard: some View {
+    private var machineAndProjectCard: some View {
         popoverCard {
             VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
                 HStack(spacing: KotoDesignTokens.Spacing.sm) {
@@ -87,7 +87,7 @@ struct KotoProjectInfoPopoverView: View {
                         )
                 }
 
-                if let path = model.activeWorkspacePath {
+                if let path = model.activeWorkingDirectoryPath {
                     Text(path)
                         .font(KotoDesignTokens.Typography.monoCaption)
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
@@ -120,7 +120,7 @@ struct KotoProjectInfoPopoverView: View {
                         )
                     }
                     .menuStyle(.borderlessButton)
-                    .disabled(model.activeWorkspacePath == nil)
+                    .disabled(model.activeWorkingDirectoryPath == nil)
 
                     if model.selectedSession != nil {
                         Button {
@@ -791,19 +791,11 @@ struct KotoProjectInfoPopoverView: View {
 
     private func quotaProgressRow(title: String, percent: Double) -> some View {
         let clamped = min(100, max(0, percent))
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(title)
-                    .font(KotoDesignTokens.Typography.caption)
-                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                Spacer(minLength: 0)
-                Text(String(format: "%.0f%%", clamped))
-                    .font(KotoDesignTokens.Typography.monoCaption)
-                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-            }
-            ProgressView(value: clamped / 100.0)
-                .tint(clamped > 85 ? KotoDesignTokens.Colors.statusAttention : KotoDesignTokens.accentColor)
-        }
+        return percentProgressRow(
+            title: title,
+            detail: String(format: "%.0f%%", clamped),
+            percent: clamped
+        )
     }
 
     // MARK: - 6. Toggleable Machine CPU / Memory / Disk Live Monitor
@@ -868,10 +860,14 @@ struct KotoProjectInfoPopoverView: View {
     }
 
     private func metricBarRow(label: String, detail: String, percent: Double) -> some View {
+        percentProgressRow(title: label, detail: detail, percent: percent)
+    }
+
+    private func percentProgressRow(title: String, detail: String, percent: Double) -> some View {
         let clamped = min(100, max(0, percent))
-        return VStack(alignment: .leading, spacing: 3) {
+        return VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(label)
+                Text(title)
                     .font(KotoDesignTokens.Typography.caption)
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                 Spacer(minLength: 0)

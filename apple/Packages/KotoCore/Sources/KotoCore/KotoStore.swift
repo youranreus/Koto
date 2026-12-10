@@ -792,7 +792,8 @@ public final class KotoStore {
         projectId: String,
         scriptId: String,
         sessionId: String? = nil,
-        timeoutMs: Int? = nil
+        timeoutMs: Int? = nil,
+        clientActionId: String = UUID().uuidString
     ) async throws -> KotoProjectScriptRunResult {
         let router = try requireWritableRouter()
         return try await router.runProjectScript(
@@ -801,7 +802,8 @@ public final class KotoStore {
                 scriptId: scriptId,
                 sessionId: sessionId,
                 timeoutMs: timeoutMs
-            )
+            ),
+            clientActionId: clientActionId
         )
     }
 
@@ -809,6 +811,7 @@ public final class KotoStore {
         _ enabled: Bool,
         intervalMs: Int? = nil
     ) async throws {
+        let previous = wantsMachineMetricsSubscribed
         wantsMachineMetricsSubscribed = enabled
         guard let router, connectionState.isConnected else {
             if !enabled {
@@ -816,15 +819,20 @@ public final class KotoStore {
             }
             return
         }
-        if enabled {
-            let result = try await router.subscribeMachineMetrics(intervalMs: intervalMs)
-            isMachineMetricsSubscribed = result.subscribed
-            if let initial = result.initialSnapshot {
-                machineMetrics = initial
+        do {
+            if enabled {
+                let result = try await router.subscribeMachineMetrics(intervalMs: intervalMs)
+                isMachineMetricsSubscribed = result.subscribed
+                if let initial = result.initialSnapshot {
+                    machineMetrics = initial
+                }
+            } else {
+                let result = try await router.unsubscribeMachineMetrics()
+                isMachineMetricsSubscribed = result.subscribed
             }
-        } else {
-            let result = try await router.unsubscribeMachineMetrics()
-            isMachineMetricsSubscribed = result.subscribed
+        } catch {
+            wantsMachineMetricsSubscribed = previous
+            throw error
         }
     }
 

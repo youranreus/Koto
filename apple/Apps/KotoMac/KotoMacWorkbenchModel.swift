@@ -298,6 +298,9 @@ final class KotoMacWorkbenchModel {
         activeDiffPatch = nil
         activeLineSelection = nil
         diffErrorMessage = nil
+        commitStatusMessage = nil
+        commitErrorMessage = nil
+        branchSwitchErrorMessage = nil
 
         Task {
             if let previousId, previousId != sessionId {
@@ -309,8 +312,11 @@ final class KotoMacWorkbenchModel {
                 // Offline read-only mode is handled gracefully inside KotoStore.openSession
                 inlineErrorMessage = error.localizedDescription
             }
-            if isDiffSidebarOpen {
+            if isDiffSidebarOpen || isProjectInfoPopoverOpen {
                 await refreshDiffSummary()
+            }
+            if isProjectInfoPopoverOpen, let projectId = selectedProject?.projectId, !store.isReadOnly {
+                refreshBranches(forProjectId: projectId)
             }
             if isTerminalDrawerOpen {
                 let controller = ensureTerminalController(for: sessionId)
@@ -1218,7 +1224,7 @@ final class KotoMacWorkbenchModel {
         return store.worktrees(forProjectId: projectId)
     }
 
-    var activeWorkspacePath: String? {
+    var activeWorkingDirectoryPath: String? {
         selectedSession?.cwd ?? selectedProject?.rootPath
     }
 
@@ -1241,7 +1247,7 @@ final class KotoMacWorkbenchModel {
     }
 
     func openInExternalEditor(_ editor: ExternalEditorApp) {
-        guard let path = activeWorkspacePath else { return }
+        guard let path = activeWorkingDirectoryPath else { return }
         let targetURL = URL(fileURLWithPath: path)
         if editor == .finder {
             NSWorkspace.shared.activateFileViewerSelecting([targetURL])

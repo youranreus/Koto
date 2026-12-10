@@ -747,30 +747,7 @@ export class GitDiffManager {
     const summary = await this.getSessionDiffSummary(params.sessionId);
 
     // Emit compact session.diff.updated event (ONLY file summaries + diffHash, NEVER raw patch bytes)
-    const compactFiles: SessionDiffFileSummary[] = summary.files.map((file) => ({
-      path: file.path,
-      ...(file.previousPath !== undefined ? { previousPath: file.previousPath } : {}),
-      status: file.status,
-      additions: file.additions,
-      deletions: file.deletions,
-    }));
-
-    const eventPayload = sessionDiffUpdatedPayloadSchema.parse({
-      sessionId: params.sessionId,
-      diffHash: summary.diffHash,
-      files: compactFiles,
-      totalAdditions: summary.totalAdditions,
-      totalDeletions: summary.totalDeletions,
-      updatedAt: summary.generatedAt,
-    });
-
-    const eventFrame = this.store.appendSessionEvent(
-      params.sessionId,
-      "session.diff.updated",
-      eventPayload as unknown as JsonObject,
-      { clientActionId },
-    );
-    this.onSessionEvent(params.sessionId, eventFrame);
+    const eventFrame = await this.emitDiffUpdatedEvent(params.sessionId, summary, clientActionId);
 
     const result = sessionGitFileActionResultSchema.parse({
       sessionId: params.sessionId,

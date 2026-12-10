@@ -318,44 +318,100 @@ describe("koto-machine popover actions, quick scripts & on-demand metrics integr
               command: "sleep 5",
               timeoutMs: 200,
             },
+            {
+              scriptId: "counter-script",
+              name: "Counter",
+              command: "echo tick >> counter.log && wc -l < counter.log",
+            },
           ],
         },
         { clientActionId: randomUUID() },
       );
       const updated = projectScriptsUpdateResultSchema.parse(updatedRaw);
-      expect(updated.project.quickScripts).toHaveLength(3);
+      expect(updated.project.quickScripts).toHaveLength(4);
+
+      // Reject missing clientActionId (ADR-0008 write RPC idempotency contract)
+      await expect(
+        mux.request("project.scripts.run", {
+          projectId,
+          scriptId: "echo-subdir",
+        }),
+      ).rejects.toMatchObject({ kotoError: { code: "invalid_request" } });
 
       // Run valid configured script
-      const runRaw = await mux.request("project.scripts.run", {
-        projectId,
-        scriptId: "echo-subdir",
-      });
+      const runRaw = await mux.request(
+        "project.scripts.run",
+        {
+          projectId,
+          scriptId: "echo-subdir",
+        },
+        { clientActionId: randomUUID() },
+      );
       const runRes = projectScriptRunResultSchema.parse(runRaw);
       expect(runRes.exitCode).toBe(0);
       expect(runRes.stdout.trim()).toBe("from-subdir");
       expect(runRes.timedOut).toBe(false);
 
+      // Deduplicate retries with the same clientActionId without re-executing the script
+      const idempotentActionId = randomUUID();
+      const firstCounterRes = projectScriptRunResultSchema.parse(
+        await mux.request(
+          "project.scripts.run",
+          {
+            projectId,
+            scriptId: "counter-script",
+          },
+          { clientActionId: idempotentActionId },
+        ),
+      );
+      expect(firstCounterRes.exitCode).toBe(0);
+      expect(firstCounterRes.stdout.trim()).toBe("1");
+
+      const retryCounterRes = projectScriptRunResultSchema.parse(
+        await mux.request(
+          "project.scripts.run",
+          {
+            projectId,
+            scriptId: "counter-script",
+          },
+          { clientActionId: idempotentActionId },
+        ),
+      );
+      expect(retryCounterRes).toEqual(firstCounterRes);
+
       // Reject unknown scriptId
       await expect(
-        mux.request("project.scripts.run", {
-          projectId,
-          scriptId: "non-existent",
-        }),
+        mux.request(
+          "project.scripts.run",
+          {
+            projectId,
+            scriptId: "non-existent",
+          },
+          { clientActionId: randomUUID() },
+        ),
       ).rejects.toMatchObject({ kotoError: { code: "not_found" } });
 
       // Reject path traversal workingDirectory
       await expect(
-        mux.request("project.scripts.run", {
-          projectId,
-          scriptId: "escape-attempt",
-        }),
+        mux.request(
+          "project.scripts.run",
+          {
+            projectId,
+            scriptId: "escape-attempt",
+          },
+          { clientActionId: randomUUID() },
+        ),
       ).rejects.toMatchObject({ kotoError: { code: "invalid_request" } });
 
       // Enforce timeout and terminate cleanly
-      const slowRaw = await mux.request("project.scripts.run", {
-        projectId,
-        scriptId: "slow-script",
-      });
+      const slowRaw = await mux.request(
+        "project.scripts.run",
+        {
+          projectId,
+          scriptId: "slow-script",
+        },
+        { clientActionId: randomUUID() },
+      );
       const slowRes = projectScriptRunResultSchema.parse(slowRaw);
       expect(slowRes.timedOut).toBe(true);
     } finally {

@@ -572,11 +572,13 @@ public actor ConnectionRouter {
     }
 
     public func runProjectScript(
-        _ params: KotoProjectScriptRunParams
+        _ params: KotoProjectScriptRunParams,
+        clientActionId: String = UUID().uuidString
     ) async throws -> KotoProjectScriptRunResult {
         try await sendRequest(
             method: "project.scripts.run",
             params: params,
+            clientActionId: clientActionId,
             timeout: .seconds(130)
         )
     }

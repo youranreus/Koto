@@ -28,6 +28,7 @@ import {
   projectRemoveParamsSchema,
   projectRemoveResultSchema,
   projectScriptRunParamsSchema,
+  projectScriptRunResultSchema,
   projectScriptsUpdateParamsSchema,
   projectScriptsUpdateResultSchema,
   projectUpdateParamsSchema,
@@ -1367,6 +1368,7 @@ export class MachineDaemon {
 
         case "project.scripts.run": {
           this.assertAcceptingMutations();
+          const clientActionId = this.requireClientActionId(req);
           if (this.scriptRunner === null) {
             throw new KotoTransportError(
               createKotoError("internal_error", "Project script runner is not initialized", true),
@@ -1378,7 +1380,13 @@ export class MachineDaemon {
               createKotoError("invalid_request", parsed.error.message, false),
             );
           }
-          return (await this.scriptRunner.runScript(parsed.data)) as unknown as JsonObject;
+          const cached = this.store.getCachedClientAction(clientActionId, "project.scripts.run");
+          if (cached !== null) {
+            return projectScriptRunResultSchema.parse(cached) as unknown as JsonObject;
+          }
+          const result = await this.scriptRunner.runScript(parsed.data);
+          this.store.saveClientAction(clientActionId, "project.scripts.run", result);
+          return result as unknown as JsonObject;
         }
 
         case "machine.metrics.subscribe": {
