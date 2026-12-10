@@ -5,7 +5,7 @@ import SwiftUI
 /// Architectural invariant (docs/spec/koto-v1.md §5.3 & ADR-0006):
 /// Liquid Glass MUST ONLY be applied to floating functional-layer controls
 /// (top-left header capsule, floating control groups, floating composer shell).
-/// Content layers (sidebar, conversation stream, message bubbles, code blocks)
+/// Content layers (sidebar, session stream, message bubbles, code blocks)
 /// MUST remain solid surfaces.
 public extension View {
     /// Applies native Liquid Glass to a floating header block (e.g. top-left `Project / Session` capsule).

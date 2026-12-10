@@ -104,13 +104,191 @@ public struct KotoThinkingDisclosure: View {
     }
 }
 
+/// Unified presentation descriptor for `KotoToolCallStatus` (icon, spinning state, label, tint color).
+public struct KotoToolCallStatusPresentation: Sendable, Equatable {
+    public let label: String
+    public let symbolName: String
+    public let isSpinning: Bool
+    public let color: Color
+
+    public init(label: String, symbolName: String, isSpinning: Bool = false, color: Color) {
+        self.label = label
+        self.symbolName = symbolName
+        self.isSpinning = isSpinning
+        self.color = color
+    }
+
+    public static func descriptor(for status: KotoToolCallStatus) -> KotoToolCallStatusPresentation {
+        switch status {
+        case .pending:
+            return KotoToolCallStatusPresentation(
+                label: "等待中",
+                symbolName: "clock",
+                color: KotoDesignTokens.Colors.textTertiary
+            )
+        case .inProgress:
+            return KotoToolCallStatusPresentation(
+                label: "执行中",
+                symbolName: "arrow.triangle.2.circlepath",
+                isSpinning: true,
+                color: KotoDesignTokens.Colors.statusRunning
+            )
+        case .completed:
+            return KotoToolCallStatusPresentation(
+                label: "已完成",
+                symbolName: "checkmark.circle.fill",
+                color: KotoDesignTokens.Colors.statusOnline
+            )
+        case .failed:
+            return KotoToolCallStatusPresentation(
+                label: "失败",
+                symbolName: "xmark.circle.fill",
+                color: KotoDesignTokens.Colors.statusDanger
+            )
+        case .cancelled:
+            return KotoToolCallStatusPresentation(
+                label: "已取消",
+                symbolName: "minus.circle.fill",
+                color: KotoDesignTokens.Colors.statusAttention
+            )
+        case .unknown(let raw):
+            return KotoToolCallStatusPresentation(
+                label: raw,
+                symbolName: "wrench",
+                color: KotoDesignTokens.Colors.textTertiary
+            )
+        }
+    }
+}
+
+/// Solid-surface outer collapsible summary bar nesting individual collapsible `KotoToolCallDisclosure` rows.
+public struct KotoToolCallGroupDisclosure: View {
+    private let toolCalls: [KotoToolCallSummary]
+    @State private var isExpanded: Bool
+
+    public init(toolCalls: [KotoToolCallSummary], initiallyExpanded: Bool = false) {
+        self.toolCalls = toolCalls
+        self._isExpanded = State(initialValue: initiallyExpanded)
+    }
+
+    public var body: some View {
+        let aggregate = Self.aggregateStatus(for: toolCalls)
+        let presentation = KotoToolCallStatusPresentation.descriptor(for: aggregate)
+
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: KotoDesignTokens.Spacing.sm) {
+                    statusIcon(for: presentation)
+                        .frame(width: 14, height: 14)
+
+                    Text(Self.summaryTitle(for: toolCalls))
+                        .font(KotoDesignTokens.Typography.rowTitle)
+                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                        .lineLimit(1)
+
+                    if !isExpanded, !collapsedPreview.isEmpty {
+                        Text(collapsedPreview)
+                            .font(KotoDesignTokens.Typography.rowMeta)
+                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 0)
+
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                }
+                .padding(.horizontal, KotoDesignTokens.Spacing.md)
+                .padding(.vertical, KotoDesignTokens.Spacing.sm)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.xs) {
+                    ForEach(toolCalls, id: \.toolCallId) { toolCall in
+                        KotoToolCallDisclosure(
+                            toolCall: toolCall,
+                            surfaceColor: KotoDesignTokens.Colors.surfaceElevated
+                        )
+                    }
+                }
+                .padding(.horizontal, KotoDesignTokens.Spacing.sm)
+                .padding(.bottom, KotoDesignTokens.Spacing.sm)
+            }
+        }
+        .background(
+            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
+                .fill(KotoDesignTokens.Colors.surfaceSubtle)
+        )
+    }
+
+    @ViewBuilder
+    private func statusIcon(for presentation: KotoToolCallStatusPresentation) -> some View {
+        if presentation.isSpinning {
+            ProgressView()
+                .controlSize(.mini)
+        } else {
+            Image(systemName: presentation.symbolName)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(presentation.color)
+        }
+    }
+
+    private var collapsedPreview: String {
+        let names = toolCalls.prefix(2).map(\.title).filter { !$0.isEmpty }
+        guard !names.isEmpty else { return "" }
+        let suffix = toolCalls.count > 2 ? " 等" : ""
+        return names.joined(separator: " · ") + suffix
+    }
+
+    nonisolated public static func aggregateStatus(for toolCalls: [KotoToolCallSummary]) -> KotoToolCallStatus {
+        if toolCalls.contains(where: { $0.status == .inProgress || $0.status == .pending }) {
+            return .inProgress
+        }
+        if toolCalls.contains(where: { $0.status == .failed }) {
+            return .failed
+        }
+        if toolCalls.contains(where: { $0.status == .cancelled }) {
+            return .cancelled
+        }
+        return .completed
+    }
+
+    nonisolated public static func summaryTitle(for toolCalls: [KotoToolCallSummary]) -> String {
+        let statusSuffix: String
+        switch aggregateStatus(for: toolCalls) {
+        case .inProgress, .pending:
+            statusSuffix = "运行中"
+        case .failed:
+            statusSuffix = "含失败"
+        case .cancelled:
+            statusSuffix = "已取消"
+        case .completed, .unknown:
+            statusSuffix = "已完成"
+        }
+        return "已调用 \(toolCalls.count) 个工具 · \(statusSuffix)"
+    }
+}
+
 /// Collapsible tool call bar rendered on a solid surface with status indicator and monospace details.
 public struct KotoToolCallDisclosure: View {
     private let toolCall: KotoToolCallSummary
+    private let surfaceColor: Color
     @State private var isExpanded: Bool
 
-    public init(toolCall: KotoToolCallSummary, initiallyExpanded: Bool = false) {
+    public init(
+        toolCall: KotoToolCallSummary,
+        initiallyExpanded: Bool = false,
+        surfaceColor: Color = KotoDesignTokens.Colors.surfaceSubtle
+    ) {
         self.toolCall = toolCall
+        self.surfaceColor = surfaceColor
         self._isExpanded = State(initialValue: initiallyExpanded)
     }
 
@@ -118,6 +296,7 @@ public struct KotoToolCallDisclosure: View {
         let formattedInput = KotoJSONDisplayFormatter.format(toolCall.rawInput)
         let formattedOutput = KotoJSONDisplayFormatter.format(toolCall.rawOutput)
         let hasDetails = formattedInput != nil || formattedOutput != nil
+        let statusPresentation = KotoToolCallStatusPresentation.descriptor(for: toolCall.status)
 
         VStack(alignment: .leading, spacing: 0) {
             Button {
@@ -127,7 +306,7 @@ public struct KotoToolCallDisclosure: View {
                 }
             } label: {
                 HStack(spacing: KotoDesignTokens.Spacing.sm) {
-                    statusIcon
+                    statusIcon(for: statusPresentation)
                         .frame(width: 14, height: 14)
 
                     Text(toolCall.title)
@@ -149,9 +328,9 @@ public struct KotoToolCallDisclosure: View {
 
                     Spacer(minLength: 0)
 
-                    Text(Self.statusLabel(for: toolCall.status))
+                    Text(statusPresentation.label)
                         .font(KotoDesignTokens.Typography.rowMeta)
-                        .foregroundStyle(Self.statusColor(for: toolCall.status))
+                        .foregroundStyle(statusPresentation.color)
 
                     if hasDetails {
                         Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
@@ -180,36 +359,19 @@ public struct KotoToolCallDisclosure: View {
         }
         .background(
             RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                .fill(KotoDesignTokens.Colors.surfaceSubtle)
+                .fill(surfaceColor)
         )
     }
 
     @ViewBuilder
-    private var statusIcon: some View {
-        switch toolCall.status {
-        case .pending:
-            Image(systemName: "clock")
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-        case .inProgress:
+    private func statusIcon(for presentation: KotoToolCallStatusPresentation) -> some View {
+        if presentation.isSpinning {
             ProgressView()
                 .controlSize(.mini)
-        case .completed:
-            Image(systemName: "checkmark.circle.fill")
+        } else {
+            Image(systemName: presentation.symbolName)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(KotoDesignTokens.Colors.statusOnline)
-        case .failed:
-            Image(systemName: "xmark.circle.fill")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
-        case .cancelled:
-            Image(systemName: "minus.circle.fill")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
-        case .unknown:
-            Image(systemName: "wrench")
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                .foregroundStyle(presentation.color)
         }
     }
 
@@ -233,24 +395,11 @@ public struct KotoToolCallDisclosure: View {
         }
     }
 
-    public static func statusLabel(for status: KotoToolCallStatus) -> String {
-        switch status {
-        case .pending: return "等待中"
-        case .inProgress: return "执行中"
-        case .completed: return "已完成"
-        case .failed: return "失败"
-        case .cancelled: return "已取消"
-        case .unknown(let raw): return raw
-        }
+    nonisolated public static func statusLabel(for status: KotoToolCallStatus) -> String {
+        KotoToolCallStatusPresentation.descriptor(for: status).label
     }
 
-    public static func statusColor(for status: KotoToolCallStatus) -> Color {
-        switch status {
-        case .pending, .unknown: return KotoDesignTokens.Colors.textTertiary
-        case .inProgress: return KotoDesignTokens.Colors.statusRunning
-        case .completed: return KotoDesignTokens.Colors.statusOnline
-        case .failed: return KotoDesignTokens.Colors.statusDanger
-        case .cancelled: return KotoDesignTokens.Colors.statusAttention
-        }
+    nonisolated public static func statusColor(for status: KotoToolCallStatus) -> Color {
+        KotoToolCallStatusPresentation.descriptor(for: status).color
     }
 }

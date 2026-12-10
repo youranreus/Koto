@@ -265,3 +265,84 @@ private func makeTestSession(
     #expect(KotoRelativeTimeFormatter.format(isoTimestamp: "2026-04-10T09:00:00Z", now: now) == "3小时前")
     #expect(KotoRelativeTimeFormatter.format(isoTimestamp: "2026-04-09T12:00:00Z", now: now) == "昨天")
 }
+
+@Test func timelinePresentationGroupsConsecutiveToolCalls() {
+    let tc1 = KotoToolCallSummary(toolCallId: "tc-1", title: "Read file", kind: "read", status: .completed)
+    let tc2 = KotoToolCallSummary(toolCallId: "tc-2", title: "Edit file", kind: "edit", status: .completed)
+    let tc3 = KotoToolCallSummary(toolCallId: "tc-3", title: "Run tests", kind: "command", status: .inProgress)
+
+    let detail = SessionDetailState(
+        sessionId: "s-1",
+        transcript: [
+            TranscriptEntry(
+                id: "seq:1",
+                seq: 1,
+                turnId: "turn-1",
+                timestamp: "2026-04-10T10:00:00Z",
+                kind: .userMessage(text: "Refactor", clientActionId: nil, deliveryState: .confirmed(seq: 1))
+            ),
+            TranscriptEntry(
+                id: "seq:2",
+                seq: 2,
+                turnId: "turn-1",
+                timestamp: "2026-04-10T10:00:01Z",
+                kind: .toolCall(tc1)
+            ),
+            TranscriptEntry(
+                id: "seq:3",
+                seq: 3,
+                turnId: "turn-1",
+                timestamp: "2026-04-10T10:00:02Z",
+                kind: .toolCall(tc2)
+            ),
+            TranscriptEntry(
+                id: "seq:4",
+                seq: 4,
+                turnId: "turn-1",
+                timestamp: "2026-04-10T10:00:03Z",
+                kind: .assistantMessage(text: "Done editing.")
+            ),
+            TranscriptEntry(
+                id: "seq:5",
+                seq: 5,
+                turnId: "turn-1",
+                timestamp: "2026-04-10T10:00:04Z",
+                kind: .toolCall(tc3)
+            ),
+        ]
+    )
+
+    let timeline = KotoTimelinePresentation.build(from: detail, session: makeTestSession(id: "s-1"))
+
+    // Expect: userMessage, toolCallGroup([tc1, tc2]), assistantMessage, single toolCall(tc3)
+    #expect(timeline.items.count == 4)
+    if case .entry(let first) = timeline.items[0] {
+        #expect(first.id == "seq:1")
+    } else {
+        Issue.record("Expected user message entry at index 0")
+    }
+
+    if case .toolCallGroup(let groupId, let grouped) = timeline.items[1] {
+        #expect(groupId == "tool-group-seq:2")
+        #expect(grouped.map(\.toolCallId) == ["tc-1", "tc-2"])
+    } else {
+        Issue.record("Expected grouped tool calls at index 1")
+    }
+
+    if case .entry(let third) = timeline.items[2] {
+        #expect(third.id == "seq:4")
+    } else {
+        Issue.record("Expected assistant message at index 2")
+    }
+
+    if case .entry(let fourth) = timeline.items[3] {
+        #expect(fourth.id == "seq:5")
+    } else {
+        Issue.record("Expected single tool call entry at index 3")
+    }
+
+    #expect(KotoToolCallGroupDisclosure.summaryTitle(for: [tc1, tc2]) == "已调用 2 个工具 · 已完成")
+    #expect(KotoToolCallGroupDisclosure.summaryTitle(for: [tc1, tc3]) == "已调用 2 个工具 · 运行中")
+    #expect(KotoToolCallStatusPresentation.descriptor(for: .inProgress).isSpinning == true)
+    #expect(KotoToolCallStatusPresentation.descriptor(for: .completed).label == "已完成")
+}

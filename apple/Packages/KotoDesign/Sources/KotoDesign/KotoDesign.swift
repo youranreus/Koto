@@ -11,7 +11,7 @@ public enum KotoDesignTokens: Sendable {
     public static let cornerRadii: [CGFloat] = [2, 4, 6, 8, 12, 14, 16, 20]
 
     public static var accentColor: Color {
-        Color(red: 0x16 / 255.0, green: 0x80 / 255.0, blue: 0xF3 / 255.0)
+        Colors.hex(0x1680F3)
     }
 
     public enum Radius: Sendable {
@@ -100,32 +100,38 @@ public enum KotoDesignTokens: Sendable {
         }
 
         public static func hex(_ rgb: UInt32, alpha: Double = 1.0) -> Color {
-            let r = Double((rgb >> 16) & 0xFF) / 255.0
-            let g = Double((rgb >> 8) & 0xFF) / 255.0
-            let b = Double(rgb & 0xFF) / 255.0
-            return Color(red: r, green: g, blue: b, opacity: alpha)
+            let components = rgbComponents(rgb)
+            return Color(red: components.red, green: components.green, blue: components.blue, opacity: alpha)
+        }
+
+        private static func rgbComponents(_ hex: UInt32) -> (red: Double, green: Double, blue: Double) {
+            (
+                red: Double((hex >> 16) & 0xFF) / 255.0,
+                green: Double((hex >> 8) & 0xFF) / 255.0,
+                blue: Double(hex & 0xFF) / 255.0
+            )
         }
 
         private static func adaptive(light: UInt32, dark: UInt32) -> Color {
             #if canImport(AppKit)
             let nsColor = NSColor(name: nil) { appearance in
                 let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                let rgb = isDark ? dark : light
+                let components = rgbComponents(isDark ? dark : light)
                 return NSColor(
-                    srgbRed: CGFloat((rgb >> 16) & 0xFF) / 255.0,
-                    green: CGFloat((rgb >> 8) & 0xFF) / 255.0,
-                    blue: CGFloat(rgb & 0xFF) / 255.0,
+                    srgbRed: components.red,
+                    green: components.green,
+                    blue: components.blue,
                     alpha: 1.0
                 )
             }
             return Color(nsColor: nsColor)
             #elseif canImport(UIKit)
             let uiColor = UIColor { traits in
-                let rgb = traits.userInterfaceStyle == .dark ? dark : light
+                let components = rgbComponents(traits.userInterfaceStyle == .dark ? dark : light)
                 return UIColor(
-                    red: CGFloat((rgb >> 16) & 0xFF) / 255.0,
-                    green: CGFloat((rgb >> 8) & 0xFF) / 255.0,
-                    blue: CGFloat(rgb & 0xFF) / 255.0,
+                    red: components.red,
+                    green: components.green,
+                    blue: components.blue,
                     alpha: 1.0
                 )
             }

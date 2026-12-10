@@ -197,16 +197,28 @@ final class KotoMacWorkbenchModel {
                         return
                     }
                     let draftKey = composerTarget.draftKey
+                    let rawDraft = currentDraftText
                     let session = try await store.createSession(
                         projectId: projectId,
                         harnessId: draftHarnessId,
                         prompt: nil
                     )
-                    store.setComposerDraft("", for: draftKey)
+                    // Transfer the draft to the newly created session so mid-flight failures
+                    // during openSession/sendPrompt never lose the user's input.
+                    store.setComposerDraft(rawDraft, for: session.sessionId)
                     selectedSessionId = session.sessionId
                     isComposingNewSession = false
-                    try await store.openSession(session.sessionId)
-                    _ = try await store.sendPrompt(sessionId: session.sessionId, prompt: prompt)
+                    do {
+                        try await store.openSession(session.sessionId)
+                        _ = try await store.sendPrompt(sessionId: session.sessionId, prompt: prompt)
+                        store.setComposerDraft("", for: draftKey)
+                    } catch {
+                        if store.composerDraft(for: session.sessionId).isEmpty {
+                            store.setComposerDraft(rawDraft, for: session.sessionId)
+                        }
+                        store.setComposerDraft("", for: draftKey)
+                        throw error
+                    }
                 }
             } catch {
                 inlineErrorMessage = error.localizedDescription

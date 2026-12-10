@@ -204,8 +204,23 @@ public struct KotoActiveStreamPresentation: Sendable, Equatable {
     }
 }
 
+public enum KotoTimelineItem: Sendable, Equatable, Identifiable {
+    case entry(TranscriptEntry)
+    case toolCallGroup(id: String, toolCalls: [KotoToolCallSummary])
+
+    public var id: String {
+        switch self {
+        case .entry(let entry):
+            return entry.id
+        case .toolCallGroup(let id, _):
+            return id
+        }
+    }
+}
+
 public struct KotoTimelinePresentation: Sendable, Equatable {
     public let entries: [TranscriptEntry]
+    public let items: [KotoTimelineItem]
     public let activeStream: KotoActiveStreamPresentation?
     public let pendingRuntimeRequests: [KotoRuntimeRequest]
 
@@ -214,7 +229,7 @@ public struct KotoTimelinePresentation: Sendable, Equatable {
         session: KotoCodingSession?
     ) -> KotoTimelinePresentation {
         guard let detail else {
-            return KotoTimelinePresentation(entries: [], activeStream: nil, pendingRuntimeRequests: [])
+            return KotoTimelinePresentation(entries: [], items: [], activeStream: nil, pendingRuntimeRequests: [])
         }
 
         let isTurnRunning = detail.activeTurn != nil || session?.status == .running
@@ -249,11 +264,46 @@ public struct KotoTimelinePresentation: Sendable, Equatable {
             activeStream = nil
         }
 
+        let groupedItems = Self.groupTimelineItems(from: detail.transcript)
+
         return KotoTimelinePresentation(
             entries: detail.transcript,
+            items: groupedItems,
             activeStream: activeStream,
             pendingRuntimeRequests: detail.pendingRuntimeRequests
         )
+    }
+
+    private static func groupTimelineItems(from transcript: [TranscriptEntry]) -> [KotoTimelineItem] {
+        var result: [KotoTimelineItem] = []
+        var pendingTools: [(entry: TranscriptEntry, summary: KotoToolCallSummary)] = []
+
+        func flushPendingTools() {
+            guard !pendingTools.isEmpty else { return }
+            if pendingTools.count == 1 {
+                result.append(.entry(pendingTools[0].entry))
+            } else {
+                let groupId = "tool-group-\(pendingTools[0].entry.id)"
+                result.append(.toolCallGroup(id: groupId, toolCalls: pendingTools.map(\.summary)))
+            }
+            pendingTools.removeAll(keepingCapacity: true)
+        }
+
+        for entry in transcript {
+            switch entry.kind {
+            case .toolCall(let summary):
+                pendingTools.append((entry: entry, summary: summary))
+            case .runtimeRequest, .strategyUpdated, .harnessLifecycle:
+                // Non-rendered metadata events should not split consecutive tool calls.
+                continue
+            case .userMessage, .assistantMessage, .thinking, .turnStatus:
+                flushPendingTools()
+                result.append(.entry(entry))
+            }
+        }
+        flushPendingTools()
+
+        return result
     }
 }
 

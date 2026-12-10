@@ -132,17 +132,23 @@ struct KotoSidebarView: View {
         }
     }
 
+    private var isSearchActive: Bool {
+        !model.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     @ViewBuilder
     private func sectionBlock(_ section: KotoSessionSidebarSection) -> some View {
         VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.xs) {
             if section.group == .completed {
+                let isExpanded = isSearchActive || model.isCompletedSectionExpanded
                 Button {
+                    guard !isSearchActive else { return }
                     withAnimation(.easeInOut(duration: 0.18)) {
                         model.isCompletedSectionExpanded.toggle()
                     }
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: model.isCompletedSectionExpanded ? "chevron.down" : "chevron.right")
+                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                             .font(.system(size: 9.5, weight: .semibold))
                         Text(section.group.title)
                             .font(KotoDesignTokens.Typography.sectionLabel)
@@ -157,7 +163,7 @@ struct KotoSidebarView: View {
                 }
                 .buttonStyle(.plain)
 
-                if model.isCompletedSectionExpanded {
+                if isExpanded {
                     sessionRows(for: section.sessions)
                 }
             } else {
