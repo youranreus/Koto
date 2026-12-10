@@ -415,12 +415,7 @@ struct KotoSessionCanvasView: View {
             }
 
         case .handoffReceived(let brief):
-            KotoHandoffLineageCardView(
-                brief: brief,
-                canJumpToSource: model.store.sessionsById[brief.sourceSessionId] != nil
-            ) {
-                model.selectSession(brief.sourceSessionId)
-            }
+            KotoHandoffLineageCardView(brief: brief)
 
         case .runtimeRequest, .strategyUpdated, .harnessLifecycle:
             EmptyView()

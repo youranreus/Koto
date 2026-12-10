@@ -318,10 +318,9 @@ struct KotoHandoffSheetView: View {
 }
 
 /// Solid-surface structured Handoff lineage card rendered at the top of a derived Coding Session's transcript.
+/// Pure informational expandable brief card; jumping back to the source session lives solely in the floating header badge.
 struct KotoHandoffLineageCardView: View {
     let brief: KotoHandoffBrief
-    let canJumpToSource: Bool
-    let onJumpToSource: () -> Void
 
     @State private var isBriefExpanded = false
 
@@ -340,25 +339,6 @@ struct KotoHandoffLineageCardView: View {
                     .lineLimit(1)
 
                 Spacer(minLength: 0)
-
-                if canJumpToSource {
-                    Button(action: onJumpToSource) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.uturn.backward")
-                                .font(.system(size: 10, weight: .semibold))
-                            Text("跳回源会话")
-                                .font(KotoDesignTokens.Typography.caption)
-                        }
-                        .foregroundStyle(KotoDesignTokens.accentColor)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(KotoDesignTokens.Colors.surfaceSelected)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
             }
 
             HStack(spacing: KotoDesignTokens.Spacing.sm) {

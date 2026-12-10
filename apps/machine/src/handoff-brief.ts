@@ -184,7 +184,7 @@ export function renderHandoffPrompt(input: {
 
   // Normalized transcript
   if (input.recentTranscript.length > 0) {
-    const transcriptLines: string[] = ["## Prior Conversation Transcript"];
+    const transcriptLines: string[] = ["## Prior Session Transcript"];
     for (const item of input.recentTranscript) {
       const label =
         item.role === "user" ? "User" : item.role === "assistant" ? "Assistant" : "Tool";
@@ -192,7 +192,7 @@ export function renderHandoffPrompt(input: {
     }
     sections.push(transcriptLines.join("\n"));
   } else {
-    sections.push("## Prior Conversation Transcript\n- No prior turns recorded in source session.");
+    sections.push("## Prior Session Transcript\n- No prior turns recorded in source session.");
   }
 
   // Optional user note / instructions

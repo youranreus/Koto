@@ -22,7 +22,7 @@ import {
   type StreamMux,
   WORKTREE_RPC_TIMEOUT_MS,
 } from "@koto/transport";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { MachineDaemon } from "./daemon.ts";
 import { createFakeClaudeSdk } from "./harness/fake-claude-sdk.ts";
 
@@ -297,6 +297,8 @@ describe("Same-machine cross-Harness structured Handoff E2E (#32)", () => {
       expect(injectedUserMsg).toBeDefined();
       const userPayload = sessionUserMessagePayloadSchema.parse(injectedUserMsg?.payload);
       expect(userPayload.text).toContain("# Structured Handoff Brief");
+      expect(userPayload.text).toContain("## Prior Session Transcript");
+      expect(userPayload.text).not.toContain("Prior Conversation Transcript");
       expect(userPayload.text).toContain("Inspect auth token refresh and prepare backoff plan.");
 
       const codexAssistantMsg = codexSnapshot.recentEvents.find(
@@ -479,6 +481,101 @@ describe("Same-machine cross-Harness structured Handoff E2E (#32)", () => {
       if (isKotoTransportError(invalidErr)) {
         expect(invalidErr.kotoError.code).toBe("invalid_request");
       }
+    } finally {
+      await client.close();
+    }
+  }, 15_000);
+
+  it("preserves clientActionId idempotency without duplicating session or worktree when initial handoff turn fails", async () => {
+    const baseDir = createTempDir("koto-handoff-partial-fail-base-");
+    const repoDir = createTempDir("koto-handoff-partial-fail-repo-");
+    initGitRepo(repoDir, "main");
+
+    const { daemon } = startThreeTrackDaemon(baseDir);
+    await daemon.start();
+
+    const store = daemon.getStore();
+    const sessionManager = daemon.getSessionManager();
+    const client = await connectLoopback(daemon);
+    try {
+      const regRes = projectRegisterResultSchema.parse(
+        await client.mux.request(
+          "project.register",
+          { rootPath: repoDir, name: "PartialFailRepo" },
+          { clientActionId: "act-pf-reg-1" },
+        ),
+      );
+      const projectId = regRes.project.projectId;
+
+      const srcRes = sessionCreateResultSchema.parse(
+        await client.mux.request(
+          "session.create",
+          {
+            projectId,
+            harnessId: "antigravity",
+            title: "Source Before Partial Failure",
+            runtimeMode: "approval-required",
+          },
+          { clientActionId: "act-pf-src-1" },
+        ),
+      );
+
+      // Simulate a failure in promptSession after session + worktree + session.handoff.received commit
+      const promptSpy = vi
+        .spyOn(sessionManager, "promptSession")
+        .mockRejectedValueOnce(new Error("simulated initial turn dispatch failure"));
+
+      const handoffParams = {
+        sourceSessionId: srcRes.session.sessionId,
+        targetHarnessId: "claude" as const,
+        createWorktree: {
+          branch: "feat/idempotent-partial-fail",
+          createBranch: true,
+          baseBranch: "main",
+        },
+        note: "Retry should not duplicate session or worktree.",
+      };
+      const actionId = "act-pf-handoff-1";
+
+      let firstErr: unknown;
+      try {
+        await client.mux.request("session.handoff", handoffParams, {
+          clientActionId: actionId,
+          timeoutMs: WORKTREE_RPC_TIMEOUT_MS,
+        });
+      } catch (err) {
+        firstErr = err;
+      }
+      expect(firstErr).toBeDefined();
+      expect(promptSpy).toHaveBeenCalledTimes(1);
+
+      const sessionsAfterFailure = store.listSessions(projectId);
+      const worktreesAfterFailure = store.listWorktrees(projectId);
+      expect(sessionsAfterFailure).toHaveLength(2);
+      expect(worktreesAfterFailure).toHaveLength(1);
+
+      const committedTarget = sessionsAfterFailure.find(
+        (s) => s.handoffFromSessionId === srcRes.session.sessionId,
+      );
+      expect(committedTarget).toBeDefined();
+
+      // Retry with the same clientActionId: must replay committed session without creating duplicates
+      const retryRes = sessionHandoffResultSchema.parse(
+        await client.mux.request("session.handoff", handoffParams, {
+          clientActionId: actionId,
+          timeoutMs: WORKTREE_RPC_TIMEOUT_MS,
+        }),
+      );
+
+      expect(retryRes.session.sessionId).toBe(committedTarget?.sessionId);
+      expect(retryRes.session.worktreeId).toBe(worktreesAfterFailure[0]?.worktreeId);
+      expect(retryRes.turn).toBeUndefined();
+      expect(retryRes.brief.renderedPrompt).toContain("## Prior Session Transcript");
+      expect(store.listSessions(projectId)).toHaveLength(2);
+      expect(store.listWorktrees(projectId)).toHaveLength(1);
+      expect(promptSpy).toHaveBeenCalledTimes(1);
+
+      promptSpy.mockRestore();
     } finally {
       await client.close();
     }

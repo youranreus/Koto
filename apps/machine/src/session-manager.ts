@@ -379,6 +379,119 @@ export class SessionManager {
     return adapter;
   }
 
+  private async resolveSessionWorkspace(options: {
+    readonly project: {
+      readonly projectId: string;
+      readonly rootPath: string;
+      readonly defaultBranch?: string | undefined;
+    };
+    readonly worktreeId?: string;
+    readonly createWorktree?: SessionCreateParams["createWorktree"];
+    readonly inheritWorktreeId?: string;
+  }): Promise<{
+    readonly cwd: string;
+    readonly worktreeId?: string;
+    readonly worktreePath?: string;
+    readonly branch?: string;
+    readonly createdWorktreeId?: string;
+  }> {
+    const { project } = options;
+
+    if (options.worktreeId !== undefined) {
+      const wt = this.store.getWorktree(options.worktreeId);
+      if (wt === undefined || wt.status !== "active") {
+        throw new KotoTransportError(
+          createKotoError(
+            "not_found",
+            `Managed Worktree "${options.worktreeId}" not found`,
+            false,
+            {
+              worktreeId: options.worktreeId,
+            },
+          ),
+        );
+      }
+      if (wt.projectId !== project.projectId) {
+        throw new KotoTransportError(
+          createKotoError(
+            "invalid_request",
+            `Managed Worktree "${options.worktreeId}" does not belong to Project "${project.projectId}"`,
+            false,
+            { worktreeId: options.worktreeId, projectId: project.projectId },
+          ),
+        );
+      }
+      if (!existsSync(wt.path)) {
+        throw new KotoTransportError(
+          createKotoError(
+            "not_found",
+            `Managed Worktree directory does not exist on disk: ${wt.path}`,
+            false,
+            { worktreeId: wt.worktreeId, path: wt.path },
+          ),
+        );
+      }
+      return {
+        cwd: wt.path,
+        worktreeId: wt.worktreeId,
+        worktreePath: wt.path,
+        branch: wt.branch,
+      };
+    }
+
+    if (options.createWorktree !== undefined) {
+      if (this.worktrees === undefined) {
+        throw new KotoTransportError(
+          createKotoError("internal_error", "Worktree manager is not initialized", true),
+        );
+      }
+      const createdWt = await this.worktrees.createWorktree({
+        projectId: project.projectId,
+        branch: options.createWorktree.branch,
+        ...(options.createWorktree.createBranch !== undefined
+          ? { createBranch: options.createWorktree.createBranch }
+          : {}),
+        ...(options.createWorktree.baseBranch !== undefined
+          ? { baseBranch: options.createWorktree.baseBranch }
+          : {}),
+        ...(options.createWorktree.slug !== undefined ? { slug: options.createWorktree.slug } : {}),
+        ...(options.createWorktree.runSetupCommand !== undefined
+          ? { runSetupCommand: options.createWorktree.runSetupCommand }
+          : {}),
+      });
+      return {
+        cwd: createdWt.worktree.path,
+        worktreeId: createdWt.worktree.worktreeId,
+        worktreePath: createdWt.worktree.path,
+        branch: createdWt.worktree.branch,
+        createdWorktreeId: createdWt.worktree.worktreeId,
+      };
+    }
+
+    if (options.inheritWorktreeId !== undefined) {
+      const inheritedWt = this.store.getWorktree(options.inheritWorktreeId);
+      if (
+        inheritedWt !== undefined &&
+        inheritedWt.status === "active" &&
+        existsSync(inheritedWt.path)
+      ) {
+        return {
+          cwd: inheritedWt.path,
+          worktreeId: inheritedWt.worktreeId,
+          worktreePath: inheritedWt.path,
+          branch: inheritedWt.branch,
+        };
+      }
+    }
+
+    const branch =
+      (await this.worktrees?.getCurrentBranch(project.rootPath)) ?? project.defaultBranch;
+    return {
+      cwd: project.rootPath,
+      ...(branch !== undefined ? { branch } : {}),
+    };
+  }
+
   async createSession(
     params: SessionCreateParams,
     clientActionId?: string,
@@ -421,71 +534,16 @@ export class SessionManager {
     const origin: SessionOrigin = params.origin ?? "user";
     this.assertRuntimeModeAllowed(runtimeMode, origin, project.projectId);
 
-    let sessionCwd = project.rootPath;
-    let worktreeId: string | undefined;
-    let worktreePath: string | undefined;
-    let branch: string | undefined;
-
-    if (params.worktreeId !== undefined) {
-      const wt = this.store.getWorktree(params.worktreeId);
-      if (wt === undefined || wt.status !== "active") {
-        throw new KotoTransportError(
-          createKotoError("not_found", `Managed Worktree "${params.worktreeId}" not found`, false, {
-            worktreeId: params.worktreeId,
-          }),
-        );
-      }
-      if (wt.projectId !== project.projectId) {
-        throw new KotoTransportError(
-          createKotoError(
-            "invalid_request",
-            `Managed Worktree "${params.worktreeId}" does not belong to Project "${project.projectId}"`,
-            false,
-            { worktreeId: params.worktreeId, projectId: project.projectId },
-          ),
-        );
-      }
-      if (!existsSync(wt.path)) {
-        throw new KotoTransportError(
-          createKotoError(
-            "not_found",
-            `Managed Worktree directory does not exist on disk: ${wt.path}`,
-            false,
-            { worktreeId: wt.worktreeId, path: wt.path },
-          ),
-        );
-      }
-      sessionCwd = wt.path;
-      worktreeId = wt.worktreeId;
-      worktreePath = wt.path;
-      branch = wt.branch;
-    } else if (params.createWorktree !== undefined) {
-      if (this.worktrees === undefined) {
-        throw new KotoTransportError(
-          createKotoError("internal_error", "Worktree manager is not initialized", true),
-        );
-      }
-      const createdWt = await this.worktrees.createWorktree({
-        projectId: project.projectId,
-        branch: params.createWorktree.branch,
-        ...(params.createWorktree.createBranch !== undefined
-          ? { createBranch: params.createWorktree.createBranch }
-          : {}),
-        ...(params.createWorktree.baseBranch !== undefined
-          ? { baseBranch: params.createWorktree.baseBranch }
-          : {}),
-        ...(params.createWorktree.slug !== undefined ? { slug: params.createWorktree.slug } : {}),
-        ...(params.createWorktree.runSetupCommand !== undefined
-          ? { runSetupCommand: params.createWorktree.runSetupCommand }
-          : {}),
-      });
-      sessionCwd = createdWt.worktree.path;
-      worktreeId = createdWt.worktree.worktreeId;
-      worktreePath = createdWt.worktree.path;
-      branch = createdWt.worktree.branch;
-    } else {
-      branch = (await this.worktrees?.getCurrentBranch(project.rootPath)) ?? project.defaultBranch;
-    }
+    const {
+      cwd: sessionCwd,
+      worktreeId,
+      worktreePath,
+      branch,
+    } = await this.resolveSessionWorkspace({
+      project,
+      ...(params.worktreeId !== undefined ? { worktreeId: params.worktreeId } : {}),
+      ...(params.createWorktree !== undefined ? { createWorktree: params.createWorktree } : {}),
+    });
 
     const title = params.title?.trim() || `${project.name} (${harnessId})`;
     const initialCapabilities = adapter.getDefaultCapabilities();
@@ -668,92 +726,25 @@ export class SessionManager {
     const interactionMode: InteractionMode =
       params.interactionMode ?? sourceSession.interactionMode;
 
-    let sessionCwd = project.rootPath;
-    let worktreeId: string | undefined;
-    let worktreePath: string | undefined;
-    let branch: string | undefined;
-    let createdWorktreeId: string | undefined;
-
-    if (params.worktreeId !== undefined) {
-      const wt = this.store.getWorktree(params.worktreeId);
-      if (wt === undefined || wt.status !== "active") {
-        throw new KotoTransportError(
-          createKotoError("not_found", `Managed Worktree "${params.worktreeId}" not found`, false, {
-            worktreeId: params.worktreeId,
-          }),
-        );
-      }
-      if (wt.projectId !== project.projectId) {
-        throw new KotoTransportError(
-          createKotoError(
-            "invalid_request",
-            `Managed Worktree "${params.worktreeId}" does not belong to Project "${project.projectId}"`,
-            false,
-            { worktreeId: params.worktreeId, projectId: project.projectId },
-          ),
-        );
-      }
-      if (!existsSync(wt.path)) {
-        throw new KotoTransportError(
-          createKotoError(
-            "not_found",
-            `Managed Worktree directory does not exist on disk: ${wt.path}`,
-            false,
-            { worktreeId: wt.worktreeId, path: wt.path },
-          ),
-        );
-      }
-      sessionCwd = wt.path;
-      worktreeId = wt.worktreeId;
-      worktreePath = wt.path;
-      branch = wt.branch;
-    } else if (params.createWorktree !== undefined) {
-      if (this.worktrees === undefined) {
-        throw new KotoTransportError(
-          createKotoError("internal_error", "Worktree manager is not initialized", true),
-        );
-      }
-      const createdWt = await this.worktrees.createWorktree({
-        projectId: project.projectId,
-        branch: params.createWorktree.branch,
-        ...(params.createWorktree.createBranch !== undefined
-          ? { createBranch: params.createWorktree.createBranch }
-          : {}),
-        ...(params.createWorktree.baseBranch !== undefined
-          ? { baseBranch: params.createWorktree.baseBranch }
-          : {}),
-        ...(params.createWorktree.slug !== undefined ? { slug: params.createWorktree.slug } : {}),
-        ...(params.createWorktree.runSetupCommand !== undefined
-          ? { runSetupCommand: params.createWorktree.runSetupCommand }
-          : {}),
-      });
-      sessionCwd = createdWt.worktree.path;
-      worktreeId = createdWt.worktree.worktreeId;
-      worktreePath = createdWt.worktree.path;
-      branch = createdWt.worktree.branch;
-      createdWorktreeId = createdWt.worktree.worktreeId;
-    } else if (
+    const inheritWorktreeId =
       params.useMainWorkspace !== true &&
       project.projectId === sourceSession.projectId &&
       sourceSession.worktreeId !== undefined
-    ) {
-      const inheritedWt = this.store.getWorktree(sourceSession.worktreeId);
-      if (
-        inheritedWt !== undefined &&
-        inheritedWt.status === "active" &&
-        existsSync(inheritedWt.path)
-      ) {
-        sessionCwd = inheritedWt.path;
-        worktreeId = inheritedWt.worktreeId;
-        worktreePath = inheritedWt.path;
-        branch = inheritedWt.branch;
-      } else {
-        branch =
-          (await this.worktrees?.getCurrentBranch(project.rootPath)) ?? project.defaultBranch;
-      }
-    } else {
-      branch = (await this.worktrees?.getCurrentBranch(project.rootPath)) ?? project.defaultBranch;
-    }
+        ? sourceSession.worktreeId
+        : undefined;
+
+    const {
+      cwd: sessionCwd,
+      worktreeId,
+      worktreePath,
+      branch,
+      createdWorktreeId,
+    } = await this.resolveSessionWorkspace({
+      project,
+      ...(params.worktreeId !== undefined ? { worktreeId: params.worktreeId } : {}),
+      ...(params.createWorktree !== undefined ? { createWorktree: params.createWorktree } : {}),
+      ...(inheritWorktreeId !== undefined ? { inheritWorktreeId } : {}),
+    });
 
     const sourceEvents = this.store.getRecentSessionEvents(sourceSession.sessionId, 200);
     const workspaceSummary =
@@ -878,20 +869,41 @@ export class SessionManager {
 
     let initialTurn: SessionTurn | undefined;
     let sessionSeq = handoffEvent.seq;
+    session = this.store.getSession(session.sessionId) ?? session;
+    machineSeq = this.store.getLatestSeq();
+
+    // Persist clientActionId idempotency record immediately after the session + handoff event commit,
+    // before kicking off the optional initial turn. If promptSession throws, retrying with the same
+    // clientActionId replays this committed session instead of creating a duplicate session/worktree.
+    const baseResult = sessionHandoffResultSchema.parse({
+      session,
+      brief,
+      epochId: this.store.getEpochId(),
+      machineSeq,
+      sessionSeq,
+    });
+
+    if (clientActionId !== undefined) {
+      this.store.saveClientAction(clientActionId, "session.handoff", baseResult);
+    }
 
     if (params.autoStartTurn !== false) {
-      const promptRes = await this.promptSession({
-        sessionId: session.sessionId,
-        prompt: brief.renderedPrompt,
-        runtimeMode,
-        interactionMode,
-      });
-      initialTurn = promptRes.turn;
-      sessionSeq = promptRes.sessionSeq;
-      session = this.store.getSession(session.sessionId) ?? session;
-      machineSeq = this.store.getLatestSeq();
+      try {
+        const promptRes = await this.promptSession({
+          sessionId: session.sessionId,
+          prompt: brief.renderedPrompt,
+          runtimeMode,
+          interactionMode,
+        });
+        initialTurn = promptRes.turn;
+        sessionSeq = promptRes.sessionSeq;
+        session = this.store.getSession(session.sessionId) ?? session;
+        machineSeq = this.store.getLatestSeq();
+      } catch (err) {
+        this.scheduleIdleUnload(session.sessionId);
+        throw err;
+      }
     } else {
-      session = this.store.getSession(session.sessionId) ?? session;
       this.scheduleIdleUnload(session.sessionId);
     }
 
@@ -904,7 +916,7 @@ export class SessionManager {
       sessionSeq,
     });
 
-    if (clientActionId !== undefined) {
+    if (clientActionId !== undefined && initialTurn !== undefined) {
       this.store.saveClientAction(clientActionId, "session.handoff", result);
     }
 
