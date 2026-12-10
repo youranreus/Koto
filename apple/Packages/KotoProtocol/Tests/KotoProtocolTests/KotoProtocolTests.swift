@@ -20,9 +20,21 @@ private struct GoldenVectorsFile: Decodable {
         let frame: KotoJSONValue
     }
 
+    struct MachineDirectorySnapshotVector: Decodable {
+        let name: String
+        let snapshot: KotoJSONValue
+    }
+
+    struct ResyncPayloadVector: Decodable {
+        let name: String
+        let payload: KotoJSONValue
+    }
+
     let frames: [FrameVector]
     let errors: [ErrorVector]
     let unknownEnumVectors: [UnknownEnumVector]
+    let machineDirectorySnapshots: [MachineDirectorySnapshotVector]
+    let resyncPayloads: [ResyncPayloadVector]
 }
 
 private func findFixtureURL(startingAt filePath: String) throws -> URL {
@@ -163,4 +175,42 @@ private func reencodeAsJSONValue<T: Encodable>(_ value: T) throws -> KotoJSONVal
     #expect(decodedEnroll == .unknown("future-enroll-role"))
     let reencodedEnroll = try encoder.encode(decodedEnroll)
     #expect(reencodedEnroll == unknownEnrollData)
+}
+
+@Test func goldenVectorMachineSnapshotsAndResyncPayloadsRoundTripLosslessly() throws {
+    let vectors = try loadGoldenVectors()
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
+
+    #expect(!vectors.machineDirectorySnapshots.isEmpty)
+    for entry in vectors.machineDirectorySnapshots {
+        let rawData = try encoder.encode(entry.snapshot)
+        let decoded = try decoder.decode(KotoMachineDirectorySnapshot.self, from: rawData)
+        let roundTripped = try reencodeAsJSONValue(decoded)
+        #expect(roundTripped == entry.snapshot, "Snapshot vector \(entry.name) drifted on round-trip")
+    }
+
+    #expect(!vectors.resyncPayloads.isEmpty)
+    for entry in vectors.resyncPayloads {
+        let rawData = try encoder.encode(entry.payload)
+        let decoded = try decoder.decode(KotoResyncRequiredPayload.self, from: rawData)
+        let roundTripped = try reencodeAsJSONValue(decoded)
+        #expect(roundTripped == entry.payload, "Resync vector \(entry.name) drifted on round-trip")
+    }
+
+    // Verify open enum fallbacks for machine/sync enums
+    let unknownStatus = try decoder.decode(KotoMachineStatus.self, from: Data("\"hibernating\"".utf8))
+    #expect(unknownStatus == .unknown("hibernating"))
+
+    let unknownCeiling = try decoder.decode(KotoAuthorizationLevel.self, from: Data("\"future-tier\"".utf8))
+    #expect(unknownCeiling == .unknown("future-tier"))
+
+    let unknownMode = try decoder.decode(KotoRuntimeMode.self, from: Data("\"sandbox-v2\"".utf8))
+    #expect(unknownMode == .unknown("sandbox-v2"))
+
+    let unknownReason = try decoder.decode(KotoResyncReason.self, from: Data("\"manual_reset\"".utf8))
+    #expect(unknownReason == .unknown("manual_reset"))
+
+    let unknownEvent = try decoder.decode(KotoMachineEventType.self, from: Data("\"project.archived\"".utf8))
+    #expect(unknownEvent == .unknown("project.archived"))
 }

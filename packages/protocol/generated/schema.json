@@ -1,5 +1,78 @@
 {
   "$defs": {
+    "AuthorizationLevel": {
+      "$id": "#/$defs/AuthorizationLevel",
+      "enum": [
+        "context-only",
+        "read-only",
+        "approve-required",
+        "auto-dispatch"
+      ],
+      "type": "string"
+    },
+    "DaemonDiscoveryInfo": {
+      "$id": "#/$defs/DaemonDiscoveryInfo",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "host": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "loopbackToken": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "ownerId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "pid": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "port": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "protocolVersion": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "startedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "wsUrl": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "ownerId",
+        "machineId",
+        "pid",
+        "host",
+        "port",
+        "wsUrl",
+        "loopbackToken",
+        "epochId",
+        "protocolVersion",
+        "startedAt"
+      ],
+      "type": "object"
+    },
     "EnrollRole": {
       "$id": "#/$defs/EnrollRole",
       "enum": [
@@ -275,6 +348,357 @@
       ],
       "type": "string"
     },
+    "MachineDirectorySnapshot": {
+      "$id": "#/$defs/MachineDirectorySnapshot",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "generatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "machine": {
+          "$ref": "#/$defs/MachineState"
+        },
+        "machineSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "projects": {
+          "items": {
+            "$ref": "#/$defs/Project"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "epochId",
+        "machineSeq",
+        "machine",
+        "projects",
+        "generatedAt"
+      ],
+      "type": "object"
+    },
+    "MachineEventType": {
+      "$id": "#/$defs/MachineEventType",
+      "enum": [
+        "project.registered",
+        "project.removed",
+        "machine.status_changed",
+        "sync.resync_required"
+      ],
+      "type": "string"
+    },
+    "MachineState": {
+      "$id": "#/$defs/MachineState",
+      "additionalProperties": false,
+      "properties": {
+        "allowRemoteTerminal": {
+          "type": "boolean"
+        },
+        "arch": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "localCeiling": {
+          "$ref": "#/$defs/AuthorizationLevel"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "maxRuntimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "mindMaxRuntimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "platform": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "startedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/MachineStatus"
+        },
+        "version": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "machineId",
+        "name",
+        "platform",
+        "arch",
+        "status",
+        "epochId",
+        "machineSeq",
+        "localCeiling",
+        "maxRuntimeMode",
+        "mindMaxRuntimeMode",
+        "allowRemoteTerminal",
+        "startedAt"
+      ],
+      "type": "object"
+    },
+    "MachineStatus": {
+      "$id": "#/$defs/MachineStatus",
+      "enum": [
+        "online",
+        "draining",
+        "degraded",
+        "offline"
+      ],
+      "type": "string"
+    },
+    "MachineStatusChangedPayload": {
+      "$id": "#/$defs/MachineStatusChangedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "machine": {
+          "$ref": "#/$defs/MachineState"
+        }
+      },
+      "required": [
+        "machine"
+      ],
+      "type": "object"
+    },
+    "MachineStatusResult": {
+      "$id": "#/$defs/MachineStatusResult",
+      "additionalProperties": false,
+      "properties": {
+        "machine": {
+          "$ref": "#/$defs/MachineState"
+        }
+      },
+      "required": [
+        "machine"
+      ],
+      "type": "object"
+    },
+    "Project": {
+      "$id": "#/$defs/Project",
+      "additionalProperties": false,
+      "properties": {
+        "createdAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "defaultBranch": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "repoIdentity": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "rootPath": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "machineId",
+        "rootPath",
+        "name",
+        "createdAt",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "ProjectListResult": {
+      "$id": "#/$defs/ProjectListResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "projects": {
+          "items": {
+            "$ref": "#/$defs/Project"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "projects",
+        "epochId",
+        "machineSeq"
+      ],
+      "type": "object"
+    },
+    "ProjectRegisterParams": {
+      "$id": "#/$defs/ProjectRegisterParams",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "rootPath": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "rootPath"
+      ],
+      "type": "object"
+    },
+    "ProjectRegisterResult": {
+      "$id": "#/$defs/ProjectRegisterResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "project": {
+          "$ref": "#/$defs/Project"
+        }
+      },
+      "required": [
+        "project",
+        "epochId",
+        "machineSeq"
+      ],
+      "type": "object"
+    },
+    "ProjectRegisteredPayload": {
+      "$id": "#/$defs/ProjectRegisteredPayload",
+      "additionalProperties": false,
+      "properties": {
+        "project": {
+          "$ref": "#/$defs/Project"
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "type": "object"
+    },
+    "ProjectRemoveParams": {
+      "$id": "#/$defs/ProjectRemoveParams",
+      "additionalProperties": false,
+      "properties": {
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId"
+      ],
+      "type": "object"
+    },
+    "ProjectRemoveResult": {
+      "$id": "#/$defs/ProjectRemoveResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "removed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "projectId",
+        "removed",
+        "epochId",
+        "machineSeq"
+      ],
+      "type": "object"
+    },
+    "ProjectRemovedPayload": {
+      "$id": "#/$defs/ProjectRemovedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "rootPath": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "machineId",
+        "rootPath"
+      ],
+      "type": "object"
+    },
     "ProtocolRole": {
       "$id": "#/$defs/ProtocolRole",
       "enum": [
@@ -353,6 +777,59 @@
         "ok"
       ],
       "type": "object"
+    },
+    "ResyncReason": {
+      "$id": "#/$defs/ResyncReason",
+      "enum": [
+        "initial_sync",
+        "epoch_mismatch",
+        "lag_exceeded",
+        "cursor_ahead",
+        "history_pruned"
+      ],
+      "type": "string"
+    },
+    "ResyncRequiredPayload": {
+      "$id": "#/$defs/ResyncRequiredPayload",
+      "additionalProperties": false,
+      "properties": {
+        "expectedEpochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "latestMachineSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "$ref": "#/$defs/ResyncReason"
+        },
+        "requestedEpochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/MachineDirectorySnapshot"
+        }
+      },
+      "required": [
+        "reason",
+        "expectedEpochId",
+        "latestMachineSeq",
+        "snapshot"
+      ],
+      "type": "object"
+    },
+    "RuntimeMode": {
+      "$id": "#/$defs/RuntimeMode",
+      "enum": [
+        "approval-required",
+        "auto-accept-edits",
+        "auto",
+        "full-access"
+      ],
+      "type": "string"
     },
     "SubFrame": {
       "$id": "#/$defs/SubFrame",

@@ -110,7 +110,7 @@ function toSwiftTypeName(defName: string): string {
 }
 
 function toCamelCase(raw: string): string {
-  const parts = raw.split(/[-_]+/).filter((part) => part.length > 0);
+  const parts = raw.split(/[-_.]+/).filter((part) => part.length > 0);
   if (parts.length === 0) {
     throw new Error(`Cannot convert empty string to Swift identifier`);
   }

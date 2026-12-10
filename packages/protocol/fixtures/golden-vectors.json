@@ -251,5 +251,81 @@
         }
       }
     }
+  ],
+  "machineDirectorySnapshots": [
+    {
+      "name": "machine_directory_snapshot_with_projects",
+      "snapshot": {
+        "epochId": "epoch-machine-001",
+        "machineSeq": 42,
+        "machine": {
+          "machineId": "mac-studio-home",
+          "name": "Mac Studio",
+          "platform": "darwin",
+          "arch": "arm64",
+          "status": "online",
+          "epochId": "epoch-machine-001",
+          "machineSeq": 42,
+          "localCeiling": "read-only",
+          "maxRuntimeMode": "approval-required",
+          "mindMaxRuntimeMode": "approval-required",
+          "allowRemoteTerminal": false,
+          "startedAt": "2026-12-10T10:00:00.000Z",
+          "version": "0.1.0"
+        },
+        "projects": [
+          {
+            "projectId": "proj-koto",
+            "machineId": "mac-studio-home",
+            "rootPath": "/Users/dev/Code/Koto",
+            "name": "Koto",
+            "repoIdentity": "github.com/youranreus/Koto",
+            "defaultBranch": "master",
+            "createdAt": "2026-12-10T10:05:00.000Z",
+            "updatedAt": "2026-12-10T10:05:00.000Z"
+          },
+          {
+            "projectId": "proj-scratch",
+            "machineId": "mac-studio-home",
+            "rootPath": "/Users/dev/Scratch",
+            "name": "Scratch",
+            "createdAt": "2026-12-10T10:06:00.000Z",
+            "updatedAt": "2026-12-10T10:06:00.000Z"
+          }
+        ],
+        "generatedAt": "2026-12-10T10:10:00.000Z"
+      }
+    }
+  ],
+  "resyncPayloads": [
+    {
+      "name": "resync_lag_exceeded",
+      "payload": {
+        "reason": "lag_exceeded",
+        "expectedEpochId": "epoch-machine-001",
+        "requestedEpochId": "epoch-machine-001",
+        "latestMachineSeq": 2500,
+        "snapshot": {
+          "epochId": "epoch-machine-001",
+          "machineSeq": 2500,
+          "machine": {
+            "machineId": "mac-studio-home",
+            "name": "Mac Studio",
+            "platform": "darwin",
+            "arch": "arm64",
+            "status": "online",
+            "epochId": "epoch-machine-001",
+            "machineSeq": 2500,
+            "localCeiling": "approve-required",
+            "maxRuntimeMode": "auto-accept-edits",
+            "mindMaxRuntimeMode": "approval-required",
+            "allowRemoteTerminal": false,
+            "startedAt": "2026-12-10T10:00:00.000Z"
+          },
+          "projects": [],
+          "generatedAt": "2026-12-10T12:00:00.000Z"
+        }
+      }
+    }
   ]
 }

@@ -61,6 +61,47 @@ public enum KotoJSONValue: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoAuthorizationLevel: Codable, Sendable, Equatable {
+    case contextOnly
+    case readOnly
+    case approveRequired
+    case autoDispatch
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "context-only":
+            self = .contextOnly
+        case "read-only":
+            self = .readOnly
+        case "approve-required":
+            self = .approveRequired
+        case "auto-dispatch":
+            self = .autoDispatch
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .contextOnly:
+            try container.encode("context-only")
+        case .readOnly:
+            try container.encode("read-only")
+        case .approveRequired:
+            try container.encode("approve-required")
+        case .autoDispatch:
+            try container.encode("auto-dispatch")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoEnrollRole: Codable, Sendable, Equatable {
     case client
     case machine
@@ -183,6 +224,88 @@ public enum KotoErrorCode: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoMachineEventType: Codable, Sendable, Equatable {
+    case projectRegistered
+    case projectRemoved
+    case machineStatusChanged
+    case syncResyncRequired
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "project.registered":
+            self = .projectRegistered
+        case "project.removed":
+            self = .projectRemoved
+        case "machine.status_changed":
+            self = .machineStatusChanged
+        case "sync.resync_required":
+            self = .syncResyncRequired
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .projectRegistered:
+            try container.encode("project.registered")
+        case .projectRemoved:
+            try container.encode("project.removed")
+        case .machineStatusChanged:
+            try container.encode("machine.status_changed")
+        case .syncResyncRequired:
+            try container.encode("sync.resync_required")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoMachineStatus: Codable, Sendable, Equatable {
+    case online
+    case draining
+    case degraded
+    case offline
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "online":
+            self = .online
+        case "draining":
+            self = .draining
+        case "degraded":
+            self = .degraded
+        case "offline":
+            self = .offline
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .online:
+            try container.encode("online")
+        case .draining:
+            try container.encode("draining")
+        case .degraded:
+            try container.encode("degraded")
+        case .offline:
+            try container.encode("offline")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoProtocolRole: Codable, Sendable, Equatable {
     case client
     case machine
@@ -216,6 +339,130 @@ public enum KotoProtocolRole: Codable, Sendable, Equatable {
         case .unknown(let rawValue):
             try container.encode(rawValue)
         }
+    }
+}
+
+public enum KotoResyncReason: Codable, Sendable, Equatable {
+    case initialSync
+    case epochMismatch
+    case lagExceeded
+    case cursorAhead
+    case historyPruned
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "initial_sync":
+            self = .initialSync
+        case "epoch_mismatch":
+            self = .epochMismatch
+        case "lag_exceeded":
+            self = .lagExceeded
+        case "cursor_ahead":
+            self = .cursorAhead
+        case "history_pruned":
+            self = .historyPruned
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .initialSync:
+            try container.encode("initial_sync")
+        case .epochMismatch:
+            try container.encode("epoch_mismatch")
+        case .lagExceeded:
+            try container.encode("lag_exceeded")
+        case .cursorAhead:
+            try container.encode("cursor_ahead")
+        case .historyPruned:
+            try container.encode("history_pruned")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoRuntimeMode: Codable, Sendable, Equatable {
+    case approvalRequired
+    case autoAcceptEdits
+    case auto
+    case fullAccess
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "approval-required":
+            self = .approvalRequired
+        case "auto-accept-edits":
+            self = .autoAcceptEdits
+        case "auto":
+            self = .auto
+        case "full-access":
+            self = .fullAccess
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .approvalRequired:
+            try container.encode("approval-required")
+        case .autoAcceptEdits:
+            try container.encode("auto-accept-edits")
+        case .auto:
+            try container.encode("auto")
+        case .fullAccess:
+            try container.encode("full-access")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public struct KotoDaemonDiscoveryInfo: Codable, Sendable, Equatable {
+    public let ownerId: String
+    public let machineId: String
+    public let pid: Int
+    public let host: String
+    public let port: Int
+    public let wsUrl: String
+    public let loopbackToken: String
+    public let epochId: String
+    public let protocolVersion: Int
+    public let startedAt: String
+
+    public init(
+        ownerId: String,
+        machineId: String,
+        pid: Int,
+        host: String,
+        port: Int,
+        wsUrl: String,
+        loopbackToken: String,
+        epochId: String,
+        protocolVersion: Int = KotoProtocolMetadata.protocolVersion,
+        startedAt: String
+    ) {
+        self.ownerId = ownerId
+        self.machineId = machineId
+        self.pid = pid
+        self.host = host
+        self.port = port
+        self.wsUrl = wsUrl
+        self.loopbackToken = loopbackToken
+        self.epochId = epochId
+        self.protocolVersion = protocolVersion
+        self.startedAt = startedAt
     }
 }
 
@@ -347,6 +594,225 @@ public struct KotoError: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoMachineDirectorySnapshot: Codable, Sendable, Equatable {
+    public let epochId: String
+    public let machineSeq: Int
+    public let machine: KotoMachineState
+    public let projects: [KotoProject]
+    public let generatedAt: String
+
+    public init(
+        epochId: String,
+        machineSeq: Int,
+        machine: KotoMachineState,
+        projects: [KotoProject],
+        generatedAt: String
+    ) {
+        self.epochId = epochId
+        self.machineSeq = machineSeq
+        self.machine = machine
+        self.projects = projects
+        self.generatedAt = generatedAt
+    }
+}
+
+public struct KotoMachineState: Codable, Sendable, Equatable {
+    public let machineId: String
+    public let name: String
+    public let platform: String
+    public let arch: String
+    public let status: KotoMachineStatus
+    public let epochId: String
+    public let machineSeq: Int
+    public let localCeiling: KotoAuthorizationLevel
+    public let maxRuntimeMode: KotoRuntimeMode
+    public let mindMaxRuntimeMode: KotoRuntimeMode
+    public let allowRemoteTerminal: Bool
+    public let startedAt: String
+    public let version: String?
+
+    public init(
+        machineId: String,
+        name: String,
+        platform: String,
+        arch: String,
+        status: KotoMachineStatus,
+        epochId: String,
+        machineSeq: Int,
+        localCeiling: KotoAuthorizationLevel,
+        maxRuntimeMode: KotoRuntimeMode,
+        mindMaxRuntimeMode: KotoRuntimeMode,
+        allowRemoteTerminal: Bool,
+        startedAt: String,
+        version: String? = nil
+    ) {
+        self.machineId = machineId
+        self.name = name
+        self.platform = platform
+        self.arch = arch
+        self.status = status
+        self.epochId = epochId
+        self.machineSeq = machineSeq
+        self.localCeiling = localCeiling
+        self.maxRuntimeMode = maxRuntimeMode
+        self.mindMaxRuntimeMode = mindMaxRuntimeMode
+        self.allowRemoteTerminal = allowRemoteTerminal
+        self.startedAt = startedAt
+        self.version = version
+    }
+}
+
+public struct KotoMachineStatusChangedPayload: Codable, Sendable, Equatable {
+    public let machine: KotoMachineState
+
+    public init(
+        machine: KotoMachineState
+    ) {
+        self.machine = machine
+    }
+}
+
+public struct KotoMachineStatusResult: Codable, Sendable, Equatable {
+    public let machine: KotoMachineState
+
+    public init(
+        machine: KotoMachineState
+    ) {
+        self.machine = machine
+    }
+}
+
+public struct KotoProject: Codable, Sendable, Equatable {
+    public let projectId: String
+    public let machineId: String
+    public let rootPath: String
+    public let name: String
+    public let repoIdentity: String?
+    public let defaultBranch: String?
+    public let createdAt: String
+    public let updatedAt: String
+
+    public init(
+        projectId: String,
+        machineId: String,
+        rootPath: String,
+        name: String,
+        repoIdentity: String? = nil,
+        defaultBranch: String? = nil,
+        createdAt: String,
+        updatedAt: String
+    ) {
+        self.projectId = projectId
+        self.machineId = machineId
+        self.rootPath = rootPath
+        self.name = name
+        self.repoIdentity = repoIdentity
+        self.defaultBranch = defaultBranch
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct KotoProjectListResult: Codable, Sendable, Equatable {
+    public let projects: [KotoProject]
+    public let epochId: String
+    public let machineSeq: Int
+
+    public init(
+        projects: [KotoProject],
+        epochId: String,
+        machineSeq: Int
+    ) {
+        self.projects = projects
+        self.epochId = epochId
+        self.machineSeq = machineSeq
+    }
+}
+
+public struct KotoProjectRegisterParams: Codable, Sendable, Equatable {
+    public let rootPath: String
+    public let name: String?
+
+    public init(
+        rootPath: String,
+        name: String? = nil
+    ) {
+        self.rootPath = rootPath
+        self.name = name
+    }
+}
+
+public struct KotoProjectRegisterResult: Codable, Sendable, Equatable {
+    public let project: KotoProject
+    public let epochId: String
+    public let machineSeq: Int
+
+    public init(
+        project: KotoProject,
+        epochId: String,
+        machineSeq: Int
+    ) {
+        self.project = project
+        self.epochId = epochId
+        self.machineSeq = machineSeq
+    }
+}
+
+public struct KotoProjectRegisteredPayload: Codable, Sendable, Equatable {
+    public let project: KotoProject
+
+    public init(
+        project: KotoProject
+    ) {
+        self.project = project
+    }
+}
+
+public struct KotoProjectRemoveParams: Codable, Sendable, Equatable {
+    public let projectId: String
+
+    public init(
+        projectId: String
+    ) {
+        self.projectId = projectId
+    }
+}
+
+public struct KotoProjectRemoveResult: Codable, Sendable, Equatable {
+    public let projectId: String
+    public let removed: Bool
+    public let epochId: String
+    public let machineSeq: Int
+
+    public init(
+        projectId: String,
+        removed: Bool,
+        epochId: String,
+        machineSeq: Int
+    ) {
+        self.projectId = projectId
+        self.removed = removed
+        self.epochId = epochId
+        self.machineSeq = machineSeq
+    }
+}
+
+public struct KotoProjectRemovedPayload: Codable, Sendable, Equatable {
+    public let projectId: String
+    public let machineId: String
+    public let rootPath: String
+
+    public init(
+        projectId: String,
+        machineId: String,
+        rootPath: String
+    ) {
+        self.projectId = projectId
+        self.machineId = machineId
+        self.rootPath = rootPath
+    }
+}
+
 public struct KotoReqFrame: Codable, Sendable, Equatable {
     public let type: String
     public let id: String
@@ -391,6 +857,28 @@ public struct KotoResFrame: Codable, Sendable, Equatable {
         self.ok = ok
         self.result = result
         self.error = error
+    }
+}
+
+public struct KotoResyncRequiredPayload: Codable, Sendable, Equatable {
+    public let reason: KotoResyncReason
+    public let expectedEpochId: String
+    public let requestedEpochId: String?
+    public let latestMachineSeq: Int
+    public let snapshot: KotoMachineDirectorySnapshot
+
+    public init(
+        reason: KotoResyncReason,
+        expectedEpochId: String,
+        requestedEpochId: String? = nil,
+        latestMachineSeq: Int,
+        snapshot: KotoMachineDirectorySnapshot
+    ) {
+        self.reason = reason
+        self.expectedEpochId = expectedEpochId
+        self.requestedEpochId = requestedEpochId
+        self.latestMachineSeq = latestMachineSeq
+        self.snapshot = snapshot
     }
 }
 

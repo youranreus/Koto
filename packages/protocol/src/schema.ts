@@ -14,6 +14,27 @@ import {
   wireFrameSchema,
 } from "./frames.ts";
 import { jsonValueSchema } from "./json.ts";
+import {
+  authorizationLevelSchema,
+  daemonDiscoveryInfoSchema,
+  machineDirectorySnapshotSchema,
+  machineEventTypeSchema,
+  machineStateSchema,
+  machineStatusChangedPayloadSchema,
+  machineStatusResultSchema,
+  machineStatusSchema,
+  projectListResultSchema,
+  projectRegisteredPayloadSchema,
+  projectRegisterParamsSchema,
+  projectRegisterResultSchema,
+  projectRemovedPayloadSchema,
+  projectRemoveParamsSchema,
+  projectRemoveResultSchema,
+  projectSchema,
+  resyncReasonSchema,
+  resyncRequiredPayloadSchema,
+  runtimeModeSchema,
+} from "./machine.ts";
 import { enrollRoleSchema } from "./uri.ts";
 
 export function buildProtocolJsonSchema(): Record<string, unknown> {
@@ -22,6 +43,11 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(jsonValueSchema, { id: "JsonValue" });
   registry.add(protocolRoleSchema, { id: "ProtocolRole" });
   registry.add(enrollRoleSchema, { id: "EnrollRole" });
+  registry.add(authorizationLevelSchema, { id: "AuthorizationLevel" });
+  registry.add(runtimeModeSchema, { id: "RuntimeMode" });
+  registry.add(machineStatusSchema, { id: "MachineStatus" });
+  registry.add(resyncReasonSchema, { id: "ResyncReason" });
+  registry.add(machineEventTypeSchema, { id: "MachineEventType" });
   registry.add(kotoErrorCodeSchema, { id: "KotoErrorCode" });
   registry.add(kotoErrorSchema, { id: "KotoError" });
   registry.add(helloFrameSchema, { id: "HelloFrame" });
@@ -33,6 +59,20 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(eventFrameSchema, { id: "EventFrame" });
   registry.add(ephemeralFrameSchema, { id: "EphemeralFrame" });
   registry.add(wireFrameSchema, { id: "WireFrame" });
+  registry.add(machineStateSchema, { id: "MachineState" });
+  registry.add(projectSchema, { id: "Project" });
+  registry.add(machineDirectorySnapshotSchema, { id: "MachineDirectorySnapshot" });
+  registry.add(resyncRequiredPayloadSchema, { id: "ResyncRequiredPayload" });
+  registry.add(daemonDiscoveryInfoSchema, { id: "DaemonDiscoveryInfo" });
+  registry.add(projectRegisteredPayloadSchema, { id: "ProjectRegisteredPayload" });
+  registry.add(projectRemovedPayloadSchema, { id: "ProjectRemovedPayload" });
+  registry.add(machineStatusChangedPayloadSchema, { id: "MachineStatusChangedPayload" });
+  registry.add(projectRegisterParamsSchema, { id: "ProjectRegisterParams" });
+  registry.add(projectRegisterResultSchema, { id: "ProjectRegisterResult" });
+  registry.add(projectListResultSchema, { id: "ProjectListResult" });
+  registry.add(projectRemoveParamsSchema, { id: "ProjectRemoveParams" });
+  registry.add(projectRemoveResultSchema, { id: "ProjectRemoveResult" });
+  registry.add(machineStatusResultSchema, { id: "MachineStatusResult" });
 
   const exported = z.toJSONSchema(registry, {
     uri: (id) => `#/$defs/${id}`,
