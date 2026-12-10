@@ -77,44 +77,40 @@ struct KotoRuntimeRequestCardView: View {
 
     // MARK: - Permission Actions
 
-    @ViewBuilder
     private var permissionControls: some View {
-        let hasExplicitDecline = request.options.contains { $0.decision == .decline }
-
         HStack(spacing: KotoDesignTokens.Spacing.sm) {
-            if request.options.isEmpty {
-                actionButton("允许本次", tint: KotoDesignTokens.accentColor, filled: true) {
-                    onRespond(.accept, nil, nil)
-                }
-                actionButton("本次会话允许", tint: KotoDesignTokens.accentColor, filled: false) {
-                    onRespond(.acceptForSession, nil, nil)
-                }
-                actionButton("始终允许", tint: KotoDesignTokens.Colors.statusOnline, filled: false) {
-                    onRespond(.acceptAlways, nil, nil)
-                }
-                actionButton("拒绝", tint: KotoDesignTokens.Colors.statusDanger, filled: false) {
-                    onRespond(.decline, nil, nil)
-                }
-            } else {
-                ForEach(request.options, id: \.optionId) { option in
-                    let decision = option.decision ?? .accept
-                    let isDecline = decision == .decline
-                    let isPrimary = decision == .accept
-                    let tint: Color = isDecline
-                        ? KotoDesignTokens.Colors.statusDanger
-                        : (decision == .acceptAlways ? KotoDesignTokens.Colors.statusOnline : KotoDesignTokens.accentColor)
-                    actionButton(option.name, tint: tint, filled: isPrimary) {
-                        onRespond(decision, option.optionId, nil)
-                    }
-                }
-                if !hasExplicitDecline {
-                    actionButton("拒绝", tint: KotoDesignTokens.Colors.statusDanger, filled: false) {
-                        onRespond(.decline, nil, nil)
-                    }
-                }
+            actionButton("允许本次", tint: KotoDesignTokens.accentColor, filled: true) {
+                onRespond(.accept, matchingOptionId(for: .accept), nil)
+            }
+            actionButton("本次会话允许", tint: KotoDesignTokens.accentColor, filled: false) {
+                onRespond(.acceptForSession, matchingOptionId(for: .acceptForSession), nil)
+            }
+            actionButton("始终允许", tint: KotoDesignTokens.Colors.statusOnline, filled: false) {
+                onRespond(.acceptAlways, matchingOptionId(for: .acceptAlways), nil)
+            }
+            actionButton("拒绝", tint: KotoDesignTokens.Colors.statusDanger, filled: false) {
+                onRespond(.decline, matchingOptionId(for: .decline), nil)
             }
         }
         .disabled(isDisabled)
+    }
+
+    private func matchingOptionId(for decision: KotoRuntimeRequestDecision) -> String? {
+        if let directMatch = request.options.first(where: { $0.decision == decision }) {
+            return directMatch.optionId
+        }
+        switch decision {
+        case .accept:
+            return request.options.first(where: { $0.kind == "allow_once" })?.optionId
+        case .acceptForSession:
+            return request.options.first(where: { $0.kind == "allow_session" || $0.kind == "allow_for_session" })?.optionId
+        case .acceptAlways:
+            return request.options.first(where: { $0.kind == "allow_always" })?.optionId
+        case .decline:
+            return request.options.first(where: { $0.kind == "reject_once" || $0.kind == "reject_always" })?.optionId
+        case .unknown:
+            return nil
+        }
     }
 
     // MARK: - Elicitation Controls (Option Selection + Free-Text Reply)

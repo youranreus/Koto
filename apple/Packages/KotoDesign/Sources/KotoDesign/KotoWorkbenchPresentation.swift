@@ -342,7 +342,6 @@ public struct KotoTimelinePresentation: Sendable, Equatable {
     public let entries: [TranscriptEntry]
     public let items: [KotoTimelineItem]
     public let activeStream: KotoActiveStreamPresentation?
-    public let queuedTurns: [KotoSessionTurn]
     public let pendingRuntimeRequests: [KotoRuntimeRequest]
 
     public static func build(
@@ -354,7 +353,6 @@ public struct KotoTimelinePresentation: Sendable, Equatable {
                 entries: [],
                 items: [],
                 activeStream: nil,
-                queuedTurns: [],
                 pendingRuntimeRequests: []
             )
         }
@@ -397,7 +395,6 @@ public struct KotoTimelinePresentation: Sendable, Equatable {
             entries: detail.transcript,
             items: groupedItems,
             activeStream: activeStream,
-            queuedTurns: detail.queuedTurns,
             pendingRuntimeRequests: detail.pendingRuntimeRequests
         )
     }

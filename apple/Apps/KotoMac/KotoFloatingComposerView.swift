@@ -191,21 +191,9 @@ struct KotoFloatingComposerView: View {
                     .disabled(!allowed)
                 }
             } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "shield")
-                        .font(.system(size: 10.5, weight: .medium))
-                    Text(KotoStrategyPolicy.displayName(for: model.activeRuntimeMode))
-                        .font(KotoDesignTokens.Typography.rowMeta)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                }
-                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(
-                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
-                        .fill(KotoDesignTokens.Colors.surfaceSubtle)
+                strategyMenuLabel(
+                    icon: "shield",
+                    title: KotoStrategyPolicy.displayName(for: model.activeRuntimeMode)
                 )
             }
             .menuStyle(.borderlessButton)
@@ -227,21 +215,9 @@ struct KotoFloatingComposerView: View {
                     }
                 }
             } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: model.activeInteractionMode == .plan ? "list.bullet.clipboard" : "bolt")
-                        .font(.system(size: 10.5, weight: .medium))
-                    Text(KotoStrategyPolicy.displayName(for: model.activeInteractionMode))
-                        .font(KotoDesignTokens.Typography.rowMeta)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                }
-                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(
-                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
-                        .fill(KotoDesignTokens.Colors.surfaceSubtle)
+                strategyMenuLabel(
+                    icon: model.activeInteractionMode == .plan ? "list.bullet.clipboard" : "bolt",
+                    title: KotoStrategyPolicy.displayName(for: model.activeInteractionMode)
                 )
             }
             .menuStyle(.borderlessButton)
@@ -261,6 +237,25 @@ struct KotoFloatingComposerView: View {
                 }
             }
         }
+    }
+
+    private func strategyMenuLabel(icon: String, title: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon)
+                .font(.system(size: 10.5, weight: .medium))
+            Text(title)
+                .font(KotoDesignTokens.Typography.rowMeta)
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+        }
+        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(
+            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                .fill(KotoDesignTokens.Colors.surfaceSubtle)
+        )
     }
 
     private func sendButtonHelp(gate: KotoComposerGateState) -> String {

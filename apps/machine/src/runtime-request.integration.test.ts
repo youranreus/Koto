@@ -1188,12 +1188,18 @@ describe("Runtime Request suspension, atomic CAS approval, and policy ceiling (#
       { clientActionId: "m1-e2e-approve" },
     );
 
-    // Wait for completion on client1, then close connection
+    // Wait for completion on client1, then verify streaming ephemerals before closing connection
     await waitFor(() =>
       eventsBeforeDisconnect.some(
         (e) => e.event === "session.turn.completed" && e.payload.turnId === promptRes.turn.turnId,
       ),
     );
+    const streamingDeltaEvents = new Set([
+      "turn.text_delta",
+      "turn.thinking_delta",
+      "turn.tool_call_delta",
+    ]);
+    expect(ephemeralsBeforeDisconnect.some((ep) => streamingDeltaEvents.has(ep.event))).toBe(true);
     const allSeqsFromClient1 = eventsBeforeDisconnect.map((e) => e.seq);
     const finalSeq = Math.max(...allSeqsFromClient1);
     await client1.conn.close();

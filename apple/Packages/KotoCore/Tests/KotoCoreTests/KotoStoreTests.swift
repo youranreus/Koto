@@ -940,7 +940,7 @@ struct KotoStoreTests {
             )
         )
         #expect(store.pendingRuntimeRequests.count == 1)
-        #expect(store.transientNotice == nil)
+        #expect(store.lastNotice == nil)
 
         // Another client resolves the Runtime Request -> live event arrives
         let resolvedEvent = KotoEventFrame(
@@ -961,10 +961,10 @@ struct KotoStoreTests {
 
         #expect(store.pendingRuntimeRequests.isEmpty)
         #expect(store.sessionDetailsById["sess-1"]?.pendingRuntimeRequests.isEmpty == true)
-        #expect(store.transientNotice == .alreadyResolvedOnAnotherDevice(requestId: "req-remote-1"))
+        #expect(store.lastNotice == .alreadyResolvedOnAnotherDevice(requestId: "req-remote-1"))
 
         store.clearNotice()
-        #expect(store.transientNotice == nil)
+        #expect(store.lastNotice == nil)
 
         // Historical snapshot replay of created + resolved must NOT fire a spurious notice
         let histCreated = KotoEventFrame(
@@ -1029,7 +1029,7 @@ struct KotoStoreTests {
                 generatedAt: "2026-12-10T09:01:00Z"
             )
         )
-        #expect(store.transientNotice == nil)
+        #expect(store.lastNotice == nil)
     }
 
     @Test func reconnectMidTurnAndQueueTransitionHasZeroDuplicateBubblesAndZeroGhostCards() throws {

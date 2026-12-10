@@ -24,7 +24,7 @@ struct KotoSessionCanvasView: View {
                 .padding(.leading, KotoDesignTokens.Spacing.lg)
                 .padding(.trailing, KotoDesignTokens.Spacing.lg)
 
-            if let notice = model.store.transientNotice {
+            if let notice = model.store.lastNotice {
                 HStack {
                     Spacer(minLength: 0)
                     transientNoticeToast(notice)
@@ -34,7 +34,7 @@ struct KotoSessionCanvasView: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: model.store.transientNotice)
+        .animation(.easeInOut(duration: 0.2), value: model.store.lastNotice)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             HStack {
                 Spacer(minLength: 0)
@@ -127,7 +127,7 @@ struct KotoSessionCanvasView: View {
         .kotoFloatingControlGlass(interactive: true)
         .task(id: notice.message) {
             try? await Task.sleep(for: .seconds(4))
-            if !Task.isCancelled && model.store.transientNotice == notice {
+            if !Task.isCancelled && model.store.lastNotice == notice {
                 model.dismissTransientNotice()
             }
         }

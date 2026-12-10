@@ -105,35 +105,6 @@ struct KotoNewSessionSurfaceView: View {
                         harnessOption(.acp)
                     }
                 }
-
-                VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
-                    HStack(spacing: KotoDesignTokens.Spacing.sm) {
-                        Text("权限策略（RuntimeMode）")
-                            .font(KotoDesignTokens.Typography.sectionLabel)
-                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                        Text("上限：\(KotoStrategyPolicy.displayName(for: model.effectiveMaxRuntimeMode))")
-                            .font(KotoDesignTokens.Typography.rowMeta)
-                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                    }
-
-                    HStack(spacing: KotoDesignTokens.Spacing.sm) {
-                        ForEach(Array(KotoStrategyPolicy.allRuntimeModes.enumerated()), id: \.offset) { _, mode in
-                            runtimeModeOption(mode)
-                        }
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
-                    Text("交互模式（InteractionMode）")
-                        .font(KotoDesignTokens.Typography.sectionLabel)
-                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-
-                    HStack(spacing: KotoDesignTokens.Spacing.sm) {
-                        ForEach(Array(KotoStrategyPolicy.allInteractionModes.enumerated()), id: \.offset) { _, mode in
-                            interactionModeOption(mode)
-                        }
-                    }
-                }
             }
             .frame(maxWidth: 720, alignment: .leading)
             .padding(.horizontal, KotoDesignTokens.Spacing.xl)
@@ -161,73 +132,5 @@ struct KotoNewSessionSurfaceView: View {
                 )
         }
         .buttonStyle(.plain)
-    }
-
-    private func runtimeModeOption(_ mode: KotoRuntimeMode) -> some View {
-        let ceiling = model.effectiveMaxRuntimeMode
-        let isAllowed = KotoStrategyPolicy.isAllowed(mode, ceiling: ceiling)
-        let isSelected = model.activeRuntimeMode == mode
-
-        return Button {
-            model.updateStrategy(runtimeMode: mode)
-        } label: {
-            Text(KotoStrategyPolicy.displayName(for: mode))
-                .font(KotoDesignTokens.Typography.caption)
-                .foregroundStyle(
-                    !isAllowed
-                        ? KotoDesignTokens.Colors.textTertiary.opacity(0.6)
-                        : (isSelected ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textPrimary)
-                )
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                        .fill(
-                            isSelected && isAllowed
-                                ? KotoDesignTokens.Colors.surfaceSelected
-                                : KotoDesignTokens.Colors.surfaceElevated
-                        )
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                        .strokeBorder(
-                            isSelected && isAllowed ? KotoDesignTokens.accentColor : Color.clear,
-                            lineWidth: 1.25
-                        )
-                )
-        }
-        .buttonStyle(.plain)
-        .disabled(!isAllowed)
-        .help(
-            isAllowed
-                ? KotoStrategyPolicy.shortDescription(for: mode)
-                : "受本机/Project 上限（\(KotoStrategyPolicy.displayName(for: ceiling))）限制不可选"
-        )
-    }
-
-    private func interactionModeOption(_ mode: KotoInteractionMode) -> some View {
-        let isSelected = model.activeInteractionMode == mode
-
-        return Button {
-            model.updateStrategy(interactionMode: mode)
-        } label: {
-            Text(KotoStrategyPolicy.displayName(for: mode))
-                .font(KotoDesignTokens.Typography.caption)
-                .foregroundStyle(
-                    isSelected ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textPrimary
-                )
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                        .fill(isSelected ? KotoDesignTokens.Colors.surfaceSelected : KotoDesignTokens.Colors.surfaceElevated)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                        .strokeBorder(isSelected ? KotoDesignTokens.accentColor : Color.clear, lineWidth: 1.25)
-                )
-        }
-        .buttonStyle(.plain)
-        .help(KotoStrategyPolicy.shortDescription(for: mode))
     }
 }

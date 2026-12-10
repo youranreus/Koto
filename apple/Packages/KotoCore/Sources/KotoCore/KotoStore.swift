@@ -25,7 +25,6 @@ public final class KotoStore {
     public private(set) var pendingRuntimeRequestsById: [String: KotoRuntimeRequest] = [:]
     public private(set) var composerDrafts: [String: String] = [:]
     public private(set) var lastNotice: TransientNotice?
-    public var transientNotice: TransientNotice? { lastNotice }
     public private(set) var incompatibleError: KotoError?
 
     public var isReadOnly: Bool {
