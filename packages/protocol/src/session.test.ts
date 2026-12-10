@@ -6,6 +6,9 @@ import {
   codingSessionSchema,
   codingSessionStatusSchema,
   diffFileStatusSchema,
+  handoffBriefSchema,
+  handoffSourceSummarySchema,
+  handoffTranscriptRoleSchema,
   harnessCapabilitiesSchema,
   harnessIdSchema,
   interactionModeSchema,
@@ -21,6 +24,9 @@ import {
   sessionDiffUpdatedPayloadSchema,
   sessionEphemeralEventTypeSchema,
   sessionEventTypeSchema,
+  sessionHandoffParamsSchema,
+  sessionHandoffReceivedPayloadSchema,
+  sessionHandoffResultSchema,
   sessionOriginSchema,
   sessionPlanUpdatedPayloadSchema,
   sessionPromptParamsSchema,
@@ -288,5 +294,124 @@ describe("@koto/protocol Coding Session, strategy, and streaming schemas", () =>
       vectors.sessionRichEvents.steeredUserMessage,
     );
     expect(steered.steered).toBe(true);
+  });
+
+  it("validates Handoff RPC params, result, brief, lineage source summary, and session.handoff.received event", () => {
+    expect(sessionEventTypeSchema.parse("session.handoff.received")).toBe(
+      "session.handoff.received",
+    );
+    expect(handoffTranscriptRoleSchema.parse("assistant")).toBe("assistant");
+
+    const sourceSummary = handoffSourceSummarySchema.parse({
+      sessionId: "sess-src-1",
+      harnessId: "antigravity",
+      title: "Fix auth retry",
+      projectId: "proj-1",
+      branch: "feat/auth-retry",
+    });
+    expect(sourceSummary.harnessId).toBe("antigravity");
+
+    const params = sessionHandoffParamsSchema.parse({
+      sourceSessionId: "sess-src-1",
+      targetHarnessId: "codex",
+      runtimeMode: "auto-accept-edits",
+      interactionMode: "default",
+      createWorktree: {
+        branch: "feat/codex-continuation",
+        createBranch: true,
+        baseBranch: "main",
+      },
+      note: "Continue implementing retry backoff and add unit tests.",
+    });
+    expect(params.targetHarnessId).toBe("codex");
+    expect(params.createWorktree?.branch).toBe("feat/codex-continuation");
+
+    const brief = handoffBriefSchema.parse({
+      sourceSessionId: "sess-src-1",
+      sourceHarnessId: "antigravity",
+      sourceTitle: "Fix auth retry",
+      sourceProjectId: "proj-1",
+      sourceCwd: "/tmp/repo",
+      sourceBranch: "feat/auth-retry",
+      workspace: {
+        cwd: "/tmp/repo",
+        branch: "feat/auth-retry",
+        isGitRepository: true,
+        isDirty: true,
+        changedFilesCount: 2,
+        dirtySummary: " M src/auth.ts\n?? src/auth.test.ts",
+        unpushedCommitCount: 1,
+      },
+      recentTranscript: [
+        {
+          role: "user",
+          text: "Add exponential backoff to token refresh.",
+          turnId: "turn-1",
+          timestamp: "2026-12-10T10:00:00.000Z",
+        },
+        {
+          role: "assistant",
+          text: "Updated src/auth.ts with jittered backoff.",
+          turnId: "turn-1",
+          timestamp: "2026-12-10T10:01:00.000Z",
+        },
+      ],
+      note: "Continue implementing retry backoff and add unit tests.",
+      renderedPrompt: "# Handoff Brief\n...",
+      generatedAt: "2026-12-10T10:05:00.000Z",
+    });
+
+    const receivedPayload = sessionHandoffReceivedPayloadSchema.parse({
+      sessionId: "sess-dst-1",
+      brief,
+    });
+    expect(receivedPayload.brief.sourceHarnessId).toBe("antigravity");
+
+    const targetSession = codingSessionSchema.parse({
+      sessionId: "sess-dst-1",
+      projectId: "proj-1",
+      machineId: "mach-1",
+      harnessId: "codex",
+      title: "Fix auth retry (Codex)",
+      cwd: "/tmp/repo",
+      branch: "feat/codex-continuation",
+      status: "running",
+      runtimeMode: "auto-accept-edits",
+      interactionMode: "default",
+      origin: "handoff",
+      handoffFromSessionId: "sess-src-1",
+      handoffSource: sourceSummary,
+      capabilities: {
+        resumeSession: true,
+        loadSession: true,
+        listSessions: true,
+        cancelTurn: true,
+        steerTurn: true,
+        requestPermission: true,
+        thinkingStream: true,
+        planStream: true,
+        diffStream: true,
+        imageInput: true,
+        embeddedContext: true,
+        rewindCheckpoint: false,
+      },
+      sessionSeq: 2,
+      queuedTurnCount: 0,
+      pendingRuntimeRequestCount: 0,
+      harnessLoaded: true,
+      createdAt: "2026-12-10T10:05:00.000Z",
+      updatedAt: "2026-12-10T10:05:00.000Z",
+      lastActivityAt: "2026-12-10T10:05:00.000Z",
+    });
+
+    const result = sessionHandoffResultSchema.parse({
+      session: targetSession,
+      brief,
+      epochId: "epoch-1",
+      machineSeq: 12,
+      sessionSeq: 2,
+    });
+    expect(result.session.handoffFromSessionId).toBe("sess-src-1");
+    expect(result.session.handoffSource?.harnessId).toBe("antigravity");
   });
 });

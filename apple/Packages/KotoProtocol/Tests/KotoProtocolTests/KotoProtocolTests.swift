@@ -291,3 +291,56 @@ private func reencodeAsJSONValue<T: Encodable>(_ value: T) throws -> KotoJSONVal
     #expect(try reencodeAsJSONValue(steered) == vectors.sessionRichEvents.steeredUserMessage)
     #expect(steered.steered == true)
 }
+
+@Test func handoffSchemasRoundTripAndPreserveOpenEnums() throws {
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
+
+    let brief = KotoHandoffBrief(
+        sourceSessionId: "sess-src-1",
+        sourceHarnessId: .antigravity,
+        sourceTitle: "Antigravity Session",
+        sourceProjectId: "proj-1",
+        sourceCwd: "/tmp/repo",
+        sourceBranch: "feat/handoff",
+        sourceWorktreeId: nil,
+        workspace: KotoHandoffWorkspaceSummary(
+            cwd: "/tmp/repo",
+            branch: "feat/handoff",
+            isGitRepository: true,
+            isDirty: true,
+            changedFilesCount: 2,
+            dirtySummary: " M src/main.ts",
+            unpushedCommitCount: 1,
+            diffFiles: nil
+        ),
+        recentTranscript: [
+            KotoHandoffTranscriptEntry(
+                role: .user,
+                text: "Implement feature",
+                turnId: "turn-1",
+                timestamp: "2026-12-10T10:00:00.000Z"
+            )
+        ],
+        note: "Finish tests",
+        renderedPrompt: "# Handoff Brief",
+        generatedAt: "2026-12-10T10:05:00.000Z"
+    )
+
+    let payload = KotoSessionHandoffReceivedPayload(sessionId: "sess-dst-1", brief: brief)
+    let data = try encoder.encode(payload)
+    let decoded = try decoder.decode(KotoSessionHandoffReceivedPayload.self, from: data)
+    #expect(decoded == payload)
+    #expect(decoded.brief.sourceHarnessId == .antigravity)
+
+    let params = KotoSessionHandoffParams(
+        sourceSessionId: "sess-src-1",
+        targetHarnessId: .codex,
+        note: "Finish tests"
+    )
+    let paramsDecoded = try decoder.decode(KotoSessionHandoffParams.self, from: try encoder.encode(params))
+    #expect(paramsDecoded == params)
+
+    #expect(try decoder.decode(KotoHandoffTranscriptRole.self, from: Data("\"system\"".utf8)) == .unknown("system"))
+    #expect(try decoder.decode(KotoSessionEventType.self, from: Data("\"session.handoff.received\"".utf8)) == .sessionHandoffReceived)
+}

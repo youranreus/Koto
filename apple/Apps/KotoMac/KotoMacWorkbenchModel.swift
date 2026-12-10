@@ -47,6 +47,16 @@ final class KotoMacWorkbenchModel {
     var isLoadingBranches: Bool = false
     var isRemovingWorktree: Bool = false
     var pendingDirtyWorktreeConflict: WorktreeDirtyConflict?
+    var isHandoffSheetPresented: Bool = false
+    var handoffTargetHarnessId: KotoHarnessId = .codex
+    var handoffWorktreeMode: DraftWorktreeMode = .mainWorkspace
+    var handoffWorktreeBranch: String = ""
+    var handoffWorktreeCreateNewBranch: Bool = true
+    var handoffWorktreeBaseBranch: String = ""
+    var handoffSelectedWorktreeId: String?
+    var handoffNote: String = ""
+    var isSubmittingHandoff: Bool = false
+    var handoffErrorMessage: String?
     var isSubmitting: Bool = false
     var isUpdatingStrategy: Bool = false
     var inFlightRuntimeRequestIds: Set<String> = []
@@ -118,6 +128,26 @@ final class KotoMacWorkbenchModel {
     var selectedSessionWorktree: KotoManagedWorktree? {
         guard let worktreeId = selectedSession?.worktreeId else { return nil }
         return store.worktreesById[worktreeId]
+    }
+
+    var selectedSessionHandoffSource: KotoCodingSession? {
+        guard let session = selectedSession else { return nil }
+        return store.handoffSourceSession(for: session)
+    }
+
+    var selectedSessionDerivedHandoffs: [KotoCodingSession] {
+        guard let session = selectedSession else { return [] }
+        return store.handoffDerivedSessions(for: session.sessionId)
+    }
+
+    var handoffProjectBranches: KotoProjectBranchesListResult? {
+        guard let projectId = selectedSession?.projectId else { return nil }
+        return branchesByProjectId[projectId]
+    }
+
+    var handoffProjectWorktrees: [KotoManagedWorktree] {
+        guard let projectId = selectedSession?.projectId else { return [] }
+        return store.worktrees(forProjectId: projectId)
     }
 
     var currentDraftText: String {
@@ -516,6 +546,143 @@ final class KotoMacWorkbenchModel {
                 } else {
                     inlineErrorMessage = "回收 Worktree 失败：\(error.localizedDescription)"
                 }
+            }
+        }
+    }
+
+    // MARK: - Same-Machine Cross-Harness Handoff
+
+    func presentHandoffSheet() {
+        guard let session = selectedSession, !store.isReadOnly else { return }
+        switch session.harnessId {
+        case .antigravity:
+            handoffTargetHarnessId = .codex
+        case .codex:
+            handoffTargetHarnessId = .claude
+        case .claude:
+            handoffTargetHarnessId = .antigravity
+        default:
+            handoffTargetHarnessId = .codex
+        }
+
+        if let wtId = session.worktreeId, store.worktreesById[wtId]?.status == .active {
+            handoffWorktreeMode = .reuseExisting
+            handoffSelectedWorktreeId = wtId
+        } else {
+            handoffWorktreeMode = .mainWorkspace
+            handoffSelectedWorktreeId = store.worktrees(forProjectId: session.projectId).first?.worktreeId
+        }
+        handoffWorktreeBranch = ""
+        handoffWorktreeCreateNewBranch = true
+        handoffWorktreeBaseBranch = session.branch ?? ""
+        handoffNote = ""
+        handoffErrorMessage = nil
+        isHandoffSheetPresented = true
+
+        let projectId = session.projectId
+        Task {
+            await loadGitContextForProject(projectId)
+        }
+    }
+
+    func selectHandoffWorktreeMode(_ mode: DraftWorktreeMode) {
+        handoffWorktreeMode = mode
+        if mode == .reuseExisting, let projectId = selectedSession?.projectId {
+            let selected = handoffSelectedWorktreeId.flatMap { store.worktreesById[$0] }
+            if selected == nil || selected?.projectId != projectId {
+                handoffSelectedWorktreeId = store.worktrees(forProjectId: projectId).first?.worktreeId
+            }
+        }
+    }
+
+    func setHandoffWorktreeCreateNewBranch(_ createNew: Bool) {
+        handoffWorktreeCreateNewBranch = createNew
+        if !createNew {
+            let localBranches = (handoffProjectBranches?.branches ?? []).filter { !$0.isRemote }
+            let matchesLocal = localBranches.contains { $0.name == handoffWorktreeBranch }
+            if handoffWorktreeBranch.isEmpty || !matchesLocal {
+                handoffWorktreeBranch = localBranches.first(where: { $0.worktreePath == nil })?.name ?? ""
+            }
+        }
+    }
+
+    func loadGitContextForProject(_ projectId: String) async {
+        guard !store.isReadOnly else { return }
+        isLoadingBranches = true
+        defer { isLoadingBranches = false }
+        do {
+            let branchResult = try await store.listProjectBranches(projectId: projectId)
+            branchesByProjectId[projectId] = branchResult
+            if !branchResult.isGitRepository {
+                handoffWorktreeMode = .mainWorkspace
+                handoffWorktreeBaseBranch = ""
+            } else if handoffWorktreeBaseBranch.isEmpty {
+                handoffWorktreeBaseBranch = branchResult.defaultBranch ?? branchResult.currentBranch ?? ""
+            }
+            _ = try? await store.refreshWorktrees(projectId: projectId, includeDirtyStatus: true)
+        } catch {
+            // Keep existing cached branch metadata if query fails
+        }
+    }
+
+    func submitHandoff() {
+        guard let sourceSession = selectedSession, !store.isReadOnly, !isSubmittingHandoff else { return }
+        handoffErrorMessage = nil
+
+        var targetWorktreeId: String?
+        var targetCreateWorktree: KotoSessionCreateWorktreeSpec?
+        var useMainWorkspace: Bool?
+
+        switch handoffWorktreeMode {
+        case .mainWorkspace:
+            useMainWorkspace = true
+        case .reuseExisting:
+            guard let selectedWtId = handoffSelectedWorktreeId,
+                  let selectedWt = store.worktreesById[selectedWtId],
+                  selectedWt.projectId == sourceSession.projectId else {
+                handoffErrorMessage = "请选择要复用的受管 Worktree"
+                return
+            }
+            targetWorktreeId = selectedWtId
+        case .createNew:
+            let trimmedBranch = handoffWorktreeBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedBranch.isEmpty else {
+                handoffErrorMessage = "请指定新建或检出的分支名称"
+                return
+            }
+            let trimmedBase = handoffWorktreeBaseBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+            targetCreateWorktree = KotoSessionCreateWorktreeSpec(
+                branch: trimmedBranch,
+                createBranch: handoffWorktreeCreateNewBranch,
+                baseBranch: handoffWorktreeCreateNewBranch && !trimmedBase.isEmpty ? trimmedBase : nil
+            )
+        }
+
+        let trimmedNote = handoffNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        let clampedRuntimeMode = KotoStrategyPolicy.clamped(
+            sourceSession.runtimeMode,
+            ceiling: effectiveMaxRuntimeMode
+        )
+
+        isSubmittingHandoff = true
+        Task {
+            defer { isSubmittingHandoff = false }
+            do {
+                let result = try await store.handoffSession(
+                    sourceSessionId: sourceSession.sessionId,
+                    targetHarnessId: handoffTargetHarnessId,
+                    runtimeMode: clampedRuntimeMode,
+                    interactionMode: sourceSession.interactionMode,
+                    worktreeId: targetWorktreeId,
+                    createWorktree: targetCreateWorktree,
+                    useMainWorkspace: useMainWorkspace,
+                    note: trimmedNote.isEmpty ? nil : trimmedNote,
+                    autoStartTurn: true
+                )
+                isHandoffSheetPresented = false
+                selectSession(result.session.sessionId)
+            } catch {
+                handoffErrorMessage = "发起 Handoff 失败：\(error.localizedDescription)"
             }
         }
     }

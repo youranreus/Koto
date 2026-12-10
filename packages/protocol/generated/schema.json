@@ -38,6 +38,9 @@
           "minLength": 1,
           "type": "string"
         },
+        "handoffSource": {
+          "$ref": "#/$defs/HandoffSourceSummary"
+        },
         "harnessId": {
           "$ref": "#/$defs/HarnessId"
         },
@@ -355,6 +358,189 @@
         "name",
         "isCurrent",
         "isRemote"
+      ],
+      "type": "object"
+    },
+    "HandoffBrief": {
+      "$id": "#/$defs/HandoffBrief",
+      "additionalProperties": false,
+      "properties": {
+        "generatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "recentTranscript": {
+          "items": {
+            "$ref": "#/$defs/HandoffTranscriptEntry"
+          },
+          "type": "array"
+        },
+        "renderedPrompt": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sourceBranch": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sourceCwd": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sourceHarnessId": {
+          "$ref": "#/$defs/HarnessId"
+        },
+        "sourceProjectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sourceSessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sourceTitle": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sourceWorktreeId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "workspace": {
+          "$ref": "#/$defs/HandoffWorkspaceSummary"
+        }
+      },
+      "required": [
+        "sourceSessionId",
+        "sourceHarnessId",
+        "sourceTitle",
+        "sourceProjectId",
+        "sourceCwd",
+        "workspace",
+        "recentTranscript",
+        "renderedPrompt",
+        "generatedAt"
+      ],
+      "type": "object"
+    },
+    "HandoffSourceSummary": {
+      "$id": "#/$defs/HandoffSourceSummary",
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "harnessId": {
+          "$ref": "#/$defs/HarnessId"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "worktreeId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "harnessId",
+        "title",
+        "projectId"
+      ],
+      "type": "object"
+    },
+    "HandoffTranscriptEntry": {
+      "$id": "#/$defs/HandoffTranscriptEntry",
+      "additionalProperties": false,
+      "properties": {
+        "role": {
+          "$ref": "#/$defs/HandoffTranscriptRole"
+        },
+        "text": {
+          "type": "string"
+        },
+        "timestamp": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "text"
+      ],
+      "type": "object"
+    },
+    "HandoffTranscriptRole": {
+      "$id": "#/$defs/HandoffTranscriptRole",
+      "enum": [
+        "user",
+        "assistant",
+        "tool"
+      ],
+      "type": "string"
+    },
+    "HandoffWorkspaceSummary": {
+      "$id": "#/$defs/HandoffWorkspaceSummary",
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "changedFilesCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cwd": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "diffFiles": {
+          "items": {
+            "$ref": "#/$defs/SessionDiffFileSummary"
+          },
+          "type": "array"
+        },
+        "dirtySummary": {
+          "type": "string"
+        },
+        "isDirty": {
+          "type": "boolean"
+        },
+        "isGitRepository": {
+          "type": "boolean"
+        },
+        "unpushedCommitCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cwd",
+        "isGitRepository",
+        "isDirty",
+        "changedFilesCount"
       ],
       "type": "object"
     },
@@ -1865,6 +2051,7 @@
         "session.runtime_request.created",
         "session.runtime_request.resolved",
         "session.strategy.updated",
+        "session.handoff.received",
         "session.turn.completed",
         "session.turn.cancelled",
         "session.turn.interrupted",
@@ -1925,6 +2112,112 @@
         "queuedTurns",
         "pendingRuntimeRequests",
         "epochId",
+        "sessionSeq"
+      ],
+      "type": "object"
+    },
+    "SessionHandoffParams": {
+      "$id": "#/$defs/SessionHandoffParams",
+      "additionalProperties": false,
+      "properties": {
+        "autoStartTurn": {
+          "type": "boolean"
+        },
+        "createWorktree": {
+          "$ref": "#/$defs/SessionCreateWorktreeSpec"
+        },
+        "interactionMode": {
+          "$ref": "#/$defs/InteractionMode"
+        },
+        "note": {
+          "type": "string"
+        },
+        "origin": {
+          "$ref": "#/$defs/SessionOrigin"
+        },
+        "runtimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "sourceSessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "targetHarnessId": {
+          "$ref": "#/$defs/HarnessId"
+        },
+        "targetProjectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "useMainWorkspace": {
+          "type": "boolean"
+        },
+        "worktreeId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sourceSessionId",
+        "targetHarnessId"
+      ],
+      "type": "object"
+    },
+    "SessionHandoffReceivedPayload": {
+      "$id": "#/$defs/SessionHandoffReceivedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "brief": {
+          "$ref": "#/$defs/HandoffBrief"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "brief"
+      ],
+      "type": "object"
+    },
+    "SessionHandoffResult": {
+      "$id": "#/$defs/SessionHandoffResult",
+      "additionalProperties": false,
+      "properties": {
+        "brief": {
+          "$ref": "#/$defs/HandoffBrief"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/$defs/CodingSession"
+        },
+        "sessionSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "turn": {
+          "$ref": "#/$defs/SessionTurn"
+        }
+      },
+      "required": [
+        "session",
+        "brief",
+        "epochId",
+        "machineSeq",
         "sessionSeq"
       ],
       "type": "object"

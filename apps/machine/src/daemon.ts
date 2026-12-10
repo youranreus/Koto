@@ -37,6 +37,7 @@ import {
   sessionCreateParamsSchema,
   sessionGetParamsSchema,
   sessionGetResultSchema,
+  sessionHandoffParamsSchema,
   sessionListParamsSchema,
   sessionListResultSchema,
   sessionPromptParamsSchema,
@@ -103,6 +104,7 @@ export const MACHINE_DAEMON_CAPABILITIES = [
   "acp",
   "codex",
   "claude",
+  "handoff",
   "runtime-requests",
 ] as const;
 
@@ -922,6 +924,26 @@ export class MachineDaemon {
             );
           }
           return (await this.sessions.createSession(
+            parsed.data,
+            clientActionId,
+          )) as unknown as JsonObject;
+        }
+
+        case "session.handoff": {
+          this.assertAcceptingMutations();
+          const clientActionId = this.requireClientActionId(req);
+          if (this.sessions === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Session manager is not initialized", true),
+            );
+          }
+          const parsed = sessionHandoffParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return (await this.sessions.handoffSession(
             parsed.data,
             clientActionId,
           )) as unknown as JsonObject;

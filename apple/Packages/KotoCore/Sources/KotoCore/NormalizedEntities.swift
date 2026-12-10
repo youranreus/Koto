@@ -15,6 +15,7 @@ public enum TranscriptEntryKind: Codable, Sendable, Equatable {
     case runtimeRequest(KotoRuntimeRequest)
     case turnStatus(status: KotoTurnStatus, stopReason: String?, errorMessage: String?)
     case strategyUpdated(runtimeMode: KotoRuntimeMode, interactionMode: KotoInteractionMode)
+    case handoffReceived(KotoHandoffBrief)
     case harnessLifecycle(event: KotoSessionEventType, harnessId: KotoHarnessId, reason: String?)
 }
 
@@ -93,6 +94,7 @@ public struct SessionDetailState: Codable, Sendable, Equatable {
     public var latestPlan: KotoSessionPlanUpdatedPayload?
     public var latestDiff: KotoSessionDiffUpdatedPayload?
     public var latestTelemetry: KotoSessionTelemetryUpdatedPayload?
+    public var handoffBrief: KotoHandoffBrief?
 
     public init(
         sessionId: String,
@@ -108,7 +110,8 @@ public struct SessionDetailState: Codable, Sendable, Equatable {
         activeDraft: ActiveTurnDraft? = nil,
         latestPlan: KotoSessionPlanUpdatedPayload? = nil,
         latestDiff: KotoSessionDiffUpdatedPayload? = nil,
-        latestTelemetry: KotoSessionTelemetryUpdatedPayload? = nil
+        latestTelemetry: KotoSessionTelemetryUpdatedPayload? = nil,
+        handoffBrief: KotoHandoffBrief? = nil
     ) {
         self.sessionId = sessionId
         self.epochId = epochId
@@ -124,6 +127,7 @@ public struct SessionDetailState: Codable, Sendable, Equatable {
         self.latestPlan = latestPlan
         self.latestDiff = latestDiff
         self.latestTelemetry = latestTelemetry
+        self.handoffBrief = handoffBrief
     }
 }
 

@@ -8,8 +8,10 @@ import {
   codingSessionSchema,
   type EventFrame,
   eventFrameSchema,
+  type HandoffSourceSummary,
   type HarnessCapabilities,
   type HarnessId,
+  handoffSourceSummarySchema,
   harnessCapabilitiesSchema,
   type InteractionMode,
   type JsonObject,
@@ -44,7 +46,7 @@ import {
 } from "@koto/transport";
 import { createDiskSpaceGuard, type DiskSpaceCheckOptions } from "./fs-atomic.ts";
 
-export const MACHINE_DB_SCHEMA_VERSION = 4;
+export const MACHINE_DB_SCHEMA_VERSION = 5;
 export const CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 export interface MachineStoreOptions {
@@ -100,6 +102,7 @@ interface CodingSessionRow {
   interaction_mode: string;
   origin: string;
   handoff_from_session_id: string | null;
+  handoff_source_json: string | null;
   capabilities_json: string;
   latest_session_seq: number;
   active_turn_id: string | null;
@@ -221,6 +224,7 @@ export interface CreateCodingSessionInput {
   readonly interactionMode: InteractionMode;
   readonly origin: SessionOrigin;
   readonly handoffFromSessionId?: string;
+  readonly handoffSource?: HandoffSourceSummary;
   readonly capabilities: HarnessCapabilities;
   readonly harnessLoaded?: boolean;
   readonly clientActionId?: string;
@@ -463,6 +467,7 @@ export class MachineStore {
               interaction_mode TEXT NOT NULL,
               origin TEXT NOT NULL,
               handoff_from_session_id TEXT,
+              handoff_source_json TEXT,
               capabilities_json TEXT NOT NULL,
               latest_session_seq INTEGER NOT NULL DEFAULT 0,
               active_turn_id TEXT,
@@ -606,6 +611,22 @@ export class MachineStore {
 
             CREATE INDEX IF NOT EXISTS idx_managed_worktrees_project_status
               ON managed_worktrees (project_id, status, created_at);
+          `);
+        }
+
+        if (currentVersion < 5) {
+          if (currentVersion > 0) {
+            const sessionCols = this.db
+              .prepare("PRAGMA table_info(coding_sessions)")
+              .all() as Array<{ name: string }>;
+            if (!sessionCols.some((c) => c.name === "handoff_source_json")) {
+              this.db.exec("ALTER TABLE coding_sessions ADD COLUMN handoff_source_json TEXT;");
+            }
+          }
+
+          this.db.exec(`
+            CREATE INDEX IF NOT EXISTS idx_coding_sessions_handoff_from
+              ON coding_sessions (handoff_from_session_id);
           `);
         }
 
@@ -1134,6 +1155,7 @@ export class MachineStore {
       ...(input.handoffFromSessionId !== undefined
         ? { handoffFromSessionId: input.handoffFromSessionId }
         : {}),
+      ...(input.handoffSource !== undefined ? { handoffSource: input.handoffSource } : {}),
       capabilities: input.capabilities,
       sessionSeq: 0,
       queuedTurnCount: 0,
@@ -1150,10 +1172,10 @@ export class MachineStore {
           `INSERT INTO coding_sessions (
             session_id, project_id, machine_id, harness_id, harness_session_id,
             title, cwd, worktree_id, worktree_path, branch, status, runtime_mode, interaction_mode, origin,
-            handoff_from_session_id, capabilities_json, latest_session_seq,
+            handoff_from_session_id, handoff_source_json, capabilities_json, latest_session_seq,
             active_turn_id, queued_turn_count, pending_runtime_request_count, harness_loaded,
             created_at, updated_at, last_activity_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           session.sessionId,
@@ -1171,6 +1193,7 @@ export class MachineStore {
           session.interactionMode,
           session.origin,
           session.handoffFromSessionId ?? null,
+          session.handoffSource !== undefined ? JSON.stringify(session.handoffSource) : null,
           JSON.stringify(session.capabilities),
           session.sessionSeq,
           session.activeTurnId ?? null,
@@ -2616,6 +2639,9 @@ export class MachineStore {
       origin: row.origin,
       ...(row.handoff_from_session_id !== null
         ? { handoffFromSessionId: row.handoff_from_session_id }
+        : {}),
+      ...(row.handoff_source_json !== null
+        ? { handoffSource: handoffSourceSummarySchema.parse(JSON.parse(row.handoff_source_json)) }
         : {}),
       capabilities: harnessCapabilitiesSchema.parse(JSON.parse(row.capabilities_json)),
       sessionSeq: row.latest_session_seq,

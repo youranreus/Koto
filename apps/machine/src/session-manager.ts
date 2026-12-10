@@ -4,6 +4,7 @@ import {
   type EphemeralFrame,
   type EventFrame,
   ephemeralFrameSchema,
+  type HandoffSourceSummary,
   type HarnessId,
   type InteractionMode,
   type JsonObject,
@@ -17,6 +18,8 @@ import {
   type SessionCreateParams,
   type SessionCreateResult,
   type SessionEventType,
+  type SessionHandoffParams,
+  type SessionHandoffResult,
   type SessionOrigin,
   type SessionPromptParams,
   type SessionPromptResult,
@@ -29,6 +32,7 @@ import {
   sessionCancelResultSchema,
   sessionCreateResultSchema,
   sessionDiffUpdatedPayloadSchema,
+  sessionHandoffResultSchema,
   sessionPlanUpdatedPayloadSchema,
   sessionPromptResultSchema,
   sessionSnapshotSchema,
@@ -40,6 +44,7 @@ import {
   turnDraftSnapshotPayloadSchema,
 } from "@koto/protocol";
 import { createKotoError, KotoTransportError, sessionChannel } from "@koto/transport";
+import { buildHandoffBrief } from "./handoff-brief.ts";
 import {
   type HarnessAdapter,
   type HarnessPermissionDecision,
@@ -308,7 +313,12 @@ export class SessionManager {
   }
 
   private runWithClientActionIdempotency<T>(
-    action: "session.create" | "session.prompt" | "session.cancel" | "session.strategy.update",
+    action:
+      | "session.create"
+      | "session.handoff"
+      | "session.prompt"
+      | "session.cancel"
+      | "session.strategy.update",
     clientActionId: string | undefined,
     parseCached: (cached: unknown) => T,
     execute: () => Promise<T>,
@@ -580,6 +590,322 @@ export class SessionManager {
 
     if (clientActionId !== undefined) {
       this.store.saveClientAction(clientActionId, "session.create", result);
+    }
+
+    return result;
+  }
+
+  async handoffSession(
+    params: SessionHandoffParams,
+    clientActionId?: string,
+  ): Promise<SessionHandoffResult> {
+    return this.runWithClientActionIdempotency(
+      "session.handoff",
+      clientActionId,
+      (cached) => sessionHandoffResultSchema.parse(cached),
+      () => this.executeHandoffSession(params, clientActionId),
+    );
+  }
+
+  private async executeHandoffSession(
+    params: SessionHandoffParams,
+    clientActionId?: string,
+  ): Promise<SessionHandoffResult> {
+    const sourceSession = this.store.getSession(params.sourceSessionId);
+    if (sourceSession === undefined) {
+      throw new KotoTransportError(
+        createKotoError(
+          "not_found",
+          `Source Coding Session "${params.sourceSessionId}" not found`,
+          false,
+          { sessionId: params.sourceSessionId },
+        ),
+      );
+    }
+
+    const targetProjectId = params.targetProjectId ?? sourceSession.projectId;
+    const project = this.store.getProject(targetProjectId);
+    if (project === undefined) {
+      throw new KotoTransportError(
+        createKotoError("not_found", `Project "${targetProjectId}" not found`, false, {
+          projectId: targetProjectId,
+        }),
+      );
+    }
+
+    if (params.worktreeId !== undefined && params.createWorktree !== undefined) {
+      throw new KotoTransportError(
+        createKotoError(
+          "invalid_request",
+          "Cannot specify both worktreeId and createWorktree when handing off a Coding Session",
+          false,
+        ),
+      );
+    }
+
+    if (
+      params.useMainWorkspace === true &&
+      (params.worktreeId !== undefined || params.createWorktree !== undefined)
+    ) {
+      throw new KotoTransportError(
+        createKotoError(
+          "invalid_request",
+          "Cannot specify useMainWorkspace together with worktreeId or createWorktree",
+          false,
+        ),
+      );
+    }
+
+    const targetHarnessId: HarnessId = params.targetHarnessId;
+    const adapter = this.getAdapterOrThrow(targetHarnessId);
+    const origin: SessionOrigin = params.origin ?? "handoff";
+    const effectiveCeiling = this.getEffectiveRuntimeModeCeiling(origin, project.projectId);
+    const runtimeMode: RuntimeMode =
+      params.runtimeMode !== undefined
+        ? params.runtimeMode
+        : minRuntimeMode(sourceSession.runtimeMode, effectiveCeiling);
+    this.assertRuntimeModeAllowed(runtimeMode, origin, project.projectId);
+    const interactionMode: InteractionMode =
+      params.interactionMode ?? sourceSession.interactionMode;
+
+    let sessionCwd = project.rootPath;
+    let worktreeId: string | undefined;
+    let worktreePath: string | undefined;
+    let branch: string | undefined;
+    let createdWorktreeId: string | undefined;
+
+    if (params.worktreeId !== undefined) {
+      const wt = this.store.getWorktree(params.worktreeId);
+      if (wt === undefined || wt.status !== "active") {
+        throw new KotoTransportError(
+          createKotoError("not_found", `Managed Worktree "${params.worktreeId}" not found`, false, {
+            worktreeId: params.worktreeId,
+          }),
+        );
+      }
+      if (wt.projectId !== project.projectId) {
+        throw new KotoTransportError(
+          createKotoError(
+            "invalid_request",
+            `Managed Worktree "${params.worktreeId}" does not belong to Project "${project.projectId}"`,
+            false,
+            { worktreeId: params.worktreeId, projectId: project.projectId },
+          ),
+        );
+      }
+      if (!existsSync(wt.path)) {
+        throw new KotoTransportError(
+          createKotoError(
+            "not_found",
+            `Managed Worktree directory does not exist on disk: ${wt.path}`,
+            false,
+            { worktreeId: wt.worktreeId, path: wt.path },
+          ),
+        );
+      }
+      sessionCwd = wt.path;
+      worktreeId = wt.worktreeId;
+      worktreePath = wt.path;
+      branch = wt.branch;
+    } else if (params.createWorktree !== undefined) {
+      if (this.worktrees === undefined) {
+        throw new KotoTransportError(
+          createKotoError("internal_error", "Worktree manager is not initialized", true),
+        );
+      }
+      const createdWt = await this.worktrees.createWorktree({
+        projectId: project.projectId,
+        branch: params.createWorktree.branch,
+        ...(params.createWorktree.createBranch !== undefined
+          ? { createBranch: params.createWorktree.createBranch }
+          : {}),
+        ...(params.createWorktree.baseBranch !== undefined
+          ? { baseBranch: params.createWorktree.baseBranch }
+          : {}),
+        ...(params.createWorktree.slug !== undefined ? { slug: params.createWorktree.slug } : {}),
+        ...(params.createWorktree.runSetupCommand !== undefined
+          ? { runSetupCommand: params.createWorktree.runSetupCommand }
+          : {}),
+      });
+      sessionCwd = createdWt.worktree.path;
+      worktreeId = createdWt.worktree.worktreeId;
+      worktreePath = createdWt.worktree.path;
+      branch = createdWt.worktree.branch;
+      createdWorktreeId = createdWt.worktree.worktreeId;
+    } else if (
+      params.useMainWorkspace !== true &&
+      project.projectId === sourceSession.projectId &&
+      sourceSession.worktreeId !== undefined
+    ) {
+      const inheritedWt = this.store.getWorktree(sourceSession.worktreeId);
+      if (
+        inheritedWt !== undefined &&
+        inheritedWt.status === "active" &&
+        existsSync(inheritedWt.path)
+      ) {
+        sessionCwd = inheritedWt.path;
+        worktreeId = inheritedWt.worktreeId;
+        worktreePath = inheritedWt.path;
+        branch = inheritedWt.branch;
+      } else {
+        branch =
+          (await this.worktrees?.getCurrentBranch(project.rootPath)) ?? project.defaultBranch;
+      }
+    } else {
+      branch = (await this.worktrees?.getCurrentBranch(project.rootPath)) ?? project.defaultBranch;
+    }
+
+    const sourceEvents = this.store.getRecentSessionEvents(sourceSession.sessionId, 200);
+    const workspaceSummary =
+      this.worktrees !== undefined
+        ? await this.worktrees.inspectWorkspaceSummary(sourceSession.cwd)
+        : {
+            cwd: sourceSession.cwd,
+            ...(sourceSession.branch !== undefined ? { branch: sourceSession.branch } : {}),
+            isGitRepository: false,
+            isDirty: false,
+            changedFilesCount: 0,
+          };
+
+    const brief = buildHandoffBrief({
+      sourceSession,
+      sourceEvents,
+      workspace: workspaceSummary,
+      targetHarnessId,
+      targetCwd: sessionCwd,
+      ...(branch !== undefined ? { targetBranch: branch } : {}),
+      ...(params.note !== undefined ? { note: params.note } : {}),
+    });
+
+    const handoffSource: HandoffSourceSummary = {
+      sessionId: sourceSession.sessionId,
+      harnessId: sourceSession.harnessId,
+      title: sourceSession.title,
+      projectId: sourceSession.projectId,
+      ...(sourceSession.branch !== undefined ? { branch: sourceSession.branch } : {}),
+      ...(sourceSession.worktreeId !== undefined ? { worktreeId: sourceSession.worktreeId } : {}),
+    };
+
+    const title = params.title?.trim() || `${sourceSession.title} → ${targetHarnessId}`;
+    const initialCapabilities = adapter.getDefaultCapabilities();
+
+    const created = this.store.createSession({
+      projectId: project.projectId,
+      harnessId: targetHarnessId,
+      title,
+      cwd: sessionCwd,
+      ...(worktreeId !== undefined ? { worktreeId } : {}),
+      ...(worktreePath !== undefined ? { worktreePath } : {}),
+      ...(branch !== undefined ? { branch } : {}),
+      runtimeMode,
+      interactionMode,
+      origin,
+      handoffFromSessionId: sourceSession.sessionId,
+      handoffSource,
+      capabilities: initialCapabilities,
+      harnessLoaded: false,
+    });
+
+    if (created.event !== undefined) {
+      this.onMachineEvent(created.event);
+    }
+
+    let session = created.session;
+    let machineSeq = created.machineSeq;
+
+    try {
+      const handle = await adapter.createSession({
+        sessionId: session.sessionId,
+        cwd: session.cwd,
+        runtimeMode: session.runtimeMode,
+        interactionMode: session.interactionMode,
+        ...this.wireAdapterCallbacks(session.sessionId),
+      });
+
+      const updated = this.store.updateSession(
+        session.sessionId,
+        {
+          harnessSessionId: handle.harnessSessionId,
+          capabilities: handle.capabilities,
+          harnessLoaded: true,
+        },
+        { emitMachineEvent: true },
+      );
+      session = updated.session;
+      if (updated.machineEvent !== undefined) {
+        machineSeq = updated.machineEvent.seq;
+        this.onMachineEvent(updated.machineEvent);
+      }
+    } catch (err) {
+      const failedUpdate = this.store.updateSession(
+        session.sessionId,
+        {
+          status: "failed",
+          harnessLoaded: false,
+        },
+        { emitMachineEvent: true },
+      );
+      if (failedUpdate.machineEvent !== undefined) {
+        this.onMachineEvent(failedUpdate.machineEvent);
+      }
+      if (createdWorktreeId !== undefined && this.worktrees !== undefined) {
+        try {
+          await this.worktrees.removeWorktree({ worktreeId: createdWorktreeId, force: true });
+        } catch {
+          // Best-effort rollback of newly created worktree
+        }
+      }
+      throw new KotoTransportError(
+        createKotoError(
+          "internal_error",
+          `Failed to start harness "${targetHarnessId}" for handoff: ${err instanceof Error ? err.message : String(err)}`,
+          true,
+          { sessionId: session.sessionId, harnessId: targetHarnessId },
+        ),
+      );
+    }
+
+    const handoffEvent = this.store.appendSessionEvent(
+      session.sessionId,
+      "session.handoff.received",
+      {
+        sessionId: session.sessionId,
+        brief: brief as unknown as JsonObject,
+      },
+      clientActionId !== undefined ? { clientActionId } : undefined,
+    );
+    this.onSessionEvent(session.sessionId, handoffEvent);
+
+    let initialTurn: SessionTurn | undefined;
+    let sessionSeq = handoffEvent.seq;
+
+    if (params.autoStartTurn !== false) {
+      const promptRes = await this.promptSession({
+        sessionId: session.sessionId,
+        prompt: brief.renderedPrompt,
+        runtimeMode,
+        interactionMode,
+      });
+      initialTurn = promptRes.turn;
+      sessionSeq = promptRes.sessionSeq;
+      session = this.store.getSession(session.sessionId) ?? session;
+      machineSeq = this.store.getLatestSeq();
+    } else {
+      session = this.store.getSession(session.sessionId) ?? session;
+      this.scheduleIdleUnload(session.sessionId);
+    }
+
+    const result = sessionHandoffResultSchema.parse({
+      session,
+      brief,
+      ...(initialTurn !== undefined ? { turn: initialTurn } : {}),
+      epochId: this.store.getEpochId(),
+      machineSeq,
+      sessionSeq,
+    });
+
+    if (clientActionId !== undefined) {
+      this.store.saveClientAction(clientActionId, "session.handoff", result);
     }
 
     return result;

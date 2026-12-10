@@ -63,6 +63,15 @@ public final class KotoStore {
         worktrees.filter { $0.projectId == projectId && $0.status == .active }
     }
 
+    public func handoffSourceSession(for session: KotoCodingSession) -> KotoCodingSession? {
+        guard let sourceId = session.handoffFromSessionId else { return nil }
+        return sessionsById[sourceId]
+    }
+
+    public func handoffDerivedSessions(for sessionId: String) -> [KotoCodingSession] {
+        sessions.filter { $0.handoffFromSessionId == sessionId }
+    }
+
     public var pendingRuntimeRequests: [KotoRuntimeRequest] {
         pendingRuntimeRequestsById.values.sorted { lhs, rhs in
             if lhs.createdAt != rhs.createdAt {
@@ -351,6 +360,45 @@ public final class KotoStore {
         sessionsById[result.session.sessionId] = result.session
         try? cache?.upsertSession(result.session)
         return result.session
+    }
+
+    @discardableResult
+    public func handoffSession(
+        sourceSessionId: String,
+        targetHarnessId: KotoHarnessId,
+        targetProjectId: String? = nil,
+        title: String? = nil,
+        runtimeMode: KotoRuntimeMode? = nil,
+        interactionMode: KotoInteractionMode? = nil,
+        origin: KotoSessionOrigin? = nil,
+        worktreeId: String? = nil,
+        createWorktree: KotoSessionCreateWorktreeSpec? = nil,
+        useMainWorkspace: Bool? = nil,
+        note: String? = nil,
+        autoStartTurn: Bool? = nil,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoSessionHandoffResult {
+        let router = try requireWritableRouter()
+        let result = try await router.handoffSession(
+            KotoSessionHandoffParams(
+                sourceSessionId: sourceSessionId,
+                targetHarnessId: targetHarnessId,
+                targetProjectId: targetProjectId,
+                title: title,
+                runtimeMode: runtimeMode,
+                interactionMode: interactionMode,
+                origin: origin,
+                worktreeId: worktreeId,
+                createWorktree: createWorktree,
+                useMainWorkspace: useMainWorkspace,
+                note: note,
+                autoStartTurn: autoStartTurn
+            ),
+            clientActionId: clientActionId
+        )
+        sessionsById[result.session.sessionId] = result.session
+        try? cache?.upsertSession(result.session)
+        return result
     }
 
     /// Sends a user prompt to a Coding Session.
@@ -1148,6 +1196,20 @@ public final class KotoStore {
             if !detail.queuedTurns.contains(where: { $0.turnId == payload.turn.turnId }) {
                 detail.queuedTurns.append(payload.turn)
             }
+
+        case .sessionHandoffReceived:
+            guard let payload = try? KotoJSONCodec.decode(KotoSessionHandoffReceivedPayload.self, from: frame.payload) else {
+                return
+            }
+            detail.handoffBrief = payload.brief
+            let entry = TranscriptEntry(
+                id: "handoff:\(payload.sessionId)",
+                seq: frame.seq,
+                turnId: nil,
+                timestamp: frame.timestamp,
+                kind: .handoffReceived(payload.brief)
+            )
+            upsertTranscriptEntry(entry, into: &detail)
 
         case .sessionTurnStarted:
             guard let payload = try? KotoJSONCodec.decode(KotoSessionTurnStartedPayload.self, from: frame.payload) else {

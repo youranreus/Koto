@@ -430,7 +430,7 @@ public struct KotoTimelinePresentation: Sendable, Equatable {
             case .runtimeRequest, .strategyUpdated, .harnessLifecycle:
                 // Non-rendered metadata events should not split consecutive tool calls.
                 continue
-            case .userMessage, .assistantMessage, .thinking, .turnStatus:
+            case .userMessage, .assistantMessage, .thinking, .turnStatus, .handoffReceived:
                 flushPendingTools()
                 result.append(.entry(entry))
             }

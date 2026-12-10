@@ -244,7 +244,7 @@ function isWorktreeRpc(method: string, params?: JsonObject): boolean {
   if (method === "worktree.create") {
     return true;
   }
-  if (method === "session.create" && params !== undefined) {
+  if ((method === "session.create" || method === "session.handoff") && params !== undefined) {
     const createWorktree = params.createWorktree;
     return createWorktree !== undefined && createWorktree !== null;
   }

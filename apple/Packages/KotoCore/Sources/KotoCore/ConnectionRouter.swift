@@ -88,6 +88,7 @@ public struct ConnectionRouterConfiguration: Sendable, Equatable {
             "acp",
             "codex",
             "claude",
+            "handoff",
             "runtime-requests",
         ],
         deviceId: String? = nil,
@@ -415,6 +416,19 @@ public actor ConnectionRouter {
         let timeout: Duration? = params.createWorktree != nil ? configuration.worktreeRPCTimeout : nil
         return try await sendRequest(
             method: "session.create",
+            params: params,
+            clientActionId: clientActionId,
+            timeout: timeout
+        )
+    }
+
+    public func handoffSession(
+        _ params: KotoSessionHandoffParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoSessionHandoffResult {
+        let timeout: Duration? = params.createWorktree != nil ? configuration.worktreeRPCTimeout : nil
+        return try await sendRequest(
+            method: "session.handoff",
             params: params,
             clientActionId: clientActionId,
             timeout: timeout

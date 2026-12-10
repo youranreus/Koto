@@ -45,6 +45,9 @@ struct KotoSessionCanvasView: View {
             .padding(.bottom, KotoDesignTokens.Spacing.lg)
             .padding(.top, KotoDesignTokens.Spacing.xs)
         }
+        .sheet(isPresented: $model.isHandoffSheetPresented) {
+            KotoHandoffSheetView(model: model)
+        }
         .alert(
             "受管 Worktree 存在未提交改动",
             isPresented: Binding(
@@ -100,6 +103,15 @@ struct KotoSessionCanvasView: View {
                     sessionWorktreeBadge(for: session)
                 }
 
+                if let session = model.selectedSession,
+                   let sourceSessionId = session.handoffFromSessionId {
+                    handoffSourceBadge(for: session, sourceSessionId: sourceSessionId)
+                }
+
+                if !model.selectedSessionDerivedHandoffs.isEmpty {
+                    derivedHandoffsBadge(model.selectedSessionDerivedHandoffs)
+                }
+
                 if model.store.isReadOnly {
                     HStack(spacing: 5) {
                         Circle()
@@ -115,6 +127,30 @@ struct KotoSessionCanvasView: View {
                 }
 
                 Spacer(minLength: 0)
+
+                if model.selectedSession != nil {
+                    Button {
+                        model.presentHandoffSheet()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "arrow.triangle.swap")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("Handoff")
+                                .font(KotoDesignTokens.Typography.caption)
+                        }
+                        .foregroundStyle(
+                            model.store.isReadOnly
+                                ? KotoDesignTokens.Colors.textTertiary
+                                : KotoDesignTokens.Colors.textPrimary
+                        )
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 7)
+                        .kotoFloatingControlGlass(interactive: !model.store.isReadOnly)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.store.isReadOnly)
+                    .help(model.store.isReadOnly ? "本机 Machine 离线，暂不可发起 Handoff" : "一键跨 Harness 结构化 Handoff")
+                }
             }
         }
     }
@@ -173,6 +209,90 @@ struct KotoSessionCanvasView: View {
         .padding(.vertical, 7)
         .kotoFloatingControlGlass(interactive: activeWorktree != nil && !model.store.isReadOnly)
         .help(session.worktreePath ?? session.cwd)
+    }
+
+    private func handoffSourceBadge(
+        for session: KotoCodingSession,
+        sourceSessionId: String
+    ) -> some View {
+        let sourceSession = model.selectedSessionHandoffSource
+        let sourceTitle = sourceSession?.title ?? session.handoffSource?.title ?? "源会话"
+        let sourceHarness = sourceSession?.harnessId ?? session.handoffSource?.harnessId
+        let canJump = sourceSession != nil
+
+        return Button {
+            guard canJump else { return }
+            model.selectSession(sourceSessionId)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.turn.down.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(KotoDesignTokens.accentColor)
+                if let sourceHarness {
+                    KotoHarnessBadge(harnessId: sourceHarness, showsLabel: false)
+                }
+                Text("来自 \(sourceTitle)")
+                    .font(KotoDesignTokens.Typography.caption)
+                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .kotoFloatingControlGlass(interactive: canJump)
+        }
+        .buttonStyle(.plain)
+        .disabled(!canJump)
+        .help(canJump ? "点击跳回源 Coding Session：\(sourceTitle)" : "源会话不在当前目录缓存中")
+    }
+
+    @ViewBuilder
+    private func derivedHandoffsBadge(_ derived: [KotoCodingSession]) -> some View {
+        if derived.count == 1, let child = derived.first {
+            Button {
+                model.selectSession(child.sessionId)
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.up.right.square")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(KotoDesignTokens.accentColor)
+                    KotoHarnessBadge(harnessId: child.harnessId, showsLabel: false)
+                    Text("下游 Handoff")
+                        .font(KotoDesignTokens.Typography.caption)
+                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .kotoFloatingControlGlass(interactive: true)
+            }
+            .buttonStyle(.plain)
+            .help("跳转到衍生 Handoff 会话：\(child.title)")
+        } else {
+            Menu {
+                ForEach(derived, id: \.sessionId) { child in
+                    Button {
+                        model.selectSession(child.sessionId)
+                    } label: {
+                        Text("\(child.title) (\(KotoHarnessDescriptor.descriptor(for: child.harnessId).displayName))")
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.up.right.square")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(KotoDesignTokens.accentColor)
+                    Text("\(derived.count) 条 Handoff")
+                        .font(KotoDesignTokens.Typography.caption)
+                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .kotoFloatingControlGlass(interactive: true)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("查看并跳转到从此会话衍生的下游 Handoff 会话")
+        }
     }
 
     private func transientNoticeToast(_ notice: TransientNotice) -> some View {
@@ -292,6 +412,14 @@ struct KotoSessionCanvasView: View {
         case .turnStatus(let status, let stopReason, let errorMessage):
             if status == .failed || status == .interrupted || status == .cancelled {
                 turnStatusChip(status: status, stopReason: stopReason, errorMessage: errorMessage)
+            }
+
+        case .handoffReceived(let brief):
+            KotoHandoffLineageCardView(
+                brief: brief,
+                canJumpToSource: model.store.sessionsById[brief.sourceSessionId] != nil
+            ) {
+                model.selectSession(brief.sourceSessionId)
             }
 
         case .runtimeRequest, .strategyUpdated, .harnessLifecycle:

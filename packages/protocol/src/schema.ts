@@ -49,6 +49,11 @@ import {
   codingSessionSchema,
   codingSessionStatusSchema,
   diffFileStatusSchema,
+  handoffBriefSchema,
+  handoffSourceSummarySchema,
+  handoffTranscriptEntrySchema,
+  handoffTranscriptRoleSchema,
+  handoffWorkspaceSummarySchema,
   harnessCapabilitiesSchema,
   harnessIdSchema,
   planStepStatusSchema,
@@ -69,6 +74,9 @@ import {
   sessionEventTypeSchema,
   sessionGetParamsSchema,
   sessionGetResultSchema,
+  sessionHandoffParamsSchema,
+  sessionHandoffReceivedPayloadSchema,
+  sessionHandoffResultSchema,
   sessionHarnessLifecyclePayloadSchema,
   sessionListParamsSchema,
   sessionListResultSchema,
@@ -184,8 +192,10 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(sessionEventTypeSchema, { id: "SessionEventType" });
   registry.add(planStepStatusSchema, { id: "PlanStepStatus" });
   registry.add(diffFileStatusSchema, { id: "DiffFileStatus" });
+  registry.add(handoffTranscriptRoleSchema, { id: "HandoffTranscriptRole" });
   registry.add(sessionEphemeralEventTypeSchema, { id: "SessionEphemeralEventType" });
   registry.add(harnessCapabilitiesSchema, { id: "HarnessCapabilities" });
+  registry.add(handoffSourceSummarySchema, { id: "HandoffSourceSummary" });
   registry.add(codingSessionSchema, { id: "CodingSession" });
   registry.add(sessionTurnSchema, { id: "SessionTurn" });
   registry.add(toolCallSummarySchema, { id: "ToolCallSummary" });
@@ -210,6 +220,10 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(sessionTelemetryUpdatedPayloadSchema, { id: "SessionTelemetryUpdatedPayload" });
   registry.add(sessionDiffFileSummarySchema, { id: "SessionDiffFileSummary" });
   registry.add(sessionDiffUpdatedPayloadSchema, { id: "SessionDiffUpdatedPayload" });
+  registry.add(handoffWorkspaceSummarySchema, { id: "HandoffWorkspaceSummary" });
+  registry.add(handoffTranscriptEntrySchema, { id: "HandoffTranscriptEntry" });
+  registry.add(handoffBriefSchema, { id: "HandoffBrief" });
+  registry.add(sessionHandoffReceivedPayloadSchema, { id: "SessionHandoffReceivedPayload" });
   registry.add(sessionRuntimeRequestCreatedPayloadSchema, {
     id: "SessionRuntimeRequestCreatedPayload",
   });
@@ -247,6 +261,8 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   });
   registry.add(sessionStrategyUpdateParamsSchema, { id: "SessionStrategyUpdateParams" });
   registry.add(sessionStrategyUpdateResultSchema, { id: "SessionStrategyUpdateResult" });
+  registry.add(sessionHandoffParamsSchema, { id: "SessionHandoffParams" });
+  registry.add(sessionHandoffResultSchema, { id: "SessionHandoffResult" });
   registry.add(worktreeStatusSchema, { id: "WorktreeStatus" });
   registry.add(gitBranchInfoSchema, { id: "GitBranchInfo" });
   registry.add(managedWorktreeSchema, { id: "ManagedWorktree" });

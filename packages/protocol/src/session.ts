@@ -84,6 +84,7 @@ export const SESSION_EVENT_TYPES = [
   "session.runtime_request.created",
   "session.runtime_request.resolved",
   "session.strategy.updated",
+  "session.handoff.received",
   "session.turn.completed",
   "session.turn.cancelled",
   "session.turn.interrupted",
@@ -101,6 +102,10 @@ export type PlanStepStatus = z.infer<typeof planStepStatusSchema>;
 export const DIFF_FILE_STATUSES = ["added", "modified", "deleted", "renamed"] as const;
 export const diffFileStatusSchema = z.enum(DIFF_FILE_STATUSES);
 export type DiffFileStatus = z.infer<typeof diffFileStatusSchema>;
+
+export const HANDOFF_TRANSCRIPT_ROLES = ["user", "assistant", "tool"] as const;
+export const handoffTranscriptRoleSchema = z.enum(HANDOFF_TRANSCRIPT_ROLES);
+export type HandoffTranscriptRole = z.infer<typeof handoffTranscriptRoleSchema>;
 
 export const SESSION_EPHEMERAL_EVENT_TYPES = [
   "turn_draft_snapshot",
@@ -127,6 +132,16 @@ export const harnessCapabilitiesSchema = z.object({
 });
 export type HarnessCapabilities = z.infer<typeof harnessCapabilitiesSchema>;
 
+export const handoffSourceSummarySchema = z.object({
+  sessionId: nonEmptyString,
+  harnessId: harnessIdSchema,
+  title: nonEmptyString,
+  projectId: nonEmptyString,
+  branch: nonEmptyString.optional(),
+  worktreeId: nonEmptyString.optional(),
+});
+export type HandoffSourceSummary = z.infer<typeof handoffSourceSummarySchema>;
+
 export const codingSessionSchema = z.object({
   sessionId: nonEmptyString,
   projectId: nonEmptyString,
@@ -143,6 +158,7 @@ export const codingSessionSchema = z.object({
   interactionMode: interactionModeSchema,
   origin: sessionOriginSchema,
   handoffFromSessionId: nonEmptyString.optional(),
+  handoffSource: handoffSourceSummarySchema.optional(),
   capabilities: harnessCapabilitiesSchema,
   sessionSeq: nonNegativeInt,
   activeTurnId: nonEmptyString.optional(),
@@ -360,6 +376,48 @@ export const sessionDiffUpdatedPayloadSchema = z.object({
 });
 export type SessionDiffUpdatedPayload = z.infer<typeof sessionDiffUpdatedPayloadSchema>;
 
+export const handoffWorkspaceSummarySchema = z.object({
+  cwd: nonEmptyString,
+  branch: nonEmptyString.optional(),
+  isGitRepository: z.boolean(),
+  isDirty: z.boolean(),
+  changedFilesCount: nonNegativeInt,
+  dirtySummary: z.string().optional(),
+  unpushedCommitCount: nonNegativeInt.optional(),
+  diffFiles: z.array(sessionDiffFileSummarySchema).optional(),
+});
+export type HandoffWorkspaceSummary = z.infer<typeof handoffWorkspaceSummarySchema>;
+
+export const handoffTranscriptEntrySchema = z.object({
+  role: handoffTranscriptRoleSchema,
+  text: z.string(),
+  turnId: nonEmptyString.optional(),
+  timestamp: isoTimestamp.optional(),
+});
+export type HandoffTranscriptEntry = z.infer<typeof handoffTranscriptEntrySchema>;
+
+export const handoffBriefSchema = z.object({
+  sourceSessionId: nonEmptyString,
+  sourceHarnessId: harnessIdSchema,
+  sourceTitle: nonEmptyString,
+  sourceProjectId: nonEmptyString,
+  sourceCwd: nonEmptyString,
+  sourceBranch: nonEmptyString.optional(),
+  sourceWorktreeId: nonEmptyString.optional(),
+  workspace: handoffWorkspaceSummarySchema,
+  recentTranscript: z.array(handoffTranscriptEntrySchema),
+  note: z.string().optional(),
+  renderedPrompt: nonEmptyString,
+  generatedAt: isoTimestamp,
+});
+export type HandoffBrief = z.infer<typeof handoffBriefSchema>;
+
+export const sessionHandoffReceivedPayloadSchema = z.object({
+  sessionId: nonEmptyString,
+  brief: handoffBriefSchema,
+});
+export type SessionHandoffReceivedPayload = z.infer<typeof sessionHandoffReceivedPayloadSchema>;
+
 export const sessionRuntimeRequestCreatedPayloadSchema = z.object({
   sessionId: nonEmptyString,
   turnId: nonEmptyString,
@@ -574,3 +632,29 @@ export const sessionStrategyUpdateResultSchema = z.object({
   sessionSeq: nonNegativeInt,
 });
 export type SessionStrategyUpdateResult = z.infer<typeof sessionStrategyUpdateResultSchema>;
+
+export const sessionHandoffParamsSchema = z.object({
+  sourceSessionId: nonEmptyString,
+  targetHarnessId: harnessIdSchema,
+  targetProjectId: nonEmptyString.optional(),
+  title: nonEmptyString.optional(),
+  runtimeMode: runtimeModeSchema.optional(),
+  interactionMode: interactionModeSchema.optional(),
+  origin: sessionOriginSchema.optional(),
+  worktreeId: nonEmptyString.optional(),
+  createWorktree: sessionCreateWorktreeSpecSchema.optional(),
+  useMainWorkspace: z.boolean().optional(),
+  note: z.string().optional(),
+  autoStartTurn: z.boolean().optional(),
+});
+export type SessionHandoffParams = z.infer<typeof sessionHandoffParamsSchema>;
+
+export const sessionHandoffResultSchema = z.object({
+  session: codingSessionSchema,
+  brief: handoffBriefSchema,
+  turn: sessionTurnSchema.optional(),
+  epochId: nonEmptyString,
+  machineSeq: nonNegativeInt,
+  sessionSeq: nonNegativeInt,
+});
+export type SessionHandoffResult = z.infer<typeof sessionHandoffResultSchema>;

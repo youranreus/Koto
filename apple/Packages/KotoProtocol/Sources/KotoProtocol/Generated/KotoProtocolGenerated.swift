@@ -225,6 +225,42 @@ public enum KotoEnrollRole: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoHandoffTranscriptRole: Codable, Sendable, Equatable {
+    case user
+    case assistant
+    case tool
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "user":
+            self = .user
+        case "assistant":
+            self = .assistant
+        case "tool":
+            self = .tool
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .user:
+            try container.encode("user")
+        case .assistant:
+            try container.encode("assistant")
+        case .tool:
+            try container.encode("tool")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoHarnessId: Codable, Sendable, Equatable {
     case antigravity
     case codex
@@ -848,6 +884,7 @@ public enum KotoSessionEventType: Codable, Sendable, Equatable {
     case sessionRuntimeRequestCreated
     case sessionRuntimeRequestResolved
     case sessionStrategyUpdated
+    case sessionHandoffReceived
     case sessionTurnCompleted
     case sessionTurnCancelled
     case sessionTurnInterrupted
@@ -886,6 +923,8 @@ public enum KotoSessionEventType: Codable, Sendable, Equatable {
             self = .sessionRuntimeRequestResolved
         case "session.strategy.updated":
             self = .sessionStrategyUpdated
+        case "session.handoff.received":
+            self = .sessionHandoffReceived
         case "session.turn.completed":
             self = .sessionTurnCompleted
         case "session.turn.cancelled":
@@ -932,6 +971,8 @@ public enum KotoSessionEventType: Codable, Sendable, Equatable {
             try container.encode("session.runtime_request.resolved")
         case .sessionStrategyUpdated:
             try container.encode("session.strategy.updated")
+        case .sessionHandoffReceived:
+            try container.encode("session.handoff.received")
         case .sessionTurnCompleted:
             try container.encode("session.turn.completed")
         case .sessionTurnCancelled:
@@ -1130,6 +1171,7 @@ public struct KotoCodingSession: Codable, Sendable, Equatable {
     public let interactionMode: KotoInteractionMode
     public let origin: KotoSessionOrigin
     public let handoffFromSessionId: String?
+    public let handoffSource: KotoHandoffSourceSummary?
     public let capabilities: KotoHarnessCapabilities
     public let sessionSeq: Int
     public let activeTurnId: String?
@@ -1156,6 +1198,7 @@ public struct KotoCodingSession: Codable, Sendable, Equatable {
         interactionMode: KotoInteractionMode,
         origin: KotoSessionOrigin,
         handoffFromSessionId: String? = nil,
+        handoffSource: KotoHandoffSourceSummary? = nil,
         capabilities: KotoHarnessCapabilities,
         sessionSeq: Int,
         activeTurnId: String? = nil,
@@ -1181,6 +1224,7 @@ public struct KotoCodingSession: Codable, Sendable, Equatable {
         self.interactionMode = interactionMode
         self.origin = origin
         self.handoffFromSessionId = handoffFromSessionId
+        self.handoffSource = handoffSource
         self.capabilities = capabilities
         self.sessionSeq = sessionSeq
         self.activeTurnId = activeTurnId
@@ -1308,6 +1352,124 @@ public struct KotoGitBranchInfo: Codable, Sendable, Equatable {
         self.commitSha = commitSha
         self.upstream = upstream
         self.worktreePath = worktreePath
+    }
+}
+
+public struct KotoHandoffBrief: Codable, Sendable, Equatable {
+    public let sourceSessionId: String
+    public let sourceHarnessId: KotoHarnessId
+    public let sourceTitle: String
+    public let sourceProjectId: String
+    public let sourceCwd: String
+    public let sourceBranch: String?
+    public let sourceWorktreeId: String?
+    public let workspace: KotoHandoffWorkspaceSummary
+    public let recentTranscript: [KotoHandoffTranscriptEntry]
+    public let note: String?
+    public let renderedPrompt: String
+    public let generatedAt: String
+
+    public init(
+        sourceSessionId: String,
+        sourceHarnessId: KotoHarnessId,
+        sourceTitle: String,
+        sourceProjectId: String,
+        sourceCwd: String,
+        sourceBranch: String? = nil,
+        sourceWorktreeId: String? = nil,
+        workspace: KotoHandoffWorkspaceSummary,
+        recentTranscript: [KotoHandoffTranscriptEntry],
+        note: String? = nil,
+        renderedPrompt: String,
+        generatedAt: String
+    ) {
+        self.sourceSessionId = sourceSessionId
+        self.sourceHarnessId = sourceHarnessId
+        self.sourceTitle = sourceTitle
+        self.sourceProjectId = sourceProjectId
+        self.sourceCwd = sourceCwd
+        self.sourceBranch = sourceBranch
+        self.sourceWorktreeId = sourceWorktreeId
+        self.workspace = workspace
+        self.recentTranscript = recentTranscript
+        self.note = note
+        self.renderedPrompt = renderedPrompt
+        self.generatedAt = generatedAt
+    }
+}
+
+public struct KotoHandoffSourceSummary: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let harnessId: KotoHarnessId
+    public let title: String
+    public let projectId: String
+    public let branch: String?
+    public let worktreeId: String?
+
+    public init(
+        sessionId: String,
+        harnessId: KotoHarnessId,
+        title: String,
+        projectId: String,
+        branch: String? = nil,
+        worktreeId: String? = nil
+    ) {
+        self.sessionId = sessionId
+        self.harnessId = harnessId
+        self.title = title
+        self.projectId = projectId
+        self.branch = branch
+        self.worktreeId = worktreeId
+    }
+}
+
+public struct KotoHandoffTranscriptEntry: Codable, Sendable, Equatable {
+    public let role: KotoHandoffTranscriptRole
+    public let text: String
+    public let turnId: String?
+    public let timestamp: String?
+
+    public init(
+        role: KotoHandoffTranscriptRole,
+        text: String,
+        turnId: String? = nil,
+        timestamp: String? = nil
+    ) {
+        self.role = role
+        self.text = text
+        self.turnId = turnId
+        self.timestamp = timestamp
+    }
+}
+
+public struct KotoHandoffWorkspaceSummary: Codable, Sendable, Equatable {
+    public let cwd: String
+    public let branch: String?
+    public let isGitRepository: Bool
+    public let isDirty: Bool
+    public let changedFilesCount: Int
+    public let dirtySummary: String?
+    public let unpushedCommitCount: Int?
+    public let diffFiles: [KotoSessionDiffFileSummary]?
+
+    public init(
+        cwd: String,
+        branch: String? = nil,
+        isGitRepository: Bool,
+        isDirty: Bool,
+        changedFilesCount: Int,
+        dirtySummary: String? = nil,
+        unpushedCommitCount: Int? = nil,
+        diffFiles: [KotoSessionDiffFileSummary]? = nil
+    ) {
+        self.cwd = cwd
+        self.branch = branch
+        self.isGitRepository = isGitRepository
+        self.isDirty = isDirty
+        self.changedFilesCount = changedFilesCount
+        self.dirtySummary = dirtySummary
+        self.unpushedCommitCount = unpushedCommitCount
+        self.diffFiles = diffFiles
     }
 }
 
@@ -2232,6 +2394,87 @@ public struct KotoSessionGetResult: Codable, Sendable, Equatable {
         self.queuedTurns = queuedTurns
         self.pendingRuntimeRequests = pendingRuntimeRequests
         self.epochId = epochId
+        self.sessionSeq = sessionSeq
+    }
+}
+
+public struct KotoSessionHandoffParams: Codable, Sendable, Equatable {
+    public let sourceSessionId: String
+    public let targetHarnessId: KotoHarnessId
+    public let targetProjectId: String?
+    public let title: String?
+    public let runtimeMode: KotoRuntimeMode?
+    public let interactionMode: KotoInteractionMode?
+    public let origin: KotoSessionOrigin?
+    public let worktreeId: String?
+    public let createWorktree: KotoSessionCreateWorktreeSpec?
+    public let useMainWorkspace: Bool?
+    public let note: String?
+    public let autoStartTurn: Bool?
+
+    public init(
+        sourceSessionId: String,
+        targetHarnessId: KotoHarnessId,
+        targetProjectId: String? = nil,
+        title: String? = nil,
+        runtimeMode: KotoRuntimeMode? = nil,
+        interactionMode: KotoInteractionMode? = nil,
+        origin: KotoSessionOrigin? = nil,
+        worktreeId: String? = nil,
+        createWorktree: KotoSessionCreateWorktreeSpec? = nil,
+        useMainWorkspace: Bool? = nil,
+        note: String? = nil,
+        autoStartTurn: Bool? = nil
+    ) {
+        self.sourceSessionId = sourceSessionId
+        self.targetHarnessId = targetHarnessId
+        self.targetProjectId = targetProjectId
+        self.title = title
+        self.runtimeMode = runtimeMode
+        self.interactionMode = interactionMode
+        self.origin = origin
+        self.worktreeId = worktreeId
+        self.createWorktree = createWorktree
+        self.useMainWorkspace = useMainWorkspace
+        self.note = note
+        self.autoStartTurn = autoStartTurn
+    }
+}
+
+public struct KotoSessionHandoffReceivedPayload: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let brief: KotoHandoffBrief
+
+    public init(
+        sessionId: String,
+        brief: KotoHandoffBrief
+    ) {
+        self.sessionId = sessionId
+        self.brief = brief
+    }
+}
+
+public struct KotoSessionHandoffResult: Codable, Sendable, Equatable {
+    public let session: KotoCodingSession
+    public let brief: KotoHandoffBrief
+    public let turn: KotoSessionTurn?
+    public let epochId: String
+    public let machineSeq: Int
+    public let sessionSeq: Int
+
+    public init(
+        session: KotoCodingSession,
+        brief: KotoHandoffBrief,
+        turn: KotoSessionTurn? = nil,
+        epochId: String,
+        machineSeq: Int,
+        sessionSeq: Int
+    ) {
+        self.session = session
+        self.brief = brief
+        self.turn = turn
+        self.epochId = epochId
+        self.machineSeq = machineSeq
         self.sessionSeq = sessionSeq
     }
 }

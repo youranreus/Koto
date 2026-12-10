@@ -251,6 +251,50 @@ export class WorktreeManager {
     };
   }
 
+  async inspectWorkspaceSummary(cwd: string): Promise<{
+    readonly cwd: string;
+    readonly branch?: string;
+    readonly isGitRepository: boolean;
+    readonly isDirty: boolean;
+    readonly changedFilesCount: number;
+    readonly dirtySummary?: string;
+    readonly unpushedCommitCount?: number;
+  }> {
+    const isRepo = await this.isGitRepository(cwd);
+    if (!isRepo) {
+      return {
+        cwd,
+        isGitRepository: false,
+        isDirty: false,
+        changedFilesCount: 0,
+      };
+    }
+
+    const [branch, dirty, unpushedRes] = await Promise.all([
+      this.getCurrentBranch(cwd),
+      this.inspectWorktreeDirty(cwd),
+      this.runGit(cwd, ["rev-list", "--count", "@{upstream}..HEAD"]),
+    ]);
+
+    let unpushedCommitCount: number | undefined;
+    if (unpushedRes.exitCode === 0) {
+      const parsed = Number.parseInt(unpushedRes.stdout.trim(), 10);
+      if (Number.isInteger(parsed) && parsed >= 0) {
+        unpushedCommitCount = parsed;
+      }
+    }
+
+    return {
+      cwd,
+      ...(branch !== undefined ? { branch } : {}),
+      isGitRepository: true,
+      isDirty: dirty.isDirty,
+      changedFilesCount: dirty.changedFilesCount,
+      ...(dirty.dirtySummary.length > 0 ? { dirtySummary: dirty.dirtySummary } : {}),
+      ...(unpushedCommitCount !== undefined ? { unpushedCommitCount } : {}),
+    };
+  }
+
   async listProjectBranches(projectId: string): Promise<ProjectBranchesListResult> {
     const project = this.store.getProject(projectId);
     if (project === undefined) {
