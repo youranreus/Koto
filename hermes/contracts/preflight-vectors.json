@@ -271,6 +271,6 @@
       }
     },
     "eventParkRemainsScheduled": true,
-    "m3HubFallbackTimerRecommendation": "NOT required while kanban.dispatch_in_gateway=true (Hermes v1.0.0 natively wakes timed parks with `until` or `SCHEDULED_UNTIL=<ISO8601>` every `dispatch_interval_seconds`, default 60s). Only needed if a future deployment disables `dispatch_in_gateway` or parks cards without a deadline."
+    "m3HubFallbackTimerRecommendation": "NOT required while kanban.dispatch_in_gateway=true (Hermes v1.0.0 natively wakes timed parks with `until` or `SCHEDULED_UNTIL=<ISO8601>` every `dispatch_interval_seconds`, default 60s). Only needed if a future deployment disables `dispatch_in_gateway` or parks Tasks without a deadline."
   }
 }

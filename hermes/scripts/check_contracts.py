@@ -8,10 +8,14 @@ import dataclasses
 import hashlib
 import json
 import pathlib
+import re
 import sys
 import urllib.error
 import urllib.request
 from typing import Any
+
+HEX_SHA1_RE = re.compile(r"^[0-9a-f]{40}$")
+GITHUB_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 
 @dataclasses.dataclass
@@ -36,6 +40,73 @@ def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _validate_relative_path(
+    raw: Any,
+    *,
+    label: str,
+    allow_subdirs: bool,
+) -> pathlib.PurePosixPath:
+    if not isinstance(raw, str) or not raw:
+        raise ValueError(f"Invalid {label}: must be a non-empty relative path string")
+    if "\x00" in raw or "\\" in raw:
+        raise ValueError(f"Invalid {label} {raw!r}: contains disallowed characters")
+    posix = pathlib.PurePosixPath(raw)
+    if posix.is_absolute() or pathlib.Path(raw).is_absolute():
+        raise ValueError(f"Invalid {label} {raw!r}: absolute paths are not allowed")
+    parts = posix.parts
+    if not parts or any(part in ("", ".", "..") for part in parts):
+        raise ValueError(f"Invalid {label} {raw!r}: path traversal segments are not allowed")
+    if not allow_subdirs and len(parts) != 1:
+        raise ValueError(f"Invalid {label} {raw!r}: must be a single filename without directories")
+    return posix
+
+
+def _resolve_contained_path(
+    base_dir: pathlib.Path,
+    raw: Any,
+    *,
+    label: str,
+    allow_subdirs: bool,
+) -> pathlib.Path:
+    posix = _validate_relative_path(raw, label=label, allow_subdirs=allow_subdirs)
+    base_resolved = base_dir.resolve()
+    candidate = (base_resolved.joinpath(*posix.parts)).resolve()
+    if candidate == base_resolved or not candidate.is_relative_to(base_resolved):
+        raise ValueError(f"Invalid {label} {raw!r}: resolves outside {base_resolved}")
+    return candidate
+
+
+def _diff_named_items(
+    pinned_items: Any,
+    upstream_items: Any,
+    *,
+    label: str,
+) -> list[str]:
+    p_map = {
+        item["name"]: item
+        for item in (pinned_items if isinstance(pinned_items, list) else [])
+        if isinstance(item, dict) and isinstance(item.get("name"), str)
+    }
+    u_map = {
+        item["name"]: item
+        for item in (upstream_items if isinstance(upstream_items, list) else [])
+        if isinstance(item, dict) and isinstance(item.get("name"), str)
+    }
+
+    added = sorted(set(u_map) - set(p_map))
+    removed = sorted(set(p_map) - set(u_map))
+    changed = sorted(name for name in (set(p_map) & set(u_map)) if p_map[name] != u_map[name])
+
+    lines: list[str] = []
+    if added:
+        lines.append(f"{label} added ({len(added)}): {', '.join(added[:10])}")
+    if removed:
+        lines.append(f"{label} removed ({len(removed)}): {', '.join(removed[:10])}")
+    if changed:
+        lines.append(f"{label} modified ({len(changed)}): {', '.join(changed[:10])}")
+    return lines
+
+
 def _diff_openrpc(pinned: dict[str, Any], upstream: dict[str, Any]) -> list[str]:
     lines: list[str] = []
     p_info = pinned.get("info", {}) if isinstance(pinned.get("info"), dict) else {}
@@ -43,28 +114,13 @@ def _diff_openrpc(pinned: dict[str, Any], upstream: dict[str, Any]) -> list[str]
     if p_info.get("version") != u_info.get("version"):
         lines.append(f"OpenRPC info.version changed: {p_info.get('version')!r} -> {u_info.get('version')!r}")
 
-    p_methods = {
-        m["name"]: m
-        for m in pinned.get("methods", [])
-        if isinstance(m, dict) and isinstance(m.get("name"), str)
-    }
-    u_methods = {
-        m["name"]: m
-        for m in upstream.get("methods", [])
-        if isinstance(m, dict) and isinstance(m.get("name"), str)
-    }
-
-    added = sorted(set(u_methods) - set(p_methods))
-    removed = sorted(set(p_methods) - set(u_methods))
-    changed = sorted(
-        name for name in (set(p_methods) & set(u_methods)) if p_methods[name] != u_methods[name]
+    lines.extend(
+        _diff_named_items(
+            pinned.get("methods", []),
+            upstream.get("methods", []),
+            label="OpenRPC methods",
+        )
     )
-    if added:
-        lines.append(f"OpenRPC methods added ({len(added)}): {', '.join(added[:10])}")
-    if removed:
-        lines.append(f"OpenRPC methods removed ({len(removed)}): {', '.join(removed[:10])}")
-    if changed:
-        lines.append(f"OpenRPC methods modified ({len(changed)}): {', '.join(changed[:10])}")
     if not lines:
         lines.append("OpenRPC payload differs outside top-level methods/info (e.g. components/schemas or formatting)")
     return lines
@@ -75,28 +131,13 @@ def _diff_control_socket_vectors(pinned: dict[str, Any], upstream: dict[str, Any
     if pinned.get("format") != upstream.get("format"):
         lines.append(f"control-socket format changed: {pinned.get('format')!r} -> {upstream.get('format')!r}")
 
-    p_vectors = {
-        v["name"]: v
-        for v in pinned.get("vectors", [])
-        if isinstance(v, dict) and isinstance(v.get("name"), str)
-    }
-    u_vectors = {
-        v["name"]: v
-        for v in upstream.get("vectors", [])
-        if isinstance(v, dict) and isinstance(v.get("name"), str)
-    }
-
-    added = sorted(set(u_vectors) - set(p_vectors))
-    removed = sorted(set(p_vectors) - set(u_vectors))
-    changed = sorted(
-        name for name in (set(p_vectors) & set(u_vectors)) if p_vectors[name] != u_vectors[name]
+    lines.extend(
+        _diff_named_items(
+            pinned.get("vectors", []),
+            upstream.get("vectors", []),
+            label="Control-socket vectors",
+        )
     )
-    if added:
-        lines.append(f"Control-socket vectors added ({len(added)}): {', '.join(added[:10])}")
-    if removed:
-        lines.append(f"Control-socket vectors removed ({len(removed)}): {', '.join(removed[:10])}")
-    if changed:
-        lines.append(f"Control-socket vectors modified ({len(changed)}): {', '.join(changed[:10])}")
     if not lines:
         lines.append("control-socket.vectors.json differs in metadata or formatting")
     return lines
@@ -131,8 +172,9 @@ def compare_contracts(
 ) -> ContractDiffReport:
     lock_path = repo_root / "hermes" / "hermes-version.lock"
     lock = json.loads(lock_path.read_text(encoding="utf-8"))
-    repository = str(lock["repository"])
-    release_tag = str(lock["releaseTag"])
+    repository = str(lock.get("repository", ""))
+    release_tag = str(lock.get("releaseTag", ""))
+    commit_sha = str(lock.get("commitSha", ""))
     contract_sources = lock["contractSources"]
 
     errors: list[str] = []
@@ -148,12 +190,44 @@ def compare_contracts(
             errors=errors,
         )
 
-    source_label = str(upstream_dir) if upstream_dir is not None else f"github:{repository}@{release_tag}"
+    if upstream_dir is None:
+        if not GITHUB_REPO_RE.fullmatch(repository):
+            errors.append(f"Invalid repository in hermes-version.lock: {repository!r}")
+        if not HEX_SHA1_RE.fullmatch(commit_sha):
+            errors.append(
+                f"Invalid commitSha in hermes-version.lock (expected 40-char lowercase hex): {commit_sha!r}"
+            )
+        if errors:
+            return ContractDiffReport(
+                ok=False,
+                release_tag=release_tag,
+                source=f"github:{repository}@{commit_sha}",
+                comparisons=[],
+                errors=errors,
+            )
+
+    source_label = str(upstream_dir) if upstream_dir is not None else f"github:{repository}@{commit_sha}"
+    contracts_dir = repo_root / "hermes" / "contracts"
 
     for name, meta in contract_sources.items():
-        upstream_rel = meta["upstreamPath"]
-        expected_sha = meta["sha256"]
-        pinned_path = repo_root / "hermes" / "contracts" / name
+        upstream_rel = meta.get("upstreamPath")
+        expected_sha = meta.get("sha256")
+        try:
+            pinned_path = _resolve_contained_path(
+                contracts_dir,
+                name,
+                label="contract name",
+                allow_subdirs=False,
+            )
+            upstream_posix = _validate_relative_path(
+                upstream_rel,
+                label=f"upstreamPath for {name!r}",
+                allow_subdirs=True,
+            )
+        except ValueError as exc:
+            errors.append(str(exc))
+            continue
+
         if not pinned_path.is_file():
             errors.append(f"Missing pinned contract file: {pinned_path}")
             continue
@@ -166,14 +240,19 @@ def compare_contracts(
 
         try:
             if upstream_dir is not None:
-                upstream_file = upstream_dir / upstream_rel
+                upstream_file = _resolve_contained_path(
+                    upstream_dir,
+                    upstream_rel,
+                    label=f"upstreamPath for {name!r}",
+                    allow_subdirs=True,
+                )
                 if not upstream_file.is_file():
                     errors.append(f"Missing upstream contract file: {upstream_file}")
                     continue
                 upstream_bytes = upstream_file.read_bytes()
             else:
-                upstream_bytes = _fetch_raw_github(repository, release_tag, upstream_rel)
-        except (OSError, urllib.error.URLError) as exc:
+                upstream_bytes = _fetch_raw_github(repository, commit_sha, upstream_posix.as_posix())
+        except (OSError, ValueError, urllib.error.URLError) as exc:
             errors.append(f"Failed to load upstream {name} ({upstream_rel}): {exc}")
             continue
 
@@ -219,7 +298,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--fetch-upstream",
         action="store_true",
-        help="Fetch raw upstream contract files from GitHub at the locked releaseTag.",
+        help="Fetch raw upstream contract files from GitHub at the locked immutable commitSha.",
     )
     args = parser.parse_args(argv)
 

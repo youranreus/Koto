@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
 import pathlib
 import shutil
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPTS_DIR = REPO_ROOT / "hermes" / "scripts"
@@ -28,9 +31,11 @@ def _copy_hermes_tree(dest_root: pathlib.Path) -> pathlib.Path:
 
 
 class TestBaselineValidation(unittest.TestCase):
-    def test_repo_baseline_passes(self) -> None:
+    def test_repo_baseline_passes_and_pins_v1_0_0(self) -> None:
         errors = check_baseline.validate_hermes_baseline(REPO_ROOT)
         self.assertEqual(errors, [])
+        lock = json.loads((REPO_ROOT / "hermes" / "hermes-version.lock").read_text(encoding="utf-8"))
+        self.assertEqual(lock["releaseTag"], "v1.0.0")
 
     def test_fallback_yaml_parser_matches_managed_config(self) -> None:
         config_path = REPO_ROOT / "hermes" / "managed" / "config.yaml"
@@ -39,6 +44,63 @@ class TestBaselineValidation(unittest.TestCase):
             config_path.read_text(encoding="utf-8")
         )
         self.assertEqual(parsed_fallback, parsed_with_lib)
+
+    def test_fallback_yaml_parser_strips_inline_comments_outside_quotes(self) -> None:
+        doc = """
+        gateway: # parent comment
+          allow_all_users: false # trailing bool comment
+          label: "keep # inside double quotes" # outside comment
+          single: 'keep # inside single quotes' # outside comment
+          unquoted_hash: foo#bar # trailing comment
+          items: # sequence comment
+            - alpha # item comment
+            - "beta # hash" # quoted item comment
+        """
+        parsed = check_baseline._fallback_parse_yaml(doc.lstrip("\n").replace("\n        ", "\n").lstrip(" "))
+        self.assertEqual(
+            parsed,
+            {
+                "gateway": {
+                    "allow_all_users": False,
+                    "label": "keep # inside double quotes",
+                    "single": "keep # inside single quotes",
+                    "unquoted_hash": "foo#bar",
+                    "items": ["alpha", "beta # hash"],
+                }
+            },
+        )
+
+    def test_fallback_yaml_parser_rejects_malformed_trailing_lines(self) -> None:
+        malformed_indented_root = "  gateway:\n    enabled: false\n"
+        with self.assertRaises(ValueError):
+            check_baseline._fallback_parse_yaml(malformed_indented_root)
+
+        malformed_extra_indent = "gateway:\n  enabled: false\n    stray: true\n"
+        with self.assertRaises(ValueError):
+            check_baseline._fallback_parse_yaml(malformed_extra_indent)
+
+        malformed_sequence_tail = "plugins:\n  disabled:\n    - slack-platform\n      stray-item\n"
+        with self.assertRaises(ValueError):
+            check_baseline._fallback_parse_yaml(malformed_sequence_tail)
+
+    def test_detects_non_semver_release_tag_and_non_hex_commit_sha(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _copy_hermes_tree(pathlib.Path(tmp))
+            lock_path = root / "hermes" / "hermes-version.lock"
+            lock = json.loads(lock_path.read_text(encoding="utf-8"))
+            lock["releaseTag"] = "main"
+            lock["commitSha"] = "z" * 40
+            lock_path.write_text(json.dumps(lock), encoding="utf-8")
+
+            vectors_path = root / "hermes" / "contracts" / "preflight-vectors.json"
+            vectors = json.loads(vectors_path.read_text(encoding="utf-8"))
+            vectors["hermesReleaseTag"] = "main"
+            vectors_path.write_text(json.dumps(vectors), encoding="utf-8")
+
+            errors = check_baseline.validate_hermes_baseline(root)
+            self.assertTrue(any("releaseTag" in e for e in errors), errors)
+            self.assertTrue(any("commitSha" in e for e in errors), errors)
+            self.assertTrue(any("hermesReleaseTag" in e for e in errors), errors)
 
     def test_detects_drifted_release_tag(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -154,6 +216,72 @@ class TestContractDiffGate(unittest.TestCase):
             self.assertFalse(report.ok)
             self.assertTrue(any(removed_name in err for err in report.errors), report.errors)
 
+    def test_rejects_path_traversal_in_contract_name_and_upstream_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _copy_hermes_tree(pathlib.Path(tmp) / "repo")
+            upstream = self._build_fake_upstream(pathlib.Path(tmp) / "upstream")
+            lock_path = root / "hermes" / "hermes-version.lock"
+            lock = json.loads(lock_path.read_text(encoding="utf-8"))
+            lock["contractSources"] = {
+                "../hermes-version.lock": {
+                    "upstreamPath": "apps/shared/src/gateway-contract.openrpc.json",
+                    "sha256": "0" * 64,
+                },
+                "gateway-contract.openrpc.json": {
+                    "upstreamPath": "../../etc/passwd",
+                    "sha256": lock["contractSources"]["gateway-contract.openrpc.json"]["sha256"],
+                },
+                "control-socket.vectors.json": {
+                    "upstreamPath": "/etc/passwd",
+                    "sha256": lock["contractSources"]["control-socket.vectors.json"]["sha256"],
+                },
+            }
+            lock_path.write_text(json.dumps(lock), encoding="utf-8")
+
+            report = check_contracts.compare_contracts(root, upstream_dir=upstream)
+            self.assertFalse(report.ok)
+            self.assertEqual(len(report.comparisons), 0)
+            self.assertTrue(any("path traversal" in e for e in report.errors), report.errors)
+            self.assertTrue(any("absolute paths" in e for e in report.errors), report.errors)
+
+    def test_fetch_upstream_uses_immutable_commit_sha_in_github_url(self) -> None:
+        lock = json.loads((REPO_ROOT / "hermes" / "hermes-version.lock").read_text(encoding="utf-8"))
+        expected_sha = lock["commitSha"]
+        expected_tag = lock["releaseTag"]
+        requested_urls: list[str] = []
+
+        class FakeResponse:
+            def __init__(self, body: bytes) -> None:
+                self._body = body
+
+            def read(self) -> bytes:
+                return self._body
+
+            def __enter__(self) -> "FakeResponse":
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                return None
+
+        def fake_urlopen(req: object, timeout: float = 30.0) -> FakeResponse:
+            _ = timeout
+            url = getattr(req, "full_url", str(req))
+            requested_urls.append(url)
+            for name, meta in lock["contractSources"].items():
+                if url.endswith("/" + meta["upstreamPath"]):
+                    return FakeResponse((REPO_ROOT / "hermes" / "contracts" / name).read_bytes())
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            report = check_contracts.compare_contracts(REPO_ROOT, fetch_upstream=True)
+
+        self.assertTrue(report.ok, report.errors)
+        self.assertEqual(len(requested_urls), 2)
+        self.assertIn(expected_sha, report.source)
+        for url in requested_urls:
+            self.assertIn(f"/{expected_sha}/", url)
+            self.assertNotIn(f"/{expected_tag}/", url)
+
 
 class TestPreflightHelpersAndPlugin(unittest.TestCase):
     def test_sanitize_value_scrubs_ephemeral_fields(self) -> None:
@@ -216,7 +344,9 @@ class TestPreflightHelpersAndPlugin(unittest.TestCase):
     def test_koto_context_plugin_registers_pre_llm_call_hook(self) -> None:
         plugin_path = REPO_ROOT / "hermes" / "plugins" / "koto-context" / "__init__.py"
         spec = importlib.util.spec_from_file_location("koto_context_test", plugin_path)
-        assert spec is not None and spec.loader is not None
+        self.assertIsNotNone(spec)
+        if spec is None or spec.loader is None:
+            self.fail("Failed to load koto-context module spec")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
 
@@ -231,6 +361,36 @@ class TestPreflightHelpersAndPlugin(unittest.TestCase):
         hook_fn = registered[0][1]
         self.assertTrue(callable(hook_fn))
         self.assertIsNone(hook_fn(session_id="s1", user_message="hello", is_first_turn=True))
+
+    def test_preflight_gate_has_no_assert_reliance_and_fails_under_python_O(self) -> None:
+        for script_name in ("preflight_sidecar.py", "check_baseline.py", "check_contracts.py"):
+            source = (SCRIPTS_DIR / script_name).read_text(encoding="utf-8")
+            tree = ast.parse(source, filename=script_name)
+            asserts = [node.lineno for node in ast.walk(tree) if isinstance(node, ast.Assert)]
+            self.assertEqual(asserts, [], f"{script_name} must not rely on bare assert statements: {asserts}")
+
+        probe = (
+            f"import sys; sys.path.insert(0, {str(SCRIPTS_DIR)!r}); "
+            "import preflight_sidecar; "
+            "preflight_sidecar._require(False, 'gate-invariant-failed')"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-O", "-c", probe],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("RuntimeError: gate-invariant-failed", proc.stderr)
+
+    def test_loopback_websocket_connect_closes_socket_on_handshake_error(self) -> None:
+        fake_sock = mock.MagicMock()
+        fake_sock.recv.side_effect = socket.timeout("handshake timed out")
+        with mock.patch("socket.create_connection", return_value=fake_sock):
+            with self.assertRaises(socket.timeout):
+                preflight_sidecar.LoopbackWebSocket.connect("127.0.0.1", 9999, "/api/ws")
+        fake_sock.close.assert_called_once()
 
 
 if __name__ == "__main__":

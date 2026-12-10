@@ -41,6 +41,23 @@ OP_PING = 0x9
 OP_PONG = 0xA
 
 
+def _require(condition: bool, message: str) -> None:
+    """Enforce a live gate invariant regardless of Python -O / PYTHONOPTIMIZE."""
+    if not condition:
+        raise RuntimeError(message)
+
+
+def _load_locked_release_tag(repo_root: pathlib.Path) -> str:
+    lock_path = repo_root / "hermes" / "hermes-version.lock"
+    lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    release_tag = lock.get("releaseTag")
+    _require(
+        isinstance(release_tag, str) and bool(release_tag.strip()),
+        f"Missing or invalid releaseTag in {lock_path}: {release_tag!r}",
+    )
+    return release_tag
+
+
 def resolve_control_socket(hermes_home: pathlib.Path) -> pathlib.Path:
     """Resolve the active POSIX gateway.sock path, following gateway.sock.path when present."""
     direct = hermes_home / "gateway.sock"
@@ -129,43 +146,49 @@ class LoopbackWebSocket:
         raw_req = "\r\n".join(request_lines).encode("utf-8")
 
         sock = socket.create_connection((host, port), timeout=timeout)
-        sock.settimeout(timeout)
-        sock.sendall(raw_req)
+        handed_off = False
+        try:
+            sock.settimeout(timeout)
+            sock.sendall(raw_req)
 
-        raw = bytearray()
-        while b"\r\n\r\n" not in raw:
-            chunk = sock.recv(4096)
-            if not chunk:
-                break
-            raw.extend(chunk)
+            raw = bytearray()
+            while b"\r\n\r\n" not in raw:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                raw.extend(chunk)
 
-        if b"\r\n\r\n" not in raw:
-            sock.close()
-            return False, 0, {}, None, "EOF before HTTP response headers"
+            if b"\r\n\r\n" not in raw:
+                return False, 0, {}, None, "EOF before HTTP response headers"
 
-        head_bytes, rest = bytes(raw).split(b"\r\n\r\n", 1)
-        lines = head_bytes.decode("iso-8859-1").split("\r\n")
-        status_parts = lines[0].split(" ", 2)
-        status = int(status_parts[1]) if len(status_parts) >= 2 else 0
-        reason = status_parts[2] if len(status_parts) >= 3 else ""
-        resp_headers: dict[str, str] = {}
-        for line in lines[1:]:
-            if ":" in line:
-                k, v = line.split(":", 1)
-                resp_headers[k.strip().lower()] = v.strip()
+            head_bytes, rest = bytes(raw).split(b"\r\n\r\n", 1)
+            lines = head_bytes.decode("iso-8859-1").split("\r\n")
+            status_parts = lines[0].split(" ", 2)
+            status = int(status_parts[1]) if len(status_parts) >= 2 else 0
+            reason = status_parts[2] if len(status_parts) >= 3 else ""
+            resp_headers: dict[str, str] = {}
+            for line in lines[1:]:
+                if ":" in line:
+                    k, v = line.split(":", 1)
+                    resp_headers[k.strip().lower()] = v.strip()
 
-        if status != 101:
-            body_preview = rest.decode("utf-8", errors="replace")[:240]
-            sock.close()
-            return False, status, resp_headers, None, f"HTTP {status} {reason}: {body_preview}".strip()
+            if status != 101:
+                body_preview = rest.decode("utf-8", errors="replace")[:240]
+                return False, status, resp_headers, None, f"HTTP {status} {reason}: {body_preview}".strip()
 
-        actual_accept = resp_headers.get("sec-websocket-accept", "")
-        if actual_accept != expected_accept:
-            sock.close()
-            return False, status, resp_headers, None, "Invalid Sec-WebSocket-Accept"
+            actual_accept = resp_headers.get("sec-websocket-accept", "")
+            if actual_accept != expected_accept:
+                return False, status, resp_headers, None, "Invalid Sec-WebSocket-Accept"
 
-        ws = cls(sock, status, reason, resp_headers, rest)
-        return True, status, resp_headers, ws, "HTTP 101 Switching Protocols"
+            ws = cls(sock, status, reason, resp_headers, rest)
+            handed_off = True
+            return True, status, resp_headers, ws, "HTTP 101 Switching Protocols"
+        finally:
+            if not handed_off:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
 
     def _read_exact(self, n: int, timeout: float) -> bytes:
         self._sock.settimeout(timeout)
@@ -270,37 +293,101 @@ def loopback_http_json(
 
 def _parse_origin(origin: str) -> tuple[str, int]:
     parsed = urllib.parse.urlparse(origin)
-    if parsed.hostname not in ("127.0.0.1", "::1", "localhost"):
-        raise AssertionError(f"Expected loopback api_origin, got {origin!r}")
-    if parsed.port is None:
-        raise AssertionError(f"Expected explicit port in api_origin, got {origin!r}")
-    return parsed.hostname, parsed.port
+    hostname = parsed.hostname
+    port = parsed.port
+    if hostname not in ("127.0.0.1", "::1", "localhost"):
+        raise RuntimeError(f"Expected loopback api_origin, got {origin!r}")
+    if port is None:
+        raise RuntimeError(f"Expected explicit port in api_origin, got {origin!r}")
+    return hostname, port
 
 
-def _mint_ticket(
-    sock_path: pathlib.Path,
-    *,
-    profile_id: str,
-    instance_id: str,
-    purpose: str,
-    req_id: int,
-) -> dict[str, Any]:
-    reply = control_socket_call(
-        sock_path,
-        {
+class ControlSocketClient:
+    """Thin client bound to a gateway.sock endpoint, profile_id, and instance_id."""
+
+    def __init__(
+        self,
+        sock_path: pathlib.Path,
+        *,
+        profile_id: str,
+        instance_id: str,
+    ) -> None:
+        self.sock_path = sock_path
+        self.profile_id = profile_id
+        self.instance_id = instance_id
+        self._next_id = 1
+
+    def _alloc_id(self, req_id: int | None) -> int:
+        if req_id is not None:
+            self._next_id = max(self._next_id, req_id + 1)
+            return req_id
+        current = self._next_id
+        self._next_id += 1
+        return current
+
+    def call(
+        self,
+        verb: str,
+        params: dict[str, Any] | None = None,
+        *,
+        req_id: int | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
             "protocol": 1,
-            "id": req_id,
-            "verb": "session-ticket",
-            "params": {
-                "profile_id": profile_id,
-                "instance_id": instance_id,
+            "id": self._alloc_id(req_id),
+            "verb": verb,
+        }
+        if params is not None:
+            payload["params"] = params
+        return control_socket_call(self.sock_path, payload)
+
+    def identify(self, *, req_id: int | None = None) -> dict[str, Any]:
+        return self.call("identify", req_id=req_id)
+
+    def resolve_profile(self, *, req_id: int | None = None) -> dict[str, Any]:
+        return self.call("resolve-profile", {"home": self.profile_id}, req_id=req_id)
+
+    def mint_ticket(self, purpose: str, *, req_id: int | None = None) -> dict[str, Any]:
+        reply = self.call(
+            "session-ticket",
+            {
+                "profile_id": self.profile_id,
+                "instance_id": self.instance_id,
                 "purpose": purpose,
             },
-        },
+            req_id=req_id,
+        )
+        _require(bool(reply.get("ok")), f"Failed to mint {purpose!r} ticket: {reply}")
+        return reply
+
+    def mint_ticket_token(self, purpose: str, *, req_id: int | None = None) -> str:
+        return str(self.mint_ticket(purpose, req_id=req_id)["result"]["ticket"])
+
+
+def _probe_rejected_ws(
+    host: str,
+    port: int,
+    path: str,
+    *,
+    description: str,
+    subprotocols: list[str] | None = None,
+    extra_headers: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    ok, status, _hdrs, ws, detail = LoopbackWebSocket.connect(
+        host,
+        port,
+        path,
+        subprotocols=subprotocols,
+        extra_headers=extra_headers,
     )
-    if not reply.get("ok"):
-        raise RuntimeError(f"Failed to mint {purpose!r} ticket: {reply}")
-    return reply
+    if ws is not None:
+        ws.close()
+    _require(not ok, f"Expected {path} to reject {description}")
+    return {
+        "accepted": False,
+        "httpStatus": status,
+        "detail": detail,
+    }
 
 
 def sanitize_value(
@@ -401,6 +488,7 @@ def run_preflight(
     managed_dir = repo_root / "hermes" / "managed"
     if not (managed_dir / "config.yaml").is_file():
         raise FileNotFoundError(f"Missing managed config.yaml at {managed_dir}")
+    locked_release_tag = _load_locked_release_tag(repo_root)
 
     # Short temp path keeps AF_UNIX gateway.sock well below macOS's 104-byte limit.
     tmp_home = pathlib.Path(tempfile.mkdtemp(prefix="kh-", dir="/tmp")).resolve()
@@ -419,9 +507,11 @@ def run_preflight(
     env.pop("https_proxy", None)
 
     # User-layer config tunes dispatcher tick interval to 2s so live wake_due_scheduled is
-    # observed in real time while HERMES_MANAGED_DIR remains 100% unmodified.
+    # observed in real time while HERMES_MANAGED_DIR remains 100% unmodified. Also mirror
+    # updates.check=false here because `hermes --version`'s fast source_check reads the
+    # unmerged user config.yaml before managed scope is applied.
     (tmp_home / "config.yaml").write_text(
-        "kanban:\n  dispatch_interval_seconds: 2\n",
+        "kanban:\n  dispatch_interval_seconds: 2\nupdates:\n  check: false\n",
         encoding="utf-8",
     )
 
@@ -453,8 +543,8 @@ def run_preflight(
                 f"stdout={ensure_proc.stdout!r} stderr={ensure_proc.stderr!r}"
             )
         ensure_payload = json.loads(ensure_proc.stdout)
-        assert ensure_payload.get("state") == "ready", f"Unexpected ensure state: {ensure_payload}"
-        assert ensure_payload.get("reason_code") is None, f"Unexpected reason_code: {ensure_payload}"
+        _require(ensure_payload.get("state") == "ready", f"Unexpected ensure state: {ensure_payload}")
+        _require(ensure_payload.get("reason_code") is None, f"Unexpected reason_code: {ensure_payload}")
         endpoint = ensure_payload["endpoint"]
         api_origin = str(endpoint["api_origin"])
         host, port = _parse_origin(api_origin)
@@ -463,37 +553,32 @@ def run_preflight(
 
         # 3. Direct POSIX gateway.sock interactions (same-UID SO_PEERCRED / getpeereid)
         sock_path = resolve_control_socket(tmp_home)
-        identify_reply = control_socket_call(sock_path, {"protocol": 1, "id": 1, "verb": "identify"})
-        assert identify_reply.get("ok") is True, f"identify failed: {identify_reply}"
+        ctl = ControlSocketClient(sock_path, profile_id=profile_id, instance_id=instance_id)
+        identify_reply = ctl.identify(req_id=1)
+        _require(identify_reply.get("ok") is True, f"identify failed: {identify_reply}")
         served_profiles = identify_reply["result"]["served_profiles"]
-        assert len(served_profiles) == 1, f"Expected single main profile, got {served_profiles}"
+        _require(len(served_profiles) == 1, f"Expected single main profile, got {served_profiles}")
 
-        resolve_reply = control_socket_call(
-            sock_path,
-            {"protocol": 1, "id": 2, "verb": "resolve-profile", "params": {"home": profile_id}},
+        resolve_reply = ctl.resolve_profile(req_id=2)
+        _require(
+            resolve_reply.get("ok") is True and resolve_reply["result"]["attachable"] is True,
+            f"resolve-profile failed or not attachable: {resolve_reply}",
         )
-        assert resolve_reply.get("ok") is True and resolve_reply["result"]["attachable"] is True
         resolved_ep = resolve_reply["result"]["endpoint"]
         ws_protocol = str(resolved_ep["ws_protocol"])
         ticket_prefix = str(resolved_ep["ticket_protocol_prefix"])
-        assert ws_protocol == "hermes-gateway-v1", f"Unexpected ws_protocol: {ws_protocol}"
-        assert ticket_prefix == "hermes-gateway-ticket.", f"Unexpected ticket prefix: {ticket_prefix}"
-        assert resolved_ep["ws_url"] == f"ws://{host}:{port}/api/ws", f"Unexpected ws_url: {resolved_ep}"
+        _require(ws_protocol == "hermes-gateway-v1", f"Unexpected ws_protocol: {ws_protocol}")
+        _require(
+            ticket_prefix == "hermes-gateway-ticket.",
+            f"Unexpected ticket prefix: {ticket_prefix}",
+        )
+        _require(
+            resolved_ep["ws_url"] == f"ws://{host}:{port}/api/ws",
+            f"Unexpected ws_url: {resolved_ep}",
+        )
 
-        interactive_ticket_reply = _mint_ticket(
-            sock_path,
-            profile_id=profile_id,
-            instance_id=instance_id,
-            purpose="interactive",
-            req_id=3,
-        )
-        native_http_ticket_reply = _mint_ticket(
-            sock_path,
-            profile_id=profile_id,
-            instance_id=instance_id,
-            purpose="native-http",
-            req_id=4,
-        )
+        interactive_ticket_reply = ctl.mint_ticket("interactive", req_id=3)
+        native_http_ticket_reply = ctl.mint_ticket("native-http", req_id=4)
 
         # 4. WebSocket & REST Auth Matrix
         ws_matrix: dict[str, Any] = {}
@@ -506,7 +591,9 @@ def run_preflight(
             "/api/ws",
             subprotocols=[ws_protocol, f"{ticket_prefix}{t_interactive}"],
         )
-        assert ok and ws is not None, f"/api/ws interactive handshake failed: {detail}"
+        _require(ok and ws is not None, f"/api/ws interactive handshake failed: {detail}")
+        if ws is None:
+            raise RuntimeError(f"/api/ws interactive handshake returned no socket: {detail}")
         try:
             kind, first_msg = ws.recv_json(timeout=10.0)
             event_type = (
@@ -514,8 +601,9 @@ def run_preflight(
                 if isinstance(first_msg, dict) and first_msg.get("method") == "event"
                 else None
             )
-            assert kind == "text" and event_type == "gateway.ready", (
-                f"Expected event(type=gateway.ready) notification, got {(kind, first_msg)}"
+            _require(
+                kind == "text" and event_type == "gateway.ready",
+                f"Expected event(type=gateway.ready) notification, got {(kind, first_msg)}",
             )
             ready_payload = first_msg["params"].get("payload", {})
             ws.send_json(
@@ -533,8 +621,9 @@ def run_preflight(
                 if cap_kind == "text" and isinstance(msg, dict) and msg.get("id") == 1:
                     cap_msg = msg
                     break
-            assert cap_msg is not None and "result" in cap_msg, (
-                f"client.capabilities failed: {cap_msg}"
+            _require(
+                cap_msg is not None and "result" in cap_msg,
+                f"client.capabilities failed: {cap_msg}",
             )
             ws_matrix["gatewayWsWithInteractiveSubprotocol"] = {
                 "accepted": True,
@@ -544,57 +633,31 @@ def run_preflight(
                 "initialEventType": event_type,
                 "sessionAuthority": ready_payload.get("session_authority"),
                 "changeEvents": ready_payload.get("change_events"),
-                "capabilitiesAck": cap_msg.get("result"),
+                "capabilitiesAck": cap_msg.get("result") if cap_msg is not None else None,
             }
         finally:
             ws.close()
 
         # 4b. /api/ws with native-http ticket in subprotocol -> REJECTED
-        t_native_for_gw_sub = _mint_ticket(
-            sock_path,
-            profile_id=profile_id,
-            instance_id=instance_id,
-            purpose="native-http",
-            req_id=5,
-        )["result"]["ticket"]
-        ok, status, _hdrs, ws_bad, detail = LoopbackWebSocket.connect(
+        t_native_for_gw_sub = ctl.mint_ticket_token("native-http")
+        ws_matrix["gatewayWsWithNativeHttpSubprotocol"] = _probe_rejected_ws(
             host,
             port,
             "/api/ws",
+            description="native-http ticket in subprotocol",
             subprotocols=[ws_protocol, f"{ticket_prefix}{t_native_for_gw_sub}"],
         )
-        if ws_bad is not None:
-            ws_bad.close()
-        assert not ok, "Expected /api/ws to reject native-http ticket in subprotocol"
-        ws_matrix["gatewayWsWithNativeHttpSubprotocol"] = {
-            "accepted": False,
-            "httpStatus": status,
-            "detail": detail,
-        }
 
         # 4c. /api/ws with native-http ticket in X-Hermes-Gateway-Ticket header -> REJECTED
-        t_native_for_gw_hdr = _mint_ticket(
-            sock_path,
-            profile_id=profile_id,
-            instance_id=instance_id,
-            purpose="native-http",
-            req_id=6,
-        )["result"]["ticket"]
-        ok, status, _hdrs, ws_bad2, detail = LoopbackWebSocket.connect(
+        t_native_for_gw_hdr = ctl.mint_ticket_token("native-http")
+        ws_matrix["gatewayWsWithNativeHttpHeader"] = _probe_rejected_ws(
             host,
             port,
             "/api/ws",
+            description="native-http ticket in X-Hermes-Gateway-Ticket header",
             subprotocols=[ws_protocol],
             extra_headers={"X-Hermes-Gateway-Ticket": t_native_for_gw_hdr},
         )
-        if ws_bad2 is not None:
-            ws_bad2.close()
-        assert not ok, "Expected /api/ws to reject native-http ticket in X-Hermes-Gateway-Ticket header"
-        ws_matrix["gatewayWsWithNativeHttpHeader"] = {
-            "accepted": False,
-            "httpStatus": status,
-            "detail": detail,
-        }
 
         # 4d. /api/plugins/kanban/board REST with native-http ticket -> ACCEPTED (200 OK)
         # Verifies lazy dashboard mount works on `hermes gateway run` alone without standalone
@@ -607,8 +670,9 @@ def run_preflight(
             "/api/plugins/kanban/board",
             headers={"X-Hermes-Gateway-Ticket": t_native_rest},
         )
-        assert rest_status == 200 and isinstance(kanban_board_resp, dict), (
-            f"GET /api/plugins/kanban/board failed: {rest_status} {kanban_board_resp}"
+        _require(
+            rest_status == 200 and isinstance(kanban_board_resp, dict),
+            f"GET /api/plugins/kanban/board failed: {rest_status} {kanban_board_resp}",
         )
         ws_matrix["kanbanRestWithNativeHttpHeader"] = {
             "accepted": True,
@@ -618,98 +682,58 @@ def run_preflight(
         }
 
         # 4e. /api/plugins/kanban/events WS with native-http ticket + forged Origin -> REJECTED
-        t_native_origin = _mint_ticket(
-            sock_path,
-            profile_id=profile_id,
-            instance_id=instance_id,
-            purpose="native-http",
-            req_id=7,
-        )["result"]["ticket"]
-        ok, status, _hdrs, ws_origin, detail = LoopbackWebSocket.connect(
+        t_native_origin = ctl.mint_ticket_token("native-http")
+        ws_matrix["kanbanEventsWsWithNativeHttpHeaderAndOrigin"] = _probe_rejected_ws(
             host,
             port,
             "/api/plugins/kanban/events",
+            description="forged Origin header",
             extra_headers={
                 "X-Hermes-Gateway-Ticket": t_native_origin,
                 "Origin": "https://evil.example",
             },
         )
-        if ws_origin is not None:
-            ws_origin.close()
-        assert not ok, "Expected /api/plugins/kanban/events to reject forged Origin header"
-        ws_matrix["kanbanEventsWsWithNativeHttpHeaderAndOrigin"] = {
-            "accepted": False,
-            "httpStatus": status,
-            "detail": detail,
-        }
 
         # 4f. /api/plugins/kanban/events WS with interactive ticket in header -> REJECTED
-        t_interactive_for_kb = _mint_ticket(
-            sock_path,
-            profile_id=profile_id,
-            instance_id=instance_id,
-            purpose="interactive",
-            req_id=8,
-        )["result"]["ticket"]
-        ok, status, _hdrs, ws_wrong_purpose, detail = LoopbackWebSocket.connect(
+        t_interactive_for_kb = ctl.mint_ticket_token("interactive")
+        ws_matrix["kanbanEventsWsWithInteractiveHeader"] = _probe_rejected_ws(
             host,
             port,
             "/api/plugins/kanban/events",
+            description="interactive ticket",
             extra_headers={"X-Hermes-Gateway-Ticket": t_interactive_for_kb},
         )
-        if ws_wrong_purpose is not None:
-            ws_wrong_purpose.close()
-        assert not ok, "Expected /api/plugins/kanban/events to reject interactive ticket"
-        ws_matrix["kanbanEventsWsWithInteractiveHeader"] = {
-            "accepted": False,
-            "httpStatus": status,
-            "detail": detail,
-        }
 
         # 4g. /api/plugins/kanban/events WS without any credential -> REJECTED
-        ok, status, _hdrs, ws_anon, detail = LoopbackWebSocket.connect(
+        ws_matrix["kanbanEventsWsWithoutCredential"] = _probe_rejected_ws(
             host,
             port,
             "/api/plugins/kanban/events",
+            description="unauthenticated upgrade",
         )
-        if ws_anon is not None:
-            ws_anon.close()
-        assert not ok, "Expected /api/plugins/kanban/events to reject unauthenticated upgrade"
-        ws_matrix["kanbanEventsWsWithoutCredential"] = {
-            "accepted": False,
-            "httpStatus": status,
-            "detail": detail,
-        }
 
         # 4h. /api/plugins/kanban/events WS with native-http ticket (loopback, no Origin) -> ACCEPTED
-        t_native_kb_ws = _mint_ticket(
-            sock_path,
-            profile_id=profile_id,
-            instance_id=instance_id,
-            purpose="native-http",
-            req_id=9,
-        )["result"]["ticket"]
+        t_native_kb_ws = ctl.mint_ticket_token("native-http")
         ok, status, _hdrs, kanban_ws, detail = LoopbackWebSocket.connect(
             host,
             port,
             "/api/plugins/kanban/events",
             extra_headers={"X-Hermes-Gateway-Ticket": t_native_kb_ws},
         )
-        assert ok and kanban_ws is not None, f"/api/plugins/kanban/events handshake failed: {detail}"
+        _require(
+            ok and kanban_ws is not None,
+            f"/api/plugins/kanban/events handshake failed: {detail}",
+        )
+        if kanban_ws is None:
+            raise RuntimeError(f"/api/plugins/kanban/events returned no socket: {detail}")
 
         # 5. Live Kanban REST mutation + WS event delivery + kanban_schedule auto-wake-up!
         # Create a parent task and block it (sticky), then create a child task depending on it.
         # That way when wake_due_scheduled fires automatically inside the live gateway dispatcher
         # tick, the child wakes cleanly from `scheduled` -> `todo` with an `unblocked` event
         # (`reason: "scheduled deadline elapsed"`) and ZERO LLM workers are spawned!
-        def kb_rest(method: str, path: str, body: dict[str, Any] | None = None, req_id: int = 100) -> Any:
-            tok = _mint_ticket(
-                sock_path,
-                profile_id=profile_id,
-                instance_id=instance_id,
-                purpose="native-http",
-                req_id=req_id,
-            )["result"]["ticket"]
+        def kb_rest(method: str, path: str, body: dict[str, Any] | None = None) -> Any:
+            tok = ctl.mint_ticket_token("native-http")
             st, data = loopback_http_json(
                 host,
                 port,
@@ -726,17 +750,18 @@ def run_preflight(
             "POST",
             "/api/plugins/kanban/tasks",
             {"title": "PoC Gate parent blocker", "triage": True},
-            req_id=10,
         )["task"]
         parent_id = parent_task["id"]
-        assert parent_task["status"] == "triage"
+        _require(
+            parent_task["status"] == "triage",
+            f"Expected parent task to start in triage, got {parent_task}",
+        )
 
         # Create timed-schedule child task + event-park child task depending on parent_id
         timed_task = kb_rest(
             "POST",
             "/api/plugins/kanban/tasks",
             {"title": "PoC timed schedule task", "parents": [parent_id]},
-            req_id=11,
         )["task"]
         timed_id = timed_task["id"]
 
@@ -744,25 +769,11 @@ def run_preflight(
             "POST",
             "/api/plugins/kanban/tasks",
             {"title": "PoC event-park task (no deadline)", "parents": [parent_id]},
-            req_id=13,
         )["task"]
         event_park_id = event_park_task["id"]
 
-        # Schedule timed_task with explicit --until 2 seconds from now
-        wake_at = (
-            datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=2)
-        ).replace(microsecond=0).isoformat()
-        sched_timed_proc = subprocess.run(
-            [hermes_bin, "kanban", "schedule", timed_id, "--until", wake_at, "wait for review window"],
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=True,
-        )
-        assert sched_timed_proc.returncode == 0
-
-        # Schedule event_park_task WITHOUT --until or SCHEDULED_UNTIL= marker
+        # Schedule event_park_task FIRST (no --until or SCHEDULED_UNTIL= marker) so its CLI
+        # subprocess latency never eats into timed_task's countdown window.
         subprocess.run(
             [hermes_bin, "kanban", "schedule", event_park_id, "waiting for external event only"],
             env=env,
@@ -771,18 +782,45 @@ def run_preflight(
             timeout=15,
             check=True,
         )
+        event_park_before = kb_rest("GET", f"/api/plugins/kanban/tasks/{event_park_id}")["task"]
+        _require(
+            event_park_before["status"] == "scheduled"
+            and event_park_before.get("scheduled_until") is None,
+            f"Expected event-park task to be scheduled without deadline, got {event_park_before}",
+        )
 
-        timed_before = kb_rest("GET", f"/api/plugins/kanban/tasks/{timed_id}", req_id=15)["task"]
-        event_park_before = kb_rest("GET", f"/api/plugins/kanban/tasks/{event_park_id}", req_id=16)["task"]
-        assert timed_before["status"] == "scheduled" and timed_before.get("scheduled_until") is not None
-        assert event_park_before["status"] == "scheduled" and event_park_before.get("scheduled_until") is None
+        # Compute wake_at with >= 5 full seconds of headroom (ceil to next whole second + 5s)
+        # so timed_before is deterministically observed in `scheduled` even on slow CI runners.
+        now_utc = datetime.datetime.now(datetime.timezone.utc)
+        ceil_now = now_utc.replace(microsecond=0) + datetime.timedelta(
+            seconds=1 if now_utc.microsecond > 0 else 0
+        )
+        wake_at = (ceil_now + datetime.timedelta(seconds=5)).isoformat()
+        sched_timed_proc = subprocess.run(
+            [hermes_bin, "kanban", "schedule", timed_id, "--until", wake_at, "wait for review window"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=True,
+        )
+        _require(
+            sched_timed_proc.returncode == 0,
+            f"hermes kanban schedule timed task failed: {sched_timed_proc.stderr}",
+        )
+
+        timed_before = kb_rest("GET", f"/api/plugins/kanban/tasks/{timed_id}")["task"]
+        _require(
+            timed_before["status"] == "scheduled" and timed_before.get("scheduled_until") is not None,
+            f"Expected timed task to be scheduled with deadline, got {timed_before}",
+        )
 
         # Observe live events pushed over /api/plugins/kanban/events WS until the live gateway
-        # dispatcher tick wakes `timed_id` automatically! (Initial dispatcher delay is 5s,
-        # then interval is 2s, so within <= 18s the wake event must arrive.)
+        # dispatcher tick wakes `timed_id` automatically! (Deadline is >= 5s from scheduling and
+        # dispatcher tick interval is 2s, so within <= 25s the wake event must arrive.)
         received_events: list[dict[str, Any]] = []
         wake_event: dict[str, Any] | None = None
-        wait_deadline = time.monotonic() + 20.0
+        wait_deadline = time.monotonic() + 25.0
         while time.monotonic() < wait_deadline and wake_event is None:
             remaining = max(0.2, wait_deadline - time.monotonic())
             try:
@@ -812,16 +850,24 @@ def run_preflight(
                             "payload": ev_payload,
                         }
 
-        assert wake_event is not None, (
-            f"Timed task {timed_id} was not auto-woken within 20s; received events: {received_events}"
+        _require(
+            wake_event is not None,
+            f"Timed task {timed_id} was not auto-woken within 25s; received events: {received_events}",
         )
 
-        timed_after = kb_rest("GET", f"/api/plugins/kanban/tasks/{timed_id}", req_id=17)["task"]
-        event_park_after = kb_rest("GET", f"/api/plugins/kanban/tasks/{event_park_id}", req_id=18)["task"]
-        assert timed_after["status"] == "todo", f"Expected timed task to land in todo, got {timed_after}"
-        assert timed_after.get("scheduled_until") is None
-        assert event_park_after["status"] == "scheduled", (
-            f"Expected event-park task without deadline to stay scheduled, got {event_park_after}"
+        timed_after = kb_rest("GET", f"/api/plugins/kanban/tasks/{timed_id}")["task"]
+        event_park_after = kb_rest("GET", f"/api/plugins/kanban/tasks/{event_park_id}")["task"]
+        _require(
+            timed_after["status"] == "todo",
+            f"Expected timed task to land in todo, got {timed_after}",
+        )
+        _require(
+            timed_after.get("scheduled_until") is None,
+            f"Expected timed task scheduled_until to be cleared, got {timed_after}",
+        )
+        _require(
+            event_park_after["status"] == "scheduled",
+            f"Expected event-park task without deadline to stay scheduled, got {event_park_after}",
         )
 
         ws_matrix["kanbanEventsWsWithNativeHttpHeader"] = {
@@ -840,10 +886,14 @@ def run_preflight(
             timeout=15,
             check=False,
         )
-        assert managed_refusal_proc.returncode != 0, "Expected managed config key mutation to be refused"
-        parent_after = kb_rest("GET", f"/api/plugins/kanban/tasks/{parent_id}", req_id=19)["task"]
-        assert parent_after["status"] == "triage", (
-            f"Expected triage parent to remain undecomposed (auto_decompose=false), got {parent_after}"
+        _require(
+            managed_refusal_proc.returncode != 0,
+            "Expected managed config key mutation to be refused",
+        )
+        parent_after = kb_rest("GET", f"/api/plugins/kanban/tasks/{parent_id}")["task"]
+        _require(
+            parent_after["status"] == "triage",
+            f"Expected triage parent to remain undecomposed (auto_decompose=false), got {parent_after}",
         )
 
         # Check runtime status has zero external IM platforms connected
@@ -852,7 +902,10 @@ def run_preflight(
             json.loads(state_file.read_text(encoding="utf-8")) if state_file.is_file() else {}
         )
         connected_platforms = gateway_state.get("platforms", {})
-        assert connected_platforms == {}, f"Expected zero connected platforms, got {connected_platforms}"
+        _require(
+            connected_platforms == {},
+            f"Expected zero connected platforms, got {connected_platforms}",
+        )
 
         replacements = [
             (str(tmp_home), "$HERMES_HOME"),
@@ -868,7 +921,7 @@ def run_preflight(
 
         raw_record: dict[str, Any] = {
             "schemaVersion": 1,
-            "hermesReleaseTag": "v1.0.0",
+            "hermesReleaseTag": locked_release_tag,
             "hermesVersionHeader": version_line.split("·")[0].strip(),
             "managedBaselineEnforcement": {
                 "injectedExternalCredentialsBlocked": True,
@@ -932,7 +985,7 @@ def run_preflight(
                     "NOT required while kanban.dispatch_in_gateway=true (Hermes v1.0.0 natively "
                     "wakes timed parks with `until` or `SCHEDULED_UNTIL=<ISO8601>` every "
                     "`dispatch_interval_seconds`, default 60s). Only needed if a future deployment "
-                    "disables `dispatch_in_gateway` or parks cards without a deadline."
+                    "disables `dispatch_in_gateway` or parks Tasks without a deadline."
                 ),
             },
         }

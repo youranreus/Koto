@@ -84,7 +84,7 @@
 在 `preflight_sidecar.py` 中使用真实 `hermes gateway run`（托管配置保持只读未改，临时用户层将 `kanban.dispatch_interval_seconds` 设为 `2` 秒加速观测）：
 
 1. 创建 `triage` 父 **Task**（由于托管基线关闭了 `auto_decompose`，该父任务保持未完成，保证唤醒后不触发真实 LLM Worker 派生），并在其下创建两条子 **Task**：
-   - **定时复查项（`$TASK_ID_TIMED`）**：执行 `hermes kanban schedule <id> --until <now+2s> "wait for review window"` → 状态变为 `scheduled` 且 `scheduled_until` 非空。
+   - **定时复查项（`$TASK_ID_TIMED`）**：执行 `hermes kanban schedule <id> --until <now+5s> "wait for review window"` → 状态变为 `scheduled` 且 `scheduled_until` 非空。
    - **无期限挂起项（`$TASK_ID_EVENT_PARK`）**：执行 `hermes kanban schedule <id> "waiting for external event only"`（无 `--until` 且无 `SCHEDULED_UNTIL=`）→ 状态变为 `scheduled` 且 `scheduled_until` 为 `NULL`。
 2. 持续监听已鉴权的 `WS /api/plugins/kanban/events`：
    - 无需任何外部人工/定时器干预，网关内置 Dispatcher tick 在到期后自动将 `$TASK_ID_TIMED` 从 `scheduled` 唤醒为 `todo`（清空 `scheduled_until`），并实时通过 `/api/plugins/kanban/events` 推送：

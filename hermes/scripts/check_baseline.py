@@ -6,10 +6,13 @@ from __future__ import annotations
 import hashlib
 import json
 import pathlib
+import re
 import sys
 from typing import Any
 
-REQUIRED_RELEASE_TAG = "v1.0.0"
+SEMVER_RELEASE_TAG_RE = re.compile(r"^v\d+\.\d+\.\d+$")
+HEX_SHA1_RE = re.compile(r"^[0-9a-f]{40}$")
+HEX_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 REQUIRED_PYTHON_VERSION = "3.14"
 REQUIRED_CONTRACTS = (
     "gateway-contract.openrpc.json",
@@ -73,13 +76,35 @@ REQUIRED_DISABLED_PLATFORM_PLUGINS = (
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 
 
+def _strip_inline_comment(raw: str) -> str:
+    """Strip an unquoted inline YAML `# ...` comment while preserving `#` inside quotes."""
+    in_quote: str | None = None
+    escaped = False
+    for idx, ch in enumerate(raw):
+        if escaped:
+            escaped = False
+            continue
+        if in_quote == '"' and ch == "\\":
+            escaped = True
+            continue
+        if in_quote is not None:
+            if ch == in_quote:
+                in_quote = None
+            continue
+        if ch in ("'", '"'):
+            in_quote = ch
+        elif ch == "#" and (idx == 0 or raw[idx - 1] in (" ", "\t")):
+            return raw[:idx].rstrip()
+    return raw.rstrip()
+
+
 def _parse_scalar(raw: str) -> Any:
-    value = raw.strip()
+    value = _strip_inline_comment(raw.strip())
     if value == "true":
         return True
     if value == "false":
         return False
-    if value in ("null", "~"):
+    if value in ("null", "~", ""):
         return None
     if value == "[]":
         return []
@@ -100,7 +125,10 @@ def _fallback_parse_yaml(text: str) -> dict[str, Any]:
         stripped = raw_line.strip()
         if not stripped or stripped.startswith("#"):
             continue
-        indent = len(raw_line) - len(raw_line.lstrip(" "))
+        leading = raw_line[: len(raw_line) - len(raw_line.lstrip(" \t"))]
+        if "\t" in leading:
+            raise ValueError(f"Tab indentation is not supported in YAML line: {raw_line!r}")
+        indent = len(leading)
         tokens.append((indent, stripped))
 
     def parse_block(index: int, expected_indent: int) -> tuple[Any, int]:
@@ -112,8 +140,10 @@ def _fallback_parse_yaml(text: str) -> dict[str, Any]:
                 indent, content = tokens[index]
                 if indent < expected_indent:
                     break
-                if indent != expected_indent or not content.startswith("- "):
-                    break
+                if indent > expected_indent:
+                    raise ValueError(f"Unexpected indentation in sequence: {content!r}")
+                if not content.startswith("- "):
+                    raise ValueError(f"Expected sequence item '- ...', got: {content!r}")
                 items.append(_parse_scalar(content[2:]))
                 index += 1
             return items, index
@@ -129,7 +159,7 @@ def _fallback_parse_yaml(text: str) -> dict[str, Any]:
                 raise ValueError(f"Expected key: value mapping entry, got: {content!r}")
             key, rest = content.split(":", 1)
             key = key.strip()
-            rest = rest.strip()
+            rest = _strip_inline_comment(rest.strip())
             index += 1
             if rest:
                 mapping[key] = _parse_scalar(rest)
@@ -140,7 +170,12 @@ def _fallback_parse_yaml(text: str) -> dict[str, Any]:
                 mapping[key] = None
         return mapping, index
 
-    parsed, _ = parse_block(0, 0)
+    parsed, consumed = parse_block(0, 0)
+    if consumed != len(tokens):
+        bad_indent, bad_content = tokens[consumed]
+        raise ValueError(
+            f"Unconsumed trailing YAML content at indent {bad_indent}: {bad_content!r}"
+        )
     if not isinstance(parsed, dict):
         raise ValueError("Top-level YAML document must be a mapping")
     return parsed
@@ -183,11 +218,14 @@ def _validate_lock(root: pathlib.Path, errors: list[str]) -> dict[str, Any] | No
         errors.append("hermes-version.lock schemaVersion must be 1")
     if lock.get("repository") != "NousResearch/hermes-agent":
         errors.append("hermes-version.lock repository must be 'NousResearch/hermes-agent'")
-    if lock.get("releaseTag") != REQUIRED_RELEASE_TAG:
-        errors.append(f"hermes-version.lock releaseTag must be {REQUIRED_RELEASE_TAG!r}")
+    release_tag = lock.get("releaseTag")
+    if not isinstance(release_tag, str) or not SEMVER_RELEASE_TAG_RE.fullmatch(release_tag):
+        errors.append(
+            "hermes-version.lock releaseTag must be a pinned semver tag matching ^v\\d+\\.\\d+\\.\\d+$"
+        )
     commit_sha = lock.get("commitSha")
-    if not isinstance(commit_sha, str) or len(commit_sha) != 40:
-        errors.append("hermes-version.lock commitSha must be a 40-character hex SHA")
+    if not isinstance(commit_sha, str) or not HEX_SHA1_RE.fullmatch(commit_sha):
+        errors.append("hermes-version.lock commitSha must be a 40-character lowercase hex SHA")
     if lock.get("pythonVersion") != REQUIRED_PYTHON_VERSION:
         errors.append(f"hermes-version.lock pythonVersion must be {REQUIRED_PYTHON_VERSION!r}")
 
@@ -210,8 +248,8 @@ def _validate_lock(root: pathlib.Path, errors: list[str]) -> dict[str, Any] | No
         expected_sha = meta.get("sha256")
         if not isinstance(upstream_path, str) or not upstream_path:
             errors.append(f"contractSources[{name!r}] missing upstreamPath")
-        if not isinstance(expected_sha, str) or len(expected_sha) != 64:
-            errors.append(f"contractSources[{name!r}] missing 64-char sha256")
+        if not isinstance(expected_sha, str) or not HEX_SHA256_RE.fullmatch(expected_sha):
+            errors.append(f"contractSources[{name!r}] missing 64-char lowercase hex sha256")
             continue
         pinned_file = contracts_dir / name
         if not pinned_file.is_file():
@@ -369,7 +407,12 @@ def _validate_plugin(root: pathlib.Path, errors: list[str]) -> None:
         errors.append("koto-context plugin.yaml provides_hooks must include 'pre_llm_call'")
 
 
-def _validate_preflight_vectors(root: pathlib.Path, errors: list[str]) -> None:
+def _validate_preflight_vectors(
+    root: pathlib.Path,
+    errors: list[str],
+    *,
+    locked_release_tag: str | None = None,
+) -> None:
     vectors_path = root / "hermes" / "contracts" / "preflight-vectors.json"
     if not vectors_path.is_file():
         errors.append(f"Missing preflight interaction vectors: {vectors_path}")
@@ -382,8 +425,18 @@ def _validate_preflight_vectors(root: pathlib.Path, errors: list[str]) -> None:
 
     if vectors.get("schemaVersion") != 1:
         errors.append("preflight-vectors.json schemaVersion must be 1")
-    if vectors.get("hermesReleaseTag") != REQUIRED_RELEASE_TAG:
-        errors.append(f"preflight-vectors.json hermesReleaseTag must be {REQUIRED_RELEASE_TAG!r}")
+    vectors_release_tag = vectors.get("hermesReleaseTag")
+    if not isinstance(vectors_release_tag, str) or not SEMVER_RELEASE_TAG_RE.fullmatch(
+        vectors_release_tag
+    ):
+        errors.append(
+            "preflight-vectors.json hermesReleaseTag must be a pinned semver tag matching ^v\\d+\\.\\d+\\.\\d+$"
+        )
+    elif locked_release_tag is not None and vectors_release_tag != locked_release_tag:
+        errors.append(
+            f"preflight-vectors.json hermesReleaseTag ({vectors_release_tag!r}) does not match "
+            f"hermes-version.lock releaseTag ({locked_release_tag!r})"
+        )
 
     auth_matrix = vectors.get("wsAuthMatrix")
     if not isinstance(auth_matrix, dict):
@@ -422,10 +475,15 @@ def _validate_preflight_vectors(root: pathlib.Path, errors: list[str]) -> None:
 def validate_hermes_baseline(repo_root: pathlib.Path) -> list[str]:
     """Return a list of validation errors; an empty list means all checks passed."""
     errors: list[str] = []
-    _validate_lock(repo_root, errors)
+    lock = _validate_lock(repo_root, errors)
+    locked_release_tag = (
+        lock.get("releaseTag")
+        if isinstance(lock, dict) and isinstance(lock.get("releaseTag"), str)
+        else None
+    )
     _validate_managed_config(repo_root, errors)
     _validate_plugin(repo_root, errors)
-    _validate_preflight_vectors(repo_root, errors)
+    _validate_preflight_vectors(repo_root, errors, locked_release_tag=locked_release_tag)
     return errors
 
 
