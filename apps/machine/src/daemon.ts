@@ -9,9 +9,12 @@ import {
   type MachineDirectorySnapshot,
   type MachineState,
   type MachineStatus,
+  machineConfigGetResultSchema,
+  machineConfigUpdateResultSchema,
   machineDirectorySnapshotSchema,
   machineStateSchema,
   machineStatusResultSchema,
+  machineSubscribeAckResultSchema,
   PROTOCOL_VERSION,
   projectListResultSchema,
   projectRegisterParamsSchema,
@@ -45,7 +48,9 @@ import {
 } from "./config.ts";
 import {
   assertSufficientDiskSpace,
+  type DiskSpaceCheckOptions,
   ensureExclusiveSecretFile,
+  MachineExitError,
   writeFileAtomic,
 } from "./fs-atomic.ts";
 import { SingleInstanceLock } from "./instance-lock.ts";
@@ -69,18 +74,20 @@ export interface MachineDaemonOptions {
   readonly maxCatchupLag?: number;
   readonly version?: string;
   readonly watchdogIntervalMs?: number;
-  readonly onDrainTimeout?: (pendingTaskIds: readonly string[]) => Promise<void> | void;
+  readonly onDrainTimeout?: (pendingTurnIds: readonly string[]) => Promise<void> | void;
 }
 
 export interface ShutdownResult {
   readonly drained: boolean;
-  readonly timedOutTaskIds: readonly string[];
+  readonly timedOutTurnIds: readonly string[];
 }
 
 interface EventSubscriber {
   readonly connection: TransportConnection;
   readonly mux: StreamMux;
   lastDeliveredSeq: number;
+  replaying: boolean;
+  readonly pendingLiveEvents: EventFrame[];
 }
 
 export class MachineDaemon {
@@ -102,7 +109,7 @@ export class MachineDaemon {
   private status: MachineStatus = "offline";
 
   private readonly eventSubscribers = new Map<TransportConnection, EventSubscriber>();
-  private readonly activeTasks = new Map<string, Promise<unknown>>();
+  private readonly activeTurns = new Map<string, Promise<unknown>>();
   private shutdownPromise: Promise<ShutdownResult> | null = null;
 
   constructor(options: MachineDaemonOptions = {}) {
@@ -123,6 +130,13 @@ export class MachineDaemon {
 
   getShellEnv(): Record<string, string> {
     return this.shellEnv?.getEnv() ?? {};
+  }
+
+  getChildProcessEnv(extraEnv?: Readonly<Record<string, string | undefined>>): NodeJS.ProcessEnv {
+    if (this.shellEnv !== null) {
+      return this.shellEnv.buildChildEnv(extraEnv);
+    }
+    return { ...process.env, ...extraEnv };
   }
 
   getStore(): MachineStore {
@@ -172,21 +186,32 @@ export class MachineDaemon {
   }
 
   /**
-   * Registers an in-flight turn/task so SIGTERM graceful drain waits for it to finish
+   * Registers an in-flight turn so SIGTERM graceful drain waits for it to finish
    * (up to drainTimeoutMs, default 60s).
    */
-  trackActiveTask<T>(taskId: string, promise: Promise<T>): Promise<T> {
+  trackActiveTurn<T>(turnId: string, promise: Promise<T>): Promise<T> {
     const tracked = promise.finally(() => {
-      if (this.activeTasks.get(taskId) === tracked) {
-        this.activeTasks.delete(taskId);
+      if (this.activeTurns.get(turnId) === tracked) {
+        this.activeTurns.delete(turnId);
       }
     });
-    this.activeTasks.set(taskId, tracked);
+    this.activeTurns.set(turnId, tracked);
     return tracked;
   }
 
-  getActiveTaskCount(): number {
-    return this.activeTasks.size;
+  getActiveTurnCount(): number {
+    return this.activeTurns.size;
+  }
+
+  private getDiskSpaceCheckOptions(): DiskSpaceCheckOptions {
+    return {
+      ...(this.options.minFreeDiskBytes !== undefined
+        ? { minFreeBytes: this.options.minFreeDiskBytes }
+        : {}),
+      ...(this.options.getFreeDiskBytes !== undefined
+        ? { getFreeBytes: this.options.getFreeDiskBytes }
+        : {}),
+    };
   }
 
   async start(): Promise<DaemonDiscoveryInfo> {
@@ -194,15 +219,9 @@ export class MachineDaemon {
       return this.discovery;
     }
 
+    const diskSpaceCheck = this.getDiskSpaceCheckOptions();
     ensureMachineDirectories(this.paths);
-    assertSufficientDiskSpace(this.paths.userdataDir, {
-      ...(this.options.minFreeDiskBytes !== undefined
-        ? { minFreeBytes: this.options.minFreeDiskBytes }
-        : {}),
-      ...(this.options.getFreeDiskBytes !== undefined
-        ? { getFreeBytes: this.options.getFreeDiskBytes }
-        : {}),
-    });
+    assertSufficientDiskSpace(this.paths.userdataDir, diskSpaceCheck);
 
     // 1. Acquire kernel-backed SQLite BEGIN EXCLUSIVE single-instance lock FIRST
     this.lock = SingleInstanceLock.acquire({
@@ -225,13 +244,19 @@ export class MachineDaemon {
         ...(this.options.shellCapturer !== undefined
           ? { capturer: this.options.shellCapturer }
           : {}),
+        diskSpaceCheck,
       });
       this.shellEnv.loadCachedSync();
       void this.shellEnv.refreshInBackground();
 
       // 3. Load config.json and cold-start exclusive machine-id secret
-      this.config = loadOrCreateMachineConfig(this.paths.configPath);
-      this.machineId = ensureExclusiveSecretFile(this.paths.machineIdPath, () => randomUUID());
+      this.config = loadOrCreateMachineConfig(this.paths.configPath, undefined, diskSpaceCheck);
+      this.machineId = ensureExclusiveSecretFile(
+        this.paths.machineIdPath,
+        () => randomUUID(),
+        0o600,
+        diskSpaceCheck,
+      );
 
       // 4. Open machine.db & run schema migrations
       this.store = new MachineStore({
@@ -244,6 +269,7 @@ export class MachineDaemon {
           ? { retentionMaxAgeMs: this.options.retentionMaxAgeMs }
           : {}),
         appVersion: this.version,
+        diskSpaceCheck,
       });
 
       // 5. Start LocalLoopbackServer on 127.0.0.1 with one-time Bearer token
@@ -285,6 +311,7 @@ export class MachineDaemon {
 
       writeFileAtomic(this.paths.daemonJsonPath, `${JSON.stringify(discovery, null, 2)}\n`, {
         mode: 0o600,
+        diskSpaceCheck,
       });
       this.discovery = discovery;
       return discovery;
@@ -295,7 +322,7 @@ export class MachineDaemon {
   }
 
   /**
-   * Executes graceful drain (up to 60s default) for active turns/tasks, then cleanly tears down
+   * Executes graceful drain (up to 60s default) for active turns, then cleanly tears down
    * daemon.json (only if owned by this instance), WebSocket server, machine.db, and instance lock.
    */
   shutdown(options?: {
@@ -314,50 +341,54 @@ export class MachineDaemon {
 
     this.shutdownPromise = (async (): Promise<ShutdownResult> => {
       let drained = true;
-      let timedOutTaskIds: string[] = [];
+      let timedOutTurnIds: string[] = [];
 
       if (this.status === "online") {
         this.status = "draining";
         if (this.store !== null) {
-          const ev = this.store.appendEvent("machine.status_changed", {
-            machine: this.getMachineState() as unknown as JsonObject,
-          });
-          this.broadcastEvent(ev);
+          try {
+            const ev = this.store.appendEvent("machine.status_changed", {
+              machine: this.getMachineState() as unknown as JsonObject,
+            });
+            this.broadcastEvent(ev);
+          } catch {
+            // Do not block graceful shutdown if disk is full while emitting draining status.
+          }
         }
       }
 
-      if (this.activeTasks.size > 0) {
-        const drainResult = await this.waitForActiveTasks(drainTimeoutMs);
+      if (this.activeTurns.size > 0) {
+        const drainResult = await this.waitForActiveTurns(drainTimeoutMs);
         drained = drainResult.drained;
-        timedOutTaskIds = drainResult.timedOutTaskIds;
+        timedOutTurnIds = drainResult.timedOutTurnIds;
         if (!drained && this.options.onDrainTimeout !== undefined) {
-          await this.options.onDrainTimeout(timedOutTaskIds);
+          await this.options.onDrainTimeout(timedOutTurnIds);
         }
       }
 
       await this.cleanupResources();
       this.status = "offline";
-      return { drained, timedOutTaskIds };
+      return { drained, timedOutTurnIds };
     })();
 
     return this.shutdownPromise;
   }
 
-  private async waitForActiveTasks(
+  private async waitForActiveTurns(
     timeoutMs: number,
-  ): Promise<{ readonly drained: boolean; readonly timedOutTaskIds: string[] }> {
+  ): Promise<{ readonly drained: boolean; readonly timedOutTurnIds: string[] }> {
     const deadline = Date.now() + timeoutMs;
 
-    while (this.activeTasks.size > 0) {
+    while (this.activeTurns.size > 0) {
       const remaining = deadline - Date.now();
       if (remaining <= 0) {
         return {
           drained: false,
-          timedOutTaskIds: [...this.activeTasks.keys()],
+          timedOutTurnIds: [...this.activeTurns.keys()],
         };
       }
 
-      const currentBatch = [...this.activeTasks.values()];
+      const currentBatch = [...this.activeTurns.values()];
       let timer: ReturnType<typeof setTimeout> | null = null;
       const timedOut = await Promise.race([
         Promise.allSettled(currentBatch).then(() => false),
@@ -369,15 +400,15 @@ export class MachineDaemon {
       if (timer !== null) {
         clearTimeout(timer);
       }
-      if (timedOut && this.activeTasks.size > 0) {
+      if (timedOut && this.activeTurns.size > 0) {
         return {
           drained: false,
-          timedOutTaskIds: [...this.activeTasks.keys()],
+          timedOutTurnIds: [...this.activeTurns.keys()],
         };
       }
     }
 
-    return { drained: true, timedOutTaskIds: [] };
+    return { drained: true, timedOutTurnIds: [] };
   }
 
   private async cleanupResources(): Promise<void> {
@@ -456,113 +487,133 @@ export class MachineDaemon {
       );
     }
 
-    switch (req.method) {
-      case "machine.status": {
-        return machineStatusResultSchema.parse({
-          machine: this.getMachineState(),
-        }) as unknown as JsonObject;
-      }
+    try {
+      switch (req.method) {
+        case "machine.status": {
+          return machineStatusResultSchema.parse({
+            machine: this.getMachineState(),
+          }) as unknown as JsonObject;
+        }
 
-      case "machine.config.get": {
-        return {
-          config: {
-            name: this.config.name,
-            localCeiling: this.config.localCeiling,
-            maxRuntimeMode: this.config.maxRuntimeMode,
-            mindMaxRuntimeMode: this.config.mindMaxRuntimeMode,
-            allowRemoteTerminal: this.config.allowRemoteTerminal,
-          },
-        };
-      }
+        case "machine.config.get": {
+          return machineConfigGetResultSchema.parse({
+            config: {
+              name: this.config.name,
+              localCeiling: this.config.localCeiling,
+              maxRuntimeMode: this.config.maxRuntimeMode,
+              mindMaxRuntimeMode: this.config.mindMaxRuntimeMode,
+              allowRemoteTerminal: this.config.allowRemoteTerminal,
+            },
+          }) as unknown as JsonObject;
+        }
 
-      case "machine.config.update": {
-        const patch = req.params ?? {};
-        this.config = applyRpcConfigPatch(this.paths.configPath, this.config, patch);
-        return {
-          config: {
-            name: this.config.name,
-            localCeiling: this.config.localCeiling,
-            maxRuntimeMode: this.config.maxRuntimeMode,
-            mindMaxRuntimeMode: this.config.mindMaxRuntimeMode,
-            allowRemoteTerminal: this.config.allowRemoteTerminal,
-          },
-        };
-      }
-
-      case "machine.directory.snapshot": {
-        return this.getDirectorySnapshot() as unknown as JsonObject;
-      }
-
-      case "project.list": {
-        return projectListResultSchema.parse({
-          projects: this.store.listProjects(),
-          epochId: this.store.getEpochId(),
-          machineSeq: this.store.getLatestSeq(),
-        }) as unknown as JsonObject;
-      }
-
-      case "project.register": {
-        this.assertAcceptingMutations();
-        const parsed = projectRegisterParamsSchema.safeParse(req.params ?? {});
-        if (!parsed.success) {
-          throw new KotoTransportError(
-            createKotoError("invalid_request", parsed.error.message, false),
+        case "machine.config.update": {
+          const patch = req.params ?? {};
+          this.config = applyRpcConfigPatch(
+            this.paths.configPath,
+            this.config,
+            patch,
+            this.getDiskSpaceCheckOptions(),
           );
+          return machineConfigUpdateResultSchema.parse({
+            config: {
+              name: this.config.name,
+              localCeiling: this.config.localCeiling,
+              maxRuntimeMode: this.config.maxRuntimeMode,
+              mindMaxRuntimeMode: this.config.mindMaxRuntimeMode,
+              allowRemoteTerminal: this.config.allowRemoteTerminal,
+            },
+          }) as unknown as JsonObject;
         }
 
-        const resolvedPath = this.validateProjectRootPath(parsed.data.rootPath);
-        const gitMeta = deriveGitProjectMetadata(resolvedPath);
-        const outcome = this.store.registerProject({
-          rootPath: resolvedPath,
-          ...(parsed.data.name !== undefined ? { name: parsed.data.name } : {}),
-          ...(gitMeta.repoIdentity !== undefined ? { repoIdentity: gitMeta.repoIdentity } : {}),
-          ...(gitMeta.defaultBranch !== undefined ? { defaultBranch: gitMeta.defaultBranch } : {}),
-          ...(req.clientActionId !== undefined ? { clientActionId: req.clientActionId } : {}),
-        });
-
-        if (!outcome.deduplicated && outcome.event !== undefined) {
-          this.broadcastEvent(outcome.event);
+        case "machine.directory.snapshot": {
+          return this.getDirectorySnapshot() as unknown as JsonObject;
         }
 
-        return projectRegisterResultSchema.parse({
-          project: outcome.project,
-          epochId: outcome.epochId,
-          machineSeq: outcome.machineSeq,
-        }) as unknown as JsonObject;
-      }
+        case "project.list": {
+          return projectListResultSchema.parse({
+            projects: this.store.listProjects(),
+            epochId: this.store.getEpochId(),
+            machineSeq: this.store.getLatestSeq(),
+          }) as unknown as JsonObject;
+        }
 
-      case "project.remove": {
-        this.assertAcceptingMutations();
-        const parsed = projectRemoveParamsSchema.safeParse(req.params ?? {});
-        if (!parsed.success) {
+        case "project.register": {
+          this.assertAcceptingMutations();
+          const parsed = projectRegisterParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+
+          const resolvedPath = this.validateProjectRootPath(parsed.data.rootPath);
+          const gitMeta = deriveGitProjectMetadata(resolvedPath, {
+            env: this.getChildProcessEnv(),
+          });
+          const outcome = this.store.registerProject({
+            rootPath: resolvedPath,
+            ...(parsed.data.name !== undefined ? { name: parsed.data.name } : {}),
+            ...(gitMeta.repoIdentity !== undefined ? { repoIdentity: gitMeta.repoIdentity } : {}),
+            ...(gitMeta.defaultBranch !== undefined
+              ? { defaultBranch: gitMeta.defaultBranch }
+              : {}),
+            ...(req.clientActionId !== undefined ? { clientActionId: req.clientActionId } : {}),
+          });
+
+          if (!outcome.deduplicated && outcome.event !== undefined) {
+            this.broadcastEvent(outcome.event);
+          }
+
+          return projectRegisterResultSchema.parse({
+            project: outcome.project,
+            epochId: outcome.epochId,
+            machineSeq: outcome.machineSeq,
+          }) as unknown as JsonObject;
+        }
+
+        case "project.remove": {
+          this.assertAcceptingMutations();
+          const parsed = projectRemoveParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+
+          const outcome = this.store.removeProject({
+            projectId: parsed.data.projectId,
+            ...(req.clientActionId !== undefined ? { clientActionId: req.clientActionId } : {}),
+          });
+
+          if (!outcome.deduplicated && outcome.event !== undefined) {
+            this.broadcastEvent(outcome.event);
+          }
+
+          return projectRemoveResultSchema.parse({
+            projectId: outcome.projectId,
+            removed: true,
+            epochId: outcome.epochId,
+            machineSeq: outcome.machineSeq,
+          });
+        }
+
+        default:
           throw new KotoTransportError(
-            createKotoError("invalid_request", parsed.error.message, false),
+            createKotoError("not_found", `Unknown RPC method "${req.method}"`, false, {
+              method: req.method,
+            }),
           );
-        }
-
-        const outcome = this.store.removeProject({
-          projectId: parsed.data.projectId,
-          ...(req.clientActionId !== undefined ? { clientActionId: req.clientActionId } : {}),
-        });
-
-        if (!outcome.deduplicated && outcome.event !== undefined) {
-          this.broadcastEvent(outcome.event);
-        }
-
-        return projectRemoveResultSchema.parse({
-          projectId: outcome.projectId,
-          removed: true,
-          epochId: outcome.epochId,
-          machineSeq: outcome.machineSeq,
-        });
       }
-
-      default:
+    } catch (err) {
+      if (err instanceof MachineExitError && err.reason === "insufficient_disk_space") {
         throw new KotoTransportError(
-          createKotoError("not_found", `Unknown RPC method "${req.method}"`, false, {
-            method: req.method,
+          createKotoError("internal_error", err.message, true, {
+            reason: err.reason,
           }),
         );
+      }
+      throw err;
     }
   }
 
@@ -637,35 +688,69 @@ export class MachineDaemon {
       return;
     }
 
+    // Prune expired events (>7 days / >10,000 rows) before evaluating catch-up windows
+    this.store.pruneEvents();
+
     const currentEpochId = this.store.getEpochId();
     const latestSeq = this.store.getLatestSeq();
     const oldestRetainedSeq = this.store.getOldestRetainedSeq();
 
-    const evaluation = validateSubCursor(sub, {
+    let evaluation = validateSubCursor(sub, {
       currentEpochId,
       latestSeq,
       ...(oldestRetainedSeq !== undefined ? { oldestRetainedSeq } : {}),
       maxLag: this.maxCatchupLag,
     });
 
+    // If all retained events aged out while latestSeq > 0, incremental catch-up is impossible.
+    if (evaluation.mode === "incremental" && oldestRetainedSeq === undefined && latestSeq > 0) {
+      evaluation = {
+        mode: "resync_required",
+        reason: "history_pruned",
+        error: createKotoError(
+          "resync_required",
+          `All retained event history up to seq ${latestSeq} has been pruned`,
+          true,
+          {
+            reason: "history_pruned",
+            afterSeq: sub.afterSeq ?? 0,
+            latestSeq,
+          },
+        ),
+      };
+    }
+
     if (evaluation.mode === "up_to_date") {
-      this.eventSubscribers.set(connection, {
+      const subscriber: EventSubscriber = {
         connection,
         mux,
         lastDeliveredSeq: latestSeq,
+        replaying: true,
+        pendingLiveEvents: [],
+      };
+      this.eventSubscribers.set(connection, subscriber);
+
+      const ackResult = machineSubscribeAckResultSchema.parse({
+        status: "subscribed",
+        mode: "up_to_date",
+        epochId: currentEpochId,
+        machineSeq: latestSeq,
       });
       const ackRes: ResFrame = resFrameSchema.parse({
         type: "res",
         id: sub.id,
         ok: true,
-        result: {
-          status: "subscribed",
-          mode: "up_to_date",
-          epochId: currentEpochId,
-          machineSeq: latestSeq,
-        },
+        result: ackResult as unknown as JsonObject,
       });
-      await mux.sendControlFrame(ackRes).catch(() => {});
+      try {
+        await mux.sendControlFrame(ackRes);
+      } catch {
+        if (this.eventSubscribers.get(connection) === subscriber) {
+          this.eventSubscribers.delete(connection);
+        }
+        return;
+      }
+      await this.drainSubscriberQueue(connection, subscriber);
       return;
     }
 
@@ -676,29 +761,48 @@ export class MachineDaemon {
         connection,
         mux,
         lastDeliveredSeq: lastSeq,
+        replaying: true,
+        pendingLiveEvents: [],
       };
       this.eventSubscribers.set(connection, subscriber);
 
+      const ackResult = machineSubscribeAckResultSchema.parse({
+        status: "subscribed",
+        mode: "incremental",
+        epochId: currentEpochId,
+        machineSeq: lastSeq,
+        replayCount: events.length,
+      });
       const ackRes: ResFrame = resFrameSchema.parse({
         type: "res",
         id: sub.id,
         ok: true,
-        result: {
-          status: "subscribed",
-          mode: "incremental",
-          epochId: currentEpochId,
-          machineSeq: lastSeq,
-          replayCount: events.length,
-        },
+        result: ackResult as unknown as JsonObject,
       });
-      await mux.sendControlFrame(ackRes).catch(() => {});
+      try {
+        await mux.sendControlFrame(ackRes);
+      } catch {
+        if (this.eventSubscribers.get(connection) === subscriber) {
+          this.eventSubscribers.delete(connection);
+        }
+        return;
+      }
 
       for (const frame of events) {
-        if (mux.state !== "open") {
-          break;
+        if (mux.state !== "open" || this.eventSubscribers.get(connection) !== subscriber) {
+          return;
         }
-        await mux.sendEvent(frame).catch(() => {});
+        try {
+          await mux.sendEvent(frame);
+        } catch {
+          if (this.eventSubscribers.get(connection) === subscriber) {
+            this.eventSubscribers.delete(connection);
+          }
+          return;
+        }
       }
+
+      await this.drainSubscriberQueue(connection, subscriber);
       return;
     }
 
@@ -712,11 +816,14 @@ export class MachineDaemon {
       snapshot,
     });
 
-    this.eventSubscribers.set(connection, {
+    const subscriber: EventSubscriber = {
       connection,
       mux,
       lastDeliveredSeq: snapshot.machineSeq,
-    });
+      replaying: true,
+      pendingLiveEvents: [],
+    };
+    this.eventSubscribers.set(connection, subscriber);
 
     const resyncRes: ResFrame = resFrameSchema.parse({
       type: "res",
@@ -729,7 +836,40 @@ export class MachineDaemon {
         payload as unknown as JsonObject,
       ),
     });
-    await mux.sendControlFrame(resyncRes).catch(() => {});
+    try {
+      await mux.sendControlFrame(resyncRes);
+    } catch {
+      if (this.eventSubscribers.get(connection) === subscriber) {
+        this.eventSubscribers.delete(connection);
+      }
+      return;
+    }
+    await this.drainSubscriberQueue(connection, subscriber);
+  }
+
+  private async drainSubscriberQueue(
+    connection: TransportConnection,
+    subscriber: EventSubscriber,
+  ): Promise<void> {
+    while (subscriber.pendingLiveEvents.length > 0) {
+      if (subscriber.mux.state !== "open" || this.eventSubscribers.get(connection) !== subscriber) {
+        return;
+      }
+      const next = subscriber.pendingLiveEvents.shift();
+      if (next === undefined || next.seq <= subscriber.lastDeliveredSeq) {
+        continue;
+      }
+      subscriber.lastDeliveredSeq = next.seq;
+      try {
+        await subscriber.mux.sendEvent(next);
+      } catch {
+        if (this.eventSubscribers.get(connection) === subscriber) {
+          this.eventSubscribers.delete(connection);
+        }
+        return;
+      }
+    }
+    subscriber.replaying = false;
   }
 
   private handleUnsubscribe(connection: TransportConnection, unsub: UnsubFrame): void {
@@ -744,12 +884,20 @@ export class MachineDaemon {
         this.eventSubscribers.delete(conn);
         continue;
       }
+      if (subscriber.replaying) {
+        if (frame.seq > subscriber.lastDeliveredSeq) {
+          subscriber.pendingLiveEvents.push(frame);
+        }
+        continue;
+      }
       if (frame.seq <= subscriber.lastDeliveredSeq) {
         continue;
       }
       subscriber.lastDeliveredSeq = frame.seq;
       void subscriber.mux.sendEvent(frame).catch(() => {
-        this.eventSubscribers.delete(conn);
+        if (this.eventSubscribers.get(conn) === subscriber) {
+          this.eventSubscribers.delete(conn);
+        }
       });
     }
   }

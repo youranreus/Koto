@@ -59,9 +59,17 @@ export interface GitProjectMetadata {
   readonly defaultBranch?: string;
 }
 
-export function deriveGitProjectMetadata(rootPath: string): GitProjectMetadata {
+export interface DeriveGitProjectMetadataOptions {
+  readonly env?: NodeJS.ProcessEnv;
+}
+
+export function deriveGitProjectMetadata(
+  rootPath: string,
+  options?: DeriveGitProjectMetadataOptions,
+): GitProjectMetadata {
   let repoIdentity: string | undefined;
   let defaultBranch: string | undefined;
+  const env = options?.env;
 
   try {
     const remoteUrl = execFileSync(
@@ -71,6 +79,7 @@ export function deriveGitProjectMetadata(rootPath: string): GitProjectMetadata {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "ignore"],
         timeout: 2_000,
+        ...(env !== undefined ? { env } : {}),
       },
     ).trim();
     repoIdentity = normalizeGitRemoteUrl(remoteUrl);
@@ -83,6 +92,7 @@ export function deriveGitProjectMetadata(rootPath: string): GitProjectMetadata {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 2_000,
+      ...(env !== undefined ? { env } : {}),
     }).trim();
     if (branch.length > 0) {
       defaultBranch = branch;

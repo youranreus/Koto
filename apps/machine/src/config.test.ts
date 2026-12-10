@@ -7,6 +7,7 @@ import {
   assertSufficientDiskSpace,
   ensureExclusiveSecretFile,
   MachineExitError,
+  writeFileAtomic,
 } from "./fs-atomic.ts";
 import {
   ensureMachineDirectories,
@@ -14,6 +15,8 @@ import {
   MIN_FREE_DISK_BYTES,
   resolveMachinePaths,
 } from "./paths.ts";
+import { saveShellEnvCache } from "./shell-env.ts";
+import { MachineStore } from "./store.ts";
 
 const tempDirs: string[] = [];
 
@@ -112,5 +115,51 @@ describe("machine directories, config isolation, and disk guard", () => {
         getFreeBytes: () => MIN_FREE_DISK_BYTES,
       }),
     ).toBe(MIN_FREE_DISK_BYTES);
+  });
+
+  it("blocks runtime writeFileAtomic, saveShellEnvCache, and MachineStore writes when free space drops below 64 MiB", () => {
+    const home = makeTempHome();
+    const paths = resolveMachinePaths(home);
+    ensureMachineDirectories(paths);
+
+    let freeBytes = MIN_FREE_DISK_BYTES * 2;
+    const diskSpaceCheck = { getFreeBytes: () => freeBytes };
+
+    const store = new MachineStore({
+      dbPath: paths.machineDbPath,
+      machineId: "machine-disk-test",
+      diskSpaceCheck,
+    });
+
+    // Initial write succeeds
+    store.appendEvent("machine.status_changed", { ok: true });
+    expect(store.getLatestSeq()).toBe(1);
+
+    // Simulate runtime disk exhaustion
+    freeBytes = MIN_FREE_DISK_BYTES - 1;
+
+    expect(() =>
+      writeFileAtomic(paths.configPath, '{"name":"blocked"}\n', { diskSpaceCheck }),
+    ).toThrow(MachineExitError);
+
+    expect(() =>
+      saveShellEnvCache(
+        paths.shellEnvCachePath,
+        { capturedAt: new Date().toISOString(), shell: "/bin/zsh", env: {} },
+        diskSpaceCheck,
+      ),
+    ).toThrow(MachineExitError);
+
+    expect(() => store.appendEvent("machine.status_changed", { ok: false })).toThrow(
+      MachineExitError,
+    );
+    expect(() => store.registerProject({ rootPath: "/tmp/blocked-repo" })).toThrow(
+      MachineExitError,
+    );
+    expect(store.getLatestSeq()).toBe(1);
+
+    // Pruning deletes rows to reclaim space and remains allowed even under low disk
+    expect(() => store.pruneEvents(Date.now() + 10 * 24 * 60 * 60 * 1000)).not.toThrow();
+    store.close();
   });
 });

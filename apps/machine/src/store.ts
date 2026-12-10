@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { copyFileSync, existsSync } from "node:fs";
-import { basename } from "node:path";
+import { basename, dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   type EventFrame,
   eventFrameSchema,
   type JsonObject,
+  type MachineEventType,
   type Project,
   projectSchema,
 } from "@koto/protocol";
@@ -16,6 +17,7 @@ import {
   GLOBAL_EVENT_RETENTION_MAX_COUNT,
   KotoTransportError,
 } from "@koto/transport";
+import { createDiskSpaceGuard, type DiskSpaceCheckOptions } from "./fs-atomic.ts";
 
 export const MACHINE_DB_SCHEMA_VERSION = 1;
 export const CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
@@ -26,6 +28,7 @@ export interface MachineStoreOptions {
   readonly retentionMaxCount?: number;
   readonly retentionMaxAgeMs?: number;
   readonly appVersion?: string;
+  readonly diskSpaceCheck?: DiskSpaceCheckOptions;
 }
 
 interface ProjectRow {
@@ -84,6 +87,8 @@ export class MachineStore {
   readonly machineId: string;
 
   private readonly db: DatabaseSync;
+  private readonly dbDir: string;
+  private readonly checkDiskSpace: (targetDir: string) => number;
   private readonly retentionMaxCount: number;
   private readonly retentionMaxAgeMs: number;
   private epochId: string;
@@ -92,7 +97,9 @@ export class MachineStore {
 
   constructor(options: MachineStoreOptions) {
     this.dbPath = options.dbPath;
+    this.dbDir = dirname(this.dbPath);
     this.machineId = options.machineId;
+    this.checkDiskSpace = createDiskSpaceGuard(options.diskSpaceCheck);
     this.retentionMaxCount = options.retentionMaxCount ?? GLOBAL_EVENT_RETENTION_MAX_COUNT;
     this.retentionMaxAgeMs = options.retentionMaxAgeMs ?? GLOBAL_EVENT_RETENTION_MAX_AGE_MS;
 
@@ -122,8 +129,7 @@ export class MachineStore {
     }
 
     if (currentVersion < MACHINE_DB_SCHEMA_VERSION) {
-      this.db.exec("BEGIN IMMEDIATE;");
-      try {
+      this.withTransaction(() => {
         this.db.exec(`
           CREATE TABLE IF NOT EXISTS machine_meta (
             key TEXT PRIMARY KEY,
@@ -165,11 +171,7 @@ export class MachineStore {
           );
         `);
         this.db.exec(`PRAGMA user_version = ${MACHINE_DB_SCHEMA_VERSION};`);
-        this.db.exec("COMMIT;");
-      } catch (err) {
-        this.db.exec("ROLLBACK;");
-        throw err;
-      }
+      });
     }
   }
 
@@ -227,8 +229,7 @@ export class MachineStore {
    */
   rotateEpoch(newEpochId: string = randomUUID()): string {
     this.assertOpen();
-    this.db.exec("BEGIN IMMEDIATE;");
-    try {
+    this.withTransaction(() => {
       this.db.prepare("DELETE FROM machine_events").run();
       this.db
         .prepare("INSERT OR REPLACE INTO machine_meta (key, value) VALUES ('epoch_id', ?)")
@@ -238,14 +239,10 @@ export class MachineStore {
           "INSERT OR REPLACE INTO machine_meta (key, value) VALUES ('latest_machine_seq', '0')",
         )
         .run();
-      this.db.exec("COMMIT;");
-      this.epochId = newEpochId;
-      this.latestSeq = 0;
-      return newEpochId;
-    } catch (err) {
-      this.db.exec("ROLLBACK;");
-      throw err;
-    }
+    });
+    this.epochId = newEpochId;
+    this.latestSeq = 0;
+    return newEpochId;
   }
 
   listProjects(): Project[] {
@@ -318,8 +315,7 @@ export class MachineStore {
       updatedAt: nowIso,
     });
 
-    this.db.exec("BEGIN IMMEDIATE;");
-    try {
+    const event = this.withTransaction(() => {
       this.db
         .prepare(
           `INSERT INTO projects (
@@ -337,7 +333,7 @@ export class MachineStore {
           project.updatedAt,
         );
 
-      const event = this.insertEventInTx(
+      const inserted = this.insertEventInTx(
         "project.registered",
         { project: project as unknown as JsonObject },
         nowMs,
@@ -348,26 +344,23 @@ export class MachineStore {
         this.recordClientActionInTx(
           input.clientActionId,
           "project.register",
-          { project, epochId: this.epochId, machineSeq: event.seq },
+          { project, epochId: this.epochId, machineSeq: inserted.seq },
           nowMs,
         );
       }
 
       this.pruneInTx(nowMs);
-      this.db.exec("COMMIT;");
-      this.latestSeq = event.seq;
+      return inserted;
+    });
 
-      return {
-        project,
-        epochId: this.epochId,
-        machineSeq: event.seq,
-        event,
-        deduplicated: false,
-      };
-    } catch (err) {
-      this.db.exec("ROLLBACK;");
-      throw err;
-    }
+    this.latestSeq = event.seq;
+    return {
+      project,
+      epochId: this.epochId,
+      machineSeq: event.seq,
+      event,
+      deduplicated: false,
+    };
   }
 
   removeProject(
@@ -404,11 +397,10 @@ export class MachineStore {
       );
     }
 
-    this.db.exec("BEGIN IMMEDIATE;");
-    try {
+    const event = this.withTransaction(() => {
       this.db.prepare("DELETE FROM projects WHERE project_id = ?").run(input.projectId);
 
-      const event = this.insertEventInTx(
+      const inserted = this.insertEventInTx(
         "project.removed",
         {
           projectId: existing.projectId,
@@ -427,48 +419,41 @@ export class MachineStore {
             projectId: existing.projectId,
             rootPath: existing.rootPath,
             epochId: this.epochId,
-            machineSeq: event.seq,
+            machineSeq: inserted.seq,
           },
           nowMs,
         );
       }
 
       this.pruneInTx(nowMs);
-      this.db.exec("COMMIT;");
-      this.latestSeq = event.seq;
+      return inserted;
+    });
 
-      return {
-        projectId: existing.projectId,
-        rootPath: existing.rootPath,
-        epochId: this.epochId,
-        machineSeq: event.seq,
-        event,
-        deduplicated: false,
-      };
-    } catch (err) {
-      this.db.exec("ROLLBACK;");
-      throw err;
-    }
+    this.latestSeq = event.seq;
+    return {
+      projectId: existing.projectId,
+      rootPath: existing.rootPath,
+      epochId: this.epochId,
+      machineSeq: event.seq,
+      event,
+      deduplicated: false,
+    };
   }
 
   appendEvent(
-    eventName: string,
+    eventName: MachineEventType,
     payload: JsonObject,
     options?: { readonly clientActionId?: string; readonly nowMs?: number },
   ): EventFrame {
     this.assertOpen();
     const nowMs = options?.nowMs ?? Date.now();
-    this.db.exec("BEGIN IMMEDIATE;");
-    try {
-      const event = this.insertEventInTx(eventName, payload, nowMs, options?.clientActionId);
+    const event = this.withTransaction(() => {
+      const inserted = this.insertEventInTx(eventName, payload, nowMs, options?.clientActionId);
       this.pruneInTx(nowMs);
-      this.db.exec("COMMIT;");
-      this.latestSeq = event.seq;
-      return event;
-    } catch (err) {
-      this.db.exec("ROLLBACK;");
-      throw err;
-    }
+      return inserted;
+    });
+    this.latestSeq = event.seq;
+    return event;
   }
 
   getEventsAfter(afterSeq: number, limit?: number): EventFrame[] {
@@ -508,14 +493,12 @@ export class MachineStore {
 
   pruneEvents(nowMs: number = Date.now()): void {
     this.assertOpen();
-    this.db.exec("BEGIN IMMEDIATE;");
-    try {
-      this.pruneInTx(nowMs);
-      this.db.exec("COMMIT;");
-    } catch (err) {
-      this.db.exec("ROLLBACK;");
-      throw err;
-    }
+    this.withTransaction(
+      () => {
+        this.pruneInTx(nowMs);
+      },
+      { checkDiskSpace: false },
+    );
   }
 
   close(): void {
@@ -526,6 +509,21 @@ export class MachineStore {
     this.db.close();
   }
 
+  private withTransaction<T>(fn: () => T, options?: { readonly checkDiskSpace?: boolean }): T {
+    if (options?.checkDiskSpace !== false) {
+      this.checkDiskSpace(this.dbDir);
+    }
+    this.db.exec("BEGIN IMMEDIATE;");
+    try {
+      const result = fn();
+      this.db.exec("COMMIT;");
+      return result;
+    } catch (err) {
+      this.db.exec("ROLLBACK;");
+      throw err;
+    }
+  }
+
   private assertOpen(): void {
     if (this.closed) {
       throw new Error("MachineStore is closed");
@@ -533,7 +531,7 @@ export class MachineStore {
   }
 
   private insertEventInTx(
-    eventName: string,
+    eventName: MachineEventType,
     payload: JsonObject,
     nowMs: number,
     clientActionId?: string,

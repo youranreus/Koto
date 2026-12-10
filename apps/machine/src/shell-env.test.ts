@@ -1,8 +1,9 @@
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ensureMachineDirectories, resolveMachinePaths } from "./paths.ts";
+import { deriveGitProjectMetadata } from "./repo-identity.ts";
 import {
   loadShellEnvCacheSync,
   parseMarkerDelimitedEnv,
@@ -121,6 +122,66 @@ describe("ShellEnvManager (fast-start cache & async login shell refresh)", () =>
       PATH: "/opt/homebrew/bin:/usr/bin",
       https_proxy: "http://p:3128",
       SSH_AUTH_SOCK: "/tmp/sock",
+    });
+  });
+
+  it("builds merged child env and passes it into deriveGitProjectMetadata", () => {
+    const home = makeTempHome();
+    const paths = resolveMachinePaths(home);
+    ensureMachineDirectories(paths);
+
+    const fakeBin = mkdtempSync(join(tmpdir(), "koto-fake-git-bin-"));
+    tempDirs.push(fakeBin);
+    const projectDir = mkdtempSync(join(tmpdir(), "koto-fake-git-proj-"));
+    tempDirs.push(projectDir);
+
+    const fakeGit = join(fakeBin, "git");
+    writeFileSync(
+      fakeGit,
+      `#!/bin/sh
+if [ "$KOTO_TEST_MARKER" != "present-from-service-env" ]; then
+  exit 2
+fi
+if [ "$3" = "config" ]; then
+  echo "https://github.com/koto-org/env-wired.git"
+  exit 0
+fi
+if [ "$3" = "symbolic-ref" ]; then
+  echo "develop"
+  exit 0
+fi
+exit 1
+`,
+      "utf8",
+    );
+    chmodSync(fakeGit, 0o755);
+
+    saveShellEnvCache(paths.shellEnvCachePath, {
+      capturedAt: "2026-12-10T09:00:00.000Z",
+      shell: "/bin/zsh",
+      env: {
+        PATH: `${fakeBin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+      },
+    });
+    writeFileSync(paths.serviceEnvPath, "KOTO_TEST_MARKER=present-from-service-env\n", "utf8");
+
+    const manager = new ShellEnvManager({
+      cachePath: paths.shellEnvCachePath,
+      serviceEnvPath: paths.serviceEnvPath,
+    });
+    manager.loadCachedSync();
+
+    const childEnv = manager.buildChildEnv(undefined, {
+      ...process.env,
+      FNM_MULTISHELL_PATH: "/should/be/stripped",
+    });
+    expect(childEnv.FNM_MULTISHELL_PATH).toBeUndefined();
+    expect(childEnv.KOTO_TEST_MARKER).toBe("present-from-service-env");
+
+    const meta = deriveGitProjectMetadata(projectDir, { env: childEnv });
+    expect(meta).toEqual({
+      repoIdentity: "github.com/koto-org/env-wired",
+      defaultBranch: "develop",
     });
   });
 });

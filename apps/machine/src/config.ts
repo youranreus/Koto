@@ -3,11 +3,12 @@ import { hostname } from "node:os";
 import {
   type AuthorizationLevel,
   authorizationLevelSchema,
+  machineConfigUpdateParamsSchema,
   type RuntimeMode,
   runtimeModeSchema,
 } from "@koto/protocol";
 import { createKotoError, KotoTransportError } from "@koto/transport";
-import { writeFileAtomic } from "./fs-atomic.ts";
+import { type DiskSpaceCheckOptions, writeFileAtomic } from "./fs-atomic.ts";
 
 export const DEFAULT_DRAIN_TIMEOUT_MS = 60_000;
 
@@ -90,17 +91,25 @@ function parseMachineConfig(raw: unknown): MachineConfig {
   };
 }
 
-export function saveMachineConfig(configPath: string, config: MachineConfig): void {
-  writeFileAtomic(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+export function saveMachineConfig(
+  configPath: string,
+  config: MachineConfig,
+  diskSpaceCheck?: DiskSpaceCheckOptions,
+): void {
+  writeFileAtomic(configPath, `${JSON.stringify(config, null, 2)}\n`, {
+    mode: 0o600,
+    ...(diskSpaceCheck !== undefined ? { diskSpaceCheck } : {}),
+  });
 }
 
 export function loadOrCreateMachineConfig(
   configPath: string,
   defaultsOverride?: Partial<MachineConfig>,
+  diskSpaceCheck?: DiskSpaceCheckOptions,
 ): MachineConfig {
   if (!existsSync(configPath)) {
     const initial = createDefaultMachineConfig(defaultsOverride);
-    saveMachineConfig(configPath, initial);
+    saveMachineConfig(configPath, initial, diskSpaceCheck);
     return initial;
   }
 
@@ -112,6 +121,7 @@ export function applyRpcConfigPatch(
   configPath: string,
   current: MachineConfig,
   patch: Record<string, unknown>,
+  diskSpaceCheck?: DiskSpaceCheckOptions,
 ): MachineConfig {
   for (const key of Object.keys(patch)) {
     if (PROTECTED_CONFIG_KEYS.has(key)) {
@@ -126,16 +136,6 @@ export function applyRpcConfigPatch(
     }
   }
 
-  let nextName = current.name;
-  if ("name" in patch) {
-    if (typeof patch.name !== "string" || patch.name.trim().length === 0) {
-      throw new KotoTransportError(
-        createKotoError("invalid_request", 'Config field "name" must be a non-empty string', false),
-      );
-    }
-    nextName = patch.name.trim();
-  }
-
   const allowedKeys = new Set(["name"]);
   for (const key of Object.keys(patch)) {
     if (!allowedKeys.has(key)) {
@@ -147,10 +147,26 @@ export function applyRpcConfigPatch(
     }
   }
 
+  const parsed = machineConfigUpdateParamsSchema.safeParse(patch);
+  if (!parsed.success) {
+    throw new KotoTransportError(createKotoError("invalid_request", parsed.error.message, false));
+  }
+
+  let nextName = current.name;
+  if (parsed.data.name !== undefined) {
+    const trimmed = parsed.data.name.trim();
+    if (trimmed.length === 0) {
+      throw new KotoTransportError(
+        createKotoError("invalid_request", 'Config field "name" must be a non-empty string', false),
+      );
+    }
+    nextName = trimmed;
+  }
+
   const updated: MachineConfig = {
     ...current,
     name: nextName,
   };
-  saveMachineConfig(configPath, updated);
+  saveMachineConfig(configPath, updated, diskSpaceCheck);
   return updated;
 }

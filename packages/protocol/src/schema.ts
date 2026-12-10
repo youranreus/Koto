@@ -17,12 +17,18 @@ import { jsonValueSchema } from "./json.ts";
 import {
   authorizationLevelSchema,
   daemonDiscoveryInfoSchema,
+  machineConfigGetResultSchema,
+  machineConfigUpdateParamsSchema,
+  machineConfigUpdateResultSchema,
+  machineConfigViewSchema,
   machineDirectorySnapshotSchema,
   machineEventTypeSchema,
   machineStateSchema,
   machineStatusChangedPayloadSchema,
   machineStatusResultSchema,
   machineStatusSchema,
+  machineSubscribeAckResultSchema,
+  machineSubscribeModeSchema,
   projectListResultSchema,
   projectRegisteredPayloadSchema,
   projectRegisterParamsSchema,
@@ -46,6 +52,7 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(authorizationLevelSchema, { id: "AuthorizationLevel" });
   registry.add(runtimeModeSchema, { id: "RuntimeMode" });
   registry.add(machineStatusSchema, { id: "MachineStatus" });
+  registry.add(machineSubscribeModeSchema, { id: "MachineSubscribeMode" });
   registry.add(resyncReasonSchema, { id: "ResyncReason" });
   registry.add(machineEventTypeSchema, { id: "MachineEventType" });
   registry.add(kotoErrorCodeSchema, { id: "KotoErrorCode" });
@@ -73,6 +80,11 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(projectRemoveParamsSchema, { id: "ProjectRemoveParams" });
   registry.add(projectRemoveResultSchema, { id: "ProjectRemoveResult" });
   registry.add(machineStatusResultSchema, { id: "MachineStatusResult" });
+  registry.add(machineConfigViewSchema, { id: "MachineConfigView" });
+  registry.add(machineConfigGetResultSchema, { id: "MachineConfigGetResult" });
+  registry.add(machineConfigUpdateParamsSchema, { id: "MachineConfigUpdateParams" });
+  registry.add(machineConfigUpdateResultSchema, { id: "MachineConfigUpdateResult" });
+  registry.add(machineSubscribeAckResultSchema, { id: "MachineSubscribeAckResult" });
 
   const exported = z.toJSONSchema(registry, {
     uri: (id) => `#/$defs/${id}`,

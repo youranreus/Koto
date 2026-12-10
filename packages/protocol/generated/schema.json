@@ -348,6 +348,73 @@
       ],
       "type": "string"
     },
+    "MachineConfigGetResult": {
+      "$id": "#/$defs/MachineConfigGetResult",
+      "additionalProperties": false,
+      "properties": {
+        "config": {
+          "$ref": "#/$defs/MachineConfigView"
+        }
+      },
+      "required": [
+        "config"
+      ],
+      "type": "object"
+    },
+    "MachineConfigUpdateParams": {
+      "$id": "#/$defs/MachineConfigUpdateParams",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "MachineConfigUpdateResult": {
+      "$id": "#/$defs/MachineConfigUpdateResult",
+      "additionalProperties": false,
+      "properties": {
+        "config": {
+          "$ref": "#/$defs/MachineConfigView"
+        }
+      },
+      "required": [
+        "config"
+      ],
+      "type": "object"
+    },
+    "MachineConfigView": {
+      "$id": "#/$defs/MachineConfigView",
+      "additionalProperties": false,
+      "properties": {
+        "allowRemoteTerminal": {
+          "type": "boolean"
+        },
+        "localCeiling": {
+          "$ref": "#/$defs/AuthorizationLevel"
+        },
+        "maxRuntimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "mindMaxRuntimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "localCeiling",
+        "maxRuntimeMode",
+        "mindMaxRuntimeMode",
+        "allowRemoteTerminal"
+      ],
+      "type": "object"
+    },
     "MachineDirectorySnapshot": {
       "$id": "#/$defs/MachineDirectorySnapshot",
       "additionalProperties": false,
@@ -500,6 +567,48 @@
         "machine"
       ],
       "type": "object"
+    },
+    "MachineSubscribeAckResult": {
+      "$id": "#/$defs/MachineSubscribeAckResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mode": {
+          "$ref": "#/$defs/MachineSubscribeMode"
+        },
+        "replayCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "const": "subscribed",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "mode",
+        "epochId",
+        "machineSeq"
+      ],
+      "type": "object"
+    },
+    "MachineSubscribeMode": {
+      "$id": "#/$defs/MachineSubscribeMode",
+      "enum": [
+        "up_to_date",
+        "incremental"
+      ],
+      "type": "string"
     },
     "Project": {
       "$id": "#/$defs/Project",

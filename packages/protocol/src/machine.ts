@@ -161,3 +161,40 @@ export const machineStatusResultSchema = z.object({
   machine: machineStateSchema,
 });
 export type MachineStatusResult = z.infer<typeof machineStatusResultSchema>;
+
+export const machineConfigViewSchema = z.object({
+  name: nonEmptyString,
+  localCeiling: authorizationLevelSchema,
+  maxRuntimeMode: runtimeModeSchema,
+  mindMaxRuntimeMode: runtimeModeSchema,
+  allowRemoteTerminal: z.boolean(),
+});
+export type MachineConfigView = z.infer<typeof machineConfigViewSchema>;
+
+export const machineConfigGetResultSchema = z.object({
+  config: machineConfigViewSchema,
+});
+export type MachineConfigGetResult = z.infer<typeof machineConfigGetResultSchema>;
+
+export const machineConfigUpdateParamsSchema = z.object({
+  name: nonEmptyString.optional(),
+});
+export type MachineConfigUpdateParams = z.infer<typeof machineConfigUpdateParamsSchema>;
+
+export const machineConfigUpdateResultSchema = z.object({
+  config: machineConfigViewSchema,
+});
+export type MachineConfigUpdateResult = z.infer<typeof machineConfigUpdateResultSchema>;
+
+export const MACHINE_SUBSCRIBE_MODES = ["up_to_date", "incremental"] as const;
+export const machineSubscribeModeSchema = z.enum(MACHINE_SUBSCRIBE_MODES);
+export type MachineSubscribeMode = z.infer<typeof machineSubscribeModeSchema>;
+
+export const machineSubscribeAckResultSchema = z.object({
+  status: z.literal("subscribed"),
+  mode: machineSubscribeModeSchema,
+  epochId: nonEmptyString,
+  machineSeq: nonNegativeInt,
+  replayCount: nonNegativeInt.optional(),
+});
+export type MachineSubscribeAckResult = z.infer<typeof machineSubscribeAckResultSchema>;

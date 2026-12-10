@@ -22,10 +22,14 @@ export {
 } from "./daemon.ts";
 export {
   assertSufficientDiskSpace,
+  createDiskSpaceGuard,
+  DEFAULT_DISK_CHECK_CACHE_TTL_MS,
   type DiskSpaceCheckOptions,
   ensureExclusiveSecretFile,
   getFreeDiskBytes,
   MachineExitError,
+  type MachineExitReason,
+  type WriteFileAtomicOptions,
   writeFileAtomic,
 } from "./fs-atomic.ts";
 export {
@@ -41,6 +45,7 @@ export {
   resolveMachinePaths,
 } from "./paths.ts";
 export {
+  type DeriveGitProjectMetadataOptions,
   deriveGitProjectMetadata,
   type GitProjectMetadata,
   normalizeGitRemoteUrl,

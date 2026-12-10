@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { basename } from "node:path";
-import { writeFileAtomic } from "./fs-atomic.ts";
+import { type DiskSpaceCheckOptions, writeFileAtomic } from "./fs-atomic.ts";
 
 export const CAPTURED_ENV_KEYS = [
   "PATH",
@@ -275,8 +275,15 @@ export function loadShellEnvCacheSync(cachePath: string): ShellEnvCachePayload |
   }
 }
 
-export function saveShellEnvCache(cachePath: string, payload: ShellEnvCachePayload): void {
-  writeFileAtomic(cachePath, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600 });
+export function saveShellEnvCache(
+  cachePath: string,
+  payload: ShellEnvCachePayload,
+  diskSpaceCheck?: DiskSpaceCheckOptions,
+): void {
+  writeFileAtomic(cachePath, `${JSON.stringify(payload, null, 2)}\n`, {
+    mode: 0o600,
+    ...(diskSpaceCheck !== undefined ? { diskSpaceCheck } : {}),
+  });
 }
 
 export interface ShellEnvManagerOptions {
@@ -285,6 +292,7 @@ export interface ShellEnvManagerOptions {
   readonly shell?: string;
   readonly capturer?: LoginShellCapturer;
   readonly onRefreshed?: (env: Record<string, string>) => void;
+  readonly diskSpaceCheck?: DiskSpaceCheckOptions;
 }
 
 export class ShellEnvManager {
@@ -293,6 +301,7 @@ export class ShellEnvManager {
   private readonly shell: string;
   private readonly capturer: LoginShellCapturer;
   private readonly onRefreshed: ((env: Record<string, string>) => void) | undefined;
+  private readonly diskSpaceCheck: DiskSpaceCheckOptions | undefined;
 
   private currentEnv: Record<string, string> = {};
   private loadedFromCache = false;
@@ -305,6 +314,7 @@ export class ShellEnvManager {
     this.shell = options.shell ?? process.env.SHELL ?? "/bin/zsh";
     this.capturer = options.capturer ?? ((shell, signal) => captureLoginShellEnv(shell, signal));
     this.onRefreshed = options.onRefreshed;
+    this.diskSpaceCheck = options.diskSpaceCheck;
   }
 
   /**
@@ -335,6 +345,37 @@ export class ShellEnvManager {
 
   getEnv(): Record<string, string> {
     return { ...this.currentEnv };
+  }
+
+  /**
+   * Builds a merged child-process environment by layering cached/refreshed login shell env
+   * and `service.env` overrides over `baseEnv` (default `process.env`), stripping stale keys.
+   */
+  buildChildEnv(
+    extraEnv?: Readonly<Record<string, string | undefined>>,
+    baseEnv: NodeJS.ProcessEnv = process.env,
+  ): NodeJS.ProcessEnv {
+    const merged: NodeJS.ProcessEnv = {};
+    for (const [key, value] of Object.entries(baseEnv)) {
+      if (!STRIPPED_STALE_ENV_KEYS.has(key) && value !== undefined) {
+        merged[key] = value;
+      }
+    }
+    for (const [key, value] of Object.entries(this.currentEnv)) {
+      if (!STRIPPED_STALE_ENV_KEYS.has(key)) {
+        merged[key] = value;
+      }
+    }
+    if (extraEnv !== undefined) {
+      for (const [key, value] of Object.entries(extraEnv)) {
+        if (value === undefined) {
+          delete merged[key];
+        } else {
+          merged[key] = value;
+        }
+      }
+    }
+    return merged;
   }
 
   /**
@@ -375,11 +416,15 @@ export class ShellEnvManager {
         ...overrides,
       };
       this.currentEnv = merged;
-      saveShellEnvCache(this.cachePath, {
-        capturedAt: new Date().toISOString(),
-        shell: this.shell,
-        env: captured,
-      });
+      saveShellEnvCache(
+        this.cachePath,
+        {
+          capturedAt: new Date().toISOString(),
+          shell: this.shell,
+          env: captured,
+        },
+        this.diskSpaceCheck,
+      );
       this.onRefreshed?.({ ...merged });
       return { ...merged };
     } catch {

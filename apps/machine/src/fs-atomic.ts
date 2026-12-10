@@ -17,12 +17,17 @@ import {
 import { basename, dirname, join } from "node:path";
 import { KOTO_EXIT_CODE_LOCK_OR_CONFIG, MIN_FREE_DISK_BYTES } from "./paths.ts";
 
+export type MachineExitReason =
+  | "insufficient_disk_space"
+  | "instance_lock_busy"
+  | "instance_lock_failed";
+
 export class MachineExitError extends Error {
   readonly exitCode: number;
-  readonly reason: string;
+  readonly reason: MachineExitReason;
 
   constructor(
-    reason: string,
+    reason: MachineExitReason,
     message: string,
     exitCode: number = KOTO_EXIT_CODE_LOCK_OR_CONFIG,
     options?: ErrorOptions,
@@ -37,7 +42,15 @@ export class MachineExitError extends Error {
 export interface DiskSpaceCheckOptions {
   readonly minFreeBytes?: number;
   readonly getFreeBytes?: (dir: string) => number;
+  readonly cacheTtlMs?: number;
 }
+
+export interface WriteFileAtomicOptions {
+  readonly mode?: number;
+  readonly diskSpaceCheck?: DiskSpaceCheckOptions | false;
+}
+
+export const DEFAULT_DISK_CHECK_CACHE_TTL_MS = 1_000;
 
 export function getFreeDiskBytes(targetDir: string): number {
   const stats = statfsSync(targetDir);
@@ -60,6 +73,34 @@ export function assertSufficientDiskSpace(
     );
   }
   return freeBytes;
+}
+
+export function createDiskSpaceGuard(
+  options?: DiskSpaceCheckOptions,
+): (targetDir: string) => number {
+  const cacheTtlMs =
+    options?.cacheTtlMs ??
+    (options?.getFreeBytes !== undefined ? 0 : DEFAULT_DISK_CHECK_CACHE_TTL_MS);
+  const checkOptions: DiskSpaceCheckOptions = {
+    ...(options?.minFreeBytes !== undefined ? { minFreeBytes: options.minFreeBytes } : {}),
+    ...(options?.getFreeBytes !== undefined ? { getFreeBytes: options.getFreeBytes } : {}),
+  };
+
+  let lastDir: string | null = null;
+  let lastCheckedAt = 0;
+  let lastFreeBytes = 0;
+
+  return (targetDir: string): number => {
+    const now = Date.now();
+    if (cacheTtlMs > 0 && lastDir === targetDir && now - lastCheckedAt < cacheTtlMs) {
+      return lastFreeBytes;
+    }
+    const freeBytes = assertSufficientDiskSpace(targetDir, checkOptions);
+    lastDir = targetDir;
+    lastCheckedAt = now;
+    lastFreeBytes = freeBytes;
+    return freeBytes;
+  };
 }
 
 function fsyncDirectory(dirPath: string): void {
@@ -88,17 +129,7 @@ function resolveTargetPath(filePath: string): string {
   return candidate;
 }
 
-export function writeFileAtomic(
-  filePath: string,
-  content: string | Uint8Array,
-  options?: { readonly mode?: number },
-): void {
-  const mode = options?.mode ?? 0o600;
-  const targetPath = resolveTargetPath(filePath);
-  const targetDir = dirname(targetPath);
-  const tmpPath = join(targetDir, `.${basename(targetPath)}.tmp-${process.pid}-${randomUUID()}`);
-  const buffer = typeof content === "string" ? Buffer.from(content, "utf8") : Buffer.from(content);
-
+function writeTempFileDurable(tmpPath: string, buffer: Buffer, mode: number): void {
   let fd: number | null = null;
   try {
     fd = openSync(tmpPath, "wx", mode);
@@ -109,10 +140,7 @@ export function writeFileAtomic(
     fsyncSync(fd);
     closeSync(fd);
     fd = null;
-
     chmodSync(tmpPath, mode);
-    renameSync(tmpPath, targetPath);
-    fsyncDirectory(targetDir);
   } catch (err) {
     if (fd !== null) {
       try {
@@ -130,33 +158,58 @@ export function writeFileAtomic(
   }
 }
 
+export function writeFileAtomic(
+  filePath: string,
+  content: string | Uint8Array,
+  options?: WriteFileAtomicOptions,
+): void {
+  const mode = options?.mode ?? 0o600;
+  const targetPath = resolveTargetPath(filePath);
+  const targetDir = dirname(targetPath);
+
+  if (options?.diskSpaceCheck !== false) {
+    assertSufficientDiskSpace(targetDir, options?.diskSpaceCheck);
+  }
+
+  const tmpPath = join(targetDir, `.${basename(targetPath)}.tmp-${process.pid}-${randomUUID()}`);
+  const buffer = typeof content === "string" ? Buffer.from(content, "utf8") : Buffer.from(content);
+
+  writeTempFileDurable(tmpPath, buffer, mode);
+  try {
+    renameSync(tmpPath, targetPath);
+    fsyncDirectory(targetDir);
+  } catch (err) {
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      // ignore
+    }
+    throw err;
+  }
+}
+
 export function ensureExclusiveSecretFile(
   filePath: string,
   generateContent: () => string,
   mode = 0o600,
+  diskSpaceCheck?: DiskSpaceCheckOptions | false,
 ): string {
   if (existsSync(filePath)) {
     return readFileSync(filePath, "utf8").trim();
   }
 
   const targetDir = realpathSync(dirname(filePath));
+  if (diskSpaceCheck !== false) {
+    assertSufficientDiskSpace(targetDir, diskSpaceCheck);
+  }
+
   const targetPath = join(targetDir, basename(filePath));
   const tmpPath = join(targetDir, `.${basename(filePath)}.init-${process.pid}-${randomUUID()}`);
   const content = `${generateContent().trim()}\n`;
   const buffer = Buffer.from(content, "utf8");
 
-  let fd: number | null = null;
+  writeTempFileDurable(tmpPath, buffer, mode);
   try {
-    fd = openSync(tmpPath, "wx", mode);
-    let offset = 0;
-    while (offset < buffer.byteLength) {
-      offset += writeSync(fd, buffer, offset, buffer.byteLength - offset);
-    }
-    fsyncSync(fd);
-    closeSync(fd);
-    fd = null;
-
-    chmodSync(tmpPath, mode);
     try {
       linkSync(tmpPath, targetPath);
       fsyncDirectory(targetDir);
@@ -167,13 +220,6 @@ export function ensureExclusiveSecretFile(
       }
     }
   } finally {
-    if (fd !== null) {
-      try {
-        closeSync(fd);
-      } catch {
-        // ignore
-      }
-    }
     try {
       unlinkSync(tmpPath);
     } catch {

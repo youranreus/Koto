@@ -5,10 +5,16 @@ import { describe, expect, it } from "vitest";
 import {
   authorizationLevelSchema,
   daemonDiscoveryInfoSchema,
+  machineConfigGetResultSchema,
+  machineConfigUpdateParamsSchema,
+  machineConfigUpdateResultSchema,
+  machineConfigViewSchema,
   machineDirectorySnapshotSchema,
   machineEventTypeSchema,
   machineStateSchema,
   machineStatusSchema,
+  machineSubscribeAckResultSchema,
+  machineSubscribeModeSchema,
   projectRegisterParamsSchema,
   projectRegisterResultSchema,
   projectRemoveParamsSchema,
@@ -89,6 +95,30 @@ describe("@koto/protocol machine, project, and sync schemas", () => {
         machineSeq: 2,
       }).removed,
     ).toBe(true);
+
+    const configView = machineConfigViewSchema.parse({
+      name: "Dev Mac",
+      localCeiling: "read-only",
+      maxRuntimeMode: "approval-required",
+      mindMaxRuntimeMode: "approval-required",
+      allowRemoteTerminal: false,
+    });
+    expect(machineConfigGetResultSchema.parse({ config: configView }).config.name).toBe("Dev Mac");
+    expect(machineConfigUpdateParamsSchema.parse({ name: "Studio Mac" }).name).toBe("Studio Mac");
+    expect(machineConfigUpdateParamsSchema.parse({}).name).toBeUndefined();
+    expect(machineConfigUpdateResultSchema.parse({ config: configView }).config.localCeiling).toBe(
+      "read-only",
+    );
+    expect(
+      machineSubscribeAckResultSchema.parse({
+        status: "subscribed",
+        mode: "incremental",
+        epochId: "epoch-1",
+        machineSeq: 5,
+        replayCount: 2,
+      }).replayCount,
+    ).toBe(2);
+    expect(machineSubscribeModeSchema.parse("up_to_date")).toBe("up_to_date");
   });
 
   it("enforces strict enums and rejects invalid values", () => {

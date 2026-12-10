@@ -306,6 +306,37 @@ public enum KotoMachineStatus: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoMachineSubscribeMode: Codable, Sendable, Equatable {
+    case upToDate
+    case incremental
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "up_to_date":
+            self = .upToDate
+        case "incremental":
+            self = .incremental
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .upToDate:
+            try container.encode("up_to_date")
+        case .incremental:
+            try container.encode("incremental")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoProtocolRole: Codable, Sendable, Equatable {
     case client
     case machine
@@ -594,6 +625,58 @@ public struct KotoError: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoMachineConfigGetResult: Codable, Sendable, Equatable {
+    public let config: KotoMachineConfigView
+
+    public init(
+        config: KotoMachineConfigView
+    ) {
+        self.config = config
+    }
+}
+
+public struct KotoMachineConfigUpdateParams: Codable, Sendable, Equatable {
+    public let name: String?
+
+    public init(
+        name: String? = nil
+    ) {
+        self.name = name
+    }
+}
+
+public struct KotoMachineConfigUpdateResult: Codable, Sendable, Equatable {
+    public let config: KotoMachineConfigView
+
+    public init(
+        config: KotoMachineConfigView
+    ) {
+        self.config = config
+    }
+}
+
+public struct KotoMachineConfigView: Codable, Sendable, Equatable {
+    public let name: String
+    public let localCeiling: KotoAuthorizationLevel
+    public let maxRuntimeMode: KotoRuntimeMode
+    public let mindMaxRuntimeMode: KotoRuntimeMode
+    public let allowRemoteTerminal: Bool
+
+    public init(
+        name: String,
+        localCeiling: KotoAuthorizationLevel,
+        maxRuntimeMode: KotoRuntimeMode,
+        mindMaxRuntimeMode: KotoRuntimeMode,
+        allowRemoteTerminal: Bool
+    ) {
+        self.name = name
+        self.localCeiling = localCeiling
+        self.maxRuntimeMode = maxRuntimeMode
+        self.mindMaxRuntimeMode = mindMaxRuntimeMode
+        self.allowRemoteTerminal = allowRemoteTerminal
+    }
+}
+
 public struct KotoMachineDirectorySnapshot: Codable, Sendable, Equatable {
     public let epochId: String
     public let machineSeq: Int
@@ -679,6 +762,28 @@ public struct KotoMachineStatusResult: Codable, Sendable, Equatable {
         machine: KotoMachineState
     ) {
         self.machine = machine
+    }
+}
+
+public struct KotoMachineSubscribeAckResult: Codable, Sendable, Equatable {
+    public let status: String
+    public let mode: KotoMachineSubscribeMode
+    public let epochId: String
+    public let machineSeq: Int
+    public let replayCount: Int?
+
+    public init(
+        status: String = "subscribed",
+        mode: KotoMachineSubscribeMode,
+        epochId: String,
+        machineSeq: Int,
+        replayCount: Int? = nil
+    ) {
+        self.status = status
+        self.mode = mode
+        self.epochId = epochId
+        self.machineSeq = machineSeq
+        self.replayCount = replayCount
     }
 }
 

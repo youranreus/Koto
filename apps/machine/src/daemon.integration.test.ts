@@ -1,5 +1,14 @@
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +17,9 @@ import {
   daemonDiscoveryInfoSchema,
   type EventFrame,
   type MachineDirectorySnapshot,
+  machineConfigGetResultSchema,
+  machineConfigUpdateResultSchema,
+  machineSubscribeAckResultSchema,
   type ProjectListResult,
   type ProjectRegisterResult,
   type ProjectRemoveResult,
@@ -16,6 +28,7 @@ import {
 } from "@koto/protocol";
 import {
   EVENTS_CHANNEL,
+  GLOBAL_EVENT_RETENTION_MAX_AGE_MS,
   isKotoTransportError,
   LocalLoopbackAdapter,
   type StreamMux,
@@ -23,7 +36,7 @@ import {
 } from "@koto/transport";
 import { afterEach, describe, expect, it } from "vitest";
 import { MachineDaemon } from "./daemon.ts";
-import { KOTO_EXIT_CODE_LOCK_OR_CONFIG } from "./paths.ts";
+import { KOTO_EXIT_CODE_LOCK_OR_CONFIG, MIN_FREE_DISK_BYTES } from "./paths.ts";
 
 const tempDirs: string[] = [];
 const activeDaemons: MachineDaemon[] = [];
@@ -318,7 +331,7 @@ describe("MachineDaemon end-to-end loopback & lifecycle", () => {
     expect(snapshot.projects.map((p) => p.name)).toEqual(["ProjB"]);
   });
 
-  it("drains active tasks gracefully on shutdown and invokes timeout callback if tasks exceed drain window", async () => {
+  it("drains active turns gracefully on shutdown and invokes timeout callback if turns exceed drain window", async () => {
     const home1 = makeTempDir("koto-drain-ok-");
     const daemon1 = new MachineDaemon({
       baseDir: home1,
@@ -328,21 +341,21 @@ describe("MachineDaemon end-to-end loopback & lifecycle", () => {
     activeDaemons.push(daemon1);
     await daemon1.start();
 
-    let taskFinished = false;
-    daemon1.trackActiveTask(
+    let turnFinished = false;
+    daemon1.trackActiveTurn(
       "turn-1",
-      new Promise<void>((resolveTask) => {
+      new Promise<void>((resolveTurn) => {
         setTimeout(() => {
-          taskFinished = true;
-          resolveTask();
+          turnFinished = true;
+          resolveTurn();
         }, 60);
       }),
     );
 
     const res1 = await daemon1.shutdown({ reason: "SIGTERM", drainTimeoutMs: 2_000 });
-    expect(taskFinished).toBe(true);
+    expect(turnFinished).toBe(true);
     expect(res1.drained).toBe(true);
-    expect(res1.timedOutTaskIds).toEqual([]);
+    expect(res1.timedOutTurnIds).toEqual([]);
     expect(existsSync(daemon1.paths.daemonJsonPath)).toBe(false);
     expect(existsSync(daemon1.paths.daemonOwnerDbPath)).toBe(true);
 
@@ -361,7 +374,7 @@ describe("MachineDaemon end-to-end loopback & lifecycle", () => {
     await daemon2.start();
 
     let releaseStuck: () => void = () => {};
-    daemon2.trackActiveTask(
+    daemon2.trackActiveTurn(
       "turn-stuck",
       new Promise<void>((resolveStuck) => {
         releaseStuck = resolveStuck;
@@ -370,10 +383,236 @@ describe("MachineDaemon end-to-end loopback & lifecycle", () => {
 
     const res2 = await daemon2.shutdown({ reason: "SIGTERM", drainTimeoutMs: 80 });
     expect(res2.drained).toBe(false);
-    expect(res2.timedOutTaskIds).toEqual(["turn-stuck"]);
+    expect(res2.timedOutTurnIds).toEqual(["turn-stuck"]);
     expect(timedOutObserved).toEqual([["turn-stuck"]]);
     expect(existsSync(daemon2.paths.daemonJsonPath)).toBe(false);
     releaseStuck();
+  });
+
+  it("prunes expired events (>7 days) before subscribe catch-up and returns resync_required when all retained events aged out", async () => {
+    const home = makeTempDir("koto-e2e-expired-");
+    const repoDir = makeTempDir("koto-expired-proj-");
+
+    const daemon = new MachineDaemon({
+      baseDir: home,
+      shellCapturer: async () => ({}),
+      watchdogIntervalMs: 0,
+    });
+    activeDaemons.push(daemon);
+    const discovery = await daemon.start();
+
+    const store = daemon.getStore();
+    const epochId = store.getEpochId();
+    const eightDaysAgo = Date.now() - GLOBAL_EVENT_RETENTION_MAX_AGE_MS - 24 * 60 * 60 * 1000;
+
+    // Insert historical events older than 7 days (written at old timestamp so they survive initial write)
+    store.registerProject({ rootPath: repoDir, name: "AgedProj" }, eightDaysAgo);
+    store.appendEvent("machine.status_changed", { tick: 1 }, { nowMs: eightDaysAgo + 1_000 });
+    expect(store.getLatestSeq()).toBe(2);
+
+    // Client subscribes with afterSeq = 0 -> daemon prunes expired events before reading,
+    // sees oldestRetainedSeq === undefined while latestSeq === 2, and MUST return resync_required
+    const client = await connectClient(discovery);
+    const subPromise = waitForSubResponse(client, "sub-expired");
+    await client.mux.subscribe({
+      id: "sub-expired",
+      channel: EVENTS_CHANNEL,
+      epochId,
+      afterSeq: 0,
+    });
+
+    const subRes = await subPromise;
+    expect(subRes.ok).toBe(false);
+    expect(subRes.error?.code).toBe("resync_required");
+    const payload = resyncRequiredPayloadSchema.parse(subRes.error?.details);
+    expect(payload.reason).toBe("history_pruned");
+    expect(payload.latestMachineSeq).toBe(2);
+    expect(payload.snapshot.projects.map((p) => p.name)).toEqual(["AgedProj"]);
+    expect(store.getOldestRetainedSeq()).toBeUndefined();
+  });
+
+  it("delivers ackRes before replay and preserves strict machineSeq ordering when live events emit during replay", async () => {
+    const home = makeTempDir("koto-e2e-order-");
+    const daemon = new MachineDaemon({
+      baseDir: home,
+      shellCapturer: async () => ({}),
+      watchdogIntervalMs: 0,
+    });
+    activeDaemons.push(daemon);
+    const discovery = await daemon.start();
+
+    const store = daemon.getStore();
+    const epochId = store.getEpochId();
+    const replayCount = 40;
+    for (let i = 1; i <= replayCount; i += 1) {
+      store.appendEvent("machine.status_changed", { tick: i });
+    }
+    expect(store.getLatestSeq()).toBe(replayCount);
+
+    const writer = await connectClient(discovery);
+    const subscriber = await connectClient(discovery);
+
+    const liveDirs = [
+      makeTempDir("koto-live-1-"),
+      makeTempDir("koto-live-2-"),
+      makeTempDir("koto-live-3-"),
+    ];
+    const totalExpected = replayCount + liveDirs.length;
+
+    const timeline: Array<{ kind: "ack" } | { kind: "event"; seq: number }> = [];
+    let liveMutationsStarted = false;
+    let mutationsPromise: Promise<unknown> | null = null;
+
+    const allDelivered = new Promise<void>((resolveDone, rejectDone) => {
+      const timer = setTimeout(() => {
+        rejectDone(
+          new Error(
+            `Timed out waiting for ${totalExpected} ordered events (got ${timeline.length} entries)`,
+          ),
+        );
+      }, 5_000);
+
+      const offControl = subscriber.mux.onControlFrame((frame) => {
+        if (frame.type === "res" && frame.id === "sub-order") {
+          expect(frame.ok).toBe(true);
+          const ack = machineSubscribeAckResultSchema.parse(frame.result);
+          expect(ack.mode).toBe("incremental");
+          expect(ack.replayCount).toBe(replayCount);
+          timeline.push({ kind: "ack" });
+          offControl();
+        }
+      });
+
+      const offEvents = subscriber.mux.onChannelEvent(EVENTS_CHANNEL, (frame) => {
+        timeline.push({ kind: "event", seq: frame.seq });
+        // Trigger concurrent live mutations mid-replay
+        if (!liveMutationsStarted && frame.seq === 1) {
+          liveMutationsStarted = true;
+          mutationsPromise = Promise.all(
+            liveDirs.map((dir, idx) =>
+              writer.mux.request("project.register", {
+                rootPath: dir,
+                name: `Live-${idx + 1}`,
+              }),
+            ),
+          );
+        }
+        const eventCount = timeline.filter((item) => item.kind === "event").length;
+        if (eventCount >= totalExpected) {
+          clearTimeout(timer);
+          offEvents();
+          resolveDone();
+        }
+      });
+    });
+
+    await subscriber.mux.subscribe({
+      id: "sub-order",
+      channel: EVENTS_CHANNEL,
+      epochId,
+      afterSeq: 0,
+    });
+
+    await allDelivered;
+    await mutationsPromise;
+
+    // ackRes MUST be first, followed by strictly monotonic 1..totalExpected with zero gaps/duplicates
+    expect(timeline[0]).toEqual({ kind: "ack" });
+    const receivedSeqs = timeline
+      .slice(1)
+      .map((entry) => (entry.kind === "event" ? entry.seq : -1));
+    expect(receivedSeqs).toEqual(Array.from({ length: totalExpected }, (_, i) => i + 1));
+  });
+
+  it("enforces runtime < 64 MiB disk write protection on mutations and passes merged shell env to git", async () => {
+    const home = makeTempDir("koto-e2e-disk-env-");
+    const fakeBinDir = makeTempDir("koto-fake-bin-");
+    const projDir1 = makeTempDir("koto-env-proj-1-");
+    const projDir2 = makeTempDir("koto-env-proj-2-");
+
+    // Create an executable git shim in fakeBinDir that proves merged shell env reached git
+    const fakeGitPath = join(fakeBinDir, "git");
+    writeFileSync(
+      fakeGitPath,
+      `#!/bin/sh
+if [ "$3" = "config" ]; then
+  echo "git@github.com:shell-env-org/from-merged-path.git"
+  exit 0
+fi
+if [ "$3" = "symbolic-ref" ]; then
+  echo "env-default-branch"
+  exit 0
+fi
+exit 1
+`,
+      "utf8",
+    );
+    chmodSync(fakeGitPath, 0o755);
+
+    let freeBytes = MIN_FREE_DISK_BYTES * 4;
+    const daemon = new MachineDaemon({
+      baseDir: home,
+      shellCapturer: async () => ({
+        PATH: `${fakeBinDir}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+      }),
+      getFreeDiskBytes: () => freeBytes,
+      watchdogIntervalMs: 0,
+    });
+    activeDaemons.push(daemon);
+    const discovery = await daemon.start();
+
+    // Wait briefly for background shell refresh to populate merged PATH
+    await new Promise((r) => setTimeout(r, 50));
+
+    const client = await connectClient(discovery);
+
+    // 1. Register project -> uses merged shell env PATH -> hits fake git shim
+    const reg1 = (await client.mux.request("project.register", {
+      rootPath: projDir1,
+      name: "EnvProj",
+    })) as ProjectRegisterResult;
+    expect(reg1.project.repoIdentity).toBe("github.com/shell-env-org/from-merged-path");
+    expect(reg1.project.defaultBranch).toBe("env-default-branch");
+
+    // Verify machine.config.get & machine.config.update validate against @koto/protocol schemas
+    const cfgGet = machineConfigGetResultSchema.parse(
+      await client.mux.request("machine.config.get"),
+    );
+    expect(cfgGet.config.localCeiling).toBe("read-only");
+    const cfgUpd = machineConfigUpdateResultSchema.parse(
+      await client.mux.request("machine.config.update", { name: "Renamed Mac" }),
+    );
+    expect(cfgUpd.config.name).toBe("Renamed Mac");
+
+    // 2. Drop free disk space below 64 MiB at runtime -> writes are blocked
+    freeBytes = MIN_FREE_DISK_BYTES - 1;
+
+    await expect(
+      client.mux.request("project.register", {
+        rootPath: projDir2,
+        name: "BlockedProj",
+      }),
+    ).rejects.toSatisfy((err: unknown) => {
+      return (
+        isKotoTransportError(err) &&
+        err.kotoError.code === "internal_error" &&
+        err.kotoError.details?.reason === "insufficient_disk_space"
+      );
+    });
+
+    await expect(
+      client.mux.request("machine.config.update", { name: "Blocked Rename" }),
+    ).rejects.toSatisfy((err: unknown) => {
+      return (
+        isKotoTransportError(err) &&
+        err.kotoError.code === "internal_error" &&
+        err.kotoError.details?.reason === "insufficient_disk_space"
+      );
+    });
+
+    // Read-only RPCs still succeed
+    const listRes = (await client.mux.request("project.list")) as ProjectListResult;
+    expect(listRes.projects).toHaveLength(1);
   });
 
   it("prevents concurrent second OS process via exit code 78 and handles real SIGTERM cleanly", async () => {
