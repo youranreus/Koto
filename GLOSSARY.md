@@ -39,3 +39,7 @@ _Avoid_: Card, Ticket, Todo
 **Handoff**:
 当一条 **Coding Session** 需要跨 **Machine** 或在同一 **Machine** 上切换 **Harness** 继续推进时，基于前序规范化转录与变更摘要生成结构化交接简报，并在目标环境开启新 **Coding Session** 同时挂接血缘指针的上下文接力机制。
 _Avoid_: Migration, Transfer, Sync Session
+
+**Dispatch Proposal**:
+当 **Mind** 请求向目标 **Machine** 的 **Project** 发起、续写、**Handoff** 或中断 **Coding Session** 且受策略约束需人工审批时，由 **Hub** 持久化生成的带时效异步授权单，供用户在 **Client** 上审阅、微调参数并批准或拒绝。
+_Avoid_: Approval Ticket, Action Request, Pending Command
