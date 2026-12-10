@@ -1,0 +1,255 @@
+{
+  "frames": [
+    {
+      "name": "hello_minimal",
+      "frame": {
+        "type": "hello",
+        "protocolVersion": 1,
+        "role": "client",
+        "capabilities": ["stream-mux"]
+      }
+    },
+    {
+      "name": "hello_full",
+      "frame": {
+        "type": "hello",
+        "protocolVersion": 1,
+        "role": "machine",
+        "capabilities": ["stream-mux", "pty-binary", "worktree"],
+        "deviceId": "mac-studio-home",
+        "epochId": "epoch-machine-001"
+      }
+    },
+    {
+      "name": "hello_ack_ok",
+      "frame": {
+        "type": "hello_ack",
+        "protocolVersion": 1,
+        "role": "hub",
+        "capabilities": ["stream-mux", "pty-binary"],
+        "epochId": "epoch-hub-001",
+        "heartbeatIntervalMs": 15000
+      }
+    },
+    {
+      "name": "hello_ack_incompatible",
+      "frame": {
+        "type": "hello_ack",
+        "protocolVersion": 1,
+        "role": "hub",
+        "capabilities": [],
+        "epochId": "epoch-hub-001",
+        "error": {
+          "code": "protocol_incompatible",
+          "message": "Protocol major version 2 is unsupported",
+          "retryable": false,
+          "details": {
+            "expectedVersion": 1,
+            "receivedVersion": 2
+          }
+        }
+      }
+    },
+    {
+      "name": "req_session_create",
+      "frame": {
+        "type": "req",
+        "id": "req-101",
+        "method": "session.create",
+        "params": {
+          "projectUri": "koto://machine/mac-studio/project/koto",
+          "harness": "acp",
+          "useWorktree": true
+        },
+        "clientActionId": "550e8400-e29b-41d4-a716-446655440000",
+        "channel": "control"
+      }
+    },
+    {
+      "name": "res_ok_nested",
+      "frame": {
+        "type": "res",
+        "id": "req-101",
+        "ok": true,
+        "result": {
+          "sessionId": "sess-01",
+          "seq": 1,
+          "ratio": 0.75,
+          "active": true,
+          "empty": null,
+          "tags": ["ade", "acp"]
+        }
+      }
+    },
+    {
+      "name": "res_error_machine_disconnected",
+      "frame": {
+        "type": "res",
+        "id": "req-102",
+        "ok": false,
+        "error": {
+          "code": "machine_disconnected",
+          "message": "Target machine is offline",
+          "retryable": true,
+          "details": {
+            "machineId": "mac-work-01"
+          }
+        }
+      }
+    },
+    {
+      "name": "sub_global_events",
+      "frame": {
+        "type": "sub",
+        "id": "sub-events",
+        "channel": "events",
+        "afterSeq": 120,
+        "epochId": "epoch-hub-001",
+        "excludeMachineIds": ["mac-studio-home"]
+      }
+    },
+    {
+      "name": "sub_session_stream",
+      "frame": {
+        "type": "sub",
+        "id": "sub-sess-01",
+        "channel": "session:sess-01",
+        "afterSeq": 0,
+        "epochId": "epoch-machine-001"
+      }
+    },
+    {
+      "name": "unsub_events",
+      "frame": {
+        "type": "unsub",
+        "id": "sub-events",
+        "channel": "events"
+      }
+    },
+    {
+      "name": "event_message_committed",
+      "frame": {
+        "type": "event",
+        "channel": "session:sess-01",
+        "event": "message.committed",
+        "seq": 42,
+        "epochId": "epoch-machine-001",
+        "timestamp": "2026-12-10T12:00:00.000Z",
+        "payload": {
+          "role": "user",
+          "text": "Run tests",
+          "attachments": []
+        },
+        "clientActionId": "550e8400-e29b-41d4-a716-446655440000"
+      }
+    },
+    {
+      "name": "ephemeral_token_delta",
+      "frame": {
+        "type": "ephemeral",
+        "channel": "session:sess-01",
+        "event": "token.delta",
+        "payload": {
+          "delta": "Running vitest..."
+        },
+        "chunkIndex": 7,
+        "timestamp": "2026-12-10T12:00:01.050Z"
+      }
+    }
+  ],
+  "errors": [
+    {
+      "name": "protocol_incompatible",
+      "error": {
+        "code": "protocol_incompatible",
+        "message": "Major version mismatch",
+        "retryable": false
+      }
+    },
+    {
+      "name": "slow_consumer",
+      "error": {
+        "code": "slow_consumer",
+        "message": "Connection buffer exceeded 8 MiB high-water mark",
+        "retryable": true,
+        "details": {
+          "limitBytes": 8388608
+        }
+      }
+    },
+    {
+      "name": "resync_required",
+      "error": {
+        "code": "resync_required",
+        "message": "Cursor behind retention window; snapshot resync required",
+        "retryable": true,
+        "details": {
+          "requestedSeq": 10,
+          "minAvailableSeq": 2500
+        }
+      }
+    },
+    {
+      "name": "machine_disconnected",
+      "error": {
+        "code": "machine_disconnected",
+        "message": "Machine disconnected before RPC completed",
+        "retryable": true
+      }
+    },
+    {
+      "name": "already_resolved",
+      "error": {
+        "code": "already_resolved",
+        "message": "Approval already resolved on another client",
+        "retryable": false,
+        "details": {
+          "resolvedBy": "ios-device-02"
+        }
+      }
+    }
+  ],
+  "unknownEnumVectors": [
+    {
+      "name": "hello_unknown_role",
+      "expectedUnknownRole": "edge-relay-v2",
+      "frame": {
+        "type": "hello",
+        "protocolVersion": 1,
+        "role": "edge-relay-v2",
+        "capabilities": ["stream-mux"]
+      }
+    },
+    {
+      "name": "hello_ack_unknown_role_and_error_code",
+      "expectedUnknownRole": "observer-v2",
+      "expectedUnknownErrorCode": "future_quota_exceeded",
+      "frame": {
+        "type": "hello_ack",
+        "protocolVersion": 1,
+        "role": "observer-v2",
+        "capabilities": [],
+        "epochId": "epoch-hub-002",
+        "error": {
+          "code": "future_quota_exceeded",
+          "message": "Forward-compatible error code",
+          "retryable": true
+        }
+      }
+    },
+    {
+      "name": "res_unknown_error_code",
+      "expectedUnknownErrorCode": "future_policy_blocked",
+      "frame": {
+        "type": "res",
+        "id": "req-future",
+        "ok": false,
+        "error": {
+          "code": "future_policy_blocked",
+          "message": "Blocked by future policy rule",
+          "retryable": false
+        }
+      }
+    }
+  ]
+}

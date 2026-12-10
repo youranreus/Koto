@@ -1,15 +1,132 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "definitions": {
-    "HelloFrame": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "EnrollRole": {
+      "$id": "#/$defs/EnrollRole",
+      "enum": [
+        "client",
+        "machine"
+      ],
+      "type": "string"
+    },
+    "EphemeralFrame": {
+      "$id": "#/$defs/EphemeralFrame",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "chunkIndex": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "event": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "payload": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "timestamp": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "ephemeral",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "channel",
+        "event",
+        "payload"
+      ],
+      "type": "object"
+    },
+    "EventFrame": {
+      "$id": "#/$defs/EventFrame",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "clientActionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "event": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "payload": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "seq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "timestamp": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "event",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "channel",
+        "event",
+        "seq",
+        "epochId",
+        "timestamp",
+        "payload"
+      ],
+      "type": "object"
+    },
+    "HelloAckFrame": {
+      "$id": "#/$defs/HelloAckFrame",
       "additionalProperties": false,
       "properties": {
         "capabilities": {
           "items": {
+            "minLength": 1,
             "type": "string"
           },
           "type": "array"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "error": {
+          "$ref": "#/$defs/KotoError"
+        },
+        "heartbeatIntervalMs": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
         },
         "protocolVersion": {
           "exclusiveMinimum": 0,
@@ -17,12 +134,48 @@
           "type": "integer"
         },
         "role": {
-          "enum": [
-            "client",
-            "machine",
-            "hub"
-          ],
+          "$ref": "#/$defs/ProtocolRole"
+        },
+        "type": {
+          "const": "hello_ack",
           "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "protocolVersion",
+        "role",
+        "capabilities",
+        "epochId"
+      ],
+      "type": "object"
+    },
+    "HelloFrame": {
+      "$id": "#/$defs/HelloFrame",
+      "additionalProperties": false,
+      "properties": {
+        "capabilities": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "deviceId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "protocolVersion": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "role": {
+          "$ref": "#/$defs/ProtocolRole"
         },
         "type": {
           "const": "hello",
@@ -37,16 +190,263 @@
       ],
       "type": "object"
     },
+    "JsonValue": {
+      "$id": "#/$defs/JsonValue",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "items": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "type": "array"
+        },
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      ]
+    },
+    "KotoError": {
+      "$id": "#/$defs/KotoError",
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/KotoErrorCode"
+        },
+        "details": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "message": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "retryable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "retryable"
+      ],
+      "type": "object"
+    },
+    "KotoErrorCode": {
+      "$id": "#/$defs/KotoErrorCode",
+      "enum": [
+        "protocol_incompatible",
+        "protocol_error",
+        "slow_consumer",
+        "resync_required",
+        "machine_disconnected",
+        "already_resolved",
+        "unauthorized",
+        "forbidden",
+        "not_found",
+        "invalid_request",
+        "timeout",
+        "rate_limited",
+        "conflict",
+        "internal_error"
+      ],
+      "type": "string"
+    },
     "ProtocolRole": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "#/$defs/ProtocolRole",
       "enum": [
         "client",
         "machine",
         "hub"
       ],
       "type": "string"
+    },
+    "ReqFrame": {
+      "$id": "#/$defs/ReqFrame",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "clientActionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "method": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "params": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "type": {
+          "const": "req",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "method"
+      ],
+      "type": "object"
+    },
+    "ResFrame": {
+      "$id": "#/$defs/ResFrame",
+      "additionalProperties": false,
+      "properties": {
+        "error": {
+          "$ref": "#/$defs/KotoError"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "$ref": "#/$defs/JsonValue"
+        },
+        "type": {
+          "const": "res",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "ok"
+      ],
+      "type": "object"
+    },
+    "SubFrame": {
+      "$id": "#/$defs/SubFrame",
+      "additionalProperties": false,
+      "properties": {
+        "afterSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "channel": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "excludeMachineIds": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "sub",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "channel"
+      ],
+      "type": "object"
+    },
+    "UnsubFrame": {
+      "$id": "#/$defs/UnsubFrame",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "unsub",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "type": "object"
+    },
+    "WireFrame": {
+      "$id": "#/$defs/WireFrame",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/HelloFrame"
+        },
+        {
+          "$ref": "#/$defs/HelloAckFrame"
+        },
+        {
+          "$ref": "#/$defs/ReqFrame"
+        },
+        {
+          "$ref": "#/$defs/ResFrame"
+        },
+        {
+          "$ref": "#/$defs/SubFrame"
+        },
+        {
+          "$ref": "#/$defs/UnsubFrame"
+        },
+        {
+          "$ref": "#/$defs/EventFrame"
+        },
+        {
+          "$ref": "#/$defs/EphemeralFrame"
+        }
+      ]
     }
   },
+  "$ref": "#/$defs/WireFrame",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "protocolVersion": 1,
   "title": "KotoProtocol"
 }
