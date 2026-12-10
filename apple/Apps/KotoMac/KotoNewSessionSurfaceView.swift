@@ -15,7 +15,7 @@ struct KotoNewSessionSurfaceView: View {
                         .font(.system(size: 24, weight: .semibold))
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
 
-                    Text("选择已登记的本机 Project，在下方输入首条指令即可启动 Antigravity 实时对话。")
+                    Text("选择已登记的本机 Project 与执行 Harness，在下方输入首条指令即可启动实时对话。")
                         .font(KotoDesignTokens.Typography.body)
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                 }
@@ -102,6 +102,7 @@ struct KotoNewSessionSurfaceView: View {
 
                     HStack(spacing: KotoDesignTokens.Spacing.sm) {
                         harnessOption(.antigravity)
+                        harnessOption(.codex)
                         harnessOption(.acp)
                     }
                 }

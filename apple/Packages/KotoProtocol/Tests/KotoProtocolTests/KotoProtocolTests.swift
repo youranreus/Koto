@@ -35,12 +35,20 @@ private struct GoldenVectorsFile: Decodable {
         let snapshot: KotoJSONValue
     }
 
+    struct SessionRichEventsVectors: Decodable {
+        let planUpdated: KotoJSONValue
+        let telemetryUpdated: KotoJSONValue
+        let diffUpdated: KotoJSONValue
+        let steeredUserMessage: KotoJSONValue
+    }
+
     let frames: [FrameVector]
     let errors: [ErrorVector]
     let unknownEnumVectors: [UnknownEnumVector]
     let machineDirectorySnapshots: [MachineDirectorySnapshotVector]
     let resyncPayloads: [ResyncPayloadVector]
     let sessionSnapshots: [SessionSnapshotVector]
+    let sessionRichEvents: SessionRichEventsVectors
 }
 
 private func findFixtureURL(startingAt filePath: String) throws -> URL {
@@ -250,4 +258,36 @@ private func reencodeAsJSONValue<T: Encodable>(_ value: T) throws -> KotoJSONVal
     #expect(try decoder.decode(KotoRuntimeRequestKind.self, from: Data("\"custom_prompt\"".utf8)) == .unknown("custom_prompt"))
     #expect(try decoder.decode(KotoRuntimeRequestStatus.self, from: Data("\"expired\"".utf8)) == .unknown("expired"))
     #expect(try decoder.decode(KotoRuntimeRequestDecision.self, from: Data("\"acceptForProject\"".utf8)) == .unknown("acceptForProject"))
+    #expect(try decoder.decode(KotoPlanStepStatus.self, from: Data("\"blocked\"".utf8)) == .unknown("blocked"))
+    #expect(try decoder.decode(KotoDiffFileStatus.self, from: Data("\"copied\"".utf8)) == .unknown("copied"))
+}
+
+@Test func goldenVectorRichSessionEventsRoundTripLosslessly() throws {
+    let vectors = try loadGoldenVectors()
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
+
+    let planData = try encoder.encode(vectors.sessionRichEvents.planUpdated)
+    let plan = try decoder.decode(KotoSessionPlanUpdatedPayload.self, from: planData)
+    #expect(try reencodeAsJSONValue(plan) == vectors.sessionRichEvents.planUpdated)
+    #expect(plan.steps.count == 3)
+    #expect(plan.steps[1].status == .inProgress)
+
+    let telemetryData = try encoder.encode(vectors.sessionRichEvents.telemetryUpdated)
+    let telemetry = try decoder.decode(KotoSessionTelemetryUpdatedPayload.self, from: telemetryData)
+    #expect(try reencodeAsJSONValue(telemetry) == vectors.sessionRichEvents.telemetryUpdated)
+    #expect(telemetry.tokenUsage?.totalTokens == 12450)
+    #expect(telemetry.quota?.primary?.usedPercent == 24.5)
+
+    let diffData = try encoder.encode(vectors.sessionRichEvents.diffUpdated)
+    let diff = try decoder.decode(KotoSessionDiffUpdatedPayload.self, from: diffData)
+    #expect(try reencodeAsJSONValue(diff) == vectors.sessionRichEvents.diffUpdated)
+    #expect(diff.files.count == 2)
+    #expect(diff.totalAdditions == 194)
+    #expect(diff.totalDeletions == 2)
+
+    let steeredData = try encoder.encode(vectors.sessionRichEvents.steeredUserMessage)
+    let steered = try decoder.decode(KotoSessionUserMessagePayload.self, from: steeredData)
+    #expect(try reencodeAsJSONValue(steered) == vectors.sessionRichEvents.steeredUserMessage)
+    #expect(steered.steered == true)
 }

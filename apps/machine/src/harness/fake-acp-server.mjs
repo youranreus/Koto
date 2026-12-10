@@ -71,6 +71,15 @@ async function handlePrompt(id, params) {
       return;
     }
 
+    if (promptText.includes("FAIL_TURN")) {
+      send({
+        jsonrpc: "2.0",
+        id,
+        error: { code: -32000, message: "Simulated ACP model failure" },
+      });
+      return;
+    }
+
     if (promptText.includes("ECHO_ENV:")) {
       const envKey = promptText.split("ECHO_ENV:")[1]?.trim() ?? "";
       const val = process.env[envKey] ?? "";

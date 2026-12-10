@@ -48,19 +48,30 @@ export {
 export {
   type HarnessAdapter,
   type HarnessCreateSessionInput,
+  type HarnessDiffUpdate,
   type HarnessExternalSessionInfo,
   type HarnessPermissionDecision,
   type HarnessPermissionHandler,
   type HarnessPermissionOption,
   type HarnessPermissionRequest,
+  type HarnessPlanUpdate,
   HarnessProcessCrashError,
   type HarnessPromptCallbacks,
   type HarnessPromptInput,
   type HarnessPromptResult,
   type HarnessResumeSessionInput,
   type HarnessSessionHandle,
+  type HarnessTelemetryUpdate,
   type HarnessToolCallUpdate,
 } from "./harness/adapter.ts";
+export {
+  CodexHarnessAdapter,
+  type CodexHarnessAdapterOptions,
+  createDefaultCodexCapabilities,
+  DEFAULT_CODEX_ARGS,
+  DEFAULT_CODEX_COMMAND,
+} from "./harness/codex-adapter.ts";
+export { parseUnifiedDiffSummary } from "./harness/codex-protocol.ts";
 export {
   DEFAULT_STREAM_THROTTLE_INTERVAL_MS,
   DEFAULT_STREAM_THROTTLE_MAX_BYTES,

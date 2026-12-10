@@ -77,6 +77,7 @@ import {
 } from "./fs-atomic.ts";
 import { AcpHarnessAdapter, type AcpHarnessAdapterOptions } from "./harness/acp-adapter.ts";
 import type { HarnessAdapter, HarnessPermissionHandler } from "./harness/adapter.ts";
+import { CodexHarnessAdapter, type CodexHarnessAdapterOptions } from "./harness/codex-adapter.ts";
 import { SingleInstanceLock } from "./instance-lock.ts";
 import { ensureMachineDirectories, type MachinePaths, resolveMachinePaths } from "./paths.ts";
 import { deriveGitProjectMetadata } from "./repo-identity.ts";
@@ -90,6 +91,7 @@ export const MACHINE_DAEMON_CAPABILITIES = [
   "projects",
   "sessions",
   "acp",
+  "codex",
   "runtime-requests",
 ] as const;
 
@@ -109,6 +111,7 @@ export interface MachineDaemonOptions {
   readonly streamThrottleIntervalMs?: number;
   readonly streamThrottleMaxBytes?: number;
   readonly acpOptions?: Omit<AcpHarnessAdapterOptions, "getEnv">;
+  readonly codexOptions?: Omit<CodexHarnessAdapterOptions, "getEnv">;
   readonly harnessAdapters?: ReadonlyMap<HarnessId, HarnessAdapter>;
   readonly onPermissionRequest?: (
     sessionId: string,
@@ -366,6 +369,16 @@ export class MachineDaemon {
           new AcpHarnessAdapter({
             harnessId: "acp",
             ...this.options.acpOptions,
+            getEnv: () => this.getChildProcessEnv(),
+          }),
+        );
+      }
+      if (!adapters.has("codex")) {
+        adapters.set(
+          "codex",
+          new CodexHarnessAdapter({
+            harnessId: "codex",
+            ...this.options.codexOptions,
             getEnv: () => this.getChildProcessEnv(),
           }),
         );

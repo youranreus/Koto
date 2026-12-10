@@ -5,9 +5,11 @@ import { describe, expect, it } from "vitest";
 import {
   codingSessionSchema,
   codingSessionStatusSchema,
+  diffFileStatusSchema,
   harnessCapabilitiesSchema,
   harnessIdSchema,
   interactionModeSchema,
+  planStepStatusSchema,
   runtimeRequestDecisionSchema,
   runtimeRequestKindSchema,
   runtimeRequestSchema,
@@ -16,9 +18,11 @@ import {
   sessionCancelResultSchema,
   sessionCreateParamsSchema,
   sessionCreateResultSchema,
+  sessionDiffUpdatedPayloadSchema,
   sessionEphemeralEventTypeSchema,
   sessionEventTypeSchema,
   sessionOriginSchema,
+  sessionPlanUpdatedPayloadSchema,
   sessionPromptParamsSchema,
   sessionPromptResultSchema,
   sessionResyncRequiredPayloadSchema,
@@ -27,6 +31,8 @@ import {
   sessionSnapshotSchema,
   sessionStrategyUpdateParamsSchema,
   sessionSubscribeAckResultSchema,
+  sessionTelemetryUpdatedPayloadSchema,
+  sessionUserMessagePayloadSchema,
   toolCallStatusSchema,
   turnDraftSnapshotPayloadSchema,
   turnStatusSchema,
@@ -34,6 +40,12 @@ import {
 
 interface SessionGoldenVectors {
   sessionSnapshots: Array<{ name: string; snapshot: unknown }>;
+  sessionRichEvents: {
+    planUpdated: unknown;
+    telemetryUpdated: unknown;
+    diffUpdated: unknown;
+    steeredUserMessage: unknown;
+  };
 }
 
 const fixturesPath = resolve(
@@ -245,5 +257,36 @@ describe("@koto/protocol Coding Session, strategy, and streaming schemas", () =>
       interactionMode: "plan",
     });
     expect(strategyParams.runtimeMode).toBe("auto-accept-edits");
+  });
+
+  it("validates Todo/Plan, Context/Quota Telemetry, Diff Summary, and steered user message golden vectors", () => {
+    expect(sessionEventTypeSchema.parse("session.plan.updated")).toBe("session.plan.updated");
+    expect(sessionEventTypeSchema.parse("session.telemetry.updated")).toBe(
+      "session.telemetry.updated",
+    );
+    expect(sessionEventTypeSchema.parse("session.diff.updated")).toBe("session.diff.updated");
+    expect(planStepStatusSchema.parse("in_progress")).toBe("in_progress");
+    expect(diffFileStatusSchema.parse("renamed")).toBe("renamed");
+
+    const vectors = JSON.parse(readFileSync(fixturesPath, "utf8")) as SessionGoldenVectors;
+    const plan = sessionPlanUpdatedPayloadSchema.parse(vectors.sessionRichEvents.planUpdated);
+    expect(plan.steps).toHaveLength(3);
+    expect(plan.steps[1]?.status).toBe("in_progress");
+
+    const telemetry = sessionTelemetryUpdatedPayloadSchema.parse(
+      vectors.sessionRichEvents.telemetryUpdated,
+    );
+    expect(telemetry.tokenUsage?.totalTokens).toBe(12450);
+    expect(telemetry.quota?.primary?.usedPercent).toBe(24.5);
+
+    const diff = sessionDiffUpdatedPayloadSchema.parse(vectors.sessionRichEvents.diffUpdated);
+    expect(diff.files).toHaveLength(2);
+    expect(diff.totalAdditions).toBe(194);
+    expect(diff.totalDeletions).toBe(2);
+
+    const steered = sessionUserMessagePayloadSchema.parse(
+      vectors.sessionRichEvents.steeredUserMessage,
+    );
+    expect(steered.steered).toBe(true);
   });
 });

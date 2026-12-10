@@ -292,7 +292,12 @@ public final class KotoStore {
                 clientActionId: clientActionId
             )
             var updatedDetail = sessionDetailsById[sessionId] ?? SessionDetailState(sessionId: sessionId)
-            if result.queued {
+            if result.steered == true {
+                // Native mid-turn steer continues the existing active turn in place without queueing.
+                if updatedDetail.activeTurn == nil {
+                    updatedDetail.activeTurn = result.turn
+                }
+            } else if result.queued {
                 if !updatedDetail.queuedTurns.contains(where: { $0.turnId == result.turn.turnId }) {
                     updatedDetail.queuedTurns.append(result.turn)
                 }
@@ -944,6 +949,31 @@ public final class KotoStore {
                 kind: .toolCall(payload.toolCall)
             )
             upsertTranscriptEntry(entry, into: &detail)
+
+        case .sessionPlanUpdated:
+            guard let payload = try? KotoJSONCodec.decode(KotoSessionPlanUpdatedPayload.self, from: frame.payload) else {
+                return
+            }
+            detail.latestPlan = payload
+
+        case .sessionDiffUpdated:
+            guard let payload = try? KotoJSONCodec.decode(KotoSessionDiffUpdatedPayload.self, from: frame.payload) else {
+                return
+            }
+            detail.latestDiff = payload
+
+        case .sessionTelemetryUpdated:
+            guard let payload = try? KotoJSONCodec.decode(KotoSessionTelemetryUpdatedPayload.self, from: frame.payload) else {
+                return
+            }
+            let existing = detail.latestTelemetry
+            detail.latestTelemetry = KotoSessionTelemetryUpdatedPayload(
+                sessionId: payload.sessionId,
+                turnId: payload.turnId ?? existing?.turnId,
+                tokenUsage: payload.tokenUsage ?? existing?.tokenUsage,
+                quota: payload.quota ?? existing?.quota,
+                updatedAt: payload.updatedAt
+            )
 
         case .sessionRuntimeRequestCreated:
             guard let payload = try? KotoJSONCodec.decode(KotoSessionRuntimeRequestCreatedPayload.self, from: frame.payload) else {

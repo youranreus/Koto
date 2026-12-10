@@ -26,9 +26,12 @@ import {
   type SessionTurn,
   sessionCancelResultSchema,
   sessionCreateResultSchema,
+  sessionDiffUpdatedPayloadSchema,
+  sessionPlanUpdatedPayloadSchema,
   sessionPromptResultSchema,
   sessionSnapshotSchema,
   sessionStrategyUpdateResultSchema,
+  sessionTelemetryUpdatedPayloadSchema,
   type ToolCallSummary,
   type TurnDraftSnapshotPayload,
   toolCallSummarySchema,
@@ -557,6 +560,7 @@ export class SessionManager {
           sessionId: session.sessionId,
           turn: activeTurn,
           queued: false,
+          steered: true,
           epochId: this.store.getEpochId(),
           sessionSeq: steeredEv.seq,
         });
@@ -1343,6 +1347,53 @@ export class SessionManager {
           },
           onToolCallUpdate: (toolCall) => {
             this.handleToolCallEvent(draft, toolCall, true);
+          },
+          onPlanUpdate: (update) => {
+            const payload = sessionPlanUpdatedPayloadSchema.parse({
+              sessionId: session.sessionId,
+              turnId: turn.turnId,
+              ...(update.explanation !== undefined ? { explanation: update.explanation } : {}),
+              steps: update.steps,
+              updatedAt: new Date().toISOString(),
+            });
+            const ev = this.store.appendSessionEvent(
+              session.sessionId,
+              "session.plan.updated",
+              payload as unknown as JsonObject,
+            );
+            this.onSessionEvent(session.sessionId, ev);
+          },
+          onDiffUpdate: (update) => {
+            const payload = sessionDiffUpdatedPayloadSchema.parse({
+              sessionId: session.sessionId,
+              turnId: turn.turnId,
+              diffHash: update.diffHash,
+              files: update.files,
+              totalAdditions: update.totalAdditions,
+              totalDeletions: update.totalDeletions,
+              updatedAt: new Date().toISOString(),
+            });
+            const ev = this.store.appendSessionEvent(
+              session.sessionId,
+              "session.diff.updated",
+              payload as unknown as JsonObject,
+            );
+            this.onSessionEvent(session.sessionId, ev);
+          },
+          onTelemetryUpdate: (update) => {
+            const payload = sessionTelemetryUpdatedPayloadSchema.parse({
+              sessionId: session.sessionId,
+              turnId: turn.turnId,
+              ...(update.tokenUsage !== undefined ? { tokenUsage: update.tokenUsage } : {}),
+              ...(update.quota !== undefined ? { quota: update.quota } : {}),
+              updatedAt: new Date().toISOString(),
+            });
+            const ev = this.store.appendSessionEvent(
+              session.sessionId,
+              "session.telemetry.updated",
+              payload as unknown as JsonObject,
+            );
+            this.onSessionEvent(session.sessionId, ev);
           },
           onPermissionRequest: (req) =>
             permissionHandler !== undefined

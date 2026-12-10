@@ -1,0 +1,619 @@
+#!/usr/bin/env node
+/**
+ * Fake Codex app-server (v2 NDJSON stdio JSON-RPC 2.0) for Koto Machine integration
+ * and cross-adapter contract conformance tests.
+ *
+ * Implements:
+ *   initialize, initialized, thread/start, thread/resume, thread/list,
+ *   turn/start, turn/steer, turn/interrupt,
+ *   notifications: turn/started, turn/completed, turn/plan/updated, turn/diff/updated,
+ *     thread/tokenUsage/updated, account/rateLimits/updated,
+ *     item/started, item/completed, item/agentMessage/delta, item/reasoning/summaryTextDelta,
+ *   server requests: item/commandExecution/requestApproval, item/fileChange/requestApproval,
+ *     item/tool/requestUserInput, mcpServer/elicitation/request.
+ */
+import readline from "node:readline";
+
+const threads = new Map();
+const activeTurns = new Map(); // threadId -> { turnId, cancel: () => void, steeredInputs: string[] }
+let nextThreadNum = 1;
+let nextTurnNum = 1;
+let nextServerReqId = 2000;
+const pendingServerRequests = new Map();
+
+function send(msg) {
+  process.stdout.write(`${JSON.stringify(msg)}\n`);
+}
+
+function notify(method, params) {
+  send({ jsonrpc: "2.0", method, params });
+}
+
+function requestClient(method, params) {
+  const id = nextServerReqId++;
+  return new Promise((resolve, reject) => {
+    pendingServerRequests.set(id, { resolve, reject });
+    send({ jsonrpc: "2.0", id, method, params });
+  });
+}
+
+function sleep(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function extractPromptText(input) {
+  if (!Array.isArray(input)) {
+    return "";
+  }
+  return input
+    .map((item) => (item?.type === "text" && typeof item.text === "string" ? item.text : ""))
+    .join("\n");
+}
+
+async function runTurn(threadId, turnId, promptText, controller, turnState) {
+  try {
+    notify("turn/started", {
+      threadId,
+      turn: { id: turnId, status: "inProgress", error: null },
+    });
+
+    if (promptText.includes("CRASH_NOW")) {
+      notify("item/agentMessage/delta", {
+        threadId,
+        turnId,
+        itemId: "msg-crash-1",
+        delta: "partial-before-crash",
+      });
+      await sleep(20);
+      process.exit(42);
+      return;
+    }
+
+    if (promptText.includes("FAIL_TURN")) {
+      notify("turn/completed", {
+        threadId,
+        turn: {
+          id: turnId,
+          status: "failed",
+          error: { message: "Simulated Codex model failure" },
+        },
+      });
+      return;
+    }
+
+    if (promptText.includes("CRASH_DURING_PERMISSION")) {
+      void requestClient("item/commandExecution/requestApproval", {
+        kind: "command",
+        threadId,
+        turnId,
+        itemId: "cmd-crash-1",
+        startedAtMs: Date.now(),
+        environmentId: null,
+        command: "crash",
+        reason: "Simulated crash during approval",
+      });
+      await sleep(150);
+      process.exit(42);
+      return;
+    }
+
+    if (promptText.includes("PERMISSION_TWICE")) {
+      const first = await requestClient("item/commandExecution/requestApproval", {
+        kind: "command",
+        threadId,
+        turnId,
+        itemId: "cmd-twice-1",
+        startedAtMs: Date.now(),
+        environmentId: null,
+        command: "echo step-1",
+        reason: "First command approval",
+      });
+      const second = await requestClient("item/commandExecution/requestApproval", {
+        kind: "command",
+        threadId,
+        turnId,
+        itemId: "cmd-twice-2",
+        startedAtMs: Date.now(),
+        environmentId: null,
+        command: "echo step-1",
+        reason: "Second command approval",
+      });
+      notify("item/agentMessage/delta", {
+        threadId,
+        turnId,
+        itemId: "msg-perm-twice",
+        delta: `PERMISSION_1=${first?.decision ?? "cancel"};PERMISSION_2=${second?.decision ?? "cancel"}`,
+      });
+      notify("turn/completed", {
+        threadId,
+        turn: { id: turnId, status: "completed", error: null },
+      });
+      return;
+    }
+
+    if (promptText.includes("FILE_APPROVAL")) {
+      const resp = await requestClient("item/fileChange/requestApproval", {
+        threadId,
+        turnId,
+        itemId: "file-change-1",
+        startedAtMs: Date.now(),
+        reason: "Apply edit to src/index.ts",
+        grantRoot: "/tmp/repo",
+      });
+      notify("item/agentMessage/delta", {
+        threadId,
+        turnId,
+        itemId: "msg-file-approval",
+        delta: `FILE_APPROVAL=${resp?.decision ?? "cancel"}`,
+      });
+      notify("turn/completed", {
+        threadId,
+        turn: { id: turnId, status: "completed", error: null },
+      });
+      return;
+    }
+
+    if (promptText.includes("ELICITATION")) {
+      const resp = await requestClient("mcpServer/elicitation/request", {
+        threadId,
+        turnId,
+        serverName: "deploy-mcp",
+        environmentId: null,
+        mode: "form",
+        message: "Select target environment",
+        requestedSchema: {
+          type: "object",
+          properties: { env: { type: "string", enum: ["staging", "production"] } },
+        },
+        _meta: null,
+      });
+      notify("item/agentMessage/delta", {
+        threadId,
+        turnId,
+        itemId: "msg-elicit",
+        delta: `ELICITATION_OUTCOME=${JSON.stringify(resp)}`,
+      });
+      notify("turn/completed", {
+        threadId,
+        turn: { id: turnId, status: "completed", error: null },
+      });
+      return;
+    }
+
+    if (promptText.includes("PERMISSION")) {
+      const resp = await requestClient("item/commandExecution/requestApproval", {
+        kind: "command",
+        threadId,
+        turnId,
+        itemId: "cmd-perm-1",
+        startedAtMs: Date.now(),
+        environmentId: null,
+        command: "rm -rf /tmp/demo",
+        reason: "Confirm shell execution",
+      });
+      notify("item/agentMessage/delta", {
+        threadId,
+        turnId,
+        itemId: "msg-perm",
+        delta: `PERMISSION_OUTCOME=${resp?.decision ?? "cancel"}`,
+      });
+      notify("turn/completed", {
+        threadId,
+        turn: { id: turnId, status: "completed", error: null },
+      });
+      return;
+    }
+
+    if (promptText.includes("RICH_EVENTS")) {
+      notify("turn/plan/updated", {
+        threadId,
+        turnId,
+        explanation: "Executing Codex plan",
+        plan: [
+          { step: "Inspect codebase", status: "completed" },
+          { step: "Implement adapter", status: "inProgress" },
+          { step: "Run tests", status: "pending" },
+        ],
+      });
+      notify("turn/diff/updated", {
+        threadId,
+        turnId,
+        diff: [
+          "diff --git a/src/codex.ts b/src/codex.ts",
+          "new file mode 100644",
+          "--- /dev/null",
+          "+++ b/src/codex.ts",
+          "@@ -0,0 +1,2 @@",
+          "+export const codex = true;",
+          "+export const version = 2;",
+          "diff --git a/src/app.ts b/src/app.ts",
+          "--- a/src/app.ts",
+          "+++ b/src/app.ts",
+          "@@ -1,2 +1,2 @@",
+          "-const oldVal = 1;",
+          "+const newVal = 2;",
+        ].join("\n"),
+      });
+      notify("thread/tokenUsage/updated", {
+        threadId,
+        turnId,
+        tokenUsage: {
+          total: {
+            totalTokens: 5400,
+            inputTokens: 4000,
+            cachedInputTokens: 1500,
+            cacheWriteInputTokens: 0,
+            outputTokens: 1400,
+            reasoningOutputTokens: 300,
+          },
+          last: {
+            totalTokens: 5400,
+            inputTokens: 4000,
+            cachedInputTokens: 1500,
+            cacheWriteInputTokens: 0,
+            outputTokens: 1400,
+            reasoningOutputTokens: 300,
+          },
+          modelContextWindow: 200000,
+        },
+      });
+      notify("account/rateLimits/updated", {
+        rateLimits: {
+          limitId: "codex-pro",
+          limitName: "Codex Pro",
+          planType: "pro",
+          primary: {
+            usedPercent: 18.5,
+            windowDurationMins: 300,
+            resetsAt: 1796914800,
+          },
+          secondary: null,
+        },
+      });
+      notify("item/agentMessage/delta", {
+        threadId,
+        turnId,
+        itemId: "msg-rich-1",
+        delta: "rich-events-complete",
+      });
+      notify("turn/completed", {
+        threadId,
+        turn: { id: turnId, status: "completed", error: null },
+      });
+      return;
+    }
+
+    if (promptText.includes("SLOW_STREAM")) {
+      notify("item/reasoning/summaryTextDelta", {
+        threadId,
+        turnId,
+        itemId: "reason-slow-1",
+        delta: "Thinking deeply...",
+        summaryIndex: 0,
+      });
+      notify("item/started", {
+        threadId,
+        turnId,
+        startedAtMs: Date.now(),
+        item: {
+          type: "commandExecution",
+          id: "cmd-slow-1",
+          command: "ls -la",
+          status: "inProgress",
+        },
+      });
+
+      const chunks = ["chunk-1 ", "chunk-2 ", "chunk-3 ", "chunk-4 ", "chunk-5"];
+      for (const part of chunks) {
+        if (controller.signal.aborted) {
+          notify("turn/completed", {
+            threadId,
+            turn: { id: turnId, status: "interrupted", error: null },
+          });
+          return;
+        }
+        notify("item/agentMessage/delta", {
+          threadId,
+          turnId,
+          itemId: "msg-slow-1",
+          delta: part,
+        });
+        await sleep(90, controller.signal);
+      }
+
+      if (controller.signal.aborted) {
+        notify("turn/completed", {
+          threadId,
+          turn: { id: turnId, status: "interrupted", error: null },
+        });
+        return;
+      }
+
+      if (turnState.steeredInputs.length > 0) {
+        notify("item/agentMessage/delta", {
+          threadId,
+          turnId,
+          itemId: "msg-slow-1",
+          delta: ` [steered: ${turnState.steeredInputs.join(" | ")}]`,
+        });
+      }
+
+      notify("item/completed", {
+        threadId,
+        turnId,
+        completedAtMs: Date.now(),
+        item: {
+          type: "commandExecution",
+          id: "cmd-slow-1",
+          command: "ls -la",
+          status: "completed",
+          exitCode: 0,
+          aggregatedOutput: "ok",
+        },
+      });
+      notify("turn/completed", {
+        threadId,
+        turn: { id: turnId, status: "completed", error: null },
+      });
+      return;
+    }
+
+    // Default fast turn with reasoning + tool item + message deltas
+    notify("item/reasoning/summaryTextDelta", {
+      threadId,
+      turnId,
+      itemId: "reason-1",
+      delta: `Plan for: ${promptText}`,
+      summaryIndex: 0,
+    });
+    notify("item/started", {
+      threadId,
+      turnId,
+      startedAtMs: Date.now(),
+      item: {
+        type: "commandExecution",
+        id: "tc-1",
+        command: "cat index.ts",
+        status: "inProgress",
+      },
+    });
+    notify("item/completed", {
+      threadId,
+      turnId,
+      completedAtMs: Date.now(),
+      item: {
+        type: "commandExecution",
+        id: "tc-1",
+        command: "cat index.ts",
+        status: "completed",
+        exitCode: 0,
+        aggregatedOutput: "42 lines",
+      },
+    });
+
+    const meta = threads.get(threadId);
+    const resumedTag = meta?.resumed ? "[resumed] " : "";
+    notify("item/agentMessage/delta", {
+      threadId,
+      turnId,
+      itemId: "msg-1",
+      delta: `${resumedTag}Reply: `,
+    });
+    notify("item/agentMessage/delta", {
+      threadId,
+      turnId,
+      itemId: "msg-1",
+      delta: promptText,
+    });
+    notify("turn/completed", {
+      threadId,
+      turn: { id: turnId, status: "completed", error: null },
+    });
+  } finally {
+    const current = activeTurns.get(threadId);
+    if (current?.turnId === turnId) {
+      activeTurns.delete(threadId);
+    }
+  }
+}
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Number.POSITIVE_INFINITY });
+
+rl.on("line", (line) => {
+  const trimmed = line.trim();
+  if (!trimmed) {
+    return;
+  }
+  let msg;
+  try {
+    msg = JSON.parse(trimmed);
+  } catch {
+    return;
+  }
+
+  // Response from client to server request
+  if (msg.id !== undefined && msg.method === undefined) {
+    const entry = pendingServerRequests.get(msg.id);
+    if (entry) {
+      pendingServerRequests.delete(msg.id);
+      if (msg.error) {
+        entry.reject(new Error(msg.error.message ?? "Client error"));
+      } else {
+        entry.resolve(msg.result);
+      }
+    }
+    return;
+  }
+
+  const { id, method, params } = msg;
+
+  switch (method) {
+    case "initialize": {
+      send({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          userAgent: "fake-codex-app-server/0.175.0",
+          codexHome: "/tmp/.codex",
+          platformFamily: "unix",
+          platformOs: process.platform,
+        },
+      });
+      break;
+    }
+
+    case "initialized": {
+      // Notification; no response
+      break;
+    }
+
+    case "thread/start": {
+      const threadId = `fake-codex-thread-${nextThreadNum++}`;
+      const thread = {
+        id: threadId,
+        cwd: params?.cwd ?? process.cwd(),
+        name: null,
+        preview: "",
+        updatedAt: Math.floor(Date.now() / 1000),
+        resumed: false,
+      };
+      threads.set(threadId, thread);
+      send({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          thread,
+          model: "gpt-5.3-codex",
+          cwd: thread.cwd,
+        },
+      });
+      break;
+    }
+
+    case "thread/resume": {
+      const threadId = params?.threadId;
+      const thread = {
+        id: threadId,
+        cwd: params?.cwd ?? process.cwd(),
+        name: null,
+        preview: "",
+        updatedAt: Math.floor(Date.now() / 1000),
+        resumed: true,
+      };
+      threads.set(threadId, thread);
+      send({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          thread,
+          model: "gpt-5.3-codex",
+          cwd: thread.cwd,
+        },
+      });
+      break;
+    }
+
+    case "thread/list": {
+      send({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          data: [...threads.values()].map((t) => ({
+            id: t.id,
+            cwd: t.cwd,
+            name: t.name,
+            preview: t.preview,
+            updatedAt: t.updatedAt,
+          })),
+        },
+      });
+      break;
+    }
+
+    case "turn/start": {
+      const threadId = params?.threadId;
+      const turnId = `codex-turn-${nextTurnNum++}`;
+      const promptText = extractPromptText(params?.input);
+      const controller = new AbortController();
+      const turnState = {
+        turnId,
+        cancel: () => controller.abort(),
+        steeredInputs: [],
+      };
+      activeTurns.set(threadId, turnState);
+
+      send({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          turn: { id: turnId, status: "inProgress", error: null },
+        },
+      });
+
+      setImmediate(() => {
+        void runTurn(threadId, turnId, promptText, controller, turnState);
+      });
+      break;
+    }
+
+    case "turn/steer": {
+      const threadId = params?.threadId;
+      const expectedTurnId = params?.expectedTurnId;
+      const active = activeTurns.get(threadId);
+      if (!active || active.turnId !== expectedTurnId) {
+        send({
+          jsonrpc: "2.0",
+          id,
+          error: {
+            code: -32000,
+            message: `Active turn mismatch: expected ${expectedTurnId}, got ${active?.turnId ?? "none"}`,
+          },
+        });
+        break;
+      }
+      const steeredText = extractPromptText(params?.input);
+      active.steeredInputs.push(steeredText);
+      send({
+        jsonrpc: "2.0",
+        id,
+        result: { turnId: active.turnId },
+      });
+      break;
+    }
+
+    case "turn/interrupt": {
+      const threadId = params?.threadId;
+      const active = activeTurns.get(threadId);
+      if (active) {
+        active.cancel();
+      }
+      send({ jsonrpc: "2.0", id, result: {} });
+      break;
+    }
+
+    default: {
+      if (id !== undefined) {
+        send({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32601, message: `Method not found: ${method}` },
+        });
+      }
+      break;
+    }
+  }
+});

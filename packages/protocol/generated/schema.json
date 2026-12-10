@@ -195,6 +195,16 @@
       ],
       "type": "object"
     },
+    "DiffFileStatus": {
+      "$id": "#/$defs/DiffFileStatus",
+      "enum": [
+        "added",
+        "modified",
+        "deleted",
+        "renamed"
+      ],
+      "type": "string"
+    },
     "EnrollRole": {
       "$id": "#/$defs/EnrollRole",
       "enum": [
@@ -813,6 +823,15 @@
       "enum": [
         "up_to_date",
         "incremental"
+      ],
+      "type": "string"
+    },
+    "PlanStepStatus": {
+      "$id": "#/$defs/PlanStepStatus",
+      "enum": [
+        "pending",
+        "in_progress",
+        "completed"
       ],
       "type": "string"
     },
@@ -1516,6 +1535,89 @@
       ],
       "type": "object"
     },
+    "SessionDiffFileSummary": {
+      "$id": "#/$defs/SessionDiffFileSummary",
+      "additionalProperties": false,
+      "properties": {
+        "additions": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "deletions": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "previousPath": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/DiffFileStatus"
+        }
+      },
+      "required": [
+        "path",
+        "status",
+        "additions",
+        "deletions"
+      ],
+      "type": "object"
+    },
+    "SessionDiffUpdatedPayload": {
+      "$id": "#/$defs/SessionDiffUpdatedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "diffHash": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/SessionDiffFileSummary"
+          },
+          "type": "array"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "totalAdditions": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "totalDeletions": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "turnId",
+        "diffHash",
+        "files",
+        "totalAdditions",
+        "totalDeletions",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
     "SessionEphemeralEventType": {
       "$id": "#/$defs/SessionEphemeralEventType",
       "enum": [
@@ -1536,6 +1638,9 @@
         "session.thinking",
         "session.tool_call",
         "session.tool_call.updated",
+        "session.plan.updated",
+        "session.telemetry.updated",
+        "session.diff.updated",
         "session.runtime_request.created",
         "session.runtime_request.resolved",
         "session.strategy.updated",
@@ -1676,6 +1781,59 @@
       ],
       "type": "string"
     },
+    "SessionPlanStep": {
+      "$id": "#/$defs/SessionPlanStep",
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/PlanStepStatus"
+        },
+        "step": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "step",
+        "status"
+      ],
+      "type": "object"
+    },
+    "SessionPlanUpdatedPayload": {
+      "$id": "#/$defs/SessionPlanUpdatedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "explanation": {
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/SessionPlanStep"
+          },
+          "type": "array"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "turnId",
+        "steps",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
     "SessionPromptParams": {
       "$id": "#/$defs/SessionPromptParams",
       "additionalProperties": false,
@@ -1721,6 +1879,9 @@
           "minimum": 0,
           "type": "integer"
         },
+        "steered": {
+          "type": "boolean"
+        },
         "turn": {
           "$ref": "#/$defs/SessionTurn"
         }
@@ -1731,6 +1892,56 @@
         "queued",
         "epochId",
         "sessionSeq"
+      ],
+      "type": "object"
+    },
+    "SessionQuotaTelemetry": {
+      "$id": "#/$defs/SessionQuotaTelemetry",
+      "additionalProperties": false,
+      "properties": {
+        "limitId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "limitName": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "planType": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "primary": {
+          "$ref": "#/$defs/SessionRateLimitWindow"
+        },
+        "secondary": {
+          "$ref": "#/$defs/SessionRateLimitWindow"
+        }
+      },
+      "type": "object"
+    },
+    "SessionRateLimitWindow": {
+      "$id": "#/$defs/SessionRateLimitWindow",
+      "additionalProperties": false,
+      "properties": {
+        "resetsAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "usedPercent": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": "number"
+        },
+        "windowDurationMins": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "usedPercent"
       ],
       "type": "object"
     },
@@ -2103,6 +2314,36 @@
       ],
       "type": "object"
     },
+    "SessionTelemetryUpdatedPayload": {
+      "$id": "#/$defs/SessionTelemetryUpdatedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "quota": {
+          "$ref": "#/$defs/SessionQuotaTelemetry"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "tokenUsage": {
+          "$ref": "#/$defs/SessionTokenUsage"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
     "SessionThinkingPayload": {
       "$id": "#/$defs/SessionThinkingPayload",
       "additionalProperties": false,
@@ -2123,6 +2364,48 @@
         "sessionId",
         "turnId",
         "text"
+      ],
+      "type": "object"
+    },
+    "SessionTokenUsage": {
+      "$id": "#/$defs/SessionTokenUsage",
+      "additionalProperties": false,
+      "properties": {
+        "cachedInputTokens": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "inputTokens": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "modelContextWindow": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "outputTokens": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reasoningOutputTokens": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "totalTokens": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "totalTokens",
+        "inputTokens",
+        "outputTokens"
       ],
       "type": "object"
     },
@@ -2317,6 +2600,9 @@
         "sessionId": {
           "minLength": 1,
           "type": "string"
+        },
+        "steered": {
+          "type": "boolean"
         },
         "text": {
           "minLength": 1,

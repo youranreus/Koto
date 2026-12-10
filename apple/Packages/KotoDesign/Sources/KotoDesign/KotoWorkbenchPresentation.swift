@@ -224,6 +224,7 @@ public struct KotoComposerGateState: Sendable, Equatable {
     public let canSend: Bool
     public let isReadOnly: Bool
     public let willQueueNextTurn: Bool
+    public let willSteerActiveTurn: Bool
     public let offlineNotice: String?
     public let placeholder: String
 
@@ -231,12 +232,14 @@ public struct KotoComposerGateState: Sendable, Equatable {
         canSend: Bool,
         isReadOnly: Bool,
         willQueueNextTurn: Bool = false,
+        willSteerActiveTurn: Bool = false,
         offlineNotice: String?,
         placeholder: String
     ) {
         self.canSend = canSend
         self.isReadOnly = isReadOnly
         self.willQueueNextTurn = willQueueNextTurn
+        self.willSteerActiveTurn = willSteerActiveTurn
         self.offlineNotice = offlineNotice
         self.placeholder = placeholder
     }
@@ -268,12 +271,16 @@ public struct KotoComposerGateState: Sendable, Equatable {
         }
 
         let willQueueNextTurn: Bool
+        let willSteerActiveTurn: Bool
         let placeholder: String
         switch target {
         case .existingSession:
+            willSteerActiveTurn = isRunningTurn && supportsSteerTurn
             willQueueNextTurn = isRunningTurn && !supportsSteerTurn
             if isReadOnly {
                 placeholder = "本机 Machine 离线，输入内容将作为草稿保留…"
+            } else if willSteerActiveTurn {
+                placeholder = "回合执行中，输入消息将原地纠偏当前回合…"
             } else if willQueueNextTurn {
                 placeholder = queuedTurnCount > 0
                     ? "已有 \(queuedTurnCount) 条排队，继续输入将排队为下一轮…"
@@ -283,6 +290,7 @@ public struct KotoComposerGateState: Sendable, Equatable {
             }
         case .newSession(let projectId):
             willQueueNextTurn = false
+            willSteerActiveTurn = false
             if projectId == nil {
                 placeholder = "请先登记并选择本机 Project…"
             } else {
@@ -304,6 +312,7 @@ public struct KotoComposerGateState: Sendable, Equatable {
             canSend: canSend,
             isReadOnly: isReadOnly,
             willQueueNextTurn: willQueueNextTurn,
+            willSteerActiveTurn: willSteerActiveTurn,
             offlineNotice: offlineNotice,
             placeholder: placeholder
         )

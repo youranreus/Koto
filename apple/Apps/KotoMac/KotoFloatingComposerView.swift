@@ -97,7 +97,11 @@ struct KotoFloatingComposerView: View {
                                 ProgressView()
                                     .controlSize(.small)
                             } else {
-                                Image(systemName: gate.willQueueNextTurn ? "text.append" : "arrow.up")
+                                Image(
+                                    systemName: gate.willSteerActiveTurn
+                                        ? "arrow.turn.up.right"
+                                        : (gate.willQueueNextTurn ? "text.append" : "arrow.up")
+                                )
                                     .font(.system(size: 12.5, weight: .semibold))
                                     .foregroundStyle(gate.canSend ? .white : KotoDesignTokens.Colors.textTertiary)
                             }
@@ -231,7 +235,7 @@ struct KotoFloatingComposerView: View {
                 HStack(spacing: 4) {
                     ProgressView()
                         .controlSize(.mini)
-                    Text(model.supportsSteerTurn ? "执行中" : "执行中 · 可排队下一轮")
+                    Text(model.supportsSteerTurn ? "执行中 · 可原地纠偏" : "执行中 · 可排队下一轮")
                         .font(KotoDesignTokens.Typography.rowMeta)
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                 }
@@ -261,6 +265,9 @@ struct KotoFloatingComposerView: View {
     private func sendButtonHelp(gate: KotoComposerGateState) -> String {
         if gate.isReadOnly {
             return "本机 Machine 离线（只读）"
+        }
+        if gate.willSteerActiveTurn {
+            return "纠偏当前回合（⌘Return）"
         }
         if gate.willQueueNextTurn {
             return "排队为下一轮（⌘Return）"

@@ -77,6 +77,9 @@ export const SESSION_EVENT_TYPES = [
   "session.thinking",
   "session.tool_call",
   "session.tool_call.updated",
+  "session.plan.updated",
+  "session.telemetry.updated",
+  "session.diff.updated",
   "session.runtime_request.created",
   "session.runtime_request.resolved",
   "session.strategy.updated",
@@ -89,6 +92,14 @@ export const SESSION_EVENT_TYPES = [
 ] as const;
 export const sessionEventTypeSchema = z.enum(SESSION_EVENT_TYPES);
 export type SessionEventType = z.infer<typeof sessionEventTypeSchema>;
+
+export const PLAN_STEP_STATUSES = ["pending", "in_progress", "completed"] as const;
+export const planStepStatusSchema = z.enum(PLAN_STEP_STATUSES);
+export type PlanStepStatus = z.infer<typeof planStepStatusSchema>;
+
+export const DIFF_FILE_STATUSES = ["added", "modified", "deleted", "renamed"] as const;
+export const diffFileStatusSchema = z.enum(DIFF_FILE_STATUSES);
+export type DiffFileStatus = z.infer<typeof diffFileStatusSchema>;
 
 export const SESSION_EPHEMERAL_EVENT_TYPES = [
   "turn_draft_snapshot",
@@ -249,6 +260,7 @@ export const sessionUserMessagePayloadSchema = z.object({
   sessionId: nonEmptyString,
   turnId: nonEmptyString,
   text: nonEmptyString,
+  steered: z.boolean().optional(),
   clientActionId: nonEmptyString.optional(),
 });
 export type SessionUserMessagePayload = z.infer<typeof sessionUserMessagePayloadSchema>;
@@ -273,6 +285,76 @@ export const sessionToolCallPayloadSchema = z.object({
   toolCall: toolCallSummarySchema,
 });
 export type SessionToolCallPayload = z.infer<typeof sessionToolCallPayloadSchema>;
+
+export const sessionPlanStepSchema = z.object({
+  step: nonEmptyString,
+  status: planStepStatusSchema,
+});
+export type SessionPlanStep = z.infer<typeof sessionPlanStepSchema>;
+
+export const sessionPlanUpdatedPayloadSchema = z.object({
+  sessionId: nonEmptyString,
+  turnId: nonEmptyString,
+  explanation: z.string().optional(),
+  steps: z.array(sessionPlanStepSchema),
+  updatedAt: isoTimestamp,
+});
+export type SessionPlanUpdatedPayload = z.infer<typeof sessionPlanUpdatedPayloadSchema>;
+
+export const sessionTokenUsageSchema = z.object({
+  totalTokens: nonNegativeInt,
+  inputTokens: nonNegativeInt,
+  cachedInputTokens: nonNegativeInt.optional(),
+  outputTokens: nonNegativeInt,
+  reasoningOutputTokens: nonNegativeInt.optional(),
+  modelContextWindow: nonNegativeInt.optional(),
+});
+export type SessionTokenUsage = z.infer<typeof sessionTokenUsageSchema>;
+
+export const sessionRateLimitWindowSchema = z.object({
+  usedPercent: z.number().min(0).max(100),
+  windowDurationMins: nonNegativeInt.optional(),
+  resetsAt: isoTimestamp.optional(),
+});
+export type SessionRateLimitWindow = z.infer<typeof sessionRateLimitWindowSchema>;
+
+export const sessionQuotaTelemetrySchema = z.object({
+  limitId: nonEmptyString.optional(),
+  limitName: nonEmptyString.optional(),
+  planType: nonEmptyString.optional(),
+  primary: sessionRateLimitWindowSchema.optional(),
+  secondary: sessionRateLimitWindowSchema.optional(),
+});
+export type SessionQuotaTelemetry = z.infer<typeof sessionQuotaTelemetrySchema>;
+
+export const sessionTelemetryUpdatedPayloadSchema = z.object({
+  sessionId: nonEmptyString,
+  turnId: nonEmptyString.optional(),
+  tokenUsage: sessionTokenUsageSchema.optional(),
+  quota: sessionQuotaTelemetrySchema.optional(),
+  updatedAt: isoTimestamp,
+});
+export type SessionTelemetryUpdatedPayload = z.infer<typeof sessionTelemetryUpdatedPayloadSchema>;
+
+export const sessionDiffFileSummarySchema = z.object({
+  path: nonEmptyString,
+  previousPath: nonEmptyString.optional(),
+  status: diffFileStatusSchema,
+  additions: nonNegativeInt,
+  deletions: nonNegativeInt,
+});
+export type SessionDiffFileSummary = z.infer<typeof sessionDiffFileSummarySchema>;
+
+export const sessionDiffUpdatedPayloadSchema = z.object({
+  sessionId: nonEmptyString,
+  turnId: nonEmptyString,
+  diffHash: nonEmptyString,
+  files: z.array(sessionDiffFileSummarySchema),
+  totalAdditions: nonNegativeInt,
+  totalDeletions: nonNegativeInt,
+  updatedAt: isoTimestamp,
+});
+export type SessionDiffUpdatedPayload = z.infer<typeof sessionDiffUpdatedPayloadSchema>;
 
 export const sessionRuntimeRequestCreatedPayloadSchema = z.object({
   sessionId: nonEmptyString,
@@ -413,6 +495,7 @@ export const sessionPromptResultSchema = z.object({
   sessionId: nonEmptyString,
   turn: sessionTurnSchema,
   queued: z.boolean(),
+  steered: z.boolean().optional(),
   epochId: nonEmptyString,
   sessionSeq: nonNegativeInt,
 });

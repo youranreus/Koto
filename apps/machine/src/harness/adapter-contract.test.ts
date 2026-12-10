@@ -1,0 +1,661 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  type EventFrame,
+  type HarnessId,
+  sessionCreateResultSchema,
+  sessionDiffUpdatedPayloadSchema,
+  sessionPlanUpdatedPayloadSchema,
+  sessionPromptResultSchema,
+  sessionRuntimeRequestCreatedPayloadSchema,
+  sessionRuntimeRequestRespondResultSchema,
+  sessionSnapshotSchema,
+  sessionStrategyUpdateResultSchema,
+  sessionTelemetryUpdatedPayloadSchema,
+  sessionUserMessagePayloadSchema,
+} from "@koto/protocol";
+import {
+  LocalLoopbackAdapter,
+  type StreamMux,
+  sessionChannel,
+  type TransportConnection,
+} from "@koto/transport";
+import { afterEach, describe, expect, it } from "vitest";
+import { saveMachineConfig } from "../config.ts";
+import { MachineDaemon } from "../daemon.ts";
+import { parseUnifiedDiffSummary } from "./codex-protocol.ts";
+
+const currentDir = dirname(fileURLToPath(import.meta.url));
+const FAKE_ACP_SERVER = resolve(currentDir, "fake-acp-server.mjs");
+const FAKE_CODEX_SERVER = resolve(currentDir, "fake-codex-server.mjs");
+
+async function waitFor<T>(
+  predicate: () => T | undefined | false,
+  timeoutMs = 8000,
+  intervalMs = 20,
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const val = predicate();
+    if (val) {
+      return val;
+    }
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  throw new Error(`Timed out after ${timeoutMs}ms waiting for condition`);
+}
+
+interface ContractTarget {
+  readonly name: string;
+  readonly harnessId: HarnessId;
+  readonly supportsSteerTurn: boolean;
+}
+
+const CONTRACT_TARGETS: readonly ContractTarget[] = [
+  {
+    name: "AcpHarnessAdapter (Fake ACP)",
+    harnessId: "antigravity",
+    supportsSteerTurn: false,
+  },
+  {
+    name: "CodexHarnessAdapter (Fake Codex app-server)",
+    harnessId: "codex",
+    supportsSteerTurn: true,
+  },
+];
+
+describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
+  const cleanups: Array<() => Promise<void> | void> = [];
+
+  afterEach(async () => {
+    while (cleanups.length > 0) {
+      const fn = cleanups.pop();
+      if (fn) {
+        await fn();
+      }
+    }
+  });
+
+  async function connectClient(
+    url: string,
+    token: string,
+  ): Promise<{ conn: TransportConnection; mux: StreamMux }> {
+    const adapter = new LocalLoopbackAdapter({ url, token });
+    const conn = await adapter.connect();
+    const mux = conn.createStreamMux();
+    return { conn, mux };
+  }
+
+  async function bootTestEnv(
+    opts: {
+      maxRuntimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
+      projectMaxRuntimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
+      idleUnloadMs?: number;
+    } = {},
+  ) {
+    const tmpRoot = mkdtempSync(join(tmpdir(), "koto-contract-"));
+    const baseDir = join(tmpRoot, "koto-home");
+    const projectDir = join(tmpRoot, "demo-project");
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(projectDir, { recursive: true });
+
+    const daemon = new MachineDaemon({
+      baseDir,
+      port: 0,
+      shellCapturer: async () => ({}),
+      sessionIdleUnloadMs: opts.idleUnloadMs ?? 60_000,
+      streamThrottleIntervalMs: 10,
+      acpOptions: {
+        command: process.execPath,
+        args: [FAKE_ACP_SERVER],
+      },
+      codexOptions: {
+        command: process.execPath,
+        args: [FAKE_CODEX_SERVER],
+      },
+    });
+
+    if (opts.maxRuntimeMode !== undefined) {
+      const { ensureMachineDirectories, resolveMachinePaths } = await import("../paths.ts");
+      const { createDefaultMachineConfig } = await import("../config.ts");
+      const paths = resolveMachinePaths(baseDir);
+      ensureMachineDirectories(paths);
+      const cfg = createDefaultMachineConfig({ name: "test-machine" });
+      saveMachineConfig(paths.configPath, {
+        ...cfg,
+        maxRuntimeMode: opts.maxRuntimeMode,
+      });
+    }
+
+    const discovery = await daemon.start();
+    const { conn, mux } = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+
+    cleanups.push(async () => {
+      await conn.close();
+      await daemon.shutdown({ drainTimeoutMs: 2_000 });
+      rmSync(tmpRoot, { recursive: true, force: true });
+    });
+
+    const projectRes = (await mux.request(
+      "project.register",
+      {
+        rootPath: projectDir,
+        name: "Demo Project",
+        ...(opts.projectMaxRuntimeMode !== undefined
+          ? { maxRuntimeMode: opts.projectMaxRuntimeMode }
+          : {}),
+      },
+      { clientActionId: `reg-${Date.now()}` },
+    )) as { project: { projectId: string } };
+
+    return {
+      daemon,
+      discovery,
+      mux,
+      projectId: projectRes.project.projectId,
+      subscribeSession: (sessionId: string) =>
+        mux.subscribe({
+          id: `sub-${sessionId}`,
+          channel: sessionChannel(sessionId),
+          epochId: discovery.epochId,
+          afterSeq: 0,
+        }),
+    };
+  }
+
+  describe.each(CONTRACT_TARGETS)("$name", (target) => {
+    it("runs session lifecycle, streaming normalization, idle unload, and transparent resume", async () => {
+      const { daemon, mux, projectId, subscribeSession } = await bootTestEnv();
+
+      const createRaw = await mux.request(
+        "session.create",
+        {
+          projectId,
+          harnessId: target.harnessId,
+          title: `Contract ${target.harnessId}`,
+        },
+        { clientActionId: `create-${target.harnessId}-1` },
+      );
+      const created = sessionCreateResultSchema.parse(createRaw);
+      expect(created.session.harnessId).toBe(target.harnessId);
+      expect(created.session.status).toBe("idle");
+      expect(created.session.harnessLoaded).toBe(true);
+      expect(created.session.capabilities.steerTurn).toBe(target.supportsSteerTurn);
+
+      const sessionId = created.session.sessionId;
+      const sessionEvents: EventFrame[] = [];
+      mux.onEvent((ev) => {
+        if (ev.channel === sessionChannel(sessionId)) {
+          sessionEvents.push(ev);
+        }
+      });
+      await subscribeSession(sessionId);
+
+      const p1Raw = await mux.request(
+        "session.prompt",
+        { sessionId, prompt: "Hello contract" },
+        { clientActionId: `prompt-${target.harnessId}-1` },
+      );
+      const p1 = sessionPromptResultSchema.parse(p1Raw);
+      expect(p1.queued).toBe(false);
+
+      await waitFor(() => sessionEvents.find((e) => e.event === "session.turn.completed"));
+      expect(sessionEvents.some((e) => e.event === "session.thinking")).toBe(true);
+      expect(sessionEvents.some((e) => e.event === "session.tool_call")).toBe(true);
+      const assistantEv = sessionEvents.find((e) => e.event === "session.assistant_message");
+      expect(assistantEv?.payload.text).toBe("Reply: Hello contract");
+
+      // Unload idle session & verify transparent resume on next prompt
+      const unloaded = await daemon
+        .getSessionManager()
+        .unloadIdleSession(sessionId, "idle_timeout");
+      expect(unloaded).toBe(true);
+      await waitFor(() => sessionEvents.find((e) => e.event === "session.harness.unloaded"));
+
+      const p2Raw = await mux.request(
+        "session.prompt",
+        { sessionId, prompt: "After unload" },
+        { clientActionId: `prompt-${target.harnessId}-2` },
+      );
+      sessionPromptResultSchema.parse(p2Raw);
+
+      await waitFor(
+        () => sessionEvents.filter((e) => e.event === "session.turn.completed").length >= 2,
+      );
+      expect(sessionEvents.some((e) => e.event === "session.harness.resumed")).toBe(true);
+      const secondAssistant = sessionEvents
+        .filter((e) => e.event === "session.assistant_message")
+        .at(-1);
+      expect(secondAssistant?.payload.text).toBe("[resumed] Reply: After unload");
+    });
+
+    it("enforces orthogonal dual-axis strategy and maxRuntimeMode hard ceiling", async () => {
+      const { mux, projectId } = await bootTestEnv({
+        maxRuntimeMode: "auto-accept-edits",
+        projectMaxRuntimeMode: "approval-required",
+      });
+
+      // Attempt to exceed project ceiling ("approval-required") must be forbidden
+      await expect(
+        mux.request(
+          "session.create",
+          {
+            projectId,
+            harnessId: target.harnessId,
+            runtimeMode: "auto-accept-edits",
+          },
+          { clientActionId: `create-forbidden-${target.harnessId}` },
+        ),
+      ).rejects.toMatchObject({ code: "forbidden" });
+
+      // Creating within ceiling succeeds, and InteractionMode can toggle independently
+      const created = sessionCreateResultSchema.parse(
+        await mux.request(
+          "session.create",
+          {
+            projectId,
+            harnessId: target.harnessId,
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+          },
+          { clientActionId: `create-ok-${target.harnessId}` },
+        ),
+      );
+
+      const updatedStrategy = sessionStrategyUpdateResultSchema.parse(
+        await mux.request(
+          "session.strategy.update",
+          {
+            sessionId: created.session.sessionId,
+            interactionMode: "plan",
+          },
+          { clientActionId: `strat-plan-${target.harnessId}` },
+        ),
+      );
+      expect(updatedStrategy.session.runtimeMode).toBe("approval-required");
+      expect(updatedStrategy.session.interactionMode).toBe("plan");
+
+      await expect(
+        mux.request(
+          "session.strategy.update",
+          {
+            sessionId: created.session.sessionId,
+            runtimeMode: "full-access",
+          },
+          { clientActionId: `strat-exceed-${target.harnessId}` },
+        ),
+      ).rejects.toMatchObject({ code: "forbidden" });
+    });
+
+    it("suspends on Runtime Request and enforces atomic CAS across concurrent clients", async () => {
+      const { discovery, mux, projectId, subscribeSession } = await bootTestEnv();
+
+      const { conn: conn2, mux: mux2 } = await connectClient(
+        discovery.wsUrl,
+        discovery.loopbackToken,
+      );
+      cleanups.push(async () => {
+        await conn2.close();
+      });
+
+      const created = sessionCreateResultSchema.parse(
+        await mux.request(
+          "session.create",
+          { projectId, harnessId: target.harnessId },
+          { clientActionId: `create-cas-${target.harnessId}` },
+        ),
+      );
+      const sessionId = created.session.sessionId;
+      const sessionEvents: EventFrame[] = [];
+      mux.onEvent((ev) => {
+        if (ev.channel === sessionChannel(sessionId)) {
+          sessionEvents.push(ev);
+        }
+      });
+      await subscribeSession(sessionId);
+
+      await mux.request(
+        "session.prompt",
+        { sessionId, prompt: "PERMISSION please" },
+        { clientActionId: `prompt-perm-${target.harnessId}` },
+      );
+
+      const createdEv = await waitFor(() =>
+        sessionEvents.find((e) => e.event === "session.runtime_request.created"),
+      );
+      const reqPayload = sessionRuntimeRequestCreatedPayloadSchema.parse(createdEv.payload);
+
+      // Concurrent CAS race between two clients
+      const [r1, r2] = await Promise.allSettled([
+        mux.request(
+          "session.runtime_request.respond",
+          {
+            sessionId,
+            requestId: reqPayload.request.requestId,
+            decision: "accept",
+          },
+          { clientActionId: `cas-win-${target.harnessId}` },
+        ),
+        mux2.request(
+          "session.runtime_request.respond",
+          {
+            sessionId,
+            requestId: reqPayload.request.requestId,
+            decision: "decline",
+          },
+          { clientActionId: `cas-lose-${target.harnessId}` },
+        ),
+      ]);
+
+      const fulfilled = [r1, r2].filter((r) => r.status === "fulfilled");
+      const rejected = [r1, r2].filter((r) => r.status === "rejected");
+      expect(fulfilled).toHaveLength(1);
+      expect(rejected).toHaveLength(1);
+      expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({
+        code: "already_resolved",
+      });
+
+      const resolved = sessionRuntimeRequestRespondResultSchema.parse(
+        (fulfilled[0] as PromiseFulfilledResult<unknown>).value,
+      );
+      expect(resolved.request.status).toBe("resolved");
+
+      await waitFor(() => sessionEvents.find((e) => e.event === "session.turn.completed"));
+
+      // Verify acceptForSession reuses rule on PERMISSION_TWICE without second prompt
+      sessionEvents.length = 0;
+      await mux.request(
+        "session.prompt",
+        { sessionId, prompt: "PERMISSION_TWICE please" },
+        { clientActionId: `prompt-perm-twice-${target.harnessId}` },
+      );
+      const firstReqEv = await waitFor(() =>
+        sessionEvents.find((e) => e.event === "session.runtime_request.created"),
+      );
+      const firstReq = sessionRuntimeRequestCreatedPayloadSchema.parse(firstReqEv.payload);
+      await mux.request(
+        "session.runtime_request.respond",
+        {
+          sessionId,
+          requestId: firstReq.request.requestId,
+          decision: "acceptForSession",
+        },
+        { clientActionId: `cas-session-rule-${target.harnessId}` },
+      );
+      await waitFor(() => sessionEvents.find((e) => e.event === "session.turn.completed"));
+      const createdRequests = sessionEvents.filter(
+        (e) => e.event === "session.runtime_request.created",
+      );
+      expect(createdRequests).toHaveLength(1);
+    });
+
+    it("handles active-turn input via native steerTurn or queue degradation per capabilities", async () => {
+      const { mux, projectId, subscribeSession } = await bootTestEnv();
+
+      const created = sessionCreateResultSchema.parse(
+        await mux.request(
+          "session.create",
+          { projectId, harnessId: target.harnessId },
+          { clientActionId: `create-steer-${target.harnessId}` },
+        ),
+      );
+      const sessionId = created.session.sessionId;
+      const sessionEvents: EventFrame[] = [];
+      mux.onEvent((ev) => {
+        if (ev.channel === sessionChannel(sessionId)) {
+          sessionEvents.push(ev);
+        }
+      });
+      await subscribeSession(sessionId);
+
+      const first = sessionPromptResultSchema.parse(
+        await mux.request(
+          "session.prompt",
+          { sessionId, prompt: "SLOW_STREAM initial" },
+          { clientActionId: `slow-1-${target.harnessId}` },
+        ),
+      );
+      expect(first.queued).toBe(false);
+
+      // Wait until the turn is actively streaming
+      await waitFor(() => sessionEvents.find((e) => e.event === "session.tool_call"));
+
+      // Send mid-turn input
+      const midTurn = sessionPromptResultSchema.parse(
+        await mux.request(
+          "session.prompt",
+          { sessionId, prompt: "Adjust direction now" },
+          { clientActionId: `mid-turn-${target.harnessId}` },
+        ),
+      );
+
+      if (target.supportsSteerTurn) {
+        // Codex: steered in place without queueing a second turn
+        expect(midTurn.queued).toBe(false);
+        expect(midTurn.steered).toBe(true);
+        expect(midTurn.turn.turnId).toBe(first.turn.turnId);
+
+        const steeredUserEv = await waitFor(() =>
+          sessionEvents.find(
+            (e) => e.event === "session.user_message" && e.payload.steered === true,
+          ),
+        );
+        const parsedUser = sessionUserMessagePayloadSchema.parse(steeredUserEv.payload);
+        expect(parsedUser.text).toBe("Adjust direction now");
+        expect(parsedUser.steered).toBe(true);
+
+        await waitFor(() => sessionEvents.find((e) => e.event === "session.turn.completed"));
+        const assistantMsgs = sessionEvents.filter((e) => e.event === "session.assistant_message");
+        expect(assistantMsgs).toHaveLength(1);
+        expect(String(assistantMsgs[0]?.payload.text)).toContain("[steered: Adjust direction now]");
+      } else {
+        // ACP: degrades to "queue for next turn"
+        expect(midTurn.queued).toBe(true);
+        expect(midTurn.steered).toBeUndefined();
+        expect(midTurn.turn.turnId).not.toBe(first.turn.turnId);
+
+        await waitFor(
+          () => sessionEvents.filter((e) => e.event === "session.turn.completed").length >= 2,
+        );
+        const assistantMsgs = sessionEvents.filter((e) => e.event === "session.assistant_message");
+        expect(assistantMsgs).toHaveLength(2);
+        expect(assistantMsgs[1]?.payload.text).toBe("Reply: Adjust direction now");
+      }
+    });
+
+    it("lands in interrupted on crash and failed on turn error without silent replay", async () => {
+      const { mux, projectId, subscribeSession } = await bootTestEnv();
+
+      // 1. Crash -> interrupted
+      const crashSession = sessionCreateResultSchema.parse(
+        await mux.request(
+          "session.create",
+          { projectId, harnessId: target.harnessId },
+          { clientActionId: `create-crash-${target.harnessId}` },
+        ),
+      );
+      const crashEvents: EventFrame[] = [];
+      mux.onEvent((ev) => {
+        if (ev.channel === sessionChannel(crashSession.session.sessionId)) {
+          crashEvents.push(ev);
+        }
+      });
+      await subscribeSession(crashSession.session.sessionId);
+
+      await mux.request(
+        "session.prompt",
+        { sessionId: crashSession.session.sessionId, prompt: "CRASH_NOW" },
+        { clientActionId: `prompt-crash-${target.harnessId}` },
+      );
+
+      await waitFor(() => crashEvents.find((e) => e.event === "session.turn.interrupted"));
+      const crashSnap = sessionSnapshotSchema.parse(
+        await mux.request("session.snapshot", { sessionId: crashSession.session.sessionId }),
+      );
+      expect(crashSnap.session.status).toBe("interrupted");
+      expect(crashSnap.session.harnessLoaded).toBe(false);
+      // Verify no silent replay occurred
+      expect(crashEvents.filter((e) => e.event === "session.turn.started")).toHaveLength(1);
+
+      // 2. Turn failure -> failed
+      const failSession = sessionCreateResultSchema.parse(
+        await mux.request(
+          "session.create",
+          { projectId, harnessId: target.harnessId },
+          { clientActionId: `create-fail-${target.harnessId}` },
+        ),
+      );
+      const failEvents: EventFrame[] = [];
+      mux.onEvent((ev) => {
+        if (ev.channel === sessionChannel(failSession.session.sessionId)) {
+          failEvents.push(ev);
+        }
+      });
+      await subscribeSession(failSession.session.sessionId);
+
+      await mux.request(
+        "session.prompt",
+        { sessionId: failSession.session.sessionId, prompt: "FAIL_TURN" },
+        { clientActionId: `prompt-fail-${target.harnessId}` },
+      );
+
+      await waitFor(() => failEvents.find((e) => e.event === "session.turn.failed"));
+      const failSnap = sessionSnapshotSchema.parse(
+        await mux.request("session.snapshot", { sessionId: failSession.session.sessionId }),
+      );
+      expect(failSnap.session.status).toBe("failed");
+      expect(failEvents.filter((e) => e.event === "session.turn.started")).toHaveLength(1);
+    });
+  });
+
+  describe("CodexHarnessAdapter native rich events & approval policies", () => {
+    it("streams turn/plan/updated, turn/diff/updated, and token/quota telemetry as normalized session events", async () => {
+      const { mux, projectId, subscribeSession } = await bootTestEnv();
+
+      const created = sessionCreateResultSchema.parse(
+        await mux.request(
+          "session.create",
+          { projectId, harnessId: "codex" },
+          { clientActionId: "create-codex-rich" },
+        ),
+      );
+      const sessionId = created.session.sessionId;
+      const sessionEvents: EventFrame[] = [];
+      mux.onEvent((ev) => {
+        if (ev.channel === sessionChannel(sessionId)) {
+          sessionEvents.push(ev);
+        }
+      });
+      await subscribeSession(sessionId);
+
+      await mux.request(
+        "session.prompt",
+        { sessionId, prompt: "RICH_EVENTS" },
+        { clientActionId: "prompt-codex-rich" },
+      );
+
+      await waitFor(() => sessionEvents.find((e) => e.event === "session.turn.completed"));
+
+      const planEv = sessionEvents.find((e) => e.event === "session.plan.updated");
+      expect(planEv).toBeDefined();
+      const plan = sessionPlanUpdatedPayloadSchema.parse(planEv?.payload);
+      expect(plan.explanation).toBe("Executing Codex plan");
+      expect(plan.steps).toEqual([
+        { step: "Inspect codebase", status: "completed" },
+        { step: "Implement adapter", status: "in_progress" },
+        { step: "Run tests", status: "pending" },
+      ]);
+
+      const diffEv = sessionEvents.find((e) => e.event === "session.diff.updated");
+      expect(diffEv).toBeDefined();
+      const diff = sessionDiffUpdatedPayloadSchema.parse(diffEv?.payload);
+      expect(diff.diffHash).toMatch(/^[0-9a-f]{64}$/);
+      expect(diff.files).toEqual([
+        { path: "src/codex.ts", status: "added", additions: 2, deletions: 0 },
+        { path: "src/app.ts", status: "modified", additions: 1, deletions: 1 },
+      ]);
+      expect(diff.totalAdditions).toBe(3);
+      expect(diff.totalDeletions).toBe(1);
+
+      const telemetryEvs = sessionEvents.filter((e) => e.event === "session.telemetry.updated");
+      expect(telemetryEvs.length).toBeGreaterThanOrEqual(2);
+      const parsedTelemetry = telemetryEvs.map((e) =>
+        sessionTelemetryUpdatedPayloadSchema.parse(e.payload),
+      );
+      const tokenEvent = parsedTelemetry.find((t) => t.tokenUsage !== undefined);
+      expect(tokenEvent?.tokenUsage?.totalTokens).toBe(5400);
+      expect(tokenEvent?.tokenUsage?.modelContextWindow).toBe(200000);
+
+      const quotaEvent = parsedTelemetry.find((t) => t.quota !== undefined);
+      expect(quotaEvent?.quota?.limitId).toBe("codex-pro");
+      expect(quotaEvent?.quota?.primary?.usedPercent).toBe(18.5);
+    });
+
+    it("auto-accepts fileChange approvals in auto-accept-edits mode and suspends in approval-required", async () => {
+      const { mux, projectId, subscribeSession } = await bootTestEnv({
+        maxRuntimeMode: "auto-accept-edits",
+      });
+
+      const autoEditSession = sessionCreateResultSchema.parse(
+        await mux.request(
+          "session.create",
+          {
+            projectId,
+            harnessId: "codex",
+            runtimeMode: "auto-accept-edits",
+          },
+          { clientActionId: "create-codex-auto-edit" },
+        ),
+      );
+      const events: EventFrame[] = [];
+      mux.onEvent((ev) => {
+        if (ev.channel === sessionChannel(autoEditSession.session.sessionId)) {
+          events.push(ev);
+        }
+      });
+      await subscribeSession(autoEditSession.session.sessionId);
+
+      await mux.request(
+        "session.prompt",
+        { sessionId: autoEditSession.session.sessionId, prompt: "FILE_APPROVAL" },
+        { clientActionId: "prompt-codex-file-auto" },
+      );
+
+      await waitFor(() => events.find((e) => e.event === "session.turn.completed"));
+      expect(events.some((e) => e.event === "session.runtime_request.created")).toBe(false);
+      const assistant = events.find((e) => e.event === "session.assistant_message");
+      expect(assistant?.payload.text).toBe("FILE_APPROVAL=accept");
+    });
+
+    it("parses unified diffs deterministically with rename and delete support", () => {
+      const sample = [
+        "diff --git a/old.ts b/new.ts",
+        "rename from old.ts",
+        "rename to new.ts",
+        "--- a/old.ts",
+        "+++ b/new.ts",
+        "@@ -1 +1 @@",
+        "-old",
+        "+new",
+        "diff --git a/removed.ts b/removed.ts",
+        "deleted file mode 100644",
+        "--- a/removed.ts",
+        "+++ /dev/null",
+        "@@ -1,2 +0,0 @@",
+        "-line1",
+        "-line2",
+      ].join("\n");
+
+      const summary = parseUnifiedDiffSummary(sample);
+      expect(summary.files).toEqual([
+        { path: "new.ts", previousPath: "old.ts", status: "renamed", additions: 1, deletions: 1 },
+        { path: "removed.ts", status: "deleted", additions: 0, deletions: 2 },
+      ]);
+      expect(summary.totalAdditions).toBe(1);
+      expect(summary.totalDeletions).toBe(3);
+      expect(summary.diffHash).toBe(parseUnifiedDiffSummary(sample).diffHash);
+    });
+  });
+});

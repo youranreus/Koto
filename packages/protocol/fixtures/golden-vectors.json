@@ -471,5 +471,84 @@
         "generatedAt": "2026-12-10T10:01:00.000Z"
       }
     }
-  ]
+  ],
+  "sessionRichEvents": {
+    "planUpdated": {
+      "sessionId": "sess-codex-01",
+      "turnId": "turn-codex-01",
+      "explanation": "Implementing CodexHarnessAdapter in three steps",
+      "steps": [
+        {
+          "step": "Extend @koto/protocol schemas",
+          "status": "completed"
+        },
+        {
+          "step": "Implement CodexHarnessAdapter",
+          "status": "in_progress"
+        },
+        {
+          "step": "Run cross-adapter contract tests",
+          "status": "pending"
+        }
+      ],
+      "updatedAt": "2026-12-10T11:00:00.000Z"
+    },
+    "telemetryUpdated": {
+      "sessionId": "sess-codex-01",
+      "turnId": "turn-codex-01",
+      "tokenUsage": {
+        "totalTokens": 12450,
+        "inputTokens": 9800,
+        "cachedInputTokens": 4200,
+        "outputTokens": 2650,
+        "reasoningOutputTokens": 650,
+        "modelContextWindow": 200000
+      },
+      "quota": {
+        "limitId": "codex-default",
+        "limitName": "Codex Standard",
+        "planType": "pro",
+        "primary": {
+          "usedPercent": 24.5,
+          "windowDurationMins": 300,
+          "resetsAt": "2026-12-10T15:00:00.000Z"
+        },
+        "secondary": {
+          "usedPercent": 8,
+          "windowDurationMins": 10080,
+          "resetsAt": "2026-12-17T00:00:00.000Z"
+        }
+      },
+      "updatedAt": "2026-12-10T11:00:05.000Z"
+    },
+    "diffUpdated": {
+      "sessionId": "sess-codex-01",
+      "turnId": "turn-codex-01",
+      "diffHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "files": [
+        {
+          "path": "apps/machine/src/harness/codex-adapter.ts",
+          "status": "added",
+          "additions": 180,
+          "deletions": 0
+        },
+        {
+          "path": "apps/machine/src/daemon.ts",
+          "status": "modified",
+          "additions": 14,
+          "deletions": 2
+        }
+      ],
+      "totalAdditions": 194,
+      "totalDeletions": 2,
+      "updatedAt": "2026-12-10T11:00:10.000Z"
+    },
+    "steeredUserMessage": {
+      "sessionId": "sess-codex-01",
+      "turnId": "turn-codex-01",
+      "text": "Please also include rate limit telemetry",
+      "steered": true,
+      "clientActionId": "action-steer-01"
+    }
+  }
 }

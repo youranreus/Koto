@@ -90,6 +90,9 @@ public struct SessionDetailState: Codable, Sendable, Equatable {
     public var events: [KotoEventFrame]
     public var transcript: [TranscriptEntry]
     public var activeDraft: ActiveTurnDraft?
+    public var latestPlan: KotoSessionPlanUpdatedPayload?
+    public var latestDiff: KotoSessionDiffUpdatedPayload?
+    public var latestTelemetry: KotoSessionTelemetryUpdatedPayload?
 
     public init(
         sessionId: String,
@@ -102,7 +105,10 @@ public struct SessionDetailState: Codable, Sendable, Equatable {
         pendingRuntimeRequests: [KotoRuntimeRequest] = [],
         events: [KotoEventFrame] = [],
         transcript: [TranscriptEntry] = [],
-        activeDraft: ActiveTurnDraft? = nil
+        activeDraft: ActiveTurnDraft? = nil,
+        latestPlan: KotoSessionPlanUpdatedPayload? = nil,
+        latestDiff: KotoSessionDiffUpdatedPayload? = nil,
+        latestTelemetry: KotoSessionTelemetryUpdatedPayload? = nil
     ) {
         self.sessionId = sessionId
         self.epochId = epochId
@@ -115,6 +121,9 @@ public struct SessionDetailState: Codable, Sendable, Equatable {
         self.events = events
         self.transcript = transcript
         self.activeDraft = activeDraft
+        self.latestPlan = latestPlan
+        self.latestDiff = latestDiff
+        self.latestTelemetry = latestTelemetry
     }
 }
 

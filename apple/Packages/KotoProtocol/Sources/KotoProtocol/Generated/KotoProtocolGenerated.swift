@@ -153,6 +153,47 @@ public enum KotoCodingSessionStatus: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoDiffFileStatus: Codable, Sendable, Equatable {
+    case added
+    case modified
+    case deleted
+    case renamed
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "added":
+            self = .added
+        case "modified":
+            self = .modified
+        case "deleted":
+            self = .deleted
+        case "renamed":
+            self = .renamed
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .added:
+            try container.encode("added")
+        case .modified:
+            try container.encode("modified")
+        case .deleted:
+            try container.encode("deleted")
+        case .renamed:
+            try container.encode("renamed")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoEnrollRole: Codable, Sendable, Equatable {
     case client
     case machine
@@ -475,6 +516,42 @@ public enum KotoMachineSubscribeMode: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoPlanStepStatus: Codable, Sendable, Equatable {
+    case pending
+    case inProgress
+    case completed
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "pending":
+            self = .pending
+        case "in_progress":
+            self = .inProgress
+        case "completed":
+            self = .completed
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .pending:
+            try container.encode("pending")
+        case .inProgress:
+            try container.encode("in_progress")
+        case .completed:
+            try container.encode("completed")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoProtocolRole: Codable, Sendable, Equatable {
     case client
     case machine
@@ -755,6 +832,9 @@ public enum KotoSessionEventType: Codable, Sendable, Equatable {
     case sessionThinking
     case sessionToolCall
     case sessionToolCallUpdated
+    case sessionPlanUpdated
+    case sessionTelemetryUpdated
+    case sessionDiffUpdated
     case sessionRuntimeRequestCreated
     case sessionRuntimeRequestResolved
     case sessionStrategyUpdated
@@ -784,6 +864,12 @@ public enum KotoSessionEventType: Codable, Sendable, Equatable {
             self = .sessionToolCall
         case "session.tool_call.updated":
             self = .sessionToolCallUpdated
+        case "session.plan.updated":
+            self = .sessionPlanUpdated
+        case "session.telemetry.updated":
+            self = .sessionTelemetryUpdated
+        case "session.diff.updated":
+            self = .sessionDiffUpdated
         case "session.runtime_request.created":
             self = .sessionRuntimeRequestCreated
         case "session.runtime_request.resolved":
@@ -824,6 +910,12 @@ public enum KotoSessionEventType: Codable, Sendable, Equatable {
             try container.encode("session.tool_call")
         case .sessionToolCallUpdated:
             try container.encode("session.tool_call.updated")
+        case .sessionPlanUpdated:
+            try container.encode("session.plan.updated")
+        case .sessionTelemetryUpdated:
+            try container.encode("session.telemetry.updated")
+        case .sessionDiffUpdated:
+            try container.encode("session.diff.updated")
         case .sessionRuntimeRequestCreated:
             try container.encode("session.runtime_request.created")
         case .sessionRuntimeRequestResolved:
@@ -1863,6 +1955,56 @@ public struct KotoSessionCreatedPayload: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoSessionDiffFileSummary: Codable, Sendable, Equatable {
+    public let path: String
+    public let previousPath: String?
+    public let status: KotoDiffFileStatus
+    public let additions: Int
+    public let deletions: Int
+
+    public init(
+        path: String,
+        previousPath: String? = nil,
+        status: KotoDiffFileStatus,
+        additions: Int,
+        deletions: Int
+    ) {
+        self.path = path
+        self.previousPath = previousPath
+        self.status = status
+        self.additions = additions
+        self.deletions = deletions
+    }
+}
+
+public struct KotoSessionDiffUpdatedPayload: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let turnId: String
+    public let diffHash: String
+    public let files: [KotoSessionDiffFileSummary]
+    public let totalAdditions: Int
+    public let totalDeletions: Int
+    public let updatedAt: String
+
+    public init(
+        sessionId: String,
+        turnId: String,
+        diffHash: String,
+        files: [KotoSessionDiffFileSummary],
+        totalAdditions: Int,
+        totalDeletions: Int,
+        updatedAt: String
+    ) {
+        self.sessionId = sessionId
+        self.turnId = turnId
+        self.diffHash = diffHash
+        self.files = files
+        self.totalAdditions = totalAdditions
+        self.totalDeletions = totalDeletions
+        self.updatedAt = updatedAt
+    }
+}
+
 public struct KotoSessionGetParams: Codable, Sendable, Equatable {
     public let sessionId: String
 
@@ -1943,6 +2085,41 @@ public struct KotoSessionListResult: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoSessionPlanStep: Codable, Sendable, Equatable {
+    public let step: String
+    public let status: KotoPlanStepStatus
+
+    public init(
+        step: String,
+        status: KotoPlanStepStatus
+    ) {
+        self.step = step
+        self.status = status
+    }
+}
+
+public struct KotoSessionPlanUpdatedPayload: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let turnId: String
+    public let explanation: String?
+    public let steps: [KotoSessionPlanStep]
+    public let updatedAt: String
+
+    public init(
+        sessionId: String,
+        turnId: String,
+        explanation: String? = nil,
+        steps: [KotoSessionPlanStep],
+        updatedAt: String
+    ) {
+        self.sessionId = sessionId
+        self.turnId = turnId
+        self.explanation = explanation
+        self.steps = steps
+        self.updatedAt = updatedAt
+    }
+}
+
 public struct KotoSessionPromptParams: Codable, Sendable, Equatable {
     public let sessionId: String
     public let prompt: String
@@ -1966,6 +2143,7 @@ public struct KotoSessionPromptResult: Codable, Sendable, Equatable {
     public let sessionId: String
     public let turn: KotoSessionTurn
     public let queued: Bool
+    public let steered: Bool?
     public let epochId: String
     public let sessionSeq: Int
 
@@ -1973,14 +2151,54 @@ public struct KotoSessionPromptResult: Codable, Sendable, Equatable {
         sessionId: String,
         turn: KotoSessionTurn,
         queued: Bool,
+        steered: Bool? = nil,
         epochId: String,
         sessionSeq: Int
     ) {
         self.sessionId = sessionId
         self.turn = turn
         self.queued = queued
+        self.steered = steered
         self.epochId = epochId
         self.sessionSeq = sessionSeq
+    }
+}
+
+public struct KotoSessionQuotaTelemetry: Codable, Sendable, Equatable {
+    public let limitId: String?
+    public let limitName: String?
+    public let planType: String?
+    public let primary: KotoSessionRateLimitWindow?
+    public let secondary: KotoSessionRateLimitWindow?
+
+    public init(
+        limitId: String? = nil,
+        limitName: String? = nil,
+        planType: String? = nil,
+        primary: KotoSessionRateLimitWindow? = nil,
+        secondary: KotoSessionRateLimitWindow? = nil
+    ) {
+        self.limitId = limitId
+        self.limitName = limitName
+        self.planType = planType
+        self.primary = primary
+        self.secondary = secondary
+    }
+}
+
+public struct KotoSessionRateLimitWindow: Codable, Sendable, Equatable {
+    public let usedPercent: Double
+    public let windowDurationMins: Int?
+    public let resetsAt: String?
+
+    public init(
+        usedPercent: Double,
+        windowDurationMins: Int? = nil,
+        resetsAt: String? = nil
+    ) {
+        self.usedPercent = usedPercent
+        self.windowDurationMins = windowDurationMins
+        self.resetsAt = resetsAt
     }
 }
 
@@ -2231,6 +2449,28 @@ public struct KotoSessionSubscribeAckResult: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoSessionTelemetryUpdatedPayload: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let turnId: String?
+    public let tokenUsage: KotoSessionTokenUsage?
+    public let quota: KotoSessionQuotaTelemetry?
+    public let updatedAt: String
+
+    public init(
+        sessionId: String,
+        turnId: String? = nil,
+        tokenUsage: KotoSessionTokenUsage? = nil,
+        quota: KotoSessionQuotaTelemetry? = nil,
+        updatedAt: String
+    ) {
+        self.sessionId = sessionId
+        self.turnId = turnId
+        self.tokenUsage = tokenUsage
+        self.quota = quota
+        self.updatedAt = updatedAt
+    }
+}
+
 public struct KotoSessionThinkingPayload: Codable, Sendable, Equatable {
     public let sessionId: String
     public let turnId: String
@@ -2244,6 +2484,31 @@ public struct KotoSessionThinkingPayload: Codable, Sendable, Equatable {
         self.sessionId = sessionId
         self.turnId = turnId
         self.text = text
+    }
+}
+
+public struct KotoSessionTokenUsage: Codable, Sendable, Equatable {
+    public let totalTokens: Int
+    public let inputTokens: Int
+    public let cachedInputTokens: Int?
+    public let outputTokens: Int
+    public let reasoningOutputTokens: Int?
+    public let modelContextWindow: Int?
+
+    public init(
+        totalTokens: Int,
+        inputTokens: Int,
+        cachedInputTokens: Int? = nil,
+        outputTokens: Int,
+        reasoningOutputTokens: Int? = nil,
+        modelContextWindow: Int? = nil
+    ) {
+        self.totalTokens = totalTokens
+        self.inputTokens = inputTokens
+        self.cachedInputTokens = cachedInputTokens
+        self.outputTokens = outputTokens
+        self.reasoningOutputTokens = reasoningOutputTokens
+        self.modelContextWindow = modelContextWindow
     }
 }
 
@@ -2374,17 +2639,20 @@ public struct KotoSessionUserMessagePayload: Codable, Sendable, Equatable {
     public let sessionId: String
     public let turnId: String
     public let text: String
+    public let steered: Bool?
     public let clientActionId: String?
 
     public init(
         sessionId: String,
         turnId: String,
         text: String,
+        steered: Bool? = nil,
         clientActionId: String? = nil
     ) {
         self.sessionId = sessionId
         self.turnId = turnId
         self.text = text
+        self.steered = steered
         self.clientActionId = clientActionId
     }
 }

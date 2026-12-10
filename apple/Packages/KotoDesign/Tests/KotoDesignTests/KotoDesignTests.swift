@@ -409,7 +409,23 @@ private func makeTestSession(
     #expect(runningQueueGate.canSend == true)
     #expect(runningQueueGate.isReadOnly == false)
     #expect(runningQueueGate.willQueueNextTurn == true)
+    #expect(runningQueueGate.willSteerActiveTurn == false)
     #expect(runningQueueGate.placeholder.contains("排队"))
+
+    let runningSteerGate = KotoComposerGateState.evaluate(
+        connectionState: connected,
+        draftText: "Steer this active Codex turn",
+        target: .existingSession(sessionId: "sess-codex"),
+        isSubmitting: false,
+        isRunningTurn: true,
+        supportsSteerTurn: true,
+        queuedTurnCount: 0
+    )
+    #expect(runningSteerGate.canSend == true)
+    #expect(runningSteerGate.isReadOnly == false)
+    #expect(runningSteerGate.willSteerActiveTurn == true)
+    #expect(runningSteerGate.willQueueNextTurn == false)
+    #expect(runningSteerGate.placeholder.contains("纠偏"))
 
     let offlineRunningGate = KotoComposerGateState.evaluate(
         connectionState: .reconnecting(attempt: 1, nextRetryIn: .seconds(1), lastError: nil),

@@ -1159,4 +1159,94 @@ struct KotoStoreTests {
         #expect(store.sessionDetailsById["sess-1"]?.queuedTurns.isEmpty == true)
         #expect(store.sessionDetailsById["sess-1"]?.activeDraft == nil)
     }
+
+    @Test func codexRichEventsAndTelemetryMergeReduceIntoSessionDetail() async throws {
+        let store = KotoStore()
+
+        let planPayload = KotoSessionPlanUpdatedPayload(
+            sessionId: "sess-codex",
+            turnId: "turn-1",
+            explanation: "Codex execution plan",
+            steps: [
+                KotoSessionPlanStep(step: "Analyze repo", status: .completed),
+                KotoSessionPlanStep(step: "Write adapter", status: .inProgress),
+            ],
+            updatedAt: "2026-12-10T11:00:00Z"
+        )
+        store.applySessionEvent(KotoEventFrame(
+            channel: "session:sess-codex",
+            event: "session.plan.updated",
+            seq: 1,
+            epochId: "epoch-1",
+            timestamp: "2026-12-10T11:00:00Z",
+            payload: try KotoJSONCodec.encodeToObject(planPayload)
+        ))
+
+        let diffPayload = KotoSessionDiffUpdatedPayload(
+            sessionId: "sess-codex",
+            turnId: "turn-1",
+            diffHash: "abc123",
+            files: [
+                KotoSessionDiffFileSummary(path: "src/codex.ts", status: .added, additions: 40, deletions: 0),
+            ],
+            totalAdditions: 40,
+            totalDeletions: 0,
+            updatedAt: "2026-12-10T11:00:02Z"
+        )
+        store.applySessionEvent(KotoEventFrame(
+            channel: "session:sess-codex",
+            event: "session.diff.updated",
+            seq: 2,
+            epochId: "epoch-1",
+            timestamp: "2026-12-10T11:00:02Z",
+            payload: try KotoJSONCodec.encodeToObject(diffPayload)
+        ))
+
+        // First telemetry event carries tokenUsage only; second carries quota only -> merged!
+        let tokenTelemetry = KotoSessionTelemetryUpdatedPayload(
+            sessionId: "sess-codex",
+            turnId: "turn-1",
+            tokenUsage: KotoSessionTokenUsage(
+                totalTokens: 3200,
+                inputTokens: 2500,
+                outputTokens: 700,
+                modelContextWindow: 200_000
+            ),
+            updatedAt: "2026-12-10T11:00:03Z"
+        )
+        store.applySessionEvent(KotoEventFrame(
+            channel: "session:sess-codex",
+            event: "session.telemetry.updated",
+            seq: 3,
+            epochId: "epoch-1",
+            timestamp: "2026-12-10T11:00:03Z",
+            payload: try KotoJSONCodec.encodeToObject(tokenTelemetry)
+        ))
+
+        let quotaTelemetry = KotoSessionTelemetryUpdatedPayload(
+            sessionId: "sess-codex",
+            turnId: "turn-1",
+            quota: KotoSessionQuotaTelemetry(
+                limitId: "codex-pro",
+                primary: KotoSessionRateLimitWindow(usedPercent: 12.5, windowDurationMins: 300)
+            ),
+            updatedAt: "2026-12-10T11:00:04Z"
+        )
+        store.applySessionEvent(KotoEventFrame(
+            channel: "session:sess-codex",
+            event: "session.telemetry.updated",
+            seq: 4,
+            epochId: "epoch-1",
+            timestamp: "2026-12-10T11:00:04Z",
+            payload: try KotoJSONCodec.encodeToObject(quotaTelemetry)
+        ))
+
+        let detail = try #require(store.sessionDetailsById["sess-codex"])
+        #expect(detail.latestPlan?.steps.count == 2)
+        #expect(detail.latestPlan?.steps[1].status == .inProgress)
+        #expect(detail.latestDiff?.diffHash == "abc123")
+        #expect(detail.latestDiff?.totalAdditions == 40)
+        #expect(detail.latestTelemetry?.tokenUsage?.totalTokens == 3200)
+        #expect(detail.latestTelemetry?.quota?.primary?.usedPercent == 12.5)
+    }
 }

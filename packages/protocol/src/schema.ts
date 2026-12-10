@@ -48,8 +48,10 @@ import {
 import {
   codingSessionSchema,
   codingSessionStatusSchema,
+  diffFileStatusSchema,
   harnessCapabilitiesSchema,
   harnessIdSchema,
+  planStepStatusSchema,
   runtimeRequestDecisionSchema,
   runtimeRequestKindSchema,
   runtimeRequestOptionSchema,
@@ -61,6 +63,8 @@ import {
   sessionCreatedPayloadSchema,
   sessionCreateParamsSchema,
   sessionCreateResultSchema,
+  sessionDiffFileSummarySchema,
+  sessionDiffUpdatedPayloadSchema,
   sessionEphemeralEventTypeSchema,
   sessionEventTypeSchema,
   sessionGetParamsSchema,
@@ -69,8 +73,12 @@ import {
   sessionListParamsSchema,
   sessionListResultSchema,
   sessionOriginSchema,
+  sessionPlanStepSchema,
+  sessionPlanUpdatedPayloadSchema,
   sessionPromptParamsSchema,
   sessionPromptResultSchema,
+  sessionQuotaTelemetrySchema,
+  sessionRateLimitWindowSchema,
   sessionResyncRequiredPayloadSchema,
   sessionRuntimeRequestCreatedPayloadSchema,
   sessionRuntimeRequestListParamsSchema,
@@ -84,7 +92,9 @@ import {
   sessionStrategyUpdateParamsSchema,
   sessionStrategyUpdateResultSchema,
   sessionSubscribeAckResultSchema,
+  sessionTelemetryUpdatedPayloadSchema,
   sessionThinkingPayloadSchema,
+  sessionTokenUsageSchema,
   sessionToolCallPayloadSchema,
   sessionTurnEndedPayloadSchema,
   sessionTurnQueuedPayloadSchema,
@@ -156,6 +166,8 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(runtimeRequestStatusSchema, { id: "RuntimeRequestStatus" });
   registry.add(runtimeRequestDecisionSchema, { id: "RuntimeRequestDecision" });
   registry.add(sessionEventTypeSchema, { id: "SessionEventType" });
+  registry.add(planStepStatusSchema, { id: "PlanStepStatus" });
+  registry.add(diffFileStatusSchema, { id: "DiffFileStatus" });
   registry.add(sessionEphemeralEventTypeSchema, { id: "SessionEphemeralEventType" });
   registry.add(harnessCapabilitiesSchema, { id: "HarnessCapabilities" });
   registry.add(codingSessionSchema, { id: "CodingSession" });
@@ -174,6 +186,14 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(sessionAssistantMessagePayloadSchema, { id: "SessionAssistantMessagePayload" });
   registry.add(sessionThinkingPayloadSchema, { id: "SessionThinkingPayload" });
   registry.add(sessionToolCallPayloadSchema, { id: "SessionToolCallPayload" });
+  registry.add(sessionPlanStepSchema, { id: "SessionPlanStep" });
+  registry.add(sessionPlanUpdatedPayloadSchema, { id: "SessionPlanUpdatedPayload" });
+  registry.add(sessionTokenUsageSchema, { id: "SessionTokenUsage" });
+  registry.add(sessionRateLimitWindowSchema, { id: "SessionRateLimitWindow" });
+  registry.add(sessionQuotaTelemetrySchema, { id: "SessionQuotaTelemetry" });
+  registry.add(sessionTelemetryUpdatedPayloadSchema, { id: "SessionTelemetryUpdatedPayload" });
+  registry.add(sessionDiffFileSummarySchema, { id: "SessionDiffFileSummary" });
+  registry.add(sessionDiffUpdatedPayloadSchema, { id: "SessionDiffUpdatedPayload" });
   registry.add(sessionRuntimeRequestCreatedPayloadSchema, {
     id: "SessionRuntimeRequestCreatedPayload",
   });

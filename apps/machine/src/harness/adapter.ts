@@ -7,6 +7,10 @@ import type {
   RuntimeMode,
   RuntimeRequestDecision,
   RuntimeRequestKind,
+  SessionDiffFileSummary,
+  SessionPlanStep,
+  SessionQuotaTelemetry,
+  SessionTokenUsage,
   ToolCallStatus,
   ToolCallSummary,
 } from "@koto/protocol";
@@ -118,11 +122,31 @@ export interface HarnessPromptInput {
   readonly interactionMode: InteractionMode;
 }
 
+export interface HarnessPlanUpdate {
+  readonly explanation?: string;
+  readonly steps: readonly SessionPlanStep[];
+}
+
+export interface HarnessDiffUpdate {
+  readonly diffHash: string;
+  readonly files: readonly SessionDiffFileSummary[];
+  readonly totalAdditions: number;
+  readonly totalDeletions: number;
+}
+
+export interface HarnessTelemetryUpdate {
+  readonly tokenUsage?: SessionTokenUsage;
+  readonly quota?: SessionQuotaTelemetry;
+}
+
 export interface HarnessPromptCallbacks {
   readonly onTextDelta: (delta: string) => void;
   readonly onThinkingDelta: (delta: string) => void;
   readonly onToolCall: (toolCall: ToolCallSummary) => void;
   readonly onToolCallUpdate: (toolCallUpdate: HarnessToolCallUpdate) => void;
+  readonly onPlanUpdate?: (update: HarnessPlanUpdate) => void;
+  readonly onDiffUpdate?: (update: HarnessDiffUpdate) => void;
+  readonly onTelemetryUpdate?: (update: HarnessTelemetryUpdate) => void;
   readonly onPermissionRequest?: HarnessPermissionHandler;
 }
 
