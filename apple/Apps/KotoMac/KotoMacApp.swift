@@ -6,7 +6,7 @@ import SwiftUI
 
 @main
 struct KotoMacApp: App {
-    private let bootstrap = KotoDesignTokens.defaultClientBootstrap()
+    private let bootstrap = KotoClientBootstrap()
 
     var body: some Scene {
         WindowGroup("Koto") {

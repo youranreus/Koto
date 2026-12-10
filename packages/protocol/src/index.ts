@@ -19,6 +19,7 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
     title: "KotoProtocol",
     protocolVersion: PROTOCOL_VERSION,
     definitions: {
+      ProtocolRole: z.toJSONSchema(protocolRoleSchema),
       HelloFrame: z.toJSONSchema(helloFrameSchema),
     },
   };

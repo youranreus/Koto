@@ -1,5 +1,4 @@
 import CoreGraphics
-import KotoCore
 import SwiftUI
 
 public enum KotoDesignTokens: Sendable {
@@ -8,9 +7,5 @@ public enum KotoDesignTokens: Sendable {
 
     public static var accentColor: Color {
         Color(red: 0x16 / 255.0, green: 0x80 / 255.0, blue: 0xF3 / 255.0)
-    }
-
-    public static func defaultClientBootstrap() -> KotoClientBootstrap {
-        KotoClientBootstrap()
     }
 }
