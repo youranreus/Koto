@@ -367,7 +367,7 @@ export type SessionDiffFileSummary = z.infer<typeof sessionDiffFileSummarySchema
 
 export const sessionDiffUpdatedPayloadSchema = z.object({
   sessionId: nonEmptyString,
-  turnId: nonEmptyString,
+  turnId: nonEmptyString.optional(),
   diffHash: nonEmptyString,
   files: z.array(sessionDiffFileSummarySchema),
   totalAdditions: nonNegativeInt,

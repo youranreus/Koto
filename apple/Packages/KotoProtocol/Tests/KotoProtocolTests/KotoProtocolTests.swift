@@ -344,3 +344,61 @@ private func reencodeAsJSONValue<T: Encodable>(_ value: T) throws -> KotoJSONVal
     #expect(try decoder.decode(KotoHandoffTranscriptRole.self, from: Data("\"system\"".utf8)) == .unknown("system"))
     #expect(try decoder.decode(KotoSessionEventType.self, from: Data("\"session.handoff.received\"".utf8)) == .sessionHandoffReceived)
 }
+
+@Test func diffAndGitSchemasRoundTripAndPreserveOpenEnums() throws {
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
+
+    let file = KotoGitDiffFileSummary(
+        path: "src/app.ts",
+        status: .modified,
+        staged: true,
+        unstaged: false,
+        untracked: false,
+        additions: 3,
+        deletions: 1,
+        diffHash: String(repeating: "a", count: 64)
+    )
+    let summary = KotoSessionDiffSummaryResult(
+        sessionId: "sess-1",
+        cwd: "/tmp/repo",
+        branch: "main",
+        isGitRepository: true,
+        diffHash: String(repeating: "b", count: 64),
+        files: [file],
+        totalAdditions: 3,
+        totalDeletions: 1,
+        stagedCount: 1,
+        unstagedCount: 0,
+        generatedAt: "2026-12-10T10:00:00.000Z"
+    )
+    let actionRes = KotoSessionGitFileActionResult(
+        sessionId: "sess-1",
+        path: "src/app.ts",
+        action: .stage,
+        summary: summary,
+        epochId: "epoch-1",
+        sessionSeq: 9
+    )
+
+    let decodedAction = try decoder.decode(KotoSessionGitFileActionResult.self, from: try encoder.encode(actionRes))
+    #expect(decodedAction == actionRes)
+
+    let patchRes = KotoSessionDiffPatchResult(
+        sessionId: "sess-1",
+        diffHash: String(repeating: "a", count: 64),
+        path: "src/app.ts",
+        scope: .all,
+        patch: "diff --git a/src/app.ts b/src/app.ts\n",
+        isBinary: false,
+        truncated: false,
+        byteLength: 35,
+        generatedAt: "2026-12-10T10:00:00.000Z"
+    )
+    let decodedPatch = try decoder.decode(KotoSessionDiffPatchResult.self, from: try encoder.encode(patchRes))
+    #expect(decodedPatch == patchRes)
+
+    #expect(try decoder.decode(KotoGitFileScope.self, from: Data("\"worktree\"".utf8)) == .unknown("worktree"))
+    #expect(try decoder.decode(KotoGitFileAction.self, from: Data("\"stash\"".utf8)) == .unknown("stash"))
+    #expect(try decoder.decode(KotoDiffViewMode.self, from: Data("\"inline\"".utf8)) == .unknown("inline"))
+}

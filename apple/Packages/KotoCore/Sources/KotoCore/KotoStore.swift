@@ -23,6 +23,7 @@ public final class KotoStore {
     public private(set) var sessionsById: [String: KotoCodingSession] = [:]
     public private(set) var worktreesById: [String: KotoManagedWorktree] = [:]
     public private(set) var sessionDetailsById: [String: SessionDetailState] = [:]
+    public private(set) var diffSummariesBySessionId: [String: KotoSessionDiffSummaryResult] = [:]
     public private(set) var pendingRuntimeRequestsById: [String: KotoRuntimeRequest] = [:]
     public private(set) var composerDrafts: [String: String] = [:]
     public private(set) var lastNotice: TransientNotice?
@@ -90,6 +91,7 @@ public final class KotoStore {
     @ObservationIgnored private var resyncInFlight: Bool = false
     @ObservationIgnored private var sessionResyncInFlight: Set<String> = []
     @ObservationIgnored private var localRuntimeRequestActionIds: Set<String> = []
+    @ObservationIgnored private var diffPatchCache = DiffPatchCache()
 
     public init(
         router: ConnectionRouter? = nil,
@@ -257,6 +259,104 @@ public final class KotoStore {
         )
         projectsById.removeValue(forKey: projectId)
         try? cache?.deleteProject(projectId: projectId)
+    }
+
+    public var diffPatchCacheHitCount: Int {
+        diffPatchCache.hitCount
+    }
+
+    public var diffPatchCacheMissCount: Int {
+        diffPatchCache.missCount
+    }
+
+    public func cachedDiffPatch(
+        sessionId: String,
+        diffHash: String,
+        path: String? = nil,
+        scope: KotoGitFileScope = .all
+    ) -> KotoSessionDiffPatchResult? {
+        diffPatchCache.peek(
+            DiffPatchCacheKey(sessionId: sessionId, diffHash: diffHash, path: path, scope: scope)
+        )
+    }
+
+    @discardableResult
+    public func refreshSessionDiffSummary(sessionId: String) async throws -> KotoSessionDiffSummaryResult {
+        let router = try requireWritableRouter()
+        let summary = try await router.fetchSessionDiffSummary(
+            KotoSessionDiffSummaryParams(sessionId: sessionId)
+        )
+        diffSummariesBySessionId[sessionId] = summary
+        return summary
+    }
+
+    public func fetchSessionDiffPatch(
+        sessionId: String,
+        diffHash: String? = nil,
+        path: String? = nil,
+        scope: KotoGitFileScope = .all
+    ) async throws -> KotoSessionDiffPatchResult {
+        if let diffHash {
+            let key = DiffPatchCacheKey(
+                sessionId: sessionId,
+                diffHash: diffHash,
+                path: path,
+                scope: scope
+            )
+            if let cached = diffPatchCache.get(key) {
+                return cached
+            }
+        }
+
+        let router = try requireWritableRouter()
+        let result = try await router.fetchSessionDiffPatch(
+            KotoSessionDiffPatchParams(
+                sessionId: sessionId,
+                diffHash: diffHash,
+                path: path,
+                scope: scope
+            )
+        )
+
+        let canonicalKey = DiffPatchCacheKey(
+            sessionId: sessionId,
+            diffHash: result.diffHash,
+            path: result.path ?? path,
+            scope: result.scope
+        )
+        diffPatchCache.set(result, for: canonicalKey)
+        if let diffHash, diffHash != result.diffHash {
+            let requestedKey = DiffPatchCacheKey(
+                sessionId: sessionId,
+                diffHash: diffHash,
+                path: path,
+                scope: scope
+            )
+            diffPatchCache.set(result, for: requestedKey)
+        }
+        return result
+    }
+
+    @discardableResult
+    public func performGitFileAction(
+        sessionId: String,
+        path: String,
+        action: KotoGitFileAction,
+        confirmDiscard: Bool = false,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoSessionGitFileActionResult {
+        let router = try requireWritableRouter()
+        let result = try await router.performGitFileAction(
+            KotoSessionGitFileActionParams(
+                sessionId: sessionId,
+                path: path,
+                action: action,
+                confirmDiscard: action == .discard ? confirmDiscard : nil
+            ),
+            clientActionId: clientActionId
+        )
+        diffSummariesBySessionId[sessionId] = result.summary
+        return result
     }
 
     public func listProjectBranches(projectId: String) async throws -> KotoProjectBranchesListResult {

@@ -10,5 +10,14 @@ import Testing
     #expect(manifest.name == "@koto/diff-web")
     #expect(manifest.entry == "index.html")
     #expect(manifest.offline == true)
+    #expect(manifest.renderer == "@pierre/diffs")
     #expect(manifest.assets.contains("index.html"))
+    #expect(manifest.assets.contains("diff-web.js"))
+    #expect(manifest.assets.contains("diff-web.css"))
+
+    let resourcesDir = try #require(KotoDiffWebBundle.resourcesDirectoryURL)
+    for asset in manifest.assets {
+        let assetURL = resourcesDir.appendingPathComponent(asset)
+        #expect(FileManager.default.fileExists(atPath: assetURL.path))
+    }
 }

@@ -35,8 +35,11 @@ import {
   type SubFrame,
   sessionCancelParamsSchema,
   sessionCreateParamsSchema,
+  sessionDiffPatchParamsSchema,
+  sessionDiffSummaryParamsSchema,
   sessionGetParamsSchema,
   sessionGetResultSchema,
+  sessionGitFileActionParamsSchema,
   sessionHandoffParamsSchema,
   sessionListParamsSchema,
   sessionListResultSchema,
@@ -80,6 +83,7 @@ import {
   MachineExitError,
   writeFileAtomic,
 } from "./fs-atomic.ts";
+import { GitDiffManager } from "./git-diff-manager.ts";
 import { AcpHarnessAdapter, type AcpHarnessAdapterOptions } from "./harness/acp-adapter.ts";
 import type { HarnessAdapter, HarnessPermissionHandler } from "./harness/adapter.ts";
 import {
@@ -106,6 +110,7 @@ export const MACHINE_DAEMON_CAPABILITIES = [
   "claude",
   "handoff",
   "runtime-requests",
+  "git-diff",
 ] as const;
 
 export interface MachineDaemonOptions {
@@ -176,6 +181,7 @@ export class MachineDaemon {
   private shellEnv: ShellEnvManager | null = null;
   private store: MachineStore | null = null;
   private worktrees: WorktreeManager | null = null;
+  private gitDiff: GitDiffManager | null = null;
   private sessions: SessionManager | null = null;
   private server: LocalLoopbackServer | null = null;
   private config: MachineConfig | null = null;
@@ -239,6 +245,13 @@ export class MachineDaemon {
       throw new Error("MachineDaemon has not been started");
     }
     return this.worktrees;
+  }
+
+  getGitDiffManager(): GitDiffManager {
+    if (this.gitDiff === null) {
+      throw new Error("MachineDaemon has not been started");
+    }
+    return this.gitDiff;
   }
 
   getMachineState(): MachineState {
@@ -426,6 +439,12 @@ export class MachineDaemon {
         ...(this.options.worktreeSetupCommandTimeoutMs !== undefined
           ? { setupCommandTimeoutMs: this.options.worktreeSetupCommandTimeoutMs }
           : {}),
+      });
+
+      this.gitDiff = new GitDiffManager({
+        store: this.store,
+        getEnv: () => this.getChildProcessEnv(),
+        onSessionEvent: (sessionId, ev) => this.broadcastSessionEvent(sessionId, ev),
       });
 
       this.sessions = new SessionManager({
@@ -1106,6 +1125,58 @@ export class MachineDaemon {
             }),
             epochId: this.store.getEpochId(),
           }) as unknown as JsonObject;
+        }
+
+        case "session.diff.summary": {
+          if (this.gitDiff === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Git diff manager is not initialized", true),
+            );
+          }
+          const parsed = sessionDiffSummaryParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return (await this.gitDiff.getSessionDiffSummary(
+            parsed.data.sessionId,
+          )) as unknown as JsonObject;
+        }
+
+        case "session.diff.patch": {
+          if (this.gitDiff === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Git diff manager is not initialized", true),
+            );
+          }
+          const parsed = sessionDiffPatchParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return (await this.gitDiff.getSessionDiffPatch(parsed.data)) as unknown as JsonObject;
+        }
+
+        case "session.git.file_action": {
+          this.assertAcceptingMutations();
+          const clientActionId = this.requireClientActionId(req);
+          if (this.gitDiff === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Git diff manager is not initialized", true),
+            );
+          }
+          const parsed = sessionGitFileActionParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return (await this.gitDiff.performGitFileAction(
+            parsed.data,
+            clientActionId,
+          )) as unknown as JsonObject;
         }
 
         default:

@@ -130,6 +130,32 @@ struct KotoSessionCanvasView: View {
 
                 if model.selectedSession != nil {
                     Button {
+                        model.toggleDiffSidebar()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "doc.text.magnifyingglass")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("Diff")
+                                .font(KotoDesignTokens.Typography.caption)
+                            if model.activeDiffFileCount > 0 {
+                                Text("\(model.activeDiffFileCount)")
+                                    .font(KotoDesignTokens.Typography.monoCaption)
+                                    .foregroundStyle(KotoDesignTokens.accentColor)
+                            }
+                        }
+                        .foregroundStyle(
+                            model.isDiffSidebarOpen
+                                ? KotoDesignTokens.accentColor
+                                : KotoDesignTokens.Colors.textPrimary
+                        )
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 7)
+                        .kotoFloatingControlGlass(interactive: true)
+                    }
+                    .buttonStyle(.plain)
+                    .help(model.isDiffSidebarOpen ? "收起右侧 Diff 审阅岛" : "打开右侧 Diff 审阅岛")
+
+                    Button {
                         model.presentHandoffSheet()
                     } label: {
                         HStack(spacing: 5) {

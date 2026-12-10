@@ -33,6 +33,13 @@ export {
   writeFileAtomic,
 } from "./fs-atomic.ts";
 export {
+  DEFAULT_GIT_DIFF_TIMEOUT_MS,
+  DEFAULT_PATCH_CACHE_MAX_ENTRIES,
+  GitDiffManager,
+  type GitDiffManagerOptions,
+  MAX_PATCH_BYTES,
+} from "./git-diff-manager.ts";
+export {
   AcpHarnessAdapter,
   type AcpHarnessAdapterOptions,
   createDefaultAcpCapabilities,

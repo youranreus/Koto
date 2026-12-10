@@ -12,5 +12,11 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build": "node scripts/build.ts"
+  },
+  "dependencies": {
+    "@pierre/diffs": "^1.7.3"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
   }
 }

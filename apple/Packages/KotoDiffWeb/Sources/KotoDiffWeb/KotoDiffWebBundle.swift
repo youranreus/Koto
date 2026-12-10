@@ -5,6 +5,7 @@ public struct KotoDiffWebManifest: Codable, Sendable, Equatable {
     public let bundleVersion: String
     public let entry: String
     public let offline: Bool
+    public let renderer: String?
     public let assets: [String]
 }
 

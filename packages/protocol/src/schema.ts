@@ -1,4 +1,16 @@
 import { z } from "zod";
+import {
+  diffViewModeSchema,
+  gitDiffFileSummarySchema,
+  gitFileActionSchema,
+  gitFileScopeSchema,
+  sessionDiffPatchParamsSchema,
+  sessionDiffPatchResultSchema,
+  sessionDiffSummaryParamsSchema,
+  sessionDiffSummaryResultSchema,
+  sessionGitFileActionParamsSchema,
+  sessionGitFileActionResultSchema,
+} from "./diff.ts";
 import { interactionModeSchema } from "./enums.ts";
 import { kotoErrorCodeSchema, kotoErrorSchema } from "./errors.ts";
 import {
@@ -277,6 +289,16 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(worktreeRemoveParamsSchema, { id: "WorktreeRemoveParams" });
   registry.add(worktreeRemoveResultSchema, { id: "WorktreeRemoveResult" });
   registry.add(sessionCreateWorktreeSpecSchema, { id: "SessionCreateWorktreeSpec" });
+  registry.add(gitFileScopeSchema, { id: "GitFileScope" });
+  registry.add(gitFileActionSchema, { id: "GitFileAction" });
+  registry.add(diffViewModeSchema, { id: "DiffViewMode" });
+  registry.add(gitDiffFileSummarySchema, { id: "GitDiffFileSummary" });
+  registry.add(sessionDiffSummaryParamsSchema, { id: "SessionDiffSummaryParams" });
+  registry.add(sessionDiffSummaryResultSchema, { id: "SessionDiffSummaryResult" });
+  registry.add(sessionDiffPatchParamsSchema, { id: "SessionDiffPatchParams" });
+  registry.add(sessionDiffPatchResultSchema, { id: "SessionDiffPatchResult" });
+  registry.add(sessionGitFileActionParamsSchema, { id: "SessionGitFileActionParams" });
+  registry.add(sessionGitFileActionResultSchema, { id: "SessionGitFileActionResult" });
 
   const exported = z.toJSONSchema(registry, {
     uri: (id) => `#/$defs/${id}`,

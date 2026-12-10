@@ -485,6 +485,29 @@ public actor ConnectionRouter {
         )
     }
 
+    public func fetchSessionDiffSummary(
+        _ params: KotoSessionDiffSummaryParams
+    ) async throws -> KotoSessionDiffSummaryResult {
+        try await sendRequest(method: "session.diff.summary", params: params)
+    }
+
+    public func fetchSessionDiffPatch(
+        _ params: KotoSessionDiffPatchParams
+    ) async throws -> KotoSessionDiffPatchResult {
+        try await sendRequest(method: "session.diff.patch", params: params)
+    }
+
+    public func performGitFileAction(
+        _ params: KotoSessionGitFileActionParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoSessionGitFileActionResult {
+        try await sendRequest(
+            method: "session.git.file_action",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
     // MARK: - Internal Connection Loop
 
     private func runConnectionLoop() async {

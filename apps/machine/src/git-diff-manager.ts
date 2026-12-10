@@ -1,0 +1,769 @@
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, realpathSync, rmSync } from "node:fs";
+import { isAbsolute, relative, resolve } from "node:path";
+import { promisify } from "node:util";
+import {
+  type DiffFileStatus,
+  type EventFrame,
+  type GitDiffFileSummary,
+  type GitFileScope,
+  type JsonObject,
+  type SessionDiffFileSummary,
+  type SessionDiffPatchParams,
+  type SessionDiffPatchResult,
+  type SessionDiffSummaryResult,
+  type SessionGitFileActionParams,
+  type SessionGitFileActionResult,
+  sessionDiffPatchResultSchema,
+  sessionDiffSummaryResultSchema,
+  sessionDiffUpdatedPayloadSchema,
+  sessionGitFileActionResultSchema,
+} from "@koto/protocol";
+import { createKotoError, KotoTransportError } from "@koto/transport";
+import type { MachineStore } from "./store.ts";
+
+const execFileAsync = promisify(execFile);
+
+export const DEFAULT_GIT_DIFF_TIMEOUT_MS = 15_000;
+export const MAX_PATCH_BYTES = 2 * 1024 * 1024;
+export const DEFAULT_PATCH_CACHE_MAX_ENTRIES = 128;
+
+export interface GitDiffManagerOptions {
+  readonly store: MachineStore;
+  readonly getEnv: () => NodeJS.ProcessEnv;
+  readonly onSessionEvent: (sessionId: string, event: EventFrame) => void;
+  readonly gitTimeoutMs?: number;
+  readonly maxPatchBytes?: number;
+  readonly maxCacheEntries?: number;
+}
+
+interface GitExecResult {
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly exitCode: number;
+}
+
+interface ParsedStatusEntry {
+  readonly path: string;
+  readonly previousPath?: string;
+  readonly x: string;
+  readonly y: string;
+  readonly staged: boolean;
+  readonly unstaged: boolean;
+  readonly untracked: boolean;
+  readonly status: DiffFileStatus;
+}
+
+interface ComputedPatch {
+  readonly patch: string;
+  readonly isBinary: boolean;
+  readonly truncated: boolean;
+  readonly byteLength: number;
+  readonly additions: number;
+  readonly deletions: number;
+  readonly diffHash: string;
+}
+
+function sha256Hex(value: string): string {
+  return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+function normalizeRelativeRepoPath(rawPath: string, repoRoot: string): string {
+  const trimmed = rawPath.trim();
+  if (
+    trimmed.length === 0 ||
+    trimmed.includes("\0") ||
+    trimmed.startsWith("-") ||
+    isAbsolute(trimmed)
+  ) {
+    throw new KotoTransportError(
+      createKotoError("invalid_request", `Invalid file path "${rawPath}"`, false, {
+        path: rawPath,
+      }),
+    );
+  }
+
+  const normalized = trimmed.replaceAll("\\", "/");
+  const realRoot = existsSync(repoRoot) ? realpathSync(repoRoot) : resolve(repoRoot);
+  const candidate = resolve(realRoot, normalized);
+  const rel = relative(realRoot, candidate);
+  if (rel.length === 0 || rel.startsWith("..") || isAbsolute(rel)) {
+    throw new KotoTransportError(
+      createKotoError("invalid_request", `Path "${rawPath}" escapes repository root`, false, {
+        path: rawPath,
+      }),
+    );
+  }
+  return rel.replaceAll("\\", "/");
+}
+
+function countDiffStats(patch: string): {
+  readonly additions: number;
+  readonly deletions: number;
+  readonly isBinary: boolean;
+} {
+  let additions = 0;
+  let deletions = 0;
+  let isBinary = false;
+
+  for (const line of patch.split(/\r?\n/)) {
+    if (line.startsWith("Binary files ") || line === "GIT binary patch") {
+      isBinary = true;
+      continue;
+    }
+    if (line.startsWith("+") && !line.startsWith("+++")) {
+      additions += 1;
+    } else if (line.startsWith("-") && !line.startsWith("---")) {
+      deletions += 1;
+    }
+  }
+  return { additions, deletions, isBinary };
+}
+
+function parsePorcelainStatusZ(stdout: string): ParsedStatusEntry[] {
+  const tokens = stdout.split("\0");
+  const entries: ParsedStatusEntry[] = [];
+
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (token === undefined || token.length < 4) {
+      continue;
+    }
+    const x = token[0] ?? " ";
+    const y = token[1] ?? " ";
+    const rawPath = token.slice(3);
+    if (rawPath.length === 0) {
+      continue;
+    }
+
+    const path = rawPath;
+    let previousPath: string | undefined;
+
+    // In `git status --porcelain=v1 -z`, renamed/copied entries emit:
+    // `XY newpath\0oldpath\0`
+    if (x === "R" || x === "C" || y === "R" || y === "C") {
+      const oldPath = tokens[i + 1];
+      if (oldPath !== undefined && oldPath.length > 0) {
+        previousPath = oldPath;
+        i += 1;
+      }
+    }
+
+    const untracked = x === "?" && y === "?";
+    if (x === "!" && y === "!") {
+      continue;
+    }
+
+    const staged = !untracked && x !== " ";
+    const unstaged = untracked || y !== " ";
+
+    let status: DiffFileStatus = "modified";
+    if (untracked || x === "A" || y === "A") {
+      status = "added";
+    } else if (x === "D" || y === "D") {
+      status = "deleted";
+    } else if (x === "R" || y === "R" || previousPath !== undefined) {
+      status = "renamed";
+    }
+
+    entries.push({
+      path,
+      ...(previousPath !== undefined ? { previousPath } : {}),
+      x,
+      y,
+      staged,
+      unstaged,
+      untracked,
+      status,
+    });
+  }
+
+  entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return entries;
+}
+
+function truncatePatchUtf8(
+  rawPatch: string,
+  maxBytes: number,
+): { readonly patch: string; readonly truncated: boolean; readonly byteLength: number } {
+  const buf = Buffer.from(rawPatch, "utf8");
+  if (buf.byteLength <= maxBytes) {
+    return { patch: rawPatch, truncated: false, byteLength: buf.byteLength };
+  }
+  const sliced = buf.subarray(0, maxBytes).toString("utf8");
+  return {
+    patch: sliced,
+    truncated: true,
+    byteLength: buf.byteLength,
+  };
+}
+
+export class GitDiffManager {
+  private readonly store: MachineStore;
+  private readonly getEnv: () => NodeJS.ProcessEnv;
+  private readonly onSessionEvent: (sessionId: string, event: EventFrame) => void;
+  private readonly gitTimeoutMs: number;
+  private readonly maxPatchBytes: number;
+  private readonly maxCacheEntries: number;
+  private readonly patchCache = new Map<string, SessionDiffPatchResult>();
+
+  constructor(options: GitDiffManagerOptions) {
+    this.store = options.store;
+    this.getEnv = options.getEnv;
+    this.onSessionEvent = options.onSessionEvent;
+    this.gitTimeoutMs = options.gitTimeoutMs ?? DEFAULT_GIT_DIFF_TIMEOUT_MS;
+    this.maxPatchBytes = options.maxPatchBytes ?? MAX_PATCH_BYTES;
+    this.maxCacheEntries = options.maxCacheEntries ?? DEFAULT_PATCH_CACHE_MAX_ENTRIES;
+  }
+
+  private cacheKey(
+    sessionId: string,
+    diffHash: string,
+    path: string | undefined,
+    scope: GitFileScope,
+  ): string {
+    return `${sessionId}\0${diffHash}\0${path ?? ""}\0${scope}`;
+  }
+
+  private setCachedPatch(result: SessionDiffPatchResult): void {
+    const key = this.cacheKey(result.sessionId, result.diffHash, result.path, result.scope);
+    if (this.patchCache.has(key)) {
+      this.patchCache.delete(key);
+    }
+    this.patchCache.set(key, result);
+    while (this.patchCache.size > this.maxCacheEntries) {
+      const oldestKey = this.patchCache.keys().next().value;
+      if (oldestKey === undefined) {
+        break;
+      }
+      this.patchCache.delete(oldestKey);
+    }
+  }
+
+  private getCachedPatch(
+    sessionId: string,
+    diffHash: string,
+    path: string | undefined,
+    scope: GitFileScope,
+  ): SessionDiffPatchResult | undefined {
+    const key = this.cacheKey(sessionId, diffHash, path, scope);
+    const existing = this.patchCache.get(key);
+    if (existing !== undefined) {
+      this.patchCache.delete(key);
+      this.patchCache.set(key, existing);
+    }
+    return existing;
+  }
+
+  private async runGit(
+    cwd: string,
+    args: readonly string[],
+    options?: { readonly allowExitCodes?: readonly number[] },
+  ): Promise<GitExecResult> {
+    try {
+      const { stdout, stderr } = await execFileAsync("git", [...args], {
+        cwd,
+        env: { ...this.getEnv(), GIT_TERMINAL_PROMPT: "0" },
+        timeout: this.gitTimeoutMs,
+        maxBuffer: Math.max(this.maxPatchBytes * 4, 8 * 1024 * 1024),
+      });
+      return { stdout, stderr, exitCode: 0 };
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException & {
+        stdout?: string;
+        stderr?: string;
+        code?: number | string;
+        killed?: boolean;
+      };
+      const exitCode = typeof err.code === "number" ? err.code : 1;
+      if (options?.allowExitCodes?.includes(exitCode)) {
+        return {
+          stdout: err.stdout ?? "",
+          stderr: err.stderr ?? "",
+          exitCode,
+        };
+      }
+      if (err.killed) {
+        throw new KotoTransportError(
+          createKotoError("timeout", `Git command timed out: git ${args.join(" ")}`, true),
+        );
+      }
+      const message = (err.stderr ?? err.message ?? "Git command failed").trim();
+      throw new KotoTransportError(
+        createKotoError("internal_error", `Git command failed: ${message}`, false, {
+          args: [...args],
+          exitCode,
+        }),
+      );
+    }
+  }
+
+  private resolveSessionWorkspace(sessionId: string): {
+    readonly sessionId: string;
+    readonly cwd: string;
+  } {
+    const session = this.store.getSession(sessionId);
+    if (session === undefined) {
+      throw new KotoTransportError(
+        createKotoError("not_found", `Coding Session "${sessionId}" not found`, false, {
+          sessionId,
+        }),
+      );
+    }
+    return {
+      sessionId: session.sessionId,
+      cwd: session.worktreePath ?? session.cwd,
+    };
+  }
+
+  private async inspectRepo(cwd: string): Promise<{
+    readonly isGitRepository: boolean;
+    readonly repoRoot: string;
+    readonly branch?: string;
+    readonly hasHead: boolean;
+  }> {
+    if (!existsSync(cwd)) {
+      return { isGitRepository: false, repoRoot: cwd, hasHead: false };
+    }
+    const check = await this.runGit(cwd, ["rev-parse", "--is-inside-work-tree"], {
+      allowExitCodes: [128, 1],
+    });
+    if (check.exitCode !== 0 || check.stdout.trim() !== "true") {
+      return { isGitRepository: false, repoRoot: cwd, hasHead: false };
+    }
+
+    const topLevel = await this.runGit(cwd, ["rev-parse", "--show-toplevel"]);
+    const repoRoot = topLevel.stdout.trim() || cwd;
+
+    const headCheck = await this.runGit(repoRoot, ["rev-parse", "--verify", "HEAD"], {
+      allowExitCodes: [128, 1],
+    });
+    const hasHead = headCheck.exitCode === 0;
+
+    let branch: string | undefined;
+    const sym = await this.runGit(repoRoot, ["symbolic-ref", "--short", "HEAD"], {
+      allowExitCodes: [128, 1],
+    });
+    if (sym.exitCode === 0 && sym.stdout.trim().length > 0) {
+      branch = sym.stdout.trim();
+    } else if (hasHead) {
+      const sha = await this.runGit(repoRoot, ["rev-parse", "--short", "HEAD"], {
+        allowExitCodes: [128, 1],
+      });
+      if (sha.exitCode === 0 && sha.stdout.trim().length > 0) {
+        branch = sha.stdout.trim();
+      }
+    }
+
+    return {
+      isGitRepository: true,
+      repoRoot,
+      ...(branch !== undefined ? { branch } : {}),
+      hasHead,
+    };
+  }
+
+  private async computeFilePatch(
+    repoRoot: string,
+    hasHead: boolean,
+    entry: ParsedStatusEntry,
+    scope: GitFileScope,
+  ): Promise<ComputedPatch> {
+    let rawPatch = "";
+
+    if (entry.untracked) {
+      if (scope !== "staged") {
+        // `git diff --no-index` exits 1 when differences exist, 0 when identical
+        const diffRes = await this.runGit(
+          repoRoot,
+          ["diff", "--no-index", "--no-ext-diff", "--no-color", "--", "/dev/null", entry.path],
+          { allowExitCodes: [0, 1] },
+        );
+        rawPatch = diffRes.stdout;
+      }
+    } else if (scope === "staged") {
+      const args = ["diff", "--cached", "--no-ext-diff", "--no-color", "--", entry.path];
+      if (entry.previousPath !== undefined) {
+        args.push(entry.previousPath);
+      }
+      rawPatch = (await this.runGit(repoRoot, args)).stdout;
+    } else if (scope === "unstaged") {
+      rawPatch = (
+        await this.runGit(repoRoot, ["diff", "--no-ext-diff", "--no-color", "--", entry.path])
+      ).stdout;
+    } else {
+      // scope === "all"
+      if (hasHead) {
+        const args = ["diff", "--no-ext-diff", "--no-color", "HEAD", "--", entry.path];
+        if (entry.previousPath !== undefined) {
+          args.push(entry.previousPath);
+        }
+        rawPatch = (await this.runGit(repoRoot, args)).stdout;
+      } else {
+        const stagedRes = await this.runGit(repoRoot, [
+          "diff",
+          "--cached",
+          "--no-ext-diff",
+          "--no-color",
+          "--",
+          entry.path,
+        ]);
+        const unstagedRes = await this.runGit(repoRoot, [
+          "diff",
+          "--no-ext-diff",
+          "--no-color",
+          "--",
+          entry.path,
+        ]);
+        rawPatch = [stagedRes.stdout, unstagedRes.stdout].filter((s) => s.length > 0).join("\n");
+      }
+    }
+
+    const stats = countDiffStats(rawPatch);
+    const { patch, truncated, byteLength } = truncatePatchUtf8(rawPatch, this.maxPatchBytes);
+    const diffHash = sha256Hex(rawPatch);
+
+    return {
+      patch,
+      isBinary: stats.isBinary,
+      truncated,
+      byteLength,
+      additions: stats.additions,
+      deletions: stats.deletions,
+      diffHash,
+    };
+  }
+
+  async getSessionDiffSummary(sessionId: string): Promise<SessionDiffSummaryResult> {
+    const { cwd } = this.resolveSessionWorkspace(sessionId);
+    const repo = await this.inspectRepo(cwd);
+    const generatedAt = new Date().toISOString();
+
+    if (!repo.isGitRepository) {
+      return sessionDiffSummaryResultSchema.parse({
+        sessionId,
+        cwd,
+        isGitRepository: false,
+        diffHash: sha256Hex(""),
+        files: [],
+        totalAdditions: 0,
+        totalDeletions: 0,
+        stagedCount: 0,
+        unstagedCount: 0,
+        generatedAt,
+      });
+    }
+
+    const statusRes = await this.runGit(repo.repoRoot, ["status", "--porcelain=v1", "-z", "-uall"]);
+    const entries = parsePorcelainStatusZ(statusRes.stdout);
+
+    const files: GitDiffFileSummary[] = [];
+    const allPatches: string[] = [];
+    const hashParts: string[] = [];
+    let totalAdditions = 0;
+    let totalDeletions = 0;
+    let stagedCount = 0;
+    let unstagedCount = 0;
+
+    for (const entry of entries) {
+      const computed = await this.computeFilePatch(repo.repoRoot, repo.hasHead, entry, "all");
+      if (entry.staged) {
+        stagedCount += 1;
+      }
+      if (entry.unstaged) {
+        unstagedCount += 1;
+      }
+      totalAdditions += computed.additions;
+      totalDeletions += computed.deletions;
+
+      const fileSummary: GitDiffFileSummary = {
+        path: entry.path,
+        ...(entry.previousPath !== undefined ? { previousPath: entry.previousPath } : {}),
+        status: entry.status,
+        staged: entry.staged,
+        unstaged: entry.unstaged,
+        untracked: entry.untracked,
+        ...(computed.isBinary ? { binary: true } : {}),
+        additions: computed.additions,
+        deletions: computed.deletions,
+        diffHash: computed.diffHash,
+      };
+      files.push(fileSummary);
+
+      if (computed.patch.length > 0) {
+        allPatches.push(computed.patch);
+      }
+      hashParts.push(
+        `${entry.path}|${entry.status}|${entry.staged ? "S" : "-"}|${entry.unstaged ? "U" : "-"}|${computed.diffHash}`,
+      );
+
+      // Pre-populate per-file patch cache for immediate diffHash hits
+      this.setCachedPatch({
+        sessionId,
+        diffHash: computed.diffHash,
+        path: entry.path,
+        scope: "all",
+        patch: computed.patch,
+        isBinary: computed.isBinary,
+        truncated: computed.truncated,
+        byteLength: computed.byteLength,
+        generatedAt,
+      });
+    }
+
+    const combinedRawPatch = allPatches.join(allPatches.length > 1 ? "\n" : "");
+    const summaryDiffHash = sha256Hex(hashParts.join("\n"));
+
+    // Pre-populate session-level combined patch cache
+    const {
+      patch: combinedPatch,
+      truncated: combinedTruncated,
+      byteLength: combinedByteLength,
+    } = truncatePatchUtf8(combinedRawPatch, this.maxPatchBytes);
+    this.setCachedPatch({
+      sessionId,
+      diffHash: summaryDiffHash,
+      scope: "all",
+      patch: combinedPatch,
+      isBinary: files.some((f) => f.binary === true),
+      truncated: combinedTruncated,
+      byteLength: combinedByteLength,
+      generatedAt,
+    });
+
+    return sessionDiffSummaryResultSchema.parse({
+      sessionId,
+      cwd: repo.repoRoot,
+      ...(repo.branch !== undefined ? { branch: repo.branch } : {}),
+      isGitRepository: true,
+      diffHash: summaryDiffHash,
+      files,
+      totalAdditions,
+      totalDeletions,
+      stagedCount,
+      unstagedCount,
+      generatedAt,
+    });
+  }
+
+  async getSessionDiffPatch(params: SessionDiffPatchParams): Promise<SessionDiffPatchResult> {
+    const scope: GitFileScope = params.scope ?? "all";
+    const { cwd } = this.resolveSessionWorkspace(params.sessionId);
+
+    const repo = await this.inspectRepo(cwd);
+    const normalizedPath =
+      params.path !== undefined ? normalizeRelativeRepoPath(params.path, repo.repoRoot) : undefined;
+
+    if (params.diffHash !== undefined) {
+      const cached = this.getCachedPatch(params.sessionId, params.diffHash, normalizedPath, scope);
+      if (cached !== undefined) {
+        return cached;
+      }
+    }
+
+    const generatedAt = new Date().toISOString();
+    if (!repo.isGitRepository) {
+      return sessionDiffPatchResultSchema.parse({
+        sessionId: params.sessionId,
+        diffHash: sha256Hex(""),
+        ...(normalizedPath !== undefined ? { path: normalizedPath } : {}),
+        scope,
+        patch: "",
+        isBinary: false,
+        truncated: false,
+        byteLength: 0,
+        generatedAt,
+      });
+    }
+
+    const statusRes = await this.runGit(repo.repoRoot, ["status", "--porcelain=v1", "-z", "-uall"]);
+    const entries = parsePorcelainStatusZ(statusRes.stdout);
+
+    if (normalizedPath !== undefined) {
+      const entry = entries.find((e) => e.path === normalizedPath);
+      if (entry === undefined) {
+        // File might have no diff in requested scope or is clean
+        const emptyResult = sessionDiffPatchResultSchema.parse({
+          sessionId: params.sessionId,
+          diffHash: sha256Hex(""),
+          path: normalizedPath,
+          scope,
+          patch: "",
+          isBinary: false,
+          truncated: false,
+          byteLength: 0,
+          generatedAt,
+        });
+        return emptyResult;
+      }
+
+      const computed = await this.computeFilePatch(repo.repoRoot, repo.hasHead, entry, scope);
+      const result = sessionDiffPatchResultSchema.parse({
+        sessionId: params.sessionId,
+        diffHash: computed.diffHash,
+        path: normalizedPath,
+        scope,
+        patch: computed.patch,
+        isBinary: computed.isBinary,
+        truncated: computed.truncated,
+        byteLength: computed.byteLength,
+        generatedAt,
+      });
+      this.setCachedPatch(result);
+      return result;
+    }
+
+    // Whole-session patch for the requested scope
+    const patches: string[] = [];
+    let anyBinary = false;
+    for (const entry of entries) {
+      const computed = await this.computeFilePatch(repo.repoRoot, repo.hasHead, entry, scope);
+      if (computed.isBinary) {
+        anyBinary = true;
+      }
+      if (computed.patch.length > 0) {
+        patches.push(computed.patch);
+      }
+    }
+
+    const combinedRaw = patches.join(patches.length > 1 ? "\n" : "");
+    const { patch, truncated, byteLength } = truncatePatchUtf8(combinedRaw, this.maxPatchBytes);
+    const diffHash = sha256Hex(combinedRaw);
+
+    const result = sessionDiffPatchResultSchema.parse({
+      sessionId: params.sessionId,
+      diffHash,
+      scope,
+      patch,
+      isBinary: anyBinary,
+      truncated,
+      byteLength,
+      generatedAt,
+    });
+    this.setCachedPatch(result);
+    return result;
+  }
+
+  async performGitFileAction(
+    params: SessionGitFileActionParams,
+    clientActionId: string,
+  ): Promise<SessionGitFileActionResult> {
+    const cached = this.store.getCachedClientAction(clientActionId, "session.git.file_action");
+    if (cached !== null) {
+      return sessionGitFileActionResultSchema.parse(cached);
+    }
+
+    if (params.action === "discard" && params.confirmDiscard !== true) {
+      throw new KotoTransportError(
+        createKotoError(
+          "invalid_request",
+          "Explicit confirmation (confirmDiscard: true) is required before discarding file changes",
+          false,
+          { path: params.path, action: params.action },
+        ),
+      );
+    }
+
+    const { cwd } = this.resolveSessionWorkspace(params.sessionId);
+    const repo = await this.inspectRepo(cwd);
+    if (!repo.isGitRepository) {
+      throw new KotoTransportError(
+        createKotoError("invalid_request", "Session workspace is not a Git repository", false, {
+          sessionId: params.sessionId,
+          cwd,
+        }),
+      );
+    }
+
+    const filePath = normalizeRelativeRepoPath(params.path, repo.repoRoot);
+
+    switch (params.action) {
+      case "stage": {
+        await this.runGit(repo.repoRoot, ["add", "--", filePath]);
+        break;
+      }
+
+      case "unstage": {
+        if (repo.hasHead) {
+          await this.runGit(repo.repoRoot, ["reset", "-q", "HEAD", "--", filePath]);
+        } else {
+          await this.runGit(repo.repoRoot, ["rm", "--cached", "-q", "--", filePath], {
+            allowExitCodes: [0, 128],
+          });
+        }
+        break;
+      }
+
+      case "discard": {
+        const trackedCheck = await this.runGit(
+          repo.repoRoot,
+          ["ls-files", "--error-unmatch", "--", filePath],
+          { allowExitCodes: [0, 1] },
+        );
+
+        if (trackedCheck.exitCode !== 0) {
+          // Untracked file: remove directly from working tree
+          const absPath = resolve(repo.repoRoot, filePath);
+          rmSync(absPath, { force: true });
+        } else if (repo.hasHead) {
+          const inHeadCheck = await this.runGit(
+            repo.repoRoot,
+            ["cat-file", "-e", `HEAD:${filePath}`],
+            { allowExitCodes: [0, 1, 128] },
+          );
+          if (inHeadCheck.exitCode === 0) {
+            await this.runGit(repo.repoRoot, ["checkout", "HEAD", "--", filePath]);
+          } else {
+            // Newly added & staged file not present in HEAD
+            await this.runGit(repo.repoRoot, ["rm", "-f", "--", filePath]);
+          }
+        } else {
+          // Unborn repo with a staged new file
+          await this.runGit(repo.repoRoot, ["rm", "-f", "--", filePath]);
+        }
+        break;
+      }
+    }
+
+    const summary = await this.getSessionDiffSummary(params.sessionId);
+
+    // Emit compact session.diff.updated event (ONLY file summaries + diffHash, NEVER raw patch bytes)
+    const compactFiles: SessionDiffFileSummary[] = summary.files.map((file) => ({
+      path: file.path,
+      ...(file.previousPath !== undefined ? { previousPath: file.previousPath } : {}),
+      status: file.status,
+      additions: file.additions,
+      deletions: file.deletions,
+    }));
+
+    const eventPayload = sessionDiffUpdatedPayloadSchema.parse({
+      sessionId: params.sessionId,
+      diffHash: summary.diffHash,
+      files: compactFiles,
+      totalAdditions: summary.totalAdditions,
+      totalDeletions: summary.totalDeletions,
+      updatedAt: summary.generatedAt,
+    });
+
+    const eventFrame = this.store.appendSessionEvent(
+      params.sessionId,
+      "session.diff.updated",
+      eventPayload as unknown as JsonObject,
+      { clientActionId },
+    );
+    this.onSessionEvent(params.sessionId, eventFrame);
+
+    const result = sessionGitFileActionResultSchema.parse({
+      sessionId: params.sessionId,
+      path: filePath,
+      action: params.action,
+      summary,
+      epochId: this.store.getEpochId(),
+      sessionSeq: eventFrame.seq,
+    });
+
+    this.store.saveClientAction(clientActionId, "session.git.file_action", result);
+    return result;
+  }
+}

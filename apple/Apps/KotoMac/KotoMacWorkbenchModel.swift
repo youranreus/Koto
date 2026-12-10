@@ -62,6 +62,20 @@ final class KotoMacWorkbenchModel {
     var inFlightRuntimeRequestIds: Set<String> = []
     var inlineErrorMessage: String?
 
+    // MARK: - Right-Side Diff Review Island State
+
+    var isDiffSidebarOpen: Bool = false
+    var diffViewMode: KotoDiffViewMode = .split
+    var diffScope: KotoGitFileScope = .all
+    var selectedDiffFilePath: String?
+    var activeDiffPatch: KotoSessionDiffPatchResult?
+    var activeLineSelection: DiffLineSelectionQuote?
+    var isLoadingDiffSummary: Bool = false
+    var isLoadingDiffPatch: Bool = false
+    var inFlightGitFilePaths: Set<String> = []
+    var pendingDiscardFilePath: String?
+    var diffErrorMessage: String?
+
     init(store: KotoStore) {
         self.store = store
         self.draftProjectId = store.projects.first?.projectId
@@ -91,6 +105,18 @@ final class KotoMacWorkbenchModel {
     var activeSessionDetail: SessionDetailState? {
         guard let session = selectedSession else { return nil }
         return store.sessionDetailsById[session.sessionId]
+    }
+
+    var activeDiffSummary: KotoSessionDiffSummaryResult? {
+        guard let session = selectedSession else { return nil }
+        return store.diffSummariesBySessionId[session.sessionId]
+    }
+
+    var activeDiffFileCount: Int {
+        if let summary = activeDiffSummary {
+            return summary.files.count
+        }
+        return activeSessionDetail?.latestDiff?.files.count ?? 0
     }
 
     var sidebarSections: [KotoSessionSidebarSection] {
@@ -222,6 +248,10 @@ final class KotoMacWorkbenchModel {
         selectedSessionId = sessionId
         isComposingNewSession = false
         inlineErrorMessage = nil
+        selectedDiffFilePath = nil
+        activeDiffPatch = nil
+        activeLineSelection = nil
+        diffErrorMessage = nil
 
         Task {
             if let previousId, previousId != sessionId {
@@ -232,6 +262,9 @@ final class KotoMacWorkbenchModel {
             } catch {
                 // Offline read-only mode is handled gracefully inside KotoStore.openSession
                 inlineErrorMessage = error.localizedDescription
+            }
+            if isDiffSidebarOpen {
+                await refreshDiffSummary()
             }
         }
     }
@@ -683,6 +716,133 @@ final class KotoMacWorkbenchModel {
                 selectSession(result.session.sessionId)
             } catch {
                 handoffErrorMessage = "发起 Handoff 失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    // MARK: - Diff Review Island & File-Level Git Actions
+
+    func toggleDiffSidebar() {
+        isDiffSidebarOpen.toggle()
+        if isDiffSidebarOpen {
+            Task {
+                await refreshDiffSummary()
+            }
+        }
+    }
+
+    func setDiffViewMode(_ mode: KotoDiffViewMode) {
+        diffViewMode = mode
+    }
+
+    func setDiffScope(_ scope: KotoGitFileScope) {
+        guard diffScope != scope else { return }
+        diffScope = scope
+        Task {
+            await loadActiveDiffPatch()
+        }
+    }
+
+    func selectDiffFile(_ path: String?) {
+        selectedDiffFilePath = path
+        activeLineSelection = nil
+        Task {
+            await loadActiveDiffPatch()
+        }
+    }
+
+    func refreshDiffSummary() async {
+        guard let session = selectedSession, !store.isReadOnly else { return }
+        isLoadingDiffSummary = true
+        diffErrorMessage = nil
+        defer { isLoadingDiffSummary = false }
+
+        do {
+            let summary = try await store.refreshSessionDiffSummary(sessionId: session.sessionId)
+            if let currentPath = selectedDiffFilePath,
+               !summary.files.contains(where: { $0.path == currentPath }) {
+                selectedDiffFilePath = summary.files.first?.path
+            } else if selectedDiffFilePath == nil, summary.files.count == 1 {
+                selectedDiffFilePath = summary.files.first?.path
+            }
+            await loadActiveDiffPatch()
+        } catch {
+            diffErrorMessage = "加载变更清单失败：\(error.localizedDescription)"
+        }
+    }
+
+    func loadActiveDiffPatch() async {
+        guard let session = selectedSession, !store.isReadOnly else { return }
+        let summary = store.diffSummariesBySessionId[session.sessionId]
+        let targetPath = selectedDiffFilePath
+
+        // Use exact diffHash from summary when scope == .all so KotoCore's diffHash cache hits cleanly.
+        let targetDiffHash: String?
+        if diffScope == .all {
+            if let targetPath {
+                targetDiffHash = summary?.files.first(where: { $0.path == targetPath })?.diffHash
+            } else {
+                targetDiffHash = summary?.diffHash
+            }
+        } else {
+            targetDiffHash = nil
+        }
+
+        isLoadingDiffPatch = true
+        diffErrorMessage = nil
+        defer { isLoadingDiffPatch = false }
+
+        do {
+            let patchResult = try await store.fetchSessionDiffPatch(
+                sessionId: session.sessionId,
+                diffHash: targetDiffHash,
+                path: targetPath,
+                scope: diffScope
+            )
+            // Guard against stale async completion after switching sessions
+            guard selectedSession?.sessionId == session.sessionId else { return }
+            activeDiffPatch = patchResult
+        } catch {
+            diffErrorMessage = "加载补丁失败：\(error.localizedDescription)"
+        }
+    }
+
+    func injectLineSelectionIntoComposer(_ explicitQuote: DiffLineSelectionQuote? = nil) {
+        guard let quote = explicitQuote ?? activeLineSelection else { return }
+        currentDraftText = quote.injectIntoDraft(currentDraftText)
+        activeLineSelection = nil
+    }
+
+    func performGitAction(
+        _ action: KotoGitFileAction,
+        path: String,
+        confirmedDiscard: Bool = false
+    ) {
+        guard let session = selectedSession, !store.isReadOnly else { return }
+        if action == .discard && !confirmedDiscard {
+            pendingDiscardFilePath = path
+            return
+        }
+        guard !inFlightGitFilePaths.contains(path) else { return }
+
+        inFlightGitFilePaths.insert(path)
+        diffErrorMessage = nil
+        Task {
+            defer { inFlightGitFilePaths.remove(path) }
+            do {
+                let result = try await store.performGitFileAction(
+                    sessionId: session.sessionId,
+                    path: path,
+                    action: action,
+                    confirmDiscard: confirmedDiscard
+                )
+                if let currentPath = selectedDiffFilePath,
+                   !result.summary.files.contains(where: { $0.path == currentPath }) {
+                    selectedDiffFilePath = result.summary.files.first?.path
+                }
+                await loadActiveDiffPatch()
+            } catch {
+                diffErrorMessage = "Git 操作失败：\(error.localizedDescription)"
             }
         }
     }

@@ -14,7 +14,14 @@ struct KotoMacWorkbenchView: View {
 
             KotoSessionCanvasView(model: model)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if model.isDiffSidebarOpen, model.selectedSession != nil {
+                KotoDiffSidebarView(model: model)
+                    .frame(minWidth: 420, idealWidth: 520, maxWidth: 680)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
         }
+        .animation(.easeInOut(duration: 0.2), value: model.isDiffSidebarOpen)
         .background(KotoDesignTokens.Colors.canvasBackground)
         .task {
             model.start()

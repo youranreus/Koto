@@ -194,6 +194,37 @@ public enum KotoDiffFileStatus: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoDiffViewMode: Codable, Sendable, Equatable {
+    case split
+    case unified
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "split":
+            self = .split
+        case "unified":
+            self = .unified
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .split:
+            try container.encode("split")
+        case .unified:
+            try container.encode("unified")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoEnrollRole: Codable, Sendable, Equatable {
     case client
     case machine
@@ -219,6 +250,78 @@ public enum KotoEnrollRole: Codable, Sendable, Equatable {
             try container.encode("client")
         case .machine:
             try container.encode("machine")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoGitFileAction: Codable, Sendable, Equatable {
+    case stage
+    case unstage
+    case discard
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "stage":
+            self = .stage
+        case "unstage":
+            self = .unstage
+        case "discard":
+            self = .discard
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .stage:
+            try container.encode("stage")
+        case .unstage:
+            try container.encode("unstage")
+        case .discard:
+            try container.encode("discard")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoGitFileScope: Codable, Sendable, Equatable {
+    case unstaged
+    case staged
+    case all
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "unstaged":
+            self = .unstaged
+        case "staged":
+            self = .staged
+        case "all":
+            self = .all
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .unstaged:
+            try container.encode("unstaged")
+        case .staged:
+            try container.encode("staged")
+        case .all:
+            try container.encode("all")
         case .unknown(let rawValue):
             try container.encode(rawValue)
         }
@@ -1355,6 +1458,43 @@ public struct KotoGitBranchInfo: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoGitDiffFileSummary: Codable, Sendable, Equatable {
+    public let path: String
+    public let previousPath: String?
+    public let status: KotoDiffFileStatus
+    public let staged: Bool
+    public let unstaged: Bool
+    public let untracked: Bool
+    public let binary: Bool?
+    public let additions: Int
+    public let deletions: Int
+    public let diffHash: String
+
+    public init(
+        path: String,
+        previousPath: String? = nil,
+        status: KotoDiffFileStatus,
+        staged: Bool,
+        unstaged: Bool,
+        untracked: Bool,
+        binary: Bool? = nil,
+        additions: Int,
+        deletions: Int,
+        diffHash: String
+    ) {
+        self.path = path
+        self.previousPath = previousPath
+        self.status = status
+        self.staged = staged
+        self.unstaged = unstaged
+        self.untracked = untracked
+        self.binary = binary
+        self.additions = additions
+        self.deletions = deletions
+        self.diffHash = diffHash
+    }
+}
+
 public struct KotoHandoffBrief: Codable, Sendable, Equatable {
     public let sourceSessionId: String
     public let sourceHarnessId: KotoHarnessId
@@ -2335,9 +2475,112 @@ public struct KotoSessionDiffFileSummary: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoSessionDiffPatchParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let diffHash: String?
+    public let path: String?
+    public let scope: KotoGitFileScope?
+
+    public init(
+        sessionId: String,
+        diffHash: String? = nil,
+        path: String? = nil,
+        scope: KotoGitFileScope? = nil
+    ) {
+        self.sessionId = sessionId
+        self.diffHash = diffHash
+        self.path = path
+        self.scope = scope
+    }
+}
+
+public struct KotoSessionDiffPatchResult: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let diffHash: String
+    public let path: String?
+    public let scope: KotoGitFileScope
+    public let patch: String
+    public let isBinary: Bool
+    public let truncated: Bool
+    public let byteLength: Int
+    public let generatedAt: String
+
+    public init(
+        sessionId: String,
+        diffHash: String,
+        path: String? = nil,
+        scope: KotoGitFileScope,
+        patch: String,
+        isBinary: Bool,
+        truncated: Bool,
+        byteLength: Int,
+        generatedAt: String
+    ) {
+        self.sessionId = sessionId
+        self.diffHash = diffHash
+        self.path = path
+        self.scope = scope
+        self.patch = patch
+        self.isBinary = isBinary
+        self.truncated = truncated
+        self.byteLength = byteLength
+        self.generatedAt = generatedAt
+    }
+}
+
+public struct KotoSessionDiffSummaryParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+
+    public init(
+        sessionId: String
+    ) {
+        self.sessionId = sessionId
+    }
+}
+
+public struct KotoSessionDiffSummaryResult: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let cwd: String
+    public let branch: String?
+    public let isGitRepository: Bool
+    public let diffHash: String
+    public let files: [KotoGitDiffFileSummary]
+    public let totalAdditions: Int
+    public let totalDeletions: Int
+    public let stagedCount: Int
+    public let unstagedCount: Int
+    public let generatedAt: String
+
+    public init(
+        sessionId: String,
+        cwd: String,
+        branch: String? = nil,
+        isGitRepository: Bool,
+        diffHash: String,
+        files: [KotoGitDiffFileSummary],
+        totalAdditions: Int,
+        totalDeletions: Int,
+        stagedCount: Int,
+        unstagedCount: Int,
+        generatedAt: String
+    ) {
+        self.sessionId = sessionId
+        self.cwd = cwd
+        self.branch = branch
+        self.isGitRepository = isGitRepository
+        self.diffHash = diffHash
+        self.files = files
+        self.totalAdditions = totalAdditions
+        self.totalDeletions = totalDeletions
+        self.stagedCount = stagedCount
+        self.unstagedCount = unstagedCount
+        self.generatedAt = generatedAt
+    }
+}
+
 public struct KotoSessionDiffUpdatedPayload: Codable, Sendable, Equatable {
     public let sessionId: String
-    public let turnId: String
+    public let turnId: String?
     public let diffHash: String
     public let files: [KotoSessionDiffFileSummary]
     public let totalAdditions: Int
@@ -2346,7 +2589,7 @@ public struct KotoSessionDiffUpdatedPayload: Codable, Sendable, Equatable {
 
     public init(
         sessionId: String,
-        turnId: String,
+        turnId: String? = nil,
         diffHash: String,
         files: [KotoSessionDiffFileSummary],
         totalAdditions: Int,
@@ -2393,6 +2636,50 @@ public struct KotoSessionGetResult: Codable, Sendable, Equatable {
         self.activeTurn = activeTurn
         self.queuedTurns = queuedTurns
         self.pendingRuntimeRequests = pendingRuntimeRequests
+        self.epochId = epochId
+        self.sessionSeq = sessionSeq
+    }
+}
+
+public struct KotoSessionGitFileActionParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let path: String
+    public let action: KotoGitFileAction
+    public let confirmDiscard: Bool?
+
+    public init(
+        sessionId: String,
+        path: String,
+        action: KotoGitFileAction,
+        confirmDiscard: Bool? = nil
+    ) {
+        self.sessionId = sessionId
+        self.path = path
+        self.action = action
+        self.confirmDiscard = confirmDiscard
+    }
+}
+
+public struct KotoSessionGitFileActionResult: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let path: String
+    public let action: KotoGitFileAction
+    public let summary: KotoSessionDiffSummaryResult
+    public let epochId: String
+    public let sessionSeq: Int
+
+    public init(
+        sessionId: String,
+        path: String,
+        action: KotoGitFileAction,
+        summary: KotoSessionDiffSummaryResult,
+        epochId: String,
+        sessionSeq: Int
+    ) {
+        self.sessionId = sessionId
+        self.path = path
+        self.action = action
+        self.summary = summary
         self.epochId = epochId
         self.sessionSeq = sessionSeq
     }

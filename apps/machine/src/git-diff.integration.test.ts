@@ -1,0 +1,414 @@
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type EventFrame,
+  type HarnessId,
+  type SessionDiffPatchResult,
+  type SessionDiffSummaryResult,
+  type SessionGitFileActionResult,
+  sessionDiffPatchResultSchema,
+  sessionDiffSummaryResultSchema,
+  sessionDiffUpdatedPayloadSchema,
+  sessionGitFileActionResultSchema,
+} from "@koto/protocol";
+import { LocalLoopbackAdapter, sessionChannel } from "@koto/transport";
+import { afterEach, describe, expect, it } from "vitest";
+import { MachineDaemon } from "./daemon.ts";
+import type { HarnessAdapter } from "./harness/adapter.ts";
+
+function createStubAdapter(harnessId: HarnessId): HarnessAdapter {
+  const loaded = new Set<string>();
+  const caps = {
+    resumeSession: true,
+    loadSession: false,
+    listSessions: false,
+    cancelTurn: true,
+    steerTurn: false,
+    requestPermission: true,
+    thinkingStream: false,
+    planStream: false,
+    diffStream: false,
+    imageInput: false,
+    embeddedContext: false,
+    rewindCheckpoint: false,
+  };
+  return {
+    harnessId,
+    getDefaultCapabilities: () => caps,
+    async createSession(input) {
+      loaded.add(input.sessionId);
+      return { harnessId, harnessSessionId: `hs-${input.sessionId}`, capabilities: caps };
+    },
+    async resumeSession(input) {
+      loaded.add(input.sessionId);
+      return { harnessId, harnessSessionId: input.harnessSessionId, capabilities: caps };
+    },
+    async prompt() {
+      return { stopReason: "end_turn" };
+    },
+    async cancel() {},
+    async unloadSession(sessionId) {
+      loaded.delete(sessionId);
+    },
+    isSessionLoaded: (sessionId) => loaded.has(sessionId),
+    async dispose() {
+      loaded.clear();
+    },
+  };
+}
+
+function runGit(cwd: string, args: readonly string[]): string {
+  return execFileSync("git", [...args], {
+    cwd,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Koto Test",
+      GIT_AUTHOR_EMAIL: "test@koto.local",
+      GIT_COMMITTER_NAME: "Koto Test",
+      GIT_COMMITTER_EMAIL: "test@koto.local",
+      GIT_TERMINAL_PROMPT: "0",
+    },
+  });
+}
+
+function createTempGitRepo(root: string): string {
+  const repoDir = join(root, "repo");
+  mkdirSync(repoDir, { recursive: true });
+  runGit(repoDir, ["init", "-b", "main"]);
+  writeFileSync(join(repoDir, "README.md"), "# Koto Repo\nline 2\n", "utf8");
+  mkdirSync(join(repoDir, "src"), { recursive: true });
+  writeFileSync(join(repoDir, "src/index.ts"), "export const version = 1;\n", "utf8");
+  runGit(repoDir, ["add", "."]);
+  runGit(repoDir, ["commit", "-m", "initial commit"]);
+  return repoDir;
+}
+
+describe("koto-machine git diff & file-level actions integration", () => {
+  const tempDirs: string[] = [];
+  const daemons: MachineDaemon[] = [];
+
+  afterEach(async () => {
+    while (daemons.length > 0) {
+      const daemon = daemons.pop();
+      if (daemon !== undefined) {
+        await daemon.shutdown({ drainTimeoutMs: 2_000 });
+      }
+    }
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop();
+      if (dir !== undefined) {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  async function startDaemonAndConnect(baseDir: string) {
+    const daemon = new MachineDaemon({
+      baseDir,
+      port: 0,
+      shellCapturer: async () => ({}),
+      harnessAdapters: new Map<HarnessId, HarnessAdapter>([
+        ["antigravity", createStubAdapter("antigravity")],
+      ]),
+    });
+    daemons.push(daemon);
+    const discovery = await daemon.start();
+    const adapter = new LocalLoopbackAdapter({
+      url: discovery.wsUrl,
+      token: discovery.loopbackToken,
+    });
+    const conn = await adapter.connect();
+    const mux = conn.createStreamMux({
+      heartbeat: { enabled: false },
+    });
+    return {
+      daemon,
+      mux,
+      close: async () => {
+        mux.close();
+        conn.close();
+      },
+    };
+  }
+
+  it("computes diff summary, serves on-demand patch by diffHash, and executes stage/unstage/discard on a real Git repo", async () => {
+    const root = mkdtempSync(join(tmpdir(), "koto-git-diff-test-"));
+    tempDirs.push(root);
+    const repoDir = createTempGitRepo(root);
+    const baseDir = join(root, "koto-home");
+
+    const { mux, close } = await startDaemonAndConnect(baseDir);
+
+    try {
+      const regRes = (await mux.request(
+        "project.register",
+        { rootPath: repoDir, name: "DiffTestRepo" },
+        { clientActionId: randomUUID() },
+      )) as { project: { projectId: string } };
+      const projectId = regRes.project.projectId;
+
+      const sessionRes = (await mux.request(
+        "session.create",
+        { projectId, harnessId: "antigravity", title: "Diff Review Session" },
+        { clientActionId: randomUUID() },
+      )) as { session: { sessionId: string } };
+      const sessionId = sessionRes.session.sessionId;
+
+      // Subscribe to session channel to verify session.diff.updated events
+      const sessionEvents: EventFrame[] = [];
+      mux.onEvent((frame) => {
+        if (frame.channel === sessionChannel(sessionId)) {
+          sessionEvents.push(frame);
+        }
+      });
+      await mux.subscribe({ id: randomUUID(), channel: sessionChannel(sessionId) });
+
+      // 1. Clean repo summary
+      const cleanSummary = sessionDiffSummaryResultSchema.parse(
+        await mux.request("session.diff.summary", { sessionId }),
+      );
+      expect(cleanSummary.isGitRepository).toBe(true);
+      expect(cleanSummary.branch).toBe("main");
+      expect(cleanSummary.files).toEqual([]);
+      expect(cleanSummary.totalAdditions).toBe(0);
+      expect(cleanSummary.totalDeletions).toBe(0);
+
+      // 2. Modify tracked file + create untracked file
+      writeFileSync(
+        join(repoDir, "src/index.ts"),
+        "export const version = 2;\nexport const name = 'koto';\n",
+        "utf8",
+      );
+      writeFileSync(join(repoDir, "notes.txt"), "hello world\nsecond line\n", "utf8");
+
+      const dirtySummary: SessionDiffSummaryResult = sessionDiffSummaryResultSchema.parse(
+        await mux.request("session.diff.summary", { sessionId }),
+      );
+      expect(dirtySummary.files).toHaveLength(2);
+      expect(dirtySummary.stagedCount).toBe(0);
+      expect(dirtySummary.unstagedCount).toBe(2);
+      expect(dirtySummary.diffHash).not.toBe(cleanSummary.diffHash);
+
+      const indexSummary = dirtySummary.files.find((f) => f.path === "src/index.ts");
+      const notesSummary = dirtySummary.files.find((f) => f.path === "notes.txt");
+      expect(indexSummary).toBeDefined();
+      expect(notesSummary).toBeDefined();
+      if (indexSummary === undefined || notesSummary === undefined) {
+        throw new Error("Expected both src/index.ts and notes.txt summaries");
+      }
+      expect(indexSummary.status).toBe("modified");
+      expect(indexSummary.staged).toBe(false);
+      expect(indexSummary.unstaged).toBe(true);
+      expect(indexSummary.untracked).toBe(false);
+      expect(indexSummary.additions).toBe(2);
+      expect(indexSummary.deletions).toBe(1);
+
+      expect(notesSummary.status).toBe("added");
+      expect(notesSummary.untracked).toBe(true);
+      expect(notesSummary.additions).toBe(2);
+
+      // 3. On-demand patch by diffHash for a single file and untracked file
+      const indexPatch: SessionDiffPatchResult = sessionDiffPatchResultSchema.parse(
+        await mux.request("session.diff.patch", {
+          sessionId,
+          path: "src/index.ts",
+          diffHash: indexSummary.diffHash,
+          scope: "all",
+        }),
+      );
+      expect(indexPatch.diffHash).toBe(indexSummary.diffHash);
+      expect(indexPatch.patch).toContain("export const version = 2;");
+      expect(indexPatch.patch).toContain("-export const version = 1;");
+      expect(indexPatch.truncated).toBe(false);
+
+      const notesPatch = sessionDiffPatchResultSchema.parse(
+        await mux.request("session.diff.patch", {
+          sessionId,
+          path: "notes.txt",
+          diffHash: notesSummary.diffHash,
+          scope: "all",
+        }),
+      );
+      expect(notesPatch.patch).toContain("+hello world");
+
+      // 4. Stage src/index.ts with clientActionId
+      const stageActionId = randomUUID();
+      const stageRes: SessionGitFileActionResult = sessionGitFileActionResultSchema.parse(
+        await mux.request(
+          "session.git.file_action",
+          { sessionId, path: "src/index.ts", action: "stage" },
+          { clientActionId: stageActionId },
+        ),
+      );
+      expect(stageRes.action).toBe("stage");
+      const stagedIndex = stageRes.summary.files.find((f) => f.path === "src/index.ts");
+      expect(stagedIndex?.staged).toBe(true);
+      expect(stagedIndex?.unstaged).toBe(false);
+      expect(stageRes.summary.stagedCount).toBe(1);
+
+      // Idempotent replay with same clientActionId returns identical result
+      const stageReplay = sessionGitFileActionResultSchema.parse(
+        await mux.request(
+          "session.git.file_action",
+          { sessionId, path: "src/index.ts", action: "stage" },
+          { clientActionId: stageActionId },
+        ),
+      );
+      expect(stageReplay.sessionSeq).toBe(stageRes.sessionSeq);
+      expect(stageReplay.summary.diffHash).toBe(stageRes.summary.diffHash);
+
+      // Verify staged scope patch vs unstaged scope patch
+      const stagedOnlyPatch = sessionDiffPatchResultSchema.parse(
+        await mux.request("session.diff.patch", {
+          sessionId,
+          path: "src/index.ts",
+          scope: "staged",
+        }),
+      );
+      expect(stagedOnlyPatch.patch).toContain("export const version = 2;");
+
+      const unstagedOnlyPatch = sessionDiffPatchResultSchema.parse(
+        await mux.request("session.diff.patch", {
+          sessionId,
+          path: "src/index.ts",
+          scope: "unstaged",
+        }),
+      );
+      expect(unstagedOnlyPatch.patch).toBe("");
+
+      // 5. Unstage src/index.ts
+      const unstageRes = sessionGitFileActionResultSchema.parse(
+        await mux.request(
+          "session.git.file_action",
+          { sessionId, path: "src/index.ts", action: "unstage" },
+          { clientActionId: randomUUID() },
+        ),
+      );
+      const unstagedIndex = unstageRes.summary.files.find((f) => f.path === "src/index.ts");
+      expect(unstagedIndex?.staged).toBe(false);
+      expect(unstagedIndex?.unstaged).toBe(true);
+
+      // 6. Discard without confirmDiscard must be rejected
+      await expect(
+        mux.request(
+          "session.git.file_action",
+          { sessionId, path: "src/index.ts", action: "discard" },
+          { clientActionId: randomUUID() },
+        ),
+      ).rejects.toThrow(/confirmDiscard/i);
+
+      // 7. Discard tracked file with confirmDiscard: true restores HEAD content
+      const discardTracked = sessionGitFileActionResultSchema.parse(
+        await mux.request(
+          "session.git.file_action",
+          { sessionId, path: "src/index.ts", action: "discard", confirmDiscard: true },
+          { clientActionId: randomUUID() },
+        ),
+      );
+      expect(readFileSync(join(repoDir, "src/index.ts"), "utf8")).toBe(
+        "export const version = 1;\n",
+      );
+      expect(discardTracked.summary.files.map((f) => f.path)).toEqual(["notes.txt"]);
+
+      // 8. Discard untracked file with confirmDiscard: true deletes it
+      const discardUntracked = sessionGitFileActionResultSchema.parse(
+        await mux.request(
+          "session.git.file_action",
+          { sessionId, path: "notes.txt", action: "discard", confirmDiscard: true },
+          { clientActionId: randomUUID() },
+        ),
+      );
+      expect(existsSync(join(repoDir, "notes.txt"))).toBe(false);
+      expect(discardUntracked.summary.files).toEqual([]);
+
+      // 9. Path traversal must be rejected
+      await expect(
+        mux.request(
+          "session.git.file_action",
+          { sessionId, path: "../outside.txt", action: "stage" },
+          { clientActionId: randomUUID() },
+        ),
+      ).rejects.toThrow(/escapes repository root|Invalid file path/i);
+
+      // 10. Event stream invariant: session.diff.updated never contains raw patch text
+      const diffEvents = sessionEvents.filter((e) => e.event === "session.diff.updated");
+      expect(diffEvents.length).toBeGreaterThanOrEqual(4);
+      for (const ev of diffEvents) {
+        const parsed = sessionDiffUpdatedPayloadSchema.parse(ev.payload);
+        expect(parsed.diffHash.length).toBe(64);
+        expect(JSON.stringify(ev.payload)).not.toContain("diff --git");
+      }
+    } finally {
+      await close();
+    }
+  });
+
+  it("operates on a session-bound managed Worktree without leaking into the main workspace", async () => {
+    const root = mkdtempSync(join(tmpdir(), "koto-wt-diff-test-"));
+    tempDirs.push(root);
+    const repoDir = createTempGitRepo(root);
+    const baseDir = join(root, "koto-home");
+
+    const { mux, close } = await startDaemonAndConnect(baseDir);
+
+    try {
+      const regRes = (await mux.request(
+        "project.register",
+        { rootPath: repoDir, name: "WorktreeDiffRepo" },
+        { clientActionId: randomUUID() },
+      )) as { project: { projectId: string } };
+      const projectId = regRes.project.projectId;
+
+      const sessionRes = (await mux.request(
+        "session.create",
+        {
+          projectId,
+          harnessId: "antigravity",
+          title: "WT Diff Session",
+          createWorktree: { branch: "feat/diff-island", createBranch: true },
+        },
+        { clientActionId: randomUUID() },
+      )) as { session: { sessionId: string; worktreePath?: string } };
+      const sessionId = sessionRes.session.sessionId;
+      const worktreePath = sessionRes.session.worktreePath;
+      expect(worktreePath).toBeDefined();
+
+      // Modify a file inside the managed worktree only
+      writeFileSync(join(worktreePath ?? "", "README.md"), "# Updated in Worktree\n", "utf8");
+
+      const wtSummary = sessionDiffSummaryResultSchema.parse(
+        await mux.request("session.diff.summary", { sessionId }),
+      );
+      expect(wtSummary.branch).toBe("feat/diff-island");
+      expect(wtSummary.files).toHaveLength(1);
+      expect(wtSummary.files[0]?.path).toBe("README.md");
+
+      // Main workspace README.md remains untouched
+      expect(readFileSync(join(repoDir, "README.md"), "utf8")).toBe("# Koto Repo\nline 2\n");
+
+      // Stage & discard inside worktree
+      await mux.request(
+        "session.git.file_action",
+        { sessionId, path: "README.md", action: "stage" },
+        { clientActionId: randomUUID() },
+      );
+      const afterDiscard = sessionGitFileActionResultSchema.parse(
+        await mux.request(
+          "session.git.file_action",
+          { sessionId, path: "README.md", action: "discard", confirmDiscard: true },
+          { clientActionId: randomUUID() },
+        ),
+      );
+      expect(afterDiscard.summary.files).toEqual([]);
+      expect(readFileSync(join(worktreePath ?? "", "README.md"), "utf8")).toBe(
+        "# Koto Repo\nline 2\n",
+      );
+    } finally {
+      await close();
+    }
+  });
+});
