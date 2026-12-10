@@ -137,9 +137,15 @@ public actor ConnectionRouter {
     private var heartbeatTask: Task<Void, Never>?
     private var nextFrameId: UInt64 = 0
 
+    private static let maxPendingPtyEventsPerStream = 256
+    private static let maxPendingPtyBytesPerStream = 256 * 1024
+    private static let maxPendingPtyStreams = 64
+
     private var pendingResponses: [String: CheckedContinuation<KotoResFrame, Error>] = [:]
     private var eventSubscribers: [UUID: AsyncStream<RouterIncomingEvent>.Continuation] = [:]
     private var ptySubscribers: [String: [UUID: AsyncStream<PtyStreamEvent>.Continuation]] = [:]
+    private var pendingPtyEvents: [String: [PtyStreamEvent]] = [:]
+    private var pendingPtyBufferedBytes: [String: Int] = [:]
     private var ptyUncreditedBytes: [String: UInt32] = [:]
 
     public init(
@@ -536,12 +542,29 @@ public actor ConnectionRouter {
     }
 
     public func closePty(_ params: KotoPtyCloseParams) async throws -> KotoPtyCloseResult {
-        try await sendRequest(method: "pty.close", params: params)
+        clearPendingPtyEvents(for: params.ptyId)
+        return try await sendRequest(method: "pty.close", params: params)
     }
 
     public func subscribePty(ptyId: String) -> AsyncStream<PtyStreamEvent> {
         let id = UUID()
         return AsyncStream { continuation in
+            let buffered = self.pendingPtyEvents.removeValue(forKey: ptyId) ?? []
+            self.pendingPtyBufferedBytes.removeValue(forKey: ptyId)
+
+            var alreadyClosed = false
+            for event in buffered {
+                continuation.yield(event)
+                if case .closed = event {
+                    alreadyClosed = true
+                }
+            }
+
+            if alreadyClosed {
+                continuation.finish()
+                return
+            }
+
             var map = self.ptySubscribers[ptyId] ?? [:]
             map[id] = continuation
             self.ptySubscribers[ptyId] = map
@@ -844,13 +867,12 @@ public actor ConnectionRouter {
         case .event(let eventFrame):
             broadcast(.event(eventFrame))
         case .ephemeral(let ephemeralFrame):
-            if ephemeralFrame.channel.hasPrefix("pty:"),
+            if let ptyId = PtyBinaryFrameCodec.parsePtyId(from: ephemeralFrame.channel),
                ephemeralFrame.event == "pty.exited",
                let payload = try? KotoJSONCodec.decode(
                    KotoPtyExitedPayload.self,
                    from: .object(ephemeralFrame.payload)
                ) {
-                let ptyId = String(ephemeralFrame.channel.dropFirst(4))
                 yieldPtyEvent(.exited(payload), for: ptyId)
             }
             broadcast(.ephemeral(ephemeralFrame))
@@ -974,7 +996,7 @@ public actor ConnectionRouter {
             // Client-side keyboard input is low-volume; credit frames from machine are accepted cleanly.
             break
         case .close(let ptyId, let error):
-            finishPtySubscribers(ptyId: ptyId, error: error)
+            handleIncomingPtyClose(ptyId: ptyId, error: error)
         }
     }
 
@@ -994,14 +1016,76 @@ public actor ConnectionRouter {
     }
 
     private func yieldPtyEvent(_ event: PtyStreamEvent, for ptyId: String) {
-        guard let subscribers = ptySubscribers[ptyId] else { return }
+        guard let subscribers = ptySubscribers[ptyId], !subscribers.isEmpty else {
+            bufferPendingPtyEvent(event, for: ptyId)
+            return
+        }
         for (_, continuation) in subscribers {
             continuation.yield(event)
         }
     }
 
+    private func handleIncomingPtyClose(ptyId: String, error: KotoError?) {
+        ptyUncreditedBytes.removeValue(forKey: ptyId)
+        if let subscribers = ptySubscribers.removeValue(forKey: ptyId), !subscribers.isEmpty {
+            clearPendingPtyEvents(for: ptyId)
+            for (_, continuation) in subscribers {
+                continuation.yield(.closed(error))
+                continuation.finish()
+            }
+        } else {
+            bufferPendingPtyEvent(.closed(error), for: ptyId)
+        }
+    }
+
+    private func bufferPendingPtyEvent(_ event: PtyStreamEvent, for ptyId: String) {
+        if pendingPtyEvents[ptyId] == nil && pendingPtyEvents.count >= Self.maxPendingPtyStreams {
+            return
+        }
+        var events = pendingPtyEvents[ptyId] ?? []
+        var bufferedBytes = pendingPtyBufferedBytes[ptyId] ?? 0
+
+        switch event {
+        case .data(let payload):
+            events.append(event)
+            bufferedBytes += payload.count
+            while events.count > Self.maxPendingPtyEventsPerStream || bufferedBytes > Self.maxPendingPtyBytesPerStream {
+                if let dropIdx = events.firstIndex(where: {
+                    if case .data = $0 { return true }
+                    return false
+                }) {
+                    if case .data(let dropped) = events.remove(at: dropIdx) {
+                        bufferedBytes = max(0, bufferedBytes - dropped.count)
+                    }
+                } else {
+                    break
+                }
+            }
+        case .exited, .closed:
+            if events.count >= Self.maxPendingPtyEventsPerStream,
+               let dropIdx = events.firstIndex(where: {
+                   if case .data = $0 { return true }
+                   return false
+               }) {
+                if case .data(let dropped) = events.remove(at: dropIdx) {
+                    bufferedBytes = max(0, bufferedBytes - dropped.count)
+                }
+            }
+            events.append(event)
+        }
+
+        pendingPtyEvents[ptyId] = events
+        pendingPtyBufferedBytes[ptyId] = bufferedBytes
+    }
+
+    private func clearPendingPtyEvents(for ptyId: String) {
+        pendingPtyEvents.removeValue(forKey: ptyId)
+        pendingPtyBufferedBytes.removeValue(forKey: ptyId)
+    }
+
     private func finishPtySubscribers(ptyId: String, error: KotoError?) {
         ptyUncreditedBytes.removeValue(forKey: ptyId)
+        clearPendingPtyEvents(for: ptyId)
         guard let subscribers = ptySubscribers.removeValue(forKey: ptyId) else { return }
         for (_, continuation) in subscribers {
             continuation.yield(.closed(error))
@@ -1014,6 +1098,8 @@ public actor ConnectionRouter {
         for ptyId in allIds {
             finishPtySubscribers(ptyId: ptyId, error: error)
         }
+        pendingPtyEvents.removeAll()
+        pendingPtyBufferedBytes.removeAll()
         ptyUncreditedBytes.removeAll()
     }
 

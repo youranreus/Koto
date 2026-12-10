@@ -135,6 +135,21 @@ def signal_child(sig_name):
         except OSError:
             pass
 
+def emit_exit(status):
+    exit_payload = {"type": "exit"}
+    if os.WIFEXITED(status):
+        exit_payload["exitCode"] = os.WEXITSTATUS(status)
+    elif os.WIFSIGNALED(status):
+        sig_num = os.WTERMSIG(status)
+        try:
+            exit_payload["signal"] = signal.Signals(sig_num).name
+        except Exception:
+            exit_payload["signal"] = f"SIG{sig_num}"
+    try:
+        os.write(2, (json.dumps(exit_payload) + "\n").encode("utf-8"))
+    except OSError:
+        pass
+
 def handle_parent_signal(signum, _frame):
     try:
         os.killpg(pid, signum)
@@ -237,19 +252,7 @@ while master_open:
                     write_all(1, tail)
                 except OSError:
                     break
-            exit_payload = {"type": "exit"}
-            if os.WIFEXITED(status):
-                exit_payload["exitCode"] = os.WEXITSTATUS(status)
-            elif os.WIFSIGNALED(status):
-                sig_num = os.WTERMSIG(status)
-                try:
-                    exit_payload["signal"] = signal.Signals(sig_num).name
-                except Exception:
-                    exit_payload["signal"] = f"SIG{sig_num}"
-            try:
-                os.write(2, (json.dumps(exit_payload) + "\n").encode("utf-8"))
-            except OSError:
-                pass
+            emit_exit(status)
             try:
                 os.close(master_fd)
             except OSError:
@@ -261,19 +264,7 @@ while master_open:
 # Master closed before child reaped; wait for child to exit
 try:
     _, status = os.waitpid(pid, 0)
-    exit_payload = {"type": "exit"}
-    if os.WIFEXITED(status):
-        exit_payload["exitCode"] = os.WEXITSTATUS(status)
-    elif os.WIFSIGNALED(status):
-        sig_num = os.WTERMSIG(status)
-        try:
-            exit_payload["signal"] = signal.Signals(sig_num).name
-        except Exception:
-            exit_payload["signal"] = f"SIG{sig_num}"
-    try:
-        os.write(2, (json.dumps(exit_payload) + "\n").encode("utf-8"))
-    except OSError:
-        pass
+    emit_exit(status)
 except ChildProcessError:
     pass
 finally:
@@ -767,19 +758,17 @@ export class PtyManager {
 
   closePty(params: PtyCloseParams, connection: TransportConnection): PtyCloseResult {
     this.assertConnectionAllowed(connection);
-    const entry = this.entries.get(params.ptyId);
-    if (entry === undefined) {
-      return ptyCloseResultSchema.parse({
-        ptyId: params.ptyId,
-        closed: false,
-      });
-    }
-    if (entry.connection !== connection) {
-      throw new KotoTransportError(
-        createKotoError("forbidden", `PTY "${params.ptyId}" belongs to another connection`, false, {
+    let entry: ManagedPtyEntry;
+    try {
+      entry = this.requireOwnedEntry(params.ptyId, connection);
+    } catch (err) {
+      if (isKotoTransportError(err) && err.kotoError.code === "not_found") {
+        return ptyCloseResultSchema.parse({
           ptyId: params.ptyId,
-        }),
-      );
+          closed: false,
+        });
+      }
+      throw err;
     }
     entry.closeReason = "closed";
     entry.process.kill(params.signal ?? "SIGHUP");

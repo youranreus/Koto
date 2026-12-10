@@ -1,12 +1,16 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type EphemeralFrame,
+  type HarnessId,
+  projectRegisterResultSchema,
   ptyCloseResultSchema,
   ptyExitedPayloadSchema,
   ptyResizeResultSchema,
   ptySpawnResultSchema,
+  sessionCreateResultSchema,
 } from "@koto/protocol";
 import {
   createTransportConnection,
@@ -14,10 +18,18 @@ import {
   isKotoTransportError,
   LocalLoopbackAdapter,
   type PtyStream,
+  type PtyStreamCloseEvent,
   type StreamMux,
+  WORKTREE_RPC_TIMEOUT_MS,
 } from "@koto/transport";
 import { afterEach, describe, expect, it } from "vitest";
-import { MachineDaemon } from "./daemon.ts";
+import { MachineDaemon, type MachineDaemonOptions } from "./daemon.ts";
+import type {
+  HarnessAdapter,
+  HarnessCreateSessionInput,
+  HarnessResumeSessionInput,
+} from "./harness/adapter.ts";
+import type { PtyBackend, PtyProcess, PtyProcessExitInfo } from "./pty-manager.ts";
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -44,6 +56,70 @@ function waitForCondition(
   });
 }
 
+function initGitRepo(repoDir: string, initialBranch = "main"): void {
+  mkdirSync(repoDir, { recursive: true });
+  execFileSync("git", ["init", "-b", initialBranch], { cwd: repoDir, stdio: "ignore" });
+  execFileSync("git", ["config", "user.name", "Koto Test"], { cwd: repoDir, stdio: "ignore" });
+  execFileSync("git", ["config", "user.email", "test@koto.local"], {
+    cwd: repoDir,
+    stdio: "ignore",
+  });
+  writeFileSync(join(repoDir, "README.md"), "# Koto PTY Integration Test\n", "utf8");
+  execFileSync("git", ["add", "README.md"], { cwd: repoDir, stdio: "ignore" });
+  execFileSync("git", ["commit", "-m", "initial commit"], { cwd: repoDir, stdio: "ignore" });
+}
+
+function createStubHarnessAdapter(harnessId: HarnessId): HarnessAdapter {
+  const loaded = new Set<string>();
+  return {
+    harnessId,
+    getDefaultCapabilities: () => ({
+      resumeSession: true,
+      loadSession: false,
+      listSessions: false,
+      cancelTurn: true,
+      steerTurn: false,
+      requestPermission: true,
+      thinkingStream: false,
+      planStream: false,
+      diffStream: false,
+      imageInput: false,
+      embeddedContext: false,
+      rewindCheckpoint: false,
+    }),
+    async createSession(input: HarnessCreateSessionInput) {
+      loaded.add(input.sessionId);
+      return {
+        harnessId,
+        harnessSessionId: `hs-${harnessId}-${input.sessionId}`,
+        capabilities: this.getDefaultCapabilities(),
+      };
+    },
+    async resumeSession(input: HarnessResumeSessionInput) {
+      loaded.add(input.sessionId);
+      return {
+        harnessId,
+        harnessSessionId: input.harnessSessionId,
+        capabilities: this.getDefaultCapabilities(),
+      };
+    },
+    async prompt(_input, callbacks) {
+      callbacks.onTextDelta("ok");
+      return { stopReason: "end_turn" };
+    },
+    async cancel() {},
+    async unloadSession(sessionId: string) {
+      loaded.delete(sessionId);
+    },
+    isSessionLoaded(sessionId: string) {
+      return loaded.has(sessionId);
+    },
+    async dispose() {
+      loaded.clear();
+    },
+  };
+}
+
 describe("koto-machine local loopback PTY integration", () => {
   const tempDirs: string[] = [];
   const daemons: MachineDaemon[] = [];
@@ -63,7 +139,11 @@ describe("koto-machine local loopback PTY integration", () => {
     }
   });
 
-  async function startTestDaemon(): Promise<{
+  async function startTestDaemon(
+    overrides?: Partial<Pick<MachineDaemonOptions, "harnessAdapters" | "ptyBackend">> & {
+      readonly initGit?: boolean;
+    },
+  ): Promise<{
     daemon: MachineDaemon;
     baseDir: string;
     projectDir: string;
@@ -73,7 +153,11 @@ describe("koto-machine local loopback PTY integration", () => {
     tempDirs.push(root);
     const baseDir = join(root, "koto-home");
     const projectDir = join(root, "project");
-    mkdirSync(projectDir, { recursive: true });
+    if (overrides?.initGit) {
+      initGitRepo(projectDir);
+    } else {
+      mkdirSync(projectDir, { recursive: true });
+    }
 
     const daemon = new MachineDaemon({
       baseDir,
@@ -82,6 +166,10 @@ describe("koto-machine local loopback PTY integration", () => {
       shellCapturer: async () => ({
         PATH: process.env.PATH ?? "/usr/bin:/bin",
       }),
+      ...(overrides?.harnessAdapters !== undefined
+        ? { harnessAdapters: overrides.harnessAdapters }
+        : {}),
+      ...(overrides?.ptyBackend !== undefined ? { ptyBackend: overrides.ptyBackend } : {}),
     });
     daemons.push(daemon);
 
@@ -91,7 +179,15 @@ describe("koto-machine local loopback PTY integration", () => {
       token: discovery.loopbackToken,
       handshake: {
         role: "client",
-        capabilities: ["stream-mux", "local-loopback", "projects", "sessions", "pty"],
+        capabilities: [
+          "stream-mux",
+          "local-loopback",
+          "projects",
+          "worktrees",
+          "sessions",
+          "codex",
+          "pty",
+        ],
       },
     });
     const connection = await adapter.connect();
@@ -316,6 +412,192 @@ describe("koto-machine local loopback PTY integration", () => {
     await waitForCondition(() => receivedBytes >= 64 * 1024);
 
     await clientMux.request("pty.close", { ptyId: spawned.ptyId });
+    await waitForCondition(() => daemon.getPtyManager().getActivePtyCount() === 0);
+  });
+
+  it("spawns PTY by sessionId bound to a managed Git Worktree and runs in the worktree cwd", async () => {
+    const harnessAdapters = new Map<HarnessId, HarnessAdapter>([
+      ["codex", createStubHarnessAdapter("codex")],
+    ]);
+    const { daemon, projectDir, clientMux } = await startTestDaemon({
+      initGit: true,
+      harnessAdapters,
+    });
+
+    const reg = projectRegisterResultSchema.parse(
+      await clientMux.request(
+        "project.register",
+        { rootPath: projectDir, name: "PTY Worktree Repo" },
+        { clientActionId: "act-reg-wt" },
+      ),
+    );
+
+    const createdSession = sessionCreateResultSchema.parse(
+      await clientMux.request(
+        "session.create",
+        {
+          projectId: reg.project.projectId,
+          harnessId: "codex",
+          createWorktree: {
+            branch: "feat/pty-worktree",
+            baseRef: "main",
+          },
+        },
+        { clientActionId: "act-sess-wt", timeoutMs: WORKTREE_RPC_TIMEOUT_MS },
+      ),
+    );
+
+    const expectedWorktreePath = createdSession.session.worktreePath;
+    expect(expectedWorktreePath).toBeTruthy();
+    if (expectedWorktreePath === undefined) {
+      throw new Error("Expected session to be bound to a managed worktree");
+    }
+    const resolvedWorktreePath = realpathSync(expectedWorktreePath);
+    expect(resolvedWorktreePath).not.toBe(projectDir);
+
+    const spawned = ptySpawnResultSchema.parse(
+      await clientMux.request("pty.spawn", {
+        sessionId: createdSession.session.sessionId,
+        cols: 80,
+        rows: 24,
+        shell: "/bin/sh",
+      }),
+    );
+    expect(spawned.sessionId).toBe(createdSession.session.sessionId);
+    expect(spawned.projectId).toBe(reg.project.projectId);
+    expect(spawned.cwd).toBe(resolvedWorktreePath);
+
+    const stream = clientMux.openPty(spawned.ptyId);
+    let output = "";
+    stream.onData((chunk) => {
+      output += textDecoder.decode(chunk, { stream: true });
+    });
+
+    await stream.send(textEncoder.encode("pwd\n"));
+    await waitForCondition(() => output.includes(resolvedWorktreePath));
+
+    await clientMux.request("pty.close", { ptyId: spawned.ptyId });
+    await waitForCondition(() => daemon.getPtyManager().getActivePtyCount() === 0);
+  });
+
+  it("isolates slow_consumer backpressure to the stalled PTY stream without dropping WebSocket or control RPCs", async () => {
+    const floodProcesses: Array<{
+      readonly emitData: (chunk: Uint8Array) => void;
+    }> = [];
+
+    const mockBackend: PtyBackend = {
+      spawn(): PtyProcess {
+        const dataListeners = new Set<(chunk: Uint8Array) => void>();
+        const exitListeners = new Set<(info: PtyProcessExitInfo) => void>();
+        let exited = false;
+        let resolveExit: (() => void) | null = null;
+        const exitPromise = new Promise<void>((resolve) => {
+          resolveExit = resolve;
+        });
+
+        const finish = (info: PtyProcessExitInfo): void => {
+          if (exited) {
+            return;
+          }
+          exited = true;
+          for (const listener of [...exitListeners]) {
+            listener(info);
+          }
+          resolveExit?.();
+        };
+
+        const emitData = (chunk: Uint8Array): void => {
+          if (exited) {
+            return;
+          }
+          for (const listener of [...dataListeners]) {
+            listener(chunk);
+          }
+        };
+
+        floodProcesses.push({ emitData });
+
+        return {
+          pid: 4242,
+          write(data) {
+            const text = textDecoder.decode(data);
+            if (text.includes("ping")) {
+              emitData(textEncoder.encode("pong\n"));
+            }
+          },
+          resize() {},
+          pause() {},
+          resume() {},
+          kill(signal = "SIGHUP") {
+            finish({ signal });
+          },
+          onData(listener) {
+            dataListeners.add(listener);
+            return () => dataListeners.delete(listener);
+          },
+          onExit(listener) {
+            exitListeners.add(listener);
+            return () => exitListeners.delete(listener);
+          },
+          async waitForExit() {
+            await exitPromise;
+          },
+        };
+      },
+    };
+
+    const { daemon, projectDir, clientMux } = await startTestDaemon({
+      ptyBackend: mockBackend,
+    });
+
+    const stalledSpawn = ptySpawnResultSchema.parse(
+      await clientMux.request("pty.spawn", { cwd: projectDir, cols: 80, rows: 24 }),
+    );
+    const healthySpawn = ptySpawnResultSchema.parse(
+      await clientMux.request("pty.spawn", { cwd: projectDir, cols: 80, rows: 24 }),
+    );
+
+    const stalledStream = clientMux.openPty(stalledSpawn.ptyId);
+    stalledStream.pause();
+    const stalledCloses: PtyStreamCloseEvent[] = [];
+    stalledStream.onClose((ev) => stalledCloses.push(ev));
+
+    const stalledExited: EphemeralFrame[] = [];
+    clientMux.onChannelEphemeral(`pty:${stalledSpawn.ptyId}`, (frame) => {
+      stalledExited.push(frame);
+    });
+
+    const healthyStream = clientMux.openPty(healthySpawn.ptyId);
+    let healthyOutput = "";
+    healthyStream.onData((chunk) => {
+      healthyOutput += textDecoder.decode(chunk, { stream: true });
+    });
+
+    // Flood > 512 KiB (initialCreditBytes + maxBufferedBytesPerStream) into the paused PTY
+    const burst = new Uint8Array(600 * 1024).fill(0x5a);
+    floodProcesses[0]?.emitData(burst);
+
+    await waitForCondition(() => stalledStream.state === "closed");
+    expect(stalledCloses[0]?.error?.code).toBe("slow_consumer");
+
+    await waitForCondition(() => stalledExited.length >= 1);
+    const exitPayload = ptyExitedPayloadSchema.parse(stalledExited[0]?.payload);
+    expect(exitPayload.ptyId).toBe(stalledSpawn.ptyId);
+    expect(exitPayload.reason).toBe("slow_consumer");
+
+    // WebSocket / StreamMux, control RPCs, and the healthy PTY must remain open and functional
+    expect(clientMux.state).toBe("open");
+    expect(healthyStream.state).toBe("open");
+
+    const status = (await clientMux.request("machine.status")) as {
+      machine: { status: string };
+    };
+    expect(status.machine.status).toBe("online");
+
+    await healthyStream.send(textEncoder.encode("ping\n"));
+    await waitForCondition(() => healthyOutput.includes("pong"));
+
+    await clientMux.request("pty.close", { ptyId: healthySpawn.ptyId });
     await waitForCondition(() => daemon.getPtyManager().getActivePtyCount() === 0);
   });
 });

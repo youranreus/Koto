@@ -43,6 +43,92 @@ struct PtyRouterTests {
             // Zero credit
             _ = try PtyBinaryFrameCodec.encodeCredit(ptyId: "p1", creditBytes: 0)
         }
+        #expect(PtyBinaryFrameCodec.parsePtyId(from: "pty:pty_1") == "pty_1")
+        #expect(PtyBinaryFrameCodec.parsePtyId(from: "pty:") == nil)
+        #expect(PtyBinaryFrameCodec.parsePtyId(from: "control") == nil)
+    }
+
+    @Test("ConnectionRouter buffers early PTY binary DATA, exited, and close events arriving before subscribePty")
+    func routerBuffersEarlyPtyEventsBeforeSubscribe() async throws {
+        let reader = try MutableDiscoveryReader(discovery: TestFixtures.makeDiscovery())
+        let capturedConn = LockedBox<MockLoopbackConnection?>(nil)
+
+        let dialer = MockLoopbackDialer { _, _, _ in
+            let conn = MockLoopbackConnection { frame, connection in
+                if case .hello = frame {
+                    connection.pushServerFrame(
+                        .helloAck(
+                            KotoHelloAckFrame(
+                                protocolVersion: KotoProtocolMetadata.protocolVersion,
+                                role: .machine,
+                                capabilities: ["stream-mux", "local-loopback", "pty"],
+                                epochId: "epoch-early",
+                                heartbeatIntervalMs: nil
+                            )
+                        )
+                    )
+                }
+            }
+            capturedConn.set(conn)
+            return conn
+        }
+
+        let router = ConnectionRouter(discoveryReader: reader, dialer: dialer)
+        await router.start()
+        defer { Task { await router.stop() } }
+
+        let connected = await waitUntil {
+            await router.state.isConnected
+        }
+        #expect(connected)
+        guard let conn = capturedConn.get() else {
+            Issue.record("Expected active mock connection")
+            return
+        }
+
+        // Push initial banner DATA + pty.exited + binary CLOSE BEFORE subscribePty is called
+        let banner1 = Data("Welcome to zsh\r\n".utf8)
+        let banner2 = Data("prompt% ".utf8)
+        let exitPayload = KotoPtyExitedPayload(
+            ptyId: "pty_early",
+            sessionId: "sess-early",
+            exitCode: 0,
+            reason: .exited,
+            exitedAt: "2026-12-10T18:05:00Z"
+        )
+        let exitObj = try KotoJSONCodec.encodeToObject(exitPayload)
+
+        conn.pushServerBinary(try PtyBinaryFrameCodec.encodeData(ptyId: "pty_early", payload: banner1))
+        conn.pushServerBinary(try PtyBinaryFrameCodec.encodeData(ptyId: "pty_early", payload: banner2))
+        conn.pushServerFrame(
+            .ephemeral(
+                KotoEphemeralFrame(
+                    channel: "pty:pty_early",
+                    event: "pty.exited",
+                    payload: exitObj
+                )
+            )
+        )
+        conn.pushServerBinary(try PtyBinaryFrameCodec.encodeClose(ptyId: "pty_early"))
+
+        // Let the router ingest all pre-subscription frames
+        try await Task.sleep(for: .milliseconds(50))
+
+        // Subscribe AFTER frames have already arrived
+        let stream = await router.subscribePty(ptyId: "pty_early")
+        var delivered: [PtyStreamEvent] = []
+        for await event in stream {
+            delivered.append(event)
+        }
+
+        #expect(delivered == [
+            .data(banner1),
+            .data(banner2),
+            .exited(exitPayload),
+            .closed(nil),
+        ])
+
+        await router.stop()
     }
 
     @Test("ConnectionRouter routes PTY RPCs, binary I/O, credit replenishment, exit events, and disconnect cleanup")

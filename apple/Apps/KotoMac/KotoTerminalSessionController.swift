@@ -58,6 +58,8 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
     @ObservationIgnored private var streamTask: Task<Void, Never>?
     @ObservationIgnored private var lastSentCols: Int = 80
     @ObservationIgnored private var lastSentRows: Int = 24
+    @ObservationIgnored private var latestMeasuredCols: Int?
+    @ObservationIgnored private var latestMeasuredRows: Int?
 
     private(set) var ptyId: String?
     private(set) var cwd: String?
@@ -122,8 +124,8 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
 
     private func startPty(store: KotoStore) async {
         guard !store.isReadOnly else {
-            status = .disconnected("本机 koto-machine 离线")
-            errorMessage = "本机 koto-machine 离线，终端暂不可用"
+            status = .disconnected("本机 Machine 离线")
+            errorMessage = "本机 Machine 离线，终端暂不可用"
             return
         }
 
@@ -131,8 +133,10 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
         errorMessage = nil
 
         let currentTerminal = terminalView.getTerminal()
-        let cols = max(2, min(1000, currentTerminal.cols > 1 ? currentTerminal.cols : 80))
-        let rows = max(1, min(500, currentTerminal.rows > 0 ? currentTerminal.rows : 24))
+        let rawCols = latestMeasuredCols ?? (currentTerminal.cols > 1 ? currentTerminal.cols : 80)
+        let rawRows = latestMeasuredRows ?? (currentTerminal.rows > 0 ? currentTerminal.rows : 24)
+        let cols = max(2, min(1000, rawCols))
+        let rows = max(1, min(500, rawRows))
         lastSentCols = cols
         lastSentRows = rows
 
@@ -158,6 +162,28 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
                     self.handleStreamEvent(event, expectedPtyId: spawned.ptyId)
                 }
             }
+
+            let terminalAfterSpawn = terminalView.getTerminal()
+            let targetCols = max(
+                2,
+                min(1000, latestMeasuredCols ?? (terminalAfterSpawn.cols > 1 ? terminalAfterSpawn.cols : cols))
+            )
+            let targetRows = max(
+                1,
+                min(500, latestMeasuredRows ?? (terminalAfterSpawn.rows > 0 ? terminalAfterSpawn.rows : rows))
+            )
+            if targetCols != lastSentCols || targetRows != lastSentRows {
+                lastSentCols = targetCols
+                lastSentRows = targetRows
+                let targetPtyId = spawned.ptyId
+                Task { @MainActor [weak self] in
+                    guard let self, self.ptyId == targetPtyId, self.status == .running else { return }
+                    _ = try? await store.resizePty(
+                        KotoPtyResizeParams(ptyId: targetPtyId, cols: targetCols, rows: targetRows)
+                    )
+                }
+            }
+
             focus()
         } catch {
             status = .failed(error.localizedDescription)
@@ -198,8 +224,11 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
         let clampedCols = max(2, min(1000, newCols))
         let clampedRows = max(1, min(500, newRows))
         Task { @MainActor [weak self] in
-            guard let self,
-                  let ptyId = self.ptyId,
+            guard let self else { return }
+            self.latestMeasuredCols = clampedCols
+            self.latestMeasuredRows = clampedRows
+
+            guard let ptyId = self.ptyId,
                   let store = self.activeStore,
                   self.status == .running else {
                 return

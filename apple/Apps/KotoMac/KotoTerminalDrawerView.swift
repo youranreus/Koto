@@ -84,35 +84,36 @@ struct KotoTerminalDrawerView: View {
     }
 
     private var resizeHandle: some View {
-        Rectangle()
-            .fill(KotoDesignTokens.Colors.borderSubtle)
-            .frame(height: 1)
-            .overlay(
-                SwiftUI.Color.clear
-                    .frame(height: 8)
-                    .contentShape(Rectangle())
-                    .onHover { hovering in
-                        if hovering {
-                            NSCursor.resizeUpDown.push()
-                        } else {
-                            NSCursor.pop()
-                        }
+        ZStack {
+            SwiftUI.Color.clear
+                .frame(maxWidth: .infinity)
+                .frame(height: 10)
+            Capsule()
+                .fill(KotoDesignTokens.Colors.textTertiary.opacity(0.45))
+                .frame(width: 36, height: 3)
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            if hovering {
+                NSCursor.resizeUpDown.push()
+            } else {
+                NSCursor.pop()
+            }
+        }
+        .gesture(
+            DragGesture(coordinateSpace: .global)
+                .onChanged { value in
+                    if dragStartHeight == nil {
+                        dragStartHeight = model.terminalDrawerHeight
                     }
-                    .gesture(
-                        DragGesture(coordinateSpace: .global)
-                            .onChanged { value in
-                                if dragStartHeight == nil {
-                                    dragStartHeight = model.terminalDrawerHeight
-                                }
-                                let base = dragStartHeight ?? model.terminalDrawerHeight
-                                let proposed = base - value.translation.height
-                                model.terminalDrawerHeight = min(max(proposed, 180), 520)
-                            }
-                            .onEnded { _ in
-                                dragStartHeight = nil
-                            }
-                    )
-            )
+                    let base = dragStartHeight ?? model.terminalDrawerHeight
+                    let proposed = base - value.translation.height
+                    model.terminalDrawerHeight = min(max(proposed, 180), 520)
+                }
+                .onEnded { _ in
+                    dragStartHeight = nil
+                }
+        )
     }
 
     private func drawerHeader(controller: KotoTerminalSessionController) -> some View {

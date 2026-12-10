@@ -33,6 +33,12 @@ public enum PtyBinaryFrameCodec {
         case close = 0x02
     }
 
+    public static func parsePtyId(from channel: String) -> String? {
+        guard channel.hasPrefix("pty:") else { return nil }
+        let ptyId = String(channel.dropFirst(4))
+        return ptyId.isEmpty ? nil : ptyId
+    }
+
     public static func encodeData(ptyId: String, payload: Data) throws -> Data {
         try encode(ptyId: ptyId, kind: .data, payload: payload)
     }
@@ -90,12 +96,10 @@ public enum PtyBinaryFrameCodec {
         guard let streamId = String(data: streamIdData, encoding: .utf8) else {
             throw KotoCoreError.decodingFailed("Invalid UTF-8 streamId in binary PTY frame")
         }
-        guard streamId.hasPrefix("pty:") else {
-            throw KotoCoreError.decodingFailed("Binary PTY frame streamId must start with 'pty:', got '\(streamId)'")
-        }
-        let ptyId = String(streamId.dropFirst(4))
-        guard !ptyId.isEmpty else {
-            throw KotoCoreError.decodingFailed("Binary PTY frame ptyId must be non-empty")
+        guard let ptyId = parsePtyId(from: streamId) else {
+            throw KotoCoreError.decodingFailed(
+                "Binary PTY frame streamId must have format 'pty:<non-empty>', got '\(streamId)'"
+            )
         }
 
         let payload = Data(frame[(start + payloadOffset)..<frame.endIndex])
