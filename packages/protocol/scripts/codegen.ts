@@ -13,7 +13,6 @@ interface JsonSchemaNode {
   required?: string[];
   additionalProperties?: boolean | JsonSchemaNode;
   oneOf?: JsonSchemaNode[];
-  anyOf?: JsonSchemaNode[];
 }
 
 interface ProtocolJsonSchema {
@@ -119,7 +118,7 @@ function toCamelCase(raw: string): string {
   const camel =
     (first ?? "").toLowerCase() +
     rest.map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase()).join("");
-  return SWIFT_KEYWORDS.has(camel) ? `\`${camel}\`` : camel;
+  return escapeSwiftIdentifier(camel);
 }
 
 function escapeSwiftIdentifier(name: string): string {

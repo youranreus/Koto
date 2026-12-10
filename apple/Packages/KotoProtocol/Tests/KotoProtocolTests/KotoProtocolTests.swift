@@ -25,21 +25,25 @@ private struct GoldenVectorsFile: Decodable {
     let unknownEnumVectors: [UnknownEnumVector]
 }
 
+private func findFixtureURL(startingAt filePath: String) throws -> URL {
+    var dir = URL(fileURLWithPath: filePath).deletingLastPathComponent()
+    let fileManager = FileManager.default
+    while dir.path != "/" {
+        let candidate = dir
+            .appendingPathComponent("packages")
+            .appendingPathComponent("protocol")
+            .appendingPathComponent("fixtures")
+            .appendingPathComponent("golden-vectors.json")
+        if fileManager.fileExists(atPath: candidate.path) {
+            return candidate
+        }
+        dir = dir.deletingLastPathComponent()
+    }
+    throw CocoaError(.fileNoSuchFile)
+}
+
 private func loadGoldenVectors() throws -> GoldenVectorsFile {
-    let testFileURL = URL(fileURLWithPath: #filePath)
-    // apple/Packages/KotoProtocol/Tests/KotoProtocolTests/KotoProtocolTests.swift -> repo root
-    let repoRoot = testFileURL
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
-    let fixtureURL = repoRoot
-        .appendingPathComponent("packages")
-        .appendingPathComponent("protocol")
-        .appendingPathComponent("fixtures")
-        .appendingPathComponent("golden-vectors.json")
+    let fixtureURL = try findFixtureURL(startingAt: #filePath)
     let data = try Data(contentsOf: fixtureURL)
     return try JSONDecoder().decode(GoldenVectorsFile.self, from: data)
 }

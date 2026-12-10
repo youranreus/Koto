@@ -246,6 +246,18 @@ describe("@koto/protocol wire frames and KotoError", () => {
     ).toThrow();
 
     expect(() =>
+      eventFrameSchema.parse({
+        type: "event",
+        channel: "events",
+        event: "session.updated",
+        seq: 1,
+        epochId: "epoch-1",
+        timestamp: "not-a-timestamp",
+        payload: {},
+      }),
+    ).toThrow();
+
+    expect(() =>
       wireFrameSchema.parse({
         type: "unknown_frame",
       }),

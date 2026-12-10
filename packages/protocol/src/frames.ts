@@ -9,6 +9,7 @@ export const protocolRoleSchema = z.enum(PROTOCOL_ROLES);
 export type ProtocolRole = z.infer<typeof protocolRoleSchema>;
 
 const nonEmptyString = z.string().min(1);
+const isoTimestamp = z.iso.datetime();
 const nonNegativeInt = z.number().int().nonnegative();
 const positiveInt = z.number().int().positive();
 
@@ -102,7 +103,7 @@ export const eventFrameSchema = z.object({
   event: nonEmptyString,
   seq: nonNegativeInt,
   epochId: nonEmptyString,
-  timestamp: nonEmptyString,
+  timestamp: isoTimestamp,
   payload: jsonObjectSchema,
   clientActionId: nonEmptyString.optional(),
 });
@@ -114,7 +115,7 @@ export const ephemeralFrameSchema = z.object({
   event: nonEmptyString,
   payload: jsonObjectSchema,
   chunkIndex: nonNegativeInt.optional(),
-  timestamp: nonEmptyString.optional(),
+  timestamp: isoTimestamp.optional(),
 });
 export type EphemeralFrame = z.infer<typeof ephemeralFrameSchema>;
 

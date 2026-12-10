@@ -218,20 +218,21 @@ export function parseKotoUri(input: string): KotoUri {
   }
 
   if (kindHost === "machine") {
-    if (segments.length === 3 && segments[1] === "project") {
-      const machineId = decodeSegment(segments[0] ?? "", "machineId");
-      const projectId = decodeSegment(segments[2] ?? "", "projectId");
-      return { kind: "project", machineId, projectId };
+    const isProject = segments.length === 3 && segments[1] === "project";
+    const isSession =
+      segments.length === 5 && segments[1] === "project" && segments[3] === "session";
+    if (!isProject && !isSession) {
+      throw new KotoUriError(
+        "koto://machine URI must match koto://machine/<machineId>/project/<projectId>[/session/<sessionId>]",
+      );
     }
-    if (segments.length === 5 && segments[1] === "project" && segments[3] === "session") {
-      const machineId = decodeSegment(segments[0] ?? "", "machineId");
-      const projectId = decodeSegment(segments[2] ?? "", "projectId");
+    const machineId = decodeSegment(segments[0] ?? "", "machineId");
+    const projectId = decodeSegment(segments[2] ?? "", "projectId");
+    if (isSession) {
       const sessionId = decodeSegment(segments[4] ?? "", "sessionId");
       return { kind: "session", machineId, projectId, sessionId };
     }
-    throw new KotoUriError(
-      "koto://machine URI must match koto://machine/<machineId>/project/<projectId>[/session/<sessionId>]",
-    );
+    return { kind: "project", machineId, projectId };
   }
 
   throw new KotoUriError(`Unknown Koto URI target "${authority}"`);
