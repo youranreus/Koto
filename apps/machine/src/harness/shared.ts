@@ -1,9 +1,13 @@
-import type { HarnessPermissionOption } from "./adapter.ts";
+import type { HarnessPermissionOption, HarnessPromptAttachment } from "./adapter.ts";
 
 export function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
+}
+
+export function formatAttachmentFallbackNote(attachment: HarnessPromptAttachment): string {
+  return `[Attachment: ${attachment.filename} (${attachment.mimeType}, ${attachment.sizeBytes} bytes) at ${attachment.filePath}]`;
 }
 
 export function buildStandardApprovalOptions(): HarnessPermissionOption[] {

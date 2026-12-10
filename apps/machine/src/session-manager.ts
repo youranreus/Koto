@@ -1,6 +1,5 @@
 import { existsSync } from "node:fs";
 import {
-  ATTACHMENT_MAX_PER_MESSAGE,
   type AttachmentMetadata,
   type CodingSession,
   type EphemeralFrame,
@@ -970,20 +969,6 @@ export class SessionManager {
           "invalid_request",
           "Prompt text or at least one attachment is required",
           false,
-        ),
-      );
-    }
-    if (attachmentIds.length > ATTACHMENT_MAX_PER_MESSAGE) {
-      throw new KotoTransportError(
-        createKotoError(
-          "invalid_request",
-          `A single message can include at most ${ATTACHMENT_MAX_PER_MESSAGE} attachments`,
-          false,
-          {
-            reason: "too_many_attachments",
-            maxCount: ATTACHMENT_MAX_PER_MESSAGE,
-            actualCount: attachmentIds.length,
-          },
         ),
       );
     }

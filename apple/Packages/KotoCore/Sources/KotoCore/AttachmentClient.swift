@@ -129,15 +129,10 @@ public actor KotoAttachmentClient {
             return decoded.attachment
         }
 
-        if let errorResp = try? JSONDecoder().decode(KotoAttachmentErrorResponse.self, from: responseData) {
-            throw KotoCoreError.wire(errorResp.error)
-        }
-        throw KotoCoreError.wire(
-            KotoError(
-                code: httpResponse.statusCode == 401 ? .unauthorized : .internalError,
-                message: "附件上传失败（HTTP \(httpResponse.statusCode)）",
-                retryable: httpResponse.statusCode >= 500
-            )
+        throw decodeError(
+            from: responseData,
+            statusCode: httpResponse.statusCode,
+            fallbackMessage: "附件上传失败（HTTP \(httpResponse.statusCode)）"
         )
     }
 
@@ -173,15 +168,10 @@ public actor KotoAttachmentClient {
         case 404:
             return .notFound
         default:
-            if let errorResp = try? JSONDecoder().decode(KotoAttachmentErrorResponse.self, from: responseData) {
-                throw KotoCoreError.wire(errorResp.error)
-            }
-            throw KotoCoreError.wire(
-                KotoError(
-                    code: httpResponse.statusCode == 401 ? .unauthorized : .internalError,
-                    message: "附件拉取失败（HTTP \(httpResponse.statusCode)）",
-                    retryable: httpResponse.statusCode >= 500
-                )
+            throw decodeError(
+                from: responseData,
+                statusCode: httpResponse.statusCode,
+                fallbackMessage: "附件拉取失败（HTTP \(httpResponse.statusCode)）"
             )
         }
     }
@@ -194,6 +184,23 @@ public actor KotoAttachmentClient {
     }
 
     // MARK: - Private
+
+    private func decodeError(
+        from data: Data,
+        statusCode: Int,
+        fallbackMessage: String
+    ) -> KotoCoreError {
+        if let errorResp = try? JSONDecoder().decode(KotoAttachmentErrorResponse.self, from: data) {
+            return .wire(errorResp.error)
+        }
+        return .wire(
+            KotoError(
+                code: statusCode == 401 ? .unauthorized : .internalError,
+                message: fallbackMessage,
+                retryable: statusCode >= 500
+            )
+        )
+    }
 
     private func loopbackHTTPURL(endpoint: ValidatedLoopbackEndpoint, path: String) throws -> URL {
         var components = URLComponents()

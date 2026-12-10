@@ -89,6 +89,7 @@ final class KotoMacWorkbenchModel {
     var pendingUploadCount: Int = 0
     var attachmentDataCacheById: [String: Data] = [:]
     var attachmentExpiredIds: Set<String> = []
+    var attachmentLoadFailuresById: [String: String] = [:]
     var loadingAttachmentIds: Set<String> = []
     var previewingAttachment: KotoAttachmentMetadata?
 
@@ -516,12 +517,14 @@ final class KotoMacWorkbenchModel {
             inlineErrorMessage = "本机 Machine 离线，暂不可上传附件"
             return
         }
+        inlineErrorMessage = nil
         let targetKey = composerTarget.draftKey
         var projectedCount = (pendingAttachmentsByDraftKey[targetKey] ?? []).count
+        var batchErrors: [String] = []
 
         for url in urls {
             if projectedCount >= KotoAttachmentLimits.maxPerMessage {
-                inlineErrorMessage = "单条消息最多附加 \(KotoAttachmentLimits.maxPerMessage) 个附件，已忽略超出文件"
+                batchErrors.append("单条消息最多附加 \(KotoAttachmentLimits.maxPerMessage) 个附件，已忽略超出文件")
                 break
             }
             do {
@@ -530,7 +533,7 @@ final class KotoMacWorkbenchModel {
                     currentCount: projectedCount,
                     byteSize: data.count
                 ) {
-                    inlineErrorMessage = "\(url.lastPathComponent)：\(validationError)"
+                    batchErrors.append("\(url.lastPathComponent)：\(validationError)")
                     continue
                 }
                 let mimeType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
@@ -540,11 +543,16 @@ final class KotoMacWorkbenchModel {
                     filename: url.lastPathComponent,
                     mimeType: mimeType,
                     source: .upload,
-                    draftKey: targetKey
+                    draftKey: targetKey,
+                    clearExistingError: false
                 )
             } catch {
-                inlineErrorMessage = "无法读取文件 \(url.lastPathComponent)：\(error.localizedDescription)"
+                batchErrors.append("无法读取文件 \(url.lastPathComponent)：\(error.localizedDescription)")
             }
+        }
+
+        if !batchErrors.isEmpty {
+            inlineErrorMessage = batchErrors.joined(separator: "；")
         }
     }
 
@@ -558,25 +566,12 @@ final class KotoMacWorkbenchModel {
 
         // 1. Check for pasted image/screenshot (only when there are no file URLs or plain small text taking precedence)
         if let pngData = Self.extractPNGData(from: pb) {
-            guard !store.isReadOnly else {
-                inlineErrorMessage = "本机 Machine 离线，暂不可粘贴图片附件"
-                return true
-            }
-            let targetKey = composerTarget.draftKey
-            let count = (pendingAttachmentsByDraftKey[targetKey] ?? []).count
-            if let validationError = KotoAttachmentComposerPolicy.validateAddition(
-                currentCount: count,
-                byteSize: pngData.count
-            ) {
-                inlineErrorMessage = validationError
-                return true
-            }
-            uploadAndAttach(
+            validateAndUploadAttachment(
                 data: pngData,
                 filename: KotoAttachmentComposerPolicy.makePastedImageFilename(),
                 mimeType: "image/png",
                 source: .pasteImage,
-                draftKey: targetKey
+                readOnlyMessage: "本机 Machine 离线，暂不可粘贴图片附件"
             )
             return true
         }
@@ -584,26 +579,12 @@ final class KotoMacWorkbenchModel {
         // 2. Check for pasted plain text > 32 KiB -> auto-convert to text/plain attachment
         if let pastedString = pb.string(forType: .string),
            KotoAttachmentComposerPolicy.shouldConvertPastedTextToAttachment(pastedString) {
-            guard !store.isReadOnly else {
-                inlineErrorMessage = "本机 Machine 离线，超长文本（> 32 KiB）暂不可转为附件上传"
-                return true
-            }
-            let data = Data(pastedString.utf8)
-            let targetKey = composerTarget.draftKey
-            let count = (pendingAttachmentsByDraftKey[targetKey] ?? []).count
-            if let validationError = KotoAttachmentComposerPolicy.validateAddition(
-                currentCount: count,
-                byteSize: data.count
-            ) {
-                inlineErrorMessage = validationError
-                return true
-            }
-            uploadAndAttach(
-                data: data,
+            validateAndUploadAttachment(
+                data: Data(pastedString.utf8),
                 filename: KotoAttachmentComposerPolicy.makePastedTextFilename(),
                 mimeType: "text/plain",
                 source: .pasteText,
-                draftKey: targetKey
+                readOnlyMessage: "本机 Machine 离线，超长文本（> 32 KiB）暂不可转为附件上传"
             )
             return true
         }
@@ -616,10 +597,6 @@ final class KotoMacWorkbenchModel {
         let oldValue = currentDraftText
         let deltaBytes = newValue.utf8.count - oldValue.utf8.count
         if deltaBytes > KotoAttachmentLimits.pasteTextThresholdBytes {
-            if store.isReadOnly {
-                inlineErrorMessage = "本机 Machine 离线，超长文本（> 32 KiB）暂不可转为附件上传"
-                return
-            }
             let pastedText: String
             if let pbStr = NSPasteboard.general.string(forType: .string),
                KotoAttachmentComposerPolicy.shouldConvertPastedTextToAttachment(pbStr) {
@@ -627,22 +604,12 @@ final class KotoMacWorkbenchModel {
             } else {
                 pastedText = newValue
             }
-            let data = Data(pastedText.utf8)
-            let targetKey = composerTarget.draftKey
-            let count = (pendingAttachmentsByDraftKey[targetKey] ?? []).count
-            if let validationError = KotoAttachmentComposerPolicy.validateAddition(
-                currentCount: count,
-                byteSize: data.count
-            ) {
-                inlineErrorMessage = validationError
-                return
-            }
-            uploadAndAttach(
-                data: data,
+            validateAndUploadAttachment(
+                data: Data(pastedText.utf8),
                 filename: KotoAttachmentComposerPolicy.makePastedTextFilename(),
                 mimeType: "text/plain",
                 source: .pasteText,
-                draftKey: targetKey
+                readOnlyMessage: "本机 Machine 离线，超长文本（> 32 KiB）暂不可转为附件上传"
             )
             // Keep prior draft text intact instead of flooding the TextField
             return
@@ -657,14 +624,46 @@ final class KotoMacWorkbenchModel {
         pendingAttachmentsByDraftKey[key] = list
     }
 
+    private func validateAndUploadAttachment(
+        data: Data,
+        filename: String,
+        mimeType: String,
+        source: KotoAttachmentSource,
+        readOnlyMessage: String
+    ) {
+        guard !store.isReadOnly else {
+            inlineErrorMessage = readOnlyMessage
+            return
+        }
+        let targetKey = composerTarget.draftKey
+        let count = (pendingAttachmentsByDraftKey[targetKey] ?? []).count
+        if let validationError = KotoAttachmentComposerPolicy.validateAddition(
+            currentCount: count,
+            byteSize: data.count
+        ) {
+            inlineErrorMessage = validationError
+            return
+        }
+        uploadAndAttach(
+            data: data,
+            filename: filename,
+            mimeType: mimeType,
+            source: source,
+            draftKey: targetKey
+        )
+    }
+
     private func uploadAndAttach(
         data: Data,
         filename: String,
         mimeType: String,
         source: KotoAttachmentSource,
-        draftKey: String
+        draftKey: String,
+        clearExistingError: Bool = true
     ) {
-        inlineErrorMessage = nil
+        if clearExistingError {
+            inlineErrorMessage = nil
+        }
         pendingUploadCount += 1
 
         Task {
@@ -688,15 +687,21 @@ final class KotoMacWorkbenchModel {
         }
     }
 
+    func clearAttachmentLoadFailures() {
+        attachmentLoadFailuresById.removeAll()
+    }
+
     func loadAttachmentDataIfNeeded(for attachment: KotoAttachmentMetadata) {
         let id = attachment.attachmentId
         if attachment.status == .expired || attachmentExpiredIds.contains(id) {
             attachmentExpiredIds.insert(id)
+            attachmentLoadFailuresById.removeValue(forKey: id)
             return
         }
         if attachmentDataCacheById[id] != nil || loadingAttachmentIds.contains(id) {
             return
         }
+        attachmentLoadFailuresById.removeValue(forKey: id)
         loadingAttachmentIds.insert(id)
         Task {
             defer { loadingAttachmentIds.remove(id) }
@@ -705,14 +710,21 @@ final class KotoMacWorkbenchModel {
                 switch result {
                 case .available(let data, _):
                     attachmentDataCacheById[id] = data
+                    attachmentLoadFailuresById.removeValue(forKey: id)
                 case .expired:
                     attachmentExpiredIds.insert(id)
                     attachmentDataCacheById.removeValue(forKey: id)
+                    attachmentLoadFailuresById.removeValue(forKey: id)
                 case .notFound:
                     attachmentExpiredIds.insert(id)
+                    attachmentLoadFailuresById.removeValue(forKey: id)
                 }
             } catch {
-                // Offline or transient error: keep metadata card visible without crashing
+                if case KotoCoreError.readOnlyDisconnected = error {
+                    attachmentLoadFailuresById[id] = "本机 Machine 离线，未缓存预览不可用"
+                } else {
+                    attachmentLoadFailuresById[id] = "预览加载失败：\(error.localizedDescription)"
+                }
             }
         }
     }

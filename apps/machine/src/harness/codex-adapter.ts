@@ -60,7 +60,7 @@ import type {
   CodexTurnStartedNotification,
   CodexTurnStartResponse,
 } from "./codex-protocol.ts";
-import { asRecord, buildStandardApprovalOptions } from "./shared.ts";
+import { asRecord, buildStandardApprovalOptions, formatAttachmentFallbackNote } from "./shared.ts";
 import { parseUnifiedDiffSummary } from "./unified-diff.ts";
 
 export interface CodexHarnessAdapterOptions {
@@ -529,7 +529,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         } else {
           turnInput.push({
             type: "text",
-            text: `[Attachment: ${attachment.filename} (${attachment.mimeType}, ${attachment.sizeBytes} bytes) at ${attachment.filePath}]`,
+            text: formatAttachmentFallbackNote(attachment),
             text_elements: [],
           });
         }

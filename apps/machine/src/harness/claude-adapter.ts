@@ -36,7 +36,7 @@ import {
   type HarnessResumeSessionInput,
   type HarnessSessionHandle,
 } from "./adapter.ts";
-import { asRecord, buildStandardApprovalOptions } from "./shared.ts";
+import { asRecord, buildStandardApprovalOptions, formatAttachmentFallbackNote } from "./shared.ts";
 
 export type ClaudeQueryFn = (params: {
   prompt: string | AsyncIterable<SDKUserMessage>;
@@ -496,10 +496,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       promptTimer.unref();
     }
 
-    const attachmentNotes = (input.attachments ?? []).map(
-      (att) =>
-        `[Attachment: ${att.filename} (${att.mimeType}, ${att.sizeBytes} bytes) at ${att.filePath}]`,
-    );
+    const attachmentNotes = (input.attachments ?? []).map(formatAttachmentFallbackNote);
     const combinedPrompt = [input.prompt, ...attachmentNotes]
       .filter((s) => s.length > 0)
       .join("\n\n");

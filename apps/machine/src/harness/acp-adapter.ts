@@ -28,7 +28,7 @@ import type {
   HarnessSessionHandle,
   HarnessToolCallUpdate,
 } from "./adapter.ts";
-import { asRecord } from "./shared.ts";
+import { asRecord, formatAttachmentFallbackNote } from "./shared.ts";
 
 export interface AcpHarnessAdapterOptions {
   readonly harnessId?: HarnessId;
@@ -443,7 +443,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
         } else {
           promptBlocks.push({
             type: "text",
-            text: `[Attachment: ${attachment.filename} (${attachment.mimeType}, ${attachment.sizeBytes} bytes) at ${attachment.filePath}]`,
+            text: formatAttachmentFallbackNote(attachment),
           });
         }
       }

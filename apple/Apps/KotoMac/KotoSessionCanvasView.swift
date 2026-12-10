@@ -36,6 +36,11 @@ struct KotoSessionCanvasView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: model.store.lastNotice)
+        .onChange(of: model.store.connectionState.isConnected) { wasConnected, isConnected in
+            if !wasConnected && isConnected {
+                model.clearAttachmentLoadFailures()
+            }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             HStack {
                 Spacer(minLength: 0)
@@ -59,7 +64,9 @@ struct KotoSessionCanvasView: View {
                 attachment: item.attachment,
                 data: model.attachmentDataCacheById[item.attachment.attachmentId],
                 isExpired: item.attachment.status == .expired
-                    || model.attachmentExpiredIds.contains(item.attachment.attachmentId)
+                    || model.attachmentExpiredIds.contains(item.attachment.attachmentId),
+                loadFailure: model.attachmentLoadFailuresById[item.attachment.attachmentId],
+                isOffline: model.store.isReadOnly
             )
         }
         .alert(
@@ -596,6 +603,7 @@ struct KotoSessionCanvasView: View {
                     .fill(KotoDesignTokens.Colors.surfaceSubtle)
             )
         } else if attachment.kind == .image {
+            let loadFailure = model.attachmentLoadFailuresById[attachment.attachmentId]
             Button {
                 model.loadAttachmentDataIfNeeded(for: attachment)
                 model.previewingAttachment = attachment
@@ -607,6 +615,29 @@ struct KotoSessionCanvasView: View {
                             .scaledToFit()
                             .frame(maxWidth: 260, maxHeight: 180)
                             .clipShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous))
+                    } else if let loadFailure {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: model.store.isReadOnly ? "wifi.slash" : "exclamationmark.triangle")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                                .padding(.top, 2)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(model.store.isReadOnly ? "离线暂不可预览" : "图片预览不可用")
+                                    .font(KotoDesignTokens.Typography.caption)
+                                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                                Text(loadFailure)
+                                    .font(KotoDesignTokens.Typography.rowMeta)
+                                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                                    .lineLimit(2)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: 260, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                                .fill(KotoDesignTokens.Colors.surfaceSubtle)
+                        )
                     } else {
                         HStack(spacing: 6) {
                             ProgressView()
@@ -645,6 +676,11 @@ struct KotoSessionCanvasView: View {
             .buttonStyle(.plain)
             .onAppear {
                 model.loadAttachmentDataIfNeeded(for: attachment)
+            }
+            .onChange(of: model.store.connectionState.isConnected) { _, isConnected in
+                if isConnected {
+                    model.loadAttachmentDataIfNeeded(for: attachment)
+                }
             }
         } else {
             Button {
@@ -779,6 +815,8 @@ private struct KotoAttachmentPreviewSheet: View {
     let attachment: KotoAttachmentMetadata
     let data: Data?
     let isExpired: Bool
+    let loadFailure: String?
+    let isOffline: Bool
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -833,6 +871,8 @@ private struct KotoAttachmentPreviewSheet: View {
                             .frame(maxWidth: 720, maxHeight: 520)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let loadFailure {
+                    unavailablePlaceholder(reason: loadFailure)
                 } else {
                     ProgressView("正在拉取图片…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -864,6 +904,8 @@ private struct KotoAttachmentPreviewSheet: View {
                         RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
                             .fill(KotoDesignTokens.Colors.surfaceSubtle)
                     )
+                } else if let loadFailure {
+                    unavailablePlaceholder(reason: loadFailure)
                 } else {
                     ProgressView("正在拉取文本内容…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -887,5 +929,25 @@ private struct KotoAttachmentPreviewSheet: View {
         .padding(KotoDesignTokens.Spacing.xl)
         .frame(minWidth: 520, minHeight: 380)
         .background(KotoDesignTokens.Colors.canvasBackground)
+    }
+
+    private func unavailablePlaceholder(reason: String) -> some View {
+        VStack(spacing: KotoDesignTokens.Spacing.sm) {
+            Image(systemName: isOffline ? "wifi.slash" : "exclamationmark.triangle")
+                .font(.system(size: 28))
+                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+            Text(isOffline ? "离线暂不可预览" : "附件预览不可用")
+                .font(KotoDesignTokens.Typography.body)
+                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+            Text("\(attachment.filename) · \(KotoAttachmentComposerPolicy.formatByteSize(attachment.sizeBytes))")
+                .font(KotoDesignTokens.Typography.caption)
+                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+            Text(reason)
+                .font(KotoDesignTokens.Typography.rowMeta)
+                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, KotoDesignTokens.Spacing.lg)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
