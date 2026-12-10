@@ -44,6 +44,7 @@ import {
   type RawFrame,
   utf8ByteLength,
 } from "./frame-channel.ts";
+import { unrefTimer } from "./timers.ts";
 
 export const MAX_TEXT_FRAME_BYTES = 4 * 1024 * 1024; // 4 MiB per ADR-0008
 export const DEFAULT_MAX_AUTHORITATIVE_BUFFER_BYTES = 8 * 1024 * 1024; // 8 MiB per ADR-0008
@@ -207,15 +208,6 @@ interface PtyStreamHost {
     error: KotoError | undefined,
     notifyRemote: boolean,
   ): void;
-}
-
-function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
-  if (typeof timer === "object" && timer !== null && "unref" in timer) {
-    const candidate = timer as { unref?: () => void };
-    if (typeof candidate.unref === "function") {
-      candidate.unref();
-    }
-  }
 }
 
 function assertPositiveInt(name: string, value: number, max?: number): number {

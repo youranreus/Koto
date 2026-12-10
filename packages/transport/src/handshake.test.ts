@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterEach, describe, expect, it } from "vitest";
+import WebSocket, { WebSocketServer } from "ws";
 import { isKotoTransportError } from "./errors.ts";
 import { createInMemoryDuplexPair } from "./frame-channel.ts";
 import {
@@ -6,8 +9,20 @@ import {
   performClientHandshake,
   performServerHandshake,
 } from "./handshake.ts";
+import { WebSocketFrameChannel } from "./ws-frame-channel.ts";
 
 describe("hello / hello_ack handshake negotiation", () => {
+  const cleanups: Array<() => Promise<void> | void> = [];
+
+  afterEach(async () => {
+    while (cleanups.length > 0) {
+      const fn = cleanups.pop();
+      if (fn !== undefined) {
+        await fn();
+      }
+    }
+  });
+
   it("negotiates protocolVersion and capabilities intersection cleanly", async () => {
     const { left, right } = createInMemoryDuplexPair();
 
@@ -148,5 +163,90 @@ describe("hello / hello_ack handshake negotiation", () => {
     });
 
     expect(left.state).toBe("closed");
+  });
+
+  it("surfaces non-retryable protocol_incompatible when peer closes with 1008 without hello_ack", async () => {
+    const { left, right } = createInMemoryDuplexPair();
+    right.onFrame(() => {
+      right.close({ code: 1008, reason: "protocol_incompatible: major 2 unsupported" });
+    });
+
+    await expect(
+      performClientHandshake(left, {
+        role: "machine",
+        protocolVersion: 2,
+        capabilities: ["stream_mux"],
+      }),
+    ).rejects.toSatisfy((err: unknown) => {
+      return (
+        isKotoTransportError(err) && err.code === "protocol_incompatible" && err.retryable === false
+      );
+    });
+  });
+
+  it("preserves RFC 6455 close codes (1008, 1001, 1012) on the wire and maps 1008 protocol_incompatible without hello_ack", async () => {
+    const httpServer = createServer();
+    const wss = new WebSocketServer({ server: httpServer });
+    await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", resolve));
+    const port = (httpServer.address() as AddressInfo).port;
+    cleanups.push(async () => {
+      await new Promise<void>((resolve) => wss.close(() => resolve()));
+      await new Promise<void>((resolve) => {
+        httpServer.close(() => resolve());
+        httpServer.closeAllConnections?.();
+      });
+    });
+
+    // 1. Verify 1001 and 1012 are preserved across WebSocketFrameChannel wire close
+    for (const expectedCode of [1001, 1012] as const) {
+      const serverSidePromise = new Promise<WebSocket>((resolve) => {
+        wss.once("connection", resolve);
+      });
+      const clientWs = new WebSocket(`ws://127.0.0.1:${port}`);
+      await new Promise<void>((resolve, reject) => {
+        clientWs.once("open", () => resolve());
+        clientWs.once("error", reject);
+      });
+      const serverWs = await serverSidePromise;
+
+      const clientChannel = new WebSocketFrameChannel(clientWs);
+      const serverChannel = new WebSocketFrameChannel(serverWs);
+
+      const closeEventPromise = new Promise<{ code?: number; reason?: string }>((resolve) => {
+        clientChannel.onClose((ev) => resolve(ev));
+      });
+      serverChannel.close({ code: expectedCode, reason: `code_${expectedCode}` });
+
+      const closeEvent = await closeEventPromise;
+      expect(closeEvent.code).toBe(expectedCode);
+      expect(closeEvent.reason).toBe(`code_${expectedCode}`);
+    }
+
+    // 2. Verify peer closing with 1008 + protocol_incompatible (no hello_ack frame) over real WS
+    wss.once("connection", (ws) => {
+      const serverChannel = new WebSocketFrameChannel(ws);
+      serverChannel.onFrame(() => {
+        serverChannel.close({ code: 1008, reason: "protocol_incompatible" });
+      });
+    });
+
+    const clientWs = new WebSocket(`ws://127.0.0.1:${port}`);
+    await new Promise<void>((resolve, reject) => {
+      clientWs.once("open", () => resolve());
+      clientWs.once("error", reject);
+    });
+    const clientChannel = new WebSocketFrameChannel(clientWs);
+
+    await expect(
+      performClientHandshake(clientChannel, {
+        role: "machine",
+        protocolVersion: 2,
+        capabilities: ["stream_mux"],
+      }),
+    ).rejects.toSatisfy((err: unknown) => {
+      return (
+        isKotoTransportError(err) && err.code === "protocol_incompatible" && err.retryable === false
+      );
+    });
   });
 });

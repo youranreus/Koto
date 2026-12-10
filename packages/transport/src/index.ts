@@ -160,14 +160,16 @@ export {
 } from "./ws-dial.ts";
 export { WebSocketFrameChannel, type WebSocketFrameChannelOptions } from "./ws-frame-channel.ts";
 export {
-  DEFAULT_WSS_PATH,
   type ReconnectScheduledEvent,
   type WssAdapterState,
   WssOutboundAdapter,
   type WssOutboundAdapterOptions,
+} from "./wss-outbound.ts";
+export {
+  DEFAULT_WSS_PATH,
   type WssPathMatcher,
   WssServerAdapter,
   type WssServerAdapterOptions,
   type WssServerListenResult,
   type WssServerTlsOptions,
-} from "./wss-outbound.ts";
+} from "./wss-server.ts";

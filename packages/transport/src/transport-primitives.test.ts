@@ -15,6 +15,7 @@ import {
   type SecurityDecoratorContext,
   type TransportSecurityDecorator,
 } from "./security.ts";
+import { sanitizeCloseCode } from "./ws-frame-channel.ts";
 
 describe("security decorator seam", () => {
   const sampleContext: SecurityDecoratorContext = {
@@ -119,17 +120,22 @@ describe("auth, origin, and loopback helpers", () => {
     expect(extractBearerToken(undefined)).toBeNull();
   });
 
-  it("enforces Origin allowlist and allowMissingOrigin policy", () => {
-    const policy = {
+  it("enforces Origin allowlist, strict-by-default allowMissingOrigin, and rejects malformed origins", () => {
+    const strictDefaultPolicy = {
       allowedOrigins: ["koto://client", "http://127.0.0.1:3000"],
-      allowMissingOrigin: false,
     };
-    expect(validateOrigin("koto://client", policy)).toBe(true);
-    expect(validateOrigin("http://127.0.0.1:3000", policy)).toBe(true);
-    expect(validateOrigin("https://evil.example", policy)).toBe(false);
-    expect(validateOrigin("null", policy)).toBe(false);
-    expect(validateOrigin(undefined, policy)).toBe(false);
+    // Valid exact origins
+    expect(validateOrigin("koto://client", strictDefaultPolicy)).toBe(true);
+    expect(validateOrigin("KOTO://Client", strictDefaultPolicy)).toBe(true);
+    expect(validateOrigin("http://127.0.0.1:3000", strictDefaultPolicy)).toBe(true);
+    expect(validateOrigin("https://evil.example", strictDefaultPolicy)).toBe(false);
+    expect(validateOrigin("null", strictDefaultPolicy)).toBe(false);
 
+    // Strict-by-default: missing Origin is rejected unless allowMissingOrigin: true
+    expect(validateOrigin(undefined, strictDefaultPolicy)).toBe(false);
+    expect(
+      validateOrigin(undefined, { allowedOrigins: ["koto://client"], allowMissingOrigin: false }),
+    ).toBe(false);
     expect(
       validateOrigin(undefined, { allowedOrigins: ["koto://client"], allowMissingOrigin: true }),
     ).toBe(true);
@@ -139,6 +145,22 @@ describe("auth, origin, and loopback helpers", () => {
         allowMissingOrigin: true,
       }),
     ).toBe(false);
+
+    // Malformed HTTP/HTTPS origins with paths, queries, fragments, userinfo, or whitespace
+    expect(validateOrigin("http://127.0.0.1:3000/evil", strictDefaultPolicy)).toBe(false);
+    expect(validateOrigin("http://127.0.0.1:3000/", strictDefaultPolicy)).toBe(false);
+    expect(validateOrigin("http://127.0.0.1:3000?foo=bar", strictDefaultPolicy)).toBe(false);
+    expect(validateOrigin("http://127.0.0.1:3000#frag", strictDefaultPolicy)).toBe(false);
+    expect(validateOrigin("http://user:pass@127.0.0.1:3000", strictDefaultPolicy)).toBe(false);
+    expect(validateOrigin("http://127.0.0.1:3000 extra", strictDefaultPolicy)).toBe(false);
+
+    // Malformed custom-scheme origins with paths, queries, fragments, userinfo, or whitespace
+    expect(validateOrigin("koto://client/evil", strictDefaultPolicy)).toBe(false);
+    expect(validateOrigin("koto://client/", strictDefaultPolicy)).toBe(false);
+    expect(validateOrigin("koto://client?x=1", strictDefaultPolicy)).toBe(false);
+    expect(validateOrigin("koto://client#frag", strictDefaultPolicy)).toBe(false);
+    expect(validateOrigin("koto://user@client", strictDefaultPolicy)).toBe(false);
+    expect(validateOrigin("koto://client extra", strictDefaultPolicy)).toBe(false);
   });
 
   it("validates strict 127.0.0.1 loopback URLs and remote addresses", () => {
@@ -270,5 +292,70 @@ describe("backoff and close classification", () => {
       category: "capacity_shed",
       retryable: true,
     });
+
+    // Local slow_consumer and heartbeat_timeout closes MUST remain retryable so WssOutboundAdapter reconnects
+    expect(
+      classifyCloseEvent({
+        initiatedBy: "local",
+        code: 4008,
+        reason: "slow_consumer",
+        error: createKotoError("slow_consumer", "Buffer exceeded 8 MiB", true),
+      }),
+    ).toMatchObject({
+      category: "network_lost",
+      retryable: true,
+    });
+
+    expect(
+      classifyCloseEvent({
+        initiatedBy: "local",
+        code: 4000,
+        reason: "heartbeat_timeout",
+        error: createKotoError("timeout", "Missed 3 heartbeats", true),
+      }),
+    ).toMatchObject({
+      category: "network_lost",
+      retryable: true,
+    });
+
+    // Local protocol_error remains non-retryable
+    expect(
+      classifyCloseEvent({
+        initiatedBy: "local",
+        code: 4002,
+        reason: "protocol_error",
+        error: createKotoError("protocol_error", "Malformed frame", false),
+      }),
+    ).toMatchObject({
+      category: "protocol_error",
+      retryable: false,
+    });
+  });
+
+  it("sanitizes WebSocket close codes according to RFC 6455 sendable ranges", () => {
+    const validCodes = [
+      1000, 1001, 1002, 1003, 1007, 1008, 1009, 1010, 1011, 1012, 1013, 1014, 3000, 4008, 4999,
+    ];
+    for (const code of validCodes) {
+      expect(sanitizeCloseCode(code)).toBe(code);
+    }
+
+    const invalidCodes = [
+      undefined,
+      0,
+      999,
+      1004,
+      1005,
+      1006,
+      1015,
+      1016,
+      2999,
+      5000,
+      Number.NaN,
+      1008.5,
+    ];
+    for (const code of invalidCodes) {
+      expect(sanitizeCloseCode(code)).toBe(1000);
+    }
   });
 });

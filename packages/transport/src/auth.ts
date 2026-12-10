@@ -11,8 +11,8 @@ export interface OriginPolicy {
   /**
    * Whether requests with no Origin header (e.g., native macOS Swift clients or CLI tools)
    * are permitted to proceed to Bearer token authentication.
-   * Defaults to `true` because web browsers always attach an Origin header on cross-origin
-   * WebSocket upgrades; set to `false` to require an explicit allowlisted Origin header.
+   * Defaults to `false` (strict-by-default): missing `Origin` is rejected unless explicitly
+   * opted in with `allowMissingOrigin: true`.
    */
   readonly allowMissingOrigin?: boolean;
 }
@@ -47,30 +47,54 @@ export function extractBearerToken(authorizationHeader: string | undefined): str
   return token !== undefined && token.length > 0 ? token : null;
 }
 
-function normalizeOrigin(raw: string): string {
+function normalizeOrigin(raw: string): string | null {
   const trimmed = raw.trim();
-  if (trimmed.length === 0 || trimmed.toLowerCase() === "null") {
-    return "null";
+  if (
+    trimmed.length === 0 ||
+    trimmed.toLowerCase() === "null" ||
+    /\s/.test(trimmed) ||
+    trimmed.includes("?") ||
+    trimmed.includes("#")
+  ) {
+    return null;
   }
+
+  let parsed: URL;
   try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-      return parsed.origin.toLowerCase();
-    }
-    return trimmed.toLowerCase();
+    parsed = new URL(trimmed);
   } catch {
-    return trimmed.toLowerCase();
+    return null;
   }
+
+  if (parsed.username.length > 0 || parsed.password.length > 0) {
+    return null;
+  }
+
+  const normalizedInput = trimmed.toLowerCase();
+  if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+    const normalizedOrigin = parsed.origin.toLowerCase();
+    if (normalizedOrigin === "null" || normalizedInput !== normalizedOrigin) {
+      return null;
+    }
+    return normalizedOrigin;
+  }
+
+  // Custom schemes (e.g., koto://client): require an authority host and reject path segments.
+  if (parsed.host.length === 0 || parsed.pathname.length > 0) {
+    return null;
+  }
+
+  return `${parsed.protocol}//${parsed.host}`.toLowerCase();
 }
 
 export function validateOrigin(originHeader: string | undefined, policy?: OriginPolicy): boolean {
-  const allowMissing = policy?.allowMissingOrigin ?? true;
+  const allowMissing = policy?.allowMissingOrigin ?? false;
   if (originHeader === undefined) {
     return allowMissing;
   }
 
   const normalized = normalizeOrigin(originHeader);
-  if (normalized === "null") {
+  if (normalized === null) {
     return false;
   }
 
@@ -81,7 +105,7 @@ export function validateOrigin(originHeader: string | undefined, policy?: Origin
 
   return allowed.some((entry) => {
     const normalizedAllowed = normalizeOrigin(entry);
-    return normalizedAllowed !== "null" && normalized === normalizedAllowed;
+    return normalizedAllowed !== null && normalized === normalizedAllowed;
   });
 }
 

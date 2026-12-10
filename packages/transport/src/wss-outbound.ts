@@ -1,23 +1,6 @@
-import { randomUUID } from "node:crypto";
-import {
-  type Agent,
-  createServer as createHttpServer,
-  type Server as HttpServer,
-  type IncomingMessage,
-} from "node:http";
-import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
-import type { AddressInfo } from "node:net";
-import type { Duplex } from "node:stream";
+import type { Agent } from "node:http";
 import type { KotoError, ProtocolRole } from "@koto/protocol";
-import { WebSocketServer } from "ws";
-import {
-  assertWssEndpointUrl,
-  type BearerAuthPolicy,
-  isLoopbackHostname,
-  type OriginPolicy,
-  validateOrigin,
-  verifyBearerToken,
-} from "./auth.ts";
+import { assertWssEndpointUrl } from "./auth.ts";
 import {
   type BackoffOptions,
   classifyCloseEvent,
@@ -27,347 +10,27 @@ import {
 } from "./backoff.ts";
 import { createTransportConnection, type TransportConnection } from "./connection.ts";
 import { createKotoError, isKotoTransportError, KotoTransportError } from "./errors.ts";
-import type { FrameChannelCloseOptions } from "./frame-channel.ts";
-import {
-  DEFAULT_HANDSHAKE_TIMEOUT_MS,
-  performClientHandshake,
-  performServerHandshake,
-  type ServerHandshakeOptions,
-} from "./handshake.ts";
+import type { FrameChannel, FrameChannelCloseOptions } from "./frame-channel.ts";
+import { DEFAULT_HANDSHAKE_TIMEOUT_MS, performClientHandshake } from "./handshake.ts";
 import { passthroughSecurityDecorator, type TransportSecurityDecorator } from "./security.ts";
 import { MAX_TEXT_FRAME_BYTES } from "./stream-mux.ts";
 import {
   DEFAULT_CONNECT_TIMEOUT_MS,
   openWebSocketClient,
-  rejectHttpUpgrade,
+  safeTerminateWebSocket,
   type WebSocketTlsOptions,
 } from "./ws-dial.ts";
 import { WebSocketFrameChannel } from "./ws-frame-channel.ts";
+import { WssServerAdapter, type WssServerAdapterOptions } from "./wss-server.ts";
 
-export const DEFAULT_WSS_PATH = "/ws" as const;
-
-export type WssPathMatcher = string | readonly string[] | ((pathname: string) => boolean);
-
-export interface WssServerTlsOptions {
-  readonly cert: string | Buffer;
-  readonly key: string | Buffer;
-  readonly ca?: string | Buffer;
-  readonly passphrase?: string;
-}
-
-export interface WssServerAdapterOptions {
-  readonly host?: string;
-  readonly port?: number;
-  readonly path?: WssPathMatcher;
-  readonly tls?: WssServerTlsOptions;
-  readonly auth?: BearerAuthPolicy;
-  readonly originPolicy?: OriginPolicy;
-  readonly securityDecorator?: TransportSecurityDecorator;
-  readonly handshake?: ServerHandshakeOptions;
-  readonly maxPayloadBytes?: number;
-}
-
-export interface WssServerListenResult {
-  readonly host: string;
-  readonly port: number;
-  readonly protocol: "ws" | "wss";
-  readonly url: string;
-}
-
-function matchesPath(pathname: string, matcher: WssPathMatcher): boolean {
-  if (typeof matcher === "string") {
-    return pathname === matcher;
-  }
-  if (typeof matcher === "function") {
-    return matcher(pathname);
-  }
-  return matcher.includes(pathname);
-}
-
-function defaultPathForUrl(matcher: WssPathMatcher): string {
-  if (typeof matcher === "string") {
-    return matcher;
-  }
-  if (Array.isArray(matcher) && matcher.length > 0 && typeof matcher[0] === "string") {
-    return matcher[0];
-  }
-  return DEFAULT_WSS_PATH;
-}
-
-export class WssServerAdapter {
-  private readonly host: string;
-  private readonly portOption: number;
-  private readonly pathMatcher: WssPathMatcher;
-  private readonly protocol: "ws" | "wss";
-  private readonly auth: BearerAuthPolicy | undefined;
-  private readonly originPolicy: OriginPolicy | undefined;
-  private readonly securityDecorator: TransportSecurityDecorator;
-  private readonly handshakeConfig: ServerHandshakeOptions;
-  private readonly maxPayloadBytes: number;
-
-  private readonly server: HttpServer | HttpsServer;
-  private readonly wsServer: WebSocketServer;
-  private readonly connections = new Set<TransportConnection>();
-  private readonly connectionListeners = new Set<(connection: TransportConnection) => void>();
-  private readonly errorListeners = new Set<(error: KotoError) => void>();
-
-  private _port: number | null = null;
-  private _closed = false;
-
-  constructor(options?: WssServerAdapterOptions) {
-    this.host = options?.host ?? "127.0.0.1";
-    this.portOption = options?.port ?? 0;
-    this.pathMatcher = options?.path ?? DEFAULT_WSS_PATH;
-    this.protocol = options?.tls !== undefined ? "wss" : "ws";
-    this.auth = options?.auth;
-    this.originPolicy = options?.originPolicy;
-    this.securityDecorator = options?.securityDecorator ?? passthroughSecurityDecorator;
-    this.handshakeConfig = options?.handshake ?? {
-      role: "hub",
-      epochId: randomUUID(),
-      allowedPeerRoles: ["machine", "client"],
-      capabilities: [],
-    };
-    this.maxPayloadBytes = options?.maxPayloadBytes ?? MAX_TEXT_FRAME_BYTES;
-
-    this.wsServer = new WebSocketServer({
-      noServer: true,
-      perMessageDeflate: false,
-      maxPayload: this.maxPayloadBytes,
-    });
-
-    const requestHandler = (
-      _req: IncomingMessage,
-      res: { statusCode: number; end(): void },
-    ): void => {
-      res.statusCode = 404;
-      res.end();
-    };
-
-    this.server =
-      options?.tls !== undefined
-        ? createHttpsServer(
-            {
-              cert: options.tls.cert,
-              key: options.tls.key,
-              ...(options.tls.ca !== undefined ? { ca: options.tls.ca } : {}),
-              ...(options.tls.passphrase !== undefined
-                ? { passphrase: options.tls.passphrase }
-                : {}),
-            },
-            requestHandler,
-          )
-        : createHttpServer(requestHandler);
-
-    this.server.on("upgrade", (req, socket, head) => {
-      void this.handleUpgrade(req, socket, head);
-    });
-  }
-
-  get port(): number | null {
-    return this._port;
-  }
-
-  get url(): string | null {
-    if (this._port === null) {
-      return null;
-    }
-    const hostDisplay = this.host.includes(":") ? `[${this.host}]` : this.host;
-    return `${this.protocol}://${hostDisplay}:${this._port}${defaultPathForUrl(this.pathMatcher)}`;
-  }
-
-  get activeConnections(): ReadonlySet<TransportConnection> {
-    return this.connections;
-  }
-
-  onConnection(listener: (connection: TransportConnection) => void): () => void {
-    this.connectionListeners.add(listener);
-    return () => {
-      this.connectionListeners.delete(listener);
-    };
-  }
-
-  onError(listener: (error: KotoError) => void): () => void {
-    this.errorListeners.add(listener);
-    return () => {
-      this.errorListeners.delete(listener);
-    };
-  }
-
-  listen(): Promise<WssServerListenResult> {
-    if (this._closed) {
-      return Promise.reject(
-        new KotoTransportError(
-          createKotoError("protocol_error", "WssServerAdapter is closed", false),
-        ),
-      );
-    }
-    if (this._port !== null && this.url !== null) {
-      return Promise.resolve({
-        host: this.host,
-        port: this._port,
-        protocol: this.protocol,
-        url: this.url,
-      });
-    }
-
-    return new Promise<WssServerListenResult>((resolve, reject) => {
-      const onError = (err: Error): void => {
-        this.server.off("listening", onListening);
-        reject(
-          new KotoTransportError(
-            createKotoError("internal_error", err.message || "Failed to bind WSS server", false),
-            { cause: err },
-          ),
-        );
-      };
-      const onListening = (): void => {
-        this.server.off("error", onError);
-        const addr = this.server.address() as AddressInfo | null;
-        if (addr === null) {
-          reject(
-            new KotoTransportError(
-              createKotoError("internal_error", "WSS server bound without address", false),
-            ),
-          );
-          return;
-        }
-        this._port = addr.port;
-        const url = this.url ?? `${this.protocol}://${this.host}:${addr.port}${DEFAULT_WSS_PATH}`;
-        resolve({
-          host: this.host,
-          port: addr.port,
-          protocol: this.protocol,
-          url,
-        });
-      };
-
-      this.server.once("error", onError);
-      this.server.once("listening", onListening);
-      this.server.listen(this.portOption, this.host);
-    });
-  }
-
-  async handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
-    if (this._closed) {
-      rejectHttpUpgrade(socket, 503, "Service Unavailable");
-      return;
-    }
-
-    const requestUrl = new URL(req.url ?? "/", `http://${this.host}`);
-    if (!matchesPath(requestUrl.pathname, this.pathMatcher)) {
-      rejectHttpUpgrade(socket, 404, "Not Found");
-      return;
-    }
-
-    if (this.originPolicy !== undefined) {
-      const rawOrigin = req.headers.origin;
-      const originHeader = Array.isArray(rawOrigin) ? rawOrigin[0] : rawOrigin;
-      if (!validateOrigin(originHeader, this.originPolicy)) {
-        rejectHttpUpgrade(socket, 403, "Forbidden");
-        return;
-      }
-    }
-
-    if (this.auth !== undefined) {
-      let authorized = false;
-      try {
-        authorized = await verifyBearerToken(req, this.auth);
-      } catch {
-        authorized = false;
-      }
-      if (!authorized) {
-        rejectHttpUpgrade(socket, 401, "Unauthorized", { "WWW-Authenticate": "Bearer" });
-        return;
-      }
-    }
-
-    if (socket.destroyed || this._closed) {
-      return;
-    }
-
-    this.wsServer.handleUpgrade(req, socket, head, (ws) => {
-      void this.acceptWebSocket(ws, req);
-    });
-  }
-
-  async close(): Promise<void> {
-    if (this._closed) {
-      return;
-    }
-    this._closed = true;
-
-    for (const conn of [...this.connections]) {
-      conn.close({ code: 1001, reason: "server_shutdown" });
-    }
-    this.connections.clear();
-
-    await new Promise<void>((resolve) => {
-      this.wsServer.close(() => {
-        if (!this.server.listening) {
-          resolve();
-          return;
-        }
-        this.server.close(() => {
-          resolve();
-        });
-        this.server.closeAllConnections?.();
-      });
-    });
-  }
-
-  private async acceptWebSocket(ws: import("ws").default, req: IncomingMessage): Promise<void> {
-    const rawChannel = new WebSocketFrameChannel(ws, {
-      maxTextFrameBytes: this.maxPayloadBytes,
-      maxBinaryFrameBytes: this.maxPayloadBytes,
-    });
-    const remoteAddress = req.socket.remoteAddress;
-
-    try {
-      const channel = await this.securityDecorator.wrap(rawChannel, {
-        adapter: "wss-outbound",
-        direction: "inbound",
-        role: this.handshakeConfig.role,
-        isLocal: isLoopbackHostname(this.host),
-        ...(remoteAddress !== undefined ? { remoteAddress } : {}),
-      });
-
-      const handshake = await performServerHandshake(channel, this.handshakeConfig);
-
-      const connection = createTransportConnection({
-        adapterId: "wss-outbound",
-        isLocal: isLoopbackHostname(this.host),
-        channel,
-        handshake,
-        ...(remoteAddress !== undefined ? { remoteAddress } : {}),
-        request: req,
-      });
-
-      this.connections.add(connection);
-      connection.onClose(() => {
-        this.connections.delete(connection);
-      });
-
-      for (const listener of [...this.connectionListeners]) {
-        listener(connection);
-      }
-    } catch (err) {
-      const kotoError = isKotoTransportError(err)
-        ? err.kotoError
-        : createKotoError(
-            "protocol_error",
-            err instanceof Error ? err.message : "Inbound WSS connection failed",
-            false,
-          );
-      if (rawChannel.state === "open") {
-        rawChannel.close({ code: 4002, reason: kotoError.code, error: kotoError });
-      }
-      for (const listener of [...this.errorListeners]) {
-        listener(kotoError);
-      }
-    }
-  }
-}
+export {
+  DEFAULT_WSS_PATH,
+  type WssPathMatcher,
+  WssServerAdapter,
+  type WssServerAdapterOptions,
+  type WssServerListenResult,
+  type WssServerTlsOptions,
+} from "./wss-server.ts";
 
 export type WssAdapterState =
   | "idle"
@@ -410,9 +73,26 @@ export interface WssOutboundAdapterOptions {
   readonly backoff?: BackoffOptions;
 }
 
+async function closeAttemptChannel(
+  decoratedChannel: FrameChannel | null,
+  rawChannel: WebSocketFrameChannel | null,
+  options: FrameChannelCloseOptions,
+): Promise<void> {
+  if (decoratedChannel !== null) {
+    try {
+      await decoratedChannel.close(options);
+    } catch {
+      // ignore decorator teardown error so underlying socket still closes
+    }
+  }
+  if (rawChannel !== null && rawChannel.state === "open") {
+    rawChannel.close(options);
+  }
+}
+
 export class WssOutboundAdapter {
   readonly id = "wss-outbound" as const;
-  readonly isLocal: boolean;
+  readonly isLocal = false as const;
 
   private readonly url: string;
   private readonly role: ProtocolRole;
@@ -467,7 +147,7 @@ export class WssOutboundAdapter {
   }
 
   constructor(options: WssOutboundAdapterOptions) {
-    const parsed = assertWssEndpointUrl(options.url, {
+    assertWssEndpointUrl(options.url, {
       ...(options.allowInsecureLoopbackWs !== undefined
         ? { allowInsecureLoopbackWs: options.allowInsecureLoopbackWs }
         : {}),
@@ -479,7 +159,6 @@ export class WssOutboundAdapter {
     }
 
     this.url = options.url;
-    this.isLocal = isLoopbackHostname(parsed.hostname);
     this.role = options.role;
     this.protocolVersion = options.protocolVersion;
     this.capabilities = options.capabilities ?? [];
@@ -686,9 +365,6 @@ export class WssOutboundAdapter {
     ) {
       headers.Authorization = `Bearer ${resolvedToken}`;
     }
-    if (this.deviceId !== undefined && headers["X-Koto-Device-Id"] === undefined) {
-      headers["X-Koto-Device-Id"] = this.deviceId;
-    }
     return headers;
   }
 
@@ -707,6 +383,7 @@ export class WssOutboundAdapter {
     this.transitionTo("connecting");
 
     let rawChannel: WebSocketFrameChannel | null = null;
+    let decoratedChannel: FrameChannel | null = null;
 
     try {
       const headers = await this.buildHeaders();
@@ -726,7 +403,7 @@ export class WssOutboundAdapter {
       });
 
       if (this.isAttemptCancelled(attemptId)) {
-        ws.terminate();
+        safeTerminateWebSocket(ws);
         return;
       }
 
@@ -737,7 +414,7 @@ export class WssOutboundAdapter {
 
       this.transitionTo("handshaking");
 
-      const channel = await this.securityDecorator.wrap(rawChannel, {
+      decoratedChannel = await this.securityDecorator.wrap(rawChannel, {
         adapter: "wss-outbound",
         direction: "outbound",
         role: this.role,
@@ -748,11 +425,14 @@ export class WssOutboundAdapter {
       });
 
       if (this.isAttemptCancelled(attemptId)) {
-        channel.close({ code: 1000, reason: "adapter_closed" });
+        await closeAttemptChannel(decoratedChannel, rawChannel, {
+          code: 1000,
+          reason: "adapter_closed",
+        });
         return;
       }
 
-      const handshake = await performClientHandshake(channel, {
+      const handshake = await performClientHandshake(decoratedChannel, {
         role: this.role,
         ...(this.protocolVersion !== undefined ? { protocolVersion: this.protocolVersion } : {}),
         capabilities: this.capabilities,
@@ -763,7 +443,10 @@ export class WssOutboundAdapter {
       });
 
       if (this.isAttemptCancelled(attemptId)) {
-        channel.close({ code: 1000, reason: "adapter_closed" });
+        await closeAttemptChannel(decoratedChannel, rawChannel, {
+          code: 1000,
+          reason: "adapter_closed",
+        });
         return;
       }
 
@@ -773,13 +456,13 @@ export class WssOutboundAdapter {
       const connection = createTransportConnection({
         adapterId: "wss-outbound",
         isLocal: this.isLocal,
-        channel,
+        channel: decoratedChannel,
         handshake,
         endpoint: this.url,
       });
 
       this._connection = connection;
-      this.unsubActiveClose = channel.onClose((rawCloseEvent) => {
+      this.unsubActiveClose = decoratedChannel.onClose((rawCloseEvent) => {
         if (this._connection !== connection) {
           return;
         }
@@ -809,9 +492,10 @@ export class WssOutboundAdapter {
       if (this.attemptAbortController === abortController) {
         this.attemptAbortController = null;
       }
-      if (rawChannel !== null && rawChannel.state === "open") {
-        rawChannel.close({ code: 4002, reason: "connect_failed" });
-      }
+      await closeAttemptChannel(decoratedChannel, rawChannel, {
+        code: 4002,
+        reason: "connect_failed",
+      });
       if (this.isAttemptCancelled(attemptId)) {
         return;
       }
@@ -845,7 +529,7 @@ export class WssOutboundAdapter {
     closeEvent: TransportCloseEvent,
     directError?: KotoTransportError,
   ): void {
-    if (this._state === "closed") {
+    if (this.state === "closed") {
       return;
     }
 
@@ -880,6 +564,9 @@ export class WssOutboundAdapter {
     const delayMs = computeBackoffDelay(attemptIndex, this.backoff, closeEvent.category);
 
     this.transitionTo("reconnecting");
+    if (this.state !== "reconnecting") {
+      return;
+    }
 
     const scheduledEvent: ReconnectScheduledEvent = {
       attempt: this._reconnectAttempts,
@@ -890,9 +577,14 @@ export class WssOutboundAdapter {
       listener(scheduledEvent);
     }
 
+    // Re-check after emitting listeners: a listener may have called close() or reconnectNow().
+    if (this.state !== "reconnecting") {
+      return;
+    }
+
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
-      if (this._state !== "reconnecting") {
+      if (this.state !== "reconnecting") {
         return;
       }
       void this.runConnectAttempt();

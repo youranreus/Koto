@@ -9,6 +9,7 @@ import {
 } from "@koto/protocol";
 import { createKotoError, isKotoTransportError, KotoTransportError } from "./errors.ts";
 import type { FrameChannel, FrameChannelCloseEvent, RawFrame } from "./frame-channel.ts";
+import { unrefTimer } from "./timers.ts";
 
 export const DEFAULT_HANDSHAKE_TIMEOUT_MS = 10_000;
 
@@ -81,15 +82,6 @@ export function negotiateCapabilities(
     }
   }
   return result;
-}
-
-function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
-  if (typeof timer === "object" && timer !== null && "unref" in timer) {
-    const candidate = timer as { unref?: () => void };
-    if (typeof candidate.unref === "function") {
-      candidate.unref();
-    }
-  }
 }
 
 function closeCodeForError(error: KotoError): number {
@@ -174,23 +166,25 @@ function waitForFirstFrame(
     });
 
     const unsubClose = channel.onClose((event: FrameChannelCloseEvent) => {
-      if (event.error !== undefined) {
-        fail(new KotoTransportError(event.error));
-        return;
-      }
       if (
         event.code === CLOSE_CODE_POLICY_VIOLATION &&
         event.reason?.includes("protocol_incompatible")
       ) {
         fail(
           new KotoTransportError(
-            createKotoError(
-              "protocol_incompatible",
-              "Peer rejected connection as protocol_incompatible",
-              false,
-            ),
+            event.error?.code === "protocol_incompatible"
+              ? event.error
+              : createKotoError(
+                  "protocol_incompatible",
+                  event.reason || "Peer rejected connection as protocol_incompatible",
+                  false,
+                ),
           ),
         );
+        return;
+      }
+      if (event.error !== undefined) {
+        fail(new KotoTransportError(event.error));
         return;
       }
       if (event.code === CLOSE_CODE_UNAUTHORIZED) {

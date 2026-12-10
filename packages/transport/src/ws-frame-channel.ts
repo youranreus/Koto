@@ -10,16 +10,21 @@ import {
   rawFrameByteLength,
 } from "./frame-channel.ts";
 import { MAX_TEXT_FRAME_BYTES } from "./stream-mux.ts";
+import { unrefTimer } from "./timers.ts";
+import { noopErrorHandler, safeTerminateWebSocket } from "./ws-dial.ts";
 
 const DEFAULT_MAX_PENDING_INBOUND_BYTES = 4 * 1024 * 1024; // 4 MiB
 const MAX_WS_CLOSE_REASON_BYTES = 123;
 const DEFAULT_CLOSE_GRACE_MS = 1_000;
 
-function sanitizeCloseCode(code: number | undefined): number {
-  if (code === undefined) {
+export function sanitizeCloseCode(code: number | undefined): number {
+  if (code === undefined || !Number.isInteger(code)) {
     return 1000;
   }
-  if (code === 1000 || (code >= 3000 && code <= 4999)) {
+  if (
+    (code >= 1000 && code <= 1014 && code !== 1004 && code !== 1005 && code !== 1006) ||
+    (code >= 3000 && code <= 4999)
+  ) {
     return code;
   }
   return 1000;
@@ -61,15 +66,6 @@ function rawDataToUint8Array(data: RawData): Uint8Array {
   const buf = rawDataToBuffer(data);
   // Copy into a standalone Uint8Array so pooled Node Buffer slabs are not retained
   return new Uint8Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
-}
-
-function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
-  if (typeof timer === "object" && timer !== null && "unref" in timer) {
-    const candidate = timer as { unref?: () => void };
-    if (typeof candidate.unref === "function") {
-      candidate.unref();
-    }
-  }
 }
 
 export interface WebSocketFrameChannelOptions {
@@ -215,20 +211,16 @@ export class WebSocketFrameChannel implements FrameChannel {
       if (this.socket.readyState === WebSocket.OPEN) {
         this.socket.close(code, reason);
       } else {
-        this.socket.terminate();
+        safeTerminateWebSocket(this.socket);
       }
     } catch {
-      this.socket.terminate();
+      safeTerminateWebSocket(this.socket);
     }
 
     this.closeGraceTimer = setTimeout(() => {
       this.closeGraceTimer = null;
       if (!this.closeEmitted) {
-        try {
-          this.socket.terminate();
-        } catch {
-          // ignore
-        }
+        safeTerminateWebSocket(this.socket);
         this.emitClose(code, reason ?? "");
       }
     }, this.closeGraceMs);
@@ -241,11 +233,7 @@ export class WebSocketFrameChannel implements FrameChannel {
     }
     this.localCloseInitiated = true;
     this.localCloseOptions = options;
-    try {
-      this.socket.terminate();
-    } catch {
-      // ignore
-    }
+    safeTerminateWebSocket(this.socket);
     this.emitClose(options?.code ?? 1006, options?.reason ?? "terminated");
   }
 
@@ -328,6 +316,10 @@ export class WebSocketFrameChannel implements FrameChannel {
 
     this.socket.off("message", this.handleMessage);
     this.socket.off("close", this.handleClose);
+    // Attach a no-op error listener before detaching handleError so late async socket
+    // errors after close()/terminate() never become uncaught EventEmitter errors.
+    this.socket.off("error", noopErrorHandler);
+    this.socket.on("error", noopErrorHandler);
     this.socket.off("error", this.handleError);
 
     let closeError: KotoError | undefined = this.localCloseOptions?.error;

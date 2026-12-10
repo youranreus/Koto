@@ -32,6 +32,21 @@ export interface OpenWebSocketClientOptions {
   readonly signal?: AbortSignal;
 }
 
+export function noopErrorHandler(): void {
+  // Intentionally empty: absorbs late async socket errors after close/terminate.
+}
+
+export function safeTerminateWebSocket(socket: WebSocket): void {
+  if (socket.listenerCount("error") === 0) {
+    socket.on("error", noopErrorHandler);
+  }
+  try {
+    socket.terminate();
+  } catch {
+    // ignore
+  }
+}
+
 export function rejectHttpUpgrade(
   socket: Duplex,
   statusCode: number,
@@ -39,6 +54,13 @@ export function rejectHttpUpgrade(
   extraHeaders?: Record<string, string>,
 ): void {
   if (socket.destroyed) {
+    return;
+  }
+  if (socket.listenerCount("error") === 0) {
+    socket.on("error", noopErrorHandler);
+  }
+  if (!socket.writable) {
+    socket.destroy();
     return;
   }
   const headerLines = [
@@ -179,12 +201,7 @@ export function openWebSocketClient(options: OpenWebSocketClientOptions): Promis
       settled = true;
       cleanup();
       // Keep a no-op error handler while terminating so Node never emits unhandled 'error'
-      socket.on("error", () => {});
-      try {
-        socket.terminate();
-      } catch {
-        // ignore
-      }
+      safeTerminateWebSocket(socket);
       reject(err);
     };
 

@@ -139,10 +139,7 @@ export function classifyCloseEvent(event: FrameChannelCloseEvent): TransportClos
     return {
       ...base,
       category: classified.category,
-      retryable:
-        event.initiatedBy === "local" && classified.category === "network_lost"
-          ? false
-          : classified.retryable,
+      retryable: classified.retryable,
     };
   }
 

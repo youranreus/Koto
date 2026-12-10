@@ -1,5 +1,9 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   composeSecurityDecorators,
@@ -190,7 +194,7 @@ describe("end-to-end real WebSocket transport contract", () => {
       receivedEphemerals.push(String(ep.payload.delta ?? ""));
     });
 
-    // Server echoes PTY binary bytes back to client
+    // Machine echoes PTY binary bytes back to Client
     serverMux.onPtyStream((stream) => {
       stream.onData(async (chunk) => {
         await stream.send(chunk);
@@ -286,7 +290,7 @@ describe("end-to-end real WebSocket transport contract", () => {
       inbound: [] as RawFrame[],
       contexts: [] as SecurityDecoratorContext[],
     };
-    const serverSpy = {
+    const hubSpy = {
       outbound: [] as RawFrame[],
       inbound: [] as RawFrame[],
       contexts: [] as SecurityDecoratorContext[],
@@ -296,22 +300,22 @@ describe("end-to-end real WebSocket transport contract", () => {
       passthroughSecurityDecorator,
       createXorEnvelopeDecorator(0x5a, clientSpy),
     );
-    const serverDecorator = createXorEnvelopeDecorator(0x5a, serverSpy);
+    const hubDecorator = createXorEnvelopeDecorator(0x5a, hubSpy);
 
-    const server = new WssServerAdapter({
+    const hub = new WssServerAdapter({
       auth: { token: "secure-device-token" },
-      securityDecorator: serverDecorator,
+      securityDecorator: hubDecorator,
       handshake: {
         role: "hub",
         epochId: "hub-epoch-sec-1",
         capabilities: ["stream_mux", "pty_binary"],
       },
     });
-    const serverConnPromise = new Promise<TransportConnection>((resolve) => {
-      server.onConnection(resolve);
+    const hubConnPromise = new Promise<TransportConnection>((resolve) => {
+      hub.onConnection(resolve);
     });
-    const { url } = await server.listen();
-    cleanups.push(() => server.close());
+    const { url } = await hub.listen();
+    cleanups.push(() => hub.close());
 
     const adapter = new WssOutboundAdapter({
       url,
@@ -325,7 +329,7 @@ describe("end-to-end real WebSocket transport contract", () => {
     cleanups.push(() => adapter.close());
 
     const clientConn = await adapter.connect();
-    const serverConn = await serverConnPromise;
+    const hubConn = await hubConnPromise;
 
     expect(clientConn.handshake?.negotiatedCapabilities).toEqual(["stream_mux", "pty_binary"]);
     expect(clientSpy.contexts[0]).toMatchObject({
@@ -334,26 +338,27 @@ describe("end-to-end real WebSocket transport contract", () => {
       role: "machine",
       deviceId: "machine-secure-1",
     });
-    expect(serverSpy.contexts[0]).toMatchObject({
+    expect(hubSpy.contexts[0]).toMatchObject({
       adapter: "wss-outbound",
       direction: "inbound",
       role: "hub",
+      isLocal: false,
     });
 
     const clientMux = clientConn.createStreamMux({ heartbeat: { enabled: false } });
-    const serverMux = serverConn.createStreamMux({ heartbeat: { enabled: false } });
+    const hubMux = hubConn.createStreamMux({ heartbeat: { enabled: false } });
     cleanups.push(() => {
       clientMux.close();
-      serverMux.close();
+      hubMux.close();
     });
 
     // Control RPC
-    serverMux.onRequest((req) => ({ secretRpcOk: req.method }));
+    hubMux.onRequest((req) => ({ secretRpcOk: req.method }));
     expect(await clientMux.request("hub.register")).toEqual({ secretRpcOk: "hub.register" });
 
     // Events + Session + Binary PTY all pass transparently through custom frame-wrapping decorator
     const ptyReceived = new Promise<Uint8Array>((resolve) => {
-      serverMux.onPtyStream((stream) => {
+      hubMux.onPtyStream((stream) => {
         stream.onData((chunk) => resolve(chunk));
       });
     });
@@ -364,7 +369,7 @@ describe("end-to-end real WebSocket transport contract", () => {
 
     // Verify wire frames were genuinely transformed into tagged binary envelopes
     expect(clientSpy.outbound.length).toBeGreaterThanOrEqual(3); // hello + req + pty
-    expect(serverSpy.inbound.length).toBeGreaterThanOrEqual(3);
+    expect(hubSpy.inbound.length).toBeGreaterThanOrEqual(3);
     for (const wireFrame of clientSpy.outbound) {
       expect(wireFrame.kind).toBe("binary");
       if (wireFrame.kind === "binary") {
@@ -374,8 +379,7 @@ describe("end-to-end real WebSocket transport contract", () => {
     }
   });
 
-  it("supports attaching WssServerAdapter to an existing HTTP server, delayed server startup retry, and reconnectNow()", async () => {
-    // 1. Reserve a port by starting a server, then closing and restarting on the same port later
+  it("supports attaching Hub WssServerAdapter to an existing HTTP listener, delayed reconnect, and reconnectNow()", async () => {
     const httpServer = createServer((req, res) => {
       if (req.url === "/healthz") {
         res.writeHead(200, { "Content-Type": "text/plain" });
@@ -425,11 +429,11 @@ describe("end-to-end real WebSocket transport contract", () => {
     });
     cleanups.push(() => client.close());
 
-    const serverConns: TransportConnection[] = [];
-    wssAdapter.onConnection((c) => serverConns.push(c));
+    const hubConns: TransportConnection[] = [];
+    wssAdapter.onConnection((c) => hubConns.push(c));
 
     await client.connect();
-    expect(serverConns).toHaveLength(1);
+    expect(hubConns).toHaveLength(1);
 
     const scheduledPromise = new Promise<ReconnectScheduledEvent>((resolve) => {
       client.onReconnectScheduled((ev) => {
@@ -441,8 +445,8 @@ describe("end-to-end real WebSocket transport contract", () => {
       client.onConnect(resolve);
     });
 
-    // Drop active connection -> schedules 10s backoff
-    serverConns[0]?.close({ code: 1012, reason: "rolling_restart" });
+    // Drop active connection from Hub -> schedules 10s backoff
+    hubConns[0]?.close({ code: 1012, reason: "rolling_restart" });
     const ev = await scheduledPromise;
     expect(ev.delayMs).toBe(10_000);
     expect(client.state).toBe("reconnecting");
@@ -456,19 +460,19 @@ describe("end-to-end real WebSocket transport contract", () => {
     expect(client.state).toBe("connected");
   });
 
-  it("stops reconnecting if protocol becomes incompatible during a reconnect after initial success", async () => {
-    let serverVersion = 1;
-    let activeServer = new WssServerAdapter({
+  it("stops reconnecting if Hub protocol becomes incompatible during a reconnect after initial success", async () => {
+    let hubVersion = 1;
+    let activeHub = new WssServerAdapter({
       auth: { token: "tok" },
       handshake: {
         role: "hub",
-        protocolVersion: serverVersion,
+        protocolVersion: hubVersion,
         epochId: "hub-epoch-v1",
         capabilities: ["stream_mux"],
       },
     });
-    const { port, url } = await activeServer.listen();
-    cleanups.push(() => activeServer.close());
+    const { port, url } = await activeHub.listen();
+    cleanups.push(() => activeHub.close());
 
     const client = new WssOutboundAdapter({
       url,
@@ -483,7 +487,7 @@ describe("end-to-end real WebSocket transport contract", () => {
 
     await client.connect();
 
-    // Restart server on the same port with breaking protocolVersion = 2
+    // Restart Hub endpoint on the same port with breaking protocolVersion = 2
     const fatalErrorPromise = new Promise<{ code: string; retryable: boolean }>((resolve) => {
       client.onError((err) => {
         if (err.code === "protocol_incompatible") {
@@ -492,19 +496,19 @@ describe("end-to-end real WebSocket transport contract", () => {
       });
     });
 
-    await activeServer.close();
-    serverVersion = 2;
-    activeServer = new WssServerAdapter({
+    await activeHub.close();
+    hubVersion = 2;
+    activeHub = new WssServerAdapter({
       port,
       auth: { token: "tok" },
       handshake: {
         role: "hub",
-        protocolVersion: serverVersion,
+        protocolVersion: hubVersion,
         epochId: "hub-epoch-v2",
         capabilities: ["stream_mux"],
       },
     });
-    await activeServer.listen();
+    await activeHub.listen();
 
     const fatal = await fatalErrorPromise;
     expect(fatal).toEqual({ code: "protocol_incompatible", retryable: false });
@@ -604,18 +608,147 @@ describe("end-to-end real WebSocket transport contract", () => {
     expect(firstRetry.closeEvent.category).toBe("network_lost");
     expect(firstRetry.closeEvent.retryable).toBe(true);
 
-    // Now start the server on that port -> next backoff attempt connects cleanly
-    const server = new WssServerAdapter({
+    // Now start the Hub endpoint on that port -> next backoff attempt connects cleanly
+    const hub = new WssServerAdapter({
       port,
       auth: { token: "boot-token" },
       handshake: { role: "hub", epochId: "hub-boot-epoch", capabilities: ["stream_mux"] },
     });
-    await server.listen();
-    cleanups.push(() => server.close());
+    await hub.listen();
+    cleanups.push(() => hub.close());
 
     const conn = await connectPromise;
     expect(conn.handshake?.epochId).toBe("hub-boot-epoch");
     expect(client.state).toBe("connected");
     expect(client.reconnectAttempts).toBe(0);
+  });
+
+  it("completes hello/hello_ack and exchanges StreamMux frames over a real TLS wss:// Hub endpoint", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "koto-wss-tls-"));
+    try {
+      const keyPath = join(tempDir, "key.pem");
+      const certPath = join(tempDir, "cert.pem");
+      execFileSync(
+        "openssl",
+        [
+          "req",
+          "-x509",
+          "-newkey",
+          "rsa:2048",
+          "-nodes",
+          "-keyout",
+          keyPath,
+          "-out",
+          certPath,
+          "-days",
+          "1",
+          "-subj",
+          "/CN=127.0.0.1",
+          "-addext",
+          "subjectAltName=IP:127.0.0.1",
+        ],
+        { stdio: "pipe" },
+      );
+
+      const key = readFileSync(keyPath);
+      const cert = readFileSync(certPath);
+
+      const hub = new WssServerAdapter({
+        host: "127.0.0.1",
+        path: "/ws/machine",
+        tls: { key, cert },
+        auth: { token: "tls-e2e-token" },
+        handshake: {
+          role: "hub",
+          epochId: "hub-tls-epoch-1",
+          capabilities: ["stream_mux", "pty_binary"],
+          allowedPeerRoles: ["machine"],
+          heartbeatIntervalMs: 10_000,
+        },
+      });
+      const hubConnPromise = new Promise<TransportConnection>((resolve) => {
+        hub.onConnection(resolve);
+      });
+
+      const listenResult = await hub.listen();
+      cleanups.push(() => hub.close());
+      expect(listenResult.protocol).toBe("wss");
+      expect(listenResult.url).toMatch(/^wss:\/\/127\.0\.0\.1:\d+\/ws\/machine$/);
+
+      // Connect over real wss:// WITHOUT setting allowInsecureLoopbackWs, with strict TLS verification
+      const machineAdapter = new WssOutboundAdapter({
+        url: listenResult.url,
+        role: "machine",
+        deviceId: "machine-tls-01",
+        capabilities: ["stream_mux", "pty_binary"],
+        token: "tls-e2e-token",
+        tls: {
+          ca: cert,
+          rejectUnauthorized: true,
+        },
+      });
+      cleanups.push(() => machineAdapter.close());
+
+      const machineConn = await machineAdapter.connect();
+      const hubConn = await hubConnPromise;
+
+      expect(machineConn.isLocal).toBe(false);
+      expect(hubConn.isLocal).toBe(false);
+      expect(machineConn.handshake).toMatchObject({
+        protocolVersion: 1,
+        localRole: "machine",
+        peerRole: "hub",
+        negotiatedCapabilities: ["stream_mux", "pty_binary"],
+        epochId: "hub-tls-epoch-1",
+      });
+      expect(hubConn.handshake?.peerDeviceId).toBe("machine-tls-01");
+      expect(hubConn.request?.headers["x-koto-device-id"]).toBeUndefined();
+
+      const machineMux = machineConn.createStreamMux({ heartbeat: { enabled: false } });
+      const hubMux = hubConn.createStreamMux({ heartbeat: { enabled: false } });
+      cleanups.push(() => {
+        machineMux.close();
+        hubMux.close();
+      });
+
+      // Control RPC over TLS wss://
+      hubMux.onRequest((req) => ({ tlsEcho: req.method, params: req.params ?? null }));
+      expect(await machineMux.request("machine.register", { arch: "arm64" })).toEqual({
+        tlsEcho: "machine.register",
+        params: { arch: "arm64" },
+      });
+
+      // Authoritative event over TLS wss://
+      const eventPromise = new Promise<unknown>((resolve) => {
+        machineMux.onChannelEvent("events", resolve);
+      });
+      await hubMux.sendEvent({
+        type: "event",
+        channel: "events",
+        event: "hub.ready",
+        seq: 1,
+        epochId: "hub-tls-epoch-1",
+        timestamp: "2026-12-10T13:30:00.000Z",
+        payload: { tls: true },
+      });
+      expect(await eventPromise).toMatchObject({
+        channel: "events",
+        event: "hub.ready",
+        payload: { tls: true },
+      });
+
+      // Binary PTY stream over TLS wss://
+      const ptyReceived = new Promise<Uint8Array>((resolve) => {
+        hubMux.onPtyStream((stream) => {
+          stream.onData((chunk) => resolve(chunk));
+        });
+      });
+      const pty = machineMux.openPty("pty-tls-1");
+      const ptyBytes = new Uint8Array([0x1b, 0x5b, 0x31, 0x6d, 0x74, 0x6c, 0x73]);
+      await pty.send(ptyBytes);
+      expect(await ptyReceived).toEqual(ptyBytes);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 });
