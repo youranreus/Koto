@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Koto macOS Client — 布局与 Liquid Glass 交互原型 (Issue #12)</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!--
+    PROTOTYPE — THROWAWAY CODE (Issue #12)
+    Plan: Three structurally different macOS desktop layouts (A/B/C), switchable via ?variant=
+    Run: open prototypes/macos-layout/index.html  OR  python3 -m http.server 4173 -d prototypes/macos-layout
+  -->
+  <div class="desktop-stage">
+    <div id="app-root" class="macos-window" data-sidebar-material="solid"></div>
+  </div>
+
+  <!-- Prototype Floating Bottom Switcher (per prototype/UI.md) -->
+  <div id="prototype-switcher" class="prototype-switcher" role="region" aria-label="Prototype Variant Switcher"></div>
+
+  <script src="./data.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
