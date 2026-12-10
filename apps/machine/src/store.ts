@@ -23,6 +23,8 @@ import {
   type ManagedWorktree,
   managedWorktreeSchema,
   type Project,
+  type ProjectQuickScript,
+  projectQuickScriptSchema,
   projectSchema,
   type RuntimeMode,
   type RuntimeRequest,
@@ -50,7 +52,7 @@ import {
 } from "@koto/transport";
 import { createDiskSpaceGuard, type DiskSpaceCheckOptions } from "./fs-atomic.ts";
 
-export const MACHINE_DB_SCHEMA_VERSION = 6;
+export const MACHINE_DB_SCHEMA_VERSION = 7;
 export const CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 export interface MachineStoreOptions {
@@ -71,6 +73,7 @@ interface ProjectRow {
   default_branch: string | null;
   max_runtime_mode: string | null;
   worktree_setup_command: string | null;
+  quick_scripts_json: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -285,6 +288,7 @@ export interface CreateCodingSessionOutcome {
 export interface UpdateCodingSessionPatch {
   readonly harnessSessionId?: string | null;
   readonly title?: string;
+  readonly branch?: string | null;
   readonly status?: CodingSessionStatus;
   readonly runtimeMode?: RuntimeMode;
   readonly interactionMode?: InteractionMode;
@@ -339,6 +343,7 @@ export interface RegisterProjectInput {
   readonly defaultBranch?: string;
   readonly maxRuntimeMode?: RuntimeMode;
   readonly worktreeSetupCommand?: string;
+  readonly quickScripts?: readonly ProjectQuickScript[];
   readonly clientActionId?: string;
 }
 
@@ -347,6 +352,7 @@ export interface UpdateProjectInput {
   readonly name?: string;
   readonly maxRuntimeMode?: RuntimeMode;
   readonly worktreeSetupCommand?: string;
+  readonly quickScripts?: readonly ProjectQuickScript[];
   readonly clientActionId?: string;
 }
 
@@ -467,6 +473,7 @@ export class MachineStore {
             default_branch TEXT,
             max_runtime_mode TEXT,
             worktree_setup_command TEXT,
+            quick_scripts_json TEXT,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
           );
@@ -710,6 +717,17 @@ export class MachineStore {
           `);
         }
 
+        if (currentVersion < 7) {
+          if (currentVersion > 0) {
+            const projectCols = this.db.prepare("PRAGMA table_info(projects)").all() as Array<{
+              name: string;
+            }>;
+            if (!projectCols.some((c) => c.name === "quick_scripts_json")) {
+              this.db.exec("ALTER TABLE projects ADD COLUMN quick_scripts_json TEXT;");
+            }
+          }
+        }
+
         this.db.exec(`PRAGMA user_version = ${MACHINE_DB_SCHEMA_VERSION};`);
       });
     }
@@ -791,7 +809,7 @@ export class MachineStore {
     this.assertOpen();
     const rows = this.db
       .prepare(
-        `SELECT project_id, machine_id, root_path, name, repo_identity, default_branch, max_runtime_mode, worktree_setup_command, created_at, updated_at
+        `SELECT project_id, machine_id, root_path, name, repo_identity, default_branch, max_runtime_mode, worktree_setup_command, quick_scripts_json, created_at, updated_at
          FROM projects
          ORDER BY created_at ASC, project_id ASC`,
       )
@@ -803,7 +821,7 @@ export class MachineStore {
     this.assertOpen();
     const row = this.db
       .prepare(
-        `SELECT project_id, machine_id, root_path, name, repo_identity, default_branch, max_runtime_mode, worktree_setup_command, created_at, updated_at
+        `SELECT project_id, machine_id, root_path, name, repo_identity, default_branch, max_runtime_mode, worktree_setup_command, quick_scripts_json, created_at, updated_at
          FROM projects
          WHERE project_id = ?`,
       )
@@ -846,6 +864,11 @@ export class MachineStore {
     }
 
     const nowIso = new Date(nowMs).toISOString();
+    const normalizedQuickScripts =
+      input.quickScripts !== undefined && input.quickScripts.length > 0
+        ? input.quickScripts.map((script) => projectQuickScriptSchema.parse(script))
+        : undefined;
+
     const project: Project = projectSchema.parse({
       projectId: randomUUID(),
       machineId: this.machineId,
@@ -857,6 +880,7 @@ export class MachineStore {
       ...(input.worktreeSetupCommand !== undefined && input.worktreeSetupCommand.trim().length > 0
         ? { worktreeSetupCommand: input.worktreeSetupCommand.trim() }
         : {}),
+      ...(normalizedQuickScripts !== undefined ? { quickScripts: normalizedQuickScripts } : {}),
       createdAt: nowIso,
       updatedAt: nowIso,
     });
@@ -865,8 +889,8 @@ export class MachineStore {
       this.db
         .prepare(
           `INSERT INTO projects (
-            project_id, machine_id, root_path, name, repo_identity, default_branch, max_runtime_mode, worktree_setup_command, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            project_id, machine_id, root_path, name, repo_identity, default_branch, max_runtime_mode, worktree_setup_command, quick_scripts_json, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           project.projectId,
@@ -877,6 +901,7 @@ export class MachineStore {
           project.defaultBranch ?? null,
           project.maxRuntimeMode ?? null,
           project.worktreeSetupCommand ?? null,
+          project.quickScripts !== undefined ? JSON.stringify(project.quickScripts) : null,
           project.createdAt,
           project.updatedAt,
         );
@@ -947,7 +972,17 @@ export class MachineStore {
           ? input.worktreeSetupCommand.trim()
           : undefined
         : existing.worktreeSetupCommand;
-    const { worktreeSetupCommand: _prevSetup, ...existingBase } = existing;
+    const nextQuickScripts =
+      input.quickScripts !== undefined
+        ? input.quickScripts.length > 0
+          ? input.quickScripts.map((script) => projectQuickScriptSchema.parse(script))
+          : undefined
+        : existing.quickScripts;
+    const {
+      worktreeSetupCommand: _prevSetup,
+      quickScripts: _prevScripts,
+      ...existingBase
+    } = existing;
     const updatedProject = projectSchema.parse({
       ...existingBase,
       ...(input.name !== undefined && input.name.trim().length > 0
@@ -955,6 +990,7 @@ export class MachineStore {
         : {}),
       ...(input.maxRuntimeMode !== undefined ? { maxRuntimeMode: input.maxRuntimeMode } : {}),
       ...(nextSetupCommand !== undefined ? { worktreeSetupCommand: nextSetupCommand } : {}),
+      ...(nextQuickScripts !== undefined ? { quickScripts: nextQuickScripts } : {}),
       updatedAt: nowIso,
     });
 
@@ -962,13 +998,16 @@ export class MachineStore {
       this.db
         .prepare(
           `UPDATE projects
-           SET name = ?, max_runtime_mode = ?, worktree_setup_command = ?, updated_at = ?
+           SET name = ?, max_runtime_mode = ?, worktree_setup_command = ?, quick_scripts_json = ?, updated_at = ?
            WHERE project_id = ?`,
         )
         .run(
           updatedProject.name,
           updatedProject.maxRuntimeMode ?? null,
           updatedProject.worktreeSetupCommand ?? null,
+          updatedProject.quickScripts !== undefined
+            ? JSON.stringify(updatedProject.quickScripts)
+            : null,
           updatedProject.updatedAt,
           updatedProject.projectId,
         );
@@ -1337,6 +1376,7 @@ export class MachineStore {
       const harnessSessionId =
         patch.harnessSessionId === undefined ? existing.harness_session_id : patch.harnessSessionId;
       const title = patch.title ?? existing.title;
+      const branch = patch.branch === undefined ? existing.branch : patch.branch;
       const status = patch.status ?? existing.status;
       const runtimeMode = patch.runtimeMode ?? existing.runtime_mode;
       const interactionMode = patch.interactionMode ?? existing.interaction_mode;
@@ -1356,6 +1396,7 @@ export class MachineStore {
           `UPDATE coding_sessions
            SET harness_session_id = ?,
                title = ?,
+               branch = ?,
                status = ?,
                runtime_mode = ?,
                interaction_mode = ?,
@@ -1370,6 +1411,7 @@ export class MachineStore {
         .run(
           harnessSessionId,
           title,
+          branch,
           status,
           runtimeMode,
           interactionMode,
@@ -2528,6 +2570,13 @@ export class MachineStore {
   }
 
   private rowToProject(row: ProjectRow): Project {
+    let quickScripts: ProjectQuickScript[] | undefined;
+    if (row.quick_scripts_json !== null && row.quick_scripts_json.length > 0) {
+      const parsed = JSON.parse(row.quick_scripts_json) as unknown;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        quickScripts = parsed.map((item) => projectQuickScriptSchema.parse(item));
+      }
+    }
     return projectSchema.parse({
       projectId: row.project_id,
       machineId: row.machine_id,
@@ -2539,6 +2588,7 @@ export class MachineStore {
       ...(row.worktree_setup_command !== null
         ? { worktreeSetupCommand: row.worktree_setup_command }
         : {}),
+      ...(quickScripts !== undefined ? { quickScripts } : {}),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     });

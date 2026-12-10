@@ -1104,6 +1104,13 @@
       ],
       "type": "object"
     },
+    "MachineEphemeralEventType": {
+      "$id": "#/$defs/MachineEphemeralEventType",
+      "enum": [
+        "machine.metrics.updated"
+      ],
+      "type": "string"
+    },
     "MachineEventType": {
       "$id": "#/$defs/MachineEventType",
       "enum": [
@@ -1118,6 +1125,142 @@
         "sync.resync_required"
       ],
       "type": "string"
+    },
+    "MachineMetricsSnapshot": {
+      "$id": "#/$defs/MachineMetricsSnapshot",
+      "additionalProperties": false,
+      "properties": {
+        "cpuCoreCount": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "cpuUsagePercent": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": "number"
+        },
+        "diskMountPath": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "diskTotalBytes": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "diskUsagePercent": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": "number"
+        },
+        "diskUsedBytes": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "loadAverage1m": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "memoryTotalBytes": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "memoryUsagePercent": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": "number"
+        },
+        "memoryUsedBytes": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sampledAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "machineId",
+        "cpuUsagePercent",
+        "cpuCoreCount",
+        "memoryUsedBytes",
+        "memoryTotalBytes",
+        "memoryUsagePercent",
+        "diskUsedBytes",
+        "diskTotalBytes",
+        "diskUsagePercent",
+        "diskMountPath",
+        "sampledAt"
+      ],
+      "type": "object"
+    },
+    "MachineMetricsSubscribeParams": {
+      "$id": "#/$defs/MachineMetricsSubscribeParams",
+      "additionalProperties": false,
+      "properties": {
+        "intervalMs": {
+          "maximum": 3000,
+          "minimum": 2000,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "MachineMetricsSubscribeResult": {
+      "$id": "#/$defs/MachineMetricsSubscribeResult",
+      "additionalProperties": false,
+      "properties": {
+        "activeSubscribers": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "initialSnapshot": {
+          "$ref": "#/$defs/MachineMetricsSnapshot"
+        },
+        "intervalMs": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "subscribed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "subscribed",
+        "intervalMs",
+        "activeSubscribers"
+      ],
+      "type": "object"
+    },
+    "MachineMetricsUnsubscribeResult": {
+      "$id": "#/$defs/MachineMetricsUnsubscribeResult",
+      "additionalProperties": false,
+      "properties": {
+        "activeSubscribers": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "subscribed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "subscribed",
+        "activeSubscribers"
+      ],
+      "type": "object"
     },
     "MachineState": {
       "$id": "#/$defs/MachineState",
@@ -1378,6 +1521,12 @@
           "minLength": 1,
           "type": "string"
         },
+        "quickScripts": {
+          "items": {
+            "$ref": "#/$defs/ProjectQuickScript"
+          },
+          "type": "array"
+        },
         "repoIdentity": {
           "minLength": 1,
           "type": "string"
@@ -1480,6 +1629,39 @@
       ],
       "type": "object"
     },
+    "ProjectQuickScript": {
+      "$id": "#/$defs/ProjectQuickScript",
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "scriptId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "timeoutMs": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "workingDirectory": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "scriptId",
+        "name",
+        "command"
+      ],
+      "type": "object"
+    },
     "ProjectRegisterParams": {
       "$id": "#/$defs/ProjectRegisterParams",
       "additionalProperties": false,
@@ -1490,6 +1672,12 @@
         "name": {
           "minLength": 1,
           "type": "string"
+        },
+        "quickScripts": {
+          "items": {
+            "$ref": "#/$defs/ProjectQuickScript"
+          },
+          "type": "array"
         },
         "rootPath": {
           "minLength": 1,
@@ -1609,6 +1797,156 @@
       ],
       "type": "object"
     },
+    "ProjectScriptRunParams": {
+      "$id": "#/$defs/ProjectScriptRunParams",
+      "additionalProperties": false,
+      "properties": {
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "scriptId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "timeoutMs": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "projectId",
+        "scriptId"
+      ],
+      "type": "object"
+    },
+    "ProjectScriptRunResult": {
+      "$id": "#/$defs/ProjectScriptRunResult",
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "completedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "cwd": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "durationMs": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "exitCode": {
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        },
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "scriptId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "signal": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "startedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "stderr": {
+          "type": "string"
+        },
+        "stdout": {
+          "type": "string"
+        },
+        "timedOut": {
+          "type": "boolean"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "projectId",
+        "scriptId",
+        "name",
+        "command",
+        "cwd",
+        "stdout",
+        "stderr",
+        "timedOut",
+        "truncated",
+        "durationMs",
+        "startedAt",
+        "completedAt"
+      ],
+      "type": "object"
+    },
+    "ProjectScriptsUpdateParams": {
+      "$id": "#/$defs/ProjectScriptsUpdateParams",
+      "additionalProperties": false,
+      "properties": {
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "scripts": {
+          "items": {
+            "$ref": "#/$defs/ProjectQuickScript"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "projectId",
+        "scripts"
+      ],
+      "type": "object"
+    },
+    "ProjectScriptsUpdateResult": {
+      "$id": "#/$defs/ProjectScriptsUpdateResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "project": {
+          "$ref": "#/$defs/Project"
+        }
+      },
+      "required": [
+        "project",
+        "epochId",
+        "machineSeq"
+      ],
+      "type": "object"
+    },
     "ProjectUpdateParams": {
       "$id": "#/$defs/ProjectUpdateParams",
       "additionalProperties": false,
@@ -1623,6 +1961,12 @@
         "projectId": {
           "minLength": 1,
           "type": "string"
+        },
+        "quickScripts": {
+          "items": {
+            "$ref": "#/$defs/ProjectQuickScript"
+          },
+          "type": "array"
         },
         "worktreeSetupCommand": {
           "type": "string"
@@ -2718,6 +3062,175 @@
         "session",
         "queuedTurns",
         "pendingRuntimeRequests",
+        "epochId",
+        "sessionSeq"
+      ],
+      "type": "object"
+    },
+    "SessionGitCheckoutParams": {
+      "$id": "#/$defs/SessionGitCheckoutParams",
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "createBranch": {
+          "type": "boolean"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "branch"
+      ],
+      "type": "object"
+    },
+    "SessionGitCheckoutResult": {
+      "$id": "#/$defs/SessionGitCheckoutResult",
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "cwd": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "previousBranch": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "summary": {
+          "$ref": "#/$defs/SessionDiffSummaryResult"
+        }
+      },
+      "required": [
+        "sessionId",
+        "cwd",
+        "branch",
+        "summary",
+        "epochId",
+        "machineSeq",
+        "sessionSeq"
+      ],
+      "type": "object"
+    },
+    "SessionGitCommitPushParams": {
+      "$id": "#/$defs/SessionGitCommitPushParams",
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "message": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "push": {
+          "type": "boolean"
+        },
+        "remote": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "stageAll": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "sessionId",
+        "message"
+      ],
+      "type": "object"
+    },
+    "SessionGitCommitPushResult": {
+      "$id": "#/$defs/SessionGitCommitPushResult",
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "commitMessage": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "commitSha": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "pushOutput": {
+          "type": "string"
+        },
+        "pushed": {
+          "type": "boolean"
+        },
+        "remote": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stagedFilesCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "summary": {
+          "$ref": "#/$defs/SessionDiffSummaryResult"
+        },
+        "upstream": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "branch",
+        "commitSha",
+        "commitMessage",
+        "stagedFilesCount",
+        "pushed",
+        "summary",
         "epochId",
         "sessionSeq"
       ],

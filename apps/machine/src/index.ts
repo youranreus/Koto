@@ -109,12 +109,24 @@ export {
   type SingleInstanceLockOptions,
 } from "./instance-lock.ts";
 export {
+  type CpuTickSnapshot,
+  MachineMetricsMonitor,
+  type MachineMetricsMonitorOptions,
+} from "./metrics-monitor.ts";
+export {
   ensureMachineDirectories,
   KOTO_EXIT_CODE_LOCK_OR_CONFIG,
   type MachinePaths,
   MIN_FREE_DISK_BYTES,
   resolveMachinePaths,
 } from "./paths.ts";
+export {
+  DEFAULT_SCRIPT_TIMEOUT_MS,
+  MAX_SCRIPT_OUTPUT_BYTES,
+  MAX_SCRIPT_TIMEOUT_MS,
+  ProjectScriptRunner,
+  type ProjectScriptRunnerOptions,
+} from "./project-script-runner.ts";
 export {
   type PtyBackend,
   PtyManager,

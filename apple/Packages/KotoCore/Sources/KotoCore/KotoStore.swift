@@ -27,6 +27,9 @@ public final class KotoStore {
     public private(set) var pendingRuntimeRequestsById: [String: KotoRuntimeRequest] = [:]
     public private(set) var composerDrafts: [String: String] = [:]
     public private(set) var lastNotice: TransientNotice?
+    public private(set) var machineMetrics: KotoMachineMetricsSnapshot?
+    public private(set) var isMachineMetricsSubscribed: Bool = false
+    public private(set) var wantsMachineMetricsSubscribed: Bool = false
     public private(set) var incompatibleError: KotoError?
 
     public var isReadOnly: Bool {
@@ -726,6 +729,105 @@ public final class KotoStore {
         await router.closePtyStream(ptyId: ptyId)
     }
 
+    public func commitAndPushSession(
+        sessionId: String,
+        message: String,
+        stageAll: Bool = true,
+        push: Bool = true,
+        remote: String? = nil,
+        branch: String? = nil,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoSessionGitCommitPushResult {
+        let router = try requireWritableRouter()
+        let result = try await router.commitAndPushSession(
+            KotoSessionGitCommitPushParams(
+                sessionId: sessionId,
+                message: message,
+                stageAll: stageAll,
+                push: push,
+                remote: remote,
+                branch: branch
+            ),
+            clientActionId: clientActionId
+        )
+        diffSummariesBySessionId[sessionId] = result.summary
+        return result
+    }
+
+    public func checkoutSessionBranch(
+        sessionId: String,
+        branch: String,
+        createBranch: Bool = false,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoSessionGitCheckoutResult {
+        let router = try requireWritableRouter()
+        let result = try await router.checkoutSessionBranch(
+            KotoSessionGitCheckoutParams(
+                sessionId: sessionId,
+                branch: branch,
+                createBranch: createBranch
+            ),
+            clientActionId: clientActionId
+        )
+        diffSummariesBySessionId[sessionId] = result.summary
+        return result
+    }
+
+    public func updateProjectScripts(
+        projectId: String,
+        scripts: [KotoProjectQuickScript],
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoProject {
+        let router = try requireWritableRouter()
+        let result = try await router.updateProjectScripts(
+            KotoProjectScriptsUpdateParams(projectId: projectId, scripts: scripts),
+            clientActionId: clientActionId
+        )
+        projectsById[result.project.projectId] = result.project
+        try? cache?.upsertProject(result.project)
+        return result.project
+    }
+
+    public func runProjectScript(
+        projectId: String,
+        scriptId: String,
+        sessionId: String? = nil,
+        timeoutMs: Int? = nil
+    ) async throws -> KotoProjectScriptRunResult {
+        let router = try requireWritableRouter()
+        return try await router.runProjectScript(
+            KotoProjectScriptRunParams(
+                projectId: projectId,
+                scriptId: scriptId,
+                sessionId: sessionId,
+                timeoutMs: timeoutMs
+            )
+        )
+    }
+
+    public func setMachineMetricsEnabled(
+        _ enabled: Bool,
+        intervalMs: Int? = nil
+    ) async throws {
+        wantsMachineMetricsSubscribed = enabled
+        guard let router, connectionState.isConnected else {
+            if !enabled {
+                isMachineMetricsSubscribed = false
+            }
+            return
+        }
+        if enabled {
+            let result = try await router.subscribeMachineMetrics(intervalMs: intervalMs)
+            isMachineMetricsSubscribed = result.subscribed
+            if let initial = result.initialSnapshot {
+                machineMetrics = initial
+            }
+        } else {
+            let result = try await router.unsubscribeMachineMetrics()
+            isMachineMetricsSubscribed = result.subscribed
+        }
+    }
+
     public func updateSessionStrategy(
         sessionId: String,
         runtimeMode: KotoRuntimeMode? = nil,
@@ -1010,6 +1112,15 @@ public final class KotoStore {
         var modifiedSessions: [String: SessionDetailState] = [:]
 
         for frame in frames {
+            if frame.channel == "events" {
+                let machineEphemeral = decodeEnum(KotoMachineEphemeralEventType.self, rawValue: frame.event)
+                if machineEphemeral == .machineMetricsUpdated,
+                   let payload = try? KotoJSONCodec.decode(KotoMachineMetricsSnapshot.self, from: frame.payload) {
+                    machineMetrics = payload
+                }
+                continue
+            }
+
             guard let sessionId = Self.sessionId(fromChannel: frame.channel) else {
                 continue
             }
@@ -1116,6 +1227,7 @@ public final class KotoStore {
                 lastNotice = .protocolIncompatible(err)
                 markAllSubscriptionsInactive()
             case .disconnected, .reconnecting:
+                isMachineMetricsSubscribed = false
                 markAllSubscriptionsInactive()
             case .connecting:
                 break
@@ -1182,6 +1294,16 @@ public final class KotoStore {
             // Re-subscribe all open sessions seamlessly
             for sessionId in activeSubscribedSessionIds {
                 try? await syncAndSubscribeSession(sessionId, via: router)
+            }
+
+            // Restore on-demand machine metrics subscription if toggled on by user
+            if wantsMachineMetricsSubscribed {
+                if let metricsAck = try? await router.subscribeMachineMetrics() {
+                    isMachineMetricsSubscribed = metricsAck.subscribed
+                    if let initial = metricsAck.initialSnapshot {
+                        machineMetrics = initial
+                    }
+                }
             }
 
             // Populate machineConfig asynchronously so non-essential RPC never blocks sync

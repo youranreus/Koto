@@ -25,17 +25,28 @@ struct KotoSessionCanvasView: View {
                 .padding(.leading, KotoDesignTokens.Spacing.lg)
                 .padding(.trailing, KotoDesignTokens.Spacing.lg)
 
+            if model.isProjectInfoPopoverOpen {
+                HStack {
+                    Spacer(minLength: 0)
+                    KotoProjectInfoPopoverView(model: model)
+                }
+                .padding(.top, 58)
+                .padding(.trailing, KotoDesignTokens.Spacing.lg)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+
             if let notice = model.store.lastNotice {
                 HStack {
                     Spacer(minLength: 0)
                     transientNoticeToast(notice)
                 }
-                .padding(.top, KotoDesignTokens.Spacing.md)
+                .padding(.top, model.isProjectInfoPopoverOpen ? 16 : 58)
                 .padding(.trailing, KotoDesignTokens.Spacing.lg)
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         .animation(.easeInOut(duration: 0.2), value: model.store.lastNotice)
+        .animation(.spring(response: 0.26, dampingFraction: 0.86), value: model.isProjectInfoPopoverOpen)
         .onChange(of: model.store.connectionState.isConnected) { wasConnected, isConnected in
             if !wasConnected && isConnected {
                 model.clearAttachmentLoadFailures()
@@ -149,78 +160,90 @@ struct KotoSessionCanvasView: View {
 
                 Spacer(minLength: 0)
 
-                if model.selectedSession != nil {
-                    Button {
-                        model.toggleTerminalDrawer()
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "terminal")
-                                .font(.system(size: 11, weight: .semibold))
-                            Text("终端")
-                                .font(KotoDesignTokens.Typography.caption)
-                        }
-                        .foregroundStyle(
-                            model.isTerminalDrawerOpen
-                                ? KotoDesignTokens.accentColor
-                                : KotoDesignTokens.Colors.textPrimary
-                        )
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 7)
-                        .kotoFloatingControlGlass(interactive: true)
-                    }
-                    .buttonStyle(.plain)
-                    .help(model.isTerminalDrawerOpen ? "收起底部本机终端抽屉" : "打开底部本机交互终端")
-
-                    Button {
-                        model.toggleDiffSidebar()
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "doc.text.magnifyingglass")
-                                .font(.system(size: 11, weight: .semibold))
-                            Text("Diff")
-                                .font(KotoDesignTokens.Typography.caption)
-                            if model.activeDiffFileCount > 0 {
-                                Text("\(model.activeDiffFileCount)")
-                                    .font(KotoDesignTokens.Typography.monoCaption)
-                                    .foregroundStyle(KotoDesignTokens.accentColor)
-                            }
-                        }
-                        .foregroundStyle(
-                            model.isDiffSidebarOpen
-                                ? KotoDesignTokens.accentColor
-                                : KotoDesignTokens.Colors.textPrimary
-                        )
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 7)
-                        .kotoFloatingControlGlass(interactive: true)
-                    }
-                    .buttonStyle(.plain)
-                    .help(model.isDiffSidebarOpen ? "收起右侧 Diff 审阅岛" : "打开右侧 Diff 审阅岛")
-
-                    Button {
-                        model.presentHandoffSheet()
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "arrow.triangle.swap")
-                                .font(.system(size: 11, weight: .semibold))
-                            Text("Handoff")
-                                .font(KotoDesignTokens.Typography.caption)
-                        }
-                        .foregroundStyle(
-                            model.store.isReadOnly
-                                ? KotoDesignTokens.Colors.textTertiary
-                                : KotoDesignTokens.Colors.textPrimary
-                        )
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 7)
-                        .kotoFloatingControlGlass(interactive: !model.store.isReadOnly)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(model.store.isReadOnly)
-                    .help(model.store.isReadOnly ? "本机 Machine 离线，暂不可发起 Handoff" : "一键跨 Harness 结构化 Handoff")
-                }
+                topRightThreeButtonControlGroup
             }
         }
+    }
+
+    /// Top-right Liquid Glass 3-button control bar (`信息浮层` / `底栏终端` / `右侧栏`).
+    /// Strictly consolidates all 3 toggles per docs/spec/koto-v1.md §5.1 & §5.3 with zero duplicate buttons.
+    private var topRightThreeButtonControlGroup: some View {
+        let hasSession = model.selectedSession != nil
+        return HStack(spacing: 2) {
+            topRightControlButton(
+                title: "信息浮层",
+                systemImage: "square.grid.2x2",
+                isActive: model.isProjectInfoPopoverOpen,
+                isDisabled: false,
+                badgeCount: nil,
+                helpText: model.isProjectInfoPopoverOpen ? "收起项目与会话信息浮层" : "打开项目与会话信息浮层"
+            ) {
+                model.toggleProjectInfoPopover()
+            }
+
+            topRightControlButton(
+                title: "底栏终端",
+                systemImage: "terminal",
+                isActive: model.isTerminalDrawerOpen && hasSession,
+                isDisabled: !hasSession,
+                badgeCount: nil,
+                helpText: model.isTerminalDrawerOpen ? "收起底栏本机交互终端" : "打开底栏本机交互终端"
+            ) {
+                model.toggleTerminalDrawer()
+            }
+
+            topRightControlButton(
+                title: "右侧栏",
+                systemImage: "sidebar.right",
+                isActive: model.isDiffSidebarOpen && hasSession,
+                isDisabled: !hasSession,
+                badgeCount: hasSession && model.activeDiffFileCount > 0 ? model.activeDiffFileCount : nil,
+                helpText: model.isDiffSidebarOpen ? "收起右侧 Diff 审阅岛" : "打开右侧 Diff 审阅岛"
+            ) {
+                model.toggleDiffSidebar()
+            }
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 4)
+        .kotoFloatingControlGlass(interactive: true)
+    }
+
+    private func topRightControlButton(
+        title: String,
+        systemImage: String,
+        isActive: Bool,
+        isDisabled: Bool,
+        badgeCount: Int?,
+        helpText: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 11, weight: .semibold))
+                Text(title)
+                    .font(KotoDesignTokens.Typography.caption)
+                if let badgeCount {
+                    Text("\(badgeCount)")
+                        .font(KotoDesignTokens.Typography.monoCaption)
+                        .foregroundStyle(isActive ? Color.white : KotoDesignTokens.accentColor)
+                }
+            }
+            .foregroundStyle(
+                isDisabled
+                    ? KotoDesignTokens.Colors.textTertiary
+                    : (isActive ? Color.white : KotoDesignTokens.Colors.textPrimary)
+            )
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                Capsule()
+                    .fill(isActive ? KotoDesignTokens.accentColor : Color.clear)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .help(helpText)
     }
 
     private var headerSessionTitle: String {

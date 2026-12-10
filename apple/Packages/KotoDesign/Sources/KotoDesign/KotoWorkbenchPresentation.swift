@@ -531,3 +531,113 @@ public enum KotoRelativeTimeFormatter: Sendable {
         return formatter.string(from: date)
     }
 }
+
+// MARK: - Capability-Gated Session Todo, Context & Quota Presentation
+
+public struct KotoContextUsagePresentation: Sendable, Equatable {
+    public let totalTokens: Int
+    public let inputTokens: Int
+    public let outputTokens: Int
+    public let modelContextWindow: Int?
+    public let usedFraction: Double?
+    public let summaryText: String
+
+    public init(
+        totalTokens: Int,
+        inputTokens: Int,
+        outputTokens: Int,
+        modelContextWindow: Int?,
+        usedFraction: Double?,
+        summaryText: String
+    ) {
+        self.totalTokens = totalTokens
+        self.inputTokens = inputTokens
+        self.outputTokens = outputTokens
+        self.modelContextWindow = modelContextWindow
+        self.usedFraction = usedFraction
+        self.summaryText = summaryText
+    }
+}
+
+public struct KotoSessionTelemetryPresentation: Sendable, Equatable {
+    public let todoSteps: [KotoSessionPlanStep]
+    public let todoExplanation: String?
+    public let completedTodoCount: Int
+    public let contextUsage: KotoContextUsagePresentation?
+    public let quota: KotoSessionQuotaTelemetry?
+
+    public var showsTodoSection: Bool {
+        !todoSteps.isEmpty
+    }
+
+    public var showsContextOrQuotaSection: Bool {
+        contextUsage != nil || quota != nil
+    }
+
+    public static func build(
+        capabilities: KotoHarnessCapabilities?,
+        detail: SessionDetailState?
+    ) -> KotoSessionTelemetryPresentation {
+        let supportsPlan = capabilities?.planStream ?? false
+        let steps = supportsPlan ? (detail?.latestPlan?.steps ?? []) : []
+        let explanation = supportsPlan ? detail?.latestPlan?.explanation : nil
+        let completedCount = steps.filter { $0.status == .completed }.count
+
+        let contextUsage: KotoContextUsagePresentation?
+        if let usage = detail?.latestTelemetry?.tokenUsage {
+            let fraction: Double?
+            let summary: String
+            if let window = usage.modelContextWindow, window > 0 {
+                let clamped = min(1.0, max(0.0, Double(usage.totalTokens) / Double(window)))
+                fraction = clamped
+                let pct = Int((clamped * 100).rounded())
+                summary = "\(formatTokenCount(usage.totalTokens)) / \(formatTokenCount(window)) (\(pct)%)"
+            } else {
+                fraction = nil
+                summary = "\(formatTokenCount(usage.totalTokens)) tokens"
+            }
+            contextUsage = KotoContextUsagePresentation(
+                totalTokens: usage.totalTokens,
+                inputTokens: usage.inputTokens,
+                outputTokens: usage.outputTokens,
+                modelContextWindow: usage.modelContextWindow,
+                usedFraction: fraction,
+                summaryText: summary
+            )
+        } else {
+            contextUsage = nil
+        }
+
+        let quota = detail?.latestTelemetry?.quota
+
+        return KotoSessionTelemetryPresentation(
+            todoSteps: steps,
+            todoExplanation: explanation,
+            completedTodoCount: completedCount,
+            contextUsage: contextUsage,
+            quota: quota
+        )
+    }
+
+    public static func formatTokenCount(_ count: Int) -> String {
+        if count >= 1_000_000 {
+            return String(format: "%.1fM", Double(count) / 1_000_000.0)
+        }
+        if count >= 1_000 {
+            return String(format: "%.1fK", Double(count) / 1_000.0)
+        }
+        return "\(count)"
+    }
+}
+
+public enum KotoMetricsByteFormatter: Sendable {
+    public static func format(bytes: Int) -> String {
+        let value = Double(max(0, bytes))
+        let gb = value / 1_073_741_824.0
+        if gb >= 1.0 {
+            return String(format: "%.1f GB", gb)
+        }
+        let mb = value / 1_048_576.0
+        return String(format: "%.0f MB", mb)
+    }
+}

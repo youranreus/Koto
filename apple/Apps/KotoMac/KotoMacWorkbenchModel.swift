@@ -93,6 +93,24 @@ final class KotoMacWorkbenchModel {
     var loadingAttachmentIds: Set<String> = []
     var previewingAttachment: KotoAttachmentMetadata?
 
+    // MARK: - Floating Project & Session Info Popover State
+
+    var isProjectInfoPopoverOpen: Bool = false
+    var commitMessageDraft: String = ""
+    var commitStageAll: Bool = true
+    var commitShouldPush: Bool = true
+    var isCommittingAndPushing: Bool = false
+    var commitStatusMessage: String?
+    var commitErrorMessage: String?
+    var isSwitchingBranch: Bool = false
+    var branchSwitchErrorMessage: String?
+    var isUpdatingQuickScripts: Bool = false
+    var runningScriptIds: Set<String> = []
+    var lastScriptRunResultByScriptId: [String: KotoProjectScriptRunResult] = [:]
+    var scriptErrorMessage: String?
+    var isTogglingMachineMetrics: Bool = false
+    var metricsErrorMessage: String?
+
     init(store: KotoStore) {
         self.store = store
         self.draftProjectId = store.projects.first?.projectId
@@ -1179,5 +1197,282 @@ final class KotoMacWorkbenchModel {
                 diffErrorMessage = "Git 操作失败：\(error.localizedDescription)"
             }
         }
+    }
+
+    // MARK: - Floating Project & Session Info Popover Actions
+
+    var activeSessionTelemetryPresentation: KotoSessionTelemetryPresentation {
+        KotoSessionTelemetryPresentation.build(
+            capabilities: selectedSession?.capabilities,
+            detail: activeSessionDetail
+        )
+    }
+
+    var selectedProjectBranches: KotoProjectBranchesListResult? {
+        guard let projectId = selectedProject?.projectId else { return nil }
+        return branchesByProjectId[projectId]
+    }
+
+    var selectedProjectWorktrees: [KotoManagedWorktree] {
+        guard let projectId = selectedProject?.projectId else { return [] }
+        return store.worktrees(forProjectId: projectId)
+    }
+
+    var activeWorkspacePath: String? {
+        selectedSession?.cwd ?? selectedProject?.rootPath
+    }
+
+    var availableExternalEditors: [ExternalEditorApp] {
+        ExternalEditorApp.detectInstalled()
+    }
+
+    func toggleProjectInfoPopover() {
+        isProjectInfoPopoverOpen.toggle()
+        guard isProjectInfoPopoverOpen else { return }
+
+        if let projectId = selectedProject?.projectId, !store.isReadOnly {
+            refreshBranches(forProjectId: projectId)
+        }
+        if selectedSession != nil, !store.isReadOnly {
+            Task {
+                await refreshDiffSummary()
+            }
+        }
+    }
+
+    func openInExternalEditor(_ editor: ExternalEditorApp) {
+        guard let path = activeWorkspacePath else { return }
+        let targetURL = URL(fileURLWithPath: path)
+        if editor == .finder {
+            NSWorkspace.shared.activateFileViewerSelecting([targetURL])
+            return
+        }
+        if let appURL = editor.installedApplicationURL {
+            let config = NSWorkspace.OpenConfiguration()
+            NSWorkspace.shared.open([targetURL], withApplicationAt: appURL, configuration: config)
+        } else {
+            NSWorkspace.shared.open(targetURL)
+        }
+    }
+
+    func checkoutBranch(_ branch: String, createBranch: Bool = false) {
+        guard let session = selectedSession, !store.isReadOnly else { return }
+        let trimmed = branch.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isSwitchingBranch else { return }
+
+        isSwitchingBranch = true
+        branchSwitchErrorMessage = nil
+        Task {
+            defer { isSwitchingBranch = false }
+            do {
+                _ = try await store.checkoutSessionBranch(
+                    sessionId: session.sessionId,
+                    branch: trimmed,
+                    createBranch: createBranch
+                )
+                if let projectId = selectedProject?.projectId {
+                    refreshBranches(forProjectId: projectId)
+                }
+                if isDiffSidebarOpen {
+                    await loadActiveDiffPatch()
+                }
+            } catch {
+                branchSwitchErrorMessage = "切换分支失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func refreshBranches(forProjectId projectId: String) {
+        guard !store.isReadOnly else { return }
+        Task {
+            isLoadingBranches = true
+            defer { isLoadingBranches = false }
+            if let branchResult = try? await store.listProjectBranches(projectId: projectId) {
+                branchesByProjectId[projectId] = branchResult
+            }
+            _ = try? await store.refreshWorktrees(projectId: projectId, includeDirtyStatus: true)
+        }
+    }
+
+    func openOrCreateSession(in worktree: KotoManagedWorktree) {
+        if let existing = store.sessions.first(where: { $0.worktreeId == worktree.worktreeId }) {
+            selectSession(existing.sessionId)
+            return
+        }
+        draftProjectId = worktree.projectId
+        beginNewSession()
+        draftWorktreeMode = .reuseExisting
+        draftSelectedWorktreeId = worktree.worktreeId
+        isProjectInfoPopoverOpen = false
+    }
+
+    func submitCommitAndPush() {
+        guard let session = selectedSession, !store.isReadOnly else { return }
+        let trimmed = commitMessageDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isCommittingAndPushing else { return }
+
+        isCommittingAndPushing = true
+        commitErrorMessage = nil
+        commitStatusMessage = nil
+
+        let stageAll = commitStageAll
+        let shouldPush = commitShouldPush
+
+        Task {
+            defer { isCommittingAndPushing = false }
+            do {
+                let result = try await store.commitAndPushSession(
+                    sessionId: session.sessionId,
+                    message: trimmed,
+                    stageAll: stageAll,
+                    push: shouldPush
+                )
+                commitMessageDraft = ""
+                let shortSha = String(result.commitSha.prefix(7))
+                if result.pushed, let upstream = result.upstream {
+                    commitStatusMessage = "已提交 \(shortSha) 并推送至 \(upstream)"
+                } else {
+                    commitStatusMessage = "已本地提交 \(shortSha)"
+                }
+                if isDiffSidebarOpen {
+                    selectedDiffFilePath = result.summary.files.first?.path
+                    await loadActiveDiffPatch()
+                }
+            } catch {
+                commitErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func addQuickScript(name: String, command: String, workingDirectory: String?) {
+        guard let project = selectedProject, !store.isReadOnly else { return }
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedCmd = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedDir = workingDirectory?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty, !trimmedCmd.isEmpty, !isUpdatingQuickScripts else { return }
+
+        var scripts = project.quickScripts ?? []
+        scripts.append(
+            KotoProjectQuickScript(
+                scriptId: UUID().uuidString.lowercased(),
+                name: trimmedName,
+                command: trimmedCmd,
+                workingDirectory: (trimmedDir?.isEmpty == false) ? trimmedDir : nil,
+                timeoutMs: nil
+            )
+        )
+        saveProjectQuickScripts(scripts, projectId: project.projectId)
+    }
+
+    func removeQuickScript(scriptId: String) {
+        guard let project = selectedProject, !store.isReadOnly, !isUpdatingQuickScripts else { return }
+        let updated = (project.quickScripts ?? []).filter { $0.scriptId != scriptId }
+        lastScriptRunResultByScriptId.removeValue(forKey: scriptId)
+        saveProjectQuickScripts(updated, projectId: project.projectId)
+    }
+
+    private func saveProjectQuickScripts(_ scripts: [KotoProjectQuickScript], projectId: String) {
+        isUpdatingQuickScripts = true
+        scriptErrorMessage = nil
+        Task {
+            defer { isUpdatingQuickScripts = false }
+            do {
+                _ = try await store.updateProjectScripts(projectId: projectId, scripts: scripts)
+            } catch {
+                scriptErrorMessage = "保存快捷脚本失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func runQuickScript(_ script: KotoProjectQuickScript) {
+        guard let project = selectedProject, !store.isReadOnly else { return }
+        guard !runningScriptIds.contains(script.scriptId) else { return }
+
+        runningScriptIds.insert(script.scriptId)
+        scriptErrorMessage = nil
+        let sessionId = selectedSession?.projectId == project.projectId ? selectedSession?.sessionId : nil
+
+        Task {
+            defer { runningScriptIds.remove(script.scriptId) }
+            do {
+                let result = try await store.runProjectScript(
+                    projectId: project.projectId,
+                    scriptId: script.scriptId,
+                    sessionId: sessionId
+                )
+                lastScriptRunResultByScriptId[script.scriptId] = result
+            } catch {
+                scriptErrorMessage = "执行脚本失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func setMachineMetricsEnabled(_ enabled: Bool) {
+        guard !isTogglingMachineMetrics else { return }
+        isTogglingMachineMetrics = true
+        metricsErrorMessage = nil
+        Task {
+            defer { isTogglingMachineMetrics = false }
+            do {
+                try await store.setMachineMetricsEnabled(enabled)
+            } catch {
+                metricsErrorMessage = "切换性能监控失败：\(error.localizedDescription)"
+            }
+        }
+    }
+}
+
+enum ExternalEditorApp: String, CaseIterable, Identifiable, Sendable {
+    case cursor
+    case vscode
+    case zed
+    case xcode
+    case finder
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .cursor: return "Cursor"
+        case .vscode: return "VS Code"
+        case .zed: return "Zed"
+        case .xcode: return "Xcode"
+        case .finder: return "Finder"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .cursor, .vscode, .zed: return "chevron.left.forwardslash.chevron.right"
+        case .xcode: return "hammer"
+        case .finder: return "folder"
+        }
+    }
+
+    var bundleIdentifier: String? {
+        switch self {
+        case .cursor: return "com.todesktop.230313mzl4w4u92"
+        case .vscode: return "com.microsoft.VSCode"
+        case .zed: return "dev.zed.Zed"
+        case .xcode: return "com.apple.dt.Xcode"
+        case .finder: return nil
+        }
+    }
+
+    @MainActor
+    var installedApplicationURL: URL? {
+        guard let bundleIdentifier else { return nil }
+        return NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier)
+    }
+
+    @MainActor
+    static func detectInstalled() -> [ExternalEditorApp] {
+        var result: [ExternalEditorApp] = []
+        for app in allCases {
+            if app == .finder || app.installedApplicationURL != nil {
+                result.append(app)
+            }
+        }
+        return result
     }
 }

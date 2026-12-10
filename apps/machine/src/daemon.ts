@@ -10,11 +10,13 @@ import {
   type JsonObject,
   type JsonValue,
   type MachineDirectorySnapshot,
+  type MachineMetricsSnapshot,
   type MachineState,
   type MachineStatus,
   machineConfigGetResultSchema,
   machineConfigUpdateResultSchema,
   machineDirectorySnapshotSchema,
+  machineMetricsSubscribeParamsSchema,
   machineStateSchema,
   machineStatusResultSchema,
   machineSubscribeAckResultSchema,
@@ -25,6 +27,9 @@ import {
   projectRegisterResultSchema,
   projectRemoveParamsSchema,
   projectRemoveResultSchema,
+  projectScriptRunParamsSchema,
+  projectScriptsUpdateParamsSchema,
+  projectScriptsUpdateResultSchema,
   projectUpdateParamsSchema,
   projectUpdateResultSchema,
   ptyCloseParamsSchema,
@@ -42,6 +47,8 @@ import {
   sessionDiffSummaryParamsSchema,
   sessionGetParamsSchema,
   sessionGetResultSchema,
+  sessionGitCheckoutParamsSchema,
+  sessionGitCommitPushParamsSchema,
   sessionGitFileActionParamsSchema,
   sessionHandoffParamsSchema,
   sessionListParamsSchema,
@@ -96,7 +103,9 @@ import {
 } from "./harness/claude-adapter.ts";
 import { CodexHarnessAdapter, type CodexHarnessAdapterOptions } from "./harness/codex-adapter.ts";
 import { SingleInstanceLock } from "./instance-lock.ts";
+import { MachineMetricsMonitor } from "./metrics-monitor.ts";
 import { ensureMachineDirectories, type MachinePaths, resolveMachinePaths } from "./paths.ts";
+import { ProjectScriptRunner } from "./project-script-runner.ts";
 import { type PtyBackend, PtyManager } from "./pty-manager.ts";
 import { deriveGitProjectMetadata } from "./repo-identity.ts";
 import { runtimeModeRank, SessionManager } from "./session-manager.ts";
@@ -116,6 +125,9 @@ export const MACHINE_DAEMON_CAPABILITIES = [
   "handoff",
   "runtime-requests",
   "git-diff",
+  "git-commit-push",
+  "quick-scripts",
+  "metrics",
   "pty",
   "attachments",
 ] as const;
@@ -144,6 +156,10 @@ export interface MachineDaemonOptions {
   readonly attachmentTtlMs?: number;
   readonly attachmentCleanupIntervalMs?: number;
   readonly attachmentNow?: () => number;
+  readonly metricsIntervalMs?: number;
+  readonly metricsAllowUnclampedInterval?: boolean;
+  readonly metricsSampler?: () => MachineMetricsSnapshot;
+  readonly scriptDefaultTimeoutMs?: number;
   readonly onPermissionRequest?: (
     sessionId: string,
     turnId: string,
@@ -196,6 +212,8 @@ export class MachineDaemon {
   private sessions: SessionManager | null = null;
   private ptyManager: PtyManager | null = null;
   private attachmentManager: AttachmentManager | null = null;
+  private scriptRunner: ProjectScriptRunner | null = null;
+  private metricsMonitor: MachineMetricsMonitor | null = null;
   private server: LocalLoopbackServer | null = null;
   private config: MachineConfig | null = null;
   private machineId: string | null = null;
@@ -279,6 +297,13 @@ export class MachineDaemon {
       throw new Error("MachineDaemon has not been started");
     }
     return this.attachmentManager;
+  }
+
+  getMetricsMonitor(): MachineMetricsMonitor {
+    if (this.metricsMonitor === null) {
+      throw new Error("MachineDaemon has not been started");
+    }
+    return this.metricsMonitor;
   }
 
   getMachineState(): MachineState {
@@ -472,6 +497,28 @@ export class MachineDaemon {
         store: this.store,
         getEnv: () => this.getChildProcessEnv(),
         onSessionEvent: (sessionId, ev) => this.broadcastSessionEvent(sessionId, ev),
+        onMachineEvent: (ev) => this.broadcastEvent(ev),
+      });
+
+      this.scriptRunner = new ProjectScriptRunner({
+        store: this.store,
+        getEnv: () => this.getChildProcessEnv(),
+        ...(this.options.scriptDefaultTimeoutMs !== undefined
+          ? { defaultTimeoutMs: this.options.scriptDefaultTimeoutMs }
+          : {}),
+      });
+
+      this.metricsMonitor = new MachineMetricsMonitor({
+        machineId: this.machineId,
+        ...(this.options.metricsIntervalMs !== undefined
+          ? { defaultIntervalMs: this.options.metricsIntervalMs }
+          : {}),
+        ...(this.options.metricsAllowUnclampedInterval !== undefined
+          ? { allowUnclampedInterval: this.options.metricsAllowUnclampedInterval }
+          : {}),
+        ...(this.options.metricsSampler !== undefined
+          ? { sampler: this.options.metricsSampler }
+          : {}),
       });
 
       this.ptyManager = new PtyManager({
@@ -673,6 +720,16 @@ export class MachineDaemon {
     this.eventSubscribers.clear();
     this.sessionSubscribers.clear();
 
+    if (this.metricsMonitor !== null) {
+      this.metricsMonitor.stop();
+      this.metricsMonitor = null;
+    }
+
+    if (this.scriptRunner !== null) {
+      this.scriptRunner.stop();
+      this.scriptRunner = null;
+    }
+
     if (this.attachmentManager !== null) {
       this.attachmentManager.stopCleanupLoop();
       this.attachmentManager = null;
@@ -776,6 +833,7 @@ export class MachineDaemon {
     connection.onClose(() => {
       this.eventSubscribers.delete(connection);
       this.removeConnectionFromSessionSubscribers(connection);
+      this.metricsMonitor?.removeConnection(connection);
       void this.ptyManager?.closeAllForConnection(connection);
     });
 
@@ -874,6 +932,9 @@ export class MachineDaemon {
             ...(parsed.data.worktreeSetupCommand !== undefined
               ? { worktreeSetupCommand: parsed.data.worktreeSetupCommand }
               : {}),
+            ...(parsed.data.quickScripts !== undefined
+              ? { quickScripts: parsed.data.quickScripts }
+              : {}),
             ...(req.clientActionId !== undefined ? { clientActionId: req.clientActionId } : {}),
           });
 
@@ -910,6 +971,9 @@ export class MachineDaemon {
               : {}),
             ...(parsed.data.worktreeSetupCommand !== undefined
               ? { worktreeSetupCommand: parsed.data.worktreeSetupCommand }
+              : {}),
+            ...(parsed.data.quickScripts !== undefined
+              ? { quickScripts: parsed.data.quickScripts }
               : {}),
             clientActionId,
           });
@@ -1269,6 +1333,117 @@ export class MachineDaemon {
             );
           }
           return (await this.gitDiff.performGitFileAction(
+            parsed.data,
+            clientActionId,
+          )) as unknown as JsonObject;
+        }
+
+        case "project.scripts.update": {
+          this.assertAcceptingMutations();
+          const clientActionId = this.requireClientActionId(req);
+          const parsed = projectScriptsUpdateParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+
+          const outcome = this.store.updateProject({
+            projectId: parsed.data.projectId,
+            quickScripts: parsed.data.scripts,
+            clientActionId,
+          });
+
+          if (!outcome.deduplicated && outcome.event !== undefined) {
+            this.broadcastEvent(outcome.event);
+          }
+
+          return projectScriptsUpdateResultSchema.parse({
+            project: outcome.project,
+            epochId: outcome.epochId,
+            machineSeq: outcome.machineSeq,
+          }) as unknown as JsonObject;
+        }
+
+        case "project.scripts.run": {
+          this.assertAcceptingMutations();
+          if (this.scriptRunner === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Project script runner is not initialized", true),
+            );
+          }
+          const parsed = projectScriptRunParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return (await this.scriptRunner.runScript(parsed.data)) as unknown as JsonObject;
+        }
+
+        case "machine.metrics.subscribe": {
+          if (this.metricsMonitor === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Machine metrics monitor is not initialized", true),
+            );
+          }
+          const parsed = machineMetricsSubscribeParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return this.metricsMonitor.subscribe(
+            connection,
+            mux,
+            parsed.data.intervalMs,
+          ) as unknown as JsonObject;
+        }
+
+        case "machine.metrics.unsubscribe": {
+          if (this.metricsMonitor === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Machine metrics monitor is not initialized", true),
+            );
+          }
+          return this.metricsMonitor.unsubscribe(connection) as unknown as JsonObject;
+        }
+
+        case "session.git.commit_push": {
+          this.assertAcceptingMutations();
+          const clientActionId = this.requireClientActionId(req);
+          if (this.gitDiff === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Git diff manager is not initialized", true),
+            );
+          }
+          const parsed = sessionGitCommitPushParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return (await this.gitDiff.commitAndPush(
+            parsed.data,
+            clientActionId,
+          )) as unknown as JsonObject;
+        }
+
+        case "session.git.checkout": {
+          this.assertAcceptingMutations();
+          const clientActionId = this.requireClientActionId(req);
+          if (this.gitDiff === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Git diff manager is not initialized", true),
+            );
+          }
+          const parsed = sessionGitCheckoutParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return (await this.gitDiff.checkoutBranch(
             parsed.data,
             clientActionId,
           )) as unknown as JsonObject;

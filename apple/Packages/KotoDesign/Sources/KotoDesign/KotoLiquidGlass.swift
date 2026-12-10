@@ -25,6 +25,12 @@ public extension View {
         self
             .glassEffect(interactive ? .regular.interactive() : .regular, in: Capsule())
     }
+
+    /// Applies native Liquid Glass to a floating popover shell (e.g. Project & Session Info Popover).
+    func kotoFloatingPopoverGlass(cornerRadius: CGFloat = KotoDesignTokens.Radius.pill) -> some View {
+        self
+            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    }
 }
 
 /// Groups neighboring floating Liquid Glass controls so macOS 26 / iOS 26

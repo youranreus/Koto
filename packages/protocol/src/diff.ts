@@ -89,3 +89,48 @@ export const sessionGitFileActionResultSchema = z.object({
   sessionSeq: nonNegativeInt,
 });
 export type SessionGitFileActionResult = z.infer<typeof sessionGitFileActionResultSchema>;
+
+export const sessionGitCommitPushParamsSchema = z.object({
+  sessionId: nonEmptyString,
+  message: nonEmptyString,
+  stageAll: z.boolean().optional(),
+  push: z.boolean().optional(),
+  remote: nonEmptyString.optional(),
+  branch: nonEmptyString.optional(),
+});
+export type SessionGitCommitPushParams = z.infer<typeof sessionGitCommitPushParamsSchema>;
+
+export const sessionGitCommitPushResultSchema = z.object({
+  sessionId: nonEmptyString,
+  branch: nonEmptyString,
+  commitSha: nonEmptyString,
+  commitMessage: nonEmptyString,
+  stagedFilesCount: nonNegativeInt,
+  pushed: z.boolean(),
+  remote: nonEmptyString.optional(),
+  upstream: nonEmptyString.optional(),
+  pushOutput: z.string().optional(),
+  summary: sessionDiffSummaryResultSchema,
+  epochId: nonEmptyString,
+  sessionSeq: nonNegativeInt,
+});
+export type SessionGitCommitPushResult = z.infer<typeof sessionGitCommitPushResultSchema>;
+
+export const sessionGitCheckoutParamsSchema = z.object({
+  sessionId: nonEmptyString,
+  branch: nonEmptyString,
+  createBranch: z.boolean().optional(),
+});
+export type SessionGitCheckoutParams = z.infer<typeof sessionGitCheckoutParamsSchema>;
+
+export const sessionGitCheckoutResultSchema = z.object({
+  sessionId: nonEmptyString,
+  cwd: nonEmptyString,
+  previousBranch: nonEmptyString.optional(),
+  branch: nonEmptyString,
+  summary: sessionDiffSummaryResultSchema,
+  epochId: nonEmptyString,
+  machineSeq: nonNegativeInt,
+  sessionSeq: nonNegativeInt,
+});
+export type SessionGitCheckoutResult = z.infer<typeof sessionGitCheckoutResultSchema>;

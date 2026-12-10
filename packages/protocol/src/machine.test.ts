@@ -4,22 +4,32 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   authorizationLevelSchema,
+  buildProtocolJsonSchema,
   daemonDiscoveryInfoSchema,
   machineConfigGetResultSchema,
   machineConfigUpdateParamsSchema,
   machineConfigUpdateResultSchema,
   machineConfigViewSchema,
   machineDirectorySnapshotSchema,
+  machineEphemeralEventTypeSchema,
   machineEventTypeSchema,
+  machineMetricsSnapshotSchema,
+  machineMetricsSubscribeParamsSchema,
+  machineMetricsSubscribeResultSchema,
+  machineMetricsUnsubscribeResultSchema,
   machineStateSchema,
   machineStatusSchema,
   machineSubscribeAckResultSchema,
   machineSubscribeModeSchema,
+  projectQuickScriptSchema,
   projectRegisterParamsSchema,
   projectRegisterResultSchema,
   projectRemoveParamsSchema,
   projectRemoveResultSchema,
   projectSchema,
+  projectScriptRunParamsSchema,
+  projectScriptRunResultSchema,
+  projectScriptsUpdateParamsSchema,
   resyncReasonSchema,
   resyncRequiredPayloadSchema,
   runtimeModeSchema,
@@ -157,6 +167,102 @@ describe("@koto/protocol machine, project, and sync schemas", () => {
     for (const entry of vectors.resyncPayloads) {
       const parsed = resyncRequiredPayloadSchema.parse(entry.payload);
       expect(JSON.parse(JSON.stringify(parsed)), entry.name).toEqual(entry.payload);
+    }
+  });
+
+  it("validates project quick scripts and machine performance metrics schemas", () => {
+    const script = projectQuickScriptSchema.parse({
+      scriptId: "script-test",
+      name: "Run Tests",
+      command: "pnpm test",
+      workingDirectory: "packages/protocol",
+      timeoutMs: 30_000,
+    });
+    expect(script.name).toBe("Run Tests");
+
+    const updateParams = projectScriptsUpdateParamsSchema.parse({
+      projectId: "proj-1",
+      scripts: [script],
+    });
+    expect(updateParams.scripts).toHaveLength(1);
+
+    const runParams = projectScriptRunParamsSchema.parse({
+      projectId: "proj-1",
+      scriptId: "script-test",
+      sessionId: "sess-1",
+    });
+    expect(runParams.scriptId).toBe("script-test");
+
+    const runResult = projectScriptRunResultSchema.parse({
+      projectId: "proj-1",
+      scriptId: "script-test",
+      name: "Run Tests",
+      command: "pnpm test",
+      cwd: "/tmp/repo/packages/protocol",
+      exitCode: 0,
+      stdout: "ok\n",
+      stderr: "",
+      timedOut: false,
+      truncated: false,
+      durationMs: 120,
+      startedAt: "2026-12-10T10:00:00.000Z",
+      completedAt: "2026-12-10T10:00:00.120Z",
+    });
+    expect(runResult.exitCode).toBe(0);
+
+    expect(machineEphemeralEventTypeSchema.parse("machine.metrics.updated")).toBe(
+      "machine.metrics.updated",
+    );
+
+    const snapshot = machineMetricsSnapshotSchema.parse({
+      machineId: "machine-1",
+      cpuUsagePercent: 24.5,
+      cpuCoreCount: 10,
+      loadAverage1m: 1.8,
+      memoryUsedBytes: 8_589_934_592,
+      memoryTotalBytes: 17_179_869_184,
+      memoryUsagePercent: 50,
+      diskUsedBytes: 250_000_000_000,
+      diskTotalBytes: 500_000_000_000,
+      diskUsagePercent: 50,
+      diskMountPath: "/",
+      sampledAt: "2026-12-10T10:00:00.000Z",
+    });
+    expect(snapshot.cpuCoreCount).toBe(10);
+
+    expect(machineMetricsSubscribeParamsSchema.parse({ intervalMs: 2500 }).intervalMs).toBe(2500);
+    expect(() => machineMetricsSubscribeParamsSchema.parse({ intervalMs: 500 })).toThrow();
+    expect(() => machineMetricsSubscribeParamsSchema.parse({ intervalMs: 5000 })).toThrow();
+
+    const subResult = machineMetricsSubscribeResultSchema.parse({
+      subscribed: true,
+      intervalMs: 2500,
+      activeSubscribers: 1,
+      initialSnapshot: snapshot,
+    });
+    expect(subResult.subscribed).toBe(true);
+
+    const unsubResult = machineMetricsUnsubscribeResultSchema.parse({
+      subscribed: false,
+      activeSubscribers: 0,
+    });
+    expect(unsubResult.activeSubscribers).toBe(0);
+
+    const schema = buildProtocolJsonSchema();
+    const defs = schema.$defs as Record<string, unknown>;
+    for (const defName of [
+      "MachineEphemeralEventType",
+      "ProjectQuickScript",
+      "ProjectScriptsUpdateParams",
+      "ProjectScriptsUpdateResult",
+      "ProjectScriptRunParams",
+      "ProjectScriptRunResult",
+      "MachineMetricsSnapshot",
+      "MachineMetricsSubscribeParams",
+      "MachineMetricsSubscribeResult",
+      "MachineMetricsUnsubscribeResult",
+    ]) {
+      expect(defs[defName]).toBeDefined();
     }
   });
 });

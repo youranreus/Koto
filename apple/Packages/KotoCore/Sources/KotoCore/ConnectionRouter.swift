@@ -97,6 +97,9 @@ public struct ConnectionRouterConfiguration: Sendable, Equatable {
             "handoff",
             "runtime-requests",
             "git-diff",
+            "git-commit-push",
+            "quick-scripts",
+            "metrics",
             "pty",
             "attachments",
         ],
@@ -530,6 +533,67 @@ public actor ConnectionRouter {
             params: params,
             clientActionId: clientActionId
         )
+    }
+
+    public func commitAndPushSession(
+        _ params: KotoSessionGitCommitPushParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoSessionGitCommitPushResult {
+        try await sendRequest(
+            method: "session.git.commit_push",
+            params: params,
+            clientActionId: clientActionId,
+            timeout: configuration.worktreeRPCTimeout
+        )
+    }
+
+    public func checkoutSessionBranch(
+        _ params: KotoSessionGitCheckoutParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoSessionGitCheckoutResult {
+        try await sendRequest(
+            method: "session.git.checkout",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
+    // MARK: - Project Custom Quick Scripts RPCs
+
+    public func updateProjectScripts(
+        _ params: KotoProjectScriptsUpdateParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoProjectScriptsUpdateResult {
+        try await sendRequest(
+            method: "project.scripts.update",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
+    public func runProjectScript(
+        _ params: KotoProjectScriptRunParams
+    ) async throws -> KotoProjectScriptRunResult {
+        try await sendRequest(
+            method: "project.scripts.run",
+            params: params,
+            timeout: .seconds(130)
+        )
+    }
+
+    // MARK: - On-Demand Machine Performance Metrics RPCs
+
+    public func subscribeMachineMetrics(
+        intervalMs: Int? = nil
+    ) async throws -> KotoMachineMetricsSubscribeResult {
+        try await sendRequest(
+            method: "machine.metrics.subscribe",
+            params: KotoMachineMetricsSubscribeParams(intervalMs: intervalMs)
+        )
+    }
+
+    public func unsubscribeMachineMetrics() async throws -> KotoMachineMetricsUnsubscribeResult {
+        try await sendRequest(method: "machine.metrics.unsubscribe")
     }
 
     // MARK: - Local Loopback PTY RPCs & Binary Stream Routing

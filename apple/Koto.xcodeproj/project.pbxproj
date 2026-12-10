@@ -20,6 +20,7 @@
 		10000001000000000000003A /* KotoDiffSidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000001000000000000003A /* KotoDiffSidebarView.swift */; };
 		10000001000000000000003B /* KotoTerminalSessionController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000001000000000000003B /* KotoTerminalSessionController.swift */; };
 		10000001000000000000003C /* KotoTerminalDrawerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000001000000000000003C /* KotoTerminalDrawerView.swift */; };
+		10000001000000000000003D /* KotoProjectInfoPopoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000001000000000000003D /* KotoProjectInfoPopoverView.swift */; };
 		100000010000000000000002 /* KotoIOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000002 /* KotoIOSApp.swift */; };
 		100000010000000000000011 /* KotoProtocol in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000011 /* KotoProtocol */; };
 		100000010000000000000012 /* KotoCore in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000012 /* KotoCore */; };
@@ -46,6 +47,7 @@
 		20000001000000000000003A /* KotoDiffSidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoDiffSidebarView.swift; sourceTree = "<group>"; };
 		20000001000000000000003B /* KotoTerminalSessionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoTerminalSessionController.swift; sourceTree = "<group>"; };
 		20000001000000000000003C /* KotoTerminalDrawerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoTerminalDrawerView.swift; sourceTree = "<group>"; };
+		20000001000000000000003D /* KotoProjectInfoPopoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoProjectInfoPopoverView.swift; sourceTree = "<group>"; };
 		200000010000000000000002 /* KotoIOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoIOSApp.swift; sourceTree = "<group>"; };
 		200000010000000000000003 /* KotoMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KotoMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		200000010000000000000004 /* KotoIOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KotoIOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -111,6 +113,7 @@
 				20000001000000000000003A /* KotoDiffSidebarView.swift */,
 				20000001000000000000003B /* KotoTerminalSessionController.swift */,
 				20000001000000000000003C /* KotoTerminalDrawerView.swift */,
+				20000001000000000000003D /* KotoProjectInfoPopoverView.swift */,
 			);
 			path = KotoMac;
 			sourceTree = "<group>";
@@ -234,6 +237,7 @@
 				10000001000000000000003A /* KotoDiffSidebarView.swift in Sources */,
 				10000001000000000000003B /* KotoTerminalSessionController.swift in Sources */,
 				10000001000000000000003C /* KotoTerminalDrawerView.swift in Sources */,
+				10000001000000000000003D /* KotoProjectInfoPopoverView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -10,6 +10,10 @@ import {
   sessionDiffSummaryParamsSchema,
   sessionDiffSummaryResultSchema,
   sessionDiffUpdatedPayloadSchema,
+  sessionGitCheckoutParamsSchema,
+  sessionGitCheckoutResultSchema,
+  sessionGitCommitPushParamsSchema,
+  sessionGitCommitPushResultSchema,
   sessionGitFileActionParamsSchema,
   sessionGitFileActionResultSchema,
 } from "./index.ts";
@@ -124,8 +128,73 @@ describe("diff & file-level git schemas", () => {
       "SessionDiffPatchResult",
       "SessionGitFileActionParams",
       "SessionGitFileActionResult",
+      "SessionGitCommitPushParams",
+      "SessionGitCommitPushResult",
+      "SessionGitCheckoutParams",
+      "SessionGitCheckoutResult",
     ]) {
       expect(defs[defName]).toBeDefined();
     }
+  });
+
+  it("validates commit-and-push and checkout RPC schemas", () => {
+    const commitParams = sessionGitCommitPushParamsSchema.parse({
+      sessionId: "sess-1",
+      message: "feat: implement popover actions",
+      stageAll: true,
+      push: true,
+    });
+    expect(commitParams.stageAll).toBe(true);
+    expect(() =>
+      sessionGitCommitPushParamsSchema.parse({ sessionId: "sess-1", message: "" }),
+    ).toThrow();
+
+    const summary = sessionDiffSummaryResultSchema.parse({
+      sessionId: "sess-1",
+      cwd: "/tmp/repo",
+      branch: "main",
+      isGitRepository: true,
+      diffHash: "d".repeat(64),
+      files: [],
+      totalAdditions: 0,
+      totalDeletions: 0,
+      stagedCount: 0,
+      unstagedCount: 0,
+      generatedAt: "2026-04-12T10:00:00.000Z",
+    });
+
+    const commitResult = sessionGitCommitPushResultSchema.parse({
+      sessionId: "sess-1",
+      branch: "main",
+      commitSha: "abcdef1234567890",
+      commitMessage: "feat: implement popover actions",
+      stagedFilesCount: 2,
+      pushed: true,
+      remote: "origin",
+      upstream: "origin/main",
+      summary,
+      epochId: "epoch-1",
+      sessionSeq: 15,
+    });
+    expect(commitResult.pushed).toBe(true);
+
+    const checkoutParams = sessionGitCheckoutParamsSchema.parse({
+      sessionId: "sess-1",
+      branch: "feature/popover",
+      createBranch: true,
+    });
+    expect(checkoutParams.createBranch).toBe(true);
+
+    const checkoutResult = sessionGitCheckoutResultSchema.parse({
+      sessionId: "sess-1",
+      cwd: "/tmp/repo",
+      previousBranch: "main",
+      branch: "feature/popover",
+      summary,
+      epochId: "epoch-1",
+      machineSeq: 8,
+      sessionSeq: 16,
+    });
+    expect(checkoutResult.branch).toBe("feature/popover");
   });
 });

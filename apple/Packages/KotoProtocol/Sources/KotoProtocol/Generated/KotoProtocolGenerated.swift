@@ -630,6 +630,32 @@ public enum KotoErrorCode: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoMachineEphemeralEventType: Codable, Sendable, Equatable {
+    case machineMetricsUpdated
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "machine.metrics.updated":
+            self = .machineMetricsUpdated
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .machineMetricsUpdated:
+            try container.encode("machine.metrics.updated")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoMachineEventType: Codable, Sendable, Equatable {
     case projectRegistered
     case projectUpdated
@@ -2049,6 +2075,91 @@ public struct KotoMachineDirectorySnapshot: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoMachineMetricsSnapshot: Codable, Sendable, Equatable {
+    public let machineId: String
+    public let cpuUsagePercent: Double
+    public let cpuCoreCount: Int
+    public let loadAverage1m: Double?
+    public let memoryUsedBytes: Int
+    public let memoryTotalBytes: Int
+    public let memoryUsagePercent: Double
+    public let diskUsedBytes: Int
+    public let diskTotalBytes: Int
+    public let diskUsagePercent: Double
+    public let diskMountPath: String
+    public let sampledAt: String
+
+    public init(
+        machineId: String,
+        cpuUsagePercent: Double,
+        cpuCoreCount: Int,
+        loadAverage1m: Double? = nil,
+        memoryUsedBytes: Int,
+        memoryTotalBytes: Int,
+        memoryUsagePercent: Double,
+        diskUsedBytes: Int,
+        diskTotalBytes: Int,
+        diskUsagePercent: Double,
+        diskMountPath: String,
+        sampledAt: String
+    ) {
+        self.machineId = machineId
+        self.cpuUsagePercent = cpuUsagePercent
+        self.cpuCoreCount = cpuCoreCount
+        self.loadAverage1m = loadAverage1m
+        self.memoryUsedBytes = memoryUsedBytes
+        self.memoryTotalBytes = memoryTotalBytes
+        self.memoryUsagePercent = memoryUsagePercent
+        self.diskUsedBytes = diskUsedBytes
+        self.diskTotalBytes = diskTotalBytes
+        self.diskUsagePercent = diskUsagePercent
+        self.diskMountPath = diskMountPath
+        self.sampledAt = sampledAt
+    }
+}
+
+public struct KotoMachineMetricsSubscribeParams: Codable, Sendable, Equatable {
+    public let intervalMs: Int?
+
+    public init(
+        intervalMs: Int? = nil
+    ) {
+        self.intervalMs = intervalMs
+    }
+}
+
+public struct KotoMachineMetricsSubscribeResult: Codable, Sendable, Equatable {
+    public let subscribed: Bool
+    public let intervalMs: Int
+    public let activeSubscribers: Int
+    public let initialSnapshot: KotoMachineMetricsSnapshot?
+
+    public init(
+        subscribed: Bool,
+        intervalMs: Int,
+        activeSubscribers: Int,
+        initialSnapshot: KotoMachineMetricsSnapshot? = nil
+    ) {
+        self.subscribed = subscribed
+        self.intervalMs = intervalMs
+        self.activeSubscribers = activeSubscribers
+        self.initialSnapshot = initialSnapshot
+    }
+}
+
+public struct KotoMachineMetricsUnsubscribeResult: Codable, Sendable, Equatable {
+    public let subscribed: Bool
+    public let activeSubscribers: Int
+
+    public init(
+        subscribed: Bool,
+        activeSubscribers: Int
+    ) {
+        self.subscribed = subscribed
+        self.activeSubscribers = activeSubscribers
+    }
+}
+
 public struct KotoMachineState: Codable, Sendable, Equatable {
     public let machineId: String
     public let name: String
@@ -2195,6 +2306,7 @@ public struct KotoProject: Codable, Sendable, Equatable {
     public let defaultBranch: String?
     public let maxRuntimeMode: KotoRuntimeMode?
     public let worktreeSetupCommand: String?
+    public let quickScripts: [KotoProjectQuickScript]?
     public let createdAt: String
     public let updatedAt: String
 
@@ -2207,6 +2319,7 @@ public struct KotoProject: Codable, Sendable, Equatable {
         defaultBranch: String? = nil,
         maxRuntimeMode: KotoRuntimeMode? = nil,
         worktreeSetupCommand: String? = nil,
+        quickScripts: [KotoProjectQuickScript]? = nil,
         createdAt: String,
         updatedAt: String
     ) {
@@ -2218,6 +2331,7 @@ public struct KotoProject: Codable, Sendable, Equatable {
         self.defaultBranch = defaultBranch
         self.maxRuntimeMode = maxRuntimeMode
         self.worktreeSetupCommand = worktreeSetupCommand
+        self.quickScripts = quickScripts
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
@@ -2271,22 +2385,47 @@ public struct KotoProjectListResult: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoProjectQuickScript: Codable, Sendable, Equatable {
+    public let scriptId: String
+    public let name: String
+    public let command: String
+    public let workingDirectory: String?
+    public let timeoutMs: Int?
+
+    public init(
+        scriptId: String,
+        name: String,
+        command: String,
+        workingDirectory: String? = nil,
+        timeoutMs: Int? = nil
+    ) {
+        self.scriptId = scriptId
+        self.name = name
+        self.command = command
+        self.workingDirectory = workingDirectory
+        self.timeoutMs = timeoutMs
+    }
+}
+
 public struct KotoProjectRegisterParams: Codable, Sendable, Equatable {
     public let rootPath: String
     public let name: String?
     public let maxRuntimeMode: KotoRuntimeMode?
     public let worktreeSetupCommand: String?
+    public let quickScripts: [KotoProjectQuickScript]?
 
     public init(
         rootPath: String,
         name: String? = nil,
         maxRuntimeMode: KotoRuntimeMode? = nil,
-        worktreeSetupCommand: String? = nil
+        worktreeSetupCommand: String? = nil,
+        quickScripts: [KotoProjectQuickScript]? = nil
     ) {
         self.rootPath = rootPath
         self.name = name
         self.maxRuntimeMode = maxRuntimeMode
         self.worktreeSetupCommand = worktreeSetupCommand
+        self.quickScripts = quickScripts
     }
 }
 
@@ -2361,22 +2500,122 @@ public struct KotoProjectRemovedPayload: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoProjectScriptRunParams: Codable, Sendable, Equatable {
+    public let projectId: String
+    public let scriptId: String
+    public let sessionId: String?
+    public let timeoutMs: Int?
+
+    public init(
+        projectId: String,
+        scriptId: String,
+        sessionId: String? = nil,
+        timeoutMs: Int? = nil
+    ) {
+        self.projectId = projectId
+        self.scriptId = scriptId
+        self.sessionId = sessionId
+        self.timeoutMs = timeoutMs
+    }
+}
+
+public struct KotoProjectScriptRunResult: Codable, Sendable, Equatable {
+    public let projectId: String
+    public let scriptId: String
+    public let name: String
+    public let command: String
+    public let cwd: String
+    public let exitCode: Int?
+    public let signal: String?
+    public let stdout: String
+    public let stderr: String
+    public let timedOut: Bool
+    public let truncated: Bool
+    public let durationMs: Int
+    public let startedAt: String
+    public let completedAt: String
+
+    public init(
+        projectId: String,
+        scriptId: String,
+        name: String,
+        command: String,
+        cwd: String,
+        exitCode: Int? = nil,
+        signal: String? = nil,
+        stdout: String,
+        stderr: String,
+        timedOut: Bool,
+        truncated: Bool,
+        durationMs: Int,
+        startedAt: String,
+        completedAt: String
+    ) {
+        self.projectId = projectId
+        self.scriptId = scriptId
+        self.name = name
+        self.command = command
+        self.cwd = cwd
+        self.exitCode = exitCode
+        self.signal = signal
+        self.stdout = stdout
+        self.stderr = stderr
+        self.timedOut = timedOut
+        self.truncated = truncated
+        self.durationMs = durationMs
+        self.startedAt = startedAt
+        self.completedAt = completedAt
+    }
+}
+
+public struct KotoProjectScriptsUpdateParams: Codable, Sendable, Equatable {
+    public let projectId: String
+    public let scripts: [KotoProjectQuickScript]
+
+    public init(
+        projectId: String,
+        scripts: [KotoProjectQuickScript]
+    ) {
+        self.projectId = projectId
+        self.scripts = scripts
+    }
+}
+
+public struct KotoProjectScriptsUpdateResult: Codable, Sendable, Equatable {
+    public let project: KotoProject
+    public let epochId: String
+    public let machineSeq: Int
+
+    public init(
+        project: KotoProject,
+        epochId: String,
+        machineSeq: Int
+    ) {
+        self.project = project
+        self.epochId = epochId
+        self.machineSeq = machineSeq
+    }
+}
+
 public struct KotoProjectUpdateParams: Codable, Sendable, Equatable {
     public let projectId: String
     public let name: String?
     public let maxRuntimeMode: KotoRuntimeMode?
     public let worktreeSetupCommand: String?
+    public let quickScripts: [KotoProjectQuickScript]?
 
     public init(
         projectId: String,
         name: String? = nil,
         maxRuntimeMode: KotoRuntimeMode? = nil,
-        worktreeSetupCommand: String? = nil
+        worktreeSetupCommand: String? = nil,
+        quickScripts: [KotoProjectQuickScript]? = nil
     ) {
         self.projectId = projectId
         self.name = name
         self.maxRuntimeMode = maxRuntimeMode
         self.worktreeSetupCommand = worktreeSetupCommand
+        self.quickScripts = quickScripts
     }
 }
 
@@ -3028,6 +3267,121 @@ public struct KotoSessionGetResult: Codable, Sendable, Equatable {
         self.activeTurn = activeTurn
         self.queuedTurns = queuedTurns
         self.pendingRuntimeRequests = pendingRuntimeRequests
+        self.epochId = epochId
+        self.sessionSeq = sessionSeq
+    }
+}
+
+public struct KotoSessionGitCheckoutParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let branch: String
+    public let createBranch: Bool?
+
+    public init(
+        sessionId: String,
+        branch: String,
+        createBranch: Bool? = nil
+    ) {
+        self.sessionId = sessionId
+        self.branch = branch
+        self.createBranch = createBranch
+    }
+}
+
+public struct KotoSessionGitCheckoutResult: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let cwd: String
+    public let previousBranch: String?
+    public let branch: String
+    public let summary: KotoSessionDiffSummaryResult
+    public let epochId: String
+    public let machineSeq: Int
+    public let sessionSeq: Int
+
+    public init(
+        sessionId: String,
+        cwd: String,
+        previousBranch: String? = nil,
+        branch: String,
+        summary: KotoSessionDiffSummaryResult,
+        epochId: String,
+        machineSeq: Int,
+        sessionSeq: Int
+    ) {
+        self.sessionId = sessionId
+        self.cwd = cwd
+        self.previousBranch = previousBranch
+        self.branch = branch
+        self.summary = summary
+        self.epochId = epochId
+        self.machineSeq = machineSeq
+        self.sessionSeq = sessionSeq
+    }
+}
+
+public struct KotoSessionGitCommitPushParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let message: String
+    public let stageAll: Bool?
+    public let push: Bool?
+    public let remote: String?
+    public let branch: String?
+
+    public init(
+        sessionId: String,
+        message: String,
+        stageAll: Bool? = nil,
+        push: Bool? = nil,
+        remote: String? = nil,
+        branch: String? = nil
+    ) {
+        self.sessionId = sessionId
+        self.message = message
+        self.stageAll = stageAll
+        self.push = push
+        self.remote = remote
+        self.branch = branch
+    }
+}
+
+public struct KotoSessionGitCommitPushResult: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let branch: String
+    public let commitSha: String
+    public let commitMessage: String
+    public let stagedFilesCount: Int
+    public let pushed: Bool
+    public let remote: String?
+    public let upstream: String?
+    public let pushOutput: String?
+    public let summary: KotoSessionDiffSummaryResult
+    public let epochId: String
+    public let sessionSeq: Int
+
+    public init(
+        sessionId: String,
+        branch: String,
+        commitSha: String,
+        commitMessage: String,
+        stagedFilesCount: Int,
+        pushed: Bool,
+        remote: String? = nil,
+        upstream: String? = nil,
+        pushOutput: String? = nil,
+        summary: KotoSessionDiffSummaryResult,
+        epochId: String,
+        sessionSeq: Int
+    ) {
+        self.sessionId = sessionId
+        self.branch = branch
+        self.commitSha = commitSha
+        self.commitMessage = commitMessage
+        self.stagedFilesCount = stagedFilesCount
+        self.pushed = pushed
+        self.remote = remote
+        self.upstream = upstream
+        self.pushOutput = pushOutput
+        self.summary = summary
         self.epochId = epochId
         self.sessionSeq = sessionSeq
     }

@@ -13,11 +13,17 @@ import {
   type SessionDiffPatchParams,
   type SessionDiffPatchResult,
   type SessionDiffSummaryResult,
+  type SessionGitCheckoutParams,
+  type SessionGitCheckoutResult,
+  type SessionGitCommitPushParams,
+  type SessionGitCommitPushResult,
   type SessionGitFileActionParams,
   type SessionGitFileActionResult,
   sessionDiffPatchResultSchema,
   sessionDiffSummaryResultSchema,
   sessionDiffUpdatedPayloadSchema,
+  sessionGitCheckoutResultSchema,
+  sessionGitCommitPushResultSchema,
   sessionGitFileActionResultSchema,
 } from "@koto/protocol";
 import { createKotoError, KotoTransportError } from "@koto/transport";
@@ -33,6 +39,7 @@ export interface GitDiffManagerOptions {
   readonly store: MachineStore;
   readonly getEnv: () => NodeJS.ProcessEnv;
   readonly onSessionEvent: (sessionId: string, event: EventFrame) => void;
+  readonly onMachineEvent?: (event: EventFrame) => void;
   readonly gitTimeoutMs?: number;
   readonly maxPatchBytes?: number;
   readonly maxCacheEntries?: number;
@@ -207,6 +214,7 @@ export class GitDiffManager {
   private readonly store: MachineStore;
   private readonly getEnv: () => NodeJS.ProcessEnv;
   private readonly onSessionEvent: (sessionId: string, event: EventFrame) => void;
+  private readonly onMachineEvent: ((event: EventFrame) => void) | undefined;
   private readonly gitTimeoutMs: number;
   private readonly maxPatchBytes: number;
   private readonly maxCacheEntries: number;
@@ -216,6 +224,7 @@ export class GitDiffManager {
     this.store = options.store;
     this.getEnv = options.getEnv;
     this.onSessionEvent = options.onSessionEvent;
+    this.onMachineEvent = options.onMachineEvent;
     this.gitTimeoutMs = options.gitTimeoutMs ?? DEFAULT_GIT_DIFF_TIMEOUT_MS;
     this.maxPatchBytes = options.maxPatchBytes ?? MAX_PATCH_BYTES;
     this.maxCacheEntries = options.maxCacheEntries ?? DEFAULT_PATCH_CACHE_MAX_ENTRIES;
@@ -773,6 +782,350 @@ export class GitDiffManager {
     });
 
     this.store.saveClientAction(clientActionId, "session.git.file_action", result);
+    return result;
+  }
+
+  private async emitDiffUpdatedEvent(
+    sessionId: string,
+    summary: SessionDiffSummaryResult,
+    clientActionId: string,
+  ): Promise<EventFrame> {
+    const compactFiles: SessionDiffFileSummary[] = summary.files.map((file) => ({
+      path: file.path,
+      ...(file.previousPath !== undefined ? { previousPath: file.previousPath } : {}),
+      status: file.status,
+      additions: file.additions,
+      deletions: file.deletions,
+    }));
+
+    const eventPayload = sessionDiffUpdatedPayloadSchema.parse({
+      sessionId,
+      diffHash: summary.diffHash,
+      files: compactFiles,
+      totalAdditions: summary.totalAdditions,
+      totalDeletions: summary.totalDeletions,
+      updatedAt: summary.generatedAt,
+    });
+
+    const eventFrame = this.store.appendSessionEvent(
+      sessionId,
+      "session.diff.updated",
+      eventPayload as unknown as JsonObject,
+      { clientActionId },
+    );
+    this.onSessionEvent(sessionId, eventFrame);
+    return eventFrame;
+  }
+
+  async commitAndPush(
+    params: SessionGitCommitPushParams,
+    clientActionId: string,
+  ): Promise<SessionGitCommitPushResult> {
+    const cached = this.store.getCachedClientAction(clientActionId, "session.git.commit_push");
+    if (cached !== null) {
+      return sessionGitCommitPushResultSchema.parse(cached);
+    }
+
+    const message = params.message.trim();
+    if (message.length === 0) {
+      throw new KotoTransportError(
+        createKotoError("invalid_request", "Commit message must not be empty", false),
+      );
+    }
+
+    const { cwd } = this.resolveSessionWorkingDirectory(params.sessionId);
+    const repo = await this.inspectRepo(cwd);
+    if (!repo.isGitRepository) {
+      throw new KotoTransportError(
+        createKotoError(
+          "invalid_request",
+          "Session working directory is not a Git repository",
+          false,
+          { sessionId: params.sessionId, cwd },
+        ),
+      );
+    }
+
+    // Detect unmerged/conflicted paths before attempting commit
+    const unmergedRes = await this.runGit(
+      repo.repoRoot,
+      ["diff", "--name-only", "--diff-filter=U"],
+      { allowExitCodes: [0, 1] },
+    );
+    const conflictedPaths = unmergedRes.stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+    if (conflictedPaths.length > 0) {
+      throw new KotoTransportError(
+        createKotoError(
+          "conflict",
+          `Cannot commit while ${conflictedPaths.length} file(s) have unresolved merge conflicts`,
+          false,
+          {
+            reason: "merge_conflict",
+            conflictedFiles: conflictedPaths,
+          },
+        ),
+      );
+    }
+
+    // Require an attached branch (not detached HEAD)
+    const branchRes = await this.runGit(repo.repoRoot, ["symbolic-ref", "--short", "HEAD"], {
+      allowExitCodes: [0, 1, 128],
+    });
+    const currentBranch = branchRes.exitCode === 0 ? branchRes.stdout.trim() : "";
+    if (currentBranch.length === 0) {
+      throw new KotoTransportError(
+        createKotoError(
+          "conflict",
+          "Cannot commit and push from a detached HEAD; checkout a branch first",
+          false,
+          { reason: "detached_head" },
+        ),
+      );
+    }
+
+    const stageAll = params.stageAll ?? true;
+    if (stageAll) {
+      await this.runGit(repo.repoRoot, ["add", "-A"]);
+    }
+
+    const stagedRes = await this.runGit(repo.repoRoot, ["diff", "--cached", "--name-only"], {
+      allowExitCodes: [0, 1],
+    });
+    const stagedFiles = stagedRes.stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+    if (stagedFiles.length === 0) {
+      throw new KotoTransportError(
+        createKotoError(
+          "conflict",
+          stageAll
+            ? "Working tree is clean; there are no changes to commit"
+            : "No staged changes to commit",
+          false,
+          { reason: "nothing_to_commit" },
+        ),
+      );
+    }
+
+    const commitRes = await this.runGit(repo.repoRoot, ["commit", "-m", message], {
+      allowExitCodes: [0, 1, 128],
+    });
+    if (commitRes.exitCode !== 0) {
+      throw new KotoTransportError(
+        createKotoError(
+          "conflict",
+          commitRes.stderr.trim() || commitRes.stdout.trim() || "git commit failed",
+          false,
+          {
+            reason: "commit_failed",
+            stderr: commitRes.stderr.trim(),
+          },
+        ),
+      );
+    }
+
+    const shaRes = await this.runGit(repo.repoRoot, ["rev-parse", "HEAD"]);
+    const commitSha = shaRes.stdout.trim();
+
+    const shouldPush = params.push ?? true;
+    let pushed = false;
+    let remoteName: string | undefined;
+    let upstream: string | undefined;
+    let pushOutput: string | undefined;
+
+    if (shouldPush) {
+      const targetBranch = params.branch?.trim() || currentBranch;
+      if (params.remote?.trim()) {
+        remoteName = params.remote.trim();
+      } else {
+        const configuredRemote = await this.runGit(
+          repo.repoRoot,
+          ["config", "--get", `branch.${currentBranch}.remote`],
+          { allowExitCodes: [0, 1] },
+        );
+        if (configuredRemote.exitCode === 0 && configuredRemote.stdout.trim().length > 0) {
+          remoteName = configuredRemote.stdout.trim();
+        } else {
+          const remotesRes = await this.runGit(repo.repoRoot, ["remote"], {
+            allowExitCodes: [0, 1],
+          });
+          const remotes = remotesRes.stdout
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter((line) => line.length > 0);
+          remoteName = remotes.includes("origin") ? "origin" : remotes[0];
+        }
+      }
+
+      if (!remoteName) {
+        // Still update diff summary so client sees the committed state
+        const summaryAfterCommit = await this.getSessionDiffSummary(params.sessionId);
+        await this.emitDiffUpdatedEvent(params.sessionId, summaryAfterCommit, clientActionId);
+        throw new KotoTransportError(
+          createKotoError(
+            "conflict",
+            `Committed ${commitSha.slice(0, 7)}, but no Git remote is configured to push`,
+            false,
+            {
+              reason: "no_remote",
+              commitSha,
+              branch: currentBranch,
+            },
+          ),
+        );
+      }
+
+      const upstreamCheck = await this.runGit(
+        repo.repoRoot,
+        ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+        { allowExitCodes: [0, 128] },
+      );
+      const pushArgs =
+        upstreamCheck.exitCode === 0
+          ? ["push", remoteName, targetBranch]
+          : ["push", "-u", remoteName, targetBranch];
+
+      const pushRes = await this.runGit(repo.repoRoot, pushArgs, {
+        allowExitCodes: [0, 1, 128],
+      });
+      if (pushRes.exitCode !== 0) {
+        const summaryAfterCommit = await this.getSessionDiffSummary(params.sessionId);
+        await this.emitDiffUpdatedEvent(params.sessionId, summaryAfterCommit, clientActionId);
+        const rawErr = (pushRes.stderr || pushRes.stdout).trim();
+        const isRejected = /rejected|non-fast-forward|fetch first|failed to push some refs/i.test(
+          rawErr,
+        );
+        throw new KotoTransportError(
+          createKotoError(
+            "conflict",
+            `Committed ${commitSha.slice(0, 7)}, but push to ${remoteName}/${targetBranch} failed: ${rawErr || "unknown git push error"}`,
+            false,
+            {
+              reason: isRejected ? "push_rejected" : "push_failed",
+              commitSha,
+              branch: currentBranch,
+              remote: remoteName,
+              stderr: rawErr,
+            },
+          ),
+        );
+      }
+
+      pushed = true;
+      upstream = `${remoteName}/${targetBranch}`;
+      const combinedOut = [pushRes.stdout.trim(), pushRes.stderr.trim()]
+        .filter((s) => s.length > 0)
+        .join("\n");
+      if (combinedOut.length > 0) {
+        pushOutput = combinedOut;
+      }
+    }
+
+    const summary = await this.getSessionDiffSummary(params.sessionId);
+    const eventFrame = await this.emitDiffUpdatedEvent(params.sessionId, summary, clientActionId);
+
+    const result = sessionGitCommitPushResultSchema.parse({
+      sessionId: params.sessionId,
+      branch: currentBranch,
+      commitSha,
+      commitMessage: message,
+      stagedFilesCount: stagedFiles.length,
+      pushed,
+      ...(remoteName !== undefined ? { remote: remoteName } : {}),
+      ...(upstream !== undefined ? { upstream } : {}),
+      ...(pushOutput !== undefined ? { pushOutput } : {}),
+      summary,
+      epochId: this.store.getEpochId(),
+      sessionSeq: eventFrame.seq,
+    });
+
+    this.store.saveClientAction(clientActionId, "session.git.commit_push", result);
+    return result;
+  }
+
+  async checkoutBranch(
+    params: SessionGitCheckoutParams,
+    clientActionId: string,
+  ): Promise<SessionGitCheckoutResult> {
+    const cached = this.store.getCachedClientAction(clientActionId, "session.git.checkout");
+    if (cached !== null) {
+      return sessionGitCheckoutResultSchema.parse(cached);
+    }
+
+    const targetBranch = params.branch.trim();
+    if (targetBranch.length === 0 || targetBranch.startsWith("-") || /\s|\0/.test(targetBranch)) {
+      throw new KotoTransportError(
+        createKotoError("invalid_request", `Invalid branch name "${params.branch}"`, false, {
+          branch: params.branch,
+        }),
+      );
+    }
+
+    const { cwd } = this.resolveSessionWorkingDirectory(params.sessionId);
+    const repo = await this.inspectRepo(cwd);
+    if (!repo.isGitRepository) {
+      throw new KotoTransportError(
+        createKotoError(
+          "invalid_request",
+          "Session working directory is not a Git repository",
+          false,
+          { sessionId: params.sessionId, cwd },
+        ),
+      );
+    }
+
+    const previousBranch = repo.branch;
+    const checkoutArgs = params.createBranch
+      ? ["checkout", "-b", targetBranch]
+      : ["checkout", targetBranch];
+    const checkoutRes = await this.runGit(repo.repoRoot, checkoutArgs, {
+      allowExitCodes: [0, 1, 128],
+    });
+    if (checkoutRes.exitCode !== 0) {
+      throw new KotoTransportError(
+        createKotoError(
+          "conflict",
+          checkoutRes.stderr.trim() ||
+            checkoutRes.stdout.trim() ||
+            `Failed to checkout branch "${targetBranch}"`,
+          false,
+          {
+            reason: "checkout_failed",
+            branch: targetBranch,
+            stderr: checkoutRes.stderr.trim(),
+          },
+        ),
+      );
+    }
+
+    const updated = this.store.updateSession(
+      params.sessionId,
+      { branch: targetBranch },
+      { emitMachineEvent: true },
+    );
+    if (updated.machineEvent !== undefined) {
+      this.onMachineEvent?.(updated.machineEvent);
+    }
+
+    const summary = await this.getSessionDiffSummary(params.sessionId);
+    const sessionEvent = await this.emitDiffUpdatedEvent(params.sessionId, summary, clientActionId);
+
+    const result = sessionGitCheckoutResultSchema.parse({
+      sessionId: params.sessionId,
+      cwd,
+      ...(previousBranch !== undefined ? { previousBranch } : {}),
+      branch: targetBranch,
+      summary,
+      epochId: this.store.getEpochId(),
+      machineSeq: this.store.getLatestSeq(),
+      sessionSeq: sessionEvent.seq,
+    });
+
+    this.store.saveClientAction(clientActionId, "session.git.checkout", result);
     return result;
   }
 }

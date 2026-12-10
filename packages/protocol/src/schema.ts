@@ -16,6 +16,10 @@ import {
   sessionDiffPatchResultSchema,
   sessionDiffSummaryParamsSchema,
   sessionDiffSummaryResultSchema,
+  sessionGitCheckoutParamsSchema,
+  sessionGitCheckoutResultSchema,
+  sessionGitCommitPushParamsSchema,
+  sessionGitCommitPushResultSchema,
   sessionGitFileActionParamsSchema,
   sessionGitFileActionResultSchema,
 } from "./diff.ts";
@@ -43,7 +47,12 @@ import {
   machineConfigUpdateResultSchema,
   machineConfigViewSchema,
   machineDirectorySnapshotSchema,
+  machineEphemeralEventTypeSchema,
   machineEventTypeSchema,
+  machineMetricsSnapshotSchema,
+  machineMetricsSubscribeParamsSchema,
+  machineMetricsSubscribeResultSchema,
+  machineMetricsUnsubscribeResultSchema,
   machineStateSchema,
   machineStatusChangedPayloadSchema,
   machineStatusResultSchema,
@@ -51,6 +60,7 @@ import {
   machineSubscribeAckResultSchema,
   machineSubscribeModeSchema,
   projectListResultSchema,
+  projectQuickScriptSchema,
   projectRegisteredPayloadSchema,
   projectRegisterParamsSchema,
   projectRegisterResultSchema,
@@ -58,6 +68,10 @@ import {
   projectRemoveParamsSchema,
   projectRemoveResultSchema,
   projectSchema,
+  projectScriptRunParamsSchema,
+  projectScriptRunResultSchema,
+  projectScriptsUpdateParamsSchema,
+  projectScriptsUpdateResultSchema,
   projectUpdatedPayloadSchema,
   projectUpdateParamsSchema,
   projectUpdateResultSchema,
@@ -178,6 +192,8 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(machineSubscribeModeSchema, { id: "MachineSubscribeMode" });
   registry.add(resyncReasonSchema, { id: "ResyncReason" });
   registry.add(machineEventTypeSchema, { id: "MachineEventType" });
+  registry.add(machineEphemeralEventTypeSchema, { id: "MachineEphemeralEventType" });
+  registry.add(projectQuickScriptSchema, { id: "ProjectQuickScript" });
   registry.add(kotoErrorCodeSchema, { id: "KotoErrorCode" });
   registry.add(kotoErrorSchema, { id: "KotoError" });
   registry.add(helloFrameSchema, { id: "HelloFrame" });
@@ -211,6 +227,14 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(machineConfigUpdateParamsSchema, { id: "MachineConfigUpdateParams" });
   registry.add(machineConfigUpdateResultSchema, { id: "MachineConfigUpdateResult" });
   registry.add(machineSubscribeAckResultSchema, { id: "MachineSubscribeAckResult" });
+  registry.add(projectScriptsUpdateParamsSchema, { id: "ProjectScriptsUpdateParams" });
+  registry.add(projectScriptsUpdateResultSchema, { id: "ProjectScriptsUpdateResult" });
+  registry.add(projectScriptRunParamsSchema, { id: "ProjectScriptRunParams" });
+  registry.add(projectScriptRunResultSchema, { id: "ProjectScriptRunResult" });
+  registry.add(machineMetricsSnapshotSchema, { id: "MachineMetricsSnapshot" });
+  registry.add(machineMetricsSubscribeParamsSchema, { id: "MachineMetricsSubscribeParams" });
+  registry.add(machineMetricsSubscribeResultSchema, { id: "MachineMetricsSubscribeResult" });
+  registry.add(machineMetricsUnsubscribeResultSchema, { id: "MachineMetricsUnsubscribeResult" });
   registry.add(interactionModeSchema, { id: "InteractionMode" });
   registry.add(harnessIdSchema, { id: "HarnessId" });
   registry.add(sessionOriginSchema, { id: "SessionOrigin" });
@@ -318,6 +342,10 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(sessionDiffPatchResultSchema, { id: "SessionDiffPatchResult" });
   registry.add(sessionGitFileActionParamsSchema, { id: "SessionGitFileActionParams" });
   registry.add(sessionGitFileActionResultSchema, { id: "SessionGitFileActionResult" });
+  registry.add(sessionGitCommitPushParamsSchema, { id: "SessionGitCommitPushParams" });
+  registry.add(sessionGitCommitPushResultSchema, { id: "SessionGitCommitPushResult" });
+  registry.add(sessionGitCheckoutParamsSchema, { id: "SessionGitCheckoutParams" });
+  registry.add(sessionGitCheckoutResultSchema, { id: "SessionGitCheckoutResult" });
   registry.add(ptyEventTypeSchema, { id: "PtyEventType" });
   registry.add(ptyCloseReasonSchema, { id: "PtyCloseReason" });
   registry.add(ptySpawnParamsSchema, { id: "PtySpawnParams" });

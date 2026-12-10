@@ -54,6 +54,23 @@ export const MACHINE_EVENT_TYPES = [
 export const machineEventTypeSchema = z.enum(MACHINE_EVENT_TYPES);
 export type MachineEventType = z.infer<typeof machineEventTypeSchema>;
 
+export const MACHINE_EPHEMERAL_EVENT_TYPES = ["machine.metrics.updated"] as const;
+export const machineEphemeralEventTypeSchema = z.enum(MACHINE_EPHEMERAL_EVENT_TYPES);
+export type MachineEphemeralEventType = z.infer<typeof machineEphemeralEventTypeSchema>;
+
+export const MACHINE_METRICS_MIN_INTERVAL_MS = 2_000 as const;
+export const MACHINE_METRICS_MAX_INTERVAL_MS = 3_000 as const;
+export const MACHINE_METRICS_DEFAULT_INTERVAL_MS = 2_500 as const;
+
+export const projectQuickScriptSchema = z.object({
+  scriptId: nonEmptyString,
+  name: nonEmptyString,
+  command: nonEmptyString,
+  workingDirectory: nonEmptyString.optional(),
+  timeoutMs: positiveInt.optional(),
+});
+export type ProjectQuickScript = z.infer<typeof projectQuickScriptSchema>;
+
 export const machineStateSchema = z.object({
   machineId: nonEmptyString,
   name: nonEmptyString,
@@ -80,6 +97,7 @@ export const projectSchema = z.object({
   defaultBranch: nonEmptyString.optional(),
   maxRuntimeMode: runtimeModeSchema.optional(),
   worktreeSetupCommand: nonEmptyString.optional(),
+  quickScripts: z.array(projectQuickScriptSchema).optional(),
   createdAt: isoTimestamp,
   updatedAt: isoTimestamp,
 });
@@ -146,6 +164,7 @@ export const projectRegisterParamsSchema = z.object({
   name: nonEmptyString.optional(),
   maxRuntimeMode: runtimeModeSchema.optional(),
   worktreeSetupCommand: nonEmptyString.optional(),
+  quickScripts: z.array(projectQuickScriptSchema).optional(),
 });
 export type ProjectRegisterParams = z.infer<typeof projectRegisterParamsSchema>;
 
@@ -161,6 +180,7 @@ export const projectUpdateParamsSchema = z.object({
   name: nonEmptyString.optional(),
   maxRuntimeMode: runtimeModeSchema.optional(),
   worktreeSetupCommand: z.string().optional(),
+  quickScripts: z.array(projectQuickScriptSchema).optional(),
 });
 export type ProjectUpdateParams = z.infer<typeof projectUpdateParamsSchema>;
 
@@ -228,3 +248,82 @@ export const machineSubscribeAckResultSchema = z.object({
   replayCount: nonNegativeInt.optional(),
 });
 export type MachineSubscribeAckResult = z.infer<typeof machineSubscribeAckResultSchema>;
+
+export const projectScriptsUpdateParamsSchema = z.object({
+  projectId: nonEmptyString,
+  scripts: z.array(projectQuickScriptSchema),
+});
+export type ProjectScriptsUpdateParams = z.infer<typeof projectScriptsUpdateParamsSchema>;
+
+export const projectScriptsUpdateResultSchema = z.object({
+  project: projectSchema,
+  epochId: nonEmptyString,
+  machineSeq: nonNegativeInt,
+});
+export type ProjectScriptsUpdateResult = z.infer<typeof projectScriptsUpdateResultSchema>;
+
+export const projectScriptRunParamsSchema = z.object({
+  projectId: nonEmptyString,
+  scriptId: nonEmptyString,
+  sessionId: nonEmptyString.optional(),
+  timeoutMs: positiveInt.optional(),
+});
+export type ProjectScriptRunParams = z.infer<typeof projectScriptRunParamsSchema>;
+
+export const projectScriptRunResultSchema = z.object({
+  projectId: nonEmptyString,
+  scriptId: nonEmptyString,
+  name: nonEmptyString,
+  command: nonEmptyString,
+  cwd: nonEmptyString,
+  exitCode: z.number().int().optional(),
+  signal: nonEmptyString.optional(),
+  stdout: z.string(),
+  stderr: z.string(),
+  timedOut: z.boolean(),
+  truncated: z.boolean(),
+  durationMs: nonNegativeInt,
+  startedAt: isoTimestamp,
+  completedAt: isoTimestamp,
+});
+export type ProjectScriptRunResult = z.infer<typeof projectScriptRunResultSchema>;
+
+export const machineMetricsSnapshotSchema = z.object({
+  machineId: nonEmptyString,
+  cpuUsagePercent: z.number().min(0).max(100),
+  cpuCoreCount: positiveInt,
+  loadAverage1m: z.number().nonnegative().optional(),
+  memoryUsedBytes: nonNegativeInt,
+  memoryTotalBytes: positiveInt,
+  memoryUsagePercent: z.number().min(0).max(100),
+  diskUsedBytes: nonNegativeInt,
+  diskTotalBytes: positiveInt,
+  diskUsagePercent: z.number().min(0).max(100),
+  diskMountPath: nonEmptyString,
+  sampledAt: isoTimestamp,
+});
+export type MachineMetricsSnapshot = z.infer<typeof machineMetricsSnapshotSchema>;
+
+export const machineMetricsSubscribeParamsSchema = z.object({
+  intervalMs: z
+    .number()
+    .int()
+    .min(MACHINE_METRICS_MIN_INTERVAL_MS)
+    .max(MACHINE_METRICS_MAX_INTERVAL_MS)
+    .optional(),
+});
+export type MachineMetricsSubscribeParams = z.infer<typeof machineMetricsSubscribeParamsSchema>;
+
+export const machineMetricsSubscribeResultSchema = z.object({
+  subscribed: z.boolean(),
+  intervalMs: positiveInt,
+  activeSubscribers: nonNegativeInt,
+  initialSnapshot: machineMetricsSnapshotSchema.optional(),
+});
+export type MachineMetricsSubscribeResult = z.infer<typeof machineMetricsSubscribeResultSchema>;
+
+export const machineMetricsUnsubscribeResultSchema = z.object({
+  subscribed: z.boolean(),
+  activeSubscribers: nonNegativeInt,
+});
+export type MachineMetricsUnsubscribeResult = z.infer<typeof machineMetricsUnsubscribeResultSchema>;

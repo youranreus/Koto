@@ -513,3 +513,83 @@ private func makeTestSession(
     )
     #expect(uploadingGate.canSend == false)
 }
+
+@Test func sessionTelemetryPresentationGatesTodoAndQuotaByHarnessCapabilities() {
+    let capsWithoutPlan = KotoHarnessCapabilities(
+        resumeSession: true,
+        loadSession: false,
+        listSessions: false,
+        cancelTurn: true,
+        steerTurn: false,
+        requestPermission: true,
+        thinkingStream: false,
+        planStream: false,
+        diffStream: false,
+        imageInput: false,
+        embeddedContext: false,
+        rewindCheckpoint: false
+    )
+    let capsWithPlan = KotoHarnessCapabilities(
+        resumeSession: true,
+        loadSession: false,
+        listSessions: false,
+        cancelTurn: true,
+        steerTurn: true,
+        requestPermission: true,
+        thinkingStream: true,
+        planStream: true,
+        diffStream: true,
+        imageInput: true,
+        embeddedContext: true,
+        rewindCheckpoint: false
+    )
+
+    var detail = SessionDetailState(sessionId: "s-1")
+    detail.latestPlan = KotoSessionPlanUpdatedPayload(
+        sessionId: "s-1",
+        turnId: "t-1",
+        explanation: "Implementing popover",
+        steps: [
+            KotoSessionPlanStep(step: "Add protocol", status: .completed),
+            KotoSessionPlanStep(step: "Build UI", status: .inProgress),
+        ],
+        updatedAt: "2026-12-10T10:00:00.000Z"
+    )
+
+    // Harness without planStream hides Todo gracefully even if stale plan exists
+    let hidden = KotoSessionTelemetryPresentation.build(capabilities: capsWithoutPlan, detail: detail)
+    #expect(hidden.showsTodoSection == false)
+    #expect(hidden.showsContextOrQuotaSection == false)
+
+    // Harness with planStream and telemetry shows both sections cleanly
+    detail.latestTelemetry = KotoSessionTelemetryUpdatedPayload(
+        sessionId: "s-1",
+        turnId: "t-1",
+        tokenUsage: KotoSessionTokenUsage(
+            totalTokens: 50_000,
+            inputTokens: 42_000,
+            cachedInputTokens: 10_000,
+            outputTokens: 8_000,
+            reasoningOutputTokens: nil,
+            modelContextWindow: 200_000
+        ),
+        quota: KotoSessionQuotaTelemetry(
+            limitId: "primary",
+            limitName: "5h Window",
+            planType: "Pro",
+            primary: KotoSessionRateLimitWindow(usedPercent: 35, windowDurationMins: 300, resetsAt: nil),
+            secondary: nil
+        ),
+        updatedAt: "2026-12-10T10:01:00.000Z"
+    )
+
+    let visible = KotoSessionTelemetryPresentation.build(capabilities: capsWithPlan, detail: detail)
+    #expect(visible.showsTodoSection == true)
+    #expect(visible.completedTodoCount == 1)
+    #expect(visible.todoSteps.count == 2)
+    #expect(visible.showsContextOrQuotaSection == true)
+    #expect(visible.contextUsage?.usedFraction == 0.25)
+    #expect(visible.contextUsage?.summaryText == "50.0K / 200.0K (25%)")
+    #expect(KotoMetricsByteFormatter.format(bytes: 8_589_934_592) == "8.0 GB")
+    #expect(KotoMetricsByteFormatter.format(bytes: 536_870_912) == "512 MB")
+}
