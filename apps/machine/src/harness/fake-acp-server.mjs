@@ -121,6 +121,95 @@ async function handlePrompt(id, params) {
       return;
     }
 
+    if (promptText.includes("PERMISSION_TWICE")) {
+      const options = [
+        { optionId: "allow_once", name: "Allow Once", kind: "allow_once" },
+        { optionId: "allow_always", name: "Allow Always", kind: "allow_always" },
+        { optionId: "reject_once", name: "Reject", kind: "reject_once" },
+      ];
+      const first = await requestClient("session/request_permission", {
+        sessionId,
+        toolCall: {
+          toolCallId: "perm-twice-1",
+          title: "Run shell command",
+          kind: "execute",
+          status: "pending",
+          rawInput: { command: "echo step-1" },
+        },
+        options,
+      });
+      const second = await requestClient("session/request_permission", {
+        sessionId,
+        toolCall: {
+          toolCallId: "perm-twice-2",
+          title: "Run shell command",
+          kind: "execute",
+          status: "pending",
+          rawInput: { command: "echo step-2" },
+        },
+        options,
+      });
+      const fmt = (d) =>
+        d?.outcome?.outcome === "selected" ? `selected:${d.outcome.optionId}` : "cancelled";
+      sendUpdate(sessionId, {
+        sessionUpdate: "agent_message_chunk",
+        content: {
+          type: "text",
+          text: `PERMISSION_1=${fmt(first)};PERMISSION_2=${fmt(second)}`,
+        },
+      });
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+      return;
+    }
+
+    if (promptText.includes("CRASH_DURING_PERMISSION")) {
+      void requestClient("session/request_permission", {
+        sessionId,
+        toolCall: {
+          toolCallId: "perm-crash-1",
+          title: "Dangerous command",
+          kind: "execute",
+          status: "pending",
+          rawInput: { command: "crash" },
+        },
+        options: [
+          { optionId: "allow_once", name: "Allow Once", kind: "allow_once" },
+          { optionId: "reject_once", name: "Reject", kind: "reject_once" },
+        ],
+      });
+      await sleep(150);
+      process.exit(42);
+      return;
+    }
+
+    if (promptText.includes("ELICITATION")) {
+      const resp = await requestClient("elicitation/create", {
+        sessionId,
+        title: "Choose deployment target",
+        message: "Select target environment and confirm",
+        requestedSchema: {
+          type: "object",
+          properties: {
+            env: { type: "string", enum: ["staging", "production"] },
+          },
+          required: ["env"],
+        },
+        options: [
+          { optionId: "staging", name: "Staging", kind: "choice" },
+          { optionId: "production", name: "Production", kind: "choice" },
+        ],
+      });
+      sendUpdate(sessionId, {
+        sessionUpdate: "agent_message_chunk",
+        content: {
+          type: "text",
+          text: `ELICITATION_OUTCOME=${JSON.stringify(resp)}`,
+        },
+      });
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+      return;
+    }
+
     if (promptText.includes("PERMISSION")) {
       const decision = await requestClient("session/request_permission", {
         sessionId,
@@ -133,6 +222,7 @@ async function handlePrompt(id, params) {
         },
         options: [
           { optionId: "allow_once", name: "Allow Once", kind: "allow_once" },
+          { optionId: "allow_always", name: "Allow Always", kind: "allow_always" },
           { optionId: "reject_once", name: "Reject", kind: "reject_once" },
         ],
       });

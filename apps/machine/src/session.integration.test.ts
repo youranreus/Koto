@@ -493,7 +493,7 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
     const { projectDir, daemon, discovery } = await startFakeAcpDaemon({
       sessionMaxCatchupLag: 2,
       onPermissionRequest: async (_sessionId, _turnId, req) => {
-        permissionRequests.push(req.toolCall.toolCallId);
+        permissionRequests.push(req.toolCall?.toolCallId ?? "unknown");
         return { outcome: "selected", optionId: "allow_once" };
       },
     });
@@ -1049,12 +1049,34 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
       promptMeta: { interactionMode: "plan", runtimeMode: "auto" },
     });
 
-    // Verify permission fallback fails closed (reject_once) even under runtimeMode: "auto"
+    // Verify permission request suspends even under runtimeMode: "auto" and declines when rejected by client
     const permPrompt = (await client.mux.request(
       "session.prompt",
       { sessionId, prompt: "PERMISSION" },
       { clientActionId: "meta-prompt-2" },
     )) as SessionPromptResult;
+    await waitFor(() =>
+      events.some(
+        (e) =>
+          e.event === "session.runtime_request.created" &&
+          e.payload.turnId === permPrompt.turn.turnId,
+      ),
+    );
+    const createdEv = events.find(
+      (e) =>
+        e.event === "session.runtime_request.created" &&
+        e.payload.turnId === permPrompt.turn.turnId,
+    );
+    const reqObj = createdEv?.payload.request as { requestId: string };
+    await client.mux.request(
+      "session.runtime_request.respond",
+      {
+        sessionId,
+        requestId: reqObj.requestId,
+        decision: "decline",
+      },
+      { clientActionId: "meta-decline-1" },
+    );
     await waitFor(() =>
       events.some(
         (e) => e.event === "session.turn.completed" && e.payload.turnId === permPrompt.turn.turnId,

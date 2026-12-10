@@ -38,6 +38,9 @@ import {
   projectRemoveParamsSchema,
   projectRemoveResultSchema,
   projectSchema,
+  projectUpdatedPayloadSchema,
+  projectUpdateParamsSchema,
+  projectUpdateResultSchema,
   resyncReasonSchema,
   resyncRequiredPayloadSchema,
   runtimeModeSchema,
@@ -47,6 +50,11 @@ import {
   codingSessionStatusSchema,
   harnessCapabilitiesSchema,
   harnessIdSchema,
+  runtimeRequestDecisionSchema,
+  runtimeRequestKindSchema,
+  runtimeRequestOptionSchema,
+  runtimeRequestSchema,
+  runtimeRequestStatusSchema,
   sessionAssistantMessagePayloadSchema,
   sessionCancelParamsSchema,
   sessionCancelResultSchema,
@@ -64,8 +72,17 @@ import {
   sessionPromptParamsSchema,
   sessionPromptResultSchema,
   sessionResyncRequiredPayloadSchema,
+  sessionRuntimeRequestCreatedPayloadSchema,
+  sessionRuntimeRequestListParamsSchema,
+  sessionRuntimeRequestListResultSchema,
+  sessionRuntimeRequestResolvedPayloadSchema,
+  sessionRuntimeRequestRespondParamsSchema,
+  sessionRuntimeRequestRespondResultSchema,
   sessionSnapshotParamsSchema,
   sessionSnapshotSchema,
+  sessionStrategyUpdatedPayloadSchema,
+  sessionStrategyUpdateParamsSchema,
+  sessionStrategyUpdateResultSchema,
   sessionSubscribeAckResultSchema,
   sessionThinkingPayloadSchema,
   sessionToolCallPayloadSchema,
@@ -113,10 +130,13 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(resyncRequiredPayloadSchema, { id: "ResyncRequiredPayload" });
   registry.add(daemonDiscoveryInfoSchema, { id: "DaemonDiscoveryInfo" });
   registry.add(projectRegisteredPayloadSchema, { id: "ProjectRegisteredPayload" });
+  registry.add(projectUpdatedPayloadSchema, { id: "ProjectUpdatedPayload" });
   registry.add(projectRemovedPayloadSchema, { id: "ProjectRemovedPayload" });
   registry.add(machineStatusChangedPayloadSchema, { id: "MachineStatusChangedPayload" });
   registry.add(projectRegisterParamsSchema, { id: "ProjectRegisterParams" });
   registry.add(projectRegisterResultSchema, { id: "ProjectRegisterResult" });
+  registry.add(projectUpdateParamsSchema, { id: "ProjectUpdateParams" });
+  registry.add(projectUpdateResultSchema, { id: "ProjectUpdateResult" });
   registry.add(projectListResultSchema, { id: "ProjectListResult" });
   registry.add(projectRemoveParamsSchema, { id: "ProjectRemoveParams" });
   registry.add(projectRemoveResultSchema, { id: "ProjectRemoveResult" });
@@ -132,12 +152,17 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(codingSessionStatusSchema, { id: "CodingSessionStatus" });
   registry.add(turnStatusSchema, { id: "TurnStatus" });
   registry.add(toolCallStatusSchema, { id: "ToolCallStatus" });
+  registry.add(runtimeRequestKindSchema, { id: "RuntimeRequestKind" });
+  registry.add(runtimeRequestStatusSchema, { id: "RuntimeRequestStatus" });
+  registry.add(runtimeRequestDecisionSchema, { id: "RuntimeRequestDecision" });
   registry.add(sessionEventTypeSchema, { id: "SessionEventType" });
   registry.add(sessionEphemeralEventTypeSchema, { id: "SessionEphemeralEventType" });
   registry.add(harnessCapabilitiesSchema, { id: "HarnessCapabilities" });
   registry.add(codingSessionSchema, { id: "CodingSession" });
   registry.add(sessionTurnSchema, { id: "SessionTurn" });
   registry.add(toolCallSummarySchema, { id: "ToolCallSummary" });
+  registry.add(runtimeRequestOptionSchema, { id: "RuntimeRequestOption" });
+  registry.add(runtimeRequestSchema, { id: "RuntimeRequest" });
   registry.add(turnDraftSnapshotPayloadSchema, { id: "TurnDraftSnapshotPayload" });
   registry.add(turnStreamDeltaPayloadSchema, { id: "TurnStreamDeltaPayload" });
   registry.add(turnToolCallDeltaPayloadSchema, { id: "TurnToolCallDeltaPayload" });
@@ -149,6 +174,13 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(sessionAssistantMessagePayloadSchema, { id: "SessionAssistantMessagePayload" });
   registry.add(sessionThinkingPayloadSchema, { id: "SessionThinkingPayload" });
   registry.add(sessionToolCallPayloadSchema, { id: "SessionToolCallPayload" });
+  registry.add(sessionRuntimeRequestCreatedPayloadSchema, {
+    id: "SessionRuntimeRequestCreatedPayload",
+  });
+  registry.add(sessionRuntimeRequestResolvedPayloadSchema, {
+    id: "SessionRuntimeRequestResolvedPayload",
+  });
+  registry.add(sessionStrategyUpdatedPayloadSchema, { id: "SessionStrategyUpdatedPayload" });
   registry.add(sessionTurnEndedPayloadSchema, { id: "SessionTurnEndedPayload" });
   registry.add(sessionHarnessLifecyclePayloadSchema, { id: "SessionHarnessLifecyclePayload" });
   registry.add(sessionSnapshotSchema, { id: "SessionSnapshot" });
@@ -165,6 +197,20 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(sessionCancelParamsSchema, { id: "SessionCancelParams" });
   registry.add(sessionCancelResultSchema, { id: "SessionCancelResult" });
   registry.add(sessionSnapshotParamsSchema, { id: "SessionSnapshotParams" });
+  registry.add(sessionRuntimeRequestRespondParamsSchema, {
+    id: "SessionRuntimeRequestRespondParams",
+  });
+  registry.add(sessionRuntimeRequestRespondResultSchema, {
+    id: "SessionRuntimeRequestRespondResult",
+  });
+  registry.add(sessionRuntimeRequestListParamsSchema, {
+    id: "SessionRuntimeRequestListParams",
+  });
+  registry.add(sessionRuntimeRequestListResultSchema, {
+    id: "SessionRuntimeRequestListResult",
+  });
+  registry.add(sessionStrategyUpdateParamsSchema, { id: "SessionStrategyUpdateParams" });
+  registry.add(sessionStrategyUpdateResultSchema, { id: "SessionStrategyUpdateResult" });
 
   const exported = z.toJSONSchema(registry, {
     uri: (id) => `#/$defs/${id}`,

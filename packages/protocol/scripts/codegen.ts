@@ -115,6 +115,9 @@ function toCamelCase(raw: string): string {
     throw new Error(`Cannot convert empty string to Swift identifier`);
   }
   const [first, ...rest] = parts;
+  if (rest.length === 0 && first !== undefined && /^[a-z][a-zA-Z0-9]*$/.test(first)) {
+    return escapeSwiftIdentifier(first);
+  }
   const camel =
     (first ?? "").toLowerCase() +
     rest.map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase()).join("");

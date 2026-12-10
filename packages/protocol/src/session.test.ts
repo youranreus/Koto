@@ -8,6 +8,10 @@ import {
   harnessCapabilitiesSchema,
   harnessIdSchema,
   interactionModeSchema,
+  runtimeRequestDecisionSchema,
+  runtimeRequestKindSchema,
+  runtimeRequestSchema,
+  runtimeRequestStatusSchema,
   sessionCancelParamsSchema,
   sessionCancelResultSchema,
   sessionCreateParamsSchema,
@@ -18,7 +22,10 @@ import {
   sessionPromptParamsSchema,
   sessionPromptResultSchema,
   sessionResyncRequiredPayloadSchema,
+  sessionRuntimeRequestRespondParamsSchema,
+  sessionRuntimeRequestRespondResultSchema,
   sessionSnapshotSchema,
+  sessionStrategyUpdateParamsSchema,
   sessionSubscribeAckResultSchema,
   toolCallStatusSchema,
   turnDraftSnapshotPayloadSchema,
@@ -77,6 +84,7 @@ describe("@koto/protocol Coding Session, strategy, and streaming schemas", () =>
       capabilities: caps,
       sessionSeq: 0,
       queuedTurnCount: 0,
+      pendingRuntimeRequestCount: 0,
       harnessLoaded: true,
       createdAt: "2026-12-10T10:00:00.000Z",
       updatedAt: "2026-12-10T10:00:00.000Z",
@@ -172,5 +180,70 @@ describe("@koto/protocol Coding Session, strategy, and streaming schemas", () =>
       });
       expect(resync.latestSessionSeq).toBe(parsed.sessionSeq);
     }
+  });
+
+  it("validates Runtime Request entities, decisions, and respond/strategy RPC schemas", () => {
+    expect(runtimeRequestKindSchema.parse("permission")).toBe("permission");
+    expect(runtimeRequestKindSchema.parse("elicitation")).toBe("elicitation");
+    expect(runtimeRequestStatusSchema.parse("pending")).toBe("pending");
+    expect(runtimeRequestStatusSchema.parse("resolved")).toBe("resolved");
+    expect(runtimeRequestStatusSchema.parse("cancelled")).toBe("cancelled");
+    expect(runtimeRequestDecisionSchema.parse("accept")).toBe("accept");
+    expect(runtimeRequestDecisionSchema.parse("acceptForSession")).toBe("acceptForSession");
+    expect(runtimeRequestDecisionSchema.parse("acceptAlways")).toBe("acceptAlways");
+    expect(runtimeRequestDecisionSchema.parse("decline")).toBe("decline");
+
+    const req = runtimeRequestSchema.parse({
+      requestId: "rr-1",
+      sessionId: "sess-1",
+      turnId: "turn-1",
+      kind: "elicitation",
+      status: "pending",
+      title: "Select target environment",
+      message: "Which environment should be deployed?",
+      options: [
+        { optionId: "staging", name: "Staging", kind: "choice" },
+        { optionId: "prod", name: "Production", kind: "choice" },
+      ],
+      requestedSchema: {
+        type: "object",
+        properties: { env: { type: "string" } },
+      },
+      createdAt: "2026-12-10T10:02:00.000Z",
+    });
+    expect(req.kind).toBe("elicitation");
+
+    const respondParams = sessionRuntimeRequestRespondParamsSchema.parse({
+      sessionId: "sess-1",
+      requestId: "rr-1",
+      decision: "acceptForSession",
+      selectedOptionId: "staging",
+      responsePayload: { env: "staging" },
+    });
+    expect(respondParams.decision).toBe("acceptForSession");
+
+    const respondResult = sessionRuntimeRequestRespondResultSchema.parse({
+      sessionId: "sess-1",
+      request: {
+        ...req,
+        status: "resolved",
+        decision: "acceptForSession",
+        selectedOptionId: "staging",
+        responsePayload: { env: "staging" },
+        resolvedByClientActionId: "act-rr-1",
+        resolutionReason: "user_decision",
+        resolvedAt: "2026-12-10T10:02:05.000Z",
+      },
+      epochId: "epoch-1",
+      sessionSeq: 9,
+    });
+    expect(respondResult.request.status).toBe("resolved");
+
+    const strategyParams = sessionStrategyUpdateParamsSchema.parse({
+      sessionId: "sess-1",
+      runtimeMode: "auto-accept-edits",
+      interactionMode: "plan",
+    });
+    expect(strategyParams.runtimeMode).toBe("auto-accept-edits");
   });
 });

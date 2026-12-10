@@ -17,10 +17,19 @@ import {
   type Project,
   projectSchema,
   type RuntimeMode,
+  type RuntimeRequest,
+  type RuntimeRequestDecision,
+  type RuntimeRequestKind,
+  type RuntimeRequestOption,
+  type RuntimeRequestStatus,
+  runtimeRequestSchema,
   type SessionEventType,
   type SessionOrigin,
+  type SessionRuntimeRequestRespondResult,
   type SessionTurn,
+  sessionRuntimeRequestRespondResultSchema,
   sessionTurnSchema,
+  type ToolCallSummary,
   type TurnStatus,
 } from "@koto/protocol";
 import {
@@ -33,7 +42,7 @@ import {
 } from "@koto/transport";
 import { createDiskSpaceGuard, type DiskSpaceCheckOptions } from "./fs-atomic.ts";
 
-export const MACHINE_DB_SCHEMA_VERSION = 2;
+export const MACHINE_DB_SCHEMA_VERSION = 3;
 export const CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 export interface MachineStoreOptions {
@@ -52,6 +61,7 @@ interface ProjectRow {
   name: string;
   repo_identity: string | null;
   default_branch: string | null;
+  max_runtime_mode: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -88,6 +98,7 @@ interface CodingSessionRow {
   latest_session_seq: number;
   active_turn_id: string | null;
   queued_turn_count: number;
+  pending_runtime_request_count: number;
   harness_loaded: number;
   created_at: string;
   updated_at: string;
@@ -108,6 +119,70 @@ interface SessionTurnRow {
   started_at: string | null;
   completed_at: string | null;
   queue_order: number;
+}
+
+interface RuntimeRequestRow {
+  request_id: string;
+  session_id: string;
+  turn_id: string;
+  kind: string;
+  status: string;
+  title: string;
+  message: string | null;
+  tool_call_json: string | null;
+  options_json: string;
+  requested_schema_json: string | null;
+  decision: string | null;
+  selected_option_id: string | null;
+  response_payload_json: string | null;
+  resolved_by_client_action_id: string | null;
+  resolution_reason: string | null;
+  created_at: string;
+  resolved_at: string | null;
+}
+
+export interface CreateRuntimeRequestInput {
+  readonly requestId?: string;
+  readonly sessionId: string;
+  readonly turnId: string;
+  readonly kind: RuntimeRequestKind;
+  readonly title: string;
+  readonly message?: string;
+  readonly toolCall?: ToolCallSummary;
+  readonly options: readonly RuntimeRequestOption[];
+  readonly requestedSchema?: JsonObject;
+}
+
+export interface CreateRuntimeRequestOutcome {
+  readonly request: RuntimeRequest;
+  readonly session: CodingSession;
+  readonly sessionEvent: EventFrame;
+  readonly machineEvent: EventFrame;
+}
+
+export interface ResolveRuntimeRequestCasInput {
+  readonly sessionId: string;
+  readonly requestId: string;
+  readonly decision: RuntimeRequestDecision;
+  readonly selectedOptionId?: string;
+  readonly responsePayload?: JsonObject;
+  readonly resolutionReason: string;
+  readonly clientActionId?: string;
+}
+
+export interface ResolveRuntimeRequestCasOutcome {
+  readonly request: RuntimeRequest;
+  readonly session?: CodingSession;
+  readonly sessionEvent?: EventFrame;
+  readonly machineEvent?: EventFrame;
+  readonly result: SessionRuntimeRequestRespondResult;
+  readonly deduplicated: boolean;
+}
+
+export interface CancelPendingRuntimeRequestsOutcome {
+  readonly cancelledRequests: RuntimeRequest[];
+  readonly sessionEvents: EventFrame[];
+  readonly machineEvent?: EventFrame;
 }
 
 export interface CreateCodingSessionInput {
@@ -187,7 +262,23 @@ export interface RegisterProjectInput {
   readonly name?: string;
   readonly repoIdentity?: string;
   readonly defaultBranch?: string;
+  readonly maxRuntimeMode?: RuntimeMode;
   readonly clientActionId?: string;
+}
+
+export interface UpdateProjectInput {
+  readonly projectId: string;
+  readonly name?: string;
+  readonly maxRuntimeMode?: RuntimeMode;
+  readonly clientActionId?: string;
+}
+
+export interface UpdateProjectOutcome {
+  readonly project: Project;
+  readonly epochId: string;
+  readonly machineSeq: number;
+  readonly event?: EventFrame;
+  readonly deduplicated: boolean;
 }
 
 export interface RegisterProjectOutcome {
@@ -268,6 +359,7 @@ export class MachineStore {
             name TEXT NOT NULL,
             repo_identity TEXT,
             default_branch TEXT,
+            max_runtime_mode TEXT,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
           );
@@ -314,6 +406,7 @@ export class MachineStore {
               latest_session_seq INTEGER NOT NULL DEFAULT 0,
               active_turn_id TEXT,
               queued_turn_count INTEGER NOT NULL DEFAULT 0,
+              pending_runtime_request_count INTEGER NOT NULL DEFAULT 0,
               harness_loaded INTEGER NOT NULL DEFAULT 0,
               created_at TEXT NOT NULL,
               updated_at TEXT NOT NULL,
@@ -356,6 +449,58 @@ export class MachineStore {
 
             CREATE INDEX IF NOT EXISTS idx_session_events_session_epoch_seq
               ON session_events (session_id, epoch_id, seq);
+          `);
+        }
+
+        if (currentVersion < 3) {
+          if (currentVersion > 0) {
+            const projectCols = this.db.prepare("PRAGMA table_info(projects)").all() as Array<{
+              name: string;
+            }>;
+            if (!projectCols.some((c) => c.name === "max_runtime_mode")) {
+              this.db.exec("ALTER TABLE projects ADD COLUMN max_runtime_mode TEXT;");
+            }
+            const sessionCols = this.db
+              .prepare("PRAGMA table_info(coding_sessions)")
+              .all() as Array<{ name: string }>;
+            if (!sessionCols.some((c) => c.name === "pending_runtime_request_count")) {
+              this.db.exec(
+                "ALTER TABLE coding_sessions ADD COLUMN pending_runtime_request_count INTEGER NOT NULL DEFAULT 0;",
+              );
+            }
+          }
+
+          this.db.exec(`
+            CREATE TABLE IF NOT EXISTS runtime_requests (
+              request_id TEXT PRIMARY KEY,
+              session_id TEXT NOT NULL,
+              turn_id TEXT NOT NULL,
+              kind TEXT NOT NULL,
+              status TEXT NOT NULL,
+              title TEXT NOT NULL,
+              message TEXT,
+              tool_call_json TEXT,
+              options_json TEXT NOT NULL,
+              requested_schema_json TEXT,
+              decision TEXT,
+              selected_option_id TEXT,
+              response_payload_json TEXT,
+              resolved_by_client_action_id TEXT,
+              resolution_reason TEXT,
+              created_at TEXT NOT NULL,
+              resolved_at TEXT
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_runtime_requests_session_status
+              ON runtime_requests (session_id, status, created_at);
+
+            CREATE TABLE IF NOT EXISTS runtime_approval_rules (
+              rule_key TEXT PRIMARY KEY,
+              project_id TEXT NOT NULL,
+              harness_id TEXT NOT NULL,
+              decision TEXT NOT NULL,
+              created_at TEXT NOT NULL
+            );
           `);
         }
 
@@ -440,7 +585,7 @@ export class MachineStore {
     this.assertOpen();
     const rows = this.db
       .prepare(
-        `SELECT project_id, machine_id, root_path, name, repo_identity, default_branch, created_at, updated_at
+        `SELECT project_id, machine_id, root_path, name, repo_identity, default_branch, max_runtime_mode, created_at, updated_at
          FROM projects
          ORDER BY created_at ASC, project_id ASC`,
       )
@@ -452,7 +597,7 @@ export class MachineStore {
     this.assertOpen();
     const row = this.db
       .prepare(
-        `SELECT project_id, machine_id, root_path, name, repo_identity, default_branch, created_at, updated_at
+        `SELECT project_id, machine_id, root_path, name, repo_identity, default_branch, max_runtime_mode, created_at, updated_at
          FROM projects
          WHERE project_id = ?`,
       )
@@ -502,6 +647,7 @@ export class MachineStore {
       name: input.name?.trim() || basename(input.rootPath) || input.rootPath,
       ...(input.repoIdentity !== undefined ? { repoIdentity: input.repoIdentity } : {}),
       ...(input.defaultBranch !== undefined ? { defaultBranch: input.defaultBranch } : {}),
+      ...(input.maxRuntimeMode !== undefined ? { maxRuntimeMode: input.maxRuntimeMode } : {}),
       createdAt: nowIso,
       updatedAt: nowIso,
     });
@@ -510,8 +656,8 @@ export class MachineStore {
       this.db
         .prepare(
           `INSERT INTO projects (
-            project_id, machine_id, root_path, name, repo_identity, default_branch, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            project_id, machine_id, root_path, name, repo_identity, default_branch, max_runtime_mode, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           project.projectId,
@@ -520,6 +666,7 @@ export class MachineStore {
           project.name,
           project.repoIdentity ?? null,
           project.defaultBranch ?? null,
+          project.maxRuntimeMode ?? null,
           project.createdAt,
           project.updatedAt,
         );
@@ -547,6 +694,89 @@ export class MachineStore {
     this.latestSeq = event.seq;
     return {
       project,
+      epochId: this.epochId,
+      machineSeq: event.seq,
+      event,
+      deduplicated: false,
+    };
+  }
+
+  updateProject(input: UpdateProjectInput, nowMs: number = Date.now()): UpdateProjectOutcome {
+    this.assertOpen();
+
+    if (input.clientActionId !== undefined) {
+      const cached = this.lookupClientAction(input.clientActionId, "project.update", nowMs);
+      if (cached !== null) {
+        const parsed = cached as {
+          project: Project;
+          epochId: string;
+          machineSeq: number;
+        };
+        return {
+          project: projectSchema.parse(parsed.project),
+          epochId: parsed.epochId,
+          machineSeq: parsed.machineSeq,
+          deduplicated: true,
+        };
+      }
+    }
+
+    const existing = this.getProject(input.projectId);
+    if (existing === undefined) {
+      throw new KotoTransportError(
+        createKotoError("not_found", `Project "${input.projectId}" not found`, false, {
+          projectId: input.projectId,
+        }),
+      );
+    }
+
+    const nowIso = new Date(nowMs).toISOString();
+    const updatedProject = projectSchema.parse({
+      ...existing,
+      ...(input.name !== undefined && input.name.trim().length > 0
+        ? { name: input.name.trim() }
+        : {}),
+      ...(input.maxRuntimeMode !== undefined ? { maxRuntimeMode: input.maxRuntimeMode } : {}),
+      updatedAt: nowIso,
+    });
+
+    const event = this.withTransaction(() => {
+      this.db
+        .prepare(
+          `UPDATE projects
+           SET name = ?, max_runtime_mode = ?, updated_at = ?
+           WHERE project_id = ?`,
+        )
+        .run(
+          updatedProject.name,
+          updatedProject.maxRuntimeMode ?? null,
+          updatedProject.updatedAt,
+          updatedProject.projectId,
+        );
+
+      const inserted = this.insertEventInTx(
+        "project.updated",
+        { project: updatedProject as unknown as JsonObject },
+        nowMs,
+        input.clientActionId,
+      );
+
+      if (input.clientActionId !== undefined) {
+        this.recordClientActionInTx(
+          input.clientActionId,
+          "project.update",
+          { project: updatedProject, epochId: this.epochId, machineSeq: inserted.seq },
+          nowMs,
+        );
+      }
+
+      this.pruneInTx(nowMs);
+      return inserted;
+    });
+
+    this.latestSeq = event.seq;
+    return {
+      project: updatedProject,
       epochId: this.epochId,
       machineSeq: event.seq,
       event,
@@ -786,6 +1016,7 @@ export class MachineStore {
       capabilities: input.capabilities,
       sessionSeq: 0,
       queuedTurnCount: 0,
+      pendingRuntimeRequestCount: 0,
       harnessLoaded: input.harnessLoaded ?? false,
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -799,9 +1030,9 @@ export class MachineStore {
             session_id, project_id, machine_id, harness_id, harness_session_id,
             title, cwd, status, runtime_mode, interaction_mode, origin,
             handoff_from_session_id, capabilities_json, latest_session_seq,
-            active_turn_id, queued_turn_count, harness_loaded,
+            active_turn_id, queued_turn_count, pending_runtime_request_count, harness_loaded,
             created_at, updated_at, last_activity_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           session.sessionId,
@@ -820,6 +1051,7 @@ export class MachineStore {
           session.sessionSeq,
           session.activeTurnId ?? null,
           session.queuedTurnCount,
+          session.pendingRuntimeRequestCount,
           session.harnessLoaded ? 1 : 0,
           session.createdAt,
           session.updatedAt,
@@ -1422,6 +1654,440 @@ export class MachineStore {
     );
   }
 
+  // ---------------------------------------------------------------------------
+  // Runtime Requests & Atomic CAS Approval
+  // ---------------------------------------------------------------------------
+
+  createRuntimeRequest(
+    input: CreateRuntimeRequestInput,
+    nowMs: number = Date.now(),
+  ): CreateRuntimeRequestOutcome {
+    this.assertOpen();
+    const nowIso = new Date(nowMs).toISOString();
+    const request = runtimeRequestSchema.parse({
+      requestId: input.requestId ?? randomUUID(),
+      sessionId: input.sessionId,
+      turnId: input.turnId,
+      kind: input.kind,
+      status: "pending",
+      title: input.title,
+      ...(input.message !== undefined ? { message: input.message } : {}),
+      ...(input.toolCall !== undefined ? { toolCall: input.toolCall } : {}),
+      options: [...input.options],
+      ...(input.requestedSchema !== undefined ? { requestedSchema: input.requestedSchema } : {}),
+      createdAt: nowIso,
+    });
+
+    const outcome = this.withTransaction(() => {
+      const sessionRow = this.getSessionRowInTx(input.sessionId);
+      if (sessionRow === undefined) {
+        throw new KotoTransportError(
+          createKotoError("not_found", `Coding Session "${input.sessionId}" not found`, false, {
+            sessionId: input.sessionId,
+          }),
+        );
+      }
+
+      this.db
+        .prepare(
+          `INSERT INTO runtime_requests (
+            request_id, session_id, turn_id, kind, status, title, message,
+            tool_call_json, options_json, requested_schema_json, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          request.requestId,
+          request.sessionId,
+          request.turnId,
+          request.kind,
+          request.status,
+          request.title,
+          request.message ?? null,
+          request.toolCall !== undefined ? JSON.stringify(request.toolCall) : null,
+          JSON.stringify(request.options),
+          request.requestedSchema !== undefined ? JSON.stringify(request.requestedSchema) : null,
+          request.createdAt,
+        );
+
+      const sessionEvent = this.insertSessionEventInTx(
+        input.sessionId,
+        "session.runtime_request.created",
+        {
+          sessionId: input.sessionId,
+          turnId: input.turnId,
+          request: request as unknown as JsonObject,
+        },
+        nowMs,
+      );
+
+      const pendingCount = this.countPendingRuntimeRequestsInTx(input.sessionId);
+      this.db
+        .prepare(
+          `UPDATE coding_sessions
+           SET status = 'awaiting_approval',
+               pending_runtime_request_count = ?,
+               updated_at = ?,
+               last_activity_at = ?
+           WHERE session_id = ?`,
+        )
+        .run(pendingCount, nowIso, nowIso, input.sessionId);
+
+      const updatedRow = this.getSessionRowInTx(input.sessionId);
+      if (updatedRow === undefined) {
+        throw new Error(`Coding Session "${input.sessionId}" disappeared during transaction`);
+      }
+      const session = this.rowToCodingSession(updatedRow);
+      const machineEvent = this.insertEventInTx(
+        "session.updated",
+        { session: session as unknown as JsonObject },
+        nowMs,
+      );
+
+      this.pruneInTx(nowMs);
+      return { request, session, sessionEvent, machineEvent };
+    });
+
+    this.latestSeq = outcome.machineEvent.seq;
+    return outcome;
+  }
+
+  resolveRuntimeRequestCas(
+    input: ResolveRuntimeRequestCasInput,
+    nowMs: number = Date.now(),
+  ): ResolveRuntimeRequestCasOutcome {
+    this.assertOpen();
+
+    if (input.clientActionId !== undefined) {
+      const cached = this.lookupClientAction(
+        input.clientActionId,
+        "session.runtime_request.respond",
+        nowMs,
+      );
+      if (cached !== null) {
+        const result = sessionRuntimeRequestRespondResultSchema.parse(cached);
+        return {
+          request: result.request,
+          result,
+          deduplicated: true,
+        };
+      }
+    }
+
+    const nowIso = new Date(nowMs).toISOString();
+    const outcome = this.withTransaction(() => {
+      const existingRow = this.db
+        .prepare("SELECT * FROM runtime_requests WHERE request_id = ?")
+        .get(input.requestId) as unknown as RuntimeRequestRow | undefined;
+
+      if (existingRow === undefined || existingRow.session_id !== input.sessionId) {
+        throw new KotoTransportError(
+          createKotoError("not_found", `Runtime Request "${input.requestId}" not found`, false, {
+            requestId: input.requestId,
+            sessionId: input.sessionId,
+          }),
+        );
+      }
+
+      // Atomic CAS: only transition from 'pending' -> 'resolved' once (First-Response-Wins)
+      const updateResult = this.db
+        .prepare(
+          `UPDATE runtime_requests
+           SET status = 'resolved',
+               decision = ?,
+               selected_option_id = ?,
+               response_payload_json = ?,
+               resolved_by_client_action_id = ?,
+               resolution_reason = ?,
+               resolved_at = ?
+           WHERE request_id = ? AND session_id = ? AND status = 'pending'`,
+        )
+        .run(
+          input.decision,
+          input.selectedOptionId ?? null,
+          input.responsePayload !== undefined ? JSON.stringify(input.responsePayload) : null,
+          input.clientActionId ?? null,
+          input.resolutionReason,
+          nowIso,
+          input.requestId,
+          input.sessionId,
+        );
+
+      if (Number(updateResult.changes) === 0) {
+        throw new KotoTransportError(
+          createKotoError(
+            "already_resolved",
+            `Runtime Request "${input.requestId}" was already resolved`,
+            false,
+            {
+              requestId: input.requestId,
+              sessionId: input.sessionId,
+              status: existingRow.status,
+              ...(existingRow.decision !== null ? { decision: existingRow.decision } : {}),
+              ...(existingRow.resolved_at !== null ? { resolvedAt: existingRow.resolved_at } : {}),
+              ...(existingRow.resolved_by_client_action_id !== null
+                ? { resolvedByClientActionId: existingRow.resolved_by_client_action_id }
+                : {}),
+            },
+          ),
+        );
+      }
+
+      const updatedReqRow = this.db
+        .prepare("SELECT * FROM runtime_requests WHERE request_id = ?")
+        .get(input.requestId) as unknown as RuntimeRequestRow;
+      const request = this.rowToRuntimeRequest(updatedReqRow);
+
+      const sessionEvent = this.insertSessionEventInTx(
+        input.sessionId,
+        "session.runtime_request.resolved",
+        {
+          sessionId: input.sessionId,
+          turnId: request.turnId,
+          request: request as unknown as JsonObject,
+        },
+        nowMs,
+        input.clientActionId,
+      );
+
+      const pendingCount = this.countPendingRuntimeRequestsInTx(input.sessionId);
+      const sessionRow = this.getSessionRowInTx(input.sessionId);
+      if (sessionRow === undefined) {
+        throw new Error(`Coding Session "${input.sessionId}" disappeared during transaction`);
+      }
+
+      const nextStatus: CodingSessionStatus =
+        pendingCount > 0
+          ? "awaiting_approval"
+          : sessionRow.status === "awaiting_approval"
+            ? sessionRow.active_turn_id !== null
+              ? "running"
+              : "idle"
+            : (sessionRow.status as CodingSessionStatus);
+
+      this.db
+        .prepare(
+          `UPDATE coding_sessions
+           SET status = ?,
+               pending_runtime_request_count = ?,
+               updated_at = ?,
+               last_activity_at = ?
+           WHERE session_id = ?`,
+        )
+        .run(nextStatus, pendingCount, nowIso, nowIso, input.sessionId);
+
+      const updatedSessionRow = this.getSessionRowInTx(input.sessionId);
+      if (updatedSessionRow === undefined) {
+        throw new Error(`Coding Session "${input.sessionId}" disappeared during transaction`);
+      }
+      const session = this.rowToCodingSession(updatedSessionRow);
+      const machineEvent = this.insertEventInTx(
+        "session.updated",
+        { session: session as unknown as JsonObject },
+        nowMs,
+        input.clientActionId,
+      );
+
+      const result = sessionRuntimeRequestRespondResultSchema.parse({
+        sessionId: input.sessionId,
+        request,
+        epochId: this.epochId,
+        sessionSeq: sessionEvent.seq,
+      });
+
+      if (input.clientActionId !== undefined) {
+        this.recordClientActionInTx(
+          input.clientActionId,
+          "session.runtime_request.respond",
+          result,
+          nowMs,
+        );
+      }
+
+      this.pruneInTx(nowMs);
+      return {
+        request,
+        session,
+        sessionEvent,
+        machineEvent,
+        result,
+        deduplicated: false,
+      };
+    });
+
+    this.latestSeq = outcome.machineEvent.seq;
+    return outcome;
+  }
+
+  cancelPendingRuntimeRequestsForSession(
+    sessionId: string,
+    reason: string,
+    nowMs: number = Date.now(),
+  ): CancelPendingRuntimeRequestsOutcome {
+    this.assertOpen();
+    const nowIso = new Date(nowMs).toISOString();
+
+    const outcome = this.withTransaction(() => {
+      const pendingRows = this.db
+        .prepare(
+          `SELECT * FROM runtime_requests
+           WHERE session_id = ? AND status = 'pending'
+           ORDER BY created_at ASC, request_id ASC`,
+        )
+        .all(sessionId) as unknown as RuntimeRequestRow[];
+
+      if (pendingRows.length === 0) {
+        return { cancelledRequests: [], sessionEvents: [] } as CancelPendingRuntimeRequestsOutcome;
+      }
+
+      const cancelledRequests: RuntimeRequest[] = [];
+      const sessionEvents: EventFrame[] = [];
+
+      for (const row of pendingRows) {
+        const updateRes = this.db
+          .prepare(
+            `UPDATE runtime_requests
+             SET status = 'cancelled',
+                 resolution_reason = ?,
+                 resolved_at = ?
+             WHERE request_id = ? AND status = 'pending'`,
+          )
+          .run(reason, nowIso, row.request_id);
+
+        if (Number(updateRes.changes) === 0) {
+          continue;
+        }
+
+        const updatedRow = this.db
+          .prepare("SELECT * FROM runtime_requests WHERE request_id = ?")
+          .get(row.request_id) as unknown as RuntimeRequestRow;
+        const req = this.rowToRuntimeRequest(updatedRow);
+        cancelledRequests.push(req);
+
+        const ev = this.insertSessionEventInTx(
+          sessionId,
+          "session.runtime_request.resolved",
+          {
+            sessionId,
+            turnId: req.turnId,
+            request: req as unknown as JsonObject,
+          },
+          nowMs,
+        );
+        sessionEvents.push(ev);
+      }
+
+      const pendingCount = this.countPendingRuntimeRequestsInTx(sessionId);
+      const sessionRow = this.getSessionRowInTx(sessionId);
+      let machineEvent: EventFrame | undefined;
+      if (sessionRow !== undefined) {
+        const nextStatus: CodingSessionStatus =
+          pendingCount === 0 && sessionRow.status === "awaiting_approval"
+            ? sessionRow.active_turn_id !== null
+              ? "running"
+              : "idle"
+            : (sessionRow.status as CodingSessionStatus);
+
+        this.db
+          .prepare(
+            `UPDATE coding_sessions
+             SET status = ?,
+                 pending_runtime_request_count = ?,
+                 updated_at = ?
+             WHERE session_id = ?`,
+          )
+          .run(nextStatus, pendingCount, nowIso, sessionId);
+
+        const updatedSessionRow = this.getSessionRowInTx(sessionId);
+        if (updatedSessionRow !== undefined) {
+          const session = this.rowToCodingSession(updatedSessionRow);
+          machineEvent = this.insertEventInTx(
+            "session.updated",
+            { session: session as unknown as JsonObject },
+            nowMs,
+          );
+        }
+      }
+
+      this.pruneInTx(nowMs);
+      return {
+        cancelledRequests,
+        sessionEvents,
+        ...(machineEvent !== undefined ? { machineEvent } : {}),
+      };
+    });
+
+    if (outcome.machineEvent !== undefined) {
+      this.latestSeq = outcome.machineEvent.seq;
+    }
+    return outcome;
+  }
+
+  listRuntimeRequests(filter?: {
+    readonly sessionId?: string;
+    readonly status?: RuntimeRequestStatus;
+  }): RuntimeRequest[] {
+    this.assertOpen();
+    const clauses: string[] = [];
+    const params: string[] = [];
+    if (filter?.sessionId !== undefined) {
+      clauses.push("session_id = ?");
+      params.push(filter.sessionId);
+    }
+    if (filter?.status !== undefined) {
+      clauses.push("status = ?");
+      params.push(filter.status);
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM runtime_requests
+         ${where}
+         ORDER BY created_at ASC, request_id ASC`,
+      )
+      .all(...params) as unknown as RuntimeRequestRow[];
+    return rows.map((row) => this.rowToRuntimeRequest(row));
+  }
+
+  getRuntimeRequest(requestId: string): RuntimeRequest | undefined {
+    this.assertOpen();
+    const row = this.db
+      .prepare("SELECT * FROM runtime_requests WHERE request_id = ?")
+      .get(requestId) as unknown as RuntimeRequestRow | undefined;
+    return row !== undefined ? this.rowToRuntimeRequest(row) : undefined;
+  }
+
+  hasAlwaysAllowRule(ruleKey: string): boolean {
+    this.assertOpen();
+    const row = this.db
+      .prepare("SELECT rule_key FROM runtime_approval_rules WHERE rule_key = ?")
+      .get(ruleKey) as { rule_key: string } | undefined;
+    return row !== undefined;
+  }
+
+  saveAlwaysAllowRule(input: {
+    readonly ruleKey: string;
+    readonly projectId: string;
+    readonly harnessId: HarnessId;
+    readonly decision: RuntimeRequestDecision;
+  }): void {
+    this.assertOpen();
+    this.withTransaction(() => {
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO runtime_approval_rules (
+            rule_key, project_id, harness_id, decision, created_at
+          ) VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(
+          input.ruleKey,
+          input.projectId,
+          input.harnessId,
+          input.decision,
+          new Date().toISOString(),
+        );
+    });
+  }
+
   /**
    * Crash recovery on daemon startup (ADR-0004):
    * Any turn left in `running` state from a prior crashed daemon/subprocess is marked `interrupted`
@@ -1489,6 +2155,43 @@ export class MachineStore {
         }
       }
 
+      // Cancel any pending Runtime Requests orphaned by a prior daemon crash
+      const orphanedRequests = this.db
+        .prepare(
+          `SELECT * FROM runtime_requests
+           WHERE status = 'pending'
+           ORDER BY created_at ASC, request_id ASC`,
+        )
+        .all() as unknown as RuntimeRequestRow[];
+
+      for (const reqRow of orphanedRequests) {
+        this.db
+          .prepare(
+            `UPDATE runtime_requests
+             SET status = 'cancelled',
+                 resolution_reason = 'daemon_restarted',
+                 resolved_at = ?
+             WHERE request_id = ? AND status = 'pending'`,
+          )
+          .run(nowIso, reqRow.request_id);
+
+        const updatedReqRow = this.db
+          .prepare("SELECT * FROM runtime_requests WHERE request_id = ?")
+          .get(reqRow.request_id) as unknown as RuntimeRequestRow;
+        const cancelledReq = this.rowToRuntimeRequest(updatedReqRow);
+
+        this.insertSessionEventInTx(
+          reqRow.session_id,
+          "session.runtime_request.resolved",
+          {
+            sessionId: reqRow.session_id,
+            turnId: reqRow.turn_id,
+            request: cancelledReq as unknown as JsonObject,
+          },
+          nowMs,
+        );
+      }
+
       // Reset any remaining stale harness_loaded flags or running statuses without active turns
       this.db
         .prepare(
@@ -1496,8 +2199,9 @@ export class MachineStore {
            SET harness_loaded = 0,
                status = CASE WHEN status IN ('running', 'awaiting_approval') THEN 'interrupted' ELSE status END,
                active_turn_id = NULL,
+               pending_runtime_request_count = 0,
                updated_at = ?
-           WHERE harness_loaded = 1 OR status IN ('running', 'awaiting_approval')`,
+           WHERE harness_loaded = 1 OR status IN ('running', 'awaiting_approval') OR pending_runtime_request_count > 0`,
         )
         .run(nowIso);
 
@@ -1663,6 +2367,7 @@ export class MachineStore {
       name: row.name,
       ...(row.repo_identity !== null ? { repoIdentity: row.repo_identity } : {}),
       ...(row.default_branch !== null ? { defaultBranch: row.default_branch } : {}),
+      ...(row.max_runtime_mode !== null ? { maxRuntimeMode: row.max_runtime_mode } : {}),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     });
@@ -1681,6 +2386,45 @@ export class MachineStore {
       )
       .get(sessionId) as { cnt: number };
     return row?.cnt ?? 0;
+  }
+
+  private countPendingRuntimeRequestsInTx(sessionId: string): number {
+    const row = this.db
+      .prepare(
+        "SELECT COUNT(*) AS cnt FROM runtime_requests WHERE session_id = ? AND status = 'pending'",
+      )
+      .get(sessionId) as { cnt: number };
+    return row?.cnt ?? 0;
+  }
+
+  private rowToRuntimeRequest(row: RuntimeRequestRow): RuntimeRequest {
+    return runtimeRequestSchema.parse({
+      requestId: row.request_id,
+      sessionId: row.session_id,
+      turnId: row.turn_id,
+      kind: row.kind,
+      status: row.status,
+      title: row.title,
+      ...(row.message !== null ? { message: row.message } : {}),
+      ...(row.tool_call_json !== null
+        ? { toolCall: JSON.parse(row.tool_call_json) as ToolCallSummary }
+        : {}),
+      options: JSON.parse(row.options_json) as RuntimeRequestOption[],
+      ...(row.requested_schema_json !== null
+        ? { requestedSchema: JSON.parse(row.requested_schema_json) as JsonObject }
+        : {}),
+      ...(row.decision !== null ? { decision: row.decision as RuntimeRequestDecision } : {}),
+      ...(row.selected_option_id !== null ? { selectedOptionId: row.selected_option_id } : {}),
+      ...(row.response_payload_json !== null
+        ? { responsePayload: JSON.parse(row.response_payload_json) as JsonObject }
+        : {}),
+      ...(row.resolved_by_client_action_id !== null
+        ? { resolvedByClientActionId: row.resolved_by_client_action_id }
+        : {}),
+      ...(row.resolution_reason !== null ? { resolutionReason: row.resolution_reason } : {}),
+      createdAt: row.created_at,
+      ...(row.resolved_at !== null ? { resolvedAt: row.resolved_at } : {}),
+    });
   }
 
   private insertSessionEventInTx(
@@ -1758,6 +2502,7 @@ export class MachineStore {
       sessionSeq: row.latest_session_seq,
       ...(row.active_turn_id !== null ? { activeTurnId: row.active_turn_id } : {}),
       queuedTurnCount: row.queued_turn_count,
+      pendingRuntimeRequestCount: row.pending_runtime_request_count,
       harnessLoaded: row.harness_loaded === 1,
       createdAt: row.created_at,
       updatedAt: row.updated_at,

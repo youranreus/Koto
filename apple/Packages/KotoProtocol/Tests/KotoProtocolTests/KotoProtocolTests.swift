@@ -234,9 +234,12 @@ private func reencodeAsJSONValue<T: Encodable>(_ value: T) throws -> KotoJSONVal
         #expect(roundTripped == entry.snapshot, "SessionSnapshot vector \(entry.name) drifted on round-trip")
         #expect(decoded.session.harnessId == .antigravity)
         #expect(decoded.draftSnapshot?.chunkIndex == 7)
+        #expect(decoded.pendingRuntimeRequests.count == 1)
+        #expect(decoded.pendingRuntimeRequests.first?.kind == .permission)
+        #expect(decoded.pendingRuntimeRequests.first?.options[1].decision == .acceptAlways)
     }
 
-    // Verify open enum fallbacks for Coding Session enums
+    // Verify open enum fallbacks for Coding Session & Runtime Request enums
     #expect(try decoder.decode(KotoHarnessId.self, from: Data("\"future-harness\"".utf8)) == .unknown("future-harness"))
     #expect(try decoder.decode(KotoInteractionMode.self, from: Data("\"pair\"".utf8)) == .unknown("pair"))
     #expect(try decoder.decode(KotoCodingSessionStatus.self, from: Data("\"paused\"".utf8)) == .unknown("paused"))
@@ -244,4 +247,7 @@ private func reencodeAsJSONValue<T: Encodable>(_ value: T) throws -> KotoJSONVal
     #expect(try decoder.decode(KotoToolCallStatus.self, from: Data("\"skipped\"".utf8)) == .unknown("skipped"))
     #expect(try decoder.decode(KotoSessionEventType.self, from: Data("\"session.future\"".utf8)) == .unknown("session.future"))
     #expect(try decoder.decode(KotoSessionEphemeralEventType.self, from: Data("\"turn.future_delta\"".utf8)) == .unknown("turn.future_delta"))
+    #expect(try decoder.decode(KotoRuntimeRequestKind.self, from: Data("\"custom_prompt\"".utf8)) == .unknown("custom_prompt"))
+    #expect(try decoder.decode(KotoRuntimeRequestStatus.self, from: Data("\"expired\"".utf8)) == .unknown("expired"))
+    #expect(try decoder.decode(KotoRuntimeRequestDecision.self, from: Data("\"acceptForProject\"".utf8)) == .unknown("acceptForProject"))
 }

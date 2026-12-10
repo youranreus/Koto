@@ -2,8 +2,10 @@ import {
   type HarnessCapabilities,
   type HarnessId,
   harnessCapabilitiesSchema,
+  type JsonObject,
   type JsonValue,
   type RuntimeMode,
+  type RuntimeRequestDecision,
   type ToolCallStatus,
   type ToolCallSummary,
   toolCallSummarySchema,
@@ -195,15 +197,33 @@ function normalizeToolCallUpdate(raw: Record<string, unknown>): HarnessToolCallU
   };
 }
 
+function mapAcpOptionKindToDecision(kind: string): RuntimeRequestDecision | undefined {
+  switch (kind) {
+    case "allow_once":
+      return "accept";
+    case "allow_session":
+    case "allow_for_session":
+      return "acceptForSession";
+    case "allow_always":
+      return "acceptAlways";
+    case "reject_once":
+    case "reject_always":
+    case "decline":
+      return "decline";
+    default:
+      return undefined;
+  }
+}
+
 function selectFallbackPermissionDecision(
   options: readonly HarnessPermissionOption[],
 ): HarnessPermissionDecision {
-  // Fail closed when no onPermissionRequest policy handler is registered (Issue #25 owns approvals).
+  // Fail closed when no onPermissionRequest policy handler is registered.
   const rejectOption =
     options.find((o) => o.kind === "reject_once") ??
     options.find((o) => o.kind === "reject_always");
   if (rejectOption !== undefined) {
-    return { outcome: "selected", optionId: rejectOption.optionId };
+    return { outcome: "selected", optionId: rejectOption.optionId, decision: "decline" };
   }
   return { outcome: "cancelled" };
 }
@@ -586,10 +606,22 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     method: string,
     params: unknown,
   ): Promise<unknown> {
-    if (method !== "session/request_permission") {
-      throw new Error(`Unsupported ACP client request method "${method}"`);
+    if (method === "session/request_permission") {
+      return this.handlePermissionRequest(proc, params);
     }
 
+    if (
+      method === "elicitation/create" ||
+      method === "session/request_elicitation" ||
+      method === "session/elicitation"
+    ) {
+      return this.handleElicitationRequest(proc, params);
+    }
+
+    throw new Error(`Unsupported ACP client request method "${method}"`);
+  }
+
+  private async handlePermissionRequest(proc: ActiveAcpProcess, params: unknown): Promise<unknown> {
     const root = asRecord(params) ?? {};
     const toolCallRaw = asRecord(root.toolCall) ?? { toolCallId: "unknown", title: "Tool Call" };
     const toolCall =
@@ -605,16 +637,21 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     for (const opt of rawOptions) {
       const rec = asRecord(opt);
       if (rec && typeof rec.optionId === "string") {
+        const kind = typeof rec.kind === "string" ? rec.kind : "allow_once";
+        const mappedDecision = mapAcpOptionKindToDecision(kind);
         options.push({
           optionId: rec.optionId,
           name: typeof rec.name === "string" ? rec.name : rec.optionId,
-          kind: typeof rec.kind === "string" ? rec.kind : "allow_once",
+          kind,
+          ...(mappedDecision !== undefined ? { decision: mappedDecision } : {}),
         });
       }
     }
 
     const request: HarnessPermissionRequest = {
       harnessSessionId: typeof root.sessionId === "string" ? root.sessionId : proc.harnessSessionId,
+      kind: "permission",
+      title: toolCall.title,
       toolCall,
       options,
     };
@@ -636,5 +673,70 @@ export class AcpHarnessAdapter implements HarnessAdapter {
         outcome: "cancelled",
       },
     };
+  }
+
+  private async handleElicitationRequest(
+    proc: ActiveAcpProcess,
+    params: unknown,
+  ): Promise<unknown> {
+    const root = asRecord(params) ?? {};
+    const message = typeof root.message === "string" ? root.message : undefined;
+    const title =
+      typeof root.title === "string" && root.title.trim().length > 0
+        ? root.title.trim()
+        : message !== undefined && message.trim().length > 0
+          ? message.trim().slice(0, 120)
+          : "Input Required";
+    const requestedSchema = asRecord(root.requestedSchema) as JsonObject | null;
+
+    const rawOptions = Array.isArray(root.options) ? root.options : [];
+    const options: HarnessPermissionOption[] = [];
+    for (const opt of rawOptions) {
+      const rec = asRecord(opt);
+      if (rec && typeof rec.optionId === "string") {
+        const kind = typeof rec.kind === "string" ? rec.kind : "choice";
+        const mappedDecision = mapAcpOptionKindToDecision(kind);
+        options.push({
+          optionId: rec.optionId,
+          name: typeof rec.name === "string" ? rec.name : rec.optionId,
+          kind,
+          ...(mappedDecision !== undefined ? { decision: mappedDecision } : {}),
+        });
+      }
+    }
+
+    const request: HarnessPermissionRequest = {
+      harnessSessionId: typeof root.sessionId === "string" ? root.sessionId : proc.harnessSessionId,
+      kind: "elicitation",
+      title,
+      ...(message !== undefined ? { message } : {}),
+      options,
+      ...(requestedSchema !== null ? { requestedSchema } : {}),
+    };
+
+    const handler = proc.activeCallbacks?.onPermissionRequest ?? proc.sessionPermissionHandler;
+    if (handler === undefined) {
+      return { action: "decline" };
+    }
+
+    const decision = await handler(request);
+    if (decision.outcome === "elicitation_response") {
+      return {
+        action: decision.action,
+        ...(decision.content !== undefined ? { content: decision.content } : {}),
+      };
+    }
+    if (decision.outcome === "selected") {
+      if (decision.decision === "decline") {
+        return { action: "decline" };
+      }
+      return {
+        action: "accept",
+        ...(decision.responsePayload !== undefined
+          ? { content: decision.responsePayload }
+          : { content: { selectedOptionId: decision.optionId } }),
+      };
+    }
+    return { action: "cancel" };
   }
 }

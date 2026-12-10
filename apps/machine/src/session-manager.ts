@@ -8,6 +8,9 @@ import {
   type JsonObject,
   RUNTIME_MODES,
   type RuntimeMode,
+  type RuntimeRequest,
+  type RuntimeRequestDecision,
+  type RuntimeRequestOption,
   type SessionCancelParams,
   type SessionCancelResult,
   type SessionCreateParams,
@@ -15,12 +18,17 @@ import {
   type SessionOrigin,
   type SessionPromptParams,
   type SessionPromptResult,
+  type SessionRuntimeRequestRespondParams,
+  type SessionRuntimeRequestRespondResult,
   type SessionSnapshot,
+  type SessionStrategyUpdateParams,
+  type SessionStrategyUpdateResult,
   type SessionTurn,
   sessionCancelResultSchema,
   sessionCreateResultSchema,
   sessionPromptResultSchema,
   sessionSnapshotSchema,
+  sessionStrategyUpdateResultSchema,
   type ToolCallSummary,
   type TurnDraftSnapshotPayload,
   toolCallSummarySchema,
@@ -29,7 +37,9 @@ import {
 import { createKotoError, KotoTransportError, sessionChannel } from "@koto/transport";
 import {
   type HarnessAdapter,
+  type HarnessPermissionDecision,
   type HarnessPermissionHandler,
+  type HarnessPermissionRequest,
   HarnessProcessCrashError,
   type HarnessToolCallUpdate,
 } from "./harness/adapter.ts";
@@ -74,8 +84,112 @@ interface ActiveTurnDraft {
   readonly throttler: StreamChunkThrottler;
 }
 
-function runtimeModeRank(mode: RuntimeMode): number {
+interface PendingRuntimeRequestWaiter {
+  readonly sessionId: string;
+  readonly request: RuntimeRequest;
+  readonly ruleSignature?: string;
+  readonly resolve: (decision: HarnessPermissionDecision) => void;
+}
+
+export function runtimeModeRank(mode: RuntimeMode): number {
   return RUNTIME_MODES.indexOf(mode);
+}
+
+export function minRuntimeMode(...modes: Array<RuntimeMode | undefined>): RuntimeMode {
+  let lowest: RuntimeMode = "full-access";
+  for (const mode of modes) {
+    if (mode !== undefined && runtimeModeRank(mode) < runtimeModeRank(lowest)) {
+      lowest = mode;
+    }
+  }
+  return lowest;
+}
+
+function buildPermissionRuleSignature(req: HarnessPermissionRequest): string {
+  const toolKind = req.toolCall?.kind ?? "unknown";
+  const toolTitle = req.toolCall?.title ?? req.title ?? "unknown";
+  return `${toolKind}:${toolTitle}`;
+}
+
+function selectOptionForDecision(
+  options: readonly RuntimeRequestOption[],
+  decision: RuntimeRequestDecision,
+  explicitOptionId?: string,
+): string | undefined {
+  if (explicitOptionId !== undefined) {
+    if (options.length > 0 && !options.some((o) => o.optionId === explicitOptionId)) {
+      throw new KotoTransportError(
+        createKotoError(
+          "invalid_request",
+          `Selected optionId "${explicitOptionId}" is not valid for this Runtime Request`,
+          false,
+          { selectedOptionId: explicitOptionId },
+        ),
+      );
+    }
+    return explicitOptionId;
+  }
+
+  switch (decision) {
+    case "accept":
+      return (
+        options.find((o) => o.kind === "allow_once" || o.decision === "accept")?.optionId ??
+        options.find((o) => o.kind === "allow_always" || o.decision === "acceptAlways")?.optionId ??
+        options.find((o) => !o.kind.startsWith("reject") && o.decision !== "decline")?.optionId
+      );
+    case "acceptForSession":
+      return (
+        options.find(
+          (o) =>
+            o.kind === "allow_session" ||
+            o.kind === "allow_for_session" ||
+            o.decision === "acceptForSession",
+        )?.optionId ??
+        options.find((o) => o.kind === "allow_once" || o.decision === "accept")?.optionId ??
+        options.find((o) => o.kind === "allow_always" || o.decision === "acceptAlways")?.optionId
+      );
+    case "acceptAlways":
+      return (
+        options.find((o) => o.kind === "allow_always" || o.decision === "acceptAlways")?.optionId ??
+        options.find((o) => o.kind === "allow_once" || o.decision === "accept")?.optionId
+      );
+    case "decline":
+      return (
+        options.find((o) => o.kind === "reject_once" || o.decision === "decline")?.optionId ??
+        options.find((o) => o.kind === "reject_always")?.optionId
+      );
+  }
+}
+
+function buildHarnessDecision(
+  request: RuntimeRequest,
+  decision: RuntimeRequestDecision,
+  selectedOptionId?: string,
+  responsePayload?: JsonObject,
+): HarnessPermissionDecision {
+  if (request.kind === "elicitation") {
+    if (decision === "decline") {
+      return { outcome: "elicitation_response", action: "decline" };
+    }
+    const content =
+      responsePayload ?? (selectedOptionId !== undefined ? { selectedOptionId } : undefined);
+    return {
+      outcome: "elicitation_response",
+      action: "accept",
+      ...(content !== undefined ? { content } : {}),
+    };
+  }
+
+  if (selectedOptionId !== undefined) {
+    return {
+      outcome: "selected",
+      optionId: selectedOptionId,
+      decision,
+      ...(responsePayload !== undefined ? { responsePayload } : {}),
+    };
+  }
+
+  return { outcome: "cancelled" };
 }
 
 export class SessionManager {
@@ -96,6 +210,8 @@ export class SessionManager {
   private readonly activeDrafts = new Map<string, ActiveTurnDraft>();
   private readonly idleTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly inFlightClientActions = new Map<string, Promise<unknown>>();
+  private readonly pendingRuntimeRequests = new Map<string, PendingRuntimeRequestWaiter>();
+  private readonly sessionApprovedRules = new Set<string>();
   private disposed = false;
 
   constructor(options: SessionManagerOptions) {
@@ -116,12 +232,18 @@ export class SessionManager {
     this.onPermissionRequest = options.onPermissionRequest;
   }
 
-  private assertRuntimeModeAllowed(mode: RuntimeMode, origin: SessionOrigin): void {
-    const maxCeiling = this.getMaxRuntimeMode();
+  private assertRuntimeModeAllowed(
+    mode: RuntimeMode,
+    origin: SessionOrigin,
+    projectId: string,
+  ): void {
+    const machineCeiling = this.getMaxRuntimeMode();
+    const project = this.store.getProject(projectId);
+    const projectCeiling = project?.maxRuntimeMode;
+
     if (origin === "mind") {
       const mindCeiling = this.getMindMaxRuntimeMode();
-      const effectiveCeiling =
-        runtimeModeRank(mindCeiling) < runtimeModeRank(maxCeiling) ? mindCeiling : maxCeiling;
+      const effectiveCeiling = minRuntimeMode(machineCeiling, projectCeiling, mindCeiling);
       if (runtimeModeRank(mode) > runtimeModeRank(effectiveCeiling)) {
         throw new KotoTransportError(
           createKotoError(
@@ -131,7 +253,8 @@ export class SessionManager {
             {
               requested: mode,
               origin,
-              maxRuntimeMode: maxCeiling,
+              maxRuntimeMode: machineCeiling,
+              ...(projectCeiling !== undefined ? { projectMaxRuntimeMode: projectCeiling } : {}),
               mindMaxRuntimeMode: mindCeiling,
               effectiveCeiling,
             },
@@ -141,20 +264,26 @@ export class SessionManager {
       return;
     }
 
-    if (runtimeModeRank(mode) > runtimeModeRank(maxCeiling)) {
+    const effectiveCeiling = minRuntimeMode(machineCeiling, projectCeiling);
+    if (runtimeModeRank(mode) > runtimeModeRank(effectiveCeiling)) {
       throw new KotoTransportError(
         createKotoError(
           "forbidden",
-          `Requested runtimeMode "${mode}" exceeds machine maxRuntimeMode "${maxCeiling}"`,
+          `Requested runtimeMode "${mode}" exceeds effective ceiling "${effectiveCeiling}"`,
           false,
-          { requested: mode, maxRuntimeMode: maxCeiling },
+          {
+            requested: mode,
+            maxRuntimeMode: machineCeiling,
+            ...(projectCeiling !== undefined ? { projectMaxRuntimeMode: projectCeiling } : {}),
+            effectiveCeiling,
+          },
         ),
       );
     }
   }
 
   private runWithClientActionIdempotency<T>(
-    action: "session.create" | "session.prompt" | "session.cancel",
+    action: "session.create" | "session.prompt" | "session.cancel" | "session.strategy.update",
     clientActionId: string | undefined,
     parseCached: (cached: unknown) => T,
     execute: () => Promise<T>,
@@ -185,21 +314,21 @@ export class SessionManager {
 
   private wireAdapterCallbacks(sessionId: string): {
     readonly onProcessExit: (error: Error) => void;
-    readonly onPermissionRequest?: HarnessPermissionHandler;
+    readonly onPermissionRequest: HarnessPermissionHandler;
   } {
     const permissionHandler = this.onPermissionRequest;
     return {
       onProcessExit: (err) => {
         this.handleUnexpectedProcessExit(sessionId, err);
       },
-      ...(permissionHandler !== undefined
-        ? {
-            onPermissionRequest: (req: Parameters<HarnessPermissionHandler>[0]) => {
-              const active = this.activeDrafts.get(sessionId);
-              return permissionHandler(sessionId, active?.turnId ?? "", req);
-            },
-          }
-        : {}),
+      onPermissionRequest: (req: HarnessPermissionRequest) => {
+        const active = this.activeDrafts.get(sessionId);
+        const turnId = active?.turnId ?? this.store.getActiveTurn(sessionId)?.turnId ?? "";
+        if (permissionHandler !== undefined) {
+          return permissionHandler(sessionId, turnId, req);
+        }
+        return this.handleHarnessRuntimeRequest(sessionId, turnId, req);
+      },
     };
   }
 
@@ -245,7 +374,7 @@ export class SessionManager {
     const runtimeMode: RuntimeMode = params.runtimeMode ?? "approval-required";
     const interactionMode: InteractionMode = params.interactionMode ?? "default";
     const origin: SessionOrigin = params.origin ?? "user";
-    this.assertRuntimeModeAllowed(runtimeMode, origin);
+    this.assertRuntimeModeAllowed(runtimeMode, origin, project.projectId);
 
     const title = params.title?.trim() || `${project.name} (${harnessId})`;
     const initialCapabilities = adapter.getDefaultCapabilities();
@@ -379,7 +508,7 @@ export class SessionManager {
 
     const runtimeMode = params.runtimeMode ?? session.runtimeMode;
     const interactionMode = params.interactionMode ?? session.interactionMode;
-    this.assertRuntimeModeAllowed(runtimeMode, session.origin);
+    this.assertRuntimeModeAllowed(runtimeMode, session.origin, session.projectId);
 
     const hasActiveTurn =
       this.activeDrafts.has(session.sessionId) || session.activeTurnId !== undefined;
@@ -563,6 +692,9 @@ export class SessionManager {
       draft.cancelled = true;
     }
 
+    // Cancel any pending Runtime Requests so the suspended Harness unblocks cleanly
+    this.cancelPendingRuntimeRequests(session.sessionId, "turn_cancelled");
+
     const adapter = this.adapters.get(session.harnessId);
     if (adapter !== undefined && session.harnessSessionId !== undefined) {
       await adapter.cancel(session.sessionId, session.harnessSessionId);
@@ -579,6 +711,236 @@ export class SessionManager {
       this.store.saveClientAction(clientActionId, "session.cancel", res);
     }
     return res;
+  }
+
+  async updateSessionStrategy(
+    params: SessionStrategyUpdateParams,
+    clientActionId?: string,
+  ): Promise<SessionStrategyUpdateResult> {
+    return this.runWithClientActionIdempotency(
+      "session.strategy.update",
+      clientActionId,
+      (cached) => sessionStrategyUpdateResultSchema.parse(cached),
+      async () => {
+        const session = this.store.getSession(params.sessionId);
+        if (session === undefined) {
+          throw new KotoTransportError(
+            createKotoError("not_found", `Coding Session "${params.sessionId}" not found`, false, {
+              sessionId: params.sessionId,
+            }),
+          );
+        }
+
+        const nextRuntimeMode = params.runtimeMode ?? session.runtimeMode;
+        const nextInteractionMode = params.interactionMode ?? session.interactionMode;
+        this.assertRuntimeModeAllowed(nextRuntimeMode, session.origin, session.projectId);
+
+        const updated = this.store.updateSession(
+          session.sessionId,
+          {
+            runtimeMode: nextRuntimeMode,
+            interactionMode: nextInteractionMode,
+          },
+          { emitMachineEvent: true },
+        );
+
+        const strategyEv = this.store.appendSessionEvent(
+          session.sessionId,
+          "session.strategy.updated",
+          {
+            sessionId: session.sessionId,
+            runtimeMode: nextRuntimeMode,
+            interactionMode: nextInteractionMode,
+          },
+          { ...(clientActionId !== undefined ? { clientActionId } : {}) },
+        );
+        this.onSessionEvent(session.sessionId, strategyEv);
+
+        if (updated.machineEvent !== undefined) {
+          this.onMachineEvent(updated.machineEvent);
+        }
+
+        const refreshedSession = this.store.getSession(session.sessionId) ?? updated.session;
+        const result = sessionStrategyUpdateResultSchema.parse({
+          session: refreshedSession,
+          epochId: this.store.getEpochId(),
+          machineSeq: this.store.getLatestSeq(),
+          sessionSeq: strategyEv.seq,
+        });
+        if (clientActionId !== undefined) {
+          this.store.saveClientAction(clientActionId, "session.strategy.update", result);
+        }
+        return result;
+      },
+    );
+  }
+
+  respondRuntimeRequest(
+    params: SessionRuntimeRequestRespondParams,
+    clientActionId?: string,
+  ): SessionRuntimeRequestRespondResult {
+    const existing = this.store.getRuntimeRequest(params.requestId);
+    if (
+      existing !== undefined &&
+      existing.sessionId === params.sessionId &&
+      existing.status === "pending"
+    ) {
+      // Validate selectedOptionId before executing CAS
+      selectOptionForDecision(existing.options, params.decision, params.selectedOptionId);
+    }
+
+    const selectedOptionId =
+      existing !== undefined && existing.sessionId === params.sessionId
+        ? selectOptionForDecision(existing.options, params.decision, params.selectedOptionId)
+        : params.selectedOptionId;
+
+    const outcome = this.store.resolveRuntimeRequestCas({
+      sessionId: params.sessionId,
+      requestId: params.requestId,
+      decision: params.decision,
+      ...(selectedOptionId !== undefined ? { selectedOptionId } : {}),
+      ...(params.responsePayload !== undefined ? { responsePayload: params.responsePayload } : {}),
+      resolutionReason: "user_decision",
+      ...(clientActionId !== undefined ? { clientActionId } : {}),
+    });
+
+    if (outcome.deduplicated) {
+      return outcome.result;
+    }
+
+    const waiter = this.pendingRuntimeRequests.get(params.requestId);
+    this.pendingRuntimeRequests.delete(params.requestId);
+
+    // Persist session/always approval rules only for the CAS winner
+    if (outcome.request.kind === "permission" && waiter?.ruleSignature !== undefined) {
+      const sessionRuleKey = `${params.sessionId}:${waiter.ruleSignature}`;
+      if (params.decision === "acceptForSession") {
+        this.sessionApprovedRules.add(sessionRuleKey);
+      } else if (params.decision === "acceptAlways") {
+        this.sessionApprovedRules.add(sessionRuleKey);
+        const session = this.store.getSession(params.sessionId);
+        if (session !== undefined) {
+          const alwaysRuleKey = `${session.projectId}:${session.harnessId}:${waiter.ruleSignature}`;
+          this.store.saveAlwaysAllowRule({
+            ruleKey: alwaysRuleKey,
+            projectId: session.projectId,
+            harnessId: session.harnessId,
+            decision: "acceptAlways",
+          });
+        }
+      }
+    }
+
+    if (outcome.sessionEvent !== undefined) {
+      this.onSessionEvent(params.sessionId, outcome.sessionEvent);
+    }
+    if (outcome.machineEvent !== undefined) {
+      this.onMachineEvent(outcome.machineEvent);
+    }
+
+    if (waiter !== undefined) {
+      const harnessDecision = buildHarnessDecision(
+        outcome.request,
+        params.decision,
+        selectedOptionId,
+        params.responsePayload,
+      );
+      waiter.resolve(harnessDecision);
+    }
+
+    return outcome.result;
+  }
+
+  private handleHarnessRuntimeRequest(
+    sessionId: string,
+    turnId: string,
+    req: HarnessPermissionRequest,
+  ): Promise<HarnessPermissionDecision> {
+    if (this.disposed) {
+      return Promise.resolve({ outcome: "cancelled" });
+    }
+
+    const session = this.store.getSession(sessionId);
+    if (session === undefined) {
+      return Promise.resolve({ outcome: "cancelled" });
+    }
+
+    const kind = req.kind ?? "permission";
+    const options: RuntimeRequestOption[] = req.options.map((opt) => ({
+      optionId: opt.optionId,
+      name: opt.name,
+      kind: opt.kind,
+      ...(opt.decision !== undefined ? { decision: opt.decision } : {}),
+    }));
+
+    const ruleSignature = kind === "permission" ? buildPermissionRuleSignature(req) : undefined;
+
+    // Auto-approve if covered by prior acceptForSession or persistent acceptAlways rule
+    if (kind === "permission" && ruleSignature !== undefined) {
+      const sessionRuleKey = `${sessionId}:${ruleSignature}`;
+      if (this.sessionApprovedRules.has(sessionRuleKey)) {
+        const optId = selectOptionForDecision(options, "acceptForSession");
+        if (optId !== undefined) {
+          return Promise.resolve({
+            outcome: "selected",
+            optionId: optId,
+            decision: "acceptForSession",
+          });
+        }
+      }
+      const alwaysRuleKey = `${session.projectId}:${session.harnessId}:${ruleSignature}`;
+      if (this.store.hasAlwaysAllowRule(alwaysRuleKey)) {
+        const optId = selectOptionForDecision(options, "acceptAlways");
+        if (optId !== undefined) {
+          return Promise.resolve({
+            outcome: "selected",
+            optionId: optId,
+            decision: "acceptAlways",
+          });
+        }
+      }
+    }
+
+    const title = req.title ?? req.toolCall?.title ?? "Approval Required";
+    const created = this.store.createRuntimeRequest({
+      sessionId,
+      turnId: turnId || session.activeTurnId || "unknown-turn",
+      kind,
+      title,
+      ...(req.message !== undefined ? { message: req.message } : {}),
+      ...(req.toolCall !== undefined ? { toolCall: req.toolCall } : {}),
+      options,
+      ...(req.requestedSchema !== undefined ? { requestedSchema: req.requestedSchema } : {}),
+    });
+
+    this.onSessionEvent(sessionId, created.sessionEvent);
+    this.onMachineEvent(created.machineEvent);
+
+    return new Promise<HarnessPermissionDecision>((resolve) => {
+      this.pendingRuntimeRequests.set(created.request.requestId, {
+        sessionId,
+        request: created.request,
+        ...(ruleSignature !== undefined ? { ruleSignature } : {}),
+        resolve,
+      });
+    });
+  }
+
+  private cancelPendingRuntimeRequests(sessionId: string, reason: string): void {
+    const outcome = this.store.cancelPendingRuntimeRequestsForSession(sessionId, reason);
+    for (const cancelled of outcome.cancelledRequests) {
+      const waiter = this.pendingRuntimeRequests.get(cancelled.requestId);
+      if (waiter !== undefined) {
+        this.pendingRuntimeRequests.delete(cancelled.requestId);
+        waiter.resolve({ outcome: "cancelled" });
+      }
+    }
+    for (const ev of outcome.sessionEvents) {
+      this.onSessionEvent(sessionId, ev);
+    }
+    if (outcome.machineEvent !== undefined) {
+      this.onMachineEvent(outcome.machineEvent);
+    }
   }
 
   getTurnDraftSnapshot(sessionId: string): TurnDraftSnapshotPayload | undefined {
@@ -614,6 +976,10 @@ export class SessionManager {
     }
     const activeTurn = this.store.getActiveTurn(sessionId);
     const queuedTurns = this.store.listQueuedTurns(sessionId);
+    const pendingRuntimeRequests = this.store.listRuntimeRequests({
+      sessionId,
+      status: "pending",
+    });
     const recentEvents = this.store.getRecentSessionEvents(sessionId, recentEventLimit);
     const draftSnapshot = this.getTurnDraftSnapshot(sessionId);
 
@@ -623,6 +989,7 @@ export class SessionManager {
       session,
       ...(activeTurn !== undefined ? { activeTurn } : {}),
       queuedTurns,
+      pendingRuntimeRequests,
       recentEvents,
       ...(draftSnapshot !== undefined ? { draftSnapshot } : {}),
       generatedAt: new Date().toISOString(),
@@ -685,6 +1052,11 @@ export class SessionManager {
       draft.throttler.dispose();
     }
     this.activeDrafts.clear();
+    for (const waiter of this.pendingRuntimeRequests.values()) {
+      waiter.resolve({ outcome: "cancelled" });
+    }
+    this.pendingRuntimeRequests.clear();
+    this.sessionApprovedRules.clear();
     await Promise.allSettled([...this.adapters.values()].map((adapter) => adapter.dispose()));
   }
 
@@ -939,14 +1311,14 @@ export class SessionManager {
           onToolCallUpdate: (toolCall) => {
             this.handleToolCallEvent(draft, toolCall, true);
           },
-          ...(permissionHandler !== undefined
-            ? {
-                onPermissionRequest: (req) =>
-                  permissionHandler(session.sessionId, turn.turnId, req),
-              }
-            : {}),
+          onPermissionRequest: (req) =>
+            permissionHandler !== undefined
+              ? permissionHandler(session.sessionId, turn.turnId, req)
+              : this.handleHarnessRuntimeRequest(session.sessionId, turn.turnId, req),
         },
       );
+
+      this.cancelPendingRuntimeRequests(session.sessionId, "turn_completed");
 
       if (!this.finalizeDraft(session.sessionId, turn.turnId, draft)) {
         return;
@@ -1003,11 +1375,16 @@ export class SessionManager {
 
       this.scheduleIdleUnload(session.sessionId);
     } catch (err) {
+      const isProcessCrash = err instanceof HarnessProcessCrashError;
+      this.cancelPendingRuntimeRequests(
+        session.sessionId,
+        isProcessCrash ? "harness_crashed" : "turn_failed",
+      );
+
       if (!this.finalizeDraft(session.sessionId, turn.turnId, draft)) {
         return;
       }
 
-      const isProcessCrash = err instanceof HarnessProcessCrashError;
       const terminalStatus = isProcessCrash ? "interrupted" : "failed";
       const completedAt = new Date().toISOString();
       const errorMessage = err instanceof Error ? err.message : String(err);

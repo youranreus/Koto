@@ -6,7 +6,7 @@ import {
   runtimeModeSchema,
 } from "./enums.ts";
 import { eventFrameSchema } from "./frames.ts";
-import { jsonValueSchema } from "./json.ts";
+import { jsonObjectSchema, jsonValueSchema } from "./json.ts";
 
 const nonEmptyString = z.string().min(1);
 const isoTimestamp = z.iso.datetime();
@@ -52,6 +52,23 @@ export const TOOL_CALL_STATUSES = [
 export const toolCallStatusSchema = z.enum(TOOL_CALL_STATUSES);
 export type ToolCallStatus = z.infer<typeof toolCallStatusSchema>;
 
+export const RUNTIME_REQUEST_KINDS = ["permission", "elicitation"] as const;
+export const runtimeRequestKindSchema = z.enum(RUNTIME_REQUEST_KINDS);
+export type RuntimeRequestKind = z.infer<typeof runtimeRequestKindSchema>;
+
+export const RUNTIME_REQUEST_STATUSES = ["pending", "resolved", "cancelled"] as const;
+export const runtimeRequestStatusSchema = z.enum(RUNTIME_REQUEST_STATUSES);
+export type RuntimeRequestStatus = z.infer<typeof runtimeRequestStatusSchema>;
+
+export const RUNTIME_REQUEST_DECISIONS = [
+  "accept",
+  "acceptForSession",
+  "acceptAlways",
+  "decline",
+] as const;
+export const runtimeRequestDecisionSchema = z.enum(RUNTIME_REQUEST_DECISIONS);
+export type RuntimeRequestDecision = z.infer<typeof runtimeRequestDecisionSchema>;
+
 export const SESSION_EVENT_TYPES = [
   "session.turn.queued",
   "session.turn.started",
@@ -60,6 +77,9 @@ export const SESSION_EVENT_TYPES = [
   "session.thinking",
   "session.tool_call",
   "session.tool_call.updated",
+  "session.runtime_request.created",
+  "session.runtime_request.resolved",
+  "session.strategy.updated",
   "session.turn.completed",
   "session.turn.cancelled",
   "session.turn.interrupted",
@@ -112,6 +132,7 @@ export const codingSessionSchema = z.object({
   sessionSeq: nonNegativeInt,
   activeTurnId: nonEmptyString.optional(),
   queuedTurnCount: nonNegativeInt,
+  pendingRuntimeRequestCount: nonNegativeInt,
   harnessLoaded: z.boolean(),
   createdAt: isoTimestamp,
   updatedAt: isoTimestamp,
@@ -144,6 +165,35 @@ export const toolCallSummarySchema = z.object({
   rawOutput: jsonValueSchema.optional(),
 });
 export type ToolCallSummary = z.infer<typeof toolCallSummarySchema>;
+
+export const runtimeRequestOptionSchema = z.object({
+  optionId: nonEmptyString,
+  name: nonEmptyString,
+  kind: nonEmptyString,
+  decision: runtimeRequestDecisionSchema.optional(),
+});
+export type RuntimeRequestOption = z.infer<typeof runtimeRequestOptionSchema>;
+
+export const runtimeRequestSchema = z.object({
+  requestId: nonEmptyString,
+  sessionId: nonEmptyString,
+  turnId: nonEmptyString,
+  kind: runtimeRequestKindSchema,
+  status: runtimeRequestStatusSchema,
+  title: nonEmptyString,
+  message: z.string().optional(),
+  toolCall: toolCallSummarySchema.optional(),
+  options: z.array(runtimeRequestOptionSchema),
+  requestedSchema: jsonObjectSchema.optional(),
+  decision: runtimeRequestDecisionSchema.optional(),
+  selectedOptionId: nonEmptyString.optional(),
+  responsePayload: jsonObjectSchema.optional(),
+  resolvedByClientActionId: nonEmptyString.optional(),
+  resolutionReason: nonEmptyString.optional(),
+  createdAt: isoTimestamp,
+  resolvedAt: isoTimestamp.optional(),
+});
+export type RuntimeRequest = z.infer<typeof runtimeRequestSchema>;
 
 export const turnDraftSnapshotPayloadSchema = z.object({
   sessionId: nonEmptyString,
@@ -224,6 +274,31 @@ export const sessionToolCallPayloadSchema = z.object({
 });
 export type SessionToolCallPayload = z.infer<typeof sessionToolCallPayloadSchema>;
 
+export const sessionRuntimeRequestCreatedPayloadSchema = z.object({
+  sessionId: nonEmptyString,
+  turnId: nonEmptyString,
+  request: runtimeRequestSchema,
+});
+export type SessionRuntimeRequestCreatedPayload = z.infer<
+  typeof sessionRuntimeRequestCreatedPayloadSchema
+>;
+
+export const sessionRuntimeRequestResolvedPayloadSchema = z.object({
+  sessionId: nonEmptyString,
+  turnId: nonEmptyString,
+  request: runtimeRequestSchema,
+});
+export type SessionRuntimeRequestResolvedPayload = z.infer<
+  typeof sessionRuntimeRequestResolvedPayloadSchema
+>;
+
+export const sessionStrategyUpdatedPayloadSchema = z.object({
+  sessionId: nonEmptyString,
+  runtimeMode: runtimeModeSchema,
+  interactionMode: interactionModeSchema,
+});
+export type SessionStrategyUpdatedPayload = z.infer<typeof sessionStrategyUpdatedPayloadSchema>;
+
 export const sessionTurnEndedPayloadSchema = z.object({
   sessionId: nonEmptyString,
   turnId: nonEmptyString,
@@ -248,6 +323,7 @@ export const sessionSnapshotSchema = z.object({
   session: codingSessionSchema,
   activeTurn: sessionTurnSchema.optional(),
   queuedTurns: z.array(sessionTurnSchema),
+  pendingRuntimeRequests: z.array(runtimeRequestSchema),
   recentEvents: z.array(eventFrameSchema),
   draftSnapshot: turnDraftSnapshotPayloadSchema.optional(),
   generatedAt: isoTimestamp,
@@ -319,6 +395,7 @@ export const sessionGetResultSchema = z.object({
   session: codingSessionSchema,
   activeTurn: sessionTurnSchema.optional(),
   queuedTurns: z.array(sessionTurnSchema),
+  pendingRuntimeRequests: z.array(runtimeRequestSchema),
   epochId: nonEmptyString,
   sessionSeq: nonNegativeInt,
 });
@@ -360,3 +437,51 @@ export const sessionSnapshotParamsSchema = z.object({
   sessionId: nonEmptyString,
 });
 export type SessionSnapshotParams = z.infer<typeof sessionSnapshotParamsSchema>;
+
+export const sessionRuntimeRequestRespondParamsSchema = z.object({
+  sessionId: nonEmptyString,
+  requestId: nonEmptyString,
+  decision: runtimeRequestDecisionSchema,
+  selectedOptionId: nonEmptyString.optional(),
+  responsePayload: jsonObjectSchema.optional(),
+});
+export type SessionRuntimeRequestRespondParams = z.infer<
+  typeof sessionRuntimeRequestRespondParamsSchema
+>;
+
+export const sessionRuntimeRequestRespondResultSchema = z.object({
+  sessionId: nonEmptyString,
+  request: runtimeRequestSchema,
+  epochId: nonEmptyString,
+  sessionSeq: nonNegativeInt,
+});
+export type SessionRuntimeRequestRespondResult = z.infer<
+  typeof sessionRuntimeRequestRespondResultSchema
+>;
+
+export const sessionRuntimeRequestListParamsSchema = z.object({
+  sessionId: nonEmptyString.optional(),
+  status: runtimeRequestStatusSchema.optional(),
+});
+export type SessionRuntimeRequestListParams = z.infer<typeof sessionRuntimeRequestListParamsSchema>;
+
+export const sessionRuntimeRequestListResultSchema = z.object({
+  requests: z.array(runtimeRequestSchema),
+  epochId: nonEmptyString,
+});
+export type SessionRuntimeRequestListResult = z.infer<typeof sessionRuntimeRequestListResultSchema>;
+
+export const sessionStrategyUpdateParamsSchema = z.object({
+  sessionId: nonEmptyString,
+  runtimeMode: runtimeModeSchema.optional(),
+  interactionMode: interactionModeSchema.optional(),
+});
+export type SessionStrategyUpdateParams = z.infer<typeof sessionStrategyUpdateParamsSchema>;
+
+export const sessionStrategyUpdateResultSchema = z.object({
+  session: codingSessionSchema,
+  epochId: nonEmptyString,
+  machineSeq: nonNegativeInt,
+  sessionSeq: nonNegativeInt,
+});
+export type SessionStrategyUpdateResult = z.infer<typeof sessionStrategyUpdateResultSchema>;

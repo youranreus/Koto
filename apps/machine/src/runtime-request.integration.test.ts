@@ -1,0 +1,982 @@
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import type {
+  EventFrame,
+  RuntimeRequest,
+  SessionCreateResult,
+  SessionGetResult,
+  SessionPromptResult,
+  SessionRuntimeRequestListResult,
+  SessionRuntimeRequestRespondResult,
+  SessionSnapshot,
+  SessionStrategyUpdateResult,
+} from "@koto/protocol";
+import {
+  EVENTS_CHANNEL,
+  isKotoTransportError,
+  LocalLoopbackAdapter,
+  type StreamMux,
+  sessionChannel,
+  type TransportConnection,
+} from "@koto/transport";
+import { afterEach, describe, expect, it } from "vitest";
+import { createDefaultMachineConfig, saveMachineConfig } from "./config.ts";
+import { MachineDaemon } from "./daemon.ts";
+
+const FAKE_ACP_SCRIPT = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "./harness/fake-acp-server.mjs",
+);
+
+const tempDirs: string[] = [];
+const daemons: MachineDaemon[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+async function connectClient(
+  url: string,
+  token: string,
+): Promise<{ conn: TransportConnection; mux: StreamMux }> {
+  const adapter = new LocalLoopbackAdapter({ url, token });
+  const conn = await adapter.connect();
+  const mux = conn.createStreamMux();
+  return { conn, mux };
+}
+
+async function waitFor(predicate: () => boolean, timeoutMs = 8_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) {
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 15));
+  }
+  throw new Error("Timed out waiting for condition");
+}
+
+afterEach(async () => {
+  while (daemons.length > 0) {
+    const d = daemons.pop();
+    if (d !== undefined) {
+      await d.shutdown({ drainTimeoutMs: 2_000 });
+    }
+  }
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir !== undefined) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe("Runtime Request suspension, atomic CAS approval, and policy ceiling (#25)", () => {
+  it("suspends on ACP permission & elicitation requests, enforces clientActionId, and resumes on accept/decline", async () => {
+    const baseDir = makeTempDir("koto-rr-basic-daemon-");
+    const projectDir = makeTempDir("koto-rr-basic-proj-");
+
+    const daemon = new MachineDaemon({
+      baseDir,
+      port: 0,
+      acpOptions: { command: process.execPath, args: [FAKE_ACP_SCRIPT] },
+      shellCapturer: async () => ({}),
+    });
+    daemons.push(daemon);
+    const discovery = await daemon.start();
+    const client = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+
+    const reg = (await client.mux.request("project.register", {
+      rootPath: projectDir,
+      name: "RR Basic",
+    })) as { project: { projectId: string } };
+
+    const created = (await client.mux.request(
+      "session.create",
+      { projectId: reg.project.projectId },
+      { clientActionId: "rr-basic-create-1" },
+    )) as SessionCreateResult;
+    const sessionId = created.session.sessionId;
+
+    const machineEvents: EventFrame[] = [];
+    const sessionEvents: EventFrame[] = [];
+    client.mux.onEvent((ev) => {
+      if (ev.channel === EVENTS_CHANNEL) {
+        machineEvents.push(ev);
+      } else if (ev.channel === sessionChannel(sessionId)) {
+        sessionEvents.push(ev);
+      }
+    });
+
+    await client.mux.subscribe({
+      id: "sub-events",
+      channel: EVENTS_CHANNEL,
+      epochId: discovery.epochId,
+      afterSeq: 0,
+    });
+    await client.mux.subscribe({
+      id: "sub-sess",
+      channel: sessionChannel(sessionId),
+      epochId: discovery.epochId,
+      afterSeq: 0,
+    });
+
+    // 1. Trigger permission request and approve with `accept`
+    const turn1 = (await client.mux.request(
+      "session.prompt",
+      { sessionId, prompt: "PERMISSION" },
+      { clientActionId: "rr-basic-prompt-1" },
+    )) as SessionPromptResult;
+
+    await waitFor(() =>
+      sessionEvents.some(
+        (e) =>
+          e.event === "session.runtime_request.created" && e.payload.turnId === turn1.turn.turnId,
+      ),
+    );
+    await waitFor(() =>
+      machineEvents.some(
+        (e) =>
+          e.event === "session.updated" &&
+          (e.payload.session as { status: string; pendingRuntimeRequestCount: number }).status ===
+            "awaiting_approval" &&
+          (e.payload.session as { pendingRuntimeRequestCount: number })
+            .pendingRuntimeRequestCount === 1,
+      ),
+    );
+
+    const createdEv1 = sessionEvents.find(
+      (e) =>
+        e.event === "session.runtime_request.created" && e.payload.turnId === turn1.turn.turnId,
+    );
+    const req1 = createdEv1?.payload.request as RuntimeRequest;
+    expect(req1.kind).toBe("permission");
+    expect(req1.status).toBe("pending");
+    expect(req1.toolCall?.toolCallId).toBe("perm-tool-1");
+
+    // Missing clientActionId must be rejected
+    await expect(
+      client.mux.request("session.runtime_request.respond", {
+        sessionId,
+        requestId: req1.requestId,
+        decision: "accept",
+      }),
+    ).rejects.toSatisfy(
+      (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "invalid_request",
+    );
+
+    const respondRes1 = (await client.mux.request(
+      "session.runtime_request.respond",
+      {
+        sessionId,
+        requestId: req1.requestId,
+        decision: "accept",
+      },
+      { clientActionId: "rr-basic-accept-1" },
+    )) as SessionRuntimeRequestRespondResult;
+    expect(respondRes1.request.status).toBe("resolved");
+    expect(respondRes1.request.decision).toBe("accept");
+    expect(respondRes1.request.selectedOptionId).toBe("allow_once");
+
+    // Same clientActionId retry is 24h idempotent
+    const retryRes1 = (await client.mux.request(
+      "session.runtime_request.respond",
+      {
+        sessionId,
+        requestId: req1.requestId,
+        decision: "accept",
+      },
+      { clientActionId: "rr-basic-accept-1" },
+    )) as SessionRuntimeRequestRespondResult;
+    expect(retryRes1.request.requestId).toBe(req1.requestId);
+    expect(retryRes1.sessionSeq).toBe(respondRes1.sessionSeq);
+
+    await waitFor(() =>
+      sessionEvents.some(
+        (e) => e.event === "session.turn.completed" && e.payload.turnId === turn1.turn.turnId,
+      ),
+    );
+    const msg1 = sessionEvents.find(
+      (e) => e.event === "session.assistant_message" && e.payload.turnId === turn1.turn.turnId,
+    );
+    expect(msg1?.payload.text).toBe("PERMISSION_OUTCOME=selected:allow_once");
+
+    // 2. Trigger permission request and reject with `decline`
+    const turn2 = (await client.mux.request(
+      "session.prompt",
+      { sessionId, prompt: "PERMISSION" },
+      { clientActionId: "rr-basic-prompt-2" },
+    )) as SessionPromptResult;
+
+    await waitFor(() =>
+      sessionEvents.some(
+        (e) =>
+          e.event === "session.runtime_request.created" && e.payload.turnId === turn2.turn.turnId,
+      ),
+    );
+    const req2 = sessionEvents.find(
+      (e) =>
+        e.event === "session.runtime_request.created" && e.payload.turnId === turn2.turn.turnId,
+    )?.payload.request as RuntimeRequest;
+
+    await client.mux.request(
+      "session.runtime_request.respond",
+      {
+        sessionId,
+        requestId: req2.requestId,
+        decision: "decline",
+      },
+      { clientActionId: "rr-basic-decline-2" },
+    );
+
+    await waitFor(() =>
+      sessionEvents.some(
+        (e) => e.event === "session.turn.completed" && e.payload.turnId === turn2.turn.turnId,
+      ),
+    );
+    const msg2 = sessionEvents.find(
+      (e) => e.event === "session.assistant_message" && e.payload.turnId === turn2.turn.turnId,
+    );
+    expect(msg2?.payload.text).toBe("PERMISSION_OUTCOME=selected:reject_once");
+
+    // 3. Trigger structured `elicitation` request and respond with structured payload
+    const turn3 = (await client.mux.request(
+      "session.prompt",
+      { sessionId, prompt: "ELICITATION" },
+      { clientActionId: "rr-basic-prompt-3" },
+    )) as SessionPromptResult;
+
+    await waitFor(() =>
+      sessionEvents.some(
+        (e) =>
+          e.event === "session.runtime_request.created" && e.payload.turnId === turn3.turn.turnId,
+      ),
+    );
+    const req3 = sessionEvents.find(
+      (e) =>
+        e.event === "session.runtime_request.created" && e.payload.turnId === turn3.turn.turnId,
+    )?.payload.request as RuntimeRequest;
+    expect(req3.kind).toBe("elicitation");
+    expect(req3.title).toBe("Choose deployment target");
+    expect(req3.requestedSchema).toBeDefined();
+
+    await client.mux.request(
+      "session.runtime_request.respond",
+      {
+        sessionId,
+        requestId: req3.requestId,
+        decision: "accept",
+        selectedOptionId: "staging",
+        responsePayload: { env: "staging" },
+      },
+      { clientActionId: "rr-basic-elicit-3" },
+    );
+
+    await waitFor(() =>
+      sessionEvents.some(
+        (e) => e.event === "session.turn.completed" && e.payload.turnId === turn3.turn.turnId,
+      ),
+    );
+    const msg3 = sessionEvents.find(
+      (e) => e.event === "session.assistant_message" && e.payload.turnId === turn3.turn.turnId,
+    );
+    expect(msg3?.payload.text).toBe(
+      `ELICITATION_OUTCOME=${JSON.stringify({ action: "accept", content: { env: "staging" } })}`,
+    );
+
+    await client.conn.close();
+  });
+
+  it("honors acceptForSession within the same session and persists acceptAlways across sessions", async () => {
+    const baseDir = makeTempDir("koto-rr-policy-daemon-");
+    const projectDir = makeTempDir("koto-rr-policy-proj-");
+
+    const daemon = new MachineDaemon({
+      baseDir,
+      port: 0,
+      acpOptions: { command: process.execPath, args: [FAKE_ACP_SCRIPT] },
+      shellCapturer: async () => ({}),
+    });
+    daemons.push(daemon);
+    const discovery = await daemon.start();
+    const client = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+
+    const reg = (await client.mux.request("project.register", {
+      rootPath: projectDir,
+      name: "RR Policy",
+    })) as { project: { projectId: string } };
+
+    // Session A: PERMISSION_TWICE -> first approved with acceptForSession -> second auto-approved
+    const sessA = (
+      (await client.mux.request(
+        "session.create",
+        { projectId: reg.project.projectId },
+        { clientActionId: "pol-create-a" },
+      )) as SessionCreateResult
+    ).session.sessionId;
+
+    const eventsA: EventFrame[] = [];
+    client.mux.onEvent((ev) => {
+      if (ev.channel === sessionChannel(sessA)) {
+        eventsA.push(ev);
+      }
+    });
+    await client.mux.subscribe({
+      id: "sub-a",
+      channel: sessionChannel(sessA),
+      epochId: discovery.epochId,
+      afterSeq: 0,
+    });
+
+    const turnA = (await client.mux.request(
+      "session.prompt",
+      { sessionId: sessA, prompt: "PERMISSION_TWICE" },
+      { clientActionId: "pol-prompt-a" },
+    )) as SessionPromptResult;
+
+    await waitFor(() => eventsA.some((e) => e.event === "session.runtime_request.created"));
+    const reqA = eventsA.find((e) => e.event === "session.runtime_request.created")?.payload
+      .request as RuntimeRequest;
+
+    await client.mux.request(
+      "session.runtime_request.respond",
+      {
+        sessionId: sessA,
+        requestId: reqA.requestId,
+        decision: "acceptForSession",
+      },
+      { clientActionId: "pol-accept-sess-a" },
+    );
+
+    await waitFor(() =>
+      eventsA.some(
+        (e) => e.event === "session.turn.completed" && e.payload.turnId === turnA.turn.turnId,
+      ),
+    );
+
+    // Only ONE runtime_request.created should have been emitted for the two identical permission calls
+    const createdEventsA = eventsA.filter((e) => e.event === "session.runtime_request.created");
+    expect(createdEventsA).toHaveLength(1);
+
+    const msgA = eventsA.find(
+      (e) => e.event === "session.assistant_message" && e.payload.turnId === turnA.turn.turnId,
+    );
+    expect(msgA?.payload.text).toBe(
+      "PERMISSION_1=selected:allow_once;PERMISSION_2=selected:allow_once",
+    );
+
+    // Session B: acceptForSession does NOT leak into new session -> suspends -> approve with acceptAlways
+    const sessB = (
+      (await client.mux.request(
+        "session.create",
+        { projectId: reg.project.projectId },
+        { clientActionId: "pol-create-b" },
+      )) as SessionCreateResult
+    ).session.sessionId;
+
+    const eventsB: EventFrame[] = [];
+    client.mux.onEvent((ev) => {
+      if (ev.channel === sessionChannel(sessB)) {
+        eventsB.push(ev);
+      }
+    });
+    await client.mux.subscribe({
+      id: "sub-b",
+      channel: sessionChannel(sessB),
+      epochId: discovery.epochId,
+      afterSeq: 0,
+    });
+
+    const turnB = (await client.mux.request(
+      "session.prompt",
+      { sessionId: sessB, prompt: "PERMISSION" },
+      { clientActionId: "pol-prompt-b" },
+    )) as SessionPromptResult;
+
+    await waitFor(() => eventsB.some((e) => e.event === "session.runtime_request.created"));
+    const reqB = eventsB.find((e) => e.event === "session.runtime_request.created")?.payload
+      .request as RuntimeRequest;
+
+    await client.mux.request(
+      "session.runtime_request.respond",
+      {
+        sessionId: sessB,
+        requestId: reqB.requestId,
+        decision: "acceptAlways",
+      },
+      { clientActionId: "pol-accept-always-b" },
+    );
+
+    await waitFor(() =>
+      eventsB.some(
+        (e) => e.event === "session.turn.completed" && e.payload.turnId === turnB.turn.turnId,
+      ),
+    );
+    const msgB = eventsB.find(
+      (e) => e.event === "session.assistant_message" && e.payload.turnId === turnB.turn.turnId,
+    );
+    expect(msgB?.payload.text).toBe("PERMISSION_OUTCOME=selected:allow_always");
+
+    // Session C: acceptAlways persists across sessions -> auto-approved with 0 Runtime Requests!
+    const sessC = (
+      (await client.mux.request(
+        "session.create",
+        { projectId: reg.project.projectId },
+        { clientActionId: "pol-create-c" },
+      )) as SessionCreateResult
+    ).session.sessionId;
+
+    const eventsC: EventFrame[] = [];
+    client.mux.onEvent((ev) => {
+      if (ev.channel === sessionChannel(sessC)) {
+        eventsC.push(ev);
+      }
+    });
+    await client.mux.subscribe({
+      id: "sub-c",
+      channel: sessionChannel(sessC),
+      epochId: discovery.epochId,
+      afterSeq: 0,
+    });
+
+    const turnC = (await client.mux.request(
+      "session.prompt",
+      { sessionId: sessC, prompt: "PERMISSION" },
+      { clientActionId: "pol-prompt-c" },
+    )) as SessionPromptResult;
+
+    await waitFor(() =>
+      eventsC.some(
+        (e) => e.event === "session.turn.completed" && e.payload.turnId === turnC.turn.turnId,
+      ),
+    );
+    expect(eventsC.filter((e) => e.event === "session.runtime_request.created")).toHaveLength(0);
+    const msgC = eventsC.find(
+      (e) => e.event === "session.assistant_message" && e.payload.turnId === turnC.turn.turnId,
+    );
+    expect(msgC?.payload.text).toBe("PERMISSION_OUTCOME=selected:allow_always");
+
+    await client.conn.close();
+  });
+
+  it("enforces Machine and Project maxRuntimeMode hard ceilings (tighten-only, never loosen) across create, prompt, and strategy update", async () => {
+    const baseDir = makeTempDir("koto-ceiling-daemon-");
+    const projectDir1 = makeTempDir("koto-ceiling-proj-1-");
+    const projectDir2 = makeTempDir("koto-ceiling-proj-2-");
+    const userdataDir = join(baseDir, "userdata");
+    mkdirSync(userdataDir, { recursive: true, mode: 0o700 });
+    saveMachineConfig(
+      join(userdataDir, "config.json"),
+      createDefaultMachineConfig({
+        maxRuntimeMode: "auto",
+        mindMaxRuntimeMode: "auto-accept-edits",
+      }),
+    );
+
+    const daemon = new MachineDaemon({
+      baseDir,
+      port: 0,
+      acpOptions: { command: process.execPath, args: [FAKE_ACP_SCRIPT] },
+      shellCapturer: async () => ({}),
+    });
+    daemons.push(daemon);
+    const discovery = await daemon.start();
+    const client = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+
+    // Project cannot loosen beyond machine.maxRuntimeMode ("auto")
+    await expect(
+      client.mux.request("project.register", {
+        rootPath: projectDir1,
+        maxRuntimeMode: "full-access",
+      }),
+    ).rejects.toSatisfy(
+      (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "forbidden",
+    );
+
+    // Project P1 tightens to "auto-accept-edits"
+    const p1 = (await client.mux.request("project.register", {
+      rootPath: projectDir1,
+      name: "Tightened Project",
+      maxRuntimeMode: "auto-accept-edits",
+    })) as { project: { projectId: string; maxRuntimeMode?: string } };
+    expect(p1.project.maxRuntimeMode).toBe("auto-accept-edits");
+
+    // project.update cannot loosen beyond machine ceiling
+    await expect(
+      client.mux.request(
+        "project.update",
+        { projectId: p1.project.projectId, maxRuntimeMode: "full-access" },
+        { clientActionId: "ceil-upd-1" },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "forbidden",
+    );
+
+    // session.create above project ceiling ("auto" > "auto-accept-edits") -> forbidden
+    await expect(
+      client.mux.request(
+        "session.create",
+        { projectId: p1.project.projectId, runtimeMode: "auto" },
+        { clientActionId: "ceil-sess-forbidden" },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "forbidden",
+    );
+
+    // session.create within project ceiling succeeds
+    const created = (await client.mux.request(
+      "session.create",
+      {
+        projectId: p1.project.projectId,
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+      },
+      { clientActionId: "ceil-sess-ok" },
+    )) as SessionCreateResult;
+    const sessionId = created.session.sessionId;
+
+    // session.strategy.update within ceiling succeeds
+    const stratOk = (await client.mux.request(
+      "session.strategy.update",
+      {
+        sessionId,
+        runtimeMode: "auto-accept-edits",
+        interactionMode: "plan",
+      },
+      { clientActionId: "ceil-strat-ok" },
+    )) as SessionStrategyUpdateResult;
+    expect(stratOk.session.runtimeMode).toBe("auto-accept-edits");
+    expect(stratOk.session.interactionMode).toBe("plan");
+
+    // session.strategy.update above project ceiling -> forbidden, mode unchanged
+    await expect(
+      client.mux.request(
+        "session.strategy.update",
+        { sessionId, runtimeMode: "auto" },
+        { clientActionId: "ceil-strat-forbidden" },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "forbidden",
+    );
+
+    // session.prompt above project ceiling -> forbidden
+    await expect(
+      client.mux.request(
+        "session.prompt",
+        { sessionId, prompt: "hello", runtimeMode: "auto" },
+        { clientActionId: "ceil-prompt-forbidden" },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "forbidden",
+    );
+
+    // Verify stored session runtimeMode was NOT loosened
+    const fetched = (await client.mux.request("session.get", {
+      sessionId,
+    })) as SessionGetResult;
+    expect(fetched.session.runtimeMode).toBe("auto-accept-edits");
+
+    // Project P2 tightens to "approval-required" -> mind session respects min(machine, project, mind)
+    const p2 = (await client.mux.request("project.register", {
+      rootPath: projectDir2,
+      name: "Strict Project",
+      maxRuntimeMode: "approval-required",
+    })) as { project: { projectId: string } };
+
+    await expect(
+      client.mux.request(
+        "session.create",
+        {
+          projectId: p2.project.projectId,
+          origin: "mind",
+          runtimeMode: "auto-accept-edits",
+        },
+        { clientActionId: "ceil-mind-forbidden" },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "forbidden",
+    );
+
+    await client.conn.close();
+  });
+
+  it("enforces atomic CAS (First-Response-Wins) under concurrent dual-client approvals and broadcasts dismissal to all subscribers", async () => {
+    const baseDir = makeTempDir("koto-cas-daemon-");
+    const projectDir = makeTempDir("koto-cas-proj-");
+
+    const daemon = new MachineDaemon({
+      baseDir,
+      port: 0,
+      acpOptions: { command: process.execPath, args: [FAKE_ACP_SCRIPT] },
+      shellCapturer: async () => ({}),
+    });
+    daemons.push(daemon);
+    const discovery = await daemon.start();
+
+    const clientA = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+    const clientB = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+
+    const reg = (await clientA.mux.request("project.register", {
+      rootPath: projectDir,
+      name: "CAS Project",
+    })) as { project: { projectId: string } };
+
+    const created = (await clientA.mux.request(
+      "session.create",
+      { projectId: reg.project.projectId },
+      { clientActionId: "cas-create-1" },
+    )) as SessionCreateResult;
+    const sessionId = created.session.sessionId;
+
+    const eventsA: EventFrame[] = [];
+    const eventsB: EventFrame[] = [];
+    clientA.mux.onEvent((ev) => {
+      if (ev.channel === sessionChannel(sessionId)) {
+        eventsA.push(ev);
+      }
+    });
+    clientB.mux.onEvent((ev) => {
+      if (ev.channel === sessionChannel(sessionId)) {
+        eventsB.push(ev);
+      }
+    });
+
+    await clientA.mux.subscribe({
+      id: "sub-cas-a",
+      channel: sessionChannel(sessionId),
+      epochId: discovery.epochId,
+      afterSeq: 0,
+    });
+    await clientB.mux.subscribe({
+      id: "sub-cas-b",
+      channel: sessionChannel(sessionId),
+      epochId: discovery.epochId,
+      afterSeq: 0,
+    });
+
+    const turn = (await clientA.mux.request(
+      "session.prompt",
+      { sessionId, prompt: "PERMISSION" },
+      { clientActionId: "cas-prompt-1" },
+    )) as SessionPromptResult;
+
+    await waitFor(
+      () =>
+        eventsA.some((e) => e.event === "session.runtime_request.created") &&
+        eventsB.some((e) => e.event === "session.runtime_request.created"),
+    );
+
+    const req = eventsA.find((e) => e.event === "session.runtime_request.created")?.payload
+      .request as RuntimeRequest;
+
+    // Concurrent race from two different clients with distinct clientActionIds
+    const [resA, resB] = await Promise.allSettled([
+      clientA.mux.request(
+        "session.runtime_request.respond",
+        { sessionId, requestId: req.requestId, decision: "accept" },
+        { clientActionId: "cas-client-a" },
+      ),
+      clientB.mux.request(
+        "session.runtime_request.respond",
+        { sessionId, requestId: req.requestId, decision: "decline" },
+        { clientActionId: "cas-client-b" },
+      ),
+    ]);
+
+    const fulfilled = [resA, resB].filter((r) => r.status === "fulfilled");
+    const rejected = [resA, resB].filter((r) => r.status === "rejected");
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+
+    const loserErr = (rejected[0] as PromiseRejectedResult).reason;
+    expect(isKotoTransportError(loserErr)).toBe(true);
+    if (isKotoTransportError(loserErr)) {
+      expect(loserErr.kotoError.code).toBe("already_resolved");
+    }
+
+    const winnerResult = (
+      fulfilled[0] as PromiseFulfilledResult<SessionRuntimeRequestRespondResult>
+    ).value;
+    const winningDecision = winnerResult.request.decision;
+
+    // Both clients must receive the single authoritative `session.runtime_request.resolved` event
+    await waitFor(
+      () =>
+        eventsA.some((e) => e.event === "session.runtime_request.resolved") &&
+        eventsB.some((e) => e.event === "session.runtime_request.resolved"),
+    );
+    expect(eventsA.filter((e) => e.event === "session.runtime_request.resolved")).toHaveLength(1);
+    expect(eventsB.filter((e) => e.event === "session.runtime_request.resolved")).toHaveLength(1);
+
+    const resolvedOnB = eventsB.find((e) => e.event === "session.runtime_request.resolved")?.payload
+      .request as RuntimeRequest;
+    expect(resolvedOnB.decision).toBe(winningDecision);
+
+    // Late arrival with another clientActionId also receives already_resolved
+    await expect(
+      clientB.mux.request(
+        "session.runtime_request.respond",
+        { sessionId, requestId: req.requestId, decision: "decline" },
+        { clientActionId: "cas-client-b-late" },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "already_resolved",
+    );
+
+    await waitFor(() =>
+      eventsA.some(
+        (e) => e.event === "session.turn.completed" && e.payload.turnId === turn.turn.turnId,
+      ),
+    );
+    const msg = eventsA.find(
+      (e) => e.event === "session.assistant_message" && e.payload.turnId === turn.turn.turnId,
+    );
+    const expectedOutcome =
+      winningDecision === "accept" ? "selected:allow_once" : "selected:reject_once";
+    expect(msg?.payload.text).toBe(`PERMISSION_OUTCOME=${expectedOutcome}`);
+
+    await clientA.conn.close();
+    await clientB.conn.close();
+  });
+
+  it("recovers pending Runtime Requests across disconnect/reconnect via snapshot and list RPC", async () => {
+    const baseDir = makeTempDir("koto-reconn-rr-daemon-");
+    const projectDir = makeTempDir("koto-reconn-rr-proj-");
+
+    const daemon = new MachineDaemon({
+      baseDir,
+      port: 0,
+      acpOptions: { command: process.execPath, args: [FAKE_ACP_SCRIPT] },
+      shellCapturer: async () => ({}),
+    });
+    daemons.push(daemon);
+    const discovery = await daemon.start();
+
+    const client1 = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+    const reg = (await client1.mux.request("project.register", {
+      rootPath: projectDir,
+      name: "Reconnect RR",
+    })) as { project: { projectId: string } };
+
+    const created = (await client1.mux.request(
+      "session.create",
+      { projectId: reg.project.projectId },
+      { clientActionId: "reconn-create-1" },
+    )) as SessionCreateResult;
+    const sessionId = created.session.sessionId;
+
+    const events1: EventFrame[] = [];
+    client1.mux.onEvent((ev) => {
+      if (ev.channel === sessionChannel(sessionId)) {
+        events1.push(ev);
+      }
+    });
+    await client1.mux.subscribe({
+      id: "sub-reconn-1",
+      channel: sessionChannel(sessionId),
+      epochId: discovery.epochId,
+      afterSeq: 0,
+    });
+
+    const turn = (await client1.mux.request(
+      "session.prompt",
+      { sessionId, prompt: "PERMISSION" },
+      { clientActionId: "reconn-prompt-1" },
+    )) as SessionPromptResult;
+
+    await waitFor(() => events1.some((e) => e.event === "session.runtime_request.created"));
+
+    // Client 1 disconnects while Runtime Request is pending
+    await client1.conn.close();
+
+    // Client 2 reconnects fresh and inspects snapshot, session.get, and runtime_request.list
+    const client2 = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+    const snapshot = (await client2.mux.request("session.snapshot", {
+      sessionId,
+    })) as SessionSnapshot;
+    expect(snapshot.session.status).toBe("awaiting_approval");
+    expect(snapshot.session.pendingRuntimeRequestCount).toBe(1);
+    expect(snapshot.pendingRuntimeRequests).toHaveLength(1);
+    const pendingReq = snapshot.pendingRuntimeRequests[0];
+    if (pendingReq === undefined) {
+      throw new Error("Expected a pending Runtime Request in snapshot");
+    }
+    expect(pendingReq.status).toBe("pending");
+
+    const listRes = (await client2.mux.request("session.runtime_request.list", {
+      sessionId,
+      status: "pending",
+    })) as SessionRuntimeRequestListResult;
+    expect(listRes.requests.map((r) => r.requestId)).toEqual([pendingReq.requestId]);
+
+    const events2: EventFrame[] = [];
+    client2.mux.onEvent((ev) => {
+      if (ev.channel === sessionChannel(sessionId)) {
+        events2.push(ev);
+      }
+    });
+    await client2.mux.subscribe({
+      id: "sub-reconn-2",
+      channel: sessionChannel(sessionId),
+      epochId: discovery.epochId,
+      afterSeq: snapshot.sessionSeq,
+    });
+
+    // Client 2 approves the recovered pending Runtime Request
+    await client2.mux.request(
+      "session.runtime_request.respond",
+      {
+        sessionId,
+        requestId: pendingReq.requestId,
+        decision: "accept",
+      },
+      { clientActionId: "reconn-accept-1" },
+    );
+
+    await waitFor(() =>
+      events2.some(
+        (e) => e.event === "session.turn.completed" && e.payload.turnId === turn.turn.turnId,
+      ),
+    );
+    const msg = events2.find(
+      (e) => e.event === "session.assistant_message" && e.payload.turnId === turn.turn.turnId,
+    );
+    expect(msg?.payload.text).toBe("PERMISSION_OUTCOME=selected:allow_once");
+
+    await client2.conn.close();
+  });
+
+  it("cleanly cancels pending Runtime Requests on session.cancel and subprocess crash with zero ghost requests", async () => {
+    const baseDir = makeTempDir("koto-cleanup-rr-daemon-");
+    const projectDir = makeTempDir("koto-cleanup-rr-proj-");
+
+    const daemon = new MachineDaemon({
+      baseDir,
+      port: 0,
+      acpOptions: { command: process.execPath, args: [FAKE_ACP_SCRIPT] },
+      shellCapturer: async () => ({}),
+    });
+    daemons.push(daemon);
+    const discovery = await daemon.start();
+    const client = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+
+    const reg = (await client.mux.request("project.register", {
+      rootPath: projectDir,
+      name: "Cleanup RR",
+    })) as { project: { projectId: string } };
+
+    // Case A: session.cancel while Runtime Request is pending
+    const sessA = (
+      (await client.mux.request(
+        "session.create",
+        { projectId: reg.project.projectId },
+        { clientActionId: "clean-create-a" },
+      )) as SessionCreateResult
+    ).session.sessionId;
+
+    const eventsA: EventFrame[] = [];
+    client.mux.onEvent((ev) => {
+      if (ev.channel === sessionChannel(sessA)) {
+        eventsA.push(ev);
+      }
+    });
+    await client.mux.subscribe({
+      id: "sub-clean-a",
+      channel: sessionChannel(sessA),
+      epochId: discovery.epochId,
+      afterSeq: 0,
+    });
+
+    await client.mux.request(
+      "session.prompt",
+      { sessionId: sessA, prompt: "PERMISSION" },
+      { clientActionId: "clean-prompt-a" },
+    );
+    await waitFor(() => eventsA.some((e) => e.event === "session.runtime_request.created"));
+    const reqA = eventsA.find((e) => e.event === "session.runtime_request.created")?.payload
+      .request as RuntimeRequest;
+
+    await client.mux.request(
+      "session.cancel",
+      { sessionId: sessA },
+      { clientActionId: "clean-cancel-a" },
+    );
+
+    await waitFor(() => eventsA.some((e) => e.event === "session.runtime_request.resolved"));
+    await waitFor(() =>
+      eventsA.some(
+        (e) => e.event === "session.turn.cancelled" || e.event === "session.turn.completed",
+      ),
+    );
+
+    const resolvedA = eventsA.find((e) => e.event === "session.runtime_request.resolved")?.payload
+      .request as RuntimeRequest;
+    expect(resolvedA.status).toBe("cancelled");
+    expect(resolvedA.resolutionReason).toBe("turn_cancelled");
+
+    const snapA = (await client.mux.request("session.snapshot", {
+      sessionId: sessA,
+    })) as SessionSnapshot;
+    expect(snapA.pendingRuntimeRequests).toHaveLength(0);
+    expect(snapA.session.pendingRuntimeRequestCount).toBe(0);
+
+    await expect(
+      client.mux.request(
+        "session.runtime_request.respond",
+        { sessionId: sessA, requestId: reqA.requestId, decision: "accept" },
+        { clientActionId: "clean-late-respond-a" },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "already_resolved",
+    );
+
+    // Case B: Subprocess crash while Runtime Request is pending
+    const sessB = (
+      (await client.mux.request(
+        "session.create",
+        { projectId: reg.project.projectId },
+        { clientActionId: "clean-create-b" },
+      )) as SessionCreateResult
+    ).session.sessionId;
+
+    const eventsB: EventFrame[] = [];
+    client.mux.onEvent((ev) => {
+      if (ev.channel === sessionChannel(sessB)) {
+        eventsB.push(ev);
+      }
+    });
+    await client.mux.subscribe({
+      id: "sub-clean-b",
+      channel: sessionChannel(sessB),
+      epochId: discovery.epochId,
+      afterSeq: 0,
+    });
+
+    await client.mux.request(
+      "session.prompt",
+      { sessionId: sessB, prompt: "CRASH_DURING_PERMISSION" },
+      { clientActionId: "clean-prompt-b" },
+    );
+
+    await waitFor(() => eventsB.some((e) => e.event === "session.turn.interrupted"));
+    await waitFor(() => eventsB.some((e) => e.event === "session.runtime_request.resolved"));
+
+    const resolvedB = eventsB.find((e) => e.event === "session.runtime_request.resolved")?.payload
+      .request as RuntimeRequest;
+    expect(resolvedB.status).toBe("cancelled");
+    expect(resolvedB.resolutionReason).toBe("harness_crashed");
+
+    const snapB = (await client.mux.request("session.snapshot", {
+      sessionId: sessB,
+    })) as SessionSnapshot;
+    expect(snapB.pendingRuntimeRequests).toHaveLength(0);
+    expect(snapB.session.pendingRuntimeRequestCount).toBe(0);
+    expect(snapB.session.status).toBe("interrupted");
+
+    await client.conn.close();
+  });
+});

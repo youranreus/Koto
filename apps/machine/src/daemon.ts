@@ -24,8 +24,11 @@ import {
   projectRegisterResultSchema,
   projectRemoveParamsSchema,
   projectRemoveResultSchema,
+  projectUpdateParamsSchema,
+  projectUpdateResultSchema,
   type ReqFrame,
   type ResFrame,
+  type RuntimeMode,
   resFrameSchema,
   resyncRequiredPayloadSchema,
   type SubFrame,
@@ -37,7 +40,11 @@ import {
   sessionListResultSchema,
   sessionPromptParamsSchema,
   sessionResyncRequiredPayloadSchema,
+  sessionRuntimeRequestListParamsSchema,
+  sessionRuntimeRequestListResultSchema,
+  sessionRuntimeRequestRespondParamsSchema,
   sessionSnapshotParamsSchema,
+  sessionStrategyUpdateParamsSchema,
   sessionSubscribeAckResultSchema,
   type UnsubFrame,
 } from "@koto/protocol";
@@ -73,7 +80,7 @@ import type { HarnessAdapter, HarnessPermissionHandler } from "./harness/adapter
 import { SingleInstanceLock } from "./instance-lock.ts";
 import { ensureMachineDirectories, type MachinePaths, resolveMachinePaths } from "./paths.ts";
 import { deriveGitProjectMetadata } from "./repo-identity.ts";
-import { SessionManager } from "./session-manager.ts";
+import { runtimeModeRank, SessionManager } from "./session-manager.ts";
 import { type LoginShellCapturer, ShellEnvManager } from "./shell-env.ts";
 import { MachineStore } from "./store.ts";
 
@@ -83,6 +90,7 @@ export const MACHINE_DAEMON_CAPABILITIES = [
   "projects",
   "sessions",
   "acp",
+  "runtime-requests",
 ] as const;
 
 export interface MachineDaemonOptions {
@@ -673,6 +681,10 @@ export class MachineDaemon {
             );
           }
 
+          if (parsed.data.maxRuntimeMode !== undefined) {
+            this.assertProjectMaxRuntimeModeWithinMachineCeiling(parsed.data.maxRuntimeMode);
+          }
+
           const resolvedPath = this.validateProjectRootPath(parsed.data.rootPath);
           const gitMeta = deriveGitProjectMetadata(resolvedPath, {
             env: this.getChildProcessEnv(),
@@ -684,6 +696,9 @@ export class MachineDaemon {
             ...(gitMeta.defaultBranch !== undefined
               ? { defaultBranch: gitMeta.defaultBranch }
               : {}),
+            ...(parsed.data.maxRuntimeMode !== undefined
+              ? { maxRuntimeMode: parsed.data.maxRuntimeMode }
+              : {}),
             ...(req.clientActionId !== undefined ? { clientActionId: req.clientActionId } : {}),
           });
 
@@ -692,6 +707,40 @@ export class MachineDaemon {
           }
 
           return projectRegisterResultSchema.parse({
+            project: outcome.project,
+            epochId: outcome.epochId,
+            machineSeq: outcome.machineSeq,
+          }) as unknown as JsonObject;
+        }
+
+        case "project.update": {
+          this.assertAcceptingMutations();
+          const clientActionId = this.requireClientActionId(req);
+          const parsed = projectUpdateParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+
+          if (parsed.data.maxRuntimeMode !== undefined) {
+            this.assertProjectMaxRuntimeModeWithinMachineCeiling(parsed.data.maxRuntimeMode);
+          }
+
+          const outcome = this.store.updateProject({
+            projectId: parsed.data.projectId,
+            ...(parsed.data.name !== undefined ? { name: parsed.data.name } : {}),
+            ...(parsed.data.maxRuntimeMode !== undefined
+              ? { maxRuntimeMode: parsed.data.maxRuntimeMode }
+              : {}),
+            clientActionId,
+          });
+
+          if (!outcome.deduplicated && outcome.event !== undefined) {
+            this.broadcastEvent(outcome.event);
+          }
+
+          return projectUpdateResultSchema.parse({
             project: outcome.project,
             epochId: outcome.epochId,
             machineSeq: outcome.machineSeq,
@@ -780,10 +829,15 @@ export class MachineDaemon {
           }
           const activeTurn = this.store.getActiveTurn(session.sessionId);
           const queuedTurns = this.store.listQueuedTurns(session.sessionId);
+          const pendingRuntimeRequests = this.store.listRuntimeRequests({
+            sessionId: session.sessionId,
+            status: "pending",
+          });
           return sessionGetResultSchema.parse({
             session,
             ...(activeTurn !== undefined ? { activeTurn } : {}),
             queuedTurns,
+            pendingRuntimeRequests,
             epochId: this.store.getEpochId(),
             sessionSeq: session.sessionSeq,
           }) as unknown as JsonObject;
@@ -843,6 +897,61 @@ export class MachineDaemon {
           return this.sessions.getSessionSnapshot(parsed.data.sessionId) as unknown as JsonObject;
         }
 
+        case "session.strategy.update": {
+          this.assertAcceptingMutations();
+          const clientActionId = this.requireClientActionId(req);
+          if (this.sessions === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Session manager is not initialized", true),
+            );
+          }
+          const parsed = sessionStrategyUpdateParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return (await this.sessions.updateSessionStrategy(
+            parsed.data,
+            clientActionId,
+          )) as unknown as JsonObject;
+        }
+
+        case "session.runtime_request.respond": {
+          const clientActionId = this.requireClientActionId(req);
+          if (this.sessions === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Session manager is not initialized", true),
+            );
+          }
+          const parsed = sessionRuntimeRequestRespondParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return this.sessions.respondRuntimeRequest(
+            parsed.data,
+            clientActionId,
+          ) as unknown as JsonObject;
+        }
+
+        case "session.runtime_request.list": {
+          const parsed = sessionRuntimeRequestListParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return sessionRuntimeRequestListResultSchema.parse({
+            requests: this.store.listRuntimeRequests({
+              ...(parsed.data.sessionId !== undefined ? { sessionId: parsed.data.sessionId } : {}),
+              ...(parsed.data.status !== undefined ? { status: parsed.data.status } : {}),
+            }),
+            epochId: this.store.getEpochId(),
+          }) as unknown as JsonObject;
+        }
+
         default:
           throw new KotoTransportError(
             createKotoError("not_found", `Unknown RPC method "${req.method}"`, false, {
@@ -859,6 +968,20 @@ export class MachineDaemon {
         );
       }
       throw err;
+    }
+  }
+
+  private assertProjectMaxRuntimeModeWithinMachineCeiling(mode: RuntimeMode): void {
+    const machineCeiling = this.config?.maxRuntimeMode ?? "approval-required";
+    if (runtimeModeRank(mode) > runtimeModeRank(machineCeiling)) {
+      throw new KotoTransportError(
+        createKotoError(
+          "forbidden",
+          `Project maxRuntimeMode "${mode}" cannot loosen beyond machine maxRuntimeMode "${machineCeiling}"`,
+          false,
+          { requested: mode, machineMaxRuntimeMode: machineCeiling },
+        ),
+      );
     }
   }
 

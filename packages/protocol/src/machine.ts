@@ -41,6 +41,7 @@ export type MachineStatus = z.infer<typeof machineStatusSchema>;
 
 export const MACHINE_EVENT_TYPES = [
   "project.registered",
+  "project.updated",
   "project.removed",
   "machine.status_changed",
   "session.created",
@@ -74,6 +75,7 @@ export const projectSchema = z.object({
   name: nonEmptyString,
   repoIdentity: nonEmptyString.optional(),
   defaultBranch: nonEmptyString.optional(),
+  maxRuntimeMode: runtimeModeSchema.optional(),
   createdAt: isoTimestamp,
   updatedAt: isoTimestamp,
 });
@@ -117,6 +119,11 @@ export const projectRegisteredPayloadSchema = z.object({
 });
 export type ProjectRegisteredPayload = z.infer<typeof projectRegisteredPayloadSchema>;
 
+export const projectUpdatedPayloadSchema = z.object({
+  project: projectSchema,
+});
+export type ProjectUpdatedPayload = z.infer<typeof projectUpdatedPayloadSchema>;
+
 export const projectRemovedPayloadSchema = z.object({
   projectId: nonEmptyString,
   machineId: nonEmptyString,
@@ -132,6 +139,7 @@ export type MachineStatusChangedPayload = z.infer<typeof machineStatusChangedPay
 export const projectRegisterParamsSchema = z.object({
   rootPath: nonEmptyString,
   name: nonEmptyString.optional(),
+  maxRuntimeMode: runtimeModeSchema.optional(),
 });
 export type ProjectRegisterParams = z.infer<typeof projectRegisterParamsSchema>;
 
@@ -141,6 +149,20 @@ export const projectRegisterResultSchema = z.object({
   machineSeq: nonNegativeInt,
 });
 export type ProjectRegisterResult = z.infer<typeof projectRegisterResultSchema>;
+
+export const projectUpdateParamsSchema = z.object({
+  projectId: nonEmptyString,
+  name: nonEmptyString.optional(),
+  maxRuntimeMode: runtimeModeSchema.optional(),
+});
+export type ProjectUpdateParams = z.infer<typeof projectUpdateParamsSchema>;
+
+export const projectUpdateResultSchema = z.object({
+  project: projectSchema,
+  epochId: nonEmptyString,
+  machineSeq: nonNegativeInt,
+});
+export type ProjectUpdateResult = z.infer<typeof projectUpdateResultSchema>;
 
 export const projectListResultSchema = z.object({
   projects: z.array(projectSchema),

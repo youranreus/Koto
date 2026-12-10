@@ -363,6 +363,7 @@
           "sessionSeq": 4,
           "activeTurnId": "turn-01",
           "queuedTurnCount": 1,
+          "pendingRuntimeRequestCount": 1,
           "harnessLoaded": true,
           "createdAt": "2026-12-10T10:00:00.000Z",
           "updatedAt": "2026-12-10T10:01:00.000Z",
@@ -389,6 +390,46 @@
             "interactionMode": "plan",
             "clientActionId": "action-turn-02",
             "createdAt": "2026-12-10T10:00:45.000Z"
+          }
+        ],
+        "pendingRuntimeRequests": [
+          {
+            "requestId": "req-perm-01",
+            "sessionId": "sess-01",
+            "turnId": "turn-01",
+            "kind": "permission",
+            "status": "pending",
+            "title": "Run shell command",
+            "toolCall": {
+              "toolCallId": "tool-perm-1",
+              "title": "Run shell command",
+              "kind": "execute",
+              "status": "pending",
+              "rawInput": {
+                "command": "pnpm test"
+              }
+            },
+            "options": [
+              {
+                "optionId": "allow_once",
+                "name": "Allow Once",
+                "kind": "allow_once",
+                "decision": "accept"
+              },
+              {
+                "optionId": "allow_always",
+                "name": "Allow Always",
+                "kind": "allow_always",
+                "decision": "acceptAlways"
+              },
+              {
+                "optionId": "reject_once",
+                "name": "Reject",
+                "kind": "reject_once",
+                "decision": "decline"
+              }
+            ],
+            "createdAt": "2026-12-10T10:00:50.000Z"
           }
         ],
         "recentEvents": [

@@ -59,6 +59,11 @@
         "origin": {
           "$ref": "#/$defs/SessionOrigin"
         },
+        "pendingRuntimeRequestCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
         "projectId": {
           "minLength": 1,
           "type": "string"
@@ -107,6 +112,7 @@
         "capabilities",
         "sessionSeq",
         "queuedTurnCount",
+        "pendingRuntimeRequestCount",
         "harnessLoaded",
         "createdAt",
         "updatedAt",
@@ -653,6 +659,7 @@
       "$id": "#/$defs/MachineEventType",
       "enum": [
         "project.registered",
+        "project.updated",
         "project.removed",
         "machine.status_changed",
         "session.created",
@@ -826,6 +833,9 @@
           "minLength": 1,
           "type": "string"
         },
+        "maxRuntimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
         "name": {
           "minLength": 1,
           "type": "string"
@@ -889,6 +899,9 @@
       "$id": "#/$defs/ProjectRegisterParams",
       "additionalProperties": false,
       "properties": {
+        "maxRuntimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
         "name": {
           "minLength": 1,
           "type": "string"
@@ -1004,6 +1017,64 @@
         "projectId",
         "machineId",
         "rootPath"
+      ],
+      "type": "object"
+    },
+    "ProjectUpdateParams": {
+      "$id": "#/$defs/ProjectUpdateParams",
+      "additionalProperties": false,
+      "properties": {
+        "maxRuntimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId"
+      ],
+      "type": "object"
+    },
+    "ProjectUpdateResult": {
+      "$id": "#/$defs/ProjectUpdateResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "project": {
+          "$ref": "#/$defs/Project"
+        }
+      },
+      "required": [
+        "project",
+        "epochId",
+        "machineSeq"
+      ],
+      "type": "object"
+    },
+    "ProjectUpdatedPayload": {
+      "$id": "#/$defs/ProjectUpdatedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "project": {
+          "$ref": "#/$defs/Project"
+        }
+      },
+      "required": [
+        "project"
       ],
       "type": "object"
     },
@@ -1136,6 +1207,154 @@
         "auto-accept-edits",
         "auto",
         "full-access"
+      ],
+      "type": "string"
+    },
+    "RuntimeRequest": {
+      "$id": "#/$defs/RuntimeRequest",
+      "additionalProperties": false,
+      "properties": {
+        "createdAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "decision": {
+          "$ref": "#/$defs/RuntimeRequestDecision"
+        },
+        "kind": {
+          "$ref": "#/$defs/RuntimeRequestKind"
+        },
+        "message": {
+          "type": "string"
+        },
+        "options": {
+          "items": {
+            "$ref": "#/$defs/RuntimeRequestOption"
+          },
+          "type": "array"
+        },
+        "requestId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "requestedSchema": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "resolutionReason": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "resolvedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "resolvedByClientActionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "responsePayload": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "selectedOptionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/RuntimeRequestStatus"
+        },
+        "title": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "toolCall": {
+          "$ref": "#/$defs/ToolCallSummary"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId",
+        "sessionId",
+        "turnId",
+        "kind",
+        "status",
+        "title",
+        "options",
+        "createdAt"
+      ],
+      "type": "object"
+    },
+    "RuntimeRequestDecision": {
+      "$id": "#/$defs/RuntimeRequestDecision",
+      "enum": [
+        "accept",
+        "acceptForSession",
+        "acceptAlways",
+        "decline"
+      ],
+      "type": "string"
+    },
+    "RuntimeRequestKind": {
+      "$id": "#/$defs/RuntimeRequestKind",
+      "enum": [
+        "permission",
+        "elicitation"
+      ],
+      "type": "string"
+    },
+    "RuntimeRequestOption": {
+      "$id": "#/$defs/RuntimeRequestOption",
+      "additionalProperties": false,
+      "properties": {
+        "decision": {
+          "$ref": "#/$defs/RuntimeRequestDecision"
+        },
+        "kind": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "optionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "optionId",
+        "name",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "RuntimeRequestStatus": {
+      "$id": "#/$defs/RuntimeRequestStatus",
+      "enum": [
+        "pending",
+        "resolved",
+        "cancelled"
       ],
       "type": "string"
     },
@@ -1317,6 +1536,9 @@
         "session.thinking",
         "session.tool_call",
         "session.tool_call.updated",
+        "session.runtime_request.created",
+        "session.runtime_request.resolved",
+        "session.strategy.updated",
         "session.turn.completed",
         "session.turn.cancelled",
         "session.turn.interrupted",
@@ -1351,6 +1573,12 @@
           "minLength": 1,
           "type": "string"
         },
+        "pendingRuntimeRequests": {
+          "items": {
+            "$ref": "#/$defs/RuntimeRequest"
+          },
+          "type": "array"
+        },
         "queuedTurns": {
           "items": {
             "$ref": "#/$defs/SessionTurn"
@@ -1369,6 +1597,7 @@
       "required": [
         "session",
         "queuedTurns",
+        "pendingRuntimeRequests",
         "epochId",
         "sessionSeq"
       ],
@@ -1542,6 +1771,152 @@
       ],
       "type": "object"
     },
+    "SessionRuntimeRequestCreatedPayload": {
+      "$id": "#/$defs/SessionRuntimeRequestCreatedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "request": {
+          "$ref": "#/$defs/RuntimeRequest"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "turnId",
+        "request"
+      ],
+      "type": "object"
+    },
+    "SessionRuntimeRequestListParams": {
+      "$id": "#/$defs/SessionRuntimeRequestListParams",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/RuntimeRequestStatus"
+        }
+      },
+      "type": "object"
+    },
+    "SessionRuntimeRequestListResult": {
+      "$id": "#/$defs/SessionRuntimeRequestListResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "requests": {
+          "items": {
+            "$ref": "#/$defs/RuntimeRequest"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "requests",
+        "epochId"
+      ],
+      "type": "object"
+    },
+    "SessionRuntimeRequestResolvedPayload": {
+      "$id": "#/$defs/SessionRuntimeRequestResolvedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "request": {
+          "$ref": "#/$defs/RuntimeRequest"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "turnId",
+        "request"
+      ],
+      "type": "object"
+    },
+    "SessionRuntimeRequestRespondParams": {
+      "$id": "#/$defs/SessionRuntimeRequestRespondParams",
+      "additionalProperties": false,
+      "properties": {
+        "decision": {
+          "$ref": "#/$defs/RuntimeRequestDecision"
+        },
+        "requestId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "responsePayload": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "selectedOptionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "requestId",
+        "decision"
+      ],
+      "type": "object"
+    },
+    "SessionRuntimeRequestRespondResult": {
+      "$id": "#/$defs/SessionRuntimeRequestRespondResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "request": {
+          "$ref": "#/$defs/RuntimeRequest"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sessionId",
+        "request",
+        "epochId",
+        "sessionSeq"
+      ],
+      "type": "object"
+    },
     "SessionSnapshot": {
       "$id": "#/$defs/SessionSnapshot",
       "additionalProperties": false,
@@ -1560,6 +1935,12 @@
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
+        },
+        "pendingRuntimeRequests": {
+          "items": {
+            "$ref": "#/$defs/RuntimeRequest"
+          },
+          "type": "array"
         },
         "queuedTurns": {
           "items": {
@@ -1587,6 +1968,7 @@
         "sessionSeq",
         "session",
         "queuedTurns",
+        "pendingRuntimeRequests",
         "recentEvents",
         "generatedAt"
       ],
@@ -1603,6 +1985,78 @@
       },
       "required": [
         "sessionId"
+      ],
+      "type": "object"
+    },
+    "SessionStrategyUpdateParams": {
+      "$id": "#/$defs/SessionStrategyUpdateParams",
+      "additionalProperties": false,
+      "properties": {
+        "interactionMode": {
+          "$ref": "#/$defs/InteractionMode"
+        },
+        "runtimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "SessionStrategyUpdateResult": {
+      "$id": "#/$defs/SessionStrategyUpdateResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/$defs/CodingSession"
+        },
+        "sessionSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "session",
+        "epochId",
+        "machineSeq",
+        "sessionSeq"
+      ],
+      "type": "object"
+    },
+    "SessionStrategyUpdatedPayload": {
+      "$id": "#/$defs/SessionStrategyUpdatedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "interactionMode": {
+          "$ref": "#/$defs/InteractionMode"
+        },
+        "runtimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "runtimeMode",
+        "interactionMode"
       ],
       "type": "object"
     },

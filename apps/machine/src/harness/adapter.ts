@@ -2,8 +2,11 @@ import type {
   HarnessCapabilities,
   HarnessId,
   InteractionMode,
+  JsonObject,
   JsonValue,
   RuntimeMode,
+  RuntimeRequestDecision,
+  RuntimeRequestKind,
   ToolCallStatus,
   ToolCallSummary,
 } from "@koto/protocol";
@@ -40,20 +43,35 @@ export interface HarnessPermissionOption {
   readonly optionId: string;
   readonly name: string;
   readonly kind: string;
+  readonly decision?: RuntimeRequestDecision;
 }
 
 /**
- * Seam for Issue #25 (Runtime Request CAS & policy ceiling).
- * Normalized representation of an interactive permission/approval prompt from a Harness.
+ * Normalized representation of an interactive permission/approval or structured elicitation
+ * request from a Harness.
  */
 export interface HarnessPermissionRequest {
   readonly harnessSessionId: string;
-  readonly toolCall: ToolCallSummary;
+  readonly kind?: RuntimeRequestKind;
+  readonly title?: string;
+  readonly message?: string;
+  readonly toolCall?: ToolCallSummary;
   readonly options: readonly HarnessPermissionOption[];
+  readonly requestedSchema?: JsonObject;
 }
 
 export type HarnessPermissionDecision =
-  | { readonly outcome: "selected"; readonly optionId: string }
+  | {
+      readonly outcome: "selected";
+      readonly optionId: string;
+      readonly decision?: RuntimeRequestDecision;
+      readonly responsePayload?: JsonObject;
+    }
+  | {
+      readonly outcome: "elicitation_response";
+      readonly action: "accept" | "decline" | "cancel";
+      readonly content?: JsonObject;
+    }
   | { readonly outcome: "cancelled" };
 
 export type HarnessPermissionHandler = (
