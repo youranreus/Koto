@@ -85,6 +85,7 @@ export {
   DEFAULT_RPC_TIMEOUT_MS,
   type EphemeralSendResult,
   INTERNAL_PING_METHOD,
+  MAX_TEXT_FRAME_BYTES,
   type PtyStream,
   type PtyStreamCloseEvent,
   type RequestOptions,

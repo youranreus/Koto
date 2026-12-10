@@ -1,10 +1,13 @@
 import type { EphemeralFrame, EventFrame, KotoError, SubFrame } from "@koto/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { encodePtyDataFrame, MAX_BINARY_FRAME_BYTES } from "./binary-frame.ts";
 import { ptyChannel, sessionChannel } from "./channels.ts";
 import { isKotoTransportError } from "./errors.ts";
 import { createInMemoryDuplexPair, type FrameChannelCloseEvent } from "./frame-channel.ts";
 import {
+  type ControlWireFrame,
   DEFAULT_MAX_AUTHORITATIVE_BUFFER_BYTES,
+  MAX_TEXT_FRAME_BYTES,
   type PtyStream,
   type PtyStreamCloseEvent,
   StreamMux,
@@ -59,11 +62,11 @@ describe("StreamMux integration", () => {
   it("multiplexes control, events, session:<id>, and binary pty:<id> concurrently on one connection", async () => {
     const { left, right } = createInMemoryDuplexPair();
     const client = new StreamMux(left, { heartbeat: { enabled: false } });
-    const server = new StreamMux(right, { heartbeat: { enabled: false } });
+    const hub = new StreamMux(right, { heartbeat: { enabled: false } });
 
-    const serverSubs: SubFrame[] = [];
-    server.onSubscribe((sub) => serverSubs.push(sub));
-    server.onRequest(async (req) => {
+    const hubSubs: SubFrame[] = [];
+    hub.onSubscribe((sub) => hubSubs.push(sub));
+    hub.onRequest(async (req) => {
       if (req.method === "session.ping") {
         return { pong: req.params?.value ?? null };
       }
@@ -79,10 +82,10 @@ describe("StreamMux integration", () => {
     client.onChannelEvent(sessionChannel("sess-1"), (e) => receivedSessionEvents.push(e));
     client.onChannelEphemeral(sessionChannel("sess-1"), (e) => receivedEphemerals.push(e));
 
-    const serverPtyChunks: Uint8Array[] = [];
-    server.onPtyStream((stream) => {
+    const hubPtyChunks: Uint8Array[] = [];
+    hub.onPtyStream((stream) => {
       stream.onData((chunk) => {
-        serverPtyChunks.push(chunk);
+        hubPtyChunks.push(chunk);
         // Echo back over the same PTY stream
         void stream.send(chunk);
       });
@@ -98,13 +101,12 @@ describe("StreamMux integration", () => {
     const ptyInput = new TextEncoder().encode("ls -la\r\n");
     const [rpcResult] = await Promise.all([
       client.request("session.ping", { value: "hello" }),
-      server.sendEvent(makeEvent("events", 1, { kind: "machine.online" })),
-      server.sendEvent(makeEvent(sessionChannel("sess-1"), 1, { text: "turn committed" })),
+      hub.sendEvent(makeEvent("events", 1, { kind: "machine.online" })),
+      hub.sendEvent(makeEvent(sessionChannel("sess-1"), 1, { text: "turn committed" })),
       clientPty.send(ptyInput),
     ]);
-    server.sendEphemeral(makeEphemeral(sessionChannel("sess-1"), 0, "streaming..."));
+    hub.sendEphemeral(makeEphemeral(sessionChannel("sess-1"), 0, "streaming..."));
 
-    // Wait briefly for echo + ephemeral to settle
     await vi.waitFor(() => {
       expect(receivedGlobalEvents).toHaveLength(1);
       expect(receivedSessionEvents).toHaveLength(1);
@@ -113,12 +115,12 @@ describe("StreamMux integration", () => {
     });
 
     expect(rpcResult).toEqual({ pong: "hello" });
-    expect(serverSubs).toHaveLength(1);
-    expect(serverSubs[0]?.channel).toBe("events");
-    expect(concatBytes(serverPtyChunks)).toEqual(ptyInput);
+    expect(hubSubs).toHaveLength(1);
+    expect(hubSubs[0]?.channel).toBe("events");
+    expect(concatBytes(hubPtyChunks)).toEqual(ptyInput);
 
     client.close();
-    server.close();
+    hub.close();
   });
 
   it("prevents head-of-line blocking of control RPCs during heavy ephemeral and PTY floods", async () => {
@@ -131,7 +133,7 @@ describe("StreamMux integration", () => {
         maxBufferedBytesPerStream: 512 * 1024,
       },
     });
-    const server = new StreamMux(right, {
+    const hub = new StreamMux(right, {
       heartbeat: { enabled: false },
       pty: {
         initialCreditBytes: 512 * 1024,
@@ -140,10 +142,10 @@ describe("StreamMux integration", () => {
       },
     });
 
-    server.onRequest(async (req) => ({ seq: req.params?.seq ?? 0 }));
+    hub.onRequest(async (req) => ({ seq: req.params?.seq ?? 0 }));
 
     let ptyBytesReceived = 0;
-    server.onPtyStream((stream) => {
+    hub.onPtyStream((stream) => {
       stream.onData((chunk) => {
         ptyBytesReceived += chunk.byteLength;
       });
@@ -159,17 +161,14 @@ describe("StreamMux integration", () => {
       client.sendEphemeral(makeEphemeral(sessionChannel("sess-flood"), i, `tok-${i}-`));
     }
 
-    // Issue control RPCs mid-flood and verify they preempt the PTY & ephemeral backlog
-    let ptyBytesAtRpcCompletion = 0;
+    // Issue control RPC mid-flood and verify it preempts the PTY & ephemeral backlog
     const rpcStart = performance.now();
     const rpcResult = await client.request("control.echo", { seq: 7 });
     const rpcLatencyMs = performance.now() - rpcStart;
-    ptyBytesAtRpcCompletion = ptyBytesReceived;
+    const ptyBytesAtRpcCompletion = ptyBytesReceived;
 
     expect(rpcResult).toEqual({ seq: 7 });
-    // Control RPC must complete long before the 256 KiB PTY flood finishes draining
     expect(ptyBytesAtRpcCompletion).toBeLessThan(ptyPayload.byteLength);
-    // Bounded latency (preempted immediately instead of waiting behind 32 PTY + 200 ephemeral frames)
     expect(rpcLatencyMs).toBeLessThan(80);
 
     await ptySendPromise;
@@ -178,10 +177,10 @@ describe("StreamMux integration", () => {
     });
 
     client.close();
-    server.close();
+    hub.close();
   });
 
-  it("coalesces or drops intermediate ephemeral chunks on high water without blocking other channels", async () => {
+  it("coalesces or evicts intermediate ephemeral chunks on high water without blocking other channels", async () => {
     const { left, right } = createInMemoryDuplexPair({ frameDelayMs: 1 });
     const sender = new StreamMux(left, {
       heartbeat: { enabled: false },
@@ -196,14 +195,18 @@ describe("StreamMux integration", () => {
 
     // Pause peer briefly so ephemeral queue hits high water
     right.pauseInbound();
+    const statuses = new Set<string>();
     for (let i = 0; i < 40; i += 1) {
-      sender.sendEphemeral(makeEphemeral(sessionChannel("sess-1"), i, `chunk-${i};`));
+      statuses.add(
+        sender.sendEphemeral(makeEphemeral(sessionChannel("sess-1"), i, `chunk-${i};`)).status,
+      );
     }
     const authSend = sender.sendEvent(makeEvent("events", 1, { important: "yes" }));
 
     const stats = sender.getStats();
     expect(stats.ephemeralDroppedCount + stats.ephemeralCoalescedCount).toBeGreaterThan(0);
     expect(stats.ephemeralQueuedFrames).toBeLessThanOrEqual(4);
+    expect(statuses.has("coalesced") || statuses.has("evicted_older")).toBe(true);
     expect(sender.state).toBe("open");
 
     right.resumeInbound();
@@ -255,7 +258,7 @@ describe("StreamMux integration", () => {
       receiverPtys.set(stream.ptyId, stream);
       stream.onClose((ev) => receiverPtyCloses.push(ev));
       if (stream.ptyId === "stalled") {
-        // Simulate a frozen terminal consumer: pause immediately and never consume
+        // Simulate a frozen PTY consumer: pause immediately and never consume
         stream.pause();
       } else {
         stream.onData((chunk) => {
@@ -313,6 +316,32 @@ describe("StreamMux integration", () => {
     });
 
     sender.close();
+    receiver.close();
+  });
+
+  it("does not resurrect a closed PTY stream if late in-flight DATA frames arrive", async () => {
+    const { left, right } = createInMemoryDuplexPair();
+    const receiver = new StreamMux(right, { heartbeat: { enabled: false } });
+
+    const openedIds: string[] = [];
+    receiver.onPtyStream((stream) => {
+      openedIds.push(stream.ptyId);
+      stream.close();
+    });
+
+    await left.send({
+      kind: "binary",
+      data: encodePtyDataFrame("pty:ghost", new Uint8Array([1, 2])),
+    });
+    await left.send({
+      kind: "binary",
+      data: encodePtyDataFrame("pty:ghost", new Uint8Array([3, 4])),
+    });
+
+    await vi.waitFor(() => expect(openedIds).toEqual(["ghost"]));
+    expect(receiver.getPty("ghost")).toBeUndefined();
+    expect(receiver.getStats().activePtyStreams).toBe(0);
+
     receiver.close();
   });
 
@@ -385,16 +414,19 @@ describe("StreamMux integration", () => {
     }
   });
 
-  it("keeps healthy connections alive via Ping/Pong and triggers timeout callback on dead connections", async () => {
+  it("keeps healthy connections alive via Ping/Pong, ignores late internal pongs, and triggers timeout callback on dead connections", async () => {
     vi.useFakeTimers();
 
     const { left, right } = createInMemoryDuplexPair();
     const client = new StreamMux(left, {
-      heartbeat: { enabled: true, intervalMs: 1_000, timeoutMs: 500, maxMissed: 1 },
+      heartbeat: { enabled: true, intervalMs: 1_000, timeoutMs: 500, maxMissed: 2 },
     });
-    const server = new StreamMux(right, {
+    const hub = new StreamMux(right, {
       heartbeat: { enabled: false },
     });
+
+    const leakedControlFrames: ControlWireFrame[] = [];
+    client.onControlFrame((frame) => leakedControlFrames.push(frame));
 
     const timeoutErrors: KotoError[] = [];
     const closeEvents: FrameChannelCloseEvent[] = [];
@@ -406,11 +438,19 @@ describe("StreamMux integration", () => {
     expect(client.state).toBe("open");
     expect(timeoutErrors).toHaveLength(0);
     expect(client.getStats().lastPongAt).not.toBeNull();
+    expect(leakedControlFrames).toHaveLength(0);
+
+    // Inject a late internal pong and confirm it is swallowed rather than leaked to controlListeners
+    await right.send({
+      kind: "text",
+      data: JSON.stringify({ type: "res", id: "$ping:999", ok: true, result: { late: true } }),
+    });
+    expect(leakedControlFrames).toHaveLength(0);
 
     // Simulate zombie/blackholed TCP connection (no Pong replies)
     right.setDropInbound(true);
 
-    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.advanceTimersByTimeAsync(2_500);
 
     expect(timeoutErrors).toHaveLength(1);
     expect(timeoutErrors[0]?.code).toBe("timeout");
@@ -419,7 +459,7 @@ describe("StreamMux integration", () => {
     expect(left.state).toBe("closed");
     expect(closeEvents[0]?.error?.code).toBe("timeout");
 
-    server.close();
+    hub.close();
   });
 
   it("closes only the starved PTY stream when an async consumer stalls past creditTimeoutMs", async () => {
@@ -447,12 +487,11 @@ describe("StreamMux integration", () => {
 
     receiver.onRequest(async () => ({ ok: true }));
     receiver.onPtyStream((stream) => {
-      // Async handler that never resolves, simulating a hung consumer
+      // Async handler that never resolves, simulating a hung PTY consumer
       stream.onData(() => new Promise<void>(() => {}));
     });
 
     const pty = sender.openPty("hung-async");
-    // 8 KiB fills the initial credit window to 0; next 4 KiB stays buffered within maxBufferedBytesPerStream
     await pty.send(new Uint8Array(8 * 1024).fill(1));
     const starvedSend = pty.send(new Uint8Array(4 * 1024).fill(2));
     const starvedResult = starvedSend.then(
@@ -475,19 +514,29 @@ describe("StreamMux integration", () => {
     receiver.close();
   });
 
-  it("closes the physical connection with protocol_error on malformed wire frames and propagates RPC errors", async () => {
+  it("enforces 4 MiB text frame cap, validates inbound channels, validates options, and propagates RPC errors", async () => {
+    // Constructor option bounds validation
+    {
+      const { left } = createInMemoryDuplexPair();
+      expect(() => new StreamMux(left, { pty: { creditReplenishRatio: 1.5 } })).toThrow();
+      expect(
+        () => new StreamMux(left, { pty: { maxChunkBytes: MAX_BINARY_FRAME_BYTES } }),
+      ).toThrow();
+      left.close();
+    }
+
     // RPC errors: not_found & timeout
     {
       vi.useFakeTimers();
       const { left, right } = createInMemoryDuplexPair();
       const client = new StreamMux(left, { heartbeat: { enabled: false } });
-      const server = new StreamMux(right, { heartbeat: { enabled: false } });
+      const hub = new StreamMux(right, { heartbeat: { enabled: false } });
 
       await expect(client.request("missing.method")).rejects.toSatisfy(
         (err: unknown) => isKotoTransportError(err) && err.code === "not_found",
       );
 
-      server.onRequest(() => new Promise<undefined>(() => {}));
+      hub.onRequest(() => new Promise<undefined>(() => {}));
       const timedOut = client.request("slow.method", undefined, { timeoutMs: 250 });
       const outcomePromise = timedOut.then(
         () => undefined,
@@ -498,8 +547,45 @@ describe("StreamMux integration", () => {
       expect(isKotoTransportError(err) && err.code === "timeout").toBe(true);
 
       client.close();
-      server.close();
+      hub.close();
       vi.useRealTimers();
+    }
+
+    // Outbound & inbound 4 MiB JSON text frame cap
+    {
+      const { left, right } = createInMemoryDuplexPair();
+      const sender = new StreamMux(left, { heartbeat: { enabled: false } });
+      const receiver = new StreamMux(right, { heartbeat: { enabled: false } });
+      const receiverErrors: KotoError[] = [];
+      receiver.onError((e) => receiverErrors.push(e));
+
+      const oversizedPayload = "a".repeat(MAX_TEXT_FRAME_BYTES);
+      await expect(
+        sender.sendEvent(makeEvent("events", 1, { oversizedPayload })),
+      ).rejects.toSatisfy(
+        (err: unknown) => isKotoTransportError(err) && err.code === "protocol_error",
+      );
+
+      // Inbound > 4 MiB text frame closes connection with protocol_error
+      await left.send({ kind: "text", data: `${oversizedPayload}x` });
+      await vi.waitFor(() => expect(receiver.state).toBe("closed"));
+      expect(receiverErrors[0]?.code).toBe("protocol_error");
+      sender.close();
+    }
+
+    // Inbound invalid channel on sub frame triggers protocol_error & disconnect
+    {
+      const { left, right } = createInMemoryDuplexPair();
+      const receiver = new StreamMux(right, { heartbeat: { enabled: false } });
+      const errors: KotoError[] = [];
+      receiver.onError((e) => errors.push(e));
+
+      await left.send({
+        kind: "text",
+        data: JSON.stringify({ type: "sub", id: "bad-sub", channel: "invalid:chan" }),
+      });
+      await vi.waitFor(() => expect(receiver.state).toBe("closed"));
+      expect(errors[0]?.code).toBe("protocol_error");
     }
 
     // Malformed text frame triggers protocol_error & disconnect

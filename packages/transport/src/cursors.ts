@@ -129,6 +129,22 @@ export function evaluateCatchupWindow(input: CatchupWindowInput): CatchupEvaluat
     };
   }
 
+  if (input.requestedEpochId === undefined) {
+    return {
+      mode: "resync_required",
+      reason: "epoch_mismatch",
+      error: createKotoError(
+        "resync_required",
+        `epochId is required for incremental catch-up (current ${input.currentEpochId})`,
+        true,
+        {
+          reason: "epoch_mismatch",
+          currentEpochId: input.currentEpochId,
+        },
+      ),
+    };
+  }
+
   if (input.afterSeq > input.latestSeq) {
     return {
       mode: "resync_required",

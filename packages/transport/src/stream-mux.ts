@@ -24,6 +24,8 @@ import {
   encodePtyCloseFrame,
   encodePtyCreditFrame,
   encodePtyDataFrame,
+  MAX_BINARY_FRAME_BYTES,
+  MAX_STREAM_ID_BYTES,
 } from "./binary-frame.ts";
 import {
   CONTROL_CHANNEL,
@@ -43,6 +45,7 @@ import {
   utf8ByteLength,
 } from "./frame-channel.ts";
 
+export const MAX_TEXT_FRAME_BYTES = 4 * 1024 * 1024; // 4 MiB per ADR-0008
 export const DEFAULT_MAX_AUTHORITATIVE_BUFFER_BYTES = 8 * 1024 * 1024; // 8 MiB per ADR-0008
 export const DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000;
 export const DEFAULT_HEARTBEAT_TIMEOUT_MS = 5_000;
@@ -56,6 +59,12 @@ export const DEFAULT_PTY_MAX_BUFFERED_BYTES = 256 * 1024; // 256 KiB
 export const DEFAULT_PTY_CREDIT_REPLENISH_RATIO = 0.5;
 export const DEFAULT_PTY_CREDIT_TIMEOUT_MS = 5_000;
 export const INTERNAL_PING_METHOD = "$koto.ping" as const;
+
+const INTERNAL_PING_ID_PREFIX = "$ping:";
+const BINARY_HEADER_FIXED_BYTES = 4;
+const MAX_PTY_CHUNK_BYTES =
+  MAX_BINARY_FRAME_BYTES - BINARY_HEADER_FIXED_BYTES - MAX_STREAM_ID_BYTES;
+const MAX_CLOSED_PTY_TOMBSTONES = 1_024;
 
 const CLOSE_CODE_HEARTBEAT_TIMEOUT = 4000;
 const CLOSE_CODE_PROTOCOL_ERROR = 4002;
@@ -106,7 +115,7 @@ export interface RequestOptions {
 }
 
 export interface EphemeralSendResult {
-  readonly status: "queued" | "coalesced" | "dropped";
+  readonly status: "queued" | "coalesced" | "evicted_older" | "dropped";
 }
 
 export interface PtyStreamCloseEvent {
@@ -168,10 +177,36 @@ interface PendingRpc {
 }
 
 interface PendingPtyWrite {
-  data: Uint8Array;
+  readonly data: Uint8Array;
   offset: number;
   readonly resolve: () => void;
   readonly reject: (err: unknown) => void;
+}
+
+interface OutboundPtyChunk {
+  readonly frame: RawFrame;
+  readonly resolve?: () => void;
+  readonly reject?: (err: unknown) => void;
+}
+
+interface PtyStreamConfig {
+  readonly initialCreditBytes: number;
+  readonly maxChunkBytes: number;
+  readonly maxBufferedBytes: number;
+  readonly creditReplenishThreshold: number;
+  readonly creditTimeoutMs: number;
+}
+
+interface PtyStreamHost {
+  readonly state: "open" | "closed";
+  schedulePump(): void;
+  sendPtyCredit(streamId: PtyChannelName, creditBytes: number): void;
+  closePtyStream(
+    ptyId: string,
+    initiatedBy: "local" | "remote",
+    error: KotoError | undefined,
+    notifyRemote: boolean,
+  ): void;
 }
 
 function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
@@ -181,6 +216,49 @@ function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
       candidate.unref();
     }
   }
+}
+
+function assertPositiveInt(name: string, value: number, max?: number): number {
+  if (!Number.isInteger(value) || value <= 0 || (max !== undefined && value > max)) {
+    throw new KotoTransportError(
+      createKotoError(
+        "protocol_error",
+        max !== undefined
+          ? `${name} must be an integer in [1, ${max}], got ${value}`
+          : `${name} must be a positive integer, got ${value}`,
+        false,
+      ),
+    );
+  }
+  return value;
+}
+
+function assertNonNegativeInt(name: string, value: number): number {
+  if (!Number.isInteger(value) || value < 0) {
+    throw new KotoTransportError(
+      createKotoError(
+        "protocol_error",
+        `${name} must be a non-negative integer, got ${value}`,
+        false,
+      ),
+    );
+  }
+  return value;
+}
+
+function assertTextFrameWithinLimit(serialized: string): number {
+  const bytes = utf8ByteLength(serialized);
+  if (bytes > MAX_TEXT_FRAME_BYTES) {
+    throw new KotoTransportError(
+      createKotoError(
+        "protocol_error",
+        `JSON text frame exceeds max size (${bytes} > ${MAX_TEXT_FRAME_BYTES})`,
+        false,
+        { bytes, maxBytes: MAX_TEXT_FRAME_BYTES },
+      ),
+    );
+  }
+  return bytes;
 }
 
 function defaultCoalesceEphemeral(
@@ -199,7 +277,8 @@ function defaultCoalesceEphemeral(
         delta: olderDelta + newerDelta,
       },
     };
-    if (utf8ByteLength(JSON.stringify(merged)) <= maxBytes) {
+    const mergedBytes = utf8ByteLength(JSON.stringify(merged));
+    if (mergedBytes <= maxBytes && mergedBytes <= MAX_TEXT_FRAME_BYTES) {
       return merged;
     }
   }
@@ -209,15 +288,16 @@ function defaultCoalesceEphemeral(
 class ManagedPtyStream implements PtyStream {
   readonly ptyId: string;
   readonly channel: PtyChannelName;
-  private readonly mux: StreamMux;
+  private readonly host: PtyStreamHost;
+  private readonly config: PtyStreamConfig;
   private _state: "open" | "closed" = "open";
   private _paused = false;
 
   // Outbound state (sender credit window)
-  sendCreditBytes: number;
-  readonly pendingWrites: PendingPtyWrite[] = [];
-  pendingSendBytes = 0;
-  creditStarvedTimer: ReturnType<typeof setTimeout> | null = null;
+  private sendCreditBytes: number;
+  private readonly pendingWrites: PendingPtyWrite[] = [];
+  private pendingSendBytes = 0;
+  private creditStarvedTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Inbound state (receiver buffer & credit replenishment)
   private readonly inboundChunks: Uint8Array[] = [];
@@ -227,11 +307,12 @@ class ManagedPtyStream implements PtyStream {
   private dataHandler: ((chunk: Uint8Array) => Promise<void> | void) | null = null;
   private readonly closeListeners = new Set<(event: PtyStreamCloseEvent) => void>();
 
-  constructor(mux: StreamMux, ptyId: string, initialCreditBytes: number) {
-    this.mux = mux;
+  constructor(host: PtyStreamHost, ptyId: string, config: PtyStreamConfig) {
+    this.host = host;
     this.ptyId = ptyId;
     this.channel = ptyChannel(ptyId);
-    this.sendCreditBytes = initialCreditBytes;
+    this.config = config;
+    this.sendCreditBytes = config.initialCreditBytes;
   }
 
   get state(): "open" | "closed" {
@@ -251,7 +332,54 @@ class ManagedPtyStream implements PtyStream {
   }
 
   send(data: Uint8Array): Promise<void> {
-    return this.mux.enqueuePtyWrite(this, data);
+    if (this.host.state !== "open") {
+      return Promise.reject(
+        new KotoTransportError(
+          createKotoError("machine_disconnected", "StreamMux is closed", true),
+        ),
+      );
+    }
+    if (this._state !== "open") {
+      return Promise.reject(
+        new KotoTransportError(
+          createKotoError("slow_consumer", `PTY stream ${this.channel} is closed`, true, {
+            channel: this.channel,
+            ptyId: this.ptyId,
+          }),
+        ),
+      );
+    }
+    if (data.byteLength === 0) {
+      return Promise.resolve();
+    }
+
+    const projectedPending = this.pendingSendBytes + data.byteLength;
+    const budget = this.sendCreditBytes + this.config.maxBufferedBytes;
+    if (projectedPending > budget) {
+      const err = createKotoError(
+        "slow_consumer",
+        `PTY stream ${this.channel} exhausted credit window (${projectedPending} > ${budget})`,
+        true,
+        {
+          channel: this.channel,
+          ptyId: this.ptyId,
+          availableCreditBytes: this.sendCreditBytes,
+          bufferedBytes: projectedPending,
+        },
+      );
+      this.host.closePtyStream(this.ptyId, "local", err, true);
+      return Promise.reject(new KotoTransportError(err));
+    }
+
+    const copy = data.slice();
+    return new Promise<void>((resolve, reject) => {
+      this.pendingWrites.push({ data: copy, offset: 0, resolve, reject });
+      this.pendingSendBytes += copy.byteLength;
+      if (this.sendCreditBytes === 0) {
+        this.ensureCreditStarvedTimer();
+      }
+      this.host.schedulePump();
+    });
   }
 
   onData(handler: (chunk: Uint8Array) => Promise<void> | void): () => void {
@@ -277,7 +405,7 @@ class ManagedPtyStream implements PtyStream {
   }
 
   close(error?: KotoError): void {
-    this.mux.closePtyStream(this.ptyId, "local", error, true);
+    this.host.closePtyStream(this.ptyId, "local", error, true);
   }
 
   onClose(listener: (event: PtyStreamCloseEvent) => void): () => void {
@@ -287,12 +415,58 @@ class ManagedPtyStream implements PtyStream {
     };
   }
 
-  /** @internal */
-  pushInboundData(chunk: Uint8Array, initialCreditBytes: number): boolean {
+  hasReadyOutboundChunk(): boolean {
+    return this._state === "open" && this.sendCreditBytes > 0 && this.pendingWrites.length > 0;
+  }
+
+  takeNextOutboundChunk(): OutboundPtyChunk | null {
+    if (!this.hasReadyOutboundChunk()) {
+      return null;
+    }
+    const head = this.pendingWrites[0];
+    if (head === undefined) {
+      return null;
+    }
+
+    const remaining = head.data.byteLength - head.offset;
+    const chunkLen = Math.min(remaining, this.config.maxChunkBytes, this.sendCreditBytes);
+    const chunk = head.data.subarray(head.offset, head.offset + chunkLen);
+    head.offset += chunkLen;
+    this.sendCreditBytes -= chunkLen;
+    this.pendingSendBytes = Math.max(0, this.pendingSendBytes - chunkLen);
+
+    const finishedWrite = head.offset >= head.data.byteLength;
+    if (finishedWrite) {
+      this.pendingWrites.shift();
+    }
+
+    if (this.sendCreditBytes === 0 && this.pendingSendBytes > 0) {
+      this.ensureCreditStarvedTimer();
+    }
+
+    const encoded = encodePtyDataFrame(this.channel, chunk);
+    return {
+      frame: { kind: "binary", data: encoded },
+      ...(finishedWrite ? { resolve: head.resolve, reject: head.reject } : {}),
+    };
+  }
+
+  addSendCredit(creditBytes: number): void {
+    if (this._state !== "open" || creditBytes <= 0) {
+      return;
+    }
+    this.sendCreditBytes += creditBytes;
+    if (this.creditStarvedTimer !== null) {
+      clearTimeout(this.creditStarvedTimer);
+      this.creditStarvedTimer = null;
+    }
+  }
+
+  pushInboundData(chunk: Uint8Array): boolean {
     if (this._state !== "open") {
       return false;
     }
-    if (this.inboundBufferedBytes + chunk.byteLength > initialCreditBytes) {
+    if (this.inboundBufferedBytes + chunk.byteLength > this.config.initialCreditBytes) {
       return false;
     }
     this.inboundChunks.push(chunk);
@@ -301,7 +475,6 @@ class ManagedPtyStream implements PtyStream {
     return true;
   }
 
-  /** @internal */
   finalizeClose(initiatedBy: "local" | "remote", error?: KotoError): void {
     if (this._state === "closed") {
       return;
@@ -340,6 +513,29 @@ class ManagedPtyStream implements PtyStream {
     }
   }
 
+  private ensureCreditStarvedTimer(): void {
+    if (this.creditStarvedTimer !== null || this._state !== "open") {
+      return;
+    }
+    this.creditStarvedTimer = setTimeout(() => {
+      this.creditStarvedTimer = null;
+      if (this._state === "open" && this.sendCreditBytes === 0 && this.pendingSendBytes > 0) {
+        const err = createKotoError(
+          "slow_consumer",
+          `PTY stream ${this.channel} credit window starved for ${this.config.creditTimeoutMs}ms`,
+          true,
+          {
+            channel: this.channel,
+            ptyId: this.ptyId,
+            timeoutMs: this.config.creditTimeoutMs,
+          },
+        );
+        this.host.closePtyStream(this.ptyId, "local", err, true);
+      }
+    }, this.config.creditTimeoutMs);
+    unrefTimer(this.creditStarvedTimer);
+  }
+
   private drainInbound(): void {
     if (
       this.drainingInbound ||
@@ -373,11 +569,10 @@ class ManagedPtyStream implements PtyStream {
           }
           this.inboundBufferedBytes = Math.max(0, this.inboundBufferedBytes - chunk.byteLength);
           this.uncreditedConsumedBytes += chunk.byteLength;
-          const threshold = this.mux.getPtyCreditReplenishThreshold();
-          if (this.uncreditedConsumedBytes >= threshold) {
+          if (this.uncreditedConsumedBytes >= this.config.creditReplenishThreshold) {
             const grant = this.uncreditedConsumedBytes;
             this.uncreditedConsumedBytes = 0;
-            this.mux.sendPtyCredit(this.channel, grant);
+            this.host.sendPtyCredit(this.channel, grant);
           }
         }
       } catch (err) {
@@ -389,7 +584,7 @@ class ManagedPtyStream implements PtyStream {
               false,
               { channel: this.channel, ptyId: this.ptyId },
             );
-        this.mux.closePtyStream(this.ptyId, "local", kotoErr, true);
+        this.host.closePtyStream(this.ptyId, "local", kotoErr, true);
       } finally {
         this.drainingInbound = false;
         if (
@@ -407,7 +602,7 @@ class ManagedPtyStream implements PtyStream {
   }
 }
 
-export class StreamMux {
+export class StreamMux implements PtyStreamHost {
   private readonly channel: FrameChannel;
   private _state: "open" | "closed" = "open";
 
@@ -423,11 +618,7 @@ export class StreamMux {
   private readonly ephemeralCoalescer:
     | ((older: EphemeralFrame, newer: EphemeralFrame) => EphemeralFrame | null)
     | undefined;
-  private readonly ptyInitialCreditBytes: number;
-  private readonly ptyMaxChunkBytes: number;
-  private readonly ptyMaxBufferedBytes: number;
-  private readonly ptyCreditReplenishThreshold: number;
-  private readonly ptyCreditTimeoutMs: number;
+  private readonly ptyConfig: PtyStreamConfig;
 
   // Priority outbound queues
   private readonly controlQueue: OutboundControlItem[] = [];
@@ -439,9 +630,10 @@ export class StreamMux {
   private ephemeralDroppedCount = 0;
   private ephemeralCoalescedCount = 0;
 
-  // PTY streams
+  // PTY streams & closed tombstones
   private readonly ptyStreams = new Map<string, ManagedPtyStream>();
   private ptyRoundRobinOrder: string[] = [];
+  private readonly closedPtyTombstones = new Set<string>();
 
   // Pump state
   private pumping = false;
@@ -487,32 +679,74 @@ export class StreamMux {
 
   constructor(channel: FrameChannel, options?: StreamMuxOptions) {
     this.channel = channel;
-    this.maxAuthoritativeBufferBytes =
-      options?.maxAuthoritativeBufferBytes ?? DEFAULT_MAX_AUTHORITATIVE_BUFFER_BYTES;
-    this.defaultRpcTimeoutMs = options?.defaultRpcTimeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
+    this.maxAuthoritativeBufferBytes = assertPositiveInt(
+      "maxAuthoritativeBufferBytes",
+      options?.maxAuthoritativeBufferBytes ?? DEFAULT_MAX_AUTHORITATIVE_BUFFER_BYTES,
+    );
+    this.defaultRpcTimeoutMs = assertNonNegativeInt(
+      "defaultRpcTimeoutMs",
+      options?.defaultRpcTimeoutMs ?? DEFAULT_RPC_TIMEOUT_MS,
+    );
 
     this.heartbeatEnabled = options?.heartbeat?.enabled ?? true;
-    this.heartbeatIntervalMs = options?.heartbeat?.intervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
-    this.heartbeatTimeoutMs = options?.heartbeat?.timeoutMs ?? DEFAULT_HEARTBEAT_TIMEOUT_MS;
-    this.heartbeatMaxMissed = options?.heartbeat?.maxMissed ?? DEFAULT_HEARTBEAT_MAX_MISSED;
+    this.heartbeatIntervalMs = assertPositiveInt(
+      "heartbeat.intervalMs",
+      options?.heartbeat?.intervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS,
+    );
+    this.heartbeatTimeoutMs = assertPositiveInt(
+      "heartbeat.timeoutMs",
+      options?.heartbeat?.timeoutMs ?? DEFAULT_HEARTBEAT_TIMEOUT_MS,
+    );
+    this.heartbeatMaxMissed = assertPositiveInt(
+      "heartbeat.maxMissed",
+      options?.heartbeat?.maxMissed ?? DEFAULT_HEARTBEAT_MAX_MISSED,
+    );
 
-    this.ephemeralMaxQueuedFrames =
-      options?.ephemeral?.maxQueuedFrames ?? DEFAULT_EPHEMERAL_MAX_QUEUED_FRAMES;
-    this.ephemeralMaxQueuedBytes =
-      options?.ephemeral?.maxQueuedBytes ?? DEFAULT_EPHEMERAL_MAX_QUEUED_BYTES;
+    this.ephemeralMaxQueuedFrames = assertPositiveInt(
+      "ephemeral.maxQueuedFrames",
+      options?.ephemeral?.maxQueuedFrames ?? DEFAULT_EPHEMERAL_MAX_QUEUED_FRAMES,
+    );
+    this.ephemeralMaxQueuedBytes = assertPositiveInt(
+      "ephemeral.maxQueuedBytes",
+      options?.ephemeral?.maxQueuedBytes ?? DEFAULT_EPHEMERAL_MAX_QUEUED_BYTES,
+    );
     this.ephemeralCoalescer = options?.ephemeral?.coalesce;
 
-    this.ptyInitialCreditBytes =
-      options?.pty?.initialCreditBytes ?? DEFAULT_PTY_INITIAL_CREDIT_BYTES;
-    this.ptyMaxChunkBytes = options?.pty?.maxChunkBytes ?? DEFAULT_PTY_MAX_CHUNK_BYTES;
-    this.ptyMaxBufferedBytes =
-      options?.pty?.maxBufferedBytesPerStream ?? DEFAULT_PTY_MAX_BUFFERED_BYTES;
-    const replenishRatio = options?.pty?.creditReplenishRatio ?? DEFAULT_PTY_CREDIT_REPLENISH_RATIO;
-    this.ptyCreditReplenishThreshold = Math.max(
-      1,
-      Math.floor(this.ptyInitialCreditBytes * replenishRatio),
+    const ptyInitialCreditBytes = assertPositiveInt(
+      "pty.initialCreditBytes",
+      options?.pty?.initialCreditBytes ?? DEFAULT_PTY_INITIAL_CREDIT_BYTES,
     );
-    this.ptyCreditTimeoutMs = options?.pty?.creditTimeoutMs ?? DEFAULT_PTY_CREDIT_TIMEOUT_MS;
+    const ptyMaxChunkBytes = assertPositiveInt(
+      "pty.maxChunkBytes",
+      options?.pty?.maxChunkBytes ?? DEFAULT_PTY_MAX_CHUNK_BYTES,
+      MAX_PTY_CHUNK_BYTES,
+    );
+    const ptyMaxBufferedBytes = assertNonNegativeInt(
+      "pty.maxBufferedBytesPerStream",
+      options?.pty?.maxBufferedBytesPerStream ?? DEFAULT_PTY_MAX_BUFFERED_BYTES,
+    );
+    const replenishRatio = options?.pty?.creditReplenishRatio ?? DEFAULT_PTY_CREDIT_REPLENISH_RATIO;
+    if (!Number.isFinite(replenishRatio) || replenishRatio <= 0 || replenishRatio > 1) {
+      throw new KotoTransportError(
+        createKotoError(
+          "protocol_error",
+          `pty.creditReplenishRatio must be in (0, 1], got ${replenishRatio}`,
+          false,
+        ),
+      );
+    }
+    const ptyCreditTimeoutMs = assertPositiveInt(
+      "pty.creditTimeoutMs",
+      options?.pty?.creditTimeoutMs ?? DEFAULT_PTY_CREDIT_TIMEOUT_MS,
+    );
+
+    this.ptyConfig = {
+      initialCreditBytes: ptyInitialCreditBytes,
+      maxChunkBytes: ptyMaxChunkBytes,
+      maxBufferedBytes: ptyMaxBufferedBytes,
+      creditReplenishThreshold: Math.max(1, Math.floor(ptyInitialCreditBytes * replenishRatio)),
+      creditTimeoutMs: ptyCreditTimeoutMs,
+    };
 
     this.unsubChannelFrame = this.channel.onFrame((raw) => this.handleInboundFrame(raw));
     this.unsubChannelClose = this.channel.onClose((ev) => this.handleChannelClose(ev));
@@ -542,16 +776,7 @@ export class StreamMux {
   }
 
   updateHeartbeatInterval(intervalMs: number): void {
-    if (!Number.isInteger(intervalMs) || intervalMs <= 0) {
-      throw new KotoTransportError(
-        createKotoError(
-          "protocol_error",
-          `heartbeatIntervalMs must be positive, got ${intervalMs}`,
-          false,
-        ),
-      );
-    }
-    this.heartbeatIntervalMs = intervalMs;
+    this.heartbeatIntervalMs = assertPositiveInt("heartbeatIntervalMs", intervalMs);
     if (this._state === "open" && this.heartbeatEnabled && this.activePing === null) {
       this.scheduleNextHeartbeat();
     }
@@ -559,11 +784,7 @@ export class StreamMux {
 
   ping(): Promise<number> {
     if (this._state !== "open") {
-      return Promise.reject(
-        new KotoTransportError(
-          createKotoError("machine_disconnected", "StreamMux is closed", true),
-        ),
-      );
+      return this.rejectClosed();
     }
     return new Promise<number>((resolve, reject) => {
       this.sendHeartbeatPing({ resolve, reject });
@@ -574,11 +795,7 @@ export class StreamMux {
 
   sendControlFrame(frame: ControlWireFrame): Promise<void> {
     if (this._state !== "open") {
-      return Promise.reject(
-        new KotoTransportError(
-          createKotoError("machine_disconnected", "StreamMux is closed", true),
-        ),
-      );
+      return this.rejectClosed();
     }
     const validated = wireFrameSchema.parse(frame);
     if (validated.type === "event" || validated.type === "ephemeral") {
@@ -592,7 +809,13 @@ export class StreamMux {
         ),
       );
     }
-    return this.enqueueControlRaw({ kind: "text", data: JSON.stringify(validated) });
+    const serialized = JSON.stringify(validated);
+    try {
+      assertTextFrameWithinLimit(serialized);
+    } catch (err) {
+      return Promise.reject(err);
+    }
+    return this.enqueueControlRaw({ kind: "text", data: serialized });
   }
 
   request(
@@ -601,11 +824,7 @@ export class StreamMux {
     options?: RequestOptions,
   ): Promise<JsonValue | undefined> {
     if (this._state !== "open") {
-      return Promise.reject(
-        new KotoTransportError(
-          createKotoError("machine_disconnected", "StreamMux is closed", true),
-        ),
-      );
+      return this.rejectClosed();
     }
     const id = options?.id ?? `req-${++this.requestCounter}`;
     const channel = options?.channel ?? CONTROL_CHANNEL;
@@ -619,6 +838,13 @@ export class StreamMux {
       ...(params !== undefined ? { params } : {}),
       ...(options?.clientActionId !== undefined ? { clientActionId: options.clientActionId } : {}),
     });
+
+    const serialized = JSON.stringify(reqFrame);
+    try {
+      assertTextFrameWithinLimit(serialized);
+    } catch (err) {
+      return Promise.reject(err);
+    }
 
     const timeoutMs = options?.timeoutMs ?? this.defaultRpcTimeoutMs;
 
@@ -644,7 +870,7 @@ export class StreamMux {
 
       this.pendingRequests.set(id, { resolve, reject, timer });
 
-      void this.enqueueControlRaw({ kind: "text", data: JSON.stringify(reqFrame) }).catch((err) => {
+      void this.enqueueControlRaw({ kind: "text", data: serialized }).catch((err) => {
         const pending = this.pendingRequests.get(id);
         if (pending !== undefined) {
           this.pendingRequests.delete(id);
@@ -707,11 +933,7 @@ export class StreamMux {
 
   sendEvent(frame: EventFrame): Promise<void> {
     if (this._state !== "open") {
-      return Promise.reject(
-        new KotoTransportError(
-          createKotoError("machine_disconnected", "StreamMux is closed", true),
-        ),
-      );
+      return this.rejectClosed();
     }
     const validated = eventFrameSchema.parse(frame);
     const parsed = parseLogicalChannel(validated.channel);
@@ -728,9 +950,14 @@ export class StreamMux {
     }
 
     const serialized = JSON.stringify(validated);
-    const bytes = utf8ByteLength(serialized);
-    const projectedBytes = this.getAuthoritativeBufferedBytes() + bytes;
+    let bytes: number;
+    try {
+      bytes = assertTextFrameWithinLimit(serialized);
+    } catch (err) {
+      return Promise.reject(err);
+    }
 
+    const projectedBytes = this.getAuthoritativeBufferedBytes() + bytes;
     if (projectedBytes > this.maxAuthoritativeBufferBytes) {
       const slowErr = this.triggerSlowConsumer(projectedBytes);
       return Promise.reject(new KotoTransportError(slowErr));
@@ -795,7 +1022,7 @@ export class StreamMux {
     parseLogicalChannel(validated.channel);
 
     const serialized = JSON.stringify(validated);
-    const bytes = utf8ByteLength(serialized);
+    const bytes = assertTextFrameWithinLimit(serialized);
 
     if (bytes > this.ephemeralMaxQueuedBytes) {
       this.ephemeralDroppedCount += 1;
@@ -807,7 +1034,6 @@ export class StreamMux {
       this.ephemeralQueuedBytes + bytes > this.ephemeralMaxQueuedBytes;
 
     if (atHighWater) {
-      // Attempt to coalesce with the latest queued ephemeral frame for the same (channel, event)
       for (let i = this.ephemeralQueue.length - 1; i >= 0; i -= 1) {
         const existing = this.ephemeralQueue[i];
         if (
@@ -826,24 +1052,28 @@ export class StreamMux {
             replacement === validated ? bytes : utf8ByteLength(replacementSerialized);
 
           const deltaBytes = replacementBytes - existing.bytes;
-          if (this.ephemeralQueuedBytes + deltaBytes <= this.ephemeralMaxQueuedBytes) {
+          if (
+            replacementBytes <= MAX_TEXT_FRAME_BYTES &&
+            this.ephemeralQueuedBytes + deltaBytes <= this.ephemeralMaxQueuedBytes
+          ) {
             existing.frame = replacement;
             existing.serialized = replacementSerialized;
             existing.bytes = replacementBytes;
             this.ephemeralQueuedBytes += deltaBytes;
             if (coalescedFrame !== null) {
               this.ephemeralCoalescedCount += 1;
-            } else {
-              this.ephemeralDroppedCount += 1;
+              this.schedulePump();
+              return { status: "coalesced" };
             }
+            this.ephemeralDroppedCount += 1;
             this.schedulePump();
-            return { status: coalescedFrame !== null ? "coalesced" : "dropped" };
+            return { status: "evicted_older" };
           }
           break;
         }
       }
 
-      // Otherwise evict oldest ephemeral frames until within watermarks
+      let evictedAny = false;
       while (
         this.ephemeralQueue.length > 0 &&
         (this.ephemeralQueue.length >= this.ephemeralMaxQueuedFrames ||
@@ -853,6 +1083,7 @@ export class StreamMux {
         if (evicted !== undefined) {
           this.ephemeralQueuedBytes = Math.max(0, this.ephemeralQueuedBytes - evicted.bytes);
           this.ephemeralDroppedCount += 1;
+          evictedAny = true;
         }
       }
 
@@ -867,7 +1098,7 @@ export class StreamMux {
       this.ephemeralQueue.push({ frame: validated, serialized, bytes });
       this.ephemeralQueuedBytes += bytes;
       this.schedulePump();
-      return { status: "dropped" };
+      return { status: evictedAny ? "evicted_older" : "queued" };
     }
 
     this.ephemeralQueue.push({ frame: validated, serialized, bytes });
@@ -910,13 +1141,13 @@ export class StreamMux {
         createKotoError("machine_disconnected", "StreamMux is closed", true),
       );
     }
-    // Validate ptyId
     ptyChannel(ptyId);
     const existing = this.ptyStreams.get(ptyId);
     if (existing !== undefined) {
       return existing;
     }
-    const stream = new ManagedPtyStream(this, ptyId, this.ptyInitialCreditBytes);
+    this.closedPtyTombstones.delete(ptyId);
+    const stream = new ManagedPtyStream(this, ptyId, this.ptyConfig);
     this.ptyStreams.set(ptyId, stream);
     this.ptyRoundRobinOrder.push(ptyId);
     return stream;
@@ -963,12 +1194,7 @@ export class StreamMux {
     this.channel.close(options);
   }
 
-  // ---- Internal helpers used by ManagedPtyStream ----
-
-  /** @internal */
-  getPtyCreditReplenishThreshold(): number {
-    return this.ptyCreditReplenishThreshold;
-  }
+  // ---- PtyStreamHost callbacks ----
 
   /** @internal */
   sendPtyCredit(streamId: PtyChannelName, creditBytes: number): void {
@@ -978,58 +1204,6 @@ export class StreamMux {
     const encoded = encodePtyCreditFrame(streamId, creditBytes);
     this.controlQueue.push({ frame: { kind: "binary", data: encoded } });
     this.schedulePump();
-  }
-
-  /** @internal */
-  enqueuePtyWrite(stream: ManagedPtyStream, data: Uint8Array): Promise<void> {
-    if (this._state !== "open") {
-      return Promise.reject(
-        new KotoTransportError(
-          createKotoError("machine_disconnected", "StreamMux is closed", true),
-        ),
-      );
-    }
-    if (stream.state !== "open") {
-      return Promise.reject(
-        new KotoTransportError(
-          createKotoError("slow_consumer", `PTY stream ${stream.channel} is closed`, true, {
-            channel: stream.channel,
-            ptyId: stream.ptyId,
-          }),
-        ),
-      );
-    }
-    if (data.byteLength === 0) {
-      return Promise.resolve();
-    }
-
-    const projectedPending = stream.pendingSendBytes + data.byteLength;
-    const budget = stream.sendCreditBytes + this.ptyMaxBufferedBytes;
-    if (projectedPending > budget) {
-      const err = createKotoError(
-        "slow_consumer",
-        `PTY stream ${stream.channel} exhausted credit window (${projectedPending} > ${budget})`,
-        true,
-        {
-          channel: stream.channel,
-          ptyId: stream.ptyId,
-          availableCreditBytes: stream.sendCreditBytes,
-          bufferedBytes: projectedPending,
-        },
-      );
-      this.closePtyStream(stream.ptyId, "local", err, true);
-      return Promise.reject(new KotoTransportError(err));
-    }
-
-    const copy = data.slice();
-    return new Promise<void>((resolve, reject) => {
-      stream.pendingWrites.push({ data: copy, offset: 0, resolve, reject });
-      stream.pendingSendBytes += copy.byteLength;
-      if (stream.sendCreditBytes === 0) {
-        this.ensurePtyCreditTimer(stream);
-      }
-      this.schedulePump();
-    });
   }
 
   /** @internal */
@@ -1045,6 +1219,7 @@ export class StreamMux {
     }
     this.ptyStreams.delete(ptyId);
     this.ptyRoundRobinOrder = this.ptyRoundRobinOrder.filter((id) => id !== ptyId);
+    this.recordClosedPtyTombstone(ptyId);
 
     stream.finalizeClose(initiatedBy, error);
 
@@ -1055,7 +1230,44 @@ export class StreamMux {
     }
   }
 
-  // ---- Internal scheduling & transport handling ----
+  /** @internal */
+  schedulePump(): void {
+    if (this.pumping || this._state !== "open") {
+      return;
+    }
+    this.pumping = true;
+    void this.runPump();
+  }
+
+  // ---- Internal scheduling & helpers ----
+
+  private rejectClosed<T>(): Promise<T> {
+    return Promise.reject(
+      new KotoTransportError(createKotoError("machine_disconnected", "StreamMux is closed", true)),
+    );
+  }
+
+  private failProtocol(error: KotoError): void {
+    this.emitError(error);
+    this.channel.close({
+      code: CLOSE_CODE_PROTOCOL_ERROR,
+      reason: "protocol_error",
+      error,
+    });
+  }
+
+  private recordClosedPtyTombstone(ptyId: string): void {
+    if (this.closedPtyTombstones.has(ptyId)) {
+      return;
+    }
+    if (this.closedPtyTombstones.size >= MAX_CLOSED_PTY_TOMBSTONES) {
+      const oldest = this.closedPtyTombstones.values().next().value;
+      if (oldest !== undefined) {
+        this.closedPtyTombstones.delete(oldest);
+      }
+    }
+    this.closedPtyTombstones.add(ptyId);
+  }
 
   private getAuthoritativeBufferedBytes(): number {
     const physicalBuffered = this.channel.bufferedBytes ?? 0;
@@ -1090,34 +1302,7 @@ export class StreamMux {
     });
   }
 
-  private ensurePtyCreditTimer(stream: ManagedPtyStream): void {
-    if (stream.creditStarvedTimer !== null || stream.state !== "open") {
-      return;
-    }
-    stream.creditStarvedTimer = setTimeout(() => {
-      stream.creditStarvedTimer = null;
-      if (stream.state === "open" && stream.sendCreditBytes === 0 && stream.pendingSendBytes > 0) {
-        const err = createKotoError(
-          "slow_consumer",
-          `PTY stream ${stream.channel} credit window starved for ${this.ptyCreditTimeoutMs}ms`,
-          true,
-          {
-            channel: stream.channel,
-            ptyId: stream.ptyId,
-            timeoutMs: this.ptyCreditTimeoutMs,
-          },
-        );
-        this.closePtyStream(stream.ptyId, "local", err, true);
-      }
-    }, this.ptyCreditTimeoutMs);
-    unrefTimer(stream.creditStarvedTimer);
-  }
-
-  private pickNextPtyChunk(): {
-    readonly frame: RawFrame;
-    readonly resolve?: () => void;
-    readonly reject?: (err: unknown) => void;
-  } | null {
+  private pickNextPtyChunk(): OutboundPtyChunk | null {
     const count = this.ptyRoundRobinOrder.length;
     for (let i = 0; i < count; i += 1) {
       const ptyId = this.ptyRoundRobinOrder.shift();
@@ -1130,46 +1315,12 @@ export class StreamMux {
       }
       this.ptyRoundRobinOrder.push(ptyId);
 
-      if (stream.sendCreditBytes <= 0 || stream.pendingWrites.length === 0) {
-        continue;
+      const chunk = stream.takeNextOutboundChunk();
+      if (chunk !== null) {
+        return chunk;
       }
-
-      const head = stream.pendingWrites[0];
-      if (head === undefined) {
-        continue;
-      }
-
-      const remaining = head.data.byteLength - head.offset;
-      const chunkLen = Math.min(remaining, this.ptyMaxChunkBytes, stream.sendCreditBytes);
-      const chunk = head.data.subarray(head.offset, head.offset + chunkLen);
-      head.offset += chunkLen;
-      stream.sendCreditBytes -= chunkLen;
-      stream.pendingSendBytes = Math.max(0, stream.pendingSendBytes - chunkLen);
-
-      const finishedWrite = head.offset >= head.data.byteLength;
-      if (finishedWrite) {
-        stream.pendingWrites.shift();
-      }
-
-      if (stream.sendCreditBytes === 0 && stream.pendingSendBytes > 0) {
-        this.ensurePtyCreditTimer(stream);
-      }
-
-      const encoded = encodePtyDataFrame(stream.channel, chunk);
-      return {
-        frame: { kind: "binary", data: encoded },
-        ...(finishedWrite ? { resolve: head.resolve, reject: head.reject } : {}),
-      };
     }
     return null;
-  }
-
-  private schedulePump(): void {
-    if (this.pumping || this._state !== "open") {
-      return;
-    }
-    this.pumping = true;
-    void this.runPump();
   }
 
   private async runPump(): Promise<void> {
@@ -1205,7 +1356,7 @@ export class StreamMux {
 
         // Priority 2: PTY binary DATA chunks (round-robin, credit-gated)
         const ptyChunk = this.pickNextPtyChunk();
-        if (ptyChunk !== undefined && ptyChunk !== null) {
+        if (ptyChunk !== null) {
           try {
             await this.channel.send(ptyChunk.frame);
             ptyChunk.resolve?.();
@@ -1246,11 +1397,7 @@ export class StreamMux {
       return true;
     }
     for (const stream of this.ptyStreams.values()) {
-      if (
-        stream.state === "open" &&
-        stream.sendCreditBytes > 0 &&
-        stream.pendingWrites.length > 0
-      ) {
+      if (stream.hasReadyOutboundChunk()) {
         return true;
       }
     }
@@ -1278,27 +1425,25 @@ export class StreamMux {
       const kotoErr = isKotoTransportError(err)
         ? err.kotoError
         : createKotoError("protocol_error", "Malformed binary PTY frame", false);
-      this.emitError(kotoErr);
-      this.channel.close({
-        code: CLOSE_CODE_PROTOCOL_ERROR,
-        reason: "protocol_error",
-        error: kotoErr,
-      });
+      this.failProtocol(kotoErr);
       return;
     }
 
     if (decoded.kind === "data") {
+      if (this.closedPtyTombstones.has(decoded.ptyId)) {
+        // Ignore late in-flight DATA frames for a PTY stream already closed on this connection
+        return;
+      }
       let stream = this.ptyStreams.get(decoded.ptyId);
       if (stream === undefined) {
-        stream = new ManagedPtyStream(this, decoded.ptyId, this.ptyInitialCreditBytes);
+        stream = new ManagedPtyStream(this, decoded.ptyId, this.ptyConfig);
         this.ptyStreams.set(decoded.ptyId, stream);
         this.ptyRoundRobinOrder.push(decoded.ptyId);
         for (const listener of [...this.ptyStreamListeners]) {
           listener(stream);
         }
       }
-      const accepted = stream.pushInboundData(decoded.payload, this.ptyInitialCreditBytes);
-      if (!accepted) {
+      if (!stream.pushInboundData(decoded.payload)) {
         const overflowErr = createKotoError(
           "slow_consumer",
           `PTY stream ${decoded.streamId} exceeded inbound credit window`,
@@ -1313,34 +1458,64 @@ export class StreamMux {
     if (decoded.kind === "credit") {
       const stream = this.ptyStreams.get(decoded.ptyId);
       if (stream !== undefined && stream.state === "open") {
-        stream.sendCreditBytes += decoded.creditBytes;
-        if (stream.creditStarvedTimer !== null) {
-          clearTimeout(stream.creditStarvedTimer);
-          stream.creditStarvedTimer = null;
-        }
+        stream.addSendCredit(decoded.creditBytes);
         this.schedulePump();
       }
       return;
     }
 
     if (decoded.kind === "close") {
-      this.closePtyStream(decoded.ptyId, "remote", decoded.error, false);
+      if (this.ptyStreams.has(decoded.ptyId)) {
+        this.closePtyStream(decoded.ptyId, "remote", decoded.error, false);
+      } else {
+        this.recordClosedPtyTombstone(decoded.ptyId);
+      }
+    }
+  }
+
+  private validateInboundChannel(
+    channel: string,
+    allowedKinds?: readonly ("control" | "events" | "session" | "pty")[],
+  ): boolean {
+    try {
+      const parsed = parseLogicalChannel(channel);
+      if (allowedKinds !== undefined && !allowedKinds.includes(parsed.kind)) {
+        throw new KotoTransportError(
+          createKotoError("protocol_error", `Unexpected channel "${channel}"`, false, { channel }),
+        );
+      }
+      return true;
+    } catch (err) {
+      const kotoErr = isKotoTransportError(err)
+        ? err.kotoError
+        : createKotoError("protocol_error", `Invalid logical channel "${channel}"`, false, {
+            channel,
+          });
+      this.failProtocol(kotoErr);
+      return false;
     }
   }
 
   private handleInboundText(text: string): void {
+    const textBytes = utf8ByteLength(text);
+    if (textBytes > MAX_TEXT_FRAME_BYTES) {
+      this.failProtocol(
+        createKotoError(
+          "protocol_error",
+          `Inbound JSON text frame exceeds max size (${textBytes} > ${MAX_TEXT_FRAME_BYTES})`,
+          false,
+          { bytes: textBytes, maxBytes: MAX_TEXT_FRAME_BYTES },
+        ),
+      );
+      return;
+    }
+
     let frame: WireFrame;
     try {
       const parsedJson: unknown = JSON.parse(text);
       frame = wireFrameSchema.parse(parsedJson);
     } catch {
-      const kotoErr = createKotoError("protocol_error", "Invalid JSON or wire frame", false);
-      this.emitError(kotoErr);
-      this.channel.close({
-        code: CLOSE_CODE_PROTOCOL_ERROR,
-        reason: "protocol_error",
-        error: kotoErr,
-      });
+      this.failProtocol(createKotoError("protocol_error", "Invalid JSON or wire frame", false));
       return;
     }
 
@@ -1354,6 +1529,9 @@ export class StreamMux {
       }
 
       case "sub": {
+        if (!this.validateInboundChannel(frame.channel)) {
+          return;
+        }
         for (const listener of [...this.controlListeners]) {
           listener(frame);
         }
@@ -1364,6 +1542,9 @@ export class StreamMux {
       }
 
       case "unsub": {
+        if (frame.channel !== undefined && !this.validateInboundChannel(frame.channel)) {
+          return;
+        }
         for (const listener of [...this.controlListeners]) {
           listener(frame);
         }
@@ -1374,6 +1555,9 @@ export class StreamMux {
       }
 
       case "req": {
+        if (frame.channel !== undefined && !this.validateInboundChannel(frame.channel)) {
+          return;
+        }
         if (frame.method === INTERNAL_PING_METHOD) {
           const pong: ResFrame = resFrameSchema.parse({
             type: "res",
@@ -1397,8 +1581,11 @@ export class StreamMux {
       }
 
       case "res": {
-        if (this.activePing !== null && this.activePing.id === frame.id) {
-          this.handleHeartbeatPong();
+        if (frame.id.startsWith(INTERNAL_PING_ID_PREFIX)) {
+          if (this.activePing !== null && this.activePing.id === frame.id) {
+            this.handleHeartbeatPong();
+          }
+          // Never leak internal heartbeat pongs (including late pongs) to user controlListeners
           return;
         }
         const pending = this.pendingRequests.get(frame.id);
@@ -1424,27 +1611,7 @@ export class StreamMux {
       }
 
       case "event": {
-        try {
-          const parsedChannel = parseLogicalChannel(frame.channel);
-          if (parsedChannel.kind !== "events" && parsedChannel.kind !== "session") {
-            throw new KotoTransportError(
-              createKotoError(
-                "protocol_error",
-                `Unexpected event channel "${frame.channel}"`,
-                false,
-              ),
-            );
-          }
-        } catch (err) {
-          const kotoErr = isKotoTransportError(err)
-            ? err.kotoError
-            : createKotoError("protocol_error", "Invalid event channel", false);
-          this.emitError(kotoErr);
-          this.channel.close({
-            code: CLOSE_CODE_PROTOCOL_ERROR,
-            reason: "protocol_error",
-            error: kotoErr,
-          });
+        if (!this.validateInboundChannel(frame.channel, ["events", "session"])) {
           return;
         }
         for (const listener of [...this.eventListeners]) {
@@ -1460,18 +1627,7 @@ export class StreamMux {
       }
 
       case "ephemeral": {
-        try {
-          parseLogicalChannel(frame.channel);
-        } catch (err) {
-          const kotoErr = isKotoTransportError(err)
-            ? err.kotoError
-            : createKotoError("protocol_error", "Invalid ephemeral channel", false);
-          this.emitError(kotoErr);
-          this.channel.close({
-            code: CLOSE_CODE_PROTOCOL_ERROR,
-            reason: "protocol_error",
-            error: kotoErr,
-          });
+        if (!this.validateInboundChannel(frame.channel)) {
           return;
         }
         for (const listener of [...this.ephemeralListeners]) {
@@ -1520,7 +1676,9 @@ export class StreamMux {
         ok: true,
         ...(result !== undefined ? { result } : {}),
       });
-      this.controlQueue.push({ frame: { kind: "text", data: JSON.stringify(resFrame) } });
+      const serialized = JSON.stringify(resFrame);
+      assertTextFrameWithinLimit(serialized);
+      this.controlQueue.push({ frame: { kind: "text", data: serialized } });
       this.schedulePump();
     } catch (err) {
       if (this._state !== "open") {
@@ -1574,7 +1732,6 @@ export class StreamMux {
       return;
     }
     if (this.activePing !== null) {
-      // Piggyback or reject concurrent manual ping? Reject cleanly if another ping is already waiting.
       callbacks?.reject(
         new KotoTransportError(
           createKotoError("conflict", "A heartbeat ping is already in flight", true),
@@ -1583,7 +1740,7 @@ export class StreamMux {
       return;
     }
 
-    const id = `$ping:${++this.pingCounter}`;
+    const id = `${INTERNAL_PING_ID_PREFIX}${++this.pingCounter}`;
     const sentAt = Date.now();
     this.activePing = {
       id,

@@ -216,6 +216,21 @@ describe("evaluateCatchupWindow & validateSubCursor", () => {
     });
     expect(epochMismatch.mode === "resync_required" && epochMismatch.reason).toBe("epoch_mismatch");
 
+    const missingEpoch = evaluateCatchupWindow({
+      kind: "events",
+      currentEpochId: "epoch-1",
+      latestSeq: 42,
+      afterSeq: 40,
+    });
+    expect(missingEpoch.mode === "resync_required" && missingEpoch.reason).toBe("epoch_mismatch");
+
+    const initialSync = evaluateCatchupWindow({
+      kind: "events",
+      currentEpochId: "epoch-1",
+      latestSeq: 42,
+    });
+    expect(initialSync.mode === "resync_required" && initialSync.reason).toBe("initial_sync");
+
     const ahead = evaluateCatchupWindow({
       kind: "events",
       currentEpochId: "epoch-1",
