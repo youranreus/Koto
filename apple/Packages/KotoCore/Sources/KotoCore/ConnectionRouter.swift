@@ -766,16 +766,7 @@ public actor ConnectionRouter {
         _ frame: KotoWireFrame,
         over connection: any LoopbackWebSocketConnection
     ) async throws {
-        let data: Data
-        do {
-            data = try JSONEncoder().encode(frame)
-        } catch {
-            throw KotoCoreError.encodingFailed("Failed to encode wire frame: \(error)")
-        }
-        guard let text = String(data: data, encoding: .utf8) else {
-            throw KotoCoreError.encodingFailed("Wire frame UTF-8 encoding failed")
-        }
-        try await connection.send(.text(text))
+        try await Self.sendWireFrameStatic(frame, over: connection)
     }
 
     private func makeFrameId(prefix: String) -> String {

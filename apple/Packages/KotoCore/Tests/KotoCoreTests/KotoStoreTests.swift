@@ -492,4 +492,410 @@ struct KotoStoreTests {
         // Draft was not cleared by failed sendPrompt
         #expect(store.composerDraft(for: "sess-1") == "Draft while offline")
     }
+
+    @Test func liveSessionEventWithNewEpochTriggersResyncAndRecoversCleanly() async throws {
+        let discovery = TestFixtures.makeDiscovery(port: 50400, loopbackToken: "tok-sess-epoch", epochId: "epoch-1")
+        let reader = try MutableDiscoveryReader(discovery: discovery)
+
+        final class ServerState: @unchecked Sendable {
+            private let lock = NSLock()
+            var currentEpoch = "epoch-1"
+            var connection: MockLoopbackConnection?
+
+            func setEpoch(_ epoch: String) { lock.withLock { currentEpoch = epoch } }
+            func getEpoch() -> String { lock.withLock { currentEpoch } }
+            func setConnection(_ conn: MockLoopbackConnection) { lock.withLock { connection = conn } }
+            func getConnection() -> MockLoopbackConnection? { lock.withLock { connection } }
+        }
+        let state = ServerState()
+
+        let dialer = MockLoopbackDialer { _, _, _ in
+            let conn = MockLoopbackConnection { frame, conn in
+                let epoch = state.getEpoch()
+                switch frame {
+                case .hello:
+                    conn.pushServerFrame(.helloAck(
+                        KotoHelloAckFrame(
+                            protocolVersion: KotoProtocolMetadata.protocolVersion,
+                            role: .machine,
+                            capabilities: ["stream-mux", "sessions"],
+                            epochId: epoch
+                        )
+                    ))
+                case .sub(let sub) where sub.channel == "events":
+                    let ack = KotoMachineSubscribeAckResult(mode: .upToDate, epochId: epoch, machineSeq: 1)
+                    conn.pushServerFrame(.res(KotoResFrame(id: sub.id, ok: true, result: try! KotoJSONCodec.encodeToValue(ack))))
+                case .req(let req) where req.method == "machine.directory.snapshot":
+                    let snap = KotoMachineDirectorySnapshot(
+                        epochId: epoch,
+                        machineSeq: 1,
+                        machine: TestFixtures.makeMachineState(epochId: epoch, machineSeq: 1),
+                        projects: [TestFixtures.makeProject()],
+                        sessions: [TestFixtures.makeSession(sessionId: "sess-1", sessionSeq: epoch == "epoch-1" ? 2 : 1)],
+                        generatedAt: "2026-12-10T10:00:00Z"
+                    )
+                    conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(snap))))
+                case .sub(let sub) where sub.channel == "session:sess-1":
+                    let ack = KotoSessionSubscribeAckResult(
+                        mode: .upToDate,
+                        epochId: epoch,
+                        sessionId: "sess-1",
+                        sessionSeq: epoch == "epoch-1" ? 2 : 1,
+                        hasActiveTurn: false
+                    )
+                    conn.pushServerFrame(.res(KotoResFrame(id: sub.id, ok: true, result: try! KotoJSONCodec.encodeToValue(ack))))
+                case .req(let req) where req.method == "session.snapshot":
+                    let seq = epoch == "epoch-1" ? 2 : 1
+                    let ev = KotoEventFrame(
+                        channel: "session:sess-1",
+                        event: "session.assistant_message",
+                        seq: seq,
+                        epochId: epoch,
+                        timestamp: "2026-12-10T10:01:00Z",
+                        payload: try! KotoJSONCodec.encodeToObject(
+                            KotoSessionAssistantMessagePayload(
+                                sessionId: "sess-1",
+                                turnId: "turn-\(epoch)",
+                                text: "Snapshot from \(epoch)"
+                            )
+                        )
+                    )
+                    let snap = KotoSessionSnapshot(
+                        epochId: epoch,
+                        sessionSeq: seq,
+                        session: TestFixtures.makeSession(sessionId: "sess-1", sessionSeq: seq),
+                        activeTurn: nil,
+                        queuedTurns: [],
+                        pendingRuntimeRequests: [],
+                        recentEvents: [ev],
+                        draftSnapshot: nil,
+                        generatedAt: "2026-12-10T10:01:00Z"
+                    )
+                    conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(snap))))
+                default:
+                    break
+                }
+            }
+            state.setConnection(conn)
+            return conn
+        }
+
+        let router = ConnectionRouter(discoveryReader: reader, dialer: dialer)
+        let store = KotoStore(router: router)
+        store.start()
+        defer { Task { await store.stop() } }
+
+        #expect(await waitUntilMain { !store.isReadOnly && store.epochId == "epoch-1" })
+        try await store.openSession("sess-1")
+        #expect(store.sessionDetailsById["sess-1"]?.epochId == "epoch-1")
+        #expect(store.sessionDetailsById["sess-1"]?.lastSessionSeq == 2)
+        #expect(store.sessionDetailsById["sess-1"]?.isStale == false)
+
+        // Machine transitions to epoch-2 and pushes a live session event with the new epochId
+        state.setEpoch("epoch-2")
+        let newEpochEvent = KotoEventFrame(
+            channel: "session:sess-1",
+            event: "session.assistant_message",
+            seq: 1,
+            epochId: "epoch-2",
+            timestamp: "2026-12-10T10:05:00Z",
+            payload: try KotoJSONCodec.encodeToObject(
+                KotoSessionAssistantMessagePayload(sessionId: "sess-1", turnId: "turn-epoch-2", text: "Snapshot from epoch-2")
+            )
+        )
+        state.getConnection()?.pushServerFrame(.event(newEpochEvent))
+
+        // Store must automatically resync directory + session and clear stale flag
+        let recovered = await waitUntilMain {
+            store.epochId == "epoch-2"
+                && store.sessionDetailsById["sess-1"]?.epochId == "epoch-2"
+                && store.sessionDetailsById["sess-1"]?.isStale == false
+                && store.sessionDetailsById["sess-1"]?.isSubscribed == true
+                && store.sessionDetailsById["sess-1"]?.lastSessionSeq == 1
+        }
+        #expect(recovered)
+
+        // Subsequent live session event in epoch-2 (seq 2) must be applied, not dropped
+        let followUpEvent = KotoEventFrame(
+            channel: "session:sess-1",
+            event: "session.assistant_message",
+            seq: 2,
+            epochId: "epoch-2",
+            timestamp: "2026-12-10T10:05:05Z",
+            payload: try KotoJSONCodec.encodeToObject(
+                KotoSessionAssistantMessagePayload(sessionId: "sess-1", turnId: "turn-epoch-2", text: "Follow-up after resync")
+            )
+        )
+        state.getConnection()?.pushServerFrame(.event(followUpEvent))
+
+        let receivedFollowUp = await waitUntilMain {
+            store.sessionDetailsById["sess-1"]?.lastSessionSeq == 2
+                && store.sessionDetailsById["sess-1"]?.transcript.count == 2
+        }
+        #expect(receivedFollowUp)
+
+        await store.stop()
+    }
+
+    @Test func warmCacheEpochChangeViaSubscribedAckResetsSnapshotAndCursor() async throws {
+        let cache = try KotoCacheDatabase(inMemory: true)
+        let oldSession = TestFixtures.makeSession(sessionId: "sess-1", projectId: "proj-old", title: "Old Session", sessionSeq: 4)
+        try cache.saveDirectoryState(
+            epochId: "epoch-1",
+            lastMachineSeq: 50,
+            machine: TestFixtures.makeMachineState(epochId: "epoch-1", machineSeq: 50),
+            projects: [TestFixtures.makeProject(projectId: "proj-old", name: "Old Project")],
+            sessions: [oldSession],
+            replaceAll: true
+        )
+        try cache.saveSessionDetail(
+            SessionDetailState(
+                sessionId: "sess-1",
+                epochId: "epoch-1",
+                lastSessionSeq: 4,
+                isStale: false
+            )
+        )
+
+        let discovery = TestFixtures.makeDiscovery(port: 50410, loopbackToken: "tok-warm-epoch", epochId: "epoch-2")
+        let reader = try MutableDiscoveryReader(discovery: discovery)
+
+        final class ConnectionBox: @unchecked Sendable {
+            private let lock = NSLock()
+            var conn: MockLoopbackConnection?
+            func set(_ c: MockLoopbackConnection) { lock.withLock { conn = c } }
+            func get() -> MockLoopbackConnection? { lock.withLock { conn } }
+        }
+        let connBox = ConnectionBox()
+
+        let dialer = MockLoopbackDialer { _, _, _ in
+            let conn = MockLoopbackConnection { frame, conn in
+                switch frame {
+                case .hello:
+                    conn.pushServerFrame(.helloAck(
+                        KotoHelloAckFrame(
+                            protocolVersion: KotoProtocolMetadata.protocolVersion,
+                            role: .machine,
+                            capabilities: ["stream-mux", "projects", "sessions"],
+                            epochId: "epoch-2"
+                        )
+                    ))
+                case .sub(let sub) where sub.channel == "events":
+                    // Returns .subscribed(ack) with new epoch-2 and lower machineSeq = 2
+                    let ack = KotoMachineSubscribeAckResult(mode: .upToDate, epochId: "epoch-2", machineSeq: 2)
+                    conn.pushServerFrame(.res(KotoResFrame(id: sub.id, ok: true, result: try! KotoJSONCodec.encodeToValue(ack))))
+                case .req(let req) where req.method == "machine.directory.snapshot":
+                    let snap = KotoMachineDirectorySnapshot(
+                        epochId: "epoch-2",
+                        machineSeq: 2,
+                        machine: TestFixtures.makeMachineState(epochId: "epoch-2", machineSeq: 2),
+                        projects: [TestFixtures.makeProject(projectId: "proj-new", name: "New Epoch Project")],
+                        sessions: [TestFixtures.makeSession(sessionId: "sess-1", projectId: "proj-new", title: "Fresh Session")],
+                        generatedAt: "2026-12-10T10:10:00Z"
+                    )
+                    conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(snap))))
+                default:
+                    break
+                }
+            }
+            connBox.set(conn)
+            return conn
+        }
+
+        let router = ConnectionRouter(discoveryReader: reader, dialer: dialer)
+        let store = KotoStore(router: router, cache: cache)
+
+        // Confirm warm cache hydrated before connect
+        #expect(store.machine != nil)
+        #expect(store.epochId == "epoch-1")
+        #expect(store.lastMachineSeq == 50)
+        #expect(store.projectsById["proj-old"] != nil)
+
+        store.start()
+        defer { Task { await store.stop() } }
+
+        let synced = await waitUntilMain {
+            !store.isReadOnly
+                && store.epochId == "epoch-2"
+                && store.lastMachineSeq == 2
+                && store.projectsById["proj-old"] == nil
+                && store.projectsById["proj-new"]?.name == "New Epoch Project"
+                && store.sessionDetailsById["sess-1"]?.isStale == true
+        }
+        #expect(synced)
+
+        // Subsequent event at seq = 3 in epoch-2 must NOT be dropped (cursor was reset to 2, not stuck at 50)
+        let proj3 = TestFixtures.makeProject(projectId: "proj-seq3", name: "Post-Reset Project")
+        let ev3 = KotoEventFrame(
+            channel: "events",
+            event: "project.registered",
+            seq: 3,
+            epochId: "epoch-2",
+            timestamp: "2026-12-10T10:11:00Z",
+            payload: try KotoJSONCodec.encodeToObject(KotoProjectRegisteredPayload(project: proj3))
+        )
+        connBox.get()?.pushServerFrame(.event(ev3))
+
+        let appliedSeq3 = await waitUntilMain {
+            store.lastMachineSeq == 3 && store.projectsById["proj-seq3"]?.name == "Post-Reset Project"
+        }
+        #expect(appliedSeq3)
+
+        await store.stop()
+    }
+
+    @Test func resyncRequiredPrunesOldEpochAndDeletedSessionPendingRuntimeRequests() throws {
+        let cache = try KotoCacheDatabase(inMemory: true)
+        let store = KotoStore(cache: cache)
+
+        let keptSession = TestFixtures.makeSession(sessionId: "sess-kept", sessionSeq: 3)
+        let deletedSession = TestFixtures.makeSession(sessionId: "sess-deleted", sessionSeq: 2)
+
+        store.applyDirectorySnapshot(
+            KotoMachineDirectorySnapshot(
+                epochId: "epoch-1",
+                machineSeq: 10,
+                machine: TestFixtures.makeMachineState(epochId: "epoch-1", machineSeq: 10),
+                projects: [TestFixtures.makeProject()],
+                sessions: [keptSession, deletedSession],
+                generatedAt: "2026-12-10T10:00:00Z"
+            ),
+            markSessionDetailsStale: false
+        )
+
+        let rrKept = TestFixtures.makeRuntimeRequest(requestId: "rr-kept", sessionId: "sess-kept")
+        let rrDeleted = TestFixtures.makeRuntimeRequest(requestId: "rr-deleted", sessionId: "sess-deleted")
+
+        store.applySessionSnapshot(
+            KotoSessionSnapshot(
+                epochId: "epoch-1",
+                sessionSeq: 3,
+                session: keptSession,
+                activeTurn: nil,
+                queuedTurns: [],
+                pendingRuntimeRequests: [rrKept],
+                recentEvents: [],
+                draftSnapshot: nil,
+                generatedAt: "2026-12-10T10:01:00Z"
+            )
+        )
+        store.applySessionSnapshot(
+            KotoSessionSnapshot(
+                epochId: "epoch-1",
+                sessionSeq: 2,
+                session: deletedSession,
+                activeTurn: nil,
+                queuedTurns: [],
+                pendingRuntimeRequests: [rrDeleted],
+                recentEvents: [],
+                draftSnapshot: nil,
+                generatedAt: "2026-12-10T10:01:00Z"
+            )
+        )
+
+        #expect(store.pendingRuntimeRequestsById.count == 2)
+        #expect(store.pendingRuntimeRequestsById["rr-kept"] != nil)
+        #expect(store.pendingRuntimeRequestsById["rr-deleted"] != nil)
+
+        // Receive sync.resync_required with epoch-2 where sess-deleted no longer exists
+        let newSnapshot = KotoMachineDirectorySnapshot(
+            epochId: "epoch-2",
+            machineSeq: 1,
+            machine: TestFixtures.makeMachineState(epochId: "epoch-2", machineSeq: 1),
+            projects: [TestFixtures.makeProject()],
+            sessions: [keptSession],
+            generatedAt: "2026-12-10T10:10:00Z"
+        )
+        let resyncEvent = KotoEventFrame(
+            channel: "events",
+            event: "sync.resync_required",
+            seq: 1,
+            epochId: "epoch-2",
+            timestamp: "2026-12-10T10:10:00Z",
+            payload: try KotoJSONCodec.encodeToObject(
+                KotoResyncRequiredPayload(
+                    reason: .epochMismatch,
+                    expectedEpochId: "epoch-2",
+                    requestedEpochId: "epoch-1",
+                    latestMachineSeq: 1,
+                    snapshot: newSnapshot
+                )
+            )
+        )
+
+        store.applyMachineEvent(resyncEvent)
+
+        // Deleted session detail must be pruned; kept session detail must be stale with cleared pending requests
+        #expect(store.sessionDetailsById["sess-deleted"] == nil)
+        #expect(store.sessionDetailsById["sess-kept"]?.isStale == true)
+        #expect(store.sessionDetailsById["sess-kept"]?.pendingRuntimeRequests.isEmpty == true)
+        #expect(store.pendingRuntimeRequestsById.isEmpty)
+        #expect(store.pendingRuntimeRequests.isEmpty)
+
+        // Verify cache also pruned deleted session detail and cleared pending requests
+        let hydrated = try cache.loadHydrationState()
+        #expect(hydrated.sessionDetails["sess-deleted"] == nil)
+        #expect(hydrated.sessionDetails["sess-kept"]?.isStale == true)
+        #expect(hydrated.sessionDetails["sess-kept"]?.pendingRuntimeRequests.isEmpty == true)
+    }
+
+    @Test func connectPopulatesMachineConfigFromMachine() async throws {
+        let discovery = TestFixtures.makeDiscovery(port: 50420, loopbackToken: "tok-cfg", epochId: "epoch-1")
+        let reader = try MutableDiscoveryReader(discovery: discovery)
+
+        let expectedConfig = KotoMachineConfigView(
+            name: "MacBook Pro",
+            localCeiling: .readOnly,
+            maxRuntimeMode: .autoAcceptEdits,
+            mindMaxRuntimeMode: .approvalRequired,
+            allowRemoteTerminal: false
+        )
+
+        let dialer = MockLoopbackDialer { _, _, _ in
+            MockLoopbackConnection { frame, conn in
+                switch frame {
+                case .hello:
+                    conn.pushServerFrame(.helloAck(
+                        KotoHelloAckFrame(
+                            protocolVersion: KotoProtocolMetadata.protocolVersion,
+                            role: .machine,
+                            capabilities: ["stream-mux"],
+                            epochId: "epoch-1"
+                        )
+                    ))
+                case .sub(let sub) where sub.channel == "events":
+                    let ack = KotoMachineSubscribeAckResult(mode: .upToDate, epochId: "epoch-1", machineSeq: 1)
+                    conn.pushServerFrame(.res(KotoResFrame(id: sub.id, ok: true, result: try! KotoJSONCodec.encodeToValue(ack))))
+                case .req(let req) where req.method == "machine.directory.snapshot":
+                    let snap = KotoMachineDirectorySnapshot(
+                        epochId: "epoch-1",
+                        machineSeq: 1,
+                        machine: TestFixtures.makeMachineState(epochId: "epoch-1", machineSeq: 1),
+                        projects: [],
+                        sessions: [],
+                        generatedAt: "2026-12-10T10:00:00Z"
+                    )
+                    conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(snap))))
+                case .req(let req) where req.method == "machine.config.get":
+                    let res = KotoMachineConfigGetResult(config: expectedConfig)
+                    conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(res))))
+                default:
+                    break
+                }
+            }
+        }
+
+        let router = ConnectionRouter(discoveryReader: reader, dialer: dialer)
+        let store = KotoStore(router: router)
+        store.start()
+        defer { Task { await store.stop() } }
+
+        let loaded = await waitUntilMain {
+            store.machineConfig == expectedConfig
+        }
+        #expect(loaded)
+        #expect(store.machineConfig?.maxRuntimeMode == .autoAcceptEdits)
+
+        await store.stop()
+    }
 }

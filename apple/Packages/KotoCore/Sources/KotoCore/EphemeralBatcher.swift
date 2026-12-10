@@ -5,6 +5,14 @@ import KotoProtocol
 /// so SwiftUI `@Observable` views do not re-render on every single delta packet.
 @MainActor
 public final class EphemeralStreamBatcher {
+    private static let turnDraftSnapshotEventName: String = {
+        if let data = try? JSONEncoder().encode(KotoSessionEphemeralEventType.turnDraftSnapshot),
+           let decoded = try? JSONDecoder().decode(String.self, from: data) {
+            return decoded
+        }
+        return "turn_draft_snapshot"
+    }()
+
     private let flushInterval: Duration
     private let onFlush: @MainActor ([KotoEphemeralFrame]) -> Void
 
@@ -27,7 +35,7 @@ public final class EphemeralStreamBatcher {
         buffer.append(frame)
 
         // Flush immediately on turn_draft_snapshot so resuming a turn renders without delay
-        if frame.event == "turn_draft_snapshot" {
+        if frame.event == Self.turnDraftSnapshotEventName {
             flushNow()
             return
         }

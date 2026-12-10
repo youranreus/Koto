@@ -5,10 +5,10 @@ import Observation
 /// Normalized, layered-seq client state store for Koto macOS / iOS Clients.
 ///
 /// Design invariants:
-/// - Single source of truth is authoritative server snapshots & ordered `seq` events.
+/// - Single source of truth is authoritative Machine snapshots & ordered `seq` events.
 /// - No optimistic writes, EXCEPT local user message pending bubble keyed by `clientActionId`,
 ///   which promotes in-place when authoritative `session.user_message` arrives or shows `.failed` on RPC error.
-/// - RuntimeRequest approvals wait for server CAS; `already_resolved` silently converges and removes pending cards.
+/// - RuntimeRequest approvals wait for Machine CAS; `already_resolved` silently converges and removes pending cards.
 /// - Cold-start hydrates immediately from GRDB read-only cache; disconnected mode is strictly read-only
 ///   while preserving Composer drafts.
 @MainActor
@@ -62,8 +62,10 @@ public final class KotoStore {
     @ObservationIgnored private let cache: KotoCacheDatabase?
     @ObservationIgnored private var ephemeralBatcher: EphemeralStreamBatcher?
     @ObservationIgnored private var routerEventsTask: Task<Void, Never>?
+    @ObservationIgnored private var machineConfigTask: Task<Void, Never>?
     @ObservationIgnored private var activeSubscribedSessionIds: Set<String> = []
     @ObservationIgnored private var resyncInFlight: Bool = false
+    @ObservationIgnored private var sessionResyncInFlight: Set<String> = []
 
     public init(
         router: ConnectionRouter? = nil,
@@ -113,6 +115,8 @@ public final class KotoStore {
     public func stop() async {
         routerEventsTask?.cancel()
         routerEventsTask = nil
+        machineConfigTask?.cancel()
+        machineConfigTask = nil
         ephemeralBatcher?.cancel()
         if let router {
             await router.stop()
@@ -181,7 +185,7 @@ public final class KotoStore {
             KotoProjectRegisterParams(rootPath: rootPath, name: name, maxRuntimeMode: maxRuntimeMode),
             clientActionId: clientActionId
         )
-        // Server confirmed; update entity (idempotent with authoritative event)
+        // Machine confirmed; update entity (idempotent with authoritative event)
         projectsById[result.project.projectId] = result.project
         try? cache?.upsertProject(result.project)
         return result.project
@@ -335,9 +339,9 @@ public final class KotoStore {
         return result.session
     }
 
-    /// Responds to a pending RuntimeRequest via server atomic CAS (First-Response-Wins).
+    /// Responds to a pending RuntimeRequest via Machine atomic CAS (First-Response-Wins).
     ///
-    /// - Does NOT optimistically remove the card before the server responds.
+    /// - Does NOT optimistically remove the card before the Machine responds.
     /// - On `already_resolved`, silently removes the pending card and records a light notice
     ///   without throwing, preventing ghost approval popups.
     public func respondToRuntimeRequest(
@@ -394,11 +398,12 @@ public final class KotoStore {
         sessionsById = nextSessions
 
         if markSessionDetailsStale {
-            for (sessionId, var detail) in sessionDetailsById {
-                detail.isStale = true
-                sessionDetailsById[sessionId] = detail
+            let validSessionIds = Set(nextSessions.keys)
+            for sessionId in Array(sessionDetailsById.keys) where !validSessionIds.contains(sessionId) {
+                sessionDetailsById.removeValue(forKey: sessionId)
             }
-            try? cache?.markAllSessionDetailsStale()
+            try? cache?.pruneSessionDetails(keeping: validSessionIds)
+            markAllSessionDetailsStaleLocally()
         }
 
         try? cache?.saveDirectoryState(
@@ -540,10 +545,20 @@ public final class KotoStore {
         var detail = sessionDetailsById[sessionId] ?? SessionDetailState(sessionId: sessionId)
 
         // If epoch changed on session stream, mark stale and trigger resync
-        if let detailEpoch = detail.epochId, detailEpoch != frame.epochId {
+        let detailEpochMismatch = detail.epochId != nil && detail.epochId != frame.epochId
+        let storeEpochMismatch = epochId != nil && epochId != frame.epochId
+        if detailEpochMismatch || storeEpochMismatch {
             detail.isStale = true
+            detail.pendingRuntimeRequests = []
             sessionDetailsById[sessionId] = detail
+            rebuildPendingRuntimeRequestsIndex()
             try? cache?.saveSessionDetail(detail)
+            if storeEpochMismatch {
+                markAllSessionDetailsStaleLocally()
+                triggerDirectoryResyncIfConnected(includingSessionId: sessionId)
+            } else {
+                triggerSessionResyncIfConnected(sessionId: sessionId)
+            }
             return
         }
 
@@ -582,44 +597,44 @@ public final class KotoStore {
 
             case .turnTextDelta:
                 if let payload = try? KotoJSONCodec.decode(KotoTurnStreamDeltaPayload.self, from: frame.payload) {
-                    var draft = detail.activeDraft?.turnId == payload.turnId
-                        ? detail.activeDraft!
-                        : ActiveTurnDraft(sessionId: sessionId, turnId: payload.turnId)
-                    if payload.chunkIndex > draft.lastChunkIndex {
+                    updateActiveDraft(
+                        in: &detail,
+                        sessionId: sessionId,
+                        turnId: payload.turnId,
+                        chunkIndex: payload.chunkIndex,
+                        timestamp: frame.timestamp
+                    ) { draft in
                         draft.text += payload.delta
-                        draft.lastChunkIndex = payload.chunkIndex
-                        draft.updatedAt = frame.timestamp
-                        detail.activeDraft = draft
                     }
                 }
 
             case .turnThinkingDelta:
                 if let payload = try? KotoJSONCodec.decode(KotoTurnStreamDeltaPayload.self, from: frame.payload) {
-                    var draft = detail.activeDraft?.turnId == payload.turnId
-                        ? detail.activeDraft!
-                        : ActiveTurnDraft(sessionId: sessionId, turnId: payload.turnId)
-                    if payload.chunkIndex > draft.lastChunkIndex {
+                    updateActiveDraft(
+                        in: &detail,
+                        sessionId: sessionId,
+                        turnId: payload.turnId,
+                        chunkIndex: payload.chunkIndex,
+                        timestamp: frame.timestamp
+                    ) { draft in
                         draft.thinking += payload.delta
-                        draft.lastChunkIndex = payload.chunkIndex
-                        draft.updatedAt = frame.timestamp
-                        detail.activeDraft = draft
                     }
                 }
 
             case .turnToolCallDelta:
                 if let payload = try? KotoJSONCodec.decode(KotoTurnToolCallDeltaPayload.self, from: frame.payload) {
-                    var draft = detail.activeDraft?.turnId == payload.turnId
-                        ? detail.activeDraft!
-                        : ActiveTurnDraft(sessionId: sessionId, turnId: payload.turnId)
-                    if payload.chunkIndex > draft.lastChunkIndex {
+                    updateActiveDraft(
+                        in: &detail,
+                        sessionId: sessionId,
+                        turnId: payload.turnId,
+                        chunkIndex: payload.chunkIndex,
+                        timestamp: frame.timestamp
+                    ) { draft in
                         if let existingIndex = draft.toolCalls.firstIndex(where: { $0.toolCallId == payload.toolCall.toolCallId }) {
                             draft.toolCalls[existingIndex] = payload.toolCall
                         } else {
                             draft.toolCalls.append(payload.toolCall)
                         }
-                        draft.lastChunkIndex = payload.chunkIndex
-                        draft.updatedAt = frame.timestamp
-                        detail.activeDraft = draft
                     }
                 }
 
@@ -709,14 +724,15 @@ public final class KotoStore {
                 let epochChanged = epochId != nil && epochId != ack.epochId
                 epochId = ack.epochId
                 if epochChanged {
+                    lastMachineSeq = ack.machineSeq
                     markAllSessionDetailsStaleLocally()
                 }
-                if machine == nil {
-                    // Cold start with empty cache and server at seq 0 -> fetch initial directory snapshot
+                if machine == nil || epochChanged {
+                    // Cold start with empty cache or new epoch -> fetch full directory snapshot
                     let snapshot = try await router.fetchDirectorySnapshot()
                     applyDirectorySnapshot(snapshot, markSessionDetailsStale: epochChanged)
                 } else {
-                    // Only advance cursor directly when server reports up_to_date.
+                    // Only advance cursor directly when Machine reports up_to_date.
                     // In .incremental mode, replayed event frames follow this ack and advance lastMachineSeq as they reduce.
                     if ack.mode == .upToDate {
                         lastMachineSeq = max(lastMachineSeq, ack.machineSeq)
@@ -737,6 +753,9 @@ public final class KotoStore {
             for sessionId in activeSubscribedSessionIds {
                 try? await syncAndSubscribeSession(sessionId, via: router)
             }
+
+            // Populate machineConfig asynchronously so non-essential RPC never blocks sync
+            refreshMachineConfig(via: router)
         } catch {
             // Connection dropped mid-sync; router reconnect loop will retry
         }
@@ -777,7 +796,16 @@ public final class KotoStore {
         }
     }
 
-    private func triggerDirectoryResyncIfConnected() {
+    private func refreshMachineConfig(via router: ConnectionRouter) {
+        machineConfigTask?.cancel()
+        machineConfigTask = Task { @MainActor [weak self] in
+            guard let result = try? await router.fetchMachineConfig() else { return }
+            guard let self, !Task.isCancelled else { return }
+            self.machineConfig = result.config
+        }
+    }
+
+    private func triggerDirectoryResyncIfConnected(includingSessionId: String? = nil) {
         guard !resyncInFlight, !isReadOnly, let router else { return }
         resyncInFlight = true
         Task { @MainActor [weak self] in
@@ -785,6 +813,24 @@ public final class KotoStore {
             if let snapshot = try? await router.fetchDirectorySnapshot() {
                 self?.applyDirectorySnapshot(snapshot, markSessionDetailsStale: true)
             }
+            guard let self else { return }
+            var sessionsToResync = self.activeSubscribedSessionIds
+            if let includingSessionId {
+                sessionsToResync.insert(includingSessionId)
+            }
+            for sessionId in sessionsToResync {
+                try? await self.syncAndSubscribeSession(sessionId, via: router)
+            }
+        }
+    }
+
+    private func triggerSessionResyncIfConnected(sessionId: String) {
+        guard !sessionResyncInFlight.contains(sessionId), !isReadOnly, let router else { return }
+        sessionResyncInFlight.insert(sessionId)
+        Task { @MainActor [weak self] in
+            defer { self?.sessionResyncInFlight.remove(sessionId) }
+            guard let self else { return }
+            try? await self.syncAndSubscribeSession(sessionId, via: router)
         }
     }
 
@@ -871,19 +917,14 @@ public final class KotoStore {
             guard let payload = try? KotoJSONCodec.decode(KotoSessionToolCallPayload.self, from: frame.payload) else {
                 return
             }
-            let entryId = "tool:\(payload.toolCall.toolCallId)"
             let entry = TranscriptEntry(
-                id: entryId,
+                id: "tool:\(payload.toolCall.toolCallId)",
                 seq: frame.seq,
                 turnId: payload.turnId,
                 timestamp: frame.timestamp,
                 kind: .toolCall(payload.toolCall)
             )
-            if let existingIndex = detail.transcript.firstIndex(where: { $0.id == entryId }) {
-                detail.transcript[existingIndex] = entry
-            } else {
-                detail.transcript.append(entry)
-            }
+            upsertTranscriptEntry(entry, into: &detail)
 
         case .sessionRuntimeRequestCreated:
             guard let payload = try? KotoJSONCodec.decode(KotoSessionRuntimeRequestCreatedPayload.self, from: frame.payload) else {
@@ -897,19 +938,14 @@ public final class KotoStore {
                     detail.pendingRuntimeRequests.append(request)
                 }
             }
-            let entryId = "req:\(request.requestId)"
             let entry = TranscriptEntry(
-                id: entryId,
+                id: "req:\(request.requestId)",
                 seq: frame.seq,
                 turnId: payload.turnId,
                 timestamp: frame.timestamp,
                 kind: .runtimeRequest(request)
             )
-            if let existingIndex = detail.transcript.firstIndex(where: { $0.id == entryId }) {
-                detail.transcript[existingIndex] = entry
-            } else {
-                detail.transcript.append(entry)
-            }
+            upsertTranscriptEntry(entry, into: &detail)
 
         case .sessionRuntimeRequestResolved:
             guard let payload = try? KotoJSONCodec.decode(KotoSessionRuntimeRequestResolvedPayload.self, from: frame.payload) else {
@@ -917,19 +953,14 @@ public final class KotoStore {
             }
             let request = payload.request
             detail.pendingRuntimeRequests.removeAll { $0.requestId == request.requestId }
-            let entryId = "req:\(request.requestId)"
             let entry = TranscriptEntry(
-                id: entryId,
+                id: "req:\(request.requestId)",
                 seq: frame.seq,
                 turnId: payload.turnId,
                 timestamp: frame.timestamp,
                 kind: .runtimeRequest(request)
             )
-            if let existingIndex = detail.transcript.firstIndex(where: { $0.id == entryId }) {
-                detail.transcript[existingIndex] = entry
-            } else {
-                detail.transcript.append(entry)
-            }
+            upsertTranscriptEntry(entry, into: &detail)
 
         case .sessionTurnQueued:
             guard let payload = try? KotoJSONCodec.decode(KotoSessionTurnQueuedPayload.self, from: frame.payload) else {
@@ -1071,9 +1102,38 @@ public final class KotoStore {
     private func markAllSessionDetailsStaleLocally() {
         for (sessionId, var detail) in sessionDetailsById {
             detail.isStale = true
+            detail.pendingRuntimeRequests = []
             sessionDetailsById[sessionId] = detail
+            try? cache?.saveSessionDetail(detail)
         }
+        rebuildPendingRuntimeRequestsIndex()
         try? cache?.markAllSessionDetailsStale()
+    }
+
+    private func upsertTranscriptEntry(_ entry: TranscriptEntry, into detail: inout SessionDetailState) {
+        if let existingIndex = detail.transcript.firstIndex(where: { $0.id == entry.id }) {
+            detail.transcript[existingIndex] = entry
+        } else {
+            detail.transcript.append(entry)
+        }
+    }
+
+    private func updateActiveDraft(
+        in detail: inout SessionDetailState,
+        sessionId: String,
+        turnId: String,
+        chunkIndex: Int,
+        timestamp: String?,
+        mutate: (inout ActiveTurnDraft) -> Void
+    ) {
+        var draft = detail.activeDraft?.turnId == turnId
+            ? detail.activeDraft!
+            : ActiveTurnDraft(sessionId: sessionId, turnId: turnId)
+        guard chunkIndex > draft.lastChunkIndex else { return }
+        mutate(&draft)
+        draft.lastChunkIndex = chunkIndex
+        draft.updatedAt = timestamp
+        detail.activeDraft = draft
     }
 
     private func markAllSubscriptionsInactive() {

@@ -145,7 +145,7 @@ public final class KotoCacheDatabase: Sendable {
         }
     }
 
-    // MARK: - Write Operations (Mirroring Authoritative Server State)
+    // MARK: - Write Operations (Mirroring Authoritative Machine State)
 
     public func saveDirectoryState(
         epochId: String?,
@@ -158,20 +158,17 @@ public final class KotoCacheDatabase: Sendable {
         let encoder = JSONEncoder()
         let now = ISO8601DateFormatter().string(from: Date())
         let machineData = try machine.map { try encoder.encode($0) }
+        let encodedProjects = try projects.map { ($0, try encoder.encode($0)) }
+        let encodedSessions = try sessions.map { ($0, try encoder.encode($0)) }
 
         try dbQueue.write { db in
-            try db.execute(
-                sql: """
-                INSERT INTO sync_metadata (id, machineId, epochId, lastMachineSeq, machineJson, updatedAt)
-                VALUES ('local', ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    machineId = excluded.machineId,
-                    epochId = excluded.epochId,
-                    lastMachineSeq = excluded.lastMachineSeq,
-                    machineJson = excluded.machineJson,
-                    updatedAt = excluded.updatedAt
-                """,
-                arguments: [machine?.machineId, epochId, lastMachineSeq, machineData, now]
+            try Self.upsertSyncMetadata(
+                in: db,
+                epochId: epochId,
+                lastMachineSeq: lastMachineSeq,
+                machine: machine,
+                machineData: machineData,
+                updatedAt: now
             )
 
             if replaceAll {
@@ -179,43 +176,12 @@ public final class KotoCacheDatabase: Sendable {
                 try db.execute(sql: "DELETE FROM cached_sessions")
             }
 
-            for project in projects {
-                let data = try encoder.encode(project)
-                try db.execute(
-                    sql: """
-                    INSERT INTO cached_projects (projectId, machineId, payloadJson, updatedAt)
-                    VALUES (?, ?, ?, ?)
-                    ON CONFLICT(projectId) DO UPDATE SET
-                        machineId = excluded.machineId,
-                        payloadJson = excluded.payloadJson,
-                        updatedAt = excluded.updatedAt
-                    """,
-                    arguments: [project.projectId, project.machineId, data, project.updatedAt]
-                )
+            for (project, data) in encodedProjects {
+                try Self.upsertProject(project, payloadData: data, in: db)
             }
 
-            for session in sessions {
-                let data = try encoder.encode(session)
-                try db.execute(
-                    sql: """
-                    INSERT INTO cached_sessions (sessionId, projectId, machineId, payloadJson, lastActivityAt, updatedAt)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(sessionId) DO UPDATE SET
-                        projectId = excluded.projectId,
-                        machineId = excluded.machineId,
-                        payloadJson = excluded.payloadJson,
-                        lastActivityAt = excluded.lastActivityAt,
-                        updatedAt = excluded.updatedAt
-                    """,
-                    arguments: [
-                        session.sessionId,
-                        session.projectId,
-                        session.machineId,
-                        data,
-                        session.lastActivityAt,
-                        session.updatedAt,
-                    ]
-                )
+            for (session, data) in encodedSessions {
+                try Self.upsertSession(session, payloadData: data, in: db)
             }
         }
     }
@@ -230,18 +196,13 @@ public final class KotoCacheDatabase: Sendable {
         let machineData = try machine.map { try encoder.encode($0) }
 
         try dbQueue.write { db in
-            try db.execute(
-                sql: """
-                INSERT INTO sync_metadata (id, machineId, epochId, lastMachineSeq, machineJson, updatedAt)
-                VALUES ('local', ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    machineId = excluded.machineId,
-                    epochId = excluded.epochId,
-                    lastMachineSeq = excluded.lastMachineSeq,
-                    machineJson = excluded.machineJson,
-                    updatedAt = excluded.updatedAt
-                """,
-                arguments: [machine?.machineId, epochId, lastMachineSeq, machineData, now]
+            try Self.upsertSyncMetadata(
+                in: db,
+                epochId: epochId,
+                lastMachineSeq: lastMachineSeq,
+                machine: machine,
+                machineData: machineData,
+                updatedAt: now
             )
         }
     }
@@ -249,17 +210,7 @@ public final class KotoCacheDatabase: Sendable {
     public func upsertProject(_ project: KotoProject) throws {
         let data = try JSONEncoder().encode(project)
         try dbQueue.write { db in
-            try db.execute(
-                sql: """
-                INSERT INTO cached_projects (projectId, machineId, payloadJson, updatedAt)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(projectId) DO UPDATE SET
-                    machineId = excluded.machineId,
-                    payloadJson = excluded.payloadJson,
-                    updatedAt = excluded.updatedAt
-                """,
-                arguments: [project.projectId, project.machineId, data, project.updatedAt]
-            )
+            try Self.upsertProject(project, payloadData: data, in: db)
         }
     }
 
@@ -272,26 +223,7 @@ public final class KotoCacheDatabase: Sendable {
     public func upsertSession(_ session: KotoCodingSession) throws {
         let data = try JSONEncoder().encode(session)
         try dbQueue.write { db in
-            try db.execute(
-                sql: """
-                INSERT INTO cached_sessions (sessionId, projectId, machineId, payloadJson, lastActivityAt, updatedAt)
-                VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(sessionId) DO UPDATE SET
-                    projectId = excluded.projectId,
-                    machineId = excluded.machineId,
-                    payloadJson = excluded.payloadJson,
-                    lastActivityAt = excluded.lastActivityAt,
-                    updatedAt = excluded.updatedAt
-                """,
-                arguments: [
-                    session.sessionId,
-                    session.projectId,
-                    session.machineId,
-                    data,
-                    session.lastActivityAt,
-                    session.updatedAt,
-                ]
-            )
+            try Self.upsertSession(session, payloadData: data, in: db)
         }
     }
 
@@ -344,6 +276,20 @@ public final class KotoCacheDatabase: Sendable {
         }
     }
 
+    public func pruneSessionDetails(keeping sessionIds: Set<String>) throws {
+        try dbQueue.write { db in
+            if sessionIds.isEmpty {
+                try db.execute(sql: "DELETE FROM cached_session_details")
+            } else {
+                let placeholders = Array(repeating: "?", count: sessionIds.count).joined(separator: ", ")
+                try db.execute(
+                    sql: "DELETE FROM cached_session_details WHERE sessionId NOT IN (\(placeholders))",
+                    arguments: StatementArguments(Array(sessionIds))
+                )
+            }
+        }
+    }
+
     public func saveComposerDraft(sessionId: String, text: String) throws {
         let now = ISO8601DateFormatter().string(from: Date())
         try dbQueue.write { db in
@@ -362,5 +308,75 @@ public final class KotoCacheDatabase: Sendable {
                 )
             }
         }
+    }
+
+    // MARK: - Private SQL Upsert Helpers
+
+    private static func upsertSyncMetadata(
+        in db: Database,
+        epochId: String?,
+        lastMachineSeq: Int,
+        machine: KotoMachineState?,
+        machineData: Data?,
+        updatedAt: String
+    ) throws {
+        try db.execute(
+            sql: """
+            INSERT INTO sync_metadata (id, machineId, epochId, lastMachineSeq, machineJson, updatedAt)
+            VALUES ('local', ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                machineId = excluded.machineId,
+                epochId = excluded.epochId,
+                lastMachineSeq = excluded.lastMachineSeq,
+                machineJson = excluded.machineJson,
+                updatedAt = excluded.updatedAt
+            """,
+            arguments: [machine?.machineId, epochId, lastMachineSeq, machineData, updatedAt]
+        )
+    }
+
+    private static func upsertProject(
+        _ project: KotoProject,
+        payloadData: Data,
+        in db: Database
+    ) throws {
+        try db.execute(
+            sql: """
+            INSERT INTO cached_projects (projectId, machineId, payloadJson, updatedAt)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(projectId) DO UPDATE SET
+                machineId = excluded.machineId,
+                payloadJson = excluded.payloadJson,
+                updatedAt = excluded.updatedAt
+            """,
+            arguments: [project.projectId, project.machineId, payloadData, project.updatedAt]
+        )
+    }
+
+    private static func upsertSession(
+        _ session: KotoCodingSession,
+        payloadData: Data,
+        in db: Database
+    ) throws {
+        try db.execute(
+            sql: """
+            INSERT INTO cached_sessions (sessionId, projectId, machineId, payloadJson, lastActivityAt, updatedAt)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(sessionId) DO UPDATE SET
+                projectId = excluded.projectId,
+                machineId = excluded.machineId,
+                payloadJson = excluded.payloadJson,
+                lastActivityAt = excluded.lastActivityAt,
+                updatedAt = excluded.updatedAt
+            """,
+            arguments: [
+                session.sessionId,
+                session.projectId,
+                session.machineId,
+                payloadData,
+                session.lastActivityAt,
+                session.updatedAt,
+            ]
+        )
     }
 }
