@@ -1558,6 +1558,247 @@
       ],
       "type": "string"
     },
+    "PtyCloseParams": {
+      "$id": "#/$defs/PtyCloseParams",
+      "additionalProperties": false,
+      "properties": {
+        "ptyId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "signal": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "ptyId"
+      ],
+      "type": "object"
+    },
+    "PtyCloseReason": {
+      "$id": "#/$defs/PtyCloseReason",
+      "enum": [
+        "exited",
+        "closed",
+        "disconnected",
+        "slow_consumer",
+        "error"
+      ],
+      "type": "string"
+    },
+    "PtyCloseResult": {
+      "$id": "#/$defs/PtyCloseResult",
+      "additionalProperties": false,
+      "properties": {
+        "closed": {
+          "type": "boolean"
+        },
+        "ptyId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "ptyId",
+        "closed"
+      ],
+      "type": "object"
+    },
+    "PtyEventType": {
+      "$id": "#/$defs/PtyEventType",
+      "enum": [
+        "pty.exited"
+      ],
+      "type": "string"
+    },
+    "PtyExitedPayload": {
+      "$id": "#/$defs/PtyExitedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "exitCode": {
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        },
+        "exitedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "ptyId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/PtyCloseReason"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "signal": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "ptyId",
+        "reason",
+        "exitedAt"
+      ],
+      "type": "object"
+    },
+    "PtyResizeParams": {
+      "$id": "#/$defs/PtyResizeParams",
+      "additionalProperties": false,
+      "properties": {
+        "cols": {
+          "maximum": 1000,
+          "minimum": 2,
+          "type": "integer"
+        },
+        "ptyId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "rows": {
+          "maximum": 500,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ptyId",
+        "cols",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "PtyResizeResult": {
+      "$id": "#/$defs/PtyResizeResult",
+      "additionalProperties": false,
+      "properties": {
+        "cols": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "ptyId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "rows": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ptyId",
+        "cols",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "PtySpawnParams": {
+      "$id": "#/$defs/PtySpawnParams",
+      "additionalProperties": false,
+      "properties": {
+        "cols": {
+          "maximum": 1000,
+          "minimum": 2,
+          "type": "integer"
+        },
+        "cwd": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "rows": {
+          "maximum": 500,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "shell": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "term": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "PtySpawnResult": {
+      "$id": "#/$defs/PtySpawnResult",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "cols": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "cwd": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "pid": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "ptyId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "rows": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "shell": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "startedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ptyId",
+        "channel",
+        "cwd",
+        "shell",
+        "cols",
+        "rows",
+        "pid",
+        "startedAt"
+      ],
+      "type": "object"
+    },
     "ReqFrame": {
       "$id": "#/$defs/ReqFrame",
       "additionalProperties": false,

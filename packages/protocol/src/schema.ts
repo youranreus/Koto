@@ -58,6 +58,17 @@ import {
   runtimeModeSchema,
 } from "./machine.ts";
 import {
+  ptyCloseParamsSchema,
+  ptyCloseReasonSchema,
+  ptyCloseResultSchema,
+  ptyEventTypeSchema,
+  ptyExitedPayloadSchema,
+  ptyResizeParamsSchema,
+  ptyResizeResultSchema,
+  ptySpawnParamsSchema,
+  ptySpawnResultSchema,
+} from "./pty.ts";
+import {
   codingSessionSchema,
   codingSessionStatusSchema,
   diffFileStatusSchema,
@@ -299,6 +310,15 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(sessionDiffPatchResultSchema, { id: "SessionDiffPatchResult" });
   registry.add(sessionGitFileActionParamsSchema, { id: "SessionGitFileActionParams" });
   registry.add(sessionGitFileActionResultSchema, { id: "SessionGitFileActionResult" });
+  registry.add(ptyEventTypeSchema, { id: "PtyEventType" });
+  registry.add(ptyCloseReasonSchema, { id: "PtyCloseReason" });
+  registry.add(ptySpawnParamsSchema, { id: "PtySpawnParams" });
+  registry.add(ptySpawnResultSchema, { id: "PtySpawnResult" });
+  registry.add(ptyResizeParamsSchema, { id: "PtyResizeParams" });
+  registry.add(ptyResizeResultSchema, { id: "PtyResizeResult" });
+  registry.add(ptyCloseParamsSchema, { id: "PtyCloseParams" });
+  registry.add(ptyCloseResultSchema, { id: "PtyCloseResult" });
+  registry.add(ptyExitedPayloadSchema, { id: "PtyExitedPayload" });
 
   const exported = z.toJSONSchema(registry, {
     uri: (id) => `#/$defs/${id}`,

@@ -27,6 +27,9 @@ import {
   projectRemoveResultSchema,
   projectUpdateParamsSchema,
   projectUpdateResultSchema,
+  ptyCloseParamsSchema,
+  ptyResizeParamsSchema,
+  ptySpawnParamsSchema,
   type ReqFrame,
   type ResFrame,
   type RuntimeMode,
@@ -93,6 +96,7 @@ import {
 import { CodexHarnessAdapter, type CodexHarnessAdapterOptions } from "./harness/codex-adapter.ts";
 import { SingleInstanceLock } from "./instance-lock.ts";
 import { ensureMachineDirectories, type MachinePaths, resolveMachinePaths } from "./paths.ts";
+import { type PtyBackend, PtyManager } from "./pty-manager.ts";
 import { deriveGitProjectMetadata } from "./repo-identity.ts";
 import { runtimeModeRank, SessionManager } from "./session-manager.ts";
 import { type LoginShellCapturer, ShellEnvManager } from "./shell-env.ts";
@@ -111,6 +115,7 @@ export const MACHINE_DAEMON_CAPABILITIES = [
   "handoff",
   "runtime-requests",
   "git-diff",
+  "pty",
 ] as const;
 
 export interface MachineDaemonOptions {
@@ -133,6 +138,7 @@ export interface MachineDaemonOptions {
   readonly codexOptions?: Omit<CodexHarnessAdapterOptions, "getEnv">;
   readonly claudeOptions?: Omit<ClaudeHarnessAdapterOptions, "getEnv">;
   readonly harnessAdapters?: ReadonlyMap<HarnessId, HarnessAdapter>;
+  readonly ptyBackend?: PtyBackend;
   readonly onPermissionRequest?: (
     sessionId: string,
     turnId: string,
@@ -183,6 +189,7 @@ export class MachineDaemon {
   private worktrees: WorktreeManager | null = null;
   private gitDiff: GitDiffManager | null = null;
   private sessions: SessionManager | null = null;
+  private ptyManager: PtyManager | null = null;
   private server: LocalLoopbackServer | null = null;
   private config: MachineConfig | null = null;
   private machineId: string | null = null;
@@ -252,6 +259,13 @@ export class MachineDaemon {
       throw new Error("MachineDaemon has not been started");
     }
     return this.gitDiff;
+  }
+
+  getPtyManager(): PtyManager {
+    if (this.ptyManager === null) {
+      throw new Error("MachineDaemon has not been started");
+    }
+    return this.ptyManager;
   }
 
   getMachineState(): MachineState {
@@ -447,6 +461,14 @@ export class MachineDaemon {
         onSessionEvent: (sessionId, ev) => this.broadcastSessionEvent(sessionId, ev),
       });
 
+      this.ptyManager = new PtyManager({
+        store: this.store,
+        getChildProcessEnv: (extra) => this.getChildProcessEnv(extra),
+        getAllowRemoteTerminal: () => this.config?.allowRemoteTerminal ?? false,
+        ...(this.options.shell !== undefined ? { defaultShell: this.options.shell } : {}),
+        ...(this.options.ptyBackend !== undefined ? { backend: this.options.ptyBackend } : {}),
+      });
+
       this.sessions = new SessionManager({
         store: this.store,
         worktrees: this.worktrees,
@@ -615,6 +637,16 @@ export class MachineDaemon {
     this.eventSubscribers.clear();
     this.sessionSubscribers.clear();
 
+    if (this.ptyManager !== null) {
+      const ptyManager = this.ptyManager;
+      this.ptyManager = null;
+      try {
+        await ptyManager.dispose();
+      } catch {
+        // ignore
+      }
+    }
+
     if (this.sessions !== null) {
       const sessions = this.sessions;
       this.sessions = null;
@@ -675,23 +707,45 @@ export class MachineDaemon {
     }
   }
 
-  private attachConnection(connection: TransportConnection): void {
+  attachConnection(connection: TransportConnection): StreamMux {
     const mux = connection.createStreamMux();
 
-    mux.onRequest((req) => this.handleRpcRequest(req));
+    mux.onRequest((req) => this.handleRpcRequest(req, connection, mux));
     mux.onSubscribe((sub) => {
       void this.handleSubscribe(connection, mux, sub);
     });
     mux.onUnsubscribe((unsub) => {
       this.handleUnsubscribe(connection, unsub);
     });
+    mux.onPtyStream((stream) => {
+      if (!connection.isLocal && !(this.config?.allowRemoteTerminal ?? false)) {
+        stream.close(
+          createKotoError(
+            "forbidden",
+            "Remote interactive PTY is disabled on this machine (allowRemoteTerminal=false)",
+            false,
+            {
+              allowRemoteTerminal: false,
+              adapterId: connection.adapterId,
+            },
+          ),
+        );
+      }
+    });
     connection.onClose(() => {
       this.eventSubscribers.delete(connection);
       this.removeConnectionFromSessionSubscribers(connection);
+      void this.ptyManager?.closeAllForConnection(connection);
     });
+
+    return mux;
   }
 
-  private async handleRpcRequest(req: ReqFrame): Promise<JsonValue | undefined> {
+  private async handleRpcRequest(
+    req: ReqFrame,
+    connection: TransportConnection,
+    mux: StreamMux,
+  ): Promise<JsonValue | undefined> {
     if (this.store === null || this.config === null) {
       throw new KotoTransportError(
         createKotoError("internal_error", "Machine daemon is not initialized", true),
@@ -1177,6 +1231,52 @@ export class MachineDaemon {
             parsed.data,
             clientActionId,
           )) as unknown as JsonObject;
+        }
+
+        case "pty.spawn": {
+          this.assertAcceptingMutations();
+          if (this.ptyManager === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "PTY manager is not initialized", true),
+            );
+          }
+          const parsed = ptySpawnParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return this.ptyManager.spawnPty(parsed.data, connection, mux) as unknown as JsonObject;
+        }
+
+        case "pty.resize": {
+          if (this.ptyManager === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "PTY manager is not initialized", true),
+            );
+          }
+          const parsed = ptyResizeParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return this.ptyManager.resizePty(parsed.data, connection) as unknown as JsonObject;
+        }
+
+        case "pty.close": {
+          if (this.ptyManager === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "PTY manager is not initialized", true),
+            );
+          }
+          const parsed = ptyCloseParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return this.ptyManager.closePty(parsed.data, connection) as unknown as JsonObject;
         }
 
         default:

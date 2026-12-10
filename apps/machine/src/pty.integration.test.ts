@@ -1,0 +1,321 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type EphemeralFrame,
+  ptyCloseResultSchema,
+  ptyExitedPayloadSchema,
+  ptyResizeResultSchema,
+  ptySpawnResultSchema,
+} from "@koto/protocol";
+import {
+  createTransportConnection,
+  InMemoryFrameChannel,
+  isKotoTransportError,
+  LocalLoopbackAdapter,
+  type PtyStream,
+  type StreamMux,
+} from "@koto/transport";
+import { afterEach, describe, expect, it } from "vitest";
+import { MachineDaemon } from "./daemon.ts";
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+function waitForCondition(
+  predicate: () => boolean,
+  timeoutMs = 5_000,
+  intervalMs = 20,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const start = Date.now();
+    const tick = (): void => {
+      if (predicate()) {
+        resolve();
+        return;
+      }
+      if (Date.now() - start >= timeoutMs) {
+        reject(new Error(`Timed out after ${timeoutMs}ms waiting for condition`));
+        return;
+      }
+      setTimeout(tick, intervalMs);
+    };
+    tick();
+  });
+}
+
+describe("koto-machine local loopback PTY integration", () => {
+  const tempDirs: string[] = [];
+  const daemons: MachineDaemon[] = [];
+  const openMuxes: StreamMux[] = [];
+
+  afterEach(async () => {
+    for (const mux of openMuxes.splice(0)) {
+      if (mux.state === "open") {
+        mux.close();
+      }
+    }
+    for (const daemon of daemons.splice(0)) {
+      await daemon.shutdown({ drainTimeoutMs: 2_000 });
+    }
+    for (const dir of tempDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  async function startTestDaemon(): Promise<{
+    daemon: MachineDaemon;
+    baseDir: string;
+    projectDir: string;
+    clientMux: StreamMux;
+  }> {
+    const root = mkdtempSync(join(tmpdir(), "koto-pty-test-"));
+    tempDirs.push(root);
+    const baseDir = join(root, "koto-home");
+    const projectDir = join(root, "project");
+    mkdirSync(projectDir, { recursive: true });
+
+    const daemon = new MachineDaemon({
+      baseDir,
+      port: 0,
+      shell: "/bin/sh",
+      shellCapturer: async () => ({
+        PATH: process.env.PATH ?? "/usr/bin:/bin",
+      }),
+    });
+    daemons.push(daemon);
+
+    const discovery = await daemon.start();
+    const adapter = new LocalLoopbackAdapter({
+      url: discovery.wsUrl,
+      token: discovery.loopbackToken,
+      handshake: {
+        role: "client",
+        capabilities: ["stream-mux", "local-loopback", "projects", "sessions", "pty"],
+      },
+    });
+    const connection = await adapter.connect();
+    const clientMux = connection.createStreamMux();
+    openMuxes.push(clientMux);
+
+    return {
+      daemon,
+      baseDir,
+      projectDir: realpathSync(projectDir),
+      clientMux,
+    };
+  }
+
+  it("spawns interactive PTY bound to project/session cwd, exchanges I/O, resizes, and closes cleanly", async () => {
+    const { daemon, projectDir, clientMux } = await startTestDaemon();
+
+    const regResult = (await clientMux.request(
+      "project.register",
+      { rootPath: projectDir, name: "PTY Demo" },
+      { clientActionId: "act-reg-1" },
+    )) as { project: { projectId: string } };
+
+    const spawnRaw = await clientMux.request("pty.spawn", {
+      projectId: regResult.project.projectId,
+      cols: 90,
+      rows: 28,
+      shell: "/bin/sh",
+    });
+    const spawned = ptySpawnResultSchema.parse(spawnRaw);
+    expect(spawned.cwd).toBe(projectDir);
+    expect(spawned.cols).toBe(90);
+    expect(spawned.rows).toBe(28);
+    expect(spawned.channel).toBe(`pty:${spawned.ptyId}`);
+    expect(daemon.getPtyManager().getActivePtyCount()).toBe(1);
+
+    const stream = clientMux.openPty(spawned.ptyId);
+    let output = "";
+    stream.onData((chunk) => {
+      output += textDecoder.decode(chunk, { stream: true });
+    });
+
+    const exitedEvents: EphemeralFrame[] = [];
+    clientMux.onChannelEphemeral(`pty:${spawned.ptyId}`, (frame) => {
+      exitedEvents.push(frame);
+    });
+
+    await stream.send(textEncoder.encode("pwd\n"));
+    await waitForCondition(() => output.includes(projectDir));
+
+    await stream.send(textEncoder.encode("echo KOTO_PTY_HELLO_123\n"));
+    await waitForCondition(() => output.includes("KOTO_PTY_HELLO_123"));
+
+    // Resize PTY and verify real POSIX TIOCSWINSZ via `stty size`
+    const resized = ptyResizeResultSchema.parse(
+      await clientMux.request("pty.resize", {
+        ptyId: spawned.ptyId,
+        cols: 132,
+        rows: 41,
+      }),
+    );
+    expect(resized.cols).toBe(132);
+    expect(resized.rows).toBe(41);
+
+    await stream.send(textEncoder.encode("stty size\n"));
+    await waitForCondition(() => output.includes("41 132"));
+
+    // Close PTY cleanly via RPC
+    const closeRes = ptyCloseResultSchema.parse(
+      await clientMux.request("pty.close", { ptyId: spawned.ptyId }),
+    );
+    expect(closeRes.closed).toBe(true);
+
+    await waitForCondition(() => exitedEvents.length >= 1);
+    const exitPayload = ptyExitedPayloadSchema.parse(exitedEvents[0]?.payload);
+    expect(exitPayload.ptyId).toBe(spawned.ptyId);
+    expect(exitPayload.reason).toBe("closed");
+
+    await waitForCondition(() => daemon.getPtyManager().getActivePtyCount() === 0);
+  });
+
+  it("emits pty.exited with exitCode when shell exits naturally", async () => {
+    const { daemon, projectDir, clientMux } = await startTestDaemon();
+
+    const spawned = ptySpawnResultSchema.parse(
+      await clientMux.request("pty.spawn", {
+        cwd: projectDir,
+        cols: 80,
+        rows: 24,
+        shell: "/bin/sh",
+      }),
+    );
+
+    const stream = clientMux.openPty(spawned.ptyId);
+    const exitedEvents: EphemeralFrame[] = [];
+    clientMux.onChannelEphemeral(`pty:${spawned.ptyId}`, (frame) => {
+      exitedEvents.push(frame);
+    });
+
+    await stream.send(textEncoder.encode("exit 7\n"));
+    await waitForCondition(() => exitedEvents.length >= 1);
+
+    const exitPayload = ptyExitedPayloadSchema.parse(exitedEvents[0]?.payload);
+    expect(exitPayload.ptyId).toBe(spawned.ptyId);
+    expect(exitPayload.exitCode).toBe(7);
+    expect(exitPayload.reason).toBe("exited");
+
+    await waitForCondition(() => daemon.getPtyManager().getActivePtyCount() === 0);
+  });
+
+  it("hard-rejects non-loopback PTY RPCs and binary streams when allowRemoteTerminal is false", async () => {
+    const { daemon, projectDir } = await startTestDaemon();
+
+    const clientCh = new InMemoryFrameChannel();
+    const serverCh = new InMemoryFrameChannel();
+    clientCh.attachPeer(serverCh);
+    serverCh.attachPeer(clientCh);
+    const remoteServerConn = createTransportConnection({
+      adapterId: "wss-outbound",
+      isLocal: false,
+      channel: serverCh,
+    });
+    const remoteClientConn = createTransportConnection({
+      adapterId: "wss-outbound",
+      isLocal: false,
+      channel: clientCh,
+    });
+
+    daemon.attachConnection(remoteServerConn);
+    const remoteClientMux = remoteClientConn.createStreamMux({
+      heartbeat: { enabled: false },
+    });
+    openMuxes.push(remoteClientMux);
+
+    // Control RPC on non-loopback connection should still work (e.g. machine.status)
+    const status = (await remoteClientMux.request("machine.status")) as {
+      machine: { allowRemoteTerminal: boolean };
+    };
+    expect(status.machine.allowRemoteTerminal).toBe(false);
+
+    // pty.spawn MUST be hard-rejected with forbidden
+    await expect(
+      remoteClientMux.request("pty.spawn", { cwd: projectDir, cols: 80, rows: 24 }),
+    ).rejects.toSatisfy((err: unknown) => {
+      return isKotoTransportError(err) && err.kotoError.code === "forbidden";
+    });
+
+    // pty.resize and pty.close MUST also be hard-rejected with forbidden
+    await expect(
+      remoteClientMux.request("pty.resize", { ptyId: "pty_fake", cols: 80, rows: 24 }),
+    ).rejects.toSatisfy((err: unknown) => {
+      return isKotoTransportError(err) && err.kotoError.code === "forbidden";
+    });
+    await expect(remoteClientMux.request("pty.close", { ptyId: "pty_fake" })).rejects.toSatisfy(
+      (err: unknown) => {
+        return isKotoTransportError(err) && err.kotoError.code === "forbidden";
+      },
+    );
+
+    // Unsolicited binary PTY frame from non-loopback peer must be immediately closed with forbidden
+    const remoteStream: PtyStream = remoteClientMux.openPty("unsolicited_1");
+    let closeErrorCode: string | undefined;
+    remoteStream.onClose((ev) => {
+      closeErrorCode = ev.error?.code;
+    });
+    await remoteStream.send(textEncoder.encode("id\n")).catch(() => {});
+    await waitForCondition(() => remoteStream.state === "closed");
+    expect(closeErrorCode).toBe("forbidden");
+    expect(daemon.getPtyManager().getActivePtyCount()).toBe(0);
+  });
+
+  it("cleans up spawned PTYs automatically when client disconnects", async () => {
+    const { daemon, projectDir, clientMux } = await startTestDaemon();
+
+    const spawned = ptySpawnResultSchema.parse(
+      await clientMux.request("pty.spawn", {
+        cwd: projectDir,
+        cols: 80,
+        rows: 24,
+        shell: "/bin/sh",
+      }),
+    );
+    expect(spawned.ptyId).toBeTruthy();
+    expect(daemon.getPtyManager().getActivePtyCount()).toBe(1);
+
+    clientMux.close();
+    await waitForCondition(() => daemon.getPtyManager().getActivePtyCount() === 0);
+  });
+
+  it("keeps control RPCs responsive during high-throughput PTY output", async () => {
+    const { daemon, projectDir, clientMux } = await startTestDaemon();
+
+    const spawned = ptySpawnResultSchema.parse(
+      await clientMux.request("pty.spawn", {
+        cwd: projectDir,
+        cols: 80,
+        rows: 24,
+        shell: "/bin/sh",
+      }),
+    );
+
+    const stream = clientMux.openPty(spawned.ptyId);
+    let receivedBytes = 0;
+    stream.onData((chunk) => {
+      receivedBytes += chunk.byteLength;
+    });
+
+    // Generate ~128 KiB of rapid output inside PTY while concurrently firing control RPCs
+    await stream.send(
+      textEncoder.encode(
+        'python3 -c \'import sys; [sys.stdout.write("A" * 1024 + "\\n") for _ in range(128)]; sys.stdout.flush()\'\n',
+      ),
+    );
+
+    const statusResponses = await Promise.all([
+      clientMux.request("machine.status"),
+      clientMux.request("machine.status"),
+      clientMux.request("machine.status"),
+    ]);
+    expect(statusResponses).toHaveLength(3);
+
+    await waitForCondition(() => receivedBytes >= 64 * 1024);
+
+    await clientMux.request("pty.close", { ptyId: spawned.ptyId });
+    await waitForCondition(() => daemon.getPtyManager().getActivePtyCount() === 0);
+  });
+});

@@ -12,8 +12,17 @@ struct KotoMacWorkbenchView: View {
             KotoSidebarView(model: model)
                 .frame(width: 276)
 
-            KotoSessionCanvasView(model: model)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(spacing: 0) {
+                KotoSessionCanvasView(model: model)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if model.isTerminalDrawerOpen, let session = model.selectedSession {
+                    KotoTerminalDrawerView(model: model, session: session)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(.easeInOut(duration: 0.2), value: model.isTerminalDrawerOpen)
 
             if model.isDiffSidebarOpen, model.selectedSession != nil {
                 KotoDiffSidebarView(model: model)

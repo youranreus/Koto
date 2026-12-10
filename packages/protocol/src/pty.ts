@@ -1,0 +1,80 @@
+import { z } from "zod";
+
+const nonEmptyString = z.string().min(1);
+const isoTimestamp = z.iso.datetime();
+const positiveInt = z.number().int().positive();
+
+export const PTY_EVENT_TYPES = ["pty.exited"] as const;
+export const ptyEventTypeSchema = z.enum(PTY_EVENT_TYPES);
+export type PtyEventType = z.infer<typeof ptyEventTypeSchema>;
+
+export const PTY_CLOSE_REASONS = [
+  "exited",
+  "closed",
+  "disconnected",
+  "slow_consumer",
+  "error",
+] as const;
+export const ptyCloseReasonSchema = z.enum(PTY_CLOSE_REASONS);
+export type PtyCloseReason = z.infer<typeof ptyCloseReasonSchema>;
+
+export const ptySpawnParamsSchema = z.object({
+  sessionId: nonEmptyString.optional(),
+  projectId: nonEmptyString.optional(),
+  cwd: nonEmptyString.optional(),
+  cols: z.number().int().min(2).max(1000).optional(),
+  rows: z.number().int().min(1).max(500).optional(),
+  shell: nonEmptyString.optional(),
+  term: nonEmptyString.optional(),
+});
+export type PtySpawnParams = z.infer<typeof ptySpawnParamsSchema>;
+
+export const ptySpawnResultSchema = z.object({
+  ptyId: nonEmptyString,
+  channel: nonEmptyString,
+  sessionId: nonEmptyString.optional(),
+  projectId: nonEmptyString.optional(),
+  cwd: nonEmptyString,
+  shell: nonEmptyString,
+  cols: positiveInt,
+  rows: positiveInt,
+  pid: positiveInt,
+  startedAt: isoTimestamp,
+});
+export type PtySpawnResult = z.infer<typeof ptySpawnResultSchema>;
+
+export const ptyResizeParamsSchema = z.object({
+  ptyId: nonEmptyString,
+  cols: z.number().int().min(2).max(1000),
+  rows: z.number().int().min(1).max(500),
+});
+export type PtyResizeParams = z.infer<typeof ptyResizeParamsSchema>;
+
+export const ptyResizeResultSchema = z.object({
+  ptyId: nonEmptyString,
+  cols: positiveInt,
+  rows: positiveInt,
+});
+export type PtyResizeResult = z.infer<typeof ptyResizeResultSchema>;
+
+export const ptyCloseParamsSchema = z.object({
+  ptyId: nonEmptyString,
+  signal: nonEmptyString.optional(),
+});
+export type PtyCloseParams = z.infer<typeof ptyCloseParamsSchema>;
+
+export const ptyCloseResultSchema = z.object({
+  ptyId: nonEmptyString,
+  closed: z.boolean(),
+});
+export type PtyCloseResult = z.infer<typeof ptyCloseResultSchema>;
+
+export const ptyExitedPayloadSchema = z.object({
+  ptyId: nonEmptyString,
+  sessionId: nonEmptyString.optional(),
+  exitCode: z.number().int().optional(),
+  signal: nonEmptyString.optional(),
+  reason: ptyCloseReasonSchema,
+  exitedAt: isoTimestamp,
+});
+export type PtyExitedPayload = z.infer<typeof ptyExitedPayloadSchema>;

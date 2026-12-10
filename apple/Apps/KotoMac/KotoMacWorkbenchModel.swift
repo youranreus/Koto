@@ -76,6 +76,12 @@ final class KotoMacWorkbenchModel {
     var pendingDiscardFilePath: String?
     var diffErrorMessage: String?
 
+    // MARK: - Bottom Interactive PTY Terminal Drawer State
+
+    var isTerminalDrawerOpen: Bool = false
+    var terminalDrawerHeight: CGFloat = 260
+    @ObservationIgnored private var terminalControllersBySessionId: [String: KotoTerminalSessionController] = [:]
+
     init(store: KotoStore) {
         self.store = store
         self.draftProjectId = store.projects.first?.projectId
@@ -266,6 +272,38 @@ final class KotoMacWorkbenchModel {
             if isDiffSidebarOpen {
                 await refreshDiffSummary()
             }
+            if isTerminalDrawerOpen {
+                let controller = ensureTerminalController(for: sessionId)
+                await controller.ensureStarted(store: store)
+            }
+        }
+    }
+
+    // MARK: - Bottom Interactive PTY Terminal Controls
+
+    func toggleTerminalDrawer() {
+        isTerminalDrawerOpen.toggle()
+        if isTerminalDrawerOpen, let sessionId = selectedSession?.sessionId {
+            let controller = ensureTerminalController(for: sessionId)
+            Task {
+                await controller.ensureStarted(store: store)
+            }
+        }
+    }
+
+    func ensureTerminalController(for sessionId: String) -> KotoTerminalSessionController {
+        if let existing = terminalControllersBySessionId[sessionId] {
+            return existing
+        }
+        let controller = KotoTerminalSessionController(sessionId: sessionId)
+        terminalControllersBySessionId[sessionId] = controller
+        return controller
+    }
+
+    func closeTerminal(for sessionId: String) {
+        guard let controller = terminalControllersBySessionId[sessionId] else { return }
+        Task {
+            await controller.close(store: store, clearError: true)
         }
     }
 

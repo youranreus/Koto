@@ -109,6 +109,16 @@ export {
   resolveMachinePaths,
 } from "./paths.ts";
 export {
+  type PtyBackend,
+  PtyManager,
+  type PtyManagerOptions,
+  type PtyProcess,
+  type PtyProcessExitInfo,
+  type PtySpawnBackendOptions,
+  PythonPtyBackend,
+  resolveInteractiveShell,
+} from "./pty-manager.ts";
+export {
   type DeriveGitProjectMetadataOptions,
   deriveGitProjectMetadata,
   type GitProjectMetadata,

@@ -588,6 +588,38 @@ public final class KotoStore {
         )
     }
 
+    // MARK: - Local Loopback Interactive PTY
+
+    public func spawnPty(_ params: KotoPtySpawnParams) async throws -> KotoPtySpawnResult {
+        let router = try requireWritableRouter()
+        return try await router.spawnPty(params)
+    }
+
+    public func resizePty(_ params: KotoPtyResizeParams) async throws -> KotoPtyResizeResult {
+        let router = try requireWritableRouter()
+        return try await router.resizePty(params)
+    }
+
+    public func closePty(_ params: KotoPtyCloseParams) async throws -> KotoPtyCloseResult {
+        let router = try requireWritableRouter()
+        return try await router.closePty(params)
+    }
+
+    public func subscribePty(ptyId: String) async throws -> AsyncStream<PtyStreamEvent> {
+        let router = try requireWritableRouter()
+        return await router.subscribePty(ptyId: ptyId)
+    }
+
+    public func sendPtyInput(ptyId: String, data: Data) async throws {
+        let router = try requireWritableRouter()
+        try await router.sendPtyInput(ptyId: ptyId, data: data)
+    }
+
+    public func closePtyStream(ptyId: String) async {
+        guard let router else { return }
+        await router.closePtyStream(ptyId: ptyId)
+    }
+
     public func updateSessionStrategy(
         sessionId: String,
         runtimeMode: KotoRuntimeMode? = nil,

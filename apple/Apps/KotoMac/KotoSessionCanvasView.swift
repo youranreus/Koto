@@ -130,6 +130,27 @@ struct KotoSessionCanvasView: View {
 
                 if model.selectedSession != nil {
                     Button {
+                        model.toggleTerminalDrawer()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "terminal")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("终端")
+                                .font(KotoDesignTokens.Typography.caption)
+                        }
+                        .foregroundStyle(
+                            model.isTerminalDrawerOpen
+                                ? KotoDesignTokens.accentColor
+                                : KotoDesignTokens.Colors.textPrimary
+                        )
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 7)
+                        .kotoFloatingControlGlass(interactive: true)
+                    }
+                    .buttonStyle(.plain)
+                    .help(model.isTerminalDrawerOpen ? "收起底部本机终端抽屉" : "打开底部本机交互终端")
+
+                    Button {
                         model.toggleDiffSidebar()
                     } label: {
                         HStack(spacing: 5) {

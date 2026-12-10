@@ -162,11 +162,16 @@ final class MockLoopbackConnection: LoopbackWebSocketConnection, @unchecked Send
     private let continuation: AsyncThrowingStream<LoopbackTransportMessage, Error>.Continuation
     private let lock = NSLock()
     private var _sentFrames: [KotoWireFrame] = []
+    private var _sentBinaryFrames: [Data] = []
     private var _closed = false
     private var _onClientFrame: (@Sendable (KotoWireFrame, MockLoopbackConnection) async -> Void)?
 
     var sentFrames: [KotoWireFrame] {
         lock.withLock { _sentFrames }
+    }
+
+    var sentBinaryFrames: [Data] {
+        lock.withLock { _sentBinaryFrames }
     }
 
     var isClosed: Bool {
@@ -195,6 +200,10 @@ final class MockLoopbackConnection: LoopbackWebSocketConnection, @unchecked Send
             if let handler {
                 await handler(frame, self)
             }
+        } else if case .binary(let data) = message {
+            lock.withLock {
+                _sentBinaryFrames.append(data)
+            }
         }
     }
 
@@ -221,6 +230,10 @@ final class MockLoopbackConnection: LoopbackWebSocketConnection, @unchecked Send
             return
         }
         continuation.yield(.text(text))
+    }
+
+    func pushServerBinary(_ data: Data) {
+        continuation.yield(.binary(data))
     }
 
     func simulateDisconnect(error: Error? = nil) {

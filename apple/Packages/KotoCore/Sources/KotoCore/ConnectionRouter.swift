@@ -58,6 +58,12 @@ public enum RouterIncomingEvent: Sendable, Equatable {
     case binary(Data)
 }
 
+public enum PtyStreamEvent: Sendable, Equatable {
+    case data(Data)
+    case exited(KotoPtyExitedPayload)
+    case closed(KotoError?)
+}
+
 public enum SubscribeEventsOutcome: Sendable, Equatable {
     case subscribed(KotoMachineSubscribeAckResult)
     case resyncRequired(KotoResyncRequiredPayload)
@@ -90,6 +96,8 @@ public struct ConnectionRouterConfiguration: Sendable, Equatable {
             "claude",
             "handoff",
             "runtime-requests",
+            "git-diff",
+            "pty",
         ],
         deviceId: String? = nil,
         handshakeTimeout: Duration = .seconds(10),
@@ -131,6 +139,8 @@ public actor ConnectionRouter {
 
     private var pendingResponses: [String: CheckedContinuation<KotoResFrame, Error>] = [:]
     private var eventSubscribers: [UUID: AsyncStream<RouterIncomingEvent>.Continuation] = [:]
+    private var ptySubscribers: [String: [UUID: AsyncStream<PtyStreamEvent>.Continuation]] = [:]
+    private var ptyUncreditedBytes: [String: UInt32] = [:]
 
     public init(
         discoveryReader: any DaemonDiscoveryReader = FileDaemonDiscoveryReader(),
@@ -178,6 +188,13 @@ public actor ConnectionRouter {
             await connection.close(code: 1000, reason: "client_stopped")
         }
         failAllPendingResponses(with: KotoCoreError.transportClosed("ConnectionRouter stopped"))
+        closeAllPtyStreams(
+            with: KotoError(
+                code: .machineDisconnected,
+                message: "ConnectionRouter stopped",
+                retryable: true
+            )
+        )
         if case .incompatible = state {
             // Preserve terminal incompatibility error until explicitly restarted
         } else {
@@ -508,6 +525,57 @@ public actor ConnectionRouter {
         )
     }
 
+    // MARK: - Local Loopback PTY RPCs & Binary Stream Routing
+
+    public func spawnPty(_ params: KotoPtySpawnParams) async throws -> KotoPtySpawnResult {
+        try await sendRequest(method: "pty.spawn", params: params)
+    }
+
+    public func resizePty(_ params: KotoPtyResizeParams) async throws -> KotoPtyResizeResult {
+        try await sendRequest(method: "pty.resize", params: params)
+    }
+
+    public func closePty(_ params: KotoPtyCloseParams) async throws -> KotoPtyCloseResult {
+        try await sendRequest(method: "pty.close", params: params)
+    }
+
+    public func subscribePty(ptyId: String) -> AsyncStream<PtyStreamEvent> {
+        let id = UUID()
+        return AsyncStream { continuation in
+            var map = self.ptySubscribers[ptyId] ?? [:]
+            map[id] = continuation
+            self.ptySubscribers[ptyId] = map
+            continuation.onTermination = { [weak self] _ in
+                Task { await self?.removePtySubscriber(ptyId: ptyId, subscriberId: id) }
+            }
+        }
+    }
+
+    public func sendPtyInput(ptyId: String, data: Data) async throws {
+        guard let connection = activeConnection else {
+            throw KotoCoreError.readOnlyDisconnected
+        }
+        guard !data.isEmpty else { return }
+
+        let maxChunk = PtyBinaryFrameCodec.defaultMaxChunkBytes
+        var offset = data.startIndex
+        while offset < data.endIndex {
+            let end = data.index(offset, offsetBy: maxChunk, limitedBy: data.endIndex) ?? data.endIndex
+            let chunk = Data(data[offset..<end])
+            let encoded = try PtyBinaryFrameCodec.encodeData(ptyId: ptyId, payload: chunk)
+            try await connection.send(.binary(encoded))
+            offset = end
+        }
+    }
+
+    public func closePtyStream(ptyId: String, error: KotoError? = nil) async {
+        if let connection = activeConnection,
+           let encoded = try? PtyBinaryFrameCodec.encodeClose(ptyId: ptyId, error: error) {
+            try? await connection.send(.binary(encoded))
+        }
+        finishPtySubscribers(ptyId: ptyId, error: error)
+    }
+
     // MARK: - Internal Connection Loop
 
     private func runConnectionLoop() async {
@@ -544,6 +612,13 @@ public actor ConnectionRouter {
                     heartbeatTask = nil
                     activeConnection = nil
                     failAllPendingResponses(with: error)
+                    closeAllPtyStreams(
+                        with: KotoError(
+                            code: .machineDisconnected,
+                            message: error.errorDescription ?? "Local machine disconnected",
+                            retryable: true
+                        )
+                    )
 
                     if case .protocolIncompatible(let kotoErr) = error {
                         await connection.close(code: 1008, reason: "protocol_incompatible")
@@ -560,6 +635,13 @@ public actor ConnectionRouter {
                     activeConnection = nil
                     let closedError = KotoCoreError.transportClosed(error.localizedDescription)
                     failAllPendingResponses(with: closedError)
+                    closeAllPtyStreams(
+                        with: KotoError(
+                            code: .machineDisconnected,
+                            message: error.localizedDescription,
+                            retryable: true
+                        )
+                    )
                     await connection.close(code: 1001, reason: "reconnecting")
                     lastErrorDescription = error.localizedDescription
                 }
@@ -620,6 +702,7 @@ public actor ConnectionRouter {
             }
             handleIncomingWireFrame(frame)
         case .binary(let data):
+            handleIncomingBinaryFrame(data)
             broadcast(.binary(data))
         }
     }
@@ -761,6 +844,15 @@ public actor ConnectionRouter {
         case .event(let eventFrame):
             broadcast(.event(eventFrame))
         case .ephemeral(let ephemeralFrame):
+            if ephemeralFrame.channel.hasPrefix("pty:"),
+               ephemeralFrame.event == "pty.exited",
+               let payload = try? KotoJSONCodec.decode(
+                   KotoPtyExitedPayload.self,
+                   from: .object(ephemeralFrame.payload)
+               ) {
+                let ptyId = String(ephemeralFrame.channel.dropFirst(4))
+                yieldPtyEvent(.exited(payload), for: ptyId)
+            }
             broadcast(.ephemeral(ephemeralFrame))
         case .hello, .helloAck, .req, .sub, .unsub:
             break
@@ -868,6 +960,72 @@ public actor ConnectionRouter {
 
     private func removeEventSubscriber(_ id: UUID) {
         eventSubscribers.removeValue(forKey: id)
+    }
+
+    private func handleIncomingBinaryFrame(_ data: Data) {
+        guard let decoded = try? PtyBinaryFrameCodec.decode(data) else {
+            return
+        }
+        switch decoded {
+        case .data(let ptyId, let payload):
+            yieldPtyEvent(.data(payload), for: ptyId)
+            replenishPtyCreditIfNeeded(ptyId: ptyId, consumedBytes: UInt32(payload.count))
+        case .credit:
+            // Client-side keyboard input is low-volume; credit frames from machine are accepted cleanly.
+            break
+        case .close(let ptyId, let error):
+            finishPtySubscribers(ptyId: ptyId, error: error)
+        }
+    }
+
+    private func replenishPtyCreditIfNeeded(ptyId: String, consumedBytes: UInt32) {
+        guard consumedBytes > 0, let connection = activeConnection else { return }
+        let accumulated = (ptyUncreditedBytes[ptyId] ?? 0) &+ consumedBytes
+        if accumulated >= PtyBinaryFrameCodec.defaultCreditReplenishThreshold {
+            ptyUncreditedBytes[ptyId] = 0
+            if let creditFrame = try? PtyBinaryFrameCodec.encodeCredit(ptyId: ptyId, creditBytes: accumulated) {
+                Task {
+                    try? await connection.send(.binary(creditFrame))
+                }
+            }
+        } else {
+            ptyUncreditedBytes[ptyId] = accumulated
+        }
+    }
+
+    private func yieldPtyEvent(_ event: PtyStreamEvent, for ptyId: String) {
+        guard let subscribers = ptySubscribers[ptyId] else { return }
+        for (_, continuation) in subscribers {
+            continuation.yield(event)
+        }
+    }
+
+    private func finishPtySubscribers(ptyId: String, error: KotoError?) {
+        ptyUncreditedBytes.removeValue(forKey: ptyId)
+        guard let subscribers = ptySubscribers.removeValue(forKey: ptyId) else { return }
+        for (_, continuation) in subscribers {
+            continuation.yield(.closed(error))
+            continuation.finish()
+        }
+    }
+
+    private func closeAllPtyStreams(with error: KotoError) {
+        let allIds = Array(ptySubscribers.keys)
+        for ptyId in allIds {
+            finishPtySubscribers(ptyId: ptyId, error: error)
+        }
+        ptyUncreditedBytes.removeAll()
+    }
+
+    private func removePtySubscriber(ptyId: String, subscriberId: UUID) {
+        guard var subscribers = ptySubscribers[ptyId] else { return }
+        subscribers.removeValue(forKey: subscriberId)
+        if subscribers.isEmpty {
+            ptySubscribers.removeValue(forKey: ptyId)
+            ptyUncreditedBytes.removeValue(forKey: ptyId)
+        } else {
+            ptySubscribers[ptyId] = subscribers
+        }
     }
 
     private static func dedupeCapabilities(_ capabilities: [String]) -> [String] {

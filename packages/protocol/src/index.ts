@@ -129,6 +129,28 @@ export {
   resyncRequiredPayloadSchema,
   runtimeModeSchema,
 } from "./machine.ts";
+export {
+  PTY_CLOSE_REASONS,
+  PTY_EVENT_TYPES,
+  type PtyCloseParams,
+  type PtyCloseReason,
+  type PtyCloseResult,
+  type PtyEventType,
+  type PtyExitedPayload,
+  type PtyResizeParams,
+  type PtyResizeResult,
+  type PtySpawnParams,
+  type PtySpawnResult,
+  ptyCloseParamsSchema,
+  ptyCloseReasonSchema,
+  ptyCloseResultSchema,
+  ptyEventTypeSchema,
+  ptyExitedPayloadSchema,
+  ptyResizeParamsSchema,
+  ptyResizeResultSchema,
+  ptySpawnParamsSchema,
+  ptySpawnResultSchema,
+} from "./pty.ts";
 export { buildProtocolJsonSchema } from "./schema.ts";
 export {
   CODING_SESSION_STATUSES,

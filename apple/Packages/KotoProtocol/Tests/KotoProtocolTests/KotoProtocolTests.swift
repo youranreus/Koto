@@ -402,3 +402,46 @@ private func reencodeAsJSONValue<T: Encodable>(_ value: T) throws -> KotoJSONVal
     #expect(try decoder.decode(KotoGitFileAction.self, from: Data("\"stash\"".utf8)) == .unknown("stash"))
     #expect(try decoder.decode(KotoDiffViewMode.self, from: Data("\"inline\"".utf8)) == .unknown("inline"))
 }
+
+@Test func ptySchemasRoundTripAndPreserveOpenEnums() throws {
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
+
+    let spawnParams = KotoPtySpawnParams(
+        sessionId: "sess-1",
+        projectId: "proj-1",
+        cwd: "/tmp/repo",
+        cols: 120,
+        rows: 36,
+        shell: "/bin/zsh",
+        term: "xterm-256color"
+    )
+    #expect(try decoder.decode(KotoPtySpawnParams.self, from: try encoder.encode(spawnParams)) == spawnParams)
+
+    let spawnResult = KotoPtySpawnResult(
+        ptyId: "pty_1",
+        channel: "pty:pty_1",
+        sessionId: "sess-1",
+        projectId: "proj-1",
+        cwd: "/tmp/repo",
+        shell: "/bin/zsh",
+        cols: 120,
+        rows: 36,
+        pid: 4242,
+        startedAt: "2026-12-10T18:00:00.000Z"
+    )
+    #expect(try decoder.decode(KotoPtySpawnResult.self, from: try encoder.encode(spawnResult)) == spawnResult)
+
+    let exited = KotoPtyExitedPayload(
+        ptyId: "pty_1",
+        sessionId: "sess-1",
+        exitCode: 0,
+        signal: nil,
+        reason: .exited,
+        exitedAt: "2026-12-10T18:01:00.000Z"
+    )
+    #expect(try decoder.decode(KotoPtyExitedPayload.self, from: try encoder.encode(exited)) == exited)
+
+    #expect(try decoder.decode(KotoPtyCloseReason.self, from: Data("\"timeout\"".utf8)) == .unknown("timeout"))
+    #expect(try decoder.decode(KotoPtyEventType.self, from: Data("\"pty.bell\"".utf8)) == .unknown("pty.bell"))
+}

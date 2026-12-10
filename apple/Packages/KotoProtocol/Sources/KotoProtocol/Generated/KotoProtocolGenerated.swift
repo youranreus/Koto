@@ -737,6 +737,78 @@ public enum KotoProtocolRole: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoPtyCloseReason: Codable, Sendable, Equatable {
+    case exited
+    case closed
+    case disconnected
+    case slowConsumer
+    case error
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "exited":
+            self = .exited
+        case "closed":
+            self = .closed
+        case "disconnected":
+            self = .disconnected
+        case "slow_consumer":
+            self = .slowConsumer
+        case "error":
+            self = .error
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .exited:
+            try container.encode("exited")
+        case .closed:
+            try container.encode("closed")
+        case .disconnected:
+            try container.encode("disconnected")
+        case .slowConsumer:
+            try container.encode("slow_consumer")
+        case .error:
+            try container.encode("error")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoPtyEventType: Codable, Sendable, Equatable {
+    case ptyExited
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "pty.exited":
+            self = .ptyExited
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .ptyExited:
+            try container.encode("pty.exited")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoResyncReason: Codable, Sendable, Equatable {
     case initialSync
     case epochMismatch
@@ -2162,6 +2234,154 @@ public struct KotoProjectUpdatedPayload: Codable, Sendable, Equatable {
         project: KotoProject
     ) {
         self.project = project
+    }
+}
+
+public struct KotoPtyCloseParams: Codable, Sendable, Equatable {
+    public let ptyId: String
+    public let signal: String?
+
+    public init(
+        ptyId: String,
+        signal: String? = nil
+    ) {
+        self.ptyId = ptyId
+        self.signal = signal
+    }
+}
+
+public struct KotoPtyCloseResult: Codable, Sendable, Equatable {
+    public let ptyId: String
+    public let closed: Bool
+
+    public init(
+        ptyId: String,
+        closed: Bool
+    ) {
+        self.ptyId = ptyId
+        self.closed = closed
+    }
+}
+
+public struct KotoPtyExitedPayload: Codable, Sendable, Equatable {
+    public let ptyId: String
+    public let sessionId: String?
+    public let exitCode: Int?
+    public let signal: String?
+    public let reason: KotoPtyCloseReason
+    public let exitedAt: String
+
+    public init(
+        ptyId: String,
+        sessionId: String? = nil,
+        exitCode: Int? = nil,
+        signal: String? = nil,
+        reason: KotoPtyCloseReason,
+        exitedAt: String
+    ) {
+        self.ptyId = ptyId
+        self.sessionId = sessionId
+        self.exitCode = exitCode
+        self.signal = signal
+        self.reason = reason
+        self.exitedAt = exitedAt
+    }
+}
+
+public struct KotoPtyResizeParams: Codable, Sendable, Equatable {
+    public let ptyId: String
+    public let cols: Int
+    public let rows: Int
+
+    public init(
+        ptyId: String,
+        cols: Int,
+        rows: Int
+    ) {
+        self.ptyId = ptyId
+        self.cols = cols
+        self.rows = rows
+    }
+}
+
+public struct KotoPtyResizeResult: Codable, Sendable, Equatable {
+    public let ptyId: String
+    public let cols: Int
+    public let rows: Int
+
+    public init(
+        ptyId: String,
+        cols: Int,
+        rows: Int
+    ) {
+        self.ptyId = ptyId
+        self.cols = cols
+        self.rows = rows
+    }
+}
+
+public struct KotoPtySpawnParams: Codable, Sendable, Equatable {
+    public let sessionId: String?
+    public let projectId: String?
+    public let cwd: String?
+    public let cols: Int?
+    public let rows: Int?
+    public let shell: String?
+    public let term: String?
+
+    public init(
+        sessionId: String? = nil,
+        projectId: String? = nil,
+        cwd: String? = nil,
+        cols: Int? = nil,
+        rows: Int? = nil,
+        shell: String? = nil,
+        term: String? = nil
+    ) {
+        self.sessionId = sessionId
+        self.projectId = projectId
+        self.cwd = cwd
+        self.cols = cols
+        self.rows = rows
+        self.shell = shell
+        self.term = term
+    }
+}
+
+public struct KotoPtySpawnResult: Codable, Sendable, Equatable {
+    public let ptyId: String
+    public let channel: String
+    public let sessionId: String?
+    public let projectId: String?
+    public let cwd: String
+    public let shell: String
+    public let cols: Int
+    public let rows: Int
+    public let pid: Int
+    public let startedAt: String
+
+    public init(
+        ptyId: String,
+        channel: String,
+        sessionId: String? = nil,
+        projectId: String? = nil,
+        cwd: String,
+        shell: String,
+        cols: Int,
+        rows: Int,
+        pid: Int,
+        startedAt: String
+    ) {
+        self.ptyId = ptyId
+        self.channel = channel
+        self.sessionId = sessionId
+        self.projectId = projectId
+        self.cwd = cwd
+        self.shell = shell
+        self.cols = cols
+        self.rows = rows
+        self.pid = pid
+        self.startedAt = startedAt
     }
 }
 
