@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MindSidecarStatus } from "@koto/protocol";
@@ -190,6 +190,124 @@ describe("HermesSidecarSupervisor (env isolation, stop/restart race, WS cleanup)
         },
       }),
     ).toThrow(/loopback/i);
+  });
+
+  it("always merges 127.0.0.1, localhost, and ::1 into BOTH NO_PROXY and no_proxy while preserving user entries without duplicates", () => {
+    // Case 1: HTTP_PROXY set, NO_PROXY & no_proxy completely absent
+    const absent = buildHermesChildEnv({
+      sourceEnv: {
+        PATH: "/usr/bin",
+        HTTP_PROXY: "http://proxy.corp.example:8080",
+        http_proxy: "http://proxy.corp.example:8080",
+      },
+      hermesHome: "/data/hermes",
+      hermesManagedDir: "/opt/koto/hermes-managed",
+      internalLoopback: {
+        contextUrl: "http://127.0.0.1:41234/internal/v1/context/situation",
+        mcpUrl: "http://127.0.0.1:41234/mcp",
+        authToken: "tok",
+      },
+    });
+    for (const key of ["NO_PROXY", "no_proxy"] as const) {
+      const entries = (absent[key] ?? "").split(",");
+      expect(entries).toContain("127.0.0.1");
+      expect(entries).toContain("localhost");
+      expect(entries).toContain("::1");
+      expect(new Set(entries).size).toBe(entries.length);
+    }
+
+    // Case 2: Partial NO_PROXY & no_proxy with user entries and duplicates
+    const partial = buildHermesChildEnv({
+      sourceEnv: {
+        PATH: "/usr/bin",
+        HTTP_PROXY: "http://proxy.corp.example:8080",
+        NO_PROXY: "corp.internal, localhost , 10.0.0.0/8",
+        no_proxy: "LOCALHOST, .svc.cluster.local, 127.0.0.1",
+      },
+      hermesHome: "/data/hermes",
+      hermesManagedDir: "/opt/koto/hermes-managed",
+    });
+    expect(partial.NO_PROXY).toBe(partial.no_proxy);
+    const mergedEntries = (partial.NO_PROXY ?? "").split(",");
+    expect(mergedEntries).toEqual([
+      "corp.internal",
+      "localhost",
+      "10.0.0.0/8",
+      ".svc.cluster.local",
+      "127.0.0.1",
+      "::1",
+    ]);
+  });
+
+  it("wires managed koto-context plugin into HERMES_HOME/plugins/koto-context without overwriting unrelated user plugins", async () => {
+    const { hermesHome, managedDir, socketPath } = setupTempDirs();
+    const pluginsSourceDir = join(managedDir, "..", "managed-plugins");
+    const kotoPluginSrc = join(pluginsSourceDir, "koto-context");
+    mkdirSync(kotoPluginSrc, { recursive: true });
+    writeFileSync(
+      join(kotoPluginSrc, "plugin.yaml"),
+      "name: koto-context\nversion: 0.2.0\n",
+      "utf8",
+    );
+    writeFileSync(join(kotoPluginSrc, "__init__.py"), "def register(ctx): pass\n", "utf8");
+
+    // Pre-existing unrelated user plugin in HERMES_HOME/plugins/custom-user-plugin
+    const userPluginDir = join(hermesHome, "plugins", "custom-user-plugin");
+    mkdirSync(userPluginDir, { recursive: true });
+    writeFileSync(join(userPluginDir, "plugin.yaml"), "name: custom-user-plugin\n", "utf8");
+
+    const configStore = new HermesConfigStore({ hermesHome });
+    const endpoint = makeEndpoint(hermesHome);
+    const supervisor = new HermesSidecarSupervisor({
+      hermesBin: "hermes",
+      hermesHome,
+      hermesManagedDir: managedDir,
+      hermesManagedPluginsDir: pluginsSourceDir,
+      gatewaySocketPath: socketPath,
+      configStore,
+      controlSocket: {
+        identify: async () => ({
+          protocol: 1,
+          pid: 55555,
+          hermesHome,
+          profile: "default",
+          instanceId: endpoint.instanceId,
+          authorityEpoch: 1,
+          state: "ready",
+          apiOrigin: endpoint.apiOrigin,
+          servedProfiles: [{ profileId: hermesHome, home: hermesHome }],
+          capabilities: [],
+        }),
+        resolveProfile: async () => endpoint,
+      } as unknown as HermesControlSocketClient,
+      runGatewayEnsure: async () => ({
+        state: "ready",
+        endpoint: { api_origin: endpoint.apiOrigin },
+      }),
+      createGatewayClient: () =>
+        ({
+          connected: true,
+          connect: async () => {},
+          close: vi.fn(),
+        }) as unknown as HermesGatewayClient,
+      createKanbanBridge: () =>
+        ({
+          eventsConnected: true,
+          connectEvents: async () => {},
+          closeEvents: vi.fn(),
+        }) as unknown as HermesKanbanBridge,
+    });
+
+    await supervisor.start();
+    const installedManifest = join(hermesHome, "plugins", "koto-context", "plugin.yaml");
+    const installedInit = join(hermesHome, "plugins", "koto-context", "__init__.py");
+    expect(existsSync(installedManifest)).toBe(true);
+    expect(existsSync(installedInit)).toBe(true);
+    expect(readFileSync(installedManifest, "utf8")).toContain("version: 0.2.0");
+    // Unrelated user plugin must remain intact
+    expect(readFileSync(join(userPluginDir, "plugin.yaml"), "utf8")).toBe(
+      "name: custom-user-plugin\n",
+    );
   });
 
   it("closes already-open gatewayClient cleanly if kanbanBridge.connectEvents() throws", async () => {

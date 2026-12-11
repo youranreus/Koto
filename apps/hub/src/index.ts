@@ -39,6 +39,8 @@ export {
   type HubMcpServerOptions,
   HubReadOnlyMcpServer,
   MCP_DEFAULT_PROTOCOL_VERSION,
+  MCP_MAX_ACTIVE_SESSIONS,
+  MCP_SESSION_TTL_MS,
   type McpJsonRpcResponse,
 } from "./context/mcp-server.ts";
 export {
@@ -113,6 +115,7 @@ export {
   type HermesInternalLoopbackConfig,
   HermesSidecarSupervisor,
   type HermesSupervisorOptions,
+  syncManagedPlugins,
 } from "./hermes/supervisor.ts";
 export {
   type ConnectedMachineHandle,
@@ -145,6 +148,7 @@ export {
 } from "./network-security.ts";
 export { encodeQrMatrix, type QrMatrix, renderQrTerminal } from "./qr.ts";
 export {
+  type ActiveSituationSessionsResult,
   type ConsumeEnrollCodeInput,
   type ConsumeEnrollCodeOutcome,
   type CreateHubAttachmentInput,
@@ -155,5 +159,6 @@ export {
   type HubStoreOptions,
   type IssuedEnrollCode,
   type IssueEnrollCodeInput,
+  type RemoveMindSessionPinTarget,
   type StoredHubAttachmentRecord,
 } from "./store.ts";

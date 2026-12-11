@@ -1,7 +1,12 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { KanbanTask, MachineState, Project } from "@koto/protocol";
+import {
+  type KanbanTask,
+  type MachineState,
+  MIND_MAX_REFERENCES_PER_MESSAGE,
+  type Project,
+} from "@koto/protocol";
 import {
   createKotoError,
   KotoTransportError,
@@ -750,5 +755,249 @@ describe("Hub Context Situation, @koto:// Resolver, Pin Persistence, and Loopbac
         (denied.result?.structuredContent as { error: { code: string } } | undefined)?.error.code,
       ).toBe("forbidden");
     }
+  });
+
+  it("never truncates or undercounts active/attention/awaiting_approval sessions behind >200 settled sessions", async () => {
+    const store = makeStore();
+    seedCrossMachineStore(store);
+
+    // Insert 210 settled sessions with NEWER updatedAt timestamps than the seeded active/approval/failed sessions
+    const baseMs = Date.parse("2026-12-12T00:00:00.000Z");
+    for (let i = 0; i < 210; i += 1) {
+      const ts = new Date(baseMs + i * 1_000).toISOString();
+      store.upsertSession(
+        {
+          sessionId: `sess-settled-bulk-${i}`,
+          projectId: "proj-mac",
+          machineId: "m-online",
+          harnessId: "codex",
+          title: `Historical Settled Session ${i}`,
+          cwd: "/Users/dev/koto",
+          branch: "master",
+          status: "settled",
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          origin: "user",
+          capabilities: defaultCaps,
+          sessionSeq: 1,
+          queuedTurnCount: 0,
+          pendingRuntimeRequestCount: 0,
+          harnessLoaded: false,
+          createdAt: ts,
+          updatedAt: ts,
+          lastActivityAt: ts,
+        },
+        baseMs + i * 1_000,
+      );
+    }
+
+    const snapshot = await buildHubSituationSnapshot({ store });
+    expect(snapshot.codingSessions.totalActiveCount).toBe(1);
+    expect(snapshot.codingSessions.active.map((s) => s.sessionId)).toEqual(["sess-run"]);
+    expect(snapshot.codingSessions.totalPendingApprovalCount).toBe(1);
+    expect(snapshot.codingSessions.pendingApproval.map((s) => s.sessionId)).toEqual([
+      "sess-approval",
+    ]);
+    expect(snapshot.codingSessions.totalAttentionCount).toBe(1);
+    expect(snapshot.codingSessions.attention.map((s) => s.sessionId)).toEqual(["sess-failed"]);
+    const macMachine = snapshot.machines.find((m) => m.machineId === "m-online");
+    expect(macMachine?.activeSessionCount).toBe(1);
+  });
+
+  it("caps and deduplicates inline @koto:// references BEFORE invoking async resolution", async () => {
+    const store = makeStore();
+    seedCrossMachineStore(store);
+
+    const lookedUpTaskIds: string[] = [];
+    const getKanbanTask = vi.fn(async (taskId: string): Promise<KanbanTask | undefined> => {
+      lookedUpTaskIds.push(taskId);
+      return {
+        taskId,
+        uri: `koto://kanban/${taskId}`,
+        title: `Task ${taskId}`,
+        description: "",
+        status: "todo",
+        priority: "normal",
+        labels: [],
+        parentIds: [],
+        assignee: "default",
+        comments: [],
+        linkedMindSessionIds: [],
+        createdAt: "2026-12-11T18:00:00.000Z",
+        updatedAt: "2026-12-11T18:00:00.000Z",
+      };
+    });
+
+    // Build a message containing 50 unique inline kanban URIs + duplicate mentions + explicit overlap
+    const inlineMentions: string[] = [];
+    for (let i = 1; i <= 50; i += 1) {
+      inlineMentions.push(`@koto://kanban/task-${i}`);
+    }
+    inlineMentions.push("@koto://kanban/task-1", "@koto://kanban/task-2");
+    inlineMentions.push("@koto://session/sess-run");
+
+    const resolved = await resolveMindContextReferences({
+      store,
+      text: `Please inspect ${inlineMentions.join(" ")}`,
+      explicitReferences: [
+        { uri: "koto://kanban/task-1" },
+        { uri: "koto://machine/m-online/project/proj-mac/session/sess-run" },
+      ],
+      getKanbanTask,
+    });
+
+    expect(resolved.references).toHaveLength(MIND_MAX_REFERENCES_PER_MESSAGE);
+    // 1 explicit session + 19 unique kanban tasks (task-1..task-19) = 20 total message refs;
+    // task-1 was NOT looked up twice, and task-20..task-50 were NEVER queried!
+    expect(getKanbanTask).toHaveBeenCalledTimes(19);
+    expect(new Set(lookedUpTaskIds).size).toBe(19);
+    expect(lookedUpTaskIds).not.toContain("task-20");
+    expect(lookedUpTaskIds).not.toContain("task-50");
+  });
+
+  it("bounds MCP active session tracking (max 128 + TTL eviction) and returns 404 on unknown/evicted Mcp-Session-Id while allowing stateless calls", async () => {
+    const store = makeStore();
+    seedCrossMachineStore(store);
+    const proxyRouter = new MachineProxyRouter({ defaultTimeoutMs: 2_000 });
+    let currentTimeMs = Date.parse("2026-12-11T18:00:00.000Z");
+
+    const internalServer = new HubInternalLoopbackServer({
+      store,
+      proxyRouter,
+      version: "0.1.0",
+      now: () => currentTimeMs,
+    });
+    const info = await internalServer.start();
+    cleanups.push(() => internalServer.stop());
+
+    const postMcp = async (body: Record<string, unknown>, sessionId?: string) => {
+      return await fetch(info.mcpUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${info.authToken}`,
+          ...(sessionId !== undefined ? { "Mcp-Session-Id": sessionId } : {}),
+        },
+        body: JSON.stringify(body),
+      });
+    };
+
+    // Create 135 sessions without DELETE -> oldest 7 must be evicted and size capped at 128
+    const sessionIds: string[] = [];
+    for (let i = 0; i < 135; i += 1) {
+      currentTimeMs += 10;
+      const res = await postMcp({
+        jsonrpc: "2.0",
+        id: i + 1,
+        method: "initialize",
+        params: { protocolVersion: "2025-03-26" },
+      });
+      expect(res.status).toBe(200);
+      const sid = res.headers.get("mcp-session-id");
+      expect(sid).toBeTruthy();
+      sessionIds.push(sid as string);
+    }
+
+    expect(internalServer.mcpServer.getActiveSessionCount()).toBe(128);
+
+    // Oldest (evicted) session returns HTTP 404
+    const evictedRes = await postMcp(
+      { jsonrpc: "2.0", id: 200, method: "tools/list" },
+      sessionIds[0],
+    );
+    expect(evictedRes.status).toBe(404);
+
+    // Completely unknown Mcp-Session-Id returns HTTP 404
+    const unknownRes = await postMcp(
+      {
+        jsonrpc: "2.0",
+        id: 201,
+        method: "tools/call",
+        params: { name: "koto_list_machines", arguments: {} },
+      },
+      "non-existent-session-id",
+    );
+    expect(unknownRes.status).toBe(404);
+
+    // Most recent session works
+    const newestSid = sessionIds[sessionIds.length - 1] as string;
+    const okRes = await postMcp({ jsonrpc: "2.0", id: 202, method: "tools/list" }, newestSid);
+    expect(okRes.status).toBe(200);
+
+    // Advancing clock beyond TTL (e.g. +2 hours) evicts the session -> HTTP 404
+    currentTimeMs += 2 * 60 * 60 * 1_000;
+    const expiredRes = await postMcp(
+      {
+        jsonrpc: "2.0",
+        id: 203,
+        method: "tools/call",
+        params: { name: "koto_list_machines", arguments: {} },
+      },
+      newestSid,
+    );
+    expect(expiredRes.status).toBe(404);
+    expect(internalServer.mcpServer.getActiveSessionCount()).toBe(0);
+
+    // Stateless call (no Mcp-Session-Id header) still succeeds
+    const statelessRes = await postMcp({ jsonrpc: "2.0", id: 204, method: "tools/list" });
+    expect(statelessRes.status).toBe(200);
+  });
+
+  it("removes pins across shorthand and canonical URI forms in both directions", () => {
+    const store = makeStore();
+    seedCrossMachineStore(store);
+
+    // 1. Pin stored BEFORE session is indexed (shorthand URI) -> remove using canonical URI
+    const preIndexPin = canonicalizeMindPinInput(store, { uri: "koto://session/sess-future" });
+    expect(preIndexPin.uri).toBe("koto://session/sess-future");
+    store.upsertMindSessionPin({ mindSessionId: "mind-pin-test", ...preIndexPin });
+    expect(store.listMindSessionPins("mind-pin-test")).toHaveLength(1);
+
+    const removedByCanonical = store.removeMindSessionPin("mind-pin-test", {
+      uri: "koto://machine/m-online/project/proj-mac/session/sess-future",
+      kind: "session",
+      machineId: "m-online",
+      projectId: "proj-mac",
+      sessionId: "sess-future",
+    });
+    expect(removedByCanonical.removed).toBe(true);
+    expect(removedByCanonical.pinnedFocus).toHaveLength(0);
+
+    // 2. Pin stored AFTER indexing (canonical URI) -> remove using shorthand URI
+    const postIndexPin = canonicalizeMindPinInput(store, {
+      uri: "koto://machine/m-online/project/proj-mac/session/sess-run",
+    });
+    store.upsertMindSessionPin({ mindSessionId: "mind-pin-test", ...postIndexPin });
+    expect(store.listMindSessionPins("mind-pin-test")).toHaveLength(1);
+
+    const removedByShorthand = store.removeMindSessionPin("mind-pin-test", {
+      uri: "koto://session/sess-run",
+      kind: "session",
+      sessionId: "sess-run",
+    });
+    expect(removedByShorthand.removed).toBe(true);
+    expect(removedByShorthand.pinnedFocus).toHaveLength(0);
+
+    // 3. Project pin: wrong machineId must NOT delete another machine's project pin
+    const projPin = canonicalizeMindPinInput(store, {
+      uri: "koto://machine/m-online/project/proj-mac",
+    });
+    store.upsertMindSessionPin({ mindSessionId: "mind-pin-test", ...projPin });
+    const wrongMachineRemove = store.removeMindSessionPin("mind-pin-test", {
+      uri: "koto://machine/m-offline/project/proj-mac",
+      kind: "project",
+      machineId: "m-offline",
+      projectId: "proj-mac",
+    });
+    expect(wrongMachineRemove.removed).toBe(false);
+    expect(wrongMachineRemove.pinnedFocus).toHaveLength(1);
+
+    const rightShorthandRemove = store.removeMindSessionPin("mind-pin-test", {
+      uri: "koto://project/proj-mac",
+      kind: "project",
+      projectId: "proj-mac",
+    });
+    expect(rightShorthandRemove.removed).toBe(true);
+    expect(rightShorthandRemove.pinnedFocus).toHaveLength(0);
   });
 });

@@ -90,7 +90,11 @@ export async function buildHubSituationSnapshot(options: {
 
   const { machines } = store.listMachines({});
   const { projects } = store.listProjects({});
-  const { sessions } = store.listSessions({ limit: 200 });
+  const situationSessions = store.getSituationSessions({
+    active: MAX_ACTIVE_SESSIONS_IN_SNAPSHOT,
+    attention: MAX_ATTENTION_SESSIONS_IN_SNAPSHOT,
+    pendingApproval: MAX_PENDING_APPROVAL_SESSIONS_IN_SNAPSHOT,
+  });
 
   const projectCountByMachine = new Map<string, number>();
   const projectNameById = new Map<string, string>();
@@ -102,33 +106,15 @@ export async function buildHubSituationSnapshot(options: {
     );
   }
 
-  const activeSessionCountByMachine = new Map<string, number>();
-  const active: SituationCodingSessionSummary[] = [];
-  const attention: SituationCodingSessionSummary[] = [];
-  const pendingApproval: SituationCodingSessionSummary[] = [];
-
-  for (const session of sessions) {
-    if (session.status === "settled" || session.status === "archived") {
-      continue;
-    }
-
-    const summary = toSessionSummary(session, projectNameById);
-    const isPendingApproval =
-      session.status === "awaiting_approval" || session.pendingRuntimeRequestCount > 0;
-    const isAttention = session.status === "failed" || session.status === "interrupted";
-
-    if (isPendingApproval) {
-      pendingApproval.push(summary);
-    } else if (isAttention) {
-      attention.push(summary);
-    } else if (session.status === "running" || session.status === "idle") {
-      active.push(summary);
-      activeSessionCountByMachine.set(
-        session.machineId,
-        (activeSessionCountByMachine.get(session.machineId) ?? 0) + 1,
-      );
-    }
-  }
+  const active = situationSessions.active.map((session) =>
+    toSessionSummary(session, projectNameById),
+  );
+  const attention = situationSessions.attention.map((session) =>
+    toSessionSummary(session, projectNameById),
+  );
+  const pendingApproval = situationSessions.pendingApproval.map((session) =>
+    toSessionSummary(session, projectNameById),
+  );
 
   const machineSummaries: SituationMachineSummary[] = machines.map((m) => ({
     machineId: m.machineId,
@@ -137,7 +123,7 @@ export async function buildHubSituationSnapshot(options: {
     platform: m.platform,
     arch: m.arch,
     projectCount: projectCountByMachine.get(m.machineId) ?? 0,
-    activeSessionCount: activeSessionCountByMachine.get(m.machineId) ?? 0,
+    activeSessionCount: situationSessions.activeSessionCountByMachine.get(m.machineId) ?? 0,
     uri: formatKotoUri({ kind: "machine", machineId: m.machineId }),
   }));
 
@@ -168,12 +154,12 @@ export async function buildHubSituationSnapshot(options: {
     hubSeq: store.getLatestSeq(),
     machines: machineSummaries,
     codingSessions: {
-      active: active.slice(0, MAX_ACTIVE_SESSIONS_IN_SNAPSHOT),
-      attention: attention.slice(0, MAX_ATTENTION_SESSIONS_IN_SNAPSHOT),
-      pendingApproval: pendingApproval.slice(0, MAX_PENDING_APPROVAL_SESSIONS_IN_SNAPSHOT),
-      totalActiveCount: active.length,
-      totalAttentionCount: attention.length,
-      totalPendingApprovalCount: pendingApproval.length,
+      active,
+      attention,
+      pendingApproval,
+      totalActiveCount: situationSessions.totalActiveCount,
+      totalAttentionCount: situationSessions.totalAttentionCount,
+      totalPendingApprovalCount: situationSessions.totalPendingApprovalCount,
     },
     tasks,
   };

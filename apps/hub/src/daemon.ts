@@ -536,6 +536,9 @@ export class HubDaemon {
             : {}),
           hermesHome: this.config.hermesHome,
           hermesManagedDir: this.config.hermesManagedDir,
+          ...(this.config.hermesManagedPluginsDir !== undefined
+            ? { hermesManagedPluginsDir: this.config.hermesManagedPluginsDir }
+            : {}),
           gatewaySocketPath: this.config.hermesGatewaySocketPath,
           internalLoopback: {
             contextUrl: internalLoopback.contextUrl,

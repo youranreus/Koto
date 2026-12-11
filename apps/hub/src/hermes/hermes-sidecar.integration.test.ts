@@ -824,6 +824,11 @@ describe("Managed Hermes Sidecar, Mind Session & Primary Task Board integration 
       (m) => m.role === "user" && m.text.includes("Follow up on checkpoint timing"),
     );
     expect(followUpUserMsg?.text).toContain(`koto://kanban/${taskId}`);
+    expect(followUpUserMsg?.text).toContain("[Koto Focused Context References]");
+    expect(followUpUserMsg?.text).not.toContain("[Koto Kanban Task Reference]");
+    expect(
+      (followUpUserMsg?.text.match(new RegExp(`koto://kanban/${taskId}`, "g")) ?? []).length,
+    ).toBe(1);
 
     // 4. Delete Task & confirm kanban.task.deleted broadcast + link cleanup
     const del = (await client.mux.request("kanban.task.delete", {

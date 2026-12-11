@@ -569,6 +569,105 @@ describe("End-to-end koto-context pre_llm_call, Hub Loopback Read-Only MCP, and 
       ],
     })) as unknown as MindSessionPinSetResult;
     expect(setRes.pinnedFocus).toHaveLength(2);
+
+    // Pin an unindexed session via shorthand URI, then remove it via canonical URI
+    const preIndexAdded = (await client.mux.request("mind.session.pin.add", {
+      sessionId: mindSid,
+      uri: "koto://session/sess-preindex-42",
+    })) as unknown as MindSessionPinAddResult;
+    expect(preIndexAdded.pinned.uri).toBe("koto://session/sess-preindex-42");
+
+    const removedViaCanonical = (await client.mux.request("mind.session.pin.remove", {
+      sessionId: mindSid,
+      uri: `koto://machine/${onlineMachine.deviceId}/project/proj-mac/session/sess-preindex-42`,
+    })) as unknown as MindSessionPinRemoveResult;
+    expect(removedViaCanonical.removed).toBe(true);
+    expect(removedViaCanonical.pinnedFocus.some((p) => p.sessionId === "sess-preindex-42")).toBe(
+      false,
+    );
+  });
+
+  it("reports Kanban situation summary available=false before sync completes and after disconnect or stop", async () => {
+    const { hub } = await startHubWithHermes();
+    const service = hub.getHermesService();
+    expect(service).not.toBeNull();
+    if (service === null) {
+      throw new Error("Expected HermesSidecarService");
+    }
+
+    // Wait for initial board sync to complete -> available=true
+    await waitFor(
+      () => service.getSituationTaskSummary().available === true,
+      4_000,
+      "initial Kanban board sync",
+    );
+
+    // Create a task in review so cached count is non-zero
+    const createdTask = await service.createKanbanTask({
+      title: "Review pending task",
+      priority: "high",
+    });
+    await service.transitionKanbanTask({
+      taskId: createdTask.task.taskId,
+      status: "review",
+    });
+    expect(service.getSituationTaskSummary()).toMatchObject({
+      available: true,
+      pendingReviewCount: 1,
+    });
+
+    // Simulate pre-sync state while sidecar is still "ready" (e.g. initial getKanbanBoard pending/failed):
+    // must NEVER return false-zero pendingReviewCount=0 with available=true!
+    const internalService = service as unknown as {
+      kanbanSummarySynced: boolean;
+      kanbanTaskStatuses: Map<string, string>;
+    };
+    internalService.kanbanSummarySynced = false;
+    internalService.kanbanTaskStatuses.clear();
+    expect(service.supervisor.getHealth().status).toBe("ready");
+    expect(service.getSituationTaskSummary()).toEqual({
+      pendingReviewCount: 0,
+      inProgressCount: 0,
+      scheduledCount: 0,
+      openCount: 0,
+      available: false,
+    });
+
+    // Re-sync board -> available=true with pendingReviewCount=1
+    await service.getKanbanBoard({});
+    expect(service.getSituationTaskSummary()).toMatchObject({
+      available: true,
+      pendingReviewCount: 1,
+    });
+
+    // Simulate unexpected gateway/Kanban disconnect (SIGKILL sidecar): summary immediately resets to unavailable!
+    const pidBeforeKill = service.supervisor.getHealth().pid;
+    expect(pidBeforeKill).toBeGreaterThan(0);
+    process.kill(pidBeforeKill as number, "SIGKILL");
+    await waitFor(
+      () => service.getSituationTaskSummary().available === false,
+      4_000,
+      "Kanban summary unavailable after sidecar disconnect",
+    );
+
+    // After supervisor restarts and re-syncs board, available becomes true again
+    await waitFor(
+      () =>
+        service.supervisor.getHealth().status === "ready" &&
+        service.getSituationTaskSummary().available === true,
+      6_000,
+      "Kanban summary re-synced after sidecar restart",
+    );
+
+    // On stop(), summary resets to available=false and clears cached statuses
+    await service.stop();
+    expect(service.getSituationTaskSummary()).toEqual({
+      pendingReviewCount: 0,
+      inProgressCount: 0,
+      scheduledCount: 0,
+      openCount: 0,
+      available: false,
+    });
   });
 
   it("immediately returns machine_disconnected from MCP if target Machine disconnects mid-call", async () => {

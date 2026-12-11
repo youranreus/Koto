@@ -2,6 +2,8 @@ import {
   extractInlineKotoReferenceUris,
   formatKotoUri,
   type KanbanTask,
+  MIND_MAX_PINS_PER_SESSION,
+  MIND_MAX_REFERENCES_PER_MESSAGE,
   type MindContextReferenceInput,
   type MindContextReferenceKind,
   type MindPinnedFocusItem,
@@ -502,6 +504,49 @@ async function resolveSingleReference(
   }
 }
 
+function computePreResolutionDedupKey(
+  store: HubStore,
+  parsed: ParsedMindContextReferenceUri,
+): string {
+  switch (parsed.kind) {
+    case "machine":
+      return formatKotoUri({ kind: "machine", machineId: parsed.machineId });
+
+    case "kanban":
+      return formatKotoUri({ kind: "kanban", taskId: parsed.taskId });
+
+    case "project": {
+      const project = store.getProject(parsed.projectId);
+      const validMatch =
+        project !== undefined &&
+        (parsed.machineId === undefined || project.machineId === parsed.machineId);
+      return validMatch
+        ? formatKotoUri({
+            kind: "project",
+            machineId: project.machineId,
+            projectId: project.projectId,
+          })
+        : parsed.uri;
+    }
+
+    case "session": {
+      const session = store.getSession(parsed.sessionId);
+      const validMatch =
+        session !== undefined &&
+        (parsed.machineId === undefined || session.machineId === parsed.machineId) &&
+        (parsed.projectId === undefined || session.projectId === parsed.projectId);
+      return validMatch
+        ? formatKotoUri({
+            kind: "session",
+            machineId: session.machineId,
+            projectId: session.projectId,
+            sessionId: session.sessionId,
+          })
+        : parsed.uri;
+    }
+  }
+}
+
 export async function resolveMindContextReferences(options: {
   readonly store: HubStore;
   readonly text: string;
@@ -510,10 +555,26 @@ export async function resolveMindContextReferences(options: {
   readonly getKanbanTask?: (taskId: string) => Promise<KanbanTask | undefined>;
 }): Promise<ResolvedContextBundle> {
   const candidates: CandidateRef[] = [];
+  const seenPreResolutionKeys = new Set<string>();
+  let messageRefCount = 0;
+
+  const tryPushMessageCandidate = (candidate: CandidateRef): boolean => {
+    const key = computePreResolutionDedupKey(options.store, candidate.parsed);
+    if (seenPreResolutionKeys.has(key)) {
+      return false;
+    }
+    if (messageRefCount >= MIND_MAX_REFERENCES_PER_MESSAGE) {
+      return false;
+    }
+    seenPreResolutionKeys.add(key);
+    messageRefCount += 1;
+    candidates.push(candidate);
+    return true;
+  };
 
   for (const explicit of options.explicitReferences ?? []) {
     const parsed = parseReferenceOrThrow(explicit.uri);
-    candidates.push({
+    tryPushMessageCandidate({
       rawUri: explicit.uri,
       parsed,
       source: "message_explicit",
@@ -522,17 +583,30 @@ export async function resolveMindContextReferences(options: {
   }
 
   for (const inlineUri of extractInlineKotoReferenceUris(options.text)) {
+    if (messageRefCount >= MIND_MAX_REFERENCES_PER_MESSAGE) {
+      break;
+    }
     const parsed = parseReferenceOrThrow(inlineUri);
-    candidates.push({
+    tryPushMessageCandidate({
       rawUri: inlineUri,
       parsed,
       source: "message_inline",
     });
   }
 
+  let pinCount = 0;
   for (const pin of options.pinnedFocus ?? []) {
+    if (pinCount >= MIND_MAX_PINS_PER_SESSION) {
+      break;
+    }
     try {
       const parsed = parseMindContextReferenceUri(pin.uri);
+      const key = computePreResolutionDedupKey(options.store, parsed);
+      if (seenPreResolutionKeys.has(key)) {
+        continue;
+      }
+      seenPreResolutionKeys.add(key);
+      pinCount += 1;
       candidates.push({
         rawUri: pin.uri,
         parsed,

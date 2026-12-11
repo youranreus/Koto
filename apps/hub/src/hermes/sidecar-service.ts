@@ -122,6 +122,7 @@ export interface HermesSidecarServiceOptions {
   readonly ensureArgs?: readonly string[];
   readonly hermesHome: string;
   readonly hermesManagedDir: string;
+  readonly hermesManagedPluginsDir?: string;
   readonly gatewaySocketPath?: string;
   readonly internalLoopback?: HermesInternalLoopbackConfig;
   readonly ensureTimeoutMs?: number;
@@ -247,6 +248,9 @@ export class HermesSidecarService {
       ...(options.ensureArgs !== undefined ? { ensureArgs: options.ensureArgs } : {}),
       hermesHome: options.hermesHome,
       hermesManagedDir: options.hermesManagedDir,
+      ...(options.hermesManagedPluginsDir !== undefined
+        ? { hermesManagedPluginsDir: options.hermesManagedPluginsDir }
+        : {}),
       ...(options.gatewaySocketPath !== undefined
         ? { gatewaySocketPath: options.gatewaySocketPath }
         : {}),
@@ -278,6 +282,7 @@ export class HermesSidecarService {
       },
       onGatewayDisconnect: (source) => {
         this.deltaCoalescer.flushAll();
+        this.resetKanbanSummary();
         if (source === "interactive-ws") {
           this.clearAllLiveSessions();
         }
@@ -299,7 +304,13 @@ export class HermesSidecarService {
     this.deltaCoalescer.flushAll();
     this.deltaCoalescer.dispose();
     this.clearAllLiveSessions();
+    this.resetKanbanSummary();
     await this.supervisor.stop();
+  }
+
+  private resetKanbanSummary(): void {
+    this.kanbanSummarySynced = false;
+    this.kanbanTaskStatuses.clear();
   }
 
   getSidecarStatus(): MindSidecarStatusResult {
@@ -314,7 +325,7 @@ export class HermesSidecarService {
    * deadlocks while an LLM turn is starting.
    */
   getSituationTaskSummary(): SituationTaskSummary {
-    if (!this.kanbanSummarySynced && this.supervisor.getHealth().status !== "ready") {
+    if (!this.kanbanSummarySynced || this.supervisor.getHealth().status !== "ready") {
       return {
         pendingReviewCount: 0,
         inProgressCount: 0,
@@ -345,7 +356,7 @@ export class HermesSidecarService {
       inProgressCount,
       scheduledCount,
       openCount,
-      available: this.kanbanSummarySynced || this.supervisor.getHealth().status === "ready",
+      available: true,
     };
   }
 
@@ -699,7 +710,7 @@ export class HermesSidecarService {
 
   removeMindSessionPin(params: MindSessionPinRemoveParams): MindSessionPinRemoveResult {
     const canonical = canonicalizeMindPinInput(this.store, { uri: params.uri });
-    let outcome = this.store.removeMindSessionPin(params.sessionId, canonical.uri);
+    let outcome = this.store.removeMindSessionPin(params.sessionId, canonical);
     if (!outcome.removed && canonical.uri !== params.uri.trim()) {
       const normalizedRaw = params.uri.trim().replace(/^@/, "");
       outcome = this.store.removeMindSessionPin(params.sessionId, normalizedRaw);
@@ -976,16 +987,18 @@ export class HermesSidecarService {
   async createKanbanTask(params: KanbanTaskCreateParams): Promise<KanbanTaskCreateResult> {
     const kb = this.supervisor.getKanbanBridge();
     const task = await kb.createTask(params);
-    this.kanbanTaskStatuses.set(task.taskId, task.status);
-    this.kanbanSummarySynced = true;
+    if (this.kanbanSummarySynced) {
+      this.kanbanTaskStatuses.set(task.taskId, task.status);
+    }
     return kanbanTaskCreateResultSchema.parse({ task });
   }
 
   async updateKanbanTask(params: KanbanTaskUpdateParams): Promise<KanbanTaskUpdateResult> {
     const kb = this.supervisor.getKanbanBridge();
     const task = await kb.updateTask(params, this.store.listLinkedMindSessionIds(params.taskId));
-    this.kanbanTaskStatuses.set(task.taskId, task.status);
-    this.kanbanSummarySynced = true;
+    if (this.kanbanSummarySynced) {
+      this.kanbanTaskStatuses.set(task.taskId, task.status);
+    }
     return kanbanTaskUpdateResultSchema.parse({ task });
   }
 
@@ -997,16 +1010,18 @@ export class HermesSidecarService {
       params,
       this.store.listLinkedMindSessionIds(params.taskId),
     );
-    this.kanbanTaskStatuses.set(task.taskId, task.status);
-    this.kanbanSummarySynced = true;
+    if (this.kanbanSummarySynced) {
+      this.kanbanTaskStatuses.set(task.taskId, task.status);
+    }
     return kanbanTaskTransitionResultSchema.parse({ task });
   }
 
   async scheduleKanbanTask(params: KanbanTaskScheduleParams): Promise<KanbanTaskScheduleResult> {
     const kb = this.supervisor.getKanbanBridge();
     const task = await kb.scheduleTask(params, this.store.listLinkedMindSessionIds(params.taskId));
-    this.kanbanTaskStatuses.set(task.taskId, task.status);
-    this.kanbanSummarySynced = true;
+    if (this.kanbanSummarySynced) {
+      this.kanbanTaskStatuses.set(task.taskId, task.status);
+    }
     return kanbanTaskScheduleResultSchema.parse({ task });
   }
 
@@ -1015,8 +1030,9 @@ export class HermesSidecarService {
   ): Promise<KanbanTaskCommentAddResult> {
     const kb = this.supervisor.getKanbanBridge();
     const result = await kb.addComment(params, this.store.listLinkedMindSessionIds(params.taskId));
-    this.kanbanTaskStatuses.set(result.task.taskId, result.task.status);
-    this.kanbanSummarySynced = true;
+    if (this.kanbanSummarySynced) {
+      this.kanbanTaskStatuses.set(result.task.taskId, result.task.status);
+    }
     return kanbanTaskCommentAddResultSchema.parse(result);
   }
 
@@ -1086,15 +1102,23 @@ export class HermesSidecarService {
 
     // If caller supplied an initialPrompt, avoid double-injecting the structured task reference:
     // - newly created sessions already received `injectedReference` as their system seed message;
-    // - existing sessions receive `injectedReference` prepended once with `initialPrompt`.
+    // - existing sessions pass a structured `koto://kanban/<taskId>` reference once so
+    //   `sendMindMessage` resolves & deduplicates it cleanly without duplicating a second block.
     if (params.initialPrompt !== undefined) {
-      const promptText = created
-        ? params.initialPrompt
-        : `${injectedReference}\n\n${params.initialPrompt}`;
       await this.sendMindMessage({
         sessionId: session.sessionId,
-        text: promptText,
+        text: params.initialPrompt,
         linkedTaskId: existingTask.taskId,
+        ...(!created
+          ? {
+              references: [
+                {
+                  uri: formatKotoUri({ kind: "kanban", taskId: existingTask.taskId }),
+                  label: existingTask.title,
+                },
+              ],
+            }
+          : {}),
       });
     }
 
@@ -1648,8 +1672,9 @@ export class HermesSidecarService {
       try {
         const kb = this.supervisor.getKanbanBridge();
         task = await kb.getTask(ev.taskId, this.store.listLinkedMindSessionIds(ev.taskId));
-        this.kanbanTaskStatuses.set(task.taskId, task.status);
-        this.kanbanSummarySynced = true;
+        if (this.kanbanSummarySynced) {
+          this.kanbanTaskStatuses.set(task.taskId, task.status);
+        }
       } catch {
         return;
       }

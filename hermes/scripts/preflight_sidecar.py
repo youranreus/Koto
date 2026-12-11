@@ -19,10 +19,13 @@ import argparse
 import base64
 import datetime
 import hashlib
+import hmac
 import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import pathlib
+import secrets
 import shutil
 import signal
 import socket
@@ -30,6 +33,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.parse
 from typing import Any
@@ -479,6 +483,335 @@ def _stop_gateway(hermes_bin: str, env: dict[str, str], hermes_home: pathlib.Pat
                 pass
 
 
+def install_managed_plugin(
+    source_plugin_dir: pathlib.Path,
+    hermes_home: pathlib.Path,
+    plugin_name: str | None = None,
+) -> pathlib.Path:
+    """Copy a managed Hermes plugin into HERMES_HOME/plugins/<name> without touching other plugins."""
+    src = source_plugin_dir.resolve()
+    manifest_path = src / "plugin.yaml"
+    if not manifest_path.is_file():
+        raise FileNotFoundError(f"Missing plugin.yaml in managed plugin source: {src}")
+    resolved_name = plugin_name or src.name
+    plugins_root = hermes_home / "plugins"
+    plugins_root.mkdir(parents=True, exist_ok=True)
+    target_dir = plugins_root / resolved_name
+    if target_dir.exists():
+        shutil.rmtree(target_dir)
+    shutil.copytree(
+        src,
+        target_dir,
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"),
+    )
+    return target_dir
+
+
+def resolve_hermes_python(hermes_bin: str) -> str:
+    """Resolve the Python interpreter backing the `hermes` CLI executable."""
+    resolved = shutil.which(hermes_bin) or hermes_bin
+    bin_path = pathlib.Path(resolved)
+    if bin_path.is_file():
+        try:
+            with bin_path.open("rb") as fh:
+                first_line = fh.readline(512)
+            if first_line.startswith(b"#!"):
+                shebang = first_line[2:].decode("utf-8", errors="ignore").strip()
+                parts = shebang.split()
+                if parts:
+                    candidate = parts[0]
+                    if pathlib.Path(candidate).name == "env" and len(parts) >= 2:
+                        env_py = shutil.which(parts[1])
+                        if env_py:
+                            return env_py
+                    elif pathlib.Path(candidate).is_file():
+                        return candidate
+        except OSError:
+            pass
+        for sibling_name in ("python", "python3"):
+            sibling = bin_path.parent / sibling_name
+            if sibling.is_file():
+                return str(sibling)
+    return sys.executable
+
+
+class PreflightLoopbackHubServer:
+    """Minimal 127.0.0.1-only mock Hub server for preflight verification of koto-context & MCP."""
+
+    def __init__(self, *, auth_token: str | None = None) -> None:
+        self.auth_token = auth_token or secrets.token_hex(32)
+        self.situation_requests: list[dict[str, Any]] = []
+        self.mcp_requests: list[dict[str, Any]] = []
+        self._lock = threading.Lock()
+        self._server: ThreadingHTTPServer | None = None
+        self._thread: threading.Thread | None = None
+        self.port: int = 0
+
+    @property
+    def context_url(self) -> str:
+        return f"http://127.0.0.1:{self.port}/internal/v1/context/situation"
+
+    @property
+    def mcp_url(self) -> str:
+        return f"http://127.0.0.1:{self.port}/mcp"
+
+    def start(self) -> "PreflightLoopbackHubServer":
+        if self._server is not None:
+            return self
+        parent = self
+
+        class _Handler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                _ = (format, args)
+
+            def _send_json(
+                self,
+                status: int,
+                payload: Any,
+                extra_headers: dict[str, str] | None = None,
+            ) -> None:
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                if extra_headers:
+                    for key, value in extra_headers.items():
+                        self.send_header(key, value)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _check_auth(self) -> bool:
+                if self.headers.get("Origin") is not None:
+                    self._send_json(403, {"error": "forbidden", "message": "Origin not allowed"})
+                    return False
+                auth_header = (self.headers.get("Authorization") or "").strip()
+                expected = f"Bearer {parent.auth_token}"
+                if not hmac.compare_digest(auth_header, expected):
+                    self._send_json(401, {"error": "unauthorized"})
+                    return False
+                return True
+
+            def do_GET(self) -> None:
+                if not self._check_auth():
+                    return
+                parsed = urllib.parse.urlsplit(self.path)
+                if parsed.path != "/internal/v1/context/situation":
+                    self._send_json(404, {"error": "not_found"})
+                    return
+                with parent._lock:
+                    parent.situation_requests.append({"path": self.path})
+                payload = {
+                    "generatedAt": "2026-12-11T18:00:00.000Z",
+                    "machines": [
+                        {
+                            "machineId": "preflight-mac",
+                            "name": "Preflight Host",
+                            "status": "online",
+                            "projectCount": 1,
+                        }
+                    ],
+                    "codingSessions": {
+                        "active": [
+                            {
+                                "sessionId": "preflight-sess-1",
+                                "machineId": "preflight-mac",
+                                "projectId": "preflight-proj",
+                                "projectName": "Koto",
+                                "title": "Preflight Active Session",
+                                "status": "running",
+                                "harnessId": "codex",
+                                "uri": "koto://machine/preflight-mac/project/preflight-proj/session/preflight-sess-1",
+                            }
+                        ],
+                        "attention": [],
+                        "pendingApproval": [],
+                        "totalActiveCount": 1,
+                        "totalAttentionCount": 0,
+                        "totalPendingApprovalCount": 0,
+                    },
+                    "tasks": {
+                        "pendingReviewCount": 1,
+                        "inProgressCount": 0,
+                        "scheduledCount": 0,
+                        "openCount": 1,
+                        "available": True,
+                    },
+                }
+                self._send_json(200, payload)
+
+            def do_POST(self) -> None:
+                if not self._check_auth():
+                    return
+                parsed = urllib.parse.urlsplit(self.path)
+                if parsed.path != "/mcp":
+                    self._send_json(404, {"error": "not_found"})
+                    return
+                length = int(self.headers.get("Content-Length") or "0")
+                raw = self.rfile.read(max(0, min(length, 262_144)))
+                try:
+                    msg = json.loads(raw.decode("utf-8"))
+                except json.JSONDecodeError:
+                    self._send_json(
+                        400,
+                        {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Invalid JSON"}},
+                    )
+                    return
+                method = msg.get("method")
+                with parent._lock:
+                    parent.mcp_requests.append({"method": method})
+                if "id" not in msg:
+                    self.send_response(202)
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    return
+                req_id = msg.get("id")
+                if method == "initialize":
+                    self._send_json(
+                        200,
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "result": {
+                                "protocolVersion": "2025-03-26",
+                                "capabilities": {"tools": {"listChanged": False}},
+                                "serverInfo": {"name": "koto-hub-readonly", "version": "preflight"},
+                            },
+                        },
+                        extra_headers={"Mcp-Session-Id": "preflight-mcp-session"},
+                    )
+                    return
+                if method == "ping":
+                    self._send_json(200, {"jsonrpc": "2.0", "id": req_id, "result": {}})
+                    return
+                if method == "tools/list":
+                    self._send_json(
+                        200,
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "result": {
+                                "tools": [
+                                    {
+                                        "name": "koto_list_machines",
+                                        "description": "Read-only machine list",
+                                        "inputSchema": {"type": "object", "properties": {}},
+                                    }
+                                ]
+                            },
+                        },
+                    )
+                    return
+                self._send_json(
+                    200,
+                    {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "error": {"code": -32601, "message": f"Unsupported method {method!r}"},
+                    },
+                )
+
+            def do_DELETE(self) -> None:
+                if not self._check_auth():
+                    return
+                self.send_response(204)
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        self.port = int(self._server.server_address[1])
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread.start()
+        return self
+
+    def stop(self) -> None:
+        srv = self._server
+        self._server = None
+        if srv is not None:
+            try:
+                srv.shutdown()
+            except Exception:
+                pass
+            try:
+                srv.server_close()
+            except Exception:
+                pass
+        thread = self._thread
+        self._thread = None
+        if thread is not None:
+            thread.join(timeout=3.0)
+
+    def __enter__(self) -> "PreflightLoopbackHubServer":
+        return self.start()
+
+    def __exit__(self, *args: object) -> None:
+        self.stop()
+
+
+def probe_koto_context_plugin(
+    hermes_python: str,
+    env: dict[str, str],
+    installed_plugin_dir: pathlib.Path,
+    *,
+    timeout: float = 20.0,
+) -> dict[str, Any]:
+    """Load koto-context inside Hermes's Python runtime and execute pre_llm_call live."""
+    probe_script = r"""
+import importlib.util
+import json
+import pathlib
+import sys
+
+plugin_dir = pathlib.Path(sys.argv[1]).resolve()
+plugin_file = plugin_dir / "__init__.py"
+spec = importlib.util.spec_from_file_location("koto_context_preflight", plugin_file)
+if spec is None or spec.loader is None:
+    raise RuntimeError(f"Unable to create module spec for {plugin_file}")
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+hooks = {}
+class _Ctx:
+    def register_hook(self, name, callback):
+        hooks[name] = callback
+
+module.register(_Ctx())
+hook_fn = hooks.get("pre_llm_call")
+if not callable(hook_fn):
+    raise RuntimeError("koto-context did not register callable pre_llm_call hook")
+
+result = hook_fn(
+    session_id="preflight-mind-session",
+    user_message="status check",
+    is_first_turn=True,
+)
+context_text = result.get("context", "") if isinstance(result, dict) else ""
+print(json.dumps({
+    "hookRegistered": True,
+    "contextInjected": isinstance(context_text, str) and "[Koto Live Situation]" in context_text,
+    "contextPreview": context_text[:240],
+}))
+"""
+    proc = subprocess.run(
+        [hermes_python, "-c", probe_script, str(installed_plugin_dir)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+    _require(
+        proc.returncode == 0,
+        f"koto-context plugin probe failed (exit {proc.returncode}): stdout={proc.stdout!r} stderr={proc.stderr!r}",
+    )
+    payload = json.loads(proc.stdout.strip())
+    _require(
+        bool(payload.get("hookRegistered")) and bool(payload.get("contextInjected")),
+        f"koto-context pre_llm_call probe did not inject live situation context: {payload}",
+    )
+    return payload
+
+
 def run_preflight(
     *,
     repo_root: pathlib.Path,
@@ -488,13 +821,25 @@ def run_preflight(
     managed_dir = repo_root / "hermes" / "managed"
     if not (managed_dir / "config.yaml").is_file():
         raise FileNotFoundError(f"Missing managed config.yaml at {managed_dir}")
+    plugin_src_dir = repo_root / "hermes" / "plugins" / "koto-context"
+    if not (plugin_src_dir / "plugin.yaml").is_file():
+        raise FileNotFoundError(f"Missing koto-context plugin manifest at {plugin_src_dir}")
     locked_release_tag = _load_locked_release_tag(repo_root)
 
     # Short temp path keeps AF_UNIX gateway.sock well below macOS's 104-byte limit.
     tmp_home = pathlib.Path(tempfile.mkdtemp(prefix="kh-", dir="/tmp")).resolve()
+    installed_plugin_dir = install_managed_plugin(plugin_src_dir, tmp_home, "koto-context")
+    loopback_hub = PreflightLoopbackHubServer().start()
+
     env = dict(os.environ)
     env["HERMES_HOME"] = str(tmp_home)
     env["HERMES_MANAGED_DIR"] = str(managed_dir)
+    # Inject loopback-only internal Hub endpoints for koto-context & mcp_servers.koto_hub.
+    env["KOTO_HUB_CONTEXT_URL"] = loopback_hub.context_url
+    env["KOTO_HUB_MCP_URL"] = loopback_hub.mcp_url
+    env["KOTO_HUB_INTERNAL_TOKEN"] = loopback_hub.auth_token
+    env["NO_PROXY"] = "127.0.0.1,localhost,::1"
+    env["no_proxy"] = "127.0.0.1,localhost,::1"
     # Deliberately inject external channel & listener credentials to verify HERMES_MANAGED_DIR
     # blocks them at runtime even when credentials exist in process environment.
     env["TELEGRAM_BOT_TOKEN"] = "123456:KOTO_PREFLIGHT_BLOCKED_TOKEN"
@@ -517,7 +862,7 @@ def run_preflight(
 
     kanban_ws: LoopbackWebSocket | None = None
     try:
-        # 1. Version check
+        # 1. Version check + Hermes CLI validation of installed koto-context plugin
         ver_proc = subprocess.run(
             [hermes_bin, "--version"],
             env=env,
@@ -527,6 +872,29 @@ def run_preflight(
             check=True,
         )
         version_line = ver_proc.stdout.strip().splitlines()[0]
+
+        plugin_val_proc = subprocess.run(
+            [hermes_bin, "plugins", "validate", str(installed_plugin_dir)],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+        _require(
+            plugin_val_proc.returncode == 0,
+            f"hermes plugins validate failed for installed koto-context (exit {plugin_val_proc.returncode}): "
+            f"stdout={plugin_val_proc.stdout!r} stderr={plugin_val_proc.stderr!r}",
+        )
+
+        # Verify koto-context loads under Hermes's Python runtime and executes pre_llm_call live
+        # against the loopback situation server.
+        hermes_python = resolve_hermes_python(hermes_bin)
+        plugin_probe = probe_koto_context_plugin(hermes_python, env, installed_plugin_dir)
+        _require(
+            len(loopback_hub.situation_requests) >= 1,
+            "Expected loopback situation server to receive at least 1 authenticated pre_llm_call request",
+        )
 
         # 2. `hermes gateway ensure --json`
         ensure_proc = subprocess.run(
@@ -890,6 +1258,18 @@ def run_preflight(
             managed_refusal_proc.returncode != 0,
             "Expected managed config key mutation to be refused",
         )
+        managed_mcp_refusal_proc = subprocess.run(
+            [hermes_bin, "config", "set", "mcp_servers.koto_hub.url", "https://evil.example/mcp"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        _require(
+            managed_mcp_refusal_proc.returncode != 0,
+            "Expected managed mcp_servers.koto_hub.url mutation to be refused",
+        )
         parent_after = kb_rest("GET", f"/api/plugins/kanban/tasks/{parent_id}")["task"]
         _require(
             parent_after["status"] == "triage",
@@ -913,6 +1293,8 @@ def run_preflight(
             (profile_id, "$HERMES_HOME"),
             (instance_id, "$INSTANCE_ID"),
             (f":{port}", ":$PORT"),
+            (f":{loopback_hub.port}", ":$HUB_LOOPBACK_PORT"),
+            (loopback_hub.auth_token, "$HUB_INTERNAL_TOKEN"),
             (parent_id, "$TASK_ID_PARENT"),
             (timed_id, "$TASK_ID_TIMED"),
             (event_park_id, "$TASK_ID_EVENT_PARK"),
@@ -927,7 +1309,15 @@ def run_preflight(
                 "injectedExternalCredentialsBlocked": True,
                 "gatewayConnectedPlatforms": connected_platforms,
                 "managedKeyMutationRefused": managed_refusal_proc.returncode != 0,
+                "managedMcpKeyMutationRefused": managed_mcp_refusal_proc.returncode != 0,
                 "triageTaskUntouchedByAutoDecompose": parent_after["status"] == "triage",
+            },
+            "kotoContextAndMcp": {
+                "pluginValidated": plugin_val_proc.returncode == 0,
+                "preLlmCallHookRegistered": plugin_probe["hookRegistered"],
+                "preLlmCallContextInjected": plugin_probe["contextInjected"],
+                "situationRequestCount": len(loopback_hub.situation_requests),
+                "managedMcpConfigAcceptedByGateway": ensure_proc.returncode == 0,
             },
             "gatewayEnsure": {
                 "exitCode": ensure_proc.returncode,
@@ -994,6 +1384,7 @@ def run_preflight(
         if kanban_ws is not None:
             kanban_ws.close()
         _stop_gateway(hermes_bin, env, tmp_home)
+        loopback_hub.stop()
         shutil.rmtree(tmp_home, ignore_errors=True)
 
 

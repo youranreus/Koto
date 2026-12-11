@@ -10,7 +10,7 @@ Security & resilience invariants:
 - Strictly loopback-only HTTP URL (127.0.0.1 / ::1 / localhost); refuses external hosts.
 - Bypasses HTTP(S)_PROXY via ``ProxyHandler({})`` so loopback calls never leave the host.
 - Enforces strict timeout and bounded payload size; any failure degrades silently to ``None``
-  so Mind conversations are never blocked or broken.
+  so Mind Sessions are never blocked or broken.
 """
 
 from __future__ import annotations
@@ -52,6 +52,8 @@ def _build_validated_loopback_url(base_url: str, session_id: str) -> Optional[st
     except ValueError:
         return None
     if parsed.scheme.lower() != "http":
+        return None
+    if parsed.username is not None or parsed.password is not None:
         return None
     hostname = (parsed.hostname or "").lower()
     if hostname not in LOOPBACK_HOSTS:

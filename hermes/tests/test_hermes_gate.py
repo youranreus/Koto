@@ -190,6 +190,42 @@ class TestBaselineValidation(unittest.TestCase):
             self.assertTrue(any("mcp_servers.koto_hub.url" in e for e in errors), errors)
             self.assertTrue(any("mcp_servers.koto_hub.headers.Authorization" in e for e in errors), errors)
 
+    def test_rejects_userinfo_url_bypass_in_managed_mcp_server(self) -> None:
+        for bad_url in (
+            "http://127.0.0.1:80@evil.com/mcp",
+            "http://user@127.0.0.1/mcp",
+            "http://user:pass@localhost:8787/mcp",
+        ):
+            with self.subTest(url=bad_url), tempfile.TemporaryDirectory() as tmp:
+                root = _copy_hermes_tree(pathlib.Path(tmp))
+                cfg_path = root / "hermes" / "managed" / "config.yaml"
+                text = cfg_path.read_text(encoding="utf-8").replace(
+                    '"${KOTO_HUB_MCP_URL}"', f'"{bad_url}"'
+                )
+                cfg_path.write_text(text, encoding="utf-8")
+
+                errors = check_baseline.validate_hermes_baseline(root)
+                self.assertTrue(
+                    any("mcp_servers.koto_hub.url" in e for e in errors),
+                    f"Expected {bad_url!r} to be rejected, got errors={errors}",
+                )
+
+    def test_accepts_portless_and_ported_ipv6_loopback_url_in_managed_mcp_server(self) -> None:
+        for good_url in (
+            "http://[::1]/mcp",
+            "http://[::1]:8787/mcp",
+        ):
+            with self.subTest(url=good_url), tempfile.TemporaryDirectory() as tmp:
+                root = _copy_hermes_tree(pathlib.Path(tmp))
+                cfg_path = root / "hermes" / "managed" / "config.yaml"
+                text = cfg_path.read_text(encoding="utf-8").replace(
+                    '"${KOTO_HUB_MCP_URL}"', f'"{good_url}"'
+                )
+                cfg_path.write_text(text, encoding="utf-8")
+
+                errors = check_baseline.validate_hermes_baseline(root)
+                self.assertEqual(errors, [], f"Expected {good_url!r} to pass, got errors={errors}")
+
 
 class TestContractDiffGate(unittest.TestCase):
     def _build_fake_upstream(self, base: pathlib.Path) -> pathlib.Path:
@@ -611,6 +647,107 @@ class TestPreflightHelpersAndPlugin(unittest.TestCase):
             with self.assertRaises(socket.timeout):
                 preflight_sidecar.LoopbackWebSocket.connect("127.0.0.1", 9999, "/api/ws")
         fake_sock.close.assert_called_once()
+
+    def test_install_managed_plugin_wires_koto_context_without_touching_user_plugins(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            hermes_home = pathlib.Path(tmp) / "hermes-home"
+            user_plugin_dir = hermes_home / "plugins" / "custom-user-plugin"
+            user_plugin_dir.mkdir(parents=True)
+            (user_plugin_dir / "plugin.yaml").write_text("name: custom-user-plugin\n", encoding="utf-8")
+
+            installed = preflight_sidecar.install_managed_plugin(
+                REPO_ROOT / "hermes" / "plugins" / "koto-context",
+                hermes_home,
+            )
+            self.assertEqual(installed, hermes_home / "plugins" / "koto-context")
+            self.assertTrue((installed / "plugin.yaml").is_file())
+            self.assertTrue((installed / "__init__.py").is_file())
+            # Unrelated user plugin must remain completely untouched
+            self.assertEqual(
+                (user_plugin_dir / "plugin.yaml").read_text(encoding="utf-8"),
+                "name: custom-user-plugin\n",
+            )
+
+    def test_preflight_loopback_hub_server_and_koto_context_probe(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            hermes_home = pathlib.Path(tmp) / "hermes-home"
+            installed = preflight_sidecar.install_managed_plugin(
+                REPO_ROOT / "hermes" / "plugins" / "koto-context",
+                hermes_home,
+            )
+            with preflight_sidecar.PreflightLoopbackHubServer() as hub:
+                # 1. Unauthenticated request returns 401; forged Origin returns 403
+                status_unauth, _ = preflight_sidecar.loopback_http_json(
+                    "127.0.0.1", hub.port, "GET", "/internal/v1/context/situation"
+                )
+                self.assertEqual(status_unauth, 401)
+                status_origin, _ = preflight_sidecar.loopback_http_json(
+                    "127.0.0.1",
+                    hub.port,
+                    "GET",
+                    "/internal/v1/context/situation",
+                    headers={
+                        "Authorization": f"Bearer {hub.auth_token}",
+                        "Origin": "https://evil.example",
+                    },
+                )
+                self.assertEqual(status_origin, 403)
+
+                # 2. MCP initialize & tools/list succeed on loopback with Bearer token
+                status_init, init_body = preflight_sidecar.loopback_http_json(
+                    "127.0.0.1",
+                    hub.port,
+                    "POST",
+                    "/mcp",
+                    headers={"Authorization": f"Bearer {hub.auth_token}"},
+                    body={
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "initialize",
+                        "params": {"protocolVersion": "2025-03-26"},
+                    },
+                )
+                self.assertEqual(status_init, 200)
+                self.assertEqual(init_body["result"]["serverInfo"]["name"], "koto-hub-readonly")
+
+                status_list, list_body = preflight_sidecar.loopback_http_json(
+                    "127.0.0.1",
+                    hub.port,
+                    "POST",
+                    "/mcp",
+                    headers={"Authorization": f"Bearer {hub.auth_token}"},
+                    body={"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+                )
+                self.assertEqual(status_list, 200)
+                tool_names = [t["name"] for t in list_body["result"]["tools"]]
+                self.assertIn("koto_list_machines", tool_names)
+
+                # 3. Probe koto-context plugin execution against the live loopback situation server
+                probe_env = dict(os.environ)
+                probe_env["HERMES_HOME"] = str(hermes_home)
+                probe_env["KOTO_HUB_CONTEXT_URL"] = hub.context_url
+                probe_env["KOTO_HUB_MCP_URL"] = hub.mcp_url
+                probe_env["KOTO_HUB_INTERNAL_TOKEN"] = hub.auth_token
+                probe_env["NO_PROXY"] = "127.0.0.1,localhost,::1"
+                probe_env["no_proxy"] = "127.0.0.1,localhost,::1"
+
+                probe_result = preflight_sidecar.probe_koto_context_plugin(
+                    sys.executable,
+                    probe_env,
+                    installed,
+                )
+                self.assertTrue(probe_result["hookRegistered"])
+                self.assertTrue(probe_result["contextInjected"])
+                self.assertIn("[Koto Live Situation]", probe_result["contextPreview"])
+                self.assertGreaterEqual(len(hub.situation_requests), 1)
+                self.assertGreaterEqual(len(hub.mcp_requests), 2)
+
+    def test_resolve_hermes_python_detects_shebang(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_bin = pathlib.Path(tmp) / "hermes"
+            fake_bin.write_text(f"#!{sys.executable}\nprint('ok')\n", encoding="utf-8")
+            fake_bin.chmod(0o755)
+            self.assertEqual(preflight_sidecar.resolve_hermes_python(str(fake_bin)), sys.executable)
 
 
 if __name__ == "__main__":

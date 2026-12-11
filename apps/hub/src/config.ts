@@ -31,6 +31,7 @@ export interface HubConfigInput {
   readonly hermesEnsureArgs?: readonly string[];
   readonly hermesHome?: string;
   readonly hermesManagedDir?: string;
+  readonly hermesManagedPluginsDir?: string;
   readonly hermesGatewaySocketPath?: string;
   readonly hermesEnsureTimeoutMs?: number;
   readonly hermesStopGraceMs?: number;
@@ -58,6 +59,7 @@ export interface ResolvedHubConfig {
   readonly hermesEnsureArgs?: readonly string[];
   readonly hermesHome: string;
   readonly hermesManagedDir: string;
+  readonly hermesManagedPluginsDir?: string;
   readonly hermesGatewaySocketPath: string;
   readonly hermesEnsureTimeoutMs?: number;
   readonly hermesStopGraceMs?: number;
@@ -120,6 +122,12 @@ export function resolveHubConfig(
     env.HERMES_MANAGED_DIR ??
     env.KOTO_HERMES_MANAGED_DIR ??
     DEFAULT_HERMES_MANAGED_DIR;
+  const rawManagedPluginsDir =
+    input?.hermesManagedPluginsDir ?? env.KOTO_HERMES_PLUGINS_DIR ?? env.HERMES_MANAGED_PLUGINS_DIR;
+  const hermesManagedPluginsDir =
+    rawManagedPluginsDir !== undefined && rawManagedPluginsDir.trim().length > 0
+      ? rawManagedPluginsDir.trim()
+      : undefined;
   const hermesGatewaySocketPath =
     input?.hermesGatewaySocketPath ??
     env.KOTO_HERMES_GATEWAY_SOCK ??
@@ -144,6 +152,7 @@ export function resolveHubConfig(
     ...(input?.hermesEnsureArgs !== undefined ? { hermesEnsureArgs: input.hermesEnsureArgs } : {}),
     hermesHome,
     hermesManagedDir,
+    ...(hermesManagedPluginsDir !== undefined ? { hermesManagedPluginsDir } : {}),
     hermesGatewaySocketPath,
     ...(input?.hermesEnsureTimeoutMs !== undefined
       ? { hermesEnsureTimeoutMs: input.hermesEnsureTimeoutMs }

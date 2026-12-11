@@ -153,6 +153,36 @@ export interface CreateHubAttachmentInput {
   readonly forceRestore?: boolean;
 }
 
+export interface ActiveSituationSessionsResult {
+  readonly active: readonly CodingSession[];
+  readonly attention: readonly CodingSession[];
+  readonly pendingApproval: readonly CodingSession[];
+  readonly totalActiveCount: number;
+  readonly totalAttentionCount: number;
+  readonly totalPendingApprovalCount: number;
+  readonly activeSessionCountByMachine: ReadonlyMap<string, number>;
+}
+
+export interface RemoveMindSessionPinTarget {
+  readonly uri: string;
+  readonly kind?: MindContextReferenceKind;
+  readonly machineId?: string;
+  readonly projectId?: string;
+  readonly sessionId?: string;
+  readonly taskId?: string;
+}
+
+interface MindSessionPinRow {
+  uri: string;
+  kind: string;
+  label: string | null;
+  machine_id: string | null;
+  project_id: string | null;
+  session_id: string | null;
+  task_id: string | null;
+  pinned_at: string;
+}
+
 interface HubAttachmentRow {
   attachment_id: string;
   filename: string;
@@ -2092,6 +2122,110 @@ export class HubStore {
     });
   }
 
+  /**
+   * Dedicated SQL query for live situation snapshots: filters out `settled` and `archived`
+   * Coding Sessions directly in SQL so large historical session logs NEVER truncate or
+   * undercount active, attention, or approval-pending sessions.
+   */
+  getSituationSessions(limits?: {
+    readonly active?: number;
+    readonly attention?: number;
+    readonly pendingApproval?: number;
+  }): ActiveSituationSessionsResult {
+    this.assertOpen();
+    const activeLimit = limits?.active ?? 10;
+    const attentionLimit = limits?.attention ?? 10;
+    const pendingLimit = limits?.pendingApproval ?? 10;
+
+    const countsRow = this.db
+      .prepare(
+        `SELECT
+           COALESCE(SUM(CASE
+             WHEN json_extract(session_json, '$.status') = 'awaiting_approval'
+               OR COALESCE(json_extract(session_json, '$.pendingRuntimeRequestCount'), 0) > 0
+             THEN 1 ELSE 0 END), 0) AS pending_approval_count,
+           COALESCE(SUM(CASE
+             WHEN json_extract(session_json, '$.status') IN ('failed', 'interrupted')
+               AND COALESCE(json_extract(session_json, '$.pendingRuntimeRequestCount'), 0) <= 0
+             THEN 1 ELSE 0 END), 0) AS attention_count,
+           COALESCE(SUM(CASE
+             WHEN json_extract(session_json, '$.status') IN ('running', 'idle')
+               AND COALESCE(json_extract(session_json, '$.pendingRuntimeRequestCount'), 0) <= 0
+             THEN 1 ELSE 0 END), 0) AS active_count
+         FROM coding_sessions
+         WHERE json_extract(session_json, '$.status') NOT IN ('settled', 'archived')`,
+      )
+      .get() as unknown as {
+      pending_approval_count: number;
+      attention_count: number;
+      active_count: number;
+    };
+
+    const machineActiveRows = this.db
+      .prepare(
+        `SELECT machine_id, COUNT(*) AS cnt
+         FROM coding_sessions
+         WHERE json_extract(session_json, '$.status') IN ('running', 'idle')
+           AND COALESCE(json_extract(session_json, '$.pendingRuntimeRequestCount'), 0) <= 0
+         GROUP BY machine_id`,
+      )
+      .all() as unknown as Array<{ machine_id: string; cnt: number }>;
+    const activeSessionCountByMachine = new Map<string, number>();
+    for (const row of machineActiveRows) {
+      activeSessionCountByMachine.set(row.machine_id, row.cnt);
+    }
+
+    const pendingRows = this.db
+      .prepare(
+        `SELECT session_json
+         FROM coding_sessions
+         WHERE json_extract(session_json, '$.status') NOT IN ('settled', 'archived')
+           AND (
+             json_extract(session_json, '$.status') = 'awaiting_approval'
+             OR COALESCE(json_extract(session_json, '$.pendingRuntimeRequestCount'), 0) > 0
+           )
+         ORDER BY updated_at DESC, session_id ASC
+         LIMIT ?`,
+      )
+      .all(pendingLimit) as unknown as Array<{ session_json: string }>;
+
+    const attentionRows = this.db
+      .prepare(
+        `SELECT session_json
+         FROM coding_sessions
+         WHERE json_extract(session_json, '$.status') IN ('failed', 'interrupted')
+           AND COALESCE(json_extract(session_json, '$.pendingRuntimeRequestCount'), 0) <= 0
+         ORDER BY updated_at DESC, session_id ASC
+         LIMIT ?`,
+      )
+      .all(attentionLimit) as unknown as Array<{ session_json: string }>;
+
+    const activeRows = this.db
+      .prepare(
+        `SELECT session_json
+         FROM coding_sessions
+         WHERE json_extract(session_json, '$.status') IN ('running', 'idle')
+           AND COALESCE(json_extract(session_json, '$.pendingRuntimeRequestCount'), 0) <= 0
+         ORDER BY updated_at DESC, session_id ASC
+         LIMIT ?`,
+      )
+      .all(activeLimit) as unknown as Array<{ session_json: string }>;
+
+    return {
+      pendingApproval: pendingRows.map((row) =>
+        codingSessionSchema.parse(JSON.parse(row.session_json)),
+      ),
+      attention: attentionRows.map((row) =>
+        codingSessionSchema.parse(JSON.parse(row.session_json)),
+      ),
+      active: activeRows.map((row) => codingSessionSchema.parse(JSON.parse(row.session_json))),
+      totalPendingApprovalCount: countsRow.pending_approval_count,
+      totalAttentionCount: countsRow.attention_count,
+      totalActiveCount: countsRow.active_count,
+      activeSessionCountByMachine,
+    };
+  }
+
   searchContext(params: HubSearchParams): HubSearchResult {
     this.assertOpen();
     const matchExpr = buildFts5MatchQuery(params.query);
@@ -3340,6 +3474,25 @@ export class HubStore {
   // Mind Session Pinned Focus Items (@koto:// session-level focus)
   // ---------------------------------------------------------------------------
 
+  private rowToMindPinnedFocusItem(row: MindSessionPinRow): MindPinnedFocusItem {
+    return mindPinnedFocusItemSchema.parse({
+      uri: row.uri,
+      kind: row.kind,
+      ...(row.label !== null && row.label.length > 0 ? { label: row.label } : {}),
+      ...(row.machine_id !== null && row.machine_id.length > 0
+        ? { machineId: row.machine_id }
+        : {}),
+      ...(row.project_id !== null && row.project_id.length > 0
+        ? { projectId: row.project_id }
+        : {}),
+      ...(row.session_id !== null && row.session_id.length > 0
+        ? { sessionId: row.session_id }
+        : {}),
+      ...(row.task_id !== null && row.task_id.length > 0 ? { taskId: row.task_id } : {}),
+      pinnedAt: row.pinned_at,
+    });
+  }
+
   listMindSessionPins(mindSessionId: string): MindPinnedFocusItem[] {
     this.assertOpen();
     const rows = this.db
@@ -3349,35 +3502,9 @@ export class HubStore {
          WHERE mind_session_id = ?
          ORDER BY position ASC, pinned_at ASC, uri ASC`,
       )
-      .all(mindSessionId) as Array<{
-      uri: string;
-      kind: string;
-      label: string | null;
-      machine_id: string | null;
-      project_id: string | null;
-      session_id: string | null;
-      task_id: string | null;
-      pinned_at: string;
-    }>;
+      .all(mindSessionId) as unknown as MindSessionPinRow[];
 
-    return rows.map((row) =>
-      mindPinnedFocusItemSchema.parse({
-        uri: row.uri,
-        kind: row.kind,
-        ...(row.label !== null && row.label.length > 0 ? { label: row.label } : {}),
-        ...(row.machine_id !== null && row.machine_id.length > 0
-          ? { machineId: row.machine_id }
-          : {}),
-        ...(row.project_id !== null && row.project_id.length > 0
-          ? { projectId: row.project_id }
-          : {}),
-        ...(row.session_id !== null && row.session_id.length > 0
-          ? { sessionId: row.session_id }
-          : {}),
-        ...(row.task_id !== null && row.task_id.length > 0 ? { taskId: row.task_id } : {}),
-        pinnedAt: row.pinned_at,
-      }),
-    );
+    return rows.map((row) => this.rowToMindPinnedFocusItem(row));
   }
 
   upsertMindSessionPin(input: {
@@ -3472,33 +3599,9 @@ export class HubStore {
            FROM mind_session_pins
            WHERE mind_session_id = ? AND uri = ?`,
         )
-        .get(input.mindSessionId, input.uri) as {
-        uri: string;
-        kind: string;
-        label: string | null;
-        machine_id: string | null;
-        project_id: string | null;
-        session_id: string | null;
-        task_id: string | null;
-        pinned_at: string;
-      };
+        .get(input.mindSessionId, input.uri) as unknown as MindSessionPinRow;
 
-      return mindPinnedFocusItemSchema.parse({
-        uri: row.uri,
-        kind: row.kind,
-        ...(row.label !== null && row.label.length > 0 ? { label: row.label } : {}),
-        ...(row.machine_id !== null && row.machine_id.length > 0
-          ? { machineId: row.machine_id }
-          : {}),
-        ...(row.project_id !== null && row.project_id.length > 0
-          ? { projectId: row.project_id }
-          : {}),
-        ...(row.session_id !== null && row.session_id.length > 0
-          ? { sessionId: row.session_id }
-          : {}),
-        ...(row.task_id !== null && row.task_id.length > 0 ? { taskId: row.task_id } : {}),
-        pinnedAt: row.pinned_at,
-      });
+      return this.rowToMindPinnedFocusItem(row);
     });
 
     return {
@@ -3509,14 +3612,74 @@ export class HubStore {
 
   removeMindSessionPin(
     mindSessionId: string,
-    uri: string,
+    target: string | RemoveMindSessionPinTarget,
   ): { readonly removed: boolean; readonly pinnedFocus: MindPinnedFocusItem[] } {
     this.assertOpen();
+    const spec: RemoveMindSessionPinTarget = typeof target === "string" ? { uri: target } : target;
+
     const removed = this.withTransaction(() => {
-      const res = this.db
+      const exactRes = this.db
         .prepare("DELETE FROM mind_session_pins WHERE mind_session_id = ? AND uri = ?")
-        .run(mindSessionId, uri);
-      return Number(res.changes) > 0;
+        .run(mindSessionId, spec.uri);
+      if (Number(exactRes.changes) > 0) {
+        return true;
+      }
+
+      if (spec.kind === "session" && spec.sessionId !== undefined) {
+        const res = this.db
+          .prepare(
+            `DELETE FROM mind_session_pins
+             WHERE mind_session_id = ?
+               AND kind = 'session'
+               AND session_id = ?
+               AND (machine_id IS NULL OR ? IS NULL OR machine_id = ?)
+               AND (project_id IS NULL OR ? IS NULL OR project_id = ?)`,
+          )
+          .run(
+            mindSessionId,
+            spec.sessionId,
+            spec.machineId ?? null,
+            spec.machineId ?? null,
+            spec.projectId ?? null,
+            spec.projectId ?? null,
+          );
+        return Number(res.changes) > 0;
+      }
+
+      if (spec.kind === "project" && spec.projectId !== undefined) {
+        const res = this.db
+          .prepare(
+            `DELETE FROM mind_session_pins
+             WHERE mind_session_id = ?
+               AND kind = 'project'
+               AND project_id = ?
+               AND (machine_id IS NULL OR ? IS NULL OR machine_id = ?)`,
+          )
+          .run(mindSessionId, spec.projectId, spec.machineId ?? null, spec.machineId ?? null);
+        return Number(res.changes) > 0;
+      }
+
+      if (spec.kind === "machine" && spec.machineId !== undefined) {
+        const res = this.db
+          .prepare(
+            `DELETE FROM mind_session_pins
+             WHERE mind_session_id = ? AND kind = 'machine' AND machine_id = ?`,
+          )
+          .run(mindSessionId, spec.machineId);
+        return Number(res.changes) > 0;
+      }
+
+      if (spec.kind === "kanban" && spec.taskId !== undefined) {
+        const res = this.db
+          .prepare(
+            `DELETE FROM mind_session_pins
+             WHERE mind_session_id = ? AND kind = 'kanban' AND task_id = ?`,
+          )
+          .run(mindSessionId, spec.taskId);
+        return Number(res.changes) > 0;
+      }
+
+      return false;
     });
     return {
       removed,

@@ -9,6 +9,7 @@ import pathlib
 import re
 import sys
 from typing import Any
+import urllib.parse
 
 SEMVER_RELEASE_TAG_RE = re.compile(r"^v\d+\.\d+\.\d+$")
 HEX_SHA1_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -74,6 +75,24 @@ REQUIRED_DISABLED_PLATFORM_PLUGINS = (
 )
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+
+
+def _is_valid_loopback_http_url(raw_url: str) -> bool:
+    """Validate that raw_url is a plain loopback http:// URL without userinfo."""
+    try:
+        parsed = urllib.parse.urlsplit(raw_url)
+    except ValueError:
+        return False
+    if parsed.scheme.lower() != "http":
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    try:
+        _ = parsed.port
+    except ValueError:
+        return False
+    hostname = (parsed.hostname or "").lower()
+    return hostname in LOOPBACK_HOSTS
 
 
 def _strip_inline_comment(raw: str) -> str:
@@ -392,10 +411,8 @@ def _validate_managed_config(root: pathlib.Path, errors: list[str]) -> None:
             valid_mcp_url = False
             if mcp_url == "${KOTO_HUB_MCP_URL}":
                 valid_mcp_url = True
-            elif isinstance(mcp_url, str) and mcp_url.startswith("http://"):
-                host_port = mcp_url[len("http://") :].split("/", 1)[0]
-                host = host_port.rsplit(":", 1)[0].strip("[]") if ":" in host_port else host_port
-                valid_mcp_url = host in LOOPBACK_HOSTS
+            elif isinstance(mcp_url, str):
+                valid_mcp_url = _is_valid_loopback_http_url(mcp_url)
             if not valid_mcp_url:
                 errors.append(
                     "mcp_servers.koto_hub.url must be '${KOTO_HUB_MCP_URL}' or a loopback http:// URL, "

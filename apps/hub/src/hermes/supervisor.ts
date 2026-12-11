@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { chmodSync, cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import type { MindSidecarHealth, MindSidecarStatus } from "@koto/protocol";
 import { createKotoError, isLoopbackHostname, KotoTransportError } from "@koto/transport";
 import type { HermesConfigStore } from "./config-store.ts";
@@ -33,6 +33,7 @@ export interface HermesSupervisorOptions {
   readonly ensureArgs?: readonly string[];
   readonly hermesHome: string;
   readonly hermesManagedDir: string;
+  readonly hermesManagedPluginsDir?: string;
   readonly gatewaySocketPath?: string;
   readonly internalLoopback?: HermesInternalLoopbackConfig;
   readonly ensureTimeoutMs?: number;
@@ -82,6 +83,77 @@ const ALLOWED_CHILD_ENV_EXACT = new Set([
 ]);
 
 const ALLOWED_CHILD_ENV_PREFIXES = ["LC_", "UV_", "PYTHON", "XDG_"] as const;
+const REQUIRED_LOOPBACK_NO_PROXY = ["127.0.0.1", "localhost", "::1"] as const;
+const DEFAULT_MANAGED_PLUGIN_NAMES = ["koto-context"] as const;
+
+function mergeLoopbackNoProxy(rawUpper: string | undefined, rawLower: string | undefined): string {
+  const merged: string[] = [];
+  const seenLower = new Set<string>();
+
+  const pushEntry = (raw: string): void => {
+    const trimmed = raw.trim();
+    if (trimmed.length === 0) {
+      return;
+    }
+    const key = trimmed.toLowerCase();
+    if (seenLower.has(key)) {
+      return;
+    }
+    seenLower.add(key);
+    merged.push(trimmed);
+  };
+
+  for (const rawList of [rawUpper, rawLower]) {
+    if (rawList === undefined) {
+      continue;
+    }
+    for (const part of rawList.split(",")) {
+      pushEntry(part);
+    }
+  }
+  for (const required of REQUIRED_LOOPBACK_NO_PROXY) {
+    pushEntry(required);
+  }
+  return merged.join(",");
+}
+
+/**
+ * Copy Koto-managed Hermes plugins (e.g., `koto-context`) from a read-only managed plugins
+ * directory into `HERMES_HOME/plugins/<name>` without overwriting unrelated user plugins.
+ */
+export function syncManagedPlugins(options: {
+  readonly managedPluginsDir: string;
+  readonly hermesHome: string;
+  readonly pluginNames?: readonly string[];
+}): void {
+  const pluginNames = options.pluginNames ?? DEFAULT_MANAGED_PLUGIN_NAMES;
+  const targetPluginsRoot = join(options.hermesHome, "plugins");
+  mkdirSync(targetPluginsRoot, { recursive: true, mode: 0o700 });
+
+  for (const pluginName of pluginNames) {
+    const sourceDir = join(options.managedPluginsDir, pluginName);
+    const manifestPath = join(sourceDir, "plugin.yaml");
+    if (!existsSync(manifestPath)) {
+      throw new KotoTransportError(
+        createKotoError(
+          "internal_error",
+          `Managed Hermes plugin "${pluginName}" missing plugin.yaml at "${manifestPath}"`,
+          false,
+          { managedPluginsDir: options.managedPluginsDir, pluginName },
+        ),
+      );
+    }
+    const targetDir = join(targetPluginsRoot, pluginName);
+    rmSync(targetDir, { recursive: true, force: true });
+    cpSync(sourceDir, targetDir, {
+      recursive: true,
+      filter: (src) => {
+        const name = basename(src);
+        return name !== "__pycache__" && !name.endsWith(".pyc") && !name.endsWith(".pyo");
+      },
+    });
+  }
+}
 
 function assertLoopbackHttpUrl(rawUrl: string, label: string): string {
   let parsed: URL;
@@ -137,6 +209,12 @@ export function buildHermesChildEnv(input: {
       childEnv[key] = value;
     }
   }
+  // Always ensure loopback hosts bypass HTTP(S)_PROXY so Hermes's streamable_http MCP
+  // client and koto-context hook never leak KOTO_HUB_INTERNAL_TOKEN to an external proxy.
+  const mergedNoProxy = mergeLoopbackNoProxy(childEnv.NO_PROXY, childEnv.no_proxy);
+  childEnv.NO_PROXY = mergedNoProxy;
+  childEnv.no_proxy = mergedNoProxy;
+
   childEnv.HERMES_HOME = input.hermesHome;
   childEnv.HERMES_MANAGED_DIR = input.hermesManagedDir;
   if (input.gatewaySocketPath !== undefined) {
@@ -355,6 +433,12 @@ export class HermesSidecarSupervisor {
 
   private prepareDirectories(): void {
     this.options.configStore.ensureHomeDirectory();
+    if (this.options.hermesManagedPluginsDir !== undefined) {
+      syncManagedPlugins({
+        managedPluginsDir: this.options.hermesManagedPluginsDir,
+        hermesHome: this.options.hermesHome,
+      });
+    }
     if (this.options.gatewaySocketPath !== undefined) {
       const sockDir = dirname(this.options.gatewaySocketPath);
       mkdirSync(sockDir, { recursive: true, mode: 0o700 });

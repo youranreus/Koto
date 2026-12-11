@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import {
+  CODING_SESSION_STATUSES,
   codingSessionStatusSchema,
   formatKotoUri,
+  HUB_SEARCH_SCOPES,
   hubMachinesListParamsSchema,
   hubProjectsListParamsSchema,
   hubSearchScopeSchema,
@@ -9,6 +11,7 @@ import {
   hubSessionTranscriptParamsSchema,
   type JsonObject,
   type JsonValue,
+  MACHINE_STATUSES,
   PROJECT_FILE_READ_MAX_BYTES,
   PROJECT_FILE_READ_MAX_LINES,
   projectFileReadParamsSchema,
@@ -37,6 +40,8 @@ export const HUB_MCP_READ_ONLY_TOOL_NAMES = [
 export type HubMcpReadOnlyToolName = (typeof HUB_MCP_READ_ONLY_TOOL_NAMES)[number];
 
 export const MCP_DEFAULT_PROTOCOL_VERSION = "2025-03-26";
+export const MCP_MAX_ACTIVE_SESSIONS = 128;
+export const MCP_SESSION_TTL_MS = 30 * 60 * 1000; // 30 minutes
 
 function expectPlainObject(raw: unknown, toolName: string): Record<string, unknown> {
   if (raw === undefined || raw === null) {
@@ -159,7 +164,7 @@ export const HUB_MCP_TOOL_DESCRIPTORS: readonly McpToolDescriptor[] = [
       properties: {
         status: {
           type: "string",
-          enum: ["online", "draining", "degraded", "offline"],
+          enum: [...MACHINE_STATUSES],
           description: "Optional Machine status filter.",
         },
       },
@@ -201,20 +206,12 @@ export const HUB_MCP_TOOL_DESCRIPTORS: readonly McpToolDescriptor[] = [
         repoIdentity: { type: "string", description: "Optional repoIdentity filter." },
         status: {
           type: "string",
-          enum: [
-            "idle",
-            "running",
-            "awaiting_approval",
-            "interrupted",
-            "failed",
-            "settled",
-            "archived",
-          ],
+          enum: [...CODING_SESSION_STATUSES],
           description: "Optional Coding Session status filter.",
         },
         scope: {
           type: "string",
-          enum: ["all", "transcript", "diff", "session"],
+          enum: [...HUB_SEARCH_SCOPES],
           description: "Optional FTS5 search scope (default: all).",
         },
         limit: {
@@ -347,6 +344,8 @@ export interface HubMcpServerOptions {
   readonly proxyRouter: MachineProxyRouter;
   readonly version: string;
   readonly now?: () => number;
+  readonly maxSessions?: number;
+  readonly sessionTtlMs?: number;
 }
 
 export interface McpJsonRpcResponse {
@@ -388,17 +387,47 @@ export class HubReadOnlyMcpServer {
   private readonly proxyRouter: MachineProxyRouter;
   private readonly version: string;
   private readonly now: () => number;
-  private readonly activeSessionIds = new Set<string>();
+  private readonly maxSessions: number;
+  private readonly sessionTtlMs: number;
+  private readonly activeSessions = new Map<string, number>();
 
   constructor(options: HubMcpServerOptions) {
     this.store = options.store;
     this.proxyRouter = options.proxyRouter;
     this.version = options.version;
     this.now = options.now ?? (() => Date.now());
+    this.maxSessions = Math.max(1, options.maxSessions ?? MCP_MAX_ACTIVE_SESSIONS);
+    this.sessionTtlMs = Math.max(1_000, options.sessionTtlMs ?? MCP_SESSION_TTL_MS);
   }
 
   deleteSession(sessionId: string): void {
-    this.activeSessionIds.delete(sessionId);
+    this.activeSessions.delete(sessionId);
+  }
+
+  getActiveSessionCount(): number {
+    this.pruneExpiredSessions(this.now());
+    return this.activeSessions.size;
+  }
+
+  private pruneExpiredSessions(nowMs: number): void {
+    for (const [sessionId, lastSeenMs] of this.activeSessions) {
+      if (nowMs - lastSeenMs > this.sessionTtlMs) {
+        this.activeSessions.delete(sessionId);
+      }
+    }
+  }
+
+  private touchSession(sessionId: string, nowMs: number): void {
+    // Re-insert to maintain LRU ordering (oldest-seen first).
+    this.activeSessions.delete(sessionId);
+    this.activeSessions.set(sessionId, nowMs);
+    while (this.activeSessions.size > this.maxSessions) {
+      const oldestKey = this.activeSessions.keys().next().value;
+      if (oldestKey === undefined) {
+        break;
+      }
+      this.activeSessions.delete(oldestKey);
+    }
   }
 
   async handleJsonRpc(
@@ -436,6 +465,27 @@ export class HubReadOnlyMcpServer {
         ? (msg.params as Record<string, unknown>)
         : {};
 
+    const nowMs = this.now();
+    this.pruneExpiredSessions(nowMs);
+    const trimmedSessionId = incomingSessionId?.trim();
+
+    if (method !== "initialize" && trimmedSessionId !== undefined && trimmedSessionId.length > 0) {
+      if (!this.activeSessions.has(trimmedSessionId)) {
+        return {
+          statusCode: 404,
+          body: {
+            jsonrpc: "2.0",
+            id: id ?? null,
+            error: {
+              code: -32001,
+              message: `MCP session "${trimmedSessionId}" is unknown or expired; re-initialize required`,
+            },
+          },
+        };
+      }
+      this.touchSession(trimmedSessionId, nowMs);
+    }
+
     // Notifications (no id) return HTTP 202 Accepted with empty body per MCP Streamable HTTP spec.
     if (!hasId) {
       return { statusCode: 202 };
@@ -448,10 +498,12 @@ export class HubReadOnlyMcpServer {
             ? params.protocolVersion.trim()
             : MCP_DEFAULT_PROTOCOL_VERSION;
         const sessionId =
-          incomingSessionId && this.activeSessionIds.has(incomingSessionId)
-            ? incomingSessionId
+          trimmedSessionId !== undefined &&
+          trimmedSessionId.length > 0 &&
+          this.activeSessions.has(trimmedSessionId)
+            ? trimmedSessionId
             : randomUUID();
-        this.activeSessionIds.add(sessionId);
+        this.touchSession(sessionId, nowMs);
         return {
           statusCode: 200,
           sessionId,
