@@ -1,9 +1,14 @@
 import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import {
   type HarnessCapabilities,
   type HarnessId,
+  type HarnessModelInfo,
+  type HarnessThinkingOption,
   harnessCapabilitiesSchema,
+  harnessModelInfoSchema,
+  harnessThinkingOptionSchema,
   type JsonObject,
   type JsonValue,
   type RuntimeMode,
@@ -21,14 +26,25 @@ import type {
   HarnessPermissionHandler,
   HarnessPermissionOption,
   HarnessPermissionRequest,
+  HarnessProbeOptions,
+  HarnessProbeResult,
   HarnessPromptCallbacks,
   HarnessPromptInput,
   HarnessPromptResult,
   HarnessResumeSessionInput,
+  HarnessRuntimeConfigOverride,
   HarnessSessionHandle,
+  HarnessSessionModelConfigState,
   HarnessToolCallUpdate,
+  HarnessUpdateSessionConfigInput,
 } from "./adapter.ts";
-import { asRecord, formatAttachmentFallbackNote } from "./shared.ts";
+import {
+  asRecord,
+  formatAttachmentFallbackNote,
+  formatThinkingLevelLabel,
+  isAuthErrorMessage,
+  resolveExecutablePath,
+} from "./shared.ts";
 
 export interface AcpHarnessAdapterOptions {
   readonly harnessId?: HarnessId;
@@ -48,9 +64,16 @@ interface ActiveAcpProcess {
   runtimeMode: RuntimeMode;
   readonly client: AcpJsonRpcClient;
   readonly capabilities: HarnessCapabilities;
+  hasConfigOptions: boolean;
+  modelConfigId?: string;
+  thoughtLevelConfigId?: string;
+  currentModel?: string;
+  currentThinkingLevel?: string;
+  availableThinkingLevels: HarnessThinkingOption[];
   activeCallbacks: HarnessPromptCallbacks | null;
   sessionPermissionHandler?: HarnessPermissionHandler;
   onProcessExit?: (error: Error) => void;
+  onModelConfigUpdate?: (update: HarnessSessionModelConfigState) => void;
 }
 
 export const DEFAULT_AGY_ACP_COMMAND = "agy";
@@ -271,6 +294,227 @@ function selectFallbackPermissionDecision(
   return { outcome: "cancelled" };
 }
 
+const KNOWN_THINKING_LEVEL_SUFFIXES = [
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+  "adaptive",
+] as const;
+
+interface RawAcpSelectOption {
+  readonly value: string;
+  readonly name: string;
+  readonly description?: string;
+}
+
+interface ParsedAcpConfigState {
+  readonly hasConfigOptions: boolean;
+  readonly modelConfigId?: string;
+  readonly thoughtLevelConfigId?: string;
+  readonly currentModel?: string;
+  readonly currentThinkingLevel?: string;
+  readonly availableThinkingLevels: HarnessThinkingOption[];
+  readonly models: HarnessModelInfo[];
+}
+
+function flattenAcpSelectOptions(rawOptions: unknown): RawAcpSelectOption[] {
+  if (!Array.isArray(rawOptions)) {
+    return [];
+  }
+  const out: RawAcpSelectOption[] = [];
+  for (const item of rawOptions) {
+    const rec = asRecord(item);
+    if (rec === null) {
+      continue;
+    }
+    if (Array.isArray(rec.options)) {
+      out.push(...flattenAcpSelectOptions(rec.options));
+      continue;
+    }
+    if (typeof rec.value === "string" && rec.value.length > 0) {
+      out.push({
+        value: rec.value,
+        name: typeof rec.name === "string" && rec.name.length > 0 ? rec.name : rec.value,
+        ...(typeof rec.description === "string" && rec.description.length > 0
+          ? { description: rec.description }
+          : {}),
+      });
+    }
+  }
+  return out;
+}
+
+function parseAcpConfigState(rawConfigOptions: unknown, rawModels?: unknown): ParsedAcpConfigState {
+  const configList = Array.isArray(rawConfigOptions) ? rawConfigOptions : [];
+  const hasConfigOptions = configList.length > 0;
+
+  let modelConfig: Record<string, unknown> | null = null;
+  let thoughtConfig: Record<string, unknown> | null = null;
+
+  for (const item of configList) {
+    const rec = asRecord(item);
+    if (rec === null) {
+      continue;
+    }
+    const category = typeof rec.category === "string" ? rec.category : "";
+    const id = typeof rec.id === "string" ? rec.id : "";
+    if (modelConfig === null && (category === "model" || id === "model")) {
+      modelConfig = rec;
+    } else if (
+      thoughtConfig === null &&
+      (category === "thought_level" ||
+        category === "thinking_level" ||
+        id === "thought_level" ||
+        id === "thinking_level")
+    ) {
+      thoughtConfig = rec;
+    }
+  }
+
+  const modelConfigId =
+    modelConfig !== null && typeof modelConfig.id === "string" && modelConfig.id.length > 0
+      ? modelConfig.id
+      : undefined;
+  const thoughtLevelConfigId =
+    thoughtConfig !== null && typeof thoughtConfig.id === "string" && thoughtConfig.id.length > 0
+      ? thoughtConfig.id
+      : undefined;
+
+  const thoughtSelectOptions = flattenAcpSelectOptions(thoughtConfig?.options);
+  const availableThinkingLevels: HarnessThinkingOption[] = thoughtSelectOptions.map((opt) =>
+    harnessThinkingOptionSchema.parse({
+      value: opt.value,
+      label: opt.name,
+      ...(opt.description !== undefined ? { description: opt.description } : {}),
+    }),
+  );
+
+  const thinkingLabelMap = new Map<string, string>();
+  for (const opt of availableThinkingLevels) {
+    thinkingLabelMap.set(opt.value, opt.label);
+  }
+  const knownSuffixOrder: string[] = [...KNOWN_THINKING_LEVEL_SUFFIXES];
+  for (const opt of availableThinkingLevels) {
+    if (!knownSuffixOrder.includes(opt.value)) {
+      knownSuffixOrder.push(opt.value);
+    }
+  }
+
+  const currentThinkingLevel =
+    thoughtConfig !== null &&
+    typeof thoughtConfig.currentValue === "string" &&
+    thoughtConfig.currentValue.length > 0
+      ? thoughtConfig.currentValue
+      : undefined;
+
+  const modelsRec = asRecord(rawModels);
+  const rawAvailableModels = Array.isArray(modelsRec?.availableModels)
+    ? modelsRec.availableModels
+    : [];
+  const legacyCurrentModelId =
+    typeof modelsRec?.currentModelId === "string" && modelsRec.currentModelId.length > 0
+      ? modelsRec.currentModelId
+      : undefined;
+
+  const currentModel =
+    modelConfig !== null &&
+    typeof modelConfig.currentValue === "string" &&
+    modelConfig.currentValue.length > 0
+      ? modelConfig.currentValue
+      : legacyCurrentModelId;
+
+  const models: HarnessModelInfo[] = [];
+
+  if (modelConfig !== null) {
+    const baseModelOptions = flattenAcpSelectOptions(modelConfig.options);
+    const availableModelIds = new Set<string>();
+    for (const rawModel of rawAvailableModels) {
+      const rec = asRecord(rawModel);
+      if (rec !== null && typeof rec.modelId === "string" && rec.modelId.length > 0) {
+        availableModelIds.add(rec.modelId);
+      }
+    }
+
+    for (const opt of baseModelOptions) {
+      const isCurrent = opt.value === currentModel;
+      let supportedThinkingLevels: HarnessThinkingOption[];
+      let defaultThinkingLevel: string | undefined;
+
+      if (isCurrent) {
+        supportedThinkingLevels = availableThinkingLevels;
+        defaultThinkingLevel = currentThinkingLevel ?? availableThinkingLevels[0]?.value;
+      } else if (availableModelIds.size > 0) {
+        const inferred: HarnessThinkingOption[] = [];
+        for (const suffix of knownSuffixOrder) {
+          if (availableModelIds.has(`${opt.value}-${suffix}`)) {
+            inferred.push(
+              harnessThinkingOptionSchema.parse({
+                value: suffix,
+                label: thinkingLabelMap.get(suffix) ?? formatThinkingLevelLabel(suffix),
+              }),
+            );
+          }
+        }
+        supportedThinkingLevels = inferred;
+        defaultThinkingLevel =
+          inferred.find((t) => t.value === "high")?.value ??
+          inferred.find((t) => t.value === "medium")?.value ??
+          inferred[0]?.value;
+      } else {
+        supportedThinkingLevels = [];
+      }
+
+      models.push(
+        harnessModelInfoSchema.parse({
+          id: opt.value,
+          name: opt.name,
+          ...(opt.description !== undefined ? { description: opt.description } : {}),
+          isDefault: isCurrent,
+          supportedThinkingLevels,
+          ...(defaultThinkingLevel !== undefined ? { defaultThinkingLevel } : {}),
+        }),
+      );
+    }
+  } else if (rawAvailableModels.length > 0) {
+    for (const rawModel of rawAvailableModels) {
+      const rec = asRecord(rawModel);
+      if (rec === null || typeof rec.modelId !== "string" || rec.modelId.length === 0) {
+        continue;
+      }
+      models.push(
+        harnessModelInfoSchema.parse({
+          id: rec.modelId,
+          name: typeof rec.name === "string" && rec.name.length > 0 ? rec.name : rec.modelId,
+          ...(typeof rec.description === "string" && rec.description.length > 0
+            ? { description: rec.description }
+            : {}),
+          isDefault: rec.modelId === currentModel,
+          supportedThinkingLevels: [],
+        }),
+      );
+    }
+  }
+
+  return {
+    hasConfigOptions,
+    ...(modelConfigId !== undefined ? { modelConfigId } : {}),
+    ...(thoughtLevelConfigId !== undefined ? { thoughtLevelConfigId } : {}),
+    ...(currentModel !== undefined ? { currentModel } : {}),
+    ...(currentThinkingLevel !== undefined ? { currentThinkingLevel } : {}),
+    availableThinkingLevels,
+    models,
+  };
+}
+
+function isMethodNotFoundError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return /-32601|method not found|unsupported/i.test(message);
+}
+
 /**
  * First-class ACP v1 HarnessAdapter targeting Antigravity (`agy acp`) by default.
  * Spawns one isolated ACP child process per active Coding Session so idle unload (20m)
@@ -279,8 +523,11 @@ function selectFallbackPermissionDecision(
 export class AcpHarnessAdapter implements HarnessAdapter {
   readonly harnessId: HarnessId;
 
-  private readonly command: string;
-  private readonly args: readonly string[];
+  private readonly defaultCommand: string;
+  private readonly defaultArgs: readonly string[];
+  private readonly explicitCommandProvided: boolean;
+  private command: string;
+  private args: readonly string[];
   private readonly getEnv: () => NodeJS.ProcessEnv;
   private readonly clientName: string;
   private readonly clientVersion: string;
@@ -291,8 +538,11 @@ export class AcpHarnessAdapter implements HarnessAdapter {
 
   constructor(options: AcpHarnessAdapterOptions = {}) {
     this.harnessId = options.harnessId ?? "antigravity";
-    this.command = options.command ?? DEFAULT_AGY_ACP_COMMAND;
-    this.args = options.args ?? [...DEFAULT_AGY_ACP_ARGS];
+    this.explicitCommandProvided = options.command !== undefined;
+    this.defaultCommand = options.command ?? DEFAULT_AGY_ACP_COMMAND;
+    this.defaultArgs = options.args ?? [...DEFAULT_AGY_ACP_ARGS];
+    this.command = this.defaultCommand;
+    this.args = [...this.defaultArgs];
     this.getEnv = options.getEnv ?? (() => ({ ...process.env }));
     this.clientName = options.clientName ?? "koto-machine";
     this.clientVersion = options.clientVersion ?? "0.1.0";
@@ -300,8 +550,128 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     this.promptTimeoutMs = options.promptTimeoutMs ?? 0; // active turns are not artificially timed out
   }
 
+  configureRuntime(config: HarnessRuntimeConfigOverride): void {
+    this.command = config.cliPath ?? this.defaultCommand;
+    this.args = config.cliArgs !== undefined ? [...config.cliArgs] : [...this.defaultArgs];
+  }
+
   getDefaultCapabilities(): HarnessCapabilities {
     return createDefaultAcpCapabilities();
+  }
+
+  async probe(options?: HarnessProbeOptions): Promise<HarnessProbeResult> {
+    const env = sanitizeAcpSpawnEnv(this.getEnv());
+    const timeoutMs = options?.timeoutMs ?? Math.min(this.initTimeoutMs, 12_000);
+    const defaultInstallHint = this.harnessId === "antigravity" ? "agy login" : undefined;
+
+    if (
+      this.harnessId === "acp" &&
+      !this.explicitCommandProvided &&
+      this.command === this.defaultCommand
+    ) {
+      return {
+        status: "not_installed",
+        statusMessage: "No custom ACP CLI path configured",
+        models: [],
+        capabilities: this.getDefaultCapabilities(),
+      };
+    }
+
+    const resolvedCliPath = resolveExecutablePath(this.command, env);
+    if (resolvedCliPath === undefined) {
+      return {
+        status: "not_installed",
+        statusMessage: `Executable "${this.command}" was not found in PATH`,
+        ...(this.harnessId === "antigravity" ? { installHint: "agy --version" } : {}),
+        models: [],
+        capabilities: this.getDefaultCapabilities(),
+      };
+    }
+
+    let tempClient: AcpJsonRpcClient | null = null;
+    let capabilities = this.getDefaultCapabilities();
+    let version: string | undefined;
+
+    try {
+      tempClient = new AcpJsonRpcClient({
+        command: this.command,
+        args: this.args,
+        cwd: options?.cwd ?? tmpdir(),
+        env,
+        requestTimeoutMs: timeoutMs,
+      });
+
+      const initResult = (await tempClient.request(
+        "initialize",
+        this.buildInitializePayload(),
+        timeoutMs,
+      )) as Record<string, unknown>;
+      capabilities = deriveCapabilitiesFromInitialize(initResult);
+      const agentInfo = asRecord(initResult?.agentInfo ?? initResult?.agent_info);
+      if (typeof agentInfo?.version === "string" && agentInfo.version.length > 0) {
+        version = agentInfo.version;
+      }
+
+      const newSessionResult = (await tempClient.request(
+        "session/new",
+        {
+          cwd: options?.cwd ?? tmpdir(),
+          mcpServers: [],
+        },
+        timeoutMs,
+      )) as Record<string, unknown>;
+
+      const parsed = parseAcpConfigState(
+        newSessionResult?.configOptions ?? newSessionResult?.config_options,
+        newSessionResult?.models,
+      );
+
+      if (
+        typeof newSessionResult?.sessionId === "string" &&
+        newSessionResult.sessionId.length > 0
+      ) {
+        await tempClient
+          .request("session/close", { sessionId: newSessionResult.sessionId }, 2_000)
+          .catch(() => {});
+      }
+
+      return {
+        status: "ready",
+        resolvedCliPath,
+        ...(version !== undefined ? { version } : {}),
+        models: parsed.models,
+        ...(parsed.currentModel !== undefined ? { detectedDefaultModel: parsed.currentModel } : {}),
+        ...(parsed.currentThinkingLevel !== undefined
+          ? { detectedDefaultThinkingLevel: parsed.currentThinkingLevel }
+          : {}),
+        capabilities,
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (isAuthErrorMessage(message) || message.includes("-32001")) {
+        return {
+          status: "not_authenticated",
+          statusMessage: message,
+          ...(defaultInstallHint !== undefined ? { installHint: defaultInstallHint } : {}),
+          resolvedCliPath,
+          ...(version !== undefined ? { version } : {}),
+          models: [],
+          capabilities,
+        };
+      }
+      return {
+        status: "error",
+        statusMessage: message,
+        resolvedCliPath,
+        ...(version !== undefined ? { version } : {}),
+        models: [],
+        capabilities,
+      };
+    } finally {
+      if (tempClient !== null) {
+        await tempClient.close().catch(() => {});
+      }
+    }
   }
 
   isSessionLoaded(sessionId: string): boolean {
@@ -332,6 +702,13 @@ export class AcpHarnessAdapter implements HarnessAdapter {
       if (harnessSessionId === null) {
         throw new Error("ACP session/new response did not include a valid sessionId");
       }
+      proc.harnessSessionId = harnessSessionId;
+      this.ingestParsedConfigState(
+        proc,
+        parseAcpConfigState(result?.configOptions ?? result?.config_options, result?.models),
+        false,
+      );
+      await this.applyModelAndThinking(proc, input.model, input.thinkingLevel);
       return harnessSessionId;
     });
   }
@@ -339,7 +716,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
   async resumeSession(input: HarnessResumeSessionInput): Promise<HarnessSessionHandle> {
     return this.openSession(input, async (proc) => {
       const method = proc.capabilities.resumeSession ? "session/resume" : "session/load";
-      await proc.client.request(
+      const result = (await proc.client.request(
         method,
         {
           sessionId: input.harnessSessionId,
@@ -353,14 +730,23 @@ export class AcpHarnessAdapter implements HarnessAdapter {
           },
         },
         this.initTimeoutMs,
-      );
+      )) as Record<string, unknown> | undefined;
+      proc.harnessSessionId = input.harnessSessionId;
+      if (result !== undefined) {
+        this.ingestParsedConfigState(
+          proc,
+          parseAcpConfigState(result?.configOptions ?? result?.config_options, result?.models),
+          false,
+        );
+      }
+      await this.applyModelAndThinking(proc, input.model, input.thinkingLevel);
       return input.harnessSessionId;
     });
   }
 
   async loadSession(input: HarnessResumeSessionInput): Promise<HarnessSessionHandle> {
     return this.openSession(input, async (proc) => {
-      await proc.client.request(
+      const result = (await proc.client.request(
         "session/load",
         {
           sessionId: input.harnessSessionId,
@@ -374,9 +760,29 @@ export class AcpHarnessAdapter implements HarnessAdapter {
           },
         },
         this.initTimeoutMs,
-      );
+      )) as Record<string, unknown> | undefined;
+      proc.harnessSessionId = input.harnessSessionId;
+      if (result !== undefined) {
+        this.ingestParsedConfigState(
+          proc,
+          parseAcpConfigState(result?.configOptions ?? result?.config_options, result?.models),
+          false,
+        );
+      }
+      await this.applyModelAndThinking(proc, input.model, input.thinkingLevel);
       return input.harnessSessionId;
     });
+  }
+
+  async updateSessionConfig(
+    input: HarnessUpdateSessionConfigInput,
+  ): Promise<HarnessSessionModelConfigState> {
+    const proc = this.processes.get(input.sessionId);
+    if (proc === undefined || !proc.client.isAlive()) {
+      throw new Error(`ACP process for session "${input.sessionId}" is not loaded`);
+    }
+    await this.applyModelAndThinking(proc, input.model, input.thinkingLevel);
+    return this.snapshotProcModelConfig(proc);
   }
 
   async listSessions(cwd?: string): Promise<readonly HarnessExternalSessionInfo[]> {
@@ -432,6 +838,12 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     }
 
     proc.runtimeMode = input.runtimeMode;
+    if (
+      (input.model !== undefined && input.model !== proc.currentModel) ||
+      (input.thinkingLevel !== undefined && input.thinkingLevel !== proc.currentThinkingLevel)
+    ) {
+      await this.applyModelAndThinking(proc, input.model, input.thinkingLevel);
+    }
     proc.activeCallbacks = callbacks;
     try {
       const promptBlocks: Array<Record<string, unknown>> = [];
@@ -539,6 +951,134 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     };
   }
 
+  private snapshotProcModelConfig(proc: ActiveAcpProcess): HarnessSessionModelConfigState {
+    return {
+      ...(proc.currentModel !== undefined ? { model: proc.currentModel } : {}),
+      ...(proc.currentThinkingLevel !== undefined
+        ? { thinkingLevel: proc.currentThinkingLevel }
+        : {}),
+      ...(proc.hasConfigOptions
+        ? { availableThinkingLevels: [...proc.availableThinkingLevels] }
+        : {}),
+    };
+  }
+
+  private ingestParsedConfigState(
+    proc: ActiveAcpProcess,
+    parsed: ParsedAcpConfigState,
+    notify: boolean,
+  ): void {
+    if (parsed.hasConfigOptions) {
+      proc.hasConfigOptions = true;
+      if (parsed.modelConfigId !== undefined) {
+        proc.modelConfigId = parsed.modelConfigId;
+      }
+      if (parsed.thoughtLevelConfigId !== undefined) {
+        proc.thoughtLevelConfigId = parsed.thoughtLevelConfigId;
+      } else {
+        delete proc.thoughtLevelConfigId;
+      }
+      proc.availableThinkingLevels = [...parsed.availableThinkingLevels];
+    }
+    if (parsed.currentModel !== undefined) {
+      proc.currentModel = parsed.currentModel;
+    }
+    if (parsed.currentThinkingLevel !== undefined) {
+      proc.currentThinkingLevel = parsed.currentThinkingLevel;
+    } else if (parsed.hasConfigOptions && parsed.thoughtLevelConfigId === undefined) {
+      delete proc.currentThinkingLevel;
+    }
+    if (notify) {
+      proc.onModelConfigUpdate?.(this.snapshotProcModelConfig(proc));
+    }
+  }
+
+  private async applyModelAndThinking(
+    proc: ActiveAcpProcess,
+    model?: string,
+    thinkingLevel?: string,
+  ): Promise<void> {
+    if (model !== undefined && model.length > 0 && model !== proc.currentModel) {
+      if (proc.hasConfigOptions || proc.modelConfigId !== undefined) {
+        try {
+          const res = (await proc.client.request(
+            "session/set_config_option",
+            {
+              sessionId: proc.harnessSessionId,
+              configId: proc.modelConfigId ?? "model",
+              value: model,
+            },
+            this.initTimeoutMs,
+          )) as Record<string, unknown> | undefined;
+          const returnedConfigOptions = res?.configOptions ?? res?.config_options;
+          if (Array.isArray(returnedConfigOptions)) {
+            this.ingestParsedConfigState(proc, parseAcpConfigState(returnedConfigOptions), false);
+          } else {
+            proc.currentModel = model;
+          }
+        } catch (err) {
+          if (!isMethodNotFoundError(err)) {
+            throw err;
+          }
+          await proc.client.request(
+            "session/set_model",
+            {
+              sessionId: proc.harnessSessionId,
+              modelId: model,
+            },
+            this.initTimeoutMs,
+          );
+          proc.currentModel = model;
+        }
+      } else {
+        await proc.client.request(
+          "session/set_model",
+          {
+            sessionId: proc.harnessSessionId,
+            modelId: model,
+          },
+          this.initTimeoutMs,
+        );
+        proc.currentModel = model;
+      }
+    }
+
+    if (
+      thinkingLevel !== undefined &&
+      thinkingLevel.length > 0 &&
+      thinkingLevel !== proc.currentThinkingLevel &&
+      (proc.thoughtLevelConfigId !== undefined || proc.hasConfigOptions)
+    ) {
+      if (
+        proc.availableThinkingLevels.length > 0 &&
+        !proc.availableThinkingLevels.some((opt) => opt.value === thinkingLevel)
+      ) {
+        return;
+      }
+      try {
+        const res = (await proc.client.request(
+          "session/set_config_option",
+          {
+            sessionId: proc.harnessSessionId,
+            configId: proc.thoughtLevelConfigId ?? "thought_level",
+            value: thinkingLevel,
+          },
+          this.initTimeoutMs,
+        )) as Record<string, unknown> | undefined;
+        const returnedConfigOptions = res?.configOptions ?? res?.config_options;
+        if (Array.isArray(returnedConfigOptions)) {
+          this.ingestParsedConfigState(proc, parseAcpConfigState(returnedConfigOptions), false);
+        } else {
+          proc.currentThinkingLevel = thinkingLevel;
+        }
+      } catch (err) {
+        if (!isMethodNotFoundError(err)) {
+          throw err;
+        }
+      }
+    }
+  }
+
   private async openSession(
     input: {
       readonly sessionId: string;
@@ -546,6 +1086,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
       readonly runtimeMode: RuntimeMode;
       readonly onProcessExit?: (error: Error) => void;
       readonly onPermissionRequest?: HarnessPermissionHandler;
+      readonly onModelConfigUpdate?: (update: HarnessSessionModelConfigState) => void;
     },
     attach: (proc: ActiveAcpProcess) => Promise<string>,
   ): Promise<HarnessSessionHandle> {
@@ -559,6 +1100,9 @@ export class AcpHarnessAdapter implements HarnessAdapter {
       ...(input.onPermissionRequest !== undefined
         ? { onPermissionRequest: input.onPermissionRequest }
         : {}),
+      ...(input.onModelConfigUpdate !== undefined
+        ? { onModelConfigUpdate: input.onModelConfigUpdate }
+        : {}),
     });
 
     try {
@@ -568,6 +1112,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
         harnessId: this.harnessId,
         harnessSessionId,
         capabilities: proc.capabilities,
+        ...this.snapshotProcModelConfig(proc),
       };
     } catch (err) {
       await this.unloadSession(input.sessionId);
@@ -581,6 +1126,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     readonly runtimeMode: RuntimeMode;
     readonly onProcessExit?: (error: Error) => void;
     readonly onPermissionRequest?: HarnessPermissionHandler;
+    readonly onModelConfigUpdate?: (update: HarnessSessionModelConfigState) => void;
   }): Promise<ActiveAcpProcess> {
     let procRef: ActiveAcpProcess | null = null;
 
@@ -624,11 +1170,16 @@ export class AcpHarnessAdapter implements HarnessAdapter {
         runtimeMode: params.runtimeMode,
         client,
         capabilities,
+        hasConfigOptions: false,
+        availableThinkingLevels: [],
         activeCallbacks: null,
         ...(params.onPermissionRequest !== undefined
           ? { sessionPermissionHandler: params.onPermissionRequest }
           : {}),
         ...(params.onProcessExit !== undefined ? { onProcessExit: params.onProcessExit } : {}),
+        ...(params.onModelConfigUpdate !== undefined
+          ? { onModelConfigUpdate: params.onModelConfigUpdate }
+          : {}),
       };
       procRef = activeProc;
       this.processes.set(params.sessionId, activeProc);
@@ -643,10 +1194,6 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     if (method !== "session/update") {
       return;
     }
-    const callbacks = proc.activeCallbacks;
-    if (callbacks === null) {
-      return;
-    }
     const root = asRecord(params);
     const update = asRecord(root?.update);
     if (update === null) {
@@ -654,6 +1201,19 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     }
 
     const updateKind = update.sessionUpdate;
+    if (updateKind === "config_option_update" || updateKind === "config_options_update") {
+      const rawOptions = update.configOptions ?? update.config_options;
+      if (Array.isArray(rawOptions)) {
+        this.ingestParsedConfigState(proc, parseAcpConfigState(rawOptions), true);
+      }
+      return;
+    }
+
+    const callbacks = proc.activeCallbacks;
+    if (callbacks === null) {
+      return;
+    }
+
     switch (updateKind) {
       case "agent_message_chunk": {
         const text = extractTextFromContent(update.content);

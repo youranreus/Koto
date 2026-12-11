@@ -6,6 +6,7 @@ export async function runMachineCli(): Promise<void> {
   const portRaw = process.env.KOTO_MACHINE_PORT;
   const drainTimeoutRaw = process.env.KOTO_MACHINE_DRAIN_TIMEOUT_MS;
   const skipShellRefresh = process.env.KOTO_MACHINE_SKIP_SHELL_REFRESH === "1";
+  const skipHarnessProbe = skipShellRefresh || process.env.KOTO_MACHINE_SKIP_HARNESS_PROBE === "1";
 
   const port = portRaw !== undefined ? Number.parseInt(portRaw, 10) : undefined;
   const drainTimeoutMs =
@@ -16,6 +17,7 @@ export async function runMachineCli(): Promise<void> {
     ...(port !== undefined && Number.isInteger(port) ? { port } : {}),
     ...(drainTimeoutMs !== undefined && Number.isInteger(drainTimeoutMs) ? { drainTimeoutMs } : {}),
     ...(skipShellRefresh ? { shellCapturer: async () => ({}) } : {}),
+    autoProbeHarnessesOnStart: !skipHarnessProbe,
   });
 
   const handleSignal = (signal: NodeJS.Signals): void => {

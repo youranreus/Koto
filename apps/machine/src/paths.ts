@@ -22,6 +22,7 @@ export interface MachinePaths {
   readonly daemonOwnerDbPath: string;
   readonly machineDbPath: string;
   readonly shellEnvCachePath: string;
+  readonly harnessCatalogCachePath: string;
   readonly auditDir: string;
   readonly panicLockPath: string;
 }
@@ -48,6 +49,7 @@ export function resolveMachinePaths(baseDir?: string): MachinePaths {
     daemonOwnerDbPath: join(userdataDir, "daemon-owner.sqlite"),
     machineDbPath: join(userdataDir, "machine.db"),
     shellEnvCachePath: join(userdataDir, "shell-env-cache.json"),
+    harnessCatalogCachePath: join(userdataDir, "harness-catalog-cache.json"),
     auditDir: join(userdataDir, "audit"),
     panicLockPath: join(userdataDir, "panic.lock"),
   };

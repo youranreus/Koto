@@ -527,3 +527,84 @@ private func reencodeAsJSONValue<T: Encodable>(_ value: T) throws -> KotoJSONVal
     )
     #expect(try decoder.decode(KotoSessionDeletedPayload.self, from: try encoder.encode(deletedPayload)) == deletedPayload)
 }
+
+@Test func harnessCatalogAndSessionModelThinkingSchemasRoundTrip() throws {
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
+
+    #expect(try decoder.decode(KotoHarnessProbeStatus.self, from: Data("\"ready\"".utf8)) == .ready)
+    #expect(try decoder.decode(KotoHarnessProbeStatus.self, from: Data("\"not_authenticated\"".utf8)) == .notAuthenticated)
+    #expect(try decoder.decode(KotoHarnessProbeStatus.self, from: Data("\"warming_up\"".utf8)) == .unknown("warming_up"))
+    #expect(try decoder.decode(KotoMachineEventType.self, from: Data("\"harness.catalog.updated\"".utf8)) == .harnessCatalogUpdated)
+
+    let model = KotoHarnessModelInfo(
+        id: "gemini-4-neon",
+        name: "Gemini 4 Neon",
+        description: "Primary model",
+        isDefault: true,
+        supportedThinkingLevels: [
+            KotoHarnessThinkingOption(value: "low", label: "Low"),
+            KotoHarnessThinkingOption(value: "high", label: "High"),
+        ],
+        defaultThinkingLevel: "high",
+        supportsAdaptiveThinking: true
+    )
+    let entry = KotoHarnessCatalogEntry(
+        harnessId: .antigravity,
+        displayName: "Antigravity",
+        enabled: true,
+        status: .ready,
+        resolvedCliPath: "/usr/local/bin/agy",
+        version: "1.5.28",
+        defaultModel: "gemini-4-neon",
+        defaultThinkingLevel: "high",
+        detectedDefaultModel: "gemini-4-neon",
+        detectedDefaultThinkingLevel: "high",
+        models: [model],
+        capabilities: KotoHarnessCapabilities(
+            resumeSession: true,
+            loadSession: true,
+            listSessions: true,
+            cancelTurn: true,
+            steerTurn: false,
+            requestPermission: true,
+            thinkingStream: true,
+            planStream: true,
+            diffStream: false,
+            imageInput: true,
+            embeddedContext: true,
+            rewindCheckpoint: false
+        ),
+        probedAt: "2026-12-11T08:00:00.000Z",
+        fromCache: false
+    )
+    let catalog = KotoHarnessCatalogSnapshot(
+        harnesses: [entry],
+        updatedAt: "2026-12-11T08:00:00.000Z",
+        fromCache: false
+    )
+    #expect(try decoder.decode(KotoHarnessCatalogSnapshot.self, from: try encoder.encode(catalog)) == catalog)
+
+    let configUpdate = KotoMachineConfigUpdateParams(
+        name: "Dev Mac",
+        harnesses: [
+            KotoHarnessConfigPatch(
+                harnessId: .codex,
+                enabled: true,
+                cliPath: "/opt/bin/codex",
+                defaultModel: "gpt-6-luna",
+                defaultThinkingLevel: "high"
+            )
+        ]
+    )
+    #expect(try decoder.decode(KotoMachineConfigUpdateParams.self, from: try encoder.encode(configUpdate)) == configUpdate)
+
+    let strategyUpdate = KotoSessionStrategyUpdateParams(
+        sessionId: "sess-1",
+        runtimeMode: .autoAcceptEdits,
+        interactionMode: .default,
+        model: "claude-opus-5-5",
+        thinkingLevel: "medium"
+    )
+    #expect(try decoder.decode(KotoSessionStrategyUpdateParams.self, from: try encoder.encode(strategyUpdate)) == strategyUpdate)
+}

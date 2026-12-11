@@ -7,6 +7,10 @@ import {
   type EventFrame,
   ephemeralFrameSchema,
   type HarnessId,
+  harnessCatalogGetParamsSchema,
+  harnessCatalogGetResultSchema,
+  harnessCatalogRefreshParamsSchema,
+  harnessCatalogRefreshResultSchema,
   type JsonObject,
   type JsonValue,
   type MachineDirectorySnapshot,
@@ -91,6 +95,7 @@ import {
   DEFAULT_DRAIN_TIMEOUT_MS,
   loadOrCreateMachineConfig,
   type MachineConfig,
+  toMachineConfigView,
 } from "./config.ts";
 import {
   assertSufficientDiskSpace,
@@ -102,6 +107,7 @@ import {
 import { GitDiffManager } from "./git-diff-manager.ts";
 import { AcpHarnessAdapter, type AcpHarnessAdapterOptions } from "./harness/acp-adapter.ts";
 import type { HarnessAdapter, HarnessPermissionHandler } from "./harness/adapter.ts";
+import { HarnessCatalogManager } from "./harness/catalog-manager.ts";
 import {
   ClaudeHarnessAdapter,
   type ClaudeHarnessAdapterOptions,
@@ -127,6 +133,7 @@ export const MACHINE_DAEMON_CAPABILITIES = [
   "acp",
   "codex",
   "claude",
+  "harness-catalog",
   "handoff",
   "runtime-requests",
   "git-diff",
@@ -157,6 +164,8 @@ export interface MachineDaemonOptions {
   readonly codexOptions?: Omit<CodexHarnessAdapterOptions, "getEnv">;
   readonly claudeOptions?: Omit<ClaudeHarnessAdapterOptions, "getEnv">;
   readonly harnessAdapters?: ReadonlyMap<HarnessId, HarnessAdapter>;
+  readonly autoProbeHarnessesOnStart?: boolean;
+  readonly harnessProbeTimeoutMs?: number;
   readonly ptyBackend?: PtyBackend;
   readonly attachmentTtlMs?: number;
   readonly attachmentCleanupIntervalMs?: number;
@@ -214,6 +223,7 @@ export class MachineDaemon {
   private store: MachineStore | null = null;
   private worktrees: WorktreeManager | null = null;
   private gitDiff: GitDiffManager | null = null;
+  private harnessCatalog: HarnessCatalogManager | null = null;
   private sessions: SessionManager | null = null;
   private ptyManager: PtyManager | null = null;
   private attachmentManager: AttachmentManager | null = null;
@@ -311,6 +321,13 @@ export class MachineDaemon {
     return this.metricsMonitor;
   }
 
+  getHarnessCatalogManager(): HarnessCatalogManager {
+    if (this.harnessCatalog === null) {
+      throw new Error("MachineDaemon has not been started");
+    }
+    return this.harnessCatalog;
+  }
+
   getMachineState(): MachineState {
     if (
       this.config === null ||
@@ -348,6 +365,7 @@ export class MachineDaemon {
       projects: this.store.listProjects(),
       sessions: this.store.listSessions(),
       worktrees: this.store.listWorktrees(),
+      ...(this.harnessCatalog !== null ? { harnessCatalog: this.harnessCatalog.getCatalog() } : {}),
       generatedAt: new Date().toISOString(),
     });
   }
@@ -548,11 +566,41 @@ export class MachineDaemon {
       });
       this.attachmentManager.startCleanupLoop();
 
+      this.harnessCatalog = new HarnessCatalogManager({
+        cachePath: this.paths.harnessCatalogCachePath,
+        adapters,
+        getHarnessConfigs: () => {
+          if (this.config === null) {
+            throw new Error("MachineConfig not loaded");
+          }
+          return this.config.harnesses;
+        },
+        ...(this.options.harnessProbeTimeoutMs !== undefined
+          ? { probeTimeoutMs: this.options.harnessProbeTimeoutMs }
+          : {}),
+        diskSpaceCheck,
+        onCatalogUpdated: (catalog) => {
+          if (this.store === null || this.status === "offline") {
+            return;
+          }
+          try {
+            const ev = this.store.appendEvent("harness.catalog.updated", {
+              catalog: catalog as unknown as JsonObject,
+            });
+            this.broadcastEvent(ev);
+          } catch {
+            // Do not fail catalog refresh if disk guard rejects event log write
+          }
+        },
+      });
+      this.harnessCatalog.loadCachedSync();
+
       this.sessions = new SessionManager({
         store: this.store,
         worktrees: this.worktrees,
         attachments: this.attachmentManager,
         adapters,
+        harnessCatalog: this.harnessCatalog,
         getMaxRuntimeMode: () => this.config?.maxRuntimeMode ?? "approval-required",
         getMindMaxRuntimeMode: () => this.config?.mindMaxRuntimeMode ?? "approval-required",
         ...(this.options.sessionIdleUnloadMs !== undefined
@@ -629,6 +677,10 @@ export class MachineDaemon {
         diskSpaceCheck,
       });
       this.discovery = discovery;
+
+      if (this.options.autoProbeHarnessesOnStart === true) {
+        void this.harnessCatalog?.refreshInBackground();
+      }
       return discovery;
     } catch (err) {
       await this.cleanupResources();
@@ -766,6 +818,11 @@ export class MachineDaemon {
       }
     }
 
+    if (this.harnessCatalog !== null) {
+      this.harnessCatalog.stop();
+      this.harnessCatalog = null;
+    }
+
     if (this.server !== null) {
       const server = this.server;
       this.server = null;
@@ -872,17 +929,20 @@ export class MachineDaemon {
 
         case "machine.config.get": {
           return machineConfigGetResultSchema.parse({
-            config: {
-              name: this.config.name,
-              localCeiling: this.config.localCeiling,
-              maxRuntimeMode: this.config.maxRuntimeMode,
-              mindMaxRuntimeMode: this.config.mindMaxRuntimeMode,
-              allowRemoteTerminal: this.config.allowRemoteTerminal,
-            },
+            config: toMachineConfigView(this.config),
           }) as unknown as JsonObject;
         }
 
         case "machine.config.update": {
+          if (!connection.isLocal) {
+            throw new KotoTransportError(
+              createKotoError(
+                "forbidden",
+                "Machine config updates are only permitted over local loopback connections",
+                false,
+              ),
+            );
+          }
           const patch = req.params ?? {};
           this.config = applyRpcConfigPatch(
             this.paths.configPath,
@@ -890,14 +950,50 @@ export class MachineDaemon {
             patch,
             this.getDiskSpaceCheckOptions(),
           );
+          if (patch.harnesses !== undefined && this.harnessCatalog !== null) {
+            this.harnessCatalog.applyConfig(this.config.harnesses);
+          }
           return machineConfigUpdateResultSchema.parse({
-            config: {
-              name: this.config.name,
-              localCeiling: this.config.localCeiling,
-              maxRuntimeMode: this.config.maxRuntimeMode,
-              mindMaxRuntimeMode: this.config.mindMaxRuntimeMode,
-              allowRemoteTerminal: this.config.allowRemoteTerminal,
-            },
+            config: toMachineConfigView(this.config),
+          }) as unknown as JsonObject;
+        }
+
+        case "harness.catalog.get": {
+          if (this.harnessCatalog === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Harness catalog manager is not initialized", true),
+            );
+          }
+          const parsed = harnessCatalogGetParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return harnessCatalogGetResultSchema.parse({
+            catalog: this.harnessCatalog.getCatalog(parsed.data.harnessIds),
+            epochId: this.store.getEpochId(),
+            machineSeq: this.store.getLatestSeq(),
+          }) as unknown as JsonObject;
+        }
+
+        case "harness.catalog.refresh": {
+          if (this.harnessCatalog === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Harness catalog manager is not initialized", true),
+            );
+          }
+          const parsed = harnessCatalogRefreshParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          const catalog = await this.harnessCatalog.refreshCatalog(parsed.data.harnessIds);
+          return harnessCatalogRefreshResultSchema.parse({
+            catalog,
+            epochId: this.store.getEpochId(),
+            machineSeq: this.store.getLatestSeq(),
           }) as unknown as JsonObject;
         }
 
@@ -1250,7 +1346,23 @@ export class MachineDaemon {
               createKotoError("internal_error", "Session manager is not initialized", true),
             );
           }
-          const parsed = sessionStrategyUpdateParamsSchema.safeParse(req.params ?? {});
+          const rawParams = req.params ?? {};
+          if (
+            typeof rawParams === "object" &&
+            rawParams !== null &&
+            "harnessId" in rawParams &&
+            (rawParams as Record<string, unknown>).harnessId !== undefined
+          ) {
+            throw new KotoTransportError(
+              createKotoError(
+                "invalid_request",
+                "Cannot change Harness on an existing Coding Session; create a Handoff instead (ADR-0004)",
+                false,
+                { field: "harnessId" },
+              ),
+            );
+          }
+          const parsed = sessionStrategyUpdateParamsSchema.safeParse(rawParams);
           if (!parsed.success) {
             throw new KotoTransportError(
               createKotoError("invalid_request", parsed.error.message, false),

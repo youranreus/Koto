@@ -66,8 +66,10 @@ import {
   type HarnessPermissionRequest,
   HarnessProcessCrashError,
   type HarnessPromptAttachment,
+  type HarnessSessionModelConfigState,
   type HarnessToolCallUpdate,
 } from "./harness/adapter.ts";
+import type { HarnessCatalogManager } from "./harness/catalog-manager.ts";
 import {
   DEFAULT_STREAM_THROTTLE_INTERVAL_MS,
   DEFAULT_STREAM_THROTTLE_MAX_BYTES,
@@ -84,6 +86,7 @@ export interface SessionManagerOptions {
   readonly worktrees?: WorktreeManager;
   readonly attachments?: AttachmentManager;
   readonly adapters: ReadonlyMap<HarnessId, HarnessAdapter>;
+  readonly harnessCatalog?: HarnessCatalogManager;
   readonly defaultHarnessId?: HarnessId;
   readonly getMaxRuntimeMode: () => RuntimeMode;
   readonly getMindMaxRuntimeMode: () => RuntimeMode;
@@ -242,6 +245,7 @@ export class SessionManager {
   private readonly worktrees: WorktreeManager | undefined;
   private readonly attachments: AttachmentManager | undefined;
   private readonly adapters: ReadonlyMap<HarnessId, HarnessAdapter>;
+  private readonly harnessCatalog: HarnessCatalogManager | undefined;
   private readonly defaultHarnessId: HarnessId;
   private readonly getMaxRuntimeMode: () => RuntimeMode;
   private readonly getMindMaxRuntimeMode: () => RuntimeMode;
@@ -268,6 +272,7 @@ export class SessionManager {
     this.worktrees = options.worktrees;
     this.attachments = options.attachments;
     this.adapters = options.adapters;
+    this.harnessCatalog = options.harnessCatalog;
     this.defaultHarnessId = options.defaultHarnessId ?? "antigravity";
     this.getMaxRuntimeMode = options.getMaxRuntimeMode;
     this.getMindMaxRuntimeMode = options.getMindMaxRuntimeMode;
@@ -379,6 +384,7 @@ export class SessionManager {
   private wireAdapterCallbacks(sessionId: string): {
     readonly onProcessExit: (error: Error) => void;
     readonly onPermissionRequest: HarnessPermissionHandler;
+    readonly onModelConfigUpdate: (update: HarnessSessionModelConfigState) => void;
   } {
     const permissionHandler = this.onPermissionRequest;
     return {
@@ -393,7 +399,73 @@ export class SessionManager {
         }
         return this.handleHarnessRuntimeRequest(sessionId, turnId, req);
       },
+      onModelConfigUpdate: (update) => {
+        this.handleAdapterModelConfigUpdate(sessionId, update);
+      },
     };
+  }
+
+  private handleAdapterModelConfigUpdate(
+    sessionId: string,
+    update: HarnessSessionModelConfigState,
+  ): void {
+    const session = this.store.getSession(sessionId);
+    if (session === undefined) {
+      return;
+    }
+
+    const nextModel = update.model ?? session.model;
+    const nextThinking =
+      update.availableThinkingLevels !== undefined && update.availableThinkingLevels.length === 0
+        ? null
+        : update.thinkingLevel !== undefined
+          ? update.thinkingLevel
+          : (session.thinkingLevel ?? null);
+    const nextLevels = update.availableThinkingLevels;
+
+    if (nextModel !== undefined && nextLevels !== undefined) {
+      this.harnessCatalog?.recordDynamicModelThinkingOptions(
+        session.harnessId,
+        nextModel,
+        nextLevels,
+        nextThinking ?? undefined,
+      );
+    }
+
+    const sameModel = (nextModel ?? undefined) === session.model;
+    const sameThinking = (nextThinking ?? undefined) === session.thinkingLevel;
+    const sameLevels =
+      nextLevels === undefined ||
+      JSON.stringify(nextLevels) === JSON.stringify(session.availableThinkingLevels ?? []);
+    if (sameModel && sameThinking && sameLevels) {
+      return;
+    }
+
+    const updated = this.store.updateSession(
+      sessionId,
+      {
+        ...(nextModel !== undefined ? { model: nextModel } : {}),
+        thinkingLevel: nextThinking,
+        ...(nextLevels !== undefined ? { availableThinkingLevels: nextLevels } : {}),
+      },
+      { emitMachineEvent: true },
+    );
+    if (updated.machineEvent !== undefined) {
+      this.onMachineEvent(updated.machineEvent);
+    }
+  }
+
+  private assertHarnessEnabled(harnessId: HarnessId): void {
+    if (this.harnessCatalog !== undefined && !this.harnessCatalog.isHarnessEnabled(harnessId)) {
+      throw new KotoTransportError(
+        createKotoError(
+          "invalid_request",
+          `Harness "${harnessId}" is disabled in machine configuration`,
+          false,
+          { harnessId, reason: "harness_disabled" },
+        ),
+      );
+    }
   }
 
   private getAdapterOrThrow(harnessId: HarnessId): HarnessAdapter {
@@ -557,11 +629,21 @@ export class SessionManager {
     }
 
     const harnessId: HarnessId = params.harnessId ?? this.defaultHarnessId;
+    this.assertHarnessEnabled(harnessId);
     const adapter = this.getAdapterOrThrow(harnessId);
     const runtimeMode: RuntimeMode = params.runtimeMode ?? "approval-required";
     const interactionMode: InteractionMode = params.interactionMode ?? "default";
     const origin: SessionOrigin = params.origin ?? "user";
     this.assertRuntimeModeAllowed(runtimeMode, origin, project.projectId);
+
+    const modelDefaults = this.harnessCatalog?.resolveSessionModelDefaults(
+      harnessId,
+      params.model,
+      params.thinkingLevel,
+    );
+    const requestedModel = params.model ?? modelDefaults?.model;
+    const requestedThinkingLevel = params.thinkingLevel ?? modelDefaults?.thinkingLevel;
+    const initialThinkingLevels = modelDefaults?.availableThinkingLevels;
 
     const {
       cwd: sessionCwd,
@@ -597,6 +679,11 @@ export class SessionManager {
       ...(branch !== undefined ? { branch } : {}),
       runtimeMode,
       interactionMode,
+      ...(requestedModel !== undefined ? { model: requestedModel } : {}),
+      ...(requestedThinkingLevel !== undefined ? { thinkingLevel: requestedThinkingLevel } : {}),
+      ...(initialThinkingLevels !== undefined
+        ? { availableThinkingLevels: initialThinkingLevels }
+        : {}),
       origin,
       ...(params.handoffFromSessionId !== undefined
         ? { handoffFromSessionId: params.handoffFromSessionId }
@@ -620,8 +707,31 @@ export class SessionManager {
         cwd: session.cwd,
         runtimeMode: session.runtimeMode,
         interactionMode: session.interactionMode,
+        ...(requestedModel !== undefined ? { model: requestedModel } : {}),
+        ...(requestedThinkingLevel !== undefined ? { thinkingLevel: requestedThinkingLevel } : {}),
         ...this.wireAdapterCallbacks(session.sessionId),
       });
+
+      const resolvedModel = handle.model ?? requestedModel;
+      const resolvedThinkingLevel =
+        handle.availableThinkingLevels !== undefined && handle.availableThinkingLevels.length === 0
+          ? null
+          : (handle.thinkingLevel ?? requestedThinkingLevel ?? null);
+      const resolvedThinkingLevels =
+        handle.availableThinkingLevels ??
+        (resolvedModel !== undefined
+          ? this.harnessCatalog?.resolveSessionModelDefaults(harnessId, resolvedModel)
+              .availableThinkingLevels
+          : initialThinkingLevels);
+
+      if (resolvedModel !== undefined && handle.availableThinkingLevels !== undefined) {
+        this.harnessCatalog?.recordDynamicModelThinkingOptions(
+          harnessId,
+          resolvedModel,
+          handle.availableThinkingLevels,
+          resolvedThinkingLevel ?? undefined,
+        );
+      }
 
       const updated = this.store.updateSession(
         session.sessionId,
@@ -629,6 +739,11 @@ export class SessionManager {
           harnessSessionId: handle.harnessSessionId,
           capabilities: handle.capabilities,
           harnessLoaded: true,
+          ...(resolvedModel !== undefined ? { model: resolvedModel } : {}),
+          thinkingLevel: resolvedThinkingLevel,
+          ...(resolvedThinkingLevels !== undefined
+            ? { availableThinkingLevels: resolvedThinkingLevels }
+            : {}),
         },
         { emitMachineEvent: true },
       );
@@ -758,6 +873,7 @@ export class SessionManager {
     }
 
     const targetHarnessId: HarnessId = params.targetHarnessId;
+    this.assertHarnessEnabled(targetHarnessId);
     const adapter = this.getAdapterOrThrow(targetHarnessId);
     const origin: SessionOrigin = params.origin ?? "handoff";
     const effectiveCeiling = this.getEffectiveRuntimeModeCeiling(origin, project.projectId);
@@ -768,6 +884,14 @@ export class SessionManager {
     this.assertRuntimeModeAllowed(runtimeMode, origin, project.projectId);
     const interactionMode: InteractionMode =
       params.interactionMode ?? sourceSession.interactionMode;
+    const handoffModelDefaults = this.harnessCatalog?.resolveSessionModelDefaults(
+      targetHarnessId,
+      params.model,
+      params.thinkingLevel,
+    );
+    const requestedModel = params.model ?? handoffModelDefaults?.model;
+    const requestedThinkingLevel = params.thinkingLevel ?? handoffModelDefaults?.thinkingLevel;
+    const initialThinkingLevels = handoffModelDefaults?.availableThinkingLevels;
 
     const inheritWorktreeId =
       params.useMainWorkspace !== true &&
@@ -833,6 +957,11 @@ export class SessionManager {
       ...(branch !== undefined ? { branch } : {}),
       runtimeMode,
       interactionMode,
+      ...(requestedModel !== undefined ? { model: requestedModel } : {}),
+      ...(requestedThinkingLevel !== undefined ? { thinkingLevel: requestedThinkingLevel } : {}),
+      ...(initialThinkingLevels !== undefined
+        ? { availableThinkingLevels: initialThinkingLevels }
+        : {}),
       origin,
       handoffFromSessionId: sourceSession.sessionId,
       handoffSource,
@@ -853,8 +982,22 @@ export class SessionManager {
         cwd: session.cwd,
         runtimeMode: session.runtimeMode,
         interactionMode: session.interactionMode,
+        ...(requestedModel !== undefined ? { model: requestedModel } : {}),
+        ...(requestedThinkingLevel !== undefined ? { thinkingLevel: requestedThinkingLevel } : {}),
         ...this.wireAdapterCallbacks(session.sessionId),
       });
+
+      const resolvedModel = handle.model ?? requestedModel;
+      const resolvedThinkingLevel =
+        handle.availableThinkingLevels !== undefined && handle.availableThinkingLevels.length === 0
+          ? null
+          : (handle.thinkingLevel ?? requestedThinkingLevel ?? null);
+      const resolvedThinkingLevels =
+        handle.availableThinkingLevels ??
+        (resolvedModel !== undefined
+          ? this.harnessCatalog?.resolveSessionModelDefaults(targetHarnessId, resolvedModel)
+              .availableThinkingLevels
+          : initialThinkingLevels);
 
       const updated = this.store.updateSession(
         session.sessionId,
@@ -862,6 +1005,11 @@ export class SessionManager {
           harnessSessionId: handle.harnessSessionId,
           capabilities: handle.capabilities,
           harnessLoaded: true,
+          ...(resolvedModel !== undefined ? { model: resolvedModel } : {}),
+          thinkingLevel: resolvedThinkingLevel,
+          ...(resolvedThinkingLevels !== undefined
+            ? { availableThinkingLevels: resolvedThinkingLevels }
+            : {}),
         },
         { emitMachineEvent: true },
       );
@@ -995,6 +1143,20 @@ export class SessionManager {
     const interactionMode = params.interactionMode ?? session.interactionMode;
     this.assertRuntimeModeAllowed(runtimeMode, session.origin, session.projectId);
 
+    if (
+      (params.model !== undefined && params.model !== session.model) ||
+      (params.thinkingLevel !== undefined && params.thinkingLevel !== session.thinkingLevel)
+    ) {
+      await this.updateSessionStrategy({
+        sessionId: session.sessionId,
+        ...(params.model !== undefined ? { model: params.model } : {}),
+        ...(params.thinkingLevel !== undefined ? { thinkingLevel: params.thinkingLevel } : {}),
+      });
+    }
+    const latestAfterModelSync = this.store.getSession(session.sessionId) ?? session;
+    const effectiveModel = params.model ?? latestAfterModelSync.model;
+    const effectiveThinkingLevel = params.thinkingLevel ?? latestAfterModelSync.thinkingLevel;
+
     const attachmentIds = params.attachmentIds ?? [];
     if (params.prompt.trim().length === 0 && attachmentIds.length === 0) {
       throw new KotoTransportError(
@@ -1098,6 +1260,8 @@ export class SessionManager {
       ...(resolvedAttachmentsMeta !== undefined ? { attachments: resolvedAttachmentsMeta } : {}),
       runtimeMode,
       interactionMode,
+      ...(effectiveModel !== undefined ? { model: effectiveModel } : {}),
+      ...(effectiveThinkingLevel !== undefined ? { thinkingLevel: effectiveThinkingLevel } : {}),
       queued: shouldQueue,
       ...(autoTitle !== undefined ? { autoTitle } : {}),
       ...(clientActionId !== undefined ? { clientActionId } : {}),
@@ -1273,11 +1437,88 @@ export class SessionManager {
         const nextInteractionMode = params.interactionMode ?? session.interactionMode;
         this.assertRuntimeModeAllowed(nextRuntimeMode, session.origin, session.projectId);
 
+        let nextModel: string | undefined = params.model ?? session.model;
+        let nextThinkingLevel: string | null =
+          params.thinkingLevel !== undefined
+            ? params.thinkingLevel
+            : (session.thinkingLevel ?? null);
+        let nextAvailableThinkingLevels = session.availableThinkingLevels;
+
+        const modelOrThinkingChanged =
+          (params.model !== undefined && params.model !== session.model) ||
+          (params.thinkingLevel !== undefined && params.thinkingLevel !== session.thinkingLevel);
+
+        if (modelOrThinkingChanged) {
+          const adapter = this.getAdapterOrThrow(session.harnessId);
+          let adapterUpdated: HarnessSessionModelConfigState | undefined;
+          if (
+            adapter.isSessionLoaded(session.sessionId) &&
+            session.harnessSessionId !== undefined &&
+            adapter.updateSessionConfig !== undefined
+          ) {
+            adapterUpdated = await adapter.updateSessionConfig({
+              sessionId: session.sessionId,
+              harnessSessionId: session.harnessSessionId,
+              ...(params.model !== undefined ? { model: params.model } : {}),
+              ...(params.thinkingLevel !== undefined
+                ? { thinkingLevel: params.thinkingLevel }
+                : {}),
+            });
+          }
+
+          nextModel = adapterUpdated?.model ?? nextModel;
+          if (adapterUpdated?.availableThinkingLevels !== undefined) {
+            nextAvailableThinkingLevels = [...adapterUpdated.availableThinkingLevels];
+            nextThinkingLevel =
+              adapterUpdated.availableThinkingLevels.length === 0
+                ? null
+                : (adapterUpdated.thinkingLevel ?? nextThinkingLevel);
+            if (nextModel !== undefined) {
+              this.harnessCatalog?.recordDynamicModelThinkingOptions(
+                session.harnessId,
+                nextModel,
+                adapterUpdated.availableThinkingLevels,
+                nextThinkingLevel ?? undefined,
+              );
+            }
+          } else {
+            if (adapterUpdated?.thinkingLevel !== undefined) {
+              nextThinkingLevel = adapterUpdated.thinkingLevel;
+            }
+            if (nextModel !== undefined) {
+              const resolved = this.harnessCatalog?.resolveSessionModelDefaults(
+                session.harnessId,
+                nextModel,
+                params.thinkingLevel,
+              );
+              if (resolved?.availableThinkingLevels !== undefined) {
+                nextAvailableThinkingLevels = [...resolved.availableThinkingLevels];
+                if (
+                  params.thinkingLevel === undefined &&
+                  nextThinkingLevel !== null &&
+                  nextAvailableThinkingLevels.length > 0 &&
+                  !nextAvailableThinkingLevels.some((opt) => opt.value === nextThinkingLevel)
+                ) {
+                  nextThinkingLevel =
+                    resolved.thinkingLevel ?? nextAvailableThinkingLevels[0]?.value ?? null;
+                } else if (nextAvailableThinkingLevels.length === 0) {
+                  nextThinkingLevel = null;
+                }
+              }
+            }
+          }
+        }
+
         const updated = this.store.updateSession(
           session.sessionId,
           {
             runtimeMode: nextRuntimeMode,
             interactionMode: nextInteractionMode,
+            ...(nextModel !== undefined ? { model: nextModel } : {}),
+            thinkingLevel: nextThinkingLevel,
+            ...(nextAvailableThinkingLevels !== undefined
+              ? { availableThinkingLevels: nextAvailableThinkingLevels }
+              : {}),
           },
           { emitMachineEvent: true },
         );
@@ -1289,6 +1530,14 @@ export class SessionManager {
             sessionId: session.sessionId,
             runtimeMode: nextRuntimeMode,
             interactionMode: nextInteractionMode,
+            ...(nextModel !== undefined ? { model: nextModel } : {}),
+            ...(nextThinkingLevel !== null ? { thinkingLevel: nextThinkingLevel } : {}),
+            ...(nextAvailableThinkingLevels !== undefined
+              ? {
+                  availableThinkingLevels:
+                    nextAvailableThinkingLevels as unknown as JsonObject["availableThinkingLevels"],
+                }
+              : {}),
           },
           { ...(clientActionId !== undefined ? { clientActionId } : {}) },
         );
@@ -2088,6 +2337,10 @@ export class SessionManager {
             cwd: session.cwd,
             runtimeMode: session.runtimeMode,
             interactionMode: session.interactionMode,
+            ...(session.model !== undefined ? { model: session.model } : {}),
+            ...(session.thinkingLevel !== undefined
+              ? { thinkingLevel: session.thinkingLevel }
+              : {}),
             ...callbacks,
           })
         : await adapter.createSession({
@@ -2095,6 +2348,10 @@ export class SessionManager {
             cwd: session.cwd,
             runtimeMode: session.runtimeMode,
             interactionMode: session.interactionMode,
+            ...(session.model !== undefined ? { model: session.model } : {}),
+            ...(session.thinkingLevel !== undefined
+              ? { thinkingLevel: session.thinkingLevel }
+              : {}),
             ...callbacks,
           });
 
@@ -2111,6 +2368,11 @@ export class SessionManager {
         harnessSessionId: handle.harnessSessionId,
         capabilities: handle.capabilities,
         harnessLoaded: true,
+        ...(handle.model !== undefined ? { model: handle.model } : {}),
+        ...(handle.thinkingLevel !== undefined ? { thinkingLevel: handle.thinkingLevel } : {}),
+        ...(handle.availableThinkingLevels !== undefined
+          ? { availableThinkingLevels: handle.availableThinkingLevels }
+          : {}),
       },
       { emitMachineEvent: true },
     );
@@ -2213,6 +2475,8 @@ export class SessionManager {
         }));
       }
 
+      const turnModel = turn.model ?? session.model;
+      const turnThinkingLevel = turn.thinkingLevel ?? session.thinkingLevel;
       const promptPromise = adapter.prompt(
         {
           sessionId: session.sessionId,
@@ -2221,6 +2485,8 @@ export class SessionManager {
           ...(harnessAttachments !== undefined ? { attachments: harnessAttachments } : {}),
           runtimeMode: effectiveRuntimeMode,
           interactionMode: turn.interactionMode,
+          ...(turnModel !== undefined ? { model: turnModel } : {}),
+          ...(turnThinkingLevel !== undefined ? { thinkingLevel: turnThinkingLevel } : {}),
         },
         {
           onTextDelta: (delta) => {

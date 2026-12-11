@@ -87,6 +87,14 @@ public final class KotoCacheDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v3_cached_harness_catalog") { db in
+            try db.create(table: "cached_harness_catalog") { t in
+                t.primaryKey("id", .text)
+                t.column("payloadJson", .blob).notNull()
+                t.column("updatedAt", .text).notNull()
+            }
+        }
+
         try migrator.migrate(dbQueue)
     }
 
@@ -126,6 +134,12 @@ public final class KotoCacheDatabase: Sendable {
                 return try? decoder.decode(KotoManagedWorktree.self, from: data)
             }
 
+            var harnessCatalog: KotoHarnessCatalogSnapshot?
+            if let catalogRow = try Row.fetchOne(db, sql: "SELECT payloadJson FROM cached_harness_catalog WHERE id = 'local'"),
+               let data: Data = catalogRow["payloadJson"] {
+                harnessCatalog = try? decoder.decode(KotoHarnessCatalogSnapshot.self, from: data)
+            }
+
             let detailRows = try Row.fetchAll(db, sql: "SELECT sessionId, isStale, detailJson FROM cached_session_details")
             var sessionDetails: [String: SessionDetailState] = [:]
             for row in detailRows {
@@ -156,6 +170,7 @@ public final class KotoCacheDatabase: Sendable {
                 projects: projects,
                 sessions: sessions,
                 worktrees: worktrees,
+                harnessCatalog: harnessCatalog,
                 sessionDetails: sessionDetails,
                 composerDrafts: composerDrafts
             )
@@ -171,6 +186,7 @@ public final class KotoCacheDatabase: Sendable {
         projects: [KotoProject],
         sessions: [KotoCodingSession],
         worktrees: [KotoManagedWorktree] = [],
+        harnessCatalog: KotoHarnessCatalogSnapshot? = nil,
         replaceAll: Bool
     ) throws {
         let encoder = JSONEncoder()
@@ -179,6 +195,7 @@ public final class KotoCacheDatabase: Sendable {
         let encodedProjects = try projects.map { ($0, try encoder.encode($0)) }
         let encodedSessions = try sessions.map { ($0, try encoder.encode($0)) }
         let encodedWorktrees = try worktrees.map { ($0, try encoder.encode($0)) }
+        let encodedCatalog = try harnessCatalog.map { try encoder.encode($0) }
 
         try dbQueue.write { db in
             try Self.upsertSyncMetadata(
@@ -207,6 +224,17 @@ public final class KotoCacheDatabase: Sendable {
             for (worktree, data) in encodedWorktrees {
                 try Self.upsertWorktree(worktree, payloadData: data, in: db)
             }
+
+            if let encodedCatalog {
+                try Self.upsertHarnessCatalog(payloadData: encodedCatalog, updatedAt: harnessCatalog?.updatedAt ?? now, in: db)
+            }
+        }
+    }
+
+    public func saveHarnessCatalog(_ catalog: KotoHarnessCatalogSnapshot) throws {
+        let data = try JSONEncoder().encode(catalog)
+        try dbQueue.write { db in
+            try Self.upsertHarnessCatalog(payloadData: data, updatedAt: catalog.updatedAt, in: db)
         }
     }
 
@@ -447,6 +475,23 @@ public final class KotoCacheDatabase: Sendable {
                 payloadData,
                 worktree.updatedAt,
             ]
+        )
+    }
+
+    private static func upsertHarnessCatalog(
+        payloadData: Data,
+        updatedAt: String,
+        in db: Database
+    ) throws {
+        try db.execute(
+            sql: """
+            INSERT INTO cached_harness_catalog (id, payloadJson, updatedAt)
+            VALUES ('local', ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                payloadJson = excluded.payloadJson,
+                updatedAt = excluded.updatedAt
+            """,
+            arguments: [payloadData, updatedAt]
         )
     }
 }

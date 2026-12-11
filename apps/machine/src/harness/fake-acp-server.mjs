@@ -6,6 +6,81 @@
  */
 import readline from "node:readline";
 
+const ACP_MODEL_CATALOG = [
+  {
+    id: "gemini-4-neon",
+    name: "Gemini 4 Neon",
+    thinkingLevels: [
+      { value: "low", name: "Low" },
+      { value: "medium", name: "Medium" },
+      { value: "high", name: "High" },
+      { value: "xhigh", name: "Extra" },
+    ],
+    defaultThinkingLevel: "high",
+  },
+  {
+    id: "claude-opus-5-5",
+    name: "Claude Opus 5.5",
+    thinkingLevels: [
+      { value: "low", name: "Low" },
+      { value: "medium", name: "Medium" },
+      { value: "high", name: "High" },
+    ],
+    defaultThinkingLevel: "high",
+  },
+  {
+    id: "gemini-pro-orchestrator",
+    name: "Orchestrator",
+    thinkingLevels: [],
+    defaultThinkingLevel: null,
+  },
+];
+
+function buildAvailableModels() {
+  const out = [];
+  for (const m of ACP_MODEL_CATALOG) {
+    if (m.thinkingLevels.length === 0) {
+      out.push({ modelId: m.id, name: m.name });
+    } else {
+      for (const lvl of m.thinkingLevels) {
+        out.push({ modelId: `${m.id}-${lvl.value}`, name: `${m.name} (${lvl.name})` });
+      }
+    }
+  }
+  return out;
+}
+
+function buildConfigOptionsForSession(session) {
+  const modelEntry = ACP_MODEL_CATALOG.find((m) => m.id === session.model) ?? ACP_MODEL_CATALOG[0];
+  const opts = [
+    {
+      id: "model",
+      name: "Model",
+      category: "model",
+      type: "select",
+      currentValue: modelEntry.id,
+      options: ACP_MODEL_CATALOG.map((m) => ({ value: m.id, name: m.name })),
+    },
+  ];
+  if (modelEntry.thinkingLevels.length > 0) {
+    const validThinking = modelEntry.thinkingLevels.some((t) => t.value === session.thinkingLevel)
+      ? session.thinkingLevel
+      : modelEntry.defaultThinkingLevel;
+    session.thinkingLevel = validThinking;
+    opts.push({
+      id: "thought_level",
+      name: "Thinking Level",
+      category: "thought_level",
+      type: "select",
+      currentValue: validThinking,
+      options: modelEntry.thinkingLevels,
+    });
+  } else {
+    session.thinkingLevel = null;
+  }
+  return opts;
+}
+
 const sessions = new Map();
 const activePrompts = new Map(); // sessionId -> { cancel: () => void }
 let nextSessionNum = 1;
@@ -121,6 +196,23 @@ async function handlePrompt(id, params) {
         content: {
           type: "text",
           text: `ATTACHMENTS:${JSON.stringify(summary)}`,
+        },
+      });
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+      return;
+    }
+
+    if (promptText.includes("ECHO_MODEL_STATE")) {
+      const sessionMeta = sessions.get(sessionId);
+      sendUpdate(sessionId, {
+        sessionUpdate: "agent_message_chunk",
+        content: {
+          type: "text",
+          text: JSON.stringify({
+            model: sessionMeta?.model ?? null,
+            thinkingLevel: sessionMeta?.thinkingLevel ?? null,
+            usedSetModelFallback: Boolean(sessionMeta?.usedSetModelFallback),
+          }),
         },
       });
       send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
@@ -414,26 +506,142 @@ rl.on("line", (line) => {
     }
 
     case "session/new": {
+      if (process.env.FAKE_ACP_AUTH_REQUIRED === "1") {
+        send({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32001, message: "Authentication required: please run agy login" },
+        });
+        break;
+      }
       const sessionId = `fake-acp-sess-${nextSessionNum++}`;
-      sessions.set(sessionId, {
+      const session = {
         sessionId,
         cwd: params?.cwd ?? process.cwd(),
         resumed: false,
         kotoMeta: params?._meta?.koto ?? null,
-      });
-      send({ jsonrpc: "2.0", id, result: { sessionId } });
+        model: "gemini-4-neon",
+        thinkingLevel: "high",
+        usedSetModelFallback: false,
+      };
+      sessions.set(sessionId, session);
+      const legacyMode = process.env.FAKE_ACP_LEGACY_SET_MODEL === "1";
+      const result = legacyMode
+        ? {
+            sessionId,
+            models: {
+              availableModels: ACP_MODEL_CATALOG.map((m) => ({ modelId: m.id, name: m.name })),
+              currentModelId: session.model,
+            },
+          }
+        : {
+            sessionId,
+            models: {
+              availableModels: buildAvailableModels(),
+              currentModelId: `${session.model}-${session.thinkingLevel}`,
+            },
+            configOptions: buildConfigOptionsForSession(session),
+          };
+      send({ jsonrpc: "2.0", id, result });
       break;
     }
 
     case "session/resume":
     case "session/load": {
       const sessionId = params?.sessionId;
-      sessions.set(sessionId, {
+      const prev = sessions.get(sessionId);
+      const session = {
         sessionId,
         cwd: params?.cwd ?? process.cwd(),
         resumed: true,
         kotoMeta: params?._meta?.koto ?? null,
+        model: prev?.model ?? "gemini-4-neon",
+        thinkingLevel: prev?.thinkingLevel ?? "high",
+        usedSetModelFallback: prev?.usedSetModelFallback ?? false,
+      };
+      sessions.set(sessionId, session);
+      const legacyMode = process.env.FAKE_ACP_LEGACY_SET_MODEL === "1";
+      send({
+        jsonrpc: "2.0",
+        id,
+        result: legacyMode
+          ? {
+              models: {
+                availableModels: ACP_MODEL_CATALOG.map((m) => ({ modelId: m.id, name: m.name })),
+                currentModelId: session.model,
+              },
+            }
+          : {
+              models: {
+                availableModels: buildAvailableModels(),
+                currentModelId: session.thinkingLevel
+                  ? `${session.model}-${session.thinkingLevel}`
+                  : session.model,
+              },
+              configOptions: buildConfigOptionsForSession(session),
+            },
       });
+      break;
+    }
+
+    case "session/set_config_option": {
+      if (process.env.FAKE_ACP_LEGACY_SET_MODEL === "1") {
+        send({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32601, message: "Method not found: session/set_config_option" },
+        });
+        break;
+      }
+      const session = sessions.get(params?.sessionId);
+      if (!session) {
+        send({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32000, message: "Unknown session" },
+        });
+        break;
+      }
+      if (params?.configId === "model" && typeof params?.value === "string") {
+        session.model = params.value;
+        const modelEntry = ACP_MODEL_CATALOG.find((m) => m.id === session.model);
+        if (modelEntry) {
+          if (!modelEntry.thinkingLevels.some((t) => t.value === session.thinkingLevel)) {
+            session.thinkingLevel = modelEntry.defaultThinkingLevel;
+          }
+        }
+      } else if (params?.configId === "thought_level" && typeof params?.value === "string") {
+        session.thinkingLevel = params.value;
+      }
+      const configOptions = buildConfigOptionsForSession(session);
+      sendUpdate(session.sessionId, {
+        sessionUpdate: "config_option_update",
+        configOptions,
+      });
+      send({ jsonrpc: "2.0", id, result: { configOptions } });
+      break;
+    }
+
+    case "session/set_model": {
+      const session = sessions.get(params?.sessionId);
+      if (!session) {
+        send({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32000, message: "Unknown session" },
+        });
+        break;
+      }
+      if (typeof params?.modelId === "string" && params.modelId.length > 0) {
+        session.model = params.modelId;
+        session.usedSetModelFallback = true;
+      }
+      send({ jsonrpc: "2.0", id, result: {} });
+      break;
+    }
+
+    case "session/close": {
+      sessions.delete(params?.sessionId);
       send({ jsonrpc: "2.0", id, result: {} });
       break;
     }

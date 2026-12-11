@@ -2,6 +2,9 @@ import type {
   AttachmentKind,
   HarnessCapabilities,
   HarnessId,
+  HarnessModelInfo,
+  HarnessProbeStatus,
+  HarnessThinkingOption,
   InteractionMode,
   JsonObject,
   JsonValue,
@@ -83,13 +86,51 @@ export type HarnessPermissionHandler = (
   request: HarnessPermissionRequest,
 ) => Promise<HarnessPermissionDecision>;
 
+export interface HarnessProbeOptions {
+  readonly timeoutMs?: number;
+  readonly cwd?: string;
+}
+
+export interface HarnessProbeResult {
+  readonly status: HarnessProbeStatus;
+  readonly statusMessage?: string;
+  readonly installHint?: string;
+  readonly resolvedCliPath?: string;
+  readonly version?: string;
+  readonly models: readonly HarnessModelInfo[];
+  readonly detectedDefaultModel?: string;
+  readonly detectedDefaultThinkingLevel?: string;
+  readonly capabilities: HarnessCapabilities;
+}
+
+export interface HarnessSessionModelConfigState {
+  readonly model?: string;
+  readonly thinkingLevel?: string;
+  readonly availableThinkingLevels?: readonly HarnessThinkingOption[];
+}
+
+export interface HarnessUpdateSessionConfigInput {
+  readonly sessionId: string;
+  readonly harnessSessionId: string;
+  readonly model?: string;
+  readonly thinkingLevel?: string;
+}
+
+export interface HarnessRuntimeConfigOverride {
+  readonly cliPath?: string;
+  readonly cliArgs?: readonly string[];
+}
+
 export interface HarnessCreateSessionInput {
   readonly sessionId: string;
   readonly cwd: string;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: InteractionMode;
+  readonly model?: string;
+  readonly thinkingLevel?: string;
   readonly onProcessExit?: (error: Error) => void;
   readonly onPermissionRequest?: HarnessPermissionHandler;
+  readonly onModelConfigUpdate?: (update: HarnessSessionModelConfigState) => void;
 }
 
 export interface HarnessResumeSessionInput {
@@ -98,14 +139,20 @@ export interface HarnessResumeSessionInput {
   readonly cwd: string;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: InteractionMode;
+  readonly model?: string;
+  readonly thinkingLevel?: string;
   readonly onProcessExit?: (error: Error) => void;
   readonly onPermissionRequest?: HarnessPermissionHandler;
+  readonly onModelConfigUpdate?: (update: HarnessSessionModelConfigState) => void;
 }
 
 export interface HarnessSessionHandle {
   readonly harnessId: HarnessId;
   readonly harnessSessionId: string;
   readonly capabilities: HarnessCapabilities;
+  readonly model?: string;
+  readonly thinkingLevel?: string;
+  readonly availableThinkingLevels?: readonly HarnessThinkingOption[];
 }
 
 export interface HarnessExternalSessionInfo {
@@ -132,6 +179,8 @@ export interface HarnessPromptInput {
   readonly attachments?: readonly HarnessPromptAttachment[];
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: InteractionMode;
+  readonly model?: string;
+  readonly thinkingLevel?: string;
 }
 
 export interface HarnessPlanUpdate {
@@ -174,10 +223,15 @@ export interface HarnessPromptResult {
 export interface HarnessAdapter {
   readonly harnessId: HarnessId;
   getDefaultCapabilities(): HarnessCapabilities;
+  configureRuntime?(config: HarnessRuntimeConfigOverride): void;
+  probe?(options?: HarnessProbeOptions): Promise<HarnessProbeResult>;
   createSession(input: HarnessCreateSessionInput): Promise<HarnessSessionHandle>;
   resumeSession(input: HarnessResumeSessionInput): Promise<HarnessSessionHandle>;
   loadSession?(input: HarnessResumeSessionInput): Promise<HarnessSessionHandle>;
   listSessions?(cwd?: string): Promise<readonly HarnessExternalSessionInfo[]>;
+  updateSessionConfig?(
+    input: HarnessUpdateSessionConfigInput,
+  ): Promise<HarnessSessionModelConfigState>;
   prompt(
     input: HarnessPromptInput,
     callbacks: HarnessPromptCallbacks,

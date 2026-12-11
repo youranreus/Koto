@@ -7,16 +7,28 @@ import {
   runtimeModeSchema,
 } from "./enums.ts";
 import { eventFrameSchema } from "./frames.ts";
+import {
+  HARNESS_IDS,
+  type HarnessCapabilities,
+  type HarnessId,
+  harnessCapabilitiesSchema,
+  harnessIdSchema,
+  harnessThinkingOptionSchema,
+} from "./harness.ts";
 import { jsonObjectSchema, jsonValueSchema } from "./json.ts";
 import { sessionCreateWorktreeSpecSchema } from "./worktree.ts";
+
+export {
+  HARNESS_IDS,
+  type HarnessCapabilities,
+  type HarnessId,
+  harnessCapabilitiesSchema,
+  harnessIdSchema,
+};
 
 const nonEmptyString = z.string().min(1);
 const isoTimestamp = z.iso.datetime();
 const nonNegativeInt = z.number().int().nonnegative();
-
-export const HARNESS_IDS = ["antigravity", "codex", "claude", "acp"] as const;
-export const harnessIdSchema = z.enum(HARNESS_IDS);
-export type HarnessId = z.infer<typeof harnessIdSchema>;
 
 export const SESSION_ORIGINS = ["user", "mind", "handoff"] as const;
 export const sessionOriginSchema = z.enum(SESSION_ORIGINS);
@@ -118,22 +130,6 @@ export const SESSION_EPHEMERAL_EVENT_TYPES = [
 export const sessionEphemeralEventTypeSchema = z.enum(SESSION_EPHEMERAL_EVENT_TYPES);
 export type SessionEphemeralEventType = z.infer<typeof sessionEphemeralEventTypeSchema>;
 
-export const harnessCapabilitiesSchema = z.object({
-  resumeSession: z.boolean(),
-  loadSession: z.boolean(),
-  listSessions: z.boolean(),
-  cancelTurn: z.boolean(),
-  steerTurn: z.boolean(),
-  requestPermission: z.boolean(),
-  thinkingStream: z.boolean(),
-  planStream: z.boolean(),
-  diffStream: z.boolean(),
-  imageInput: z.boolean(),
-  embeddedContext: z.boolean(),
-  rewindCheckpoint: z.boolean(),
-});
-export type HarnessCapabilities = z.infer<typeof harnessCapabilitiesSchema>;
-
 export const handoffSourceSummarySchema = z.object({
   sessionId: nonEmptyString,
   harnessId: harnessIdSchema,
@@ -158,6 +154,9 @@ export const codingSessionSchema = z.object({
   status: codingSessionStatusSchema,
   runtimeMode: runtimeModeSchema,
   interactionMode: interactionModeSchema,
+  model: nonEmptyString.optional(),
+  thinkingLevel: nonEmptyString.optional(),
+  availableThinkingLevels: z.array(harnessThinkingOptionSchema).optional(),
   origin: sessionOriginSchema,
   handoffFromSessionId: nonEmptyString.optional(),
   handoffSource: handoffSourceSummarySchema.optional(),
@@ -181,6 +180,8 @@ export const sessionTurnSchema = z.object({
   attachments: z.array(attachmentMetadataSchema).optional(),
   runtimeMode: runtimeModeSchema,
   interactionMode: interactionModeSchema,
+  model: nonEmptyString.optional(),
+  thinkingLevel: nonEmptyString.optional(),
   clientActionId: nonEmptyString.optional(),
   stopReason: nonEmptyString.optional(),
   errorMessage: nonEmptyString.optional(),
@@ -453,6 +454,9 @@ export const sessionStrategyUpdatedPayloadSchema = z.object({
   sessionId: nonEmptyString,
   runtimeMode: runtimeModeSchema,
   interactionMode: interactionModeSchema,
+  model: nonEmptyString.optional(),
+  thinkingLevel: nonEmptyString.optional(),
+  availableThinkingLevels: z.array(harnessThinkingOptionSchema).optional(),
 });
 export type SessionStrategyUpdatedPayload = z.infer<typeof sessionStrategyUpdatedPayloadSchema>;
 
@@ -516,6 +520,8 @@ export const sessionCreateParamsSchema = z.object({
   title: nonEmptyString.optional(),
   runtimeMode: runtimeModeSchema.optional(),
   interactionMode: interactionModeSchema.optional(),
+  model: nonEmptyString.optional(),
+  thinkingLevel: nonEmptyString.optional(),
   origin: sessionOriginSchema.optional(),
   handoffFromSessionId: nonEmptyString.optional(),
   worktreeId: nonEmptyString.optional(),
@@ -567,6 +573,8 @@ export const sessionPromptParamsSchema = z.object({
   attachmentIds: z.array(nonEmptyString).max(ATTACHMENT_MAX_PER_MESSAGE).optional(),
   runtimeMode: runtimeModeSchema.optional(),
   interactionMode: interactionModeSchema.optional(),
+  model: nonEmptyString.optional(),
+  thinkingLevel: nonEmptyString.optional(),
 });
 export type SessionPromptParams = z.infer<typeof sessionPromptParamsSchema>;
 
@@ -637,6 +645,8 @@ export const sessionStrategyUpdateParamsSchema = z.object({
   sessionId: nonEmptyString,
   runtimeMode: runtimeModeSchema.optional(),
   interactionMode: interactionModeSchema.optional(),
+  model: nonEmptyString.optional(),
+  thinkingLevel: nonEmptyString.optional(),
 });
 export type SessionStrategyUpdateParams = z.infer<typeof sessionStrategyUpdateParamsSchema>;
 
@@ -655,6 +665,8 @@ export const sessionHandoffParamsSchema = z.object({
   title: nonEmptyString.optional(),
   runtimeMode: runtimeModeSchema.optional(),
   interactionMode: interactionModeSchema.optional(),
+  model: nonEmptyString.optional(),
+  thinkingLevel: nonEmptyString.optional(),
   origin: sessionOriginSchema.optional(),
   worktreeId: nonEmptyString.optional(),
   createWorktree: sessionCreateWorktreeSpecSchema.optional(),

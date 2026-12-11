@@ -1,10 +1,14 @@
 import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
 import {
   type CanUseTool,
+  type EffortLevel as ClaudeSdkEffortLevel,
+  type ModelInfo as ClaudeSdkModelInfo,
   type Options as ClaudeSdkOptions,
   type PermissionMode as ClaudeSdkPermissionMode,
   type PermissionResult as ClaudeSdkPermissionResult,
   type Query as ClaudeSdkQuery,
+  type ThinkingConfig as ClaudeSdkThinkingConfig,
   query as defaultClaudeQuery,
   type SDKMessage,
   type SDKResultError,
@@ -14,7 +18,10 @@ import {
 import {
   type HarnessCapabilities,
   type HarnessId,
+  type HarnessModelInfo,
   harnessCapabilitiesSchema,
+  harnessModelInfoSchema,
+  harnessThinkingOptionSchema,
   type InteractionMode,
   type JsonValue,
   type RuntimeMode,
@@ -29,14 +36,26 @@ import {
   type HarnessPermissionDecision,
   type HarnessPermissionHandler,
   type HarnessPermissionRequest,
+  type HarnessProbeOptions,
+  type HarnessProbeResult,
   HarnessProcessCrashError,
   type HarnessPromptCallbacks,
   type HarnessPromptInput,
   type HarnessPromptResult,
   type HarnessResumeSessionInput,
+  type HarnessRuntimeConfigOverride,
   type HarnessSessionHandle,
+  type HarnessSessionModelConfigState,
+  type HarnessUpdateSessionConfigInput,
 } from "./adapter.ts";
-import { asRecord, buildStandardApprovalOptions, formatAttachmentFallbackNote } from "./shared.ts";
+import {
+  asRecord,
+  buildStandardApprovalOptions,
+  formatAttachmentFallbackNote,
+  formatThinkingLevelLabel,
+  isAuthErrorMessage,
+  resolveExecutablePath,
+} from "./shared.ts";
 
 export type ClaudeQueryFn = (params: {
   prompt: string | AsyncIterable<SDKUserMessage>;
@@ -48,6 +67,7 @@ export interface ClaudeHarnessAdapterOptions {
   readonly queryFn?: ClaudeQueryFn;
   readonly getEnv?: () => NodeJS.ProcessEnv;
   readonly model?: string;
+  readonly cliPath?: string;
   readonly promptTimeoutMs?: number;
 }
 
@@ -127,6 +147,8 @@ interface ActiveClaudeSession {
   readonly cwd: string;
   runtimeMode: RuntimeMode;
   interactionMode: InteractionMode;
+  model?: string;
+  thinkingLevel?: string;
   appliedPermissionMode: ClaudeSdkPermissionMode;
   appliedAllowDangerouslySkipPermissions: boolean;
   readonly capabilities: HarnessCapabilities;
@@ -381,6 +403,77 @@ function extractTokenUsageFromResult(
   };
 }
 
+const CLAUDE_EFFORT_LEVELS = new Set<string>(["low", "medium", "high", "xhigh", "max"]);
+
+function isClaudeEffortLevel(value: string): value is ClaudeSdkEffortLevel {
+  return CLAUDE_EFFORT_LEVELS.has(value);
+}
+
+export function deriveClaudeThinkingOptions(thinkingLevel?: string): {
+  readonly thinking?: ClaudeSdkThinkingConfig;
+  readonly effort?: ClaudeSdkEffortLevel;
+} {
+  if (thinkingLevel === undefined || thinkingLevel.trim().length === 0) {
+    return {};
+  }
+  const normalized = thinkingLevel.trim().toLowerCase();
+  if (normalized === "off" || normalized === "disabled" || normalized === "none") {
+    return { thinking: { type: "disabled" } };
+  }
+  if (normalized === "adaptive") {
+    return { thinking: { type: "adaptive" } };
+  }
+  if (isClaudeEffortLevel(normalized)) {
+    return {
+      thinking: { type: "adaptive" },
+      effort: normalized,
+    };
+  }
+  return {};
+}
+
+function normalizeClaudeModelInfo(raw: ClaudeSdkModelInfo, index: number): HarnessModelInfo | null {
+  const id = raw.value?.trim();
+  if (!id) {
+    return null;
+  }
+
+  const rawEfforts = Array.isArray(raw.supportedEffortLevels) ? raw.supportedEffortLevels : [];
+  const supportedThinkingLevels = rawEfforts
+    .filter((lvl): lvl is ClaudeSdkEffortLevel => typeof lvl === "string" && lvl.length > 0)
+    .map((lvl) =>
+      harnessThinkingOptionSchema.parse({
+        value: lvl,
+        label: formatThinkingLevelLabel(lvl),
+      }),
+    );
+
+  if (supportedThinkingLevels.length === 0 && raw.supportsAdaptiveThinking === true) {
+    supportedThinkingLevels.push(
+      harnessThinkingOptionSchema.parse({ value: "adaptive", label: "Adaptive" }),
+    );
+  }
+
+  const defaultThinkingLevel =
+    supportedThinkingLevels.find((lvl) => lvl.value === "high")?.value ??
+    supportedThinkingLevels.find((lvl) => lvl.value === "medium")?.value ??
+    supportedThinkingLevels[0]?.value;
+
+  return harnessModelInfoSchema.parse({
+    id,
+    name: raw.displayName?.trim() || id,
+    ...(typeof raw.description === "string" && raw.description.length > 0
+      ? { description: raw.description }
+      : {}),
+    isDefault: index === 0,
+    supportedThinkingLevels,
+    ...(defaultThinkingLevel !== undefined ? { defaultThinkingLevel } : {}),
+    ...(raw.supportsAdaptiveThinking !== undefined
+      ? { supportsAdaptiveThinking: raw.supportsAdaptiveThinking }
+      : {}),
+  });
+}
+
 /**
  * Native Claude Code HarnessAdapter powered by `@anthropic-ai/claude-agent-sdk`
  * using streaming input mode so a single session keeps one live CLI subprocess
@@ -393,6 +486,8 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
   private readonly queryFn: ClaudeQueryFn;
   private readonly getEnv: () => NodeJS.ProcessEnv;
   private readonly model?: string;
+  private readonly defaultCliPath?: string;
+  private cliPath?: string;
   private readonly promptTimeoutMs: number;
 
   private readonly sessions = new Map<string, ActiveClaudeSession>();
@@ -404,11 +499,158 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
     if (options.model !== undefined) {
       this.model = options.model;
     }
+    if (options.cliPath !== undefined) {
+      this.defaultCliPath = options.cliPath;
+      this.cliPath = options.cliPath;
+    }
     this.promptTimeoutMs = options.promptTimeoutMs ?? 0;
+  }
+
+  configureRuntime(config: HarnessRuntimeConfigOverride): void {
+    const nextPath = config.cliPath ?? this.defaultCliPath;
+    if (nextPath !== undefined) {
+      this.cliPath = nextPath;
+    } else {
+      delete this.cliPath;
+    }
   }
 
   getDefaultCapabilities(): HarnessCapabilities {
     return createDefaultClaudeCapabilities();
+  }
+
+  async probe(options?: HarnessProbeOptions): Promise<HarnessProbeResult> {
+    const env = this.getEnv();
+    const timeoutMs = options?.timeoutMs ?? 12_000;
+    const capabilities = this.getDefaultCapabilities();
+
+    let resolvedCliPath: string | undefined;
+    if (this.cliPath !== undefined) {
+      resolvedCliPath = resolveExecutablePath(this.cliPath, env);
+      if (resolvedCliPath === undefined) {
+        return {
+          status: "not_installed",
+          statusMessage: `Configured Claude Code executable "${this.cliPath}" was not found`,
+          installHint: "npm install -g @anthropic-ai/claude-code",
+          models: [],
+          capabilities,
+        };
+      }
+    } else if (this.queryFn === defaultClaudeQuery) {
+      resolvedCliPath = resolveExecutablePath("claude", env);
+      if (resolvedCliPath === undefined) {
+        return {
+          status: "not_installed",
+          statusMessage: 'Executable "claude" was not found in PATH',
+          installHint: "npm install -g @anthropic-ai/claude-code",
+          models: [],
+          capabilities,
+        };
+      }
+    }
+
+    const inputQueue = new AsyncPushQueue<SDKUserMessage>();
+    const abortController = new AbortController();
+    let stderrTail = "";
+    let sdkQuery: ClaudeSdkQuery | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    try {
+      const sdkOptions: ClaudeSdkOptions = {
+        cwd: options?.cwd ?? tmpdir(),
+        env,
+        persistSession: false,
+        abortController,
+        ...(this.cliPath !== undefined ? { pathToClaudeCodeExecutable: this.cliPath } : {}),
+        stderr: (chunk: string) => {
+          stderrTail += chunk;
+          if (stderrTail.length > MAX_STDERR_TAIL_BYTES) {
+            stderrTail = stderrTail.slice(-MAX_STDERR_TAIL_BYTES);
+          }
+        },
+      };
+
+      sdkQuery = this.queryFn({
+        prompt: inputQueue,
+        options: sdkOptions,
+      });
+
+      const rawModels = await Promise.race([
+        sdkQuery.supportedModels(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            reject(new Error(`Claude Code model probe timed out after ${timeoutMs}ms`));
+          }, timeoutMs);
+          timer.unref();
+        }),
+      ]);
+
+      const models: HarnessModelInfo[] = [];
+      for (let i = 0; i < rawModels.length; i += 1) {
+        const entry = rawModels[i];
+        if (entry === undefined) {
+          continue;
+        }
+        const normalized = normalizeClaudeModelInfo(entry, i);
+        if (normalized !== null) {
+          models.push(normalized);
+        }
+      }
+
+      const defaultEntry = models.find((m) => m.isDefault) ?? models[0];
+      return {
+        status: "ready",
+        ...(resolvedCliPath !== undefined ? { resolvedCliPath } : {}),
+        models,
+        ...(defaultEntry !== undefined ? { detectedDefaultModel: defaultEntry.id } : {}),
+        ...(defaultEntry?.defaultThinkingLevel !== undefined
+          ? { detectedDefaultThinkingLevel: defaultEntry.defaultThinkingLevel }
+          : {}),
+        capabilities,
+      };
+    } catch (err) {
+      const rawMessage = err instanceof Error ? err.message : String(err);
+      const combined =
+        stderrTail.trim().length > 0 ? `${rawMessage} (${stderrTail.trim()})` : rawMessage;
+      if (/ENOENT|not found|cannot find/i.test(combined)) {
+        return {
+          status: "not_installed",
+          statusMessage: combined,
+          installHint: "npm install -g @anthropic-ai/claude-code",
+          ...(resolvedCliPath !== undefined ? { resolvedCliPath } : {}),
+          models: [],
+          capabilities,
+        };
+      }
+      if (isAuthErrorMessage(combined)) {
+        return {
+          status: "not_authenticated",
+          statusMessage: combined,
+          installHint: "claude login",
+          ...(resolvedCliPath !== undefined ? { resolvedCliPath } : {}),
+          models: [],
+          capabilities,
+        };
+      }
+      return {
+        status: "error",
+        statusMessage: combined,
+        ...(resolvedCliPath !== undefined ? { resolvedCliPath } : {}),
+        models: [],
+        capabilities,
+      };
+    } finally {
+      if (timer !== null) {
+        clearTimeout(timer);
+      }
+      inputQueue.close();
+      try {
+        sdkQuery?.close();
+      } catch {
+        // ignore close errors during probe cleanup
+      }
+      abortController.abort(new Error("Claude probe finished"));
+    }
   }
 
   isSessionLoaded(sessionId: string): boolean {
@@ -421,6 +663,48 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
 
   async resumeSession(input: HarnessResumeSessionInput): Promise<HarnessSessionHandle> {
     return this.openSession(input, input.harnessSessionId, true);
+  }
+
+  async updateSessionConfig(
+    input: HarnessUpdateSessionConfigInput,
+  ): Promise<HarnessSessionModelConfigState> {
+    const session = this.sessions.get(input.sessionId);
+    if (session === undefined || !session.alive) {
+      throw new Error(`Claude session "${input.sessionId}" is not loaded`);
+    }
+    await this.applySessionModelAndThinking(session, input.model, input.thinkingLevel);
+    return {
+      ...(session.model !== undefined ? { model: session.model } : {}),
+      ...(session.thinkingLevel !== undefined ? { thinkingLevel: session.thinkingLevel } : {}),
+    };
+  }
+
+  private async applySessionModelAndThinking(
+    session: ActiveClaudeSession,
+    model?: string,
+    thinkingLevel?: string,
+  ): Promise<void> {
+    if (model !== undefined && model.length > 0 && model !== session.model) {
+      await session.sdkQuery.setModel(model);
+      session.model = model;
+    }
+
+    if (
+      thinkingLevel !== undefined &&
+      thinkingLevel.length > 0 &&
+      thinkingLevel !== session.thinkingLevel
+    ) {
+      const normalized = thinkingLevel.trim().toLowerCase();
+      if (isClaudeEffortLevel(normalized)) {
+        await session.sdkQuery.applyFlagSettings({ effortLevel: normalized });
+        session.thinkingLevel = normalized;
+      } else if (normalized === "off" || normalized === "disabled" || normalized === "none") {
+        await session.sdkQuery.applyFlagSettings({ effortLevel: null });
+        session.thinkingLevel = normalized;
+      } else if (normalized === "adaptive") {
+        session.thinkingLevel = normalized;
+      }
+    }
   }
 
   async prompt(
@@ -467,6 +751,12 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
 
     session.runtimeMode = input.runtimeMode;
     session.interactionMode = input.interactionMode;
+    if (
+      (input.model !== undefined && input.model !== session.model) ||
+      (input.thinkingLevel !== undefined && input.thinkingLevel !== session.thinkingLevel)
+    ) {
+      await this.applySessionModelAndThinking(session, input.model, input.thinkingLevel);
+    }
 
     let turn!: ActiveClaudeTurn;
     const turnPromise = new Promise<HarnessPromptResult>((resolve, reject) => {
@@ -578,6 +868,8 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         cwd: session.cwd,
         runtimeMode,
         interactionMode,
+        ...(session.model !== undefined ? { model: session.model } : {}),
+        ...(session.thinkingLevel !== undefined ? { thinkingLevel: session.thinkingLevel } : {}),
         ...(session.onProcessExit !== undefined ? { onProcessExit: session.onProcessExit } : {}),
         ...(session.sessionPermissionHandler !== undefined
           ? { onPermissionRequest: session.sessionPermissionHandler }
@@ -601,6 +893,8 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       readonly cwd: string;
       readonly runtimeMode: RuntimeMode;
       readonly interactionMode: InteractionMode;
+      readonly model?: string;
+      readonly thinkingLevel?: string;
       readonly onProcessExit?: (error: Error) => void;
       readonly onPermissionRequest?: HarnessPermissionHandler;
     },
@@ -716,6 +1010,9 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       );
     };
 
+    const effectiveModel = input.model ?? this.model;
+    const thinkingOpts = deriveClaudeThinkingOptions(input.thinkingLevel);
+
     const sdkOptions: ClaudeSdkOptions = {
       cwd: input.cwd,
       env: this.getEnv(),
@@ -723,7 +1020,10 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       persistSession: true,
       permissionMode: policy.permissionMode,
       ...(policy.allowDangerouslySkipPermissions ? { allowDangerouslySkipPermissions: true } : {}),
-      ...(this.model !== undefined ? { model: this.model } : {}),
+      ...(effectiveModel !== undefined ? { model: effectiveModel } : {}),
+      ...(thinkingOpts.thinking !== undefined ? { thinking: thinkingOpts.thinking } : {}),
+      ...(thinkingOpts.effort !== undefined ? { effort: thinkingOpts.effort } : {}),
+      ...(this.cliPath !== undefined ? { pathToClaudeCodeExecutable: this.cliPath } : {}),
       canUseTool,
       abortController,
       stderr: appendStderr,
@@ -741,6 +1041,8 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       cwd: input.cwd,
       runtimeMode: input.runtimeMode,
       interactionMode: input.interactionMode,
+      ...(effectiveModel !== undefined ? { model: effectiveModel } : {}),
+      ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
       appliedPermissionMode: policy.permissionMode,
       appliedAllowDangerouslySkipPermissions: policy.allowDangerouslySkipPermissions,
       capabilities,
@@ -765,6 +1067,8 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       harnessId: this.harnessId,
       harnessSessionId,
       capabilities,
+      ...(effectiveModel !== undefined ? { model: effectiveModel } : {}),
+      ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
     };
   }
 

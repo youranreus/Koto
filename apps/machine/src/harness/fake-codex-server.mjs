@@ -14,6 +14,48 @@
  */
 import readline from "node:readline";
 
+const FAKE_CODEX_MODELS = [
+  {
+    id: "gpt-6-luna",
+    model: "gpt-6-luna",
+    displayName: "GPT-6-Luna",
+    description: "Fast and capable default Codex model.",
+    hidden: false,
+    supportedReasoningEfforts: [
+      { reasoningEffort: "low", description: "Fast responses with lighter reasoning" },
+      { reasoningEffort: "medium", description: "Balanced speed and reasoning depth" },
+      { reasoningEffort: "high", description: "Greater reasoning depth" },
+      { reasoningEffort: "xhigh", description: "Extra high reasoning depth" },
+    ],
+    defaultReasoningEffort: "medium",
+    isDefault: true,
+  },
+  {
+    id: "gpt-5.3-codex",
+    model: "gpt-5.3-codex",
+    displayName: "GPT-5.3 Codex",
+    description: "Frontier coding model.",
+    hidden: false,
+    supportedReasoningEfforts: [
+      { reasoningEffort: "low", description: "Fast responses" },
+      { reasoningEffort: "medium", description: "Balanced reasoning" },
+      { reasoningEffort: "high", description: "Deep reasoning" },
+    ],
+    defaultReasoningEffort: "high",
+    isDefault: false,
+  },
+  {
+    id: "gpt-hidden-internal",
+    model: "gpt-hidden-internal",
+    displayName: "Hidden Internal",
+    description: "Hidden from picker.",
+    hidden: true,
+    supportedReasoningEfforts: [],
+    defaultReasoningEffort: "medium",
+    isDefault: false,
+  },
+];
+
 const threads = new Map();
 const activeTurns = new Map(); // threadId -> { turnId, cancel: () => void, steeredInputs: string[] }
 let nextThreadNum = 1;
@@ -70,6 +112,25 @@ async function runTurn(threadId, turnId, promptText, controller, turnState) {
       threadId,
       turn: { id: turnId, status: "inProgress", error: null },
     });
+
+    if (promptText.includes("ECHO_MODEL_STATE")) {
+      const threadMeta = threads.get(threadId);
+      notify("item/agentMessage/delta", {
+        threadId,
+        turnId,
+        itemId: "msg-model-state",
+        delta: JSON.stringify({
+          threadModel: threadMeta?.model ?? null,
+          turnModel: turnState.model ?? null,
+          turnEffort: turnState.effort ?? null,
+        }),
+      });
+      notify("turn/completed", {
+        threadId,
+        turn: { id: turnId, status: "completed", error: null },
+      });
+      return;
+    }
 
     if (promptText.includes("CRASH_NOW")) {
       notify("item/agentMessage/delta", {
@@ -481,8 +542,47 @@ rl.on("line", (line) => {
       break;
     }
 
+    case "account/read": {
+      if (process.env.FAKE_CODEX_AUTH_REQUIRED === "1") {
+        send({
+          jsonrpc: "2.0",
+          id,
+          result: {
+            account: null,
+            requiresOpenaiAuth: true,
+          },
+        });
+      } else {
+        send({
+          jsonrpc: "2.0",
+          id,
+          result: {
+            account: { type: "chatgpt", email: "dev@example.com", planType: "pro" },
+            requiresOpenaiAuth: true,
+          },
+        });
+      }
+      break;
+    }
+
+    case "model/list": {
+      const includeHidden = Boolean(params?.includeHidden);
+      const data = includeHidden ? FAKE_CODEX_MODELS : FAKE_CODEX_MODELS.filter((m) => !m.hidden);
+      send({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          data,
+          nextCursor: null,
+        },
+      });
+      break;
+    }
+
     case "thread/start": {
       const threadId = `fake-codex-thread-${nextThreadNum++}`;
+      const requestedModel =
+        typeof params?.model === "string" && params.model.length > 0 ? params.model : "gpt-6-luna";
       const thread = {
         id: threadId,
         cwd: params?.cwd ?? process.cwd(),
@@ -490,6 +590,7 @@ rl.on("line", (line) => {
         preview: "",
         updatedAt: Math.floor(Date.now() / 1000),
         resumed: false,
+        model: requestedModel,
       };
       threads.set(threadId, thread);
       send({
@@ -497,7 +598,7 @@ rl.on("line", (line) => {
         id,
         result: {
           thread,
-          model: "gpt-5.3-codex",
+          model: requestedModel,
           cwd: thread.cwd,
         },
       });
@@ -506,6 +607,8 @@ rl.on("line", (line) => {
 
     case "thread/resume": {
       const threadId = params?.threadId;
+      const requestedModel =
+        typeof params?.model === "string" && params.model.length > 0 ? params.model : "gpt-6-luna";
       const thread = {
         id: threadId,
         cwd: params?.cwd ?? process.cwd(),
@@ -513,6 +616,7 @@ rl.on("line", (line) => {
         preview: "",
         updatedAt: Math.floor(Date.now() / 1000),
         resumed: true,
+        model: requestedModel,
       };
       threads.set(threadId, thread);
       send({
@@ -520,7 +624,7 @@ rl.on("line", (line) => {
         id,
         result: {
           thread,
-          model: "gpt-5.3-codex",
+          model: requestedModel,
           cwd: thread.cwd,
         },
       });
@@ -569,6 +673,8 @@ rl.on("line", (line) => {
           turnId,
           cancel: () => controller.abort(),
           steeredInputs: [],
+          model: typeof params?.model === "string" ? params.model : null,
+          effort: typeof params?.effort === "string" ? params.effort : null,
         };
         activeTurns.set(threadId, turnState);
 

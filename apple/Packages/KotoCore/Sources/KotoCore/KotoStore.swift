@@ -19,6 +19,8 @@ public final class KotoStore {
     public private(set) var lastMachineSeq: Int = 0
     public private(set) var machine: KotoMachineState?
     public private(set) var machineConfig: KotoMachineConfigView?
+    public private(set) var harnessCatalog: KotoHarnessCatalogSnapshot?
+    public private(set) var isRefreshingHarnessCatalog: Bool = false
     public private(set) var projectsById: [String: KotoProject] = [:]
     public private(set) var sessionsById: [String: KotoCodingSession] = [:]
     public private(set) var worktreesById: [String: KotoManagedWorktree] = [:]
@@ -65,6 +67,32 @@ public final class KotoStore {
 
     public func worktrees(forProjectId projectId: String) -> [KotoManagedWorktree] {
         worktrees.filter { $0.projectId == projectId && $0.status == .active }
+    }
+
+    public var harnesses: [KotoHarnessCatalogEntry] {
+        harnessCatalog?.harnesses ?? []
+    }
+
+    public func harnessEntry(for harnessId: KotoHarnessId) -> KotoHarnessCatalogEntry? {
+        harnesses.first { $0.harnessId == harnessId }
+    }
+
+    public func availableThinkingLevels(for sessionId: String) -> [KotoHarnessThinkingOption] {
+        guard let session = sessionsById[sessionId] else {
+            return []
+        }
+        if let explicit = session.availableThinkingLevels {
+            return explicit
+        }
+        guard let entry = harnessEntry(for: session.harnessId) else {
+            return []
+        }
+        let targetModelId = session.model ?? entry.defaultModel ?? entry.detectedDefaultModel
+        if let targetModelId,
+           let model = entry.models.first(where: { $0.id == targetModelId }) {
+            return model.supportedThinkingLevels
+        }
+        return []
     }
 
     public func handoffSourceSession(for session: KotoCodingSession) -> KotoCodingSession? {
@@ -136,6 +164,7 @@ public final class KotoStore {
             for worktree in hydrated.worktrees {
                 self.worktreesById[worktree.worktreeId] = worktree
             }
+            self.harnessCatalog = hydrated.harnessCatalog
             self.sessionDetailsById = hydrated.sessionDetails
             self.composerDrafts = hydrated.composerDrafts
             rebuildPendingRuntimeRequestsIndex()
@@ -467,6 +496,8 @@ public final class KotoStore {
         title: String? = nil,
         runtimeMode: KotoRuntimeMode? = nil,
         interactionMode: KotoInteractionMode? = nil,
+        model: String? = nil,
+        thinkingLevel: String? = nil,
         worktreeId: String? = nil,
         createWorktree: KotoSessionCreateWorktreeSpec? = nil,
         prompt: String? = nil,
@@ -482,6 +513,8 @@ public final class KotoStore {
                 title: title,
                 runtimeMode: runtimeMode,
                 interactionMode: interactionMode,
+                model: model,
+                thinkingLevel: thinkingLevel,
                 worktreeId: worktreeId,
                 createWorktree: createWorktree,
                 prompt: prompt,
@@ -502,6 +535,8 @@ public final class KotoStore {
         title: String? = nil,
         runtimeMode: KotoRuntimeMode? = nil,
         interactionMode: KotoInteractionMode? = nil,
+        model: String? = nil,
+        thinkingLevel: String? = nil,
         origin: KotoSessionOrigin? = nil,
         worktreeId: String? = nil,
         createWorktree: KotoSessionCreateWorktreeSpec? = nil,
@@ -519,6 +554,8 @@ public final class KotoStore {
                 title: title,
                 runtimeMode: runtimeMode,
                 interactionMode: interactionMode,
+                model: model,
+                thinkingLevel: thinkingLevel,
                 origin: origin,
                 worktreeId: worktreeId,
                 createWorktree: createWorktree,
@@ -636,6 +673,8 @@ public final class KotoStore {
         attachments: [KotoAttachmentMetadata] = [],
         runtimeMode: KotoRuntimeMode? = nil,
         interactionMode: KotoInteractionMode? = nil,
+        model: String? = nil,
+        thinkingLevel: String? = nil,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoSessionPromptResult {
         let router = try requireWritableRouter()
@@ -673,7 +712,9 @@ public final class KotoStore {
                     prompt: prompt,
                     attachmentIds: attachmentIds,
                     runtimeMode: runtimeMode,
-                    interactionMode: interactionMode
+                    interactionMode: interactionMode,
+                    model: model,
+                    thinkingLevel: thinkingLevel
                 ),
                 clientActionId: clientActionId
             )
@@ -859,10 +900,53 @@ public final class KotoStore {
         }
     }
 
+    @discardableResult
+    public func fetchHarnessCatalog(
+        harnessIds: [KotoHarnessId]? = nil
+    ) async throws -> KotoHarnessCatalogSnapshot {
+        let router = try requireWritableRouter()
+        let result = try await router.fetchHarnessCatalog(
+            KotoHarnessCatalogGetParams(harnessIds: harnessIds)
+        )
+        applyHarnessCatalog(result.catalog, isPartial: harnessIds != nil && !(harnessIds?.isEmpty ?? true))
+        return harnessCatalog ?? result.catalog
+    }
+
+    @discardableResult
+    public func refreshHarnessCatalog(
+        harnessIds: [KotoHarnessId]? = nil
+    ) async throws -> KotoHarnessCatalogSnapshot {
+        let router = try requireWritableRouter()
+        isRefreshingHarnessCatalog = true
+        defer { isRefreshingHarnessCatalog = false }
+        let result = try await router.refreshHarnessCatalog(
+            KotoHarnessCatalogRefreshParams(harnessIds: harnessIds)
+        )
+        applyHarnessCatalog(result.catalog, isPartial: harnessIds != nil && !(harnessIds?.isEmpty ?? true))
+        return harnessCatalog ?? result.catalog
+    }
+
+    @discardableResult
+    public func updateMachineConfig(
+        name: String? = nil,
+        harnesses: [KotoHarnessConfigPatch]? = nil,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoMachineConfigView {
+        let router = try requireWritableRouter()
+        let result = try await router.updateMachineConfig(
+            KotoMachineConfigUpdateParams(name: name, harnesses: harnesses),
+            clientActionId: clientActionId
+        )
+        machineConfig = result.config
+        return result.config
+    }
+
     public func updateSessionStrategy(
         sessionId: String,
         runtimeMode: KotoRuntimeMode? = nil,
         interactionMode: KotoInteractionMode? = nil,
+        model: String? = nil,
+        thinkingLevel: String? = nil,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoCodingSession {
         let router = try requireWritableRouter()
@@ -870,7 +954,9 @@ public final class KotoStore {
             KotoSessionStrategyUpdateParams(
                 sessionId: sessionId,
                 runtimeMode: runtimeMode,
-                interactionMode: interactionMode
+                interactionMode: interactionMode,
+                model: model,
+                thinkingLevel: thinkingLevel
             ),
             clientActionId: clientActionId
         )
@@ -1018,6 +1104,10 @@ public final class KotoStore {
         }
         worktreesById = nextWorktrees
 
+        if let incomingCatalog = snapshot.harnessCatalog {
+            harnessCatalog = incomingCatalog
+        }
+
         if markSessionDetailsStale {
             let validSessionIds = Set(nextSessions.keys)
             for sessionId in Array(sessionDetailsById.keys) where !validSessionIds.contains(sessionId) {
@@ -1034,6 +1124,7 @@ public final class KotoStore {
             projects: snapshot.projects,
             sessions: snapshot.sessions ?? [],
             worktrees: snapshot.worktrees ?? [],
+            harnessCatalog: harnessCatalog,
             replaceAll: true
         )
     }
@@ -1093,6 +1184,10 @@ public final class KotoStore {
         case .machineStatusChanged:
             if let payload = try? KotoJSONCodec.decode(KotoMachineStatusChangedPayload.self, from: frame.payload) {
                 machine = payload.machine
+            }
+        case .harnessCatalogUpdated:
+            if let payload = try? KotoJSONCodec.decode(KotoHarnessCatalogUpdatedPayload.self, from: frame.payload) {
+                applyHarnessCatalog(payload.catalog, isPartial: false)
             }
         case .sessionCreated:
             if let payload = try? KotoJSONCodec.decode(KotoSessionCreatedPayload.self, from: frame.payload) {
@@ -1754,6 +1849,13 @@ public final class KotoStore {
                 return
             }
             if let existing = sessionsById[detail.sessionId] {
+                let updatedThinkingLevels = payload.availableThinkingLevels ?? existing.availableThinkingLevels
+                let updatedThinkingLevel: String?
+                if let levels = payload.availableThinkingLevels, levels.isEmpty {
+                    updatedThinkingLevel = nil
+                } else {
+                    updatedThinkingLevel = payload.thinkingLevel ?? existing.thinkingLevel
+                }
                 let updatedSession = KotoCodingSession(
                     sessionId: existing.sessionId,
                     projectId: existing.projectId,
@@ -1768,6 +1870,9 @@ public final class KotoStore {
                     status: existing.status,
                     runtimeMode: payload.runtimeMode,
                     interactionMode: payload.interactionMode,
+                    model: payload.model ?? existing.model,
+                    thinkingLevel: updatedThinkingLevel,
+                    availableThinkingLevels: updatedThinkingLevels,
                     origin: existing.origin,
                     handoffFromSessionId: existing.handoffFromSessionId,
                     handoffSource: existing.handoffSource,
@@ -1792,7 +1897,9 @@ public final class KotoStore {
                     timestamp: frame.timestamp,
                     kind: .strategyUpdated(
                         runtimeMode: payload.runtimeMode,
-                        interactionMode: payload.interactionMode
+                        interactionMode: payload.interactionMode,
+                        model: payload.model,
+                        thinkingLevel: payload.thinkingLevel
                     )
                 )
             )
@@ -1821,6 +1928,29 @@ public final class KotoStore {
     }
 
     // MARK: - Helpers
+
+    private func applyHarnessCatalog(_ incoming: KotoHarnessCatalogSnapshot, isPartial: Bool) {
+        if isPartial, let existing = harnessCatalog {
+            var merged = existing.harnesses
+            for entry in incoming.harnesses {
+                if let idx = merged.firstIndex(where: { $0.harnessId == entry.harnessId }) {
+                    merged[idx] = entry
+                } else {
+                    merged.append(entry)
+                }
+            }
+            let next = KotoHarnessCatalogSnapshot(
+                harnesses: merged,
+                updatedAt: incoming.updatedAt,
+                fromCache: incoming.fromCache
+            )
+            harnessCatalog = next
+            try? cache?.saveHarnessCatalog(next)
+        } else {
+            harnessCatalog = incoming
+            try? cache?.saveHarnessCatalog(incoming)
+        }
+    }
 
     private func requireWritableRouter() throws -> ConnectionRouter {
         guard !isReadOnly, let router else {

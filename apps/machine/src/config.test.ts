@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { applyRpcConfigPatch, loadOrCreateMachineConfig } from "./config.ts";
+import { applyRpcConfigPatch, loadOrCreateMachineConfig, toMachineConfigView } from "./config.ts";
 import {
   assertSufficientDiskSpace,
   ensureExclusiveSecretFile,
@@ -77,6 +77,112 @@ describe("machine directories, config isolation, and disk guard", () => {
     const renamed = applyRpcConfigPatch(paths.configPath, config, { name: "Studio Mac" });
     expect(renamed.name).toBe("Studio Mac");
     expect(JSON.parse(readFileSync(paths.configPath, "utf8")).name).toBe("Studio Mac");
+  });
+
+  it("persists local harness enabled switches, custom CLI path/args, and default model/thinking while preserving ADR-0005 guardrails", () => {
+    const home = makeTempHome();
+    const paths = resolveMachinePaths(home);
+    ensureMachineDirectories(paths);
+    const initial = loadOrCreateMachineConfig(paths.configPath);
+
+    expect(initial.harnesses.antigravity.enabled).toBe(true);
+    expect(initial.harnesses.codex.enabled).toBe(true);
+    expect(initial.harnesses.claude.enabled).toBe(true);
+    expect(initial.harnesses.acp.enabled).toBe(true);
+
+    // Updating harness settings succeeds and persists across reload
+    const updated = applyRpcConfigPatch(paths.configPath, initial, {
+      harnesses: [
+        {
+          harnessId: "codex",
+          enabled: false,
+          cliPath: "/opt/homebrew/bin/codex",
+          defaultModel: "gpt-6-luna",
+          defaultThinkingLevel: "high",
+        },
+        {
+          harnessId: "acp",
+          enabled: true,
+          cliPath: "/usr/local/bin/cursor-agent",
+          cliArgs: ["acp"],
+          defaultModel: "claude-opus-5-5",
+          defaultThinkingLevel: "medium",
+        },
+      ],
+    });
+
+    expect(updated.harnesses.codex).toEqual({
+      harnessId: "codex",
+      enabled: false,
+      cliPath: "/opt/homebrew/bin/codex",
+      defaultModel: "gpt-6-luna",
+      defaultThinkingLevel: "high",
+    });
+    expect(updated.harnesses.acp).toEqual({
+      harnessId: "acp",
+      enabled: true,
+      cliPath: "/usr/local/bin/cursor-agent",
+      cliArgs: ["acp"],
+      defaultModel: "claude-opus-5-5",
+      defaultThinkingLevel: "medium",
+    });
+
+    const reloaded = loadOrCreateMachineConfig(paths.configPath);
+    expect(reloaded.harnesses.codex).toEqual(updated.harnesses.codex);
+    expect(reloaded.harnesses.acp).toEqual(updated.harnesses.acp);
+    expect(toMachineConfigView(reloaded).harnesses).toHaveLength(4);
+
+    // Empty strings / empty args clear overrides cleanly
+    const cleared = applyRpcConfigPatch(paths.configPath, reloaded, {
+      harnesses: [
+        {
+          harnessId: "codex",
+          enabled: true,
+          cliPath: "   ",
+          defaultModel: "",
+          defaultThinkingLevel: "",
+        },
+        {
+          harnessId: "acp",
+          cliArgs: [],
+        },
+      ],
+    });
+    expect(cleared.harnesses.codex).toEqual({
+      harnessId: "codex",
+      enabled: true,
+    });
+    expect(cleared.harnesses.acp.cliArgs).toBeUndefined();
+    expect(cleared.harnesses.acp.cliPath).toBe("/usr/local/bin/cursor-agent");
+
+    // Combined patch touching any protected security key is strictly rejected atomically
+    for (const [key, value] of [
+      ["localCeiling", "auto-dispatch"],
+      ["maxRuntimeMode", "full-access"],
+      ["mindMaxRuntimeMode", "auto"],
+      ["allowRemoteTerminal", true],
+    ] as const) {
+      expect(() =>
+        applyRpcConfigPatch(paths.configPath, cleared, {
+          [key]: value,
+          harnesses: [{ harnessId: "claude", enabled: false }],
+        }),
+      ).toThrow(/strictly read-only over RPC/);
+    }
+
+    const afterRejected = loadOrCreateMachineConfig(paths.configPath);
+    expect(afterRejected.harnesses.claude.enabled).toBe(true);
+    expect(afterRejected.localCeiling).toBe("read-only");
+    expect(afterRejected.maxRuntimeMode).toBe("approval-required");
+    expect(afterRejected.mindMaxRuntimeMode).toBe("approval-required");
+    expect(afterRejected.allowRemoteTerminal).toBe(false);
+
+    // Unknown nested key inside harness patch is rejected
+    expect(() =>
+      applyRpcConfigPatch(paths.configPath, cleared, {
+        harnesses: [{ harnessId: "claude", maxRuntimeMode: "full-access" }],
+      }),
+    ).toThrow();
   });
 
   it("creates cold-start secrets exclusively without overwriting existing content", () => {

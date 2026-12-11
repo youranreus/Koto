@@ -19,7 +19,12 @@ public enum TranscriptEntryKind: Codable, Sendable, Equatable {
     case toolCall(KotoToolCallSummary)
     case runtimeRequest(KotoRuntimeRequest)
     case turnStatus(status: KotoTurnStatus, stopReason: String?, errorMessage: String?)
-    case strategyUpdated(runtimeMode: KotoRuntimeMode, interactionMode: KotoInteractionMode)
+    case strategyUpdated(
+        runtimeMode: KotoRuntimeMode,
+        interactionMode: KotoInteractionMode,
+        model: String? = nil,
+        thinkingLevel: String? = nil
+    )
     case handoffReceived(KotoHandoffBrief)
     case harnessLifecycle(event: KotoSessionEventType, harnessId: KotoHarnessId, reason: String?)
 }
@@ -143,6 +148,7 @@ public struct CachedHydrationState: Sendable, Equatable {
     public let projects: [KotoProject]
     public let sessions: [KotoCodingSession]
     public let worktrees: [KotoManagedWorktree]
+    public let harnessCatalog: KotoHarnessCatalogSnapshot?
     public let sessionDetails: [String: SessionDetailState]
     public let composerDrafts: [String: String]
 
@@ -153,6 +159,7 @@ public struct CachedHydrationState: Sendable, Equatable {
         projects: [KotoProject] = [],
         sessions: [KotoCodingSession] = [],
         worktrees: [KotoManagedWorktree] = [],
+        harnessCatalog: KotoHarnessCatalogSnapshot? = nil,
         sessionDetails: [String: SessionDetailState] = [:],
         composerDrafts: [String: String] = [:]
     ) {
@@ -162,6 +169,7 @@ public struct CachedHydrationState: Sendable, Equatable {
         self.projects = projects
         self.sessions = sessions
         self.worktrees = worktrees
+        self.harnessCatalog = harnessCatalog
         self.sessionDetails = sessionDetails
         self.composerDrafts = composerDrafts
     }

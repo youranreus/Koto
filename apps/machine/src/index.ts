@@ -14,12 +14,15 @@ export {
 } from "./attachment-manager.ts";
 export {
   applyRpcConfigPatch,
+  createDefaultHarnessConfigs,
   createDefaultMachineConfig,
   DEFAULT_DRAIN_TIMEOUT_MS,
   loadOrCreateMachineConfig,
   type MachineConfig,
+  type MachineHarnessConfigs,
   PROTECTED_CONFIG_KEYS,
   saveMachineConfig,
+  toMachineConfigView,
 } from "./config.ts";
 export {
   MACHINE_DAEMON_CAPABILITIES,
@@ -69,15 +72,26 @@ export {
   type HarnessPermissionOption,
   type HarnessPermissionRequest,
   type HarnessPlanUpdate,
+  type HarnessProbeOptions,
+  type HarnessProbeResult,
   HarnessProcessCrashError,
   type HarnessPromptCallbacks,
   type HarnessPromptInput,
   type HarnessPromptResult,
   type HarnessResumeSessionInput,
+  type HarnessRuntimeConfigOverride,
   type HarnessSessionHandle,
+  type HarnessSessionModelConfigState,
   type HarnessTelemetryUpdate,
   type HarnessToolCallUpdate,
+  type HarnessUpdateSessionConfigInput,
 } from "./harness/adapter.ts";
+export {
+  DEFAULT_HARNESS_PROBE_TIMEOUT_MS,
+  HarnessCatalogManager,
+  type HarnessCatalogManagerOptions,
+  type ResolvedSessionModelDefaults,
+} from "./harness/catalog-manager.ts";
 export {
   type ClaudeDerivedPolicy,
   ClaudeHarnessAdapter,

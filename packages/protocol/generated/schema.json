@@ -139,6 +139,12 @@
           "minLength": 1,
           "type": "string"
         },
+        "availableThinkingLevels": {
+          "items": {
+            "$ref": "#/$defs/HarnessThinkingOption"
+          },
+          "type": "array"
+        },
         "branch": {
           "minLength": 1,
           "type": "string"
@@ -184,6 +190,10 @@
           "minLength": 1,
           "type": "string"
         },
+        "model": {
+          "minLength": 1,
+          "type": "string"
+        },
         "origin": {
           "$ref": "#/$defs/SessionOrigin"
         },
@@ -215,6 +225,10 @@
         },
         "status": {
           "$ref": "#/$defs/CodingSessionStatus"
+        },
+        "thinkingLevel": {
+          "minLength": 1,
+          "type": "string"
         },
         "title": {
           "minLength": 1,
@@ -803,6 +817,273 @@
       ],
       "type": "object"
     },
+    "HarnessCatalogEntry": {
+      "$id": "#/$defs/HarnessCatalogEntry",
+      "additionalProperties": false,
+      "properties": {
+        "capabilities": {
+          "$ref": "#/$defs/HarnessCapabilities"
+        },
+        "cliArgs": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "cliPath": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "defaultModel": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "defaultThinkingLevel": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "detectedDefaultModel": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "detectedDefaultThinkingLevel": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "displayName": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "fromCache": {
+          "type": "boolean"
+        },
+        "harnessId": {
+          "$ref": "#/$defs/HarnessId"
+        },
+        "installHint": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "models": {
+          "items": {
+            "$ref": "#/$defs/HarnessModelInfo"
+          },
+          "type": "array"
+        },
+        "probedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "resolvedCliPath": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/HarnessProbeStatus"
+        },
+        "statusMessage": {
+          "type": "string"
+        },
+        "version": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "harnessId",
+        "displayName",
+        "enabled",
+        "status",
+        "models",
+        "capabilities"
+      ],
+      "type": "object"
+    },
+    "HarnessCatalogGetParams": {
+      "$id": "#/$defs/HarnessCatalogGetParams",
+      "additionalProperties": false,
+      "properties": {
+        "harnessIds": {
+          "items": {
+            "$ref": "#/$defs/HarnessId"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "HarnessCatalogGetResult": {
+      "$id": "#/$defs/HarnessCatalogGetResult",
+      "additionalProperties": false,
+      "properties": {
+        "catalog": {
+          "$ref": "#/$defs/HarnessCatalogSnapshot"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "catalog",
+        "epochId",
+        "machineSeq"
+      ],
+      "type": "object"
+    },
+    "HarnessCatalogRefreshParams": {
+      "$id": "#/$defs/HarnessCatalogRefreshParams",
+      "additionalProperties": false,
+      "properties": {
+        "harnessIds": {
+          "items": {
+            "$ref": "#/$defs/HarnessId"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "HarnessCatalogRefreshResult": {
+      "$id": "#/$defs/HarnessCatalogRefreshResult",
+      "additionalProperties": false,
+      "properties": {
+        "catalog": {
+          "$ref": "#/$defs/HarnessCatalogSnapshot"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "catalog",
+        "epochId",
+        "machineSeq"
+      ],
+      "type": "object"
+    },
+    "HarnessCatalogSnapshot": {
+      "$id": "#/$defs/HarnessCatalogSnapshot",
+      "additionalProperties": false,
+      "properties": {
+        "fromCache": {
+          "type": "boolean"
+        },
+        "harnesses": {
+          "items": {
+            "$ref": "#/$defs/HarnessCatalogEntry"
+          },
+          "type": "array"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "harnesses",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "HarnessCatalogUpdatedPayload": {
+      "$id": "#/$defs/HarnessCatalogUpdatedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "catalog": {
+          "$ref": "#/$defs/HarnessCatalogSnapshot"
+        }
+      },
+      "required": [
+        "catalog"
+      ],
+      "type": "object"
+    },
+    "HarnessConfigPatch": {
+      "$id": "#/$defs/HarnessConfigPatch",
+      "additionalProperties": false,
+      "properties": {
+        "cliArgs": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "cliPath": {
+          "type": "string"
+        },
+        "defaultModel": {
+          "type": "string"
+        },
+        "defaultThinkingLevel": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "harnessId": {
+          "$ref": "#/$defs/HarnessId"
+        }
+      },
+      "required": [
+        "harnessId"
+      ],
+      "type": "object"
+    },
+    "HarnessConfigRecord": {
+      "$id": "#/$defs/HarnessConfigRecord",
+      "additionalProperties": false,
+      "properties": {
+        "cliArgs": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "cliPath": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "defaultModel": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "defaultThinkingLevel": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "harnessId": {
+          "$ref": "#/$defs/HarnessId"
+        }
+      },
+      "required": [
+        "harnessId",
+        "enabled"
+      ],
+      "type": "object"
+    },
     "HarnessId": {
       "$id": "#/$defs/HarnessId",
       "enum": [
@@ -812,6 +1093,77 @@
         "acp"
       ],
       "type": "string"
+    },
+    "HarnessModelInfo": {
+      "$id": "#/$defs/HarnessModelInfo",
+      "additionalProperties": false,
+      "properties": {
+        "defaultThinkingLevel": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "isDefault": {
+          "type": "boolean"
+        },
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "supportedThinkingLevels": {
+          "items": {
+            "$ref": "#/$defs/HarnessThinkingOption"
+          },
+          "type": "array"
+        },
+        "supportsAdaptiveThinking": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "supportedThinkingLevels"
+      ],
+      "type": "object"
+    },
+    "HarnessProbeStatus": {
+      "$id": "#/$defs/HarnessProbeStatus",
+      "enum": [
+        "ready",
+        "not_installed",
+        "not_authenticated",
+        "error"
+      ],
+      "type": "string"
+    },
+    "HarnessThinkingOption": {
+      "$id": "#/$defs/HarnessThinkingOption",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "label": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "value": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "label"
+      ],
+      "type": "object"
     },
     "HelloAckFrame": {
       "$id": "#/$defs/HelloAckFrame",
@@ -1006,6 +1358,12 @@
       "$id": "#/$defs/MachineConfigUpdateParams",
       "additionalProperties": false,
       "properties": {
+        "harnesses": {
+          "items": {
+            "$ref": "#/$defs/HarnessConfigPatch"
+          },
+          "type": "array"
+        },
         "name": {
           "minLength": 1,
           "type": "string"
@@ -1032,6 +1390,12 @@
       "properties": {
         "allowRemoteTerminal": {
           "type": "boolean"
+        },
+        "harnesses": {
+          "items": {
+            "$ref": "#/$defs/HarnessConfigRecord"
+          },
+          "type": "array"
         },
         "localCeiling": {
           "$ref": "#/$defs/AuthorizationLevel"
@@ -1068,6 +1432,9 @@
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
+        },
+        "harnessCatalog": {
+          "$ref": "#/$defs/HarnessCatalogSnapshot"
         },
         "machine": {
           "$ref": "#/$defs/MachineState"
@@ -1121,6 +1488,7 @@
         "worktree.created",
         "worktree.removed",
         "machine.status_changed",
+        "harness.catalog.updated",
         "session.created",
         "session.updated",
         "session.deleted",
@@ -2636,6 +3004,10 @@
         "interactionMode": {
           "$ref": "#/$defs/InteractionMode"
         },
+        "model": {
+          "minLength": 1,
+          "type": "string"
+        },
         "origin": {
           "$ref": "#/$defs/SessionOrigin"
         },
@@ -2648,6 +3020,10 @@
         },
         "runtimeMode": {
           "$ref": "#/$defs/RuntimeMode"
+        },
+        "thinkingLevel": {
+          "minLength": 1,
+          "type": "string"
         },
         "title": {
           "minLength": 1,
@@ -3403,6 +3779,10 @@
         "interactionMode": {
           "$ref": "#/$defs/InteractionMode"
         },
+        "model": {
+          "minLength": 1,
+          "type": "string"
+        },
         "note": {
           "type": "string"
         },
@@ -3420,6 +3800,10 @@
           "$ref": "#/$defs/HarnessId"
         },
         "targetProjectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "thinkingLevel": {
           "minLength": 1,
           "type": "string"
         },
@@ -3637,6 +4021,10 @@
         "interactionMode": {
           "$ref": "#/$defs/InteractionMode"
         },
+        "model": {
+          "minLength": 1,
+          "type": "string"
+        },
         "prompt": {
           "type": "string"
         },
@@ -3644,6 +4032,10 @@
           "$ref": "#/$defs/RuntimeMode"
         },
         "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "thinkingLevel": {
           "minLength": 1,
           "type": "string"
         }
@@ -4138,10 +4530,18 @@
         "interactionMode": {
           "$ref": "#/$defs/InteractionMode"
         },
+        "model": {
+          "minLength": 1,
+          "type": "string"
+        },
         "runtimeMode": {
           "$ref": "#/$defs/RuntimeMode"
         },
         "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "thinkingLevel": {
           "minLength": 1,
           "type": "string"
         }
@@ -4185,13 +4585,27 @@
       "$id": "#/$defs/SessionStrategyUpdatedPayload",
       "additionalProperties": false,
       "properties": {
+        "availableThinkingLevels": {
+          "items": {
+            "$ref": "#/$defs/HarnessThinkingOption"
+          },
+          "type": "array"
+        },
         "interactionMode": {
           "$ref": "#/$defs/InteractionMode"
+        },
+        "model": {
+          "minLength": 1,
+          "type": "string"
         },
         "runtimeMode": {
           "$ref": "#/$defs/RuntimeMode"
         },
         "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "thinkingLevel": {
           "minLength": 1,
           "type": "string"
         }
@@ -4395,6 +4809,10 @@
         "interactionMode": {
           "$ref": "#/$defs/InteractionMode"
         },
+        "model": {
+          "minLength": 1,
+          "type": "string"
+        },
         "prompt": {
           "type": "string"
         },
@@ -4414,6 +4832,10 @@
           "$ref": "#/$defs/TurnStatus"
         },
         "stopReason": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "thinkingLevel": {
           "minLength": 1,
           "type": "string"
         },

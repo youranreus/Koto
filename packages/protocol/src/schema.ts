@@ -38,6 +38,22 @@ import {
   unsubFrameSchema,
   wireFrameSchema,
 } from "./frames.ts";
+import {
+  harnessCapabilitiesSchema,
+  harnessCatalogEntrySchema,
+  harnessCatalogGetParamsSchema,
+  harnessCatalogGetResultSchema,
+  harnessCatalogRefreshParamsSchema,
+  harnessCatalogRefreshResultSchema,
+  harnessCatalogSnapshotSchema,
+  harnessCatalogUpdatedPayloadSchema,
+  harnessConfigPatchSchema,
+  harnessConfigRecordSchema,
+  harnessIdSchema,
+  harnessModelInfoSchema,
+  harnessProbeStatusSchema,
+  harnessThinkingOptionSchema,
+} from "./harness.ts";
 import { jsonValueSchema } from "./json.ts";
 import {
   authorizationLevelSchema,
@@ -99,8 +115,6 @@ import {
   handoffTranscriptEntrySchema,
   handoffTranscriptRoleSchema,
   handoffWorkspaceSummarySchema,
-  harnessCapabilitiesSchema,
-  harnessIdSchema,
   planStepStatusSchema,
   runtimeRequestDecisionSchema,
   runtimeRequestKindSchema,
@@ -246,6 +260,18 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(machineMetricsUnsubscribeResultSchema, { id: "MachineMetricsUnsubscribeResult" });
   registry.add(interactionModeSchema, { id: "InteractionMode" });
   registry.add(harnessIdSchema, { id: "HarnessId" });
+  registry.add(harnessProbeStatusSchema, { id: "HarnessProbeStatus" });
+  registry.add(harnessThinkingOptionSchema, { id: "HarnessThinkingOption" });
+  registry.add(harnessModelInfoSchema, { id: "HarnessModelInfo" });
+  registry.add(harnessConfigRecordSchema, { id: "HarnessConfigRecord" });
+  registry.add(harnessConfigPatchSchema, { id: "HarnessConfigPatch" });
+  registry.add(harnessCatalogEntrySchema, { id: "HarnessCatalogEntry" });
+  registry.add(harnessCatalogSnapshotSchema, { id: "HarnessCatalogSnapshot" });
+  registry.add(harnessCatalogUpdatedPayloadSchema, { id: "HarnessCatalogUpdatedPayload" });
+  registry.add(harnessCatalogGetParamsSchema, { id: "HarnessCatalogGetParams" });
+  registry.add(harnessCatalogGetResultSchema, { id: "HarnessCatalogGetResult" });
+  registry.add(harnessCatalogRefreshParamsSchema, { id: "HarnessCatalogRefreshParams" });
+  registry.add(harnessCatalogRefreshResultSchema, { id: "HarnessCatalogRefreshResult" });
   registry.add(sessionOriginSchema, { id: "SessionOrigin" });
   registry.add(codingSessionStatusSchema, { id: "CodingSessionStatus" });
   registry.add(turnStatusSchema, { id: "TurnStatus" });

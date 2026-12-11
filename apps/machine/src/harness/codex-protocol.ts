@@ -42,6 +42,45 @@ export interface CodexInitializeResponse {
   readonly platformOs?: string;
 }
 
+export type CodexReasoningEffort = string;
+
+export interface CodexReasoningEffortOption {
+  readonly reasoningEffort: CodexReasoningEffort;
+  readonly description: string;
+}
+
+export interface CodexModel {
+  readonly id: string;
+  readonly model: string;
+  readonly displayName: string;
+  readonly description: string;
+  readonly hidden: boolean;
+  readonly supportedReasoningEfforts: readonly CodexReasoningEffortOption[];
+  readonly defaultReasoningEffort: CodexReasoningEffort;
+  readonly isDefault: boolean;
+}
+
+export interface CodexModelListParams {
+  readonly modelProvider?: string | null;
+  readonly cursor?: string | null;
+  readonly limit?: number | null;
+  readonly includeHidden?: boolean | null;
+}
+
+export interface CodexModelListResponse {
+  readonly data: readonly CodexModel[];
+  readonly nextCursor: string | null;
+}
+
+export interface CodexAccountReadResponse {
+  readonly account?: {
+    readonly type?: string;
+    readonly email?: string | null;
+    readonly planType?: string | null;
+  } | null;
+  readonly requiresOpenaiAuth?: boolean;
+}
+
 export interface CodexThread {
   readonly id: string;
   readonly cwd?: string;
@@ -51,6 +90,7 @@ export interface CodexThread {
 }
 
 export interface CodexThreadStartParams {
+  readonly model?: string | null;
   readonly cwd?: string | null;
   readonly approvalPolicy?: CodexAskForApproval | null;
   readonly sandbox?: CodexSandboxMode | null;
@@ -65,6 +105,7 @@ export interface CodexThreadStartResponse {
 
 export interface CodexThreadResumeParams {
   readonly threadId: string;
+  readonly model?: string | null;
   readonly cwd?: string | null;
   readonly approvalPolicy?: CodexAskForApproval | null;
   readonly sandbox?: CodexSandboxMode | null;
@@ -103,6 +144,8 @@ export interface CodexTurnStartParams {
   readonly cwd?: string | null;
   readonly approvalPolicy?: CodexAskForApproval | null;
   readonly sandboxPolicy?: CodexSandboxPolicy | null;
+  readonly model?: string | null;
+  readonly effort?: CodexReasoningEffort | null;
 }
 
 export interface CodexTurnStartResponse {

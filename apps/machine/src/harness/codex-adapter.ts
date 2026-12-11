@@ -1,7 +1,11 @@
+import { tmpdir } from "node:os";
 import {
   type HarnessCapabilities,
   type HarnessId,
+  type HarnessModelInfo,
   harnessCapabilitiesSchema,
+  harnessModelInfoSchema,
+  harnessThinkingOptionSchema,
   type InteractionMode,
   type JsonObject,
   type JsonValue,
@@ -24,15 +28,21 @@ import {
   type HarnessPermissionHandler,
   type HarnessPermissionOption,
   type HarnessPermissionRequest,
+  type HarnessProbeOptions,
+  type HarnessProbeResult,
   HarnessProcessCrashError,
   type HarnessPromptCallbacks,
   type HarnessPromptInput,
   type HarnessPromptResult,
   type HarnessResumeSessionInput,
+  type HarnessRuntimeConfigOverride,
   type HarnessSessionHandle,
+  type HarnessSessionModelConfigState,
+  type HarnessUpdateSessionConfigInput,
 } from "./adapter.ts";
 import type {
   CodexAccountRateLimitsUpdatedNotification,
+  CodexAccountReadResponse,
   CodexAskForApproval,
   CodexCommandExecutionApprovalDecision,
   CodexCommandExecutionRequestApprovalParams,
@@ -41,8 +51,11 @@ import type {
   CodexFileChangeRequestApprovalParams,
   CodexFileChangeRequestApprovalResponse,
   CodexInitializeParams,
+  CodexInitializeResponse,
   CodexMcpServerElicitationRequestParams,
   CodexMcpServerElicitationRequestResponse,
+  CodexModel,
+  CodexModelListResponse,
   CodexRateLimitWindow,
   CodexSandboxMode,
   CodexSandboxPolicy,
@@ -60,7 +73,14 @@ import type {
   CodexTurnStartedNotification,
   CodexTurnStartResponse,
 } from "./codex-protocol.ts";
-import { asRecord, buildStandardApprovalOptions, formatAttachmentFallbackNote } from "./shared.ts";
+import {
+  asRecord,
+  buildStandardApprovalOptions,
+  formatAttachmentFallbackNote,
+  formatThinkingLevelLabel,
+  isAuthErrorMessage,
+  resolveExecutablePath,
+} from "./shared.ts";
 import { parseUnifiedDiffSummary } from "./unified-diff.ts";
 
 export interface CodexHarnessAdapterOptions {
@@ -94,6 +114,8 @@ interface ActiveCodexProcess {
   readonly cwd: string;
   runtimeMode: RuntimeMode;
   interactionMode: InteractionMode;
+  model?: string;
+  thinkingLevel?: string;
   readonly client: AcpJsonRpcClient;
   readonly capabilities: HarnessCapabilities;
   activeTurnId: string | null;
@@ -338,6 +360,50 @@ function mapDecisionToCodexApproval(
   }
 }
 
+function normalizeCodexModel(raw: CodexModel): HarnessModelInfo | null {
+  const id = raw.model?.trim() || raw.id?.trim();
+  if (!id || raw.hidden) {
+    return null;
+  }
+  const supportedThinkingLevels = (raw.supportedReasoningEfforts ?? [])
+    .filter(
+      (entry) => typeof entry?.reasoningEffort === "string" && entry.reasoningEffort.length > 0,
+    )
+    .map((entry) =>
+      harnessThinkingOptionSchema.parse({
+        value: entry.reasoningEffort,
+        label: formatThinkingLevelLabel(entry.reasoningEffort),
+        ...(typeof entry.description === "string" && entry.description.length > 0
+          ? { description: entry.description }
+          : {}),
+      }),
+    );
+
+  const defaultThinkingLevel =
+    typeof raw.defaultReasoningEffort === "string" && raw.defaultReasoningEffort.length > 0
+      ? raw.defaultReasoningEffort
+      : supportedThinkingLevels[0]?.value;
+
+  return harnessModelInfoSchema.parse({
+    id,
+    name: raw.displayName?.trim() || id,
+    ...(typeof raw.description === "string" && raw.description.length > 0
+      ? { description: raw.description }
+      : {}),
+    isDefault: Boolean(raw.isDefault),
+    supportedThinkingLevels,
+    ...(defaultThinkingLevel !== undefined ? { defaultThinkingLevel } : {}),
+  });
+}
+
+function extractCodexVersionFromUserAgent(userAgent: unknown): string | undefined {
+  if (typeof userAgent !== "string") {
+    return undefined;
+  }
+  const match = userAgent.match(/\/([0-9]+\.[0-9]+\.[0-9A-Za-z.-]+)/);
+  return match?.[1];
+}
+
 /**
  * Native Codex HarnessAdapter speaking `codex app-server` JSON-RPC 2.0 over stdio (NDJSON).
  * Supports native mid-turn `turn/steer`, `turn/diff/updated`, `turn/plan/updated`,
@@ -346,8 +412,10 @@ function mapDecisionToCodexApproval(
 export class CodexHarnessAdapter implements HarnessAdapter {
   readonly harnessId: HarnessId;
 
-  private readonly command: string;
-  private readonly args: readonly string[];
+  private readonly defaultCommand: string;
+  private readonly defaultArgs: readonly string[];
+  private command: string;
+  private args: readonly string[];
   private readonly getEnv: () => NodeJS.ProcessEnv;
   private readonly clientName: string;
   private readonly clientTitle: string;
@@ -359,8 +427,10 @@ export class CodexHarnessAdapter implements HarnessAdapter {
 
   constructor(options: CodexHarnessAdapterOptions = {}) {
     this.harnessId = options.harnessId ?? "codex";
-    this.command = options.command ?? DEFAULT_CODEX_COMMAND;
-    this.args = options.args ?? [...DEFAULT_CODEX_ARGS];
+    this.defaultCommand = options.command ?? DEFAULT_CODEX_COMMAND;
+    this.defaultArgs = options.args ?? [...DEFAULT_CODEX_ARGS];
+    this.command = this.defaultCommand;
+    this.args = [...this.defaultArgs];
     this.getEnv = options.getEnv ?? (() => ({ ...process.env }));
     this.clientName = options.clientName ?? "koto-machine";
     this.clientTitle = options.clientTitle ?? "Koto Machine";
@@ -369,8 +439,147 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     this.promptTimeoutMs = options.promptTimeoutMs ?? 0;
   }
 
+  configureRuntime(config: HarnessRuntimeConfigOverride): void {
+    this.command = config.cliPath ?? this.defaultCommand;
+    this.args = config.cliArgs !== undefined ? [...config.cliArgs] : [...this.defaultArgs];
+  }
+
   getDefaultCapabilities(): HarnessCapabilities {
     return createDefaultCodexCapabilities();
+  }
+
+  async probe(options?: HarnessProbeOptions): Promise<HarnessProbeResult> {
+    const env = this.getEnv();
+    const timeoutMs = options?.timeoutMs ?? Math.min(this.initTimeoutMs, 12_000);
+    const capabilities = this.getDefaultCapabilities();
+
+    const resolvedCliPath = resolveExecutablePath(this.command, env);
+    if (resolvedCliPath === undefined) {
+      return {
+        status: "not_installed",
+        statusMessage: `Executable "${this.command}" was not found in PATH`,
+        installHint: "npm install -g @openai/codex",
+        models: [],
+        capabilities,
+      };
+    }
+
+    let tempClient: AcpJsonRpcClient | null = null;
+    let version: string | undefined;
+
+    try {
+      tempClient = new AcpJsonRpcClient({
+        command: this.command,
+        args: this.args,
+        cwd: options?.cwd ?? tmpdir(),
+        env,
+        requestTimeoutMs: timeoutMs,
+      });
+
+      const initRes = await tempClient.request<CodexInitializeResponse>(
+        "initialize",
+        this.buildInitializePayload(),
+        timeoutMs,
+      );
+      version = extractCodexVersionFromUserAgent(initRes?.userAgent);
+      tempClient.notify("initialized");
+
+      // Best-effort account readiness check
+      try {
+        const accountRes = await tempClient.request<CodexAccountReadResponse>(
+          "account/read",
+          {},
+          Math.min(timeoutMs, 5_000),
+        );
+        if (accountRes?.requiresOpenaiAuth === true && accountRes.account === null) {
+          return {
+            status: "not_authenticated",
+            statusMessage: "Codex CLI is not logged in. Run `codex login` to authenticate.",
+            installHint: "codex login",
+            resolvedCliPath,
+            ...(version !== undefined ? { version } : {}),
+            models: [],
+            capabilities,
+          };
+        }
+      } catch (accountErr) {
+        const msg = accountErr instanceof Error ? accountErr.message : String(accountErr);
+        if (isAuthErrorMessage(msg)) {
+          return {
+            status: "not_authenticated",
+            statusMessage: msg,
+            installHint: "codex login",
+            resolvedCliPath,
+            ...(version !== undefined ? { version } : {}),
+            models: [],
+            capabilities,
+          };
+        }
+        // Ignore method-not-found for older/minimal servers and proceed to model/list
+      }
+
+      const models: HarnessModelInfo[] = [];
+      let cursor: string | null = null;
+      for (let page = 0; page < 5; page += 1) {
+        const listRes: CodexModelListResponse = await tempClient.request<CodexModelListResponse>(
+          "model/list",
+          {
+            includeHidden: false,
+            ...(cursor !== null ? { cursor } : {}),
+          },
+          timeoutMs,
+        );
+        for (const rawModel of listRes?.data ?? []) {
+          const normalized = normalizeCodexModel(rawModel);
+          if (normalized !== null) {
+            models.push(normalized);
+          }
+        }
+        if (typeof listRes?.nextCursor === "string" && listRes.nextCursor.length > 0) {
+          cursor = listRes.nextCursor;
+        } else {
+          break;
+        }
+      }
+
+      const defaultEntry = models.find((m) => m.isDefault) ?? models[0];
+      return {
+        status: "ready",
+        resolvedCliPath,
+        ...(version !== undefined ? { version } : {}),
+        models,
+        ...(defaultEntry !== undefined ? { detectedDefaultModel: defaultEntry.id } : {}),
+        ...(defaultEntry?.defaultThinkingLevel !== undefined
+          ? { detectedDefaultThinkingLevel: defaultEntry.defaultThinkingLevel }
+          : {}),
+        capabilities,
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (isAuthErrorMessage(message)) {
+        return {
+          status: "not_authenticated",
+          statusMessage: message,
+          installHint: "codex login",
+          resolvedCliPath,
+          ...(version !== undefined ? { version } : {}),
+          models: [],
+          capabilities,
+        };
+      }
+      return {
+        status: "error",
+        statusMessage: message,
+        resolvedCliPath,
+        ...(version !== undefined ? { version } : {}),
+        models: [],
+        capabilities,
+      };
+    } finally {
+      if (tempClient !== null) {
+        await tempClient.close().catch(() => {});
+      }
+    }
   }
 
   isSessionLoaded(sessionId: string): boolean {
@@ -386,6 +595,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
           cwd: input.cwd,
           approvalPolicy: policy.approvalPolicy,
           sandbox: policy.sandboxMode,
+          ...(input.model !== undefined ? { model: input.model } : {}),
         },
         this.initTimeoutMs,
       );
@@ -393,6 +603,13 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       const threadId = response?.thread?.id;
       if (typeof threadId !== "string" || threadId.length === 0) {
         throw new Error("Codex thread/start response did not include a valid thread.id");
+      }
+      const effectiveModel = input.model ?? response.model;
+      if (effectiveModel !== undefined && effectiveModel.length > 0) {
+        proc.model = effectiveModel;
+      }
+      if (input.thinkingLevel !== undefined && input.thinkingLevel.length > 0) {
+        proc.thinkingLevel = input.thinkingLevel;
       }
       return threadId;
     });
@@ -408,6 +625,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
           cwd: input.cwd,
           approvalPolicy: policy.approvalPolicy,
           sandbox: policy.sandboxMode,
+          ...(input.model !== undefined ? { model: input.model } : {}),
         },
         this.initTimeoutMs,
       );
@@ -415,8 +633,34 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       if (typeof threadId !== "string" || threadId.length === 0) {
         throw new Error("Codex thread/resume response did not include a valid thread.id");
       }
+      const effectiveModel = input.model ?? response.model;
+      if (effectiveModel !== undefined && effectiveModel.length > 0) {
+        proc.model = effectiveModel;
+      }
+      if (input.thinkingLevel !== undefined && input.thinkingLevel.length > 0) {
+        proc.thinkingLevel = input.thinkingLevel;
+      }
       return threadId;
     });
+  }
+
+  async updateSessionConfig(
+    input: HarnessUpdateSessionConfigInput,
+  ): Promise<HarnessSessionModelConfigState> {
+    const proc = this.processes.get(input.sessionId);
+    if (proc === undefined || !proc.client.isAlive()) {
+      throw new Error(`Codex app-server process for session "${input.sessionId}" is not loaded`);
+    }
+    if (input.model !== undefined && input.model.length > 0) {
+      proc.model = input.model;
+    }
+    if (input.thinkingLevel !== undefined && input.thinkingLevel.length > 0) {
+      proc.thinkingLevel = input.thinkingLevel;
+    }
+    return {
+      ...(proc.model !== undefined ? { model: proc.model } : {}),
+      ...(proc.thinkingLevel !== undefined ? { thinkingLevel: proc.thinkingLevel } : {}),
+    };
   }
 
   async listSessions(cwd?: string): Promise<readonly HarnessExternalSessionInfo[]> {
@@ -537,6 +781,12 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       if (turnInput.length === 0) {
         turnInput.push({ type: "text", text: "", text_elements: [] });
       }
+      if (input.model !== undefined && input.model.length > 0) {
+        proc.model = input.model;
+      }
+      if (input.thinkingLevel !== undefined && input.thinkingLevel.length > 0) {
+        proc.thinkingLevel = input.thinkingLevel;
+      }
       const startResponse = await proc.client.request<CodexTurnStartResponse>(
         "turn/start",
         {
@@ -545,6 +795,8 @@ export class CodexHarnessAdapter implements HarnessAdapter {
           cwd: proc.cwd,
           approvalPolicy: policy.approvalPolicy,
           sandboxPolicy: policy.sandboxPolicy,
+          ...(proc.model !== undefined ? { model: proc.model } : {}),
+          ...(proc.thinkingLevel !== undefined ? { effort: proc.thinkingLevel } : {}),
         },
         this.initTimeoutMs,
       );
@@ -728,6 +980,8 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         harnessId: this.harnessId,
         harnessSessionId,
         capabilities: proc.capabilities,
+        ...(proc.model !== undefined ? { model: proc.model } : {}),
+        ...(proc.thinkingLevel !== undefined ? { thinkingLevel: proc.thinkingLevel } : {}),
       };
     } catch (err) {
       await this.unloadSession(input.sessionId);

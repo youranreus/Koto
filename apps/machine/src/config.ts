@@ -3,7 +3,15 @@ import { hostname } from "node:os";
 import {
   type AuthorizationLevel,
   authorizationLevelSchema,
+  HARNESS_IDS,
+  type HarnessConfigPatch,
+  type HarnessConfigRecord,
+  type HarnessId,
+  harnessConfigPatchSchema,
+  harnessConfigRecordSchema,
+  type MachineConfigView,
   machineConfigUpdateParamsSchema,
+  machineConfigViewSchema,
   type RuntimeMode,
   runtimeModeSchema,
 } from "@koto/protocol";
@@ -19,6 +27,18 @@ export const PROTECTED_CONFIG_KEYS = new Set<string>([
   "allowRemoteTerminal",
 ]);
 
+const ALLOWED_TOP_LEVEL_RPC_PATCH_KEYS = new Set<string>(["name", "harnesses"]);
+const ALLOWED_HARNESS_PATCH_KEYS = new Set<string>([
+  "harnessId",
+  "enabled",
+  "cliPath",
+  "cliArgs",
+  "defaultModel",
+  "defaultThinkingLevel",
+]);
+
+export type MachineHarnessConfigs = Readonly<Record<HarnessId, HarnessConfigRecord>>;
+
 export interface MachineConfig {
   readonly name: string;
   readonly localCeiling: AuthorizationLevel;
@@ -27,6 +47,79 @@ export interface MachineConfig {
   readonly allowRemoteTerminal: boolean;
   readonly loopbackPort: number;
   readonly drainTimeoutMs: number;
+  readonly harnesses: MachineHarnessConfigs;
+}
+
+export function createDefaultHarnessConfigs(
+  overrides?: Partial<Record<HarnessId, Partial<HarnessConfigRecord>>>,
+): MachineHarnessConfigs {
+  const result = {} as Record<HarnessId, HarnessConfigRecord>;
+  for (const harnessId of HARNESS_IDS) {
+    const raw = overrides?.[harnessId];
+    const cliPath = normalizeOptionalString(raw?.cliPath);
+    const cliArgs = normalizeOptionalArgs(raw?.cliArgs);
+    const defaultModel = normalizeOptionalString(raw?.defaultModel);
+    const defaultThinkingLevel = normalizeOptionalString(raw?.defaultThinkingLevel);
+    result[harnessId] = harnessConfigRecordSchema.parse({
+      harnessId,
+      enabled: typeof raw?.enabled === "boolean" ? raw.enabled : true,
+      ...(cliPath !== undefined ? { cliPath } : {}),
+      ...(cliArgs !== undefined ? { cliArgs } : {}),
+      ...(defaultModel !== undefined ? { defaultModel } : {}),
+      ...(defaultThinkingLevel !== undefined ? { defaultThinkingLevel } : {}),
+    });
+  }
+  return result;
+}
+
+function normalizeOptionalString(value: unknown): string | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function normalizeOptionalArgs(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const filtered = value
+    .filter((entry): entry is string => typeof entry === "string")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+  return filtered.length > 0 ? filtered : undefined;
+}
+
+function parseHarnessConfigs(raw: unknown): MachineHarnessConfigs {
+  const overrides: Partial<Record<HarnessId, Partial<HarnessConfigRecord>>> = {};
+
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (item !== null && typeof item === "object" && !Array.isArray(item)) {
+        const rec = item as Record<string, unknown>;
+        if (
+          typeof rec.harnessId === "string" &&
+          (HARNESS_IDS as readonly string[]).includes(rec.harnessId)
+        ) {
+          overrides[rec.harnessId as HarnessId] = rec as Partial<HarnessConfigRecord>;
+        }
+      }
+    }
+  } else if (raw !== null && typeof raw === "object") {
+    const map = raw as Record<string, unknown>;
+    for (const harnessId of HARNESS_IDS) {
+      const item = map[harnessId];
+      if (item !== null && typeof item === "object" && !Array.isArray(item)) {
+        overrides[harnessId] = {
+          ...(item as Partial<HarnessConfigRecord>),
+          harnessId,
+        };
+      }
+    }
+  }
+
+  return createDefaultHarnessConfigs(overrides);
 }
 
 export function createDefaultMachineConfig(overrides?: Partial<MachineConfig>): MachineConfig {
@@ -38,7 +131,19 @@ export function createDefaultMachineConfig(overrides?: Partial<MachineConfig>): 
     allowRemoteTerminal: overrides?.allowRemoteTerminal ?? false,
     loopbackPort: overrides?.loopbackPort ?? 0,
     drainTimeoutMs: overrides?.drainTimeoutMs ?? DEFAULT_DRAIN_TIMEOUT_MS,
+    harnesses: createDefaultHarnessConfigs(overrides?.harnesses),
   };
+}
+
+export function toMachineConfigView(config: MachineConfig): MachineConfigView {
+  return machineConfigViewSchema.parse({
+    name: config.name,
+    localCeiling: config.localCeiling,
+    maxRuntimeMode: config.maxRuntimeMode,
+    mindMaxRuntimeMode: config.mindMaxRuntimeMode,
+    allowRemoteTerminal: config.allowRemoteTerminal,
+    harnesses: HARNESS_IDS.map((id) => config.harnesses[id]),
+  });
 }
 
 function parseMachineConfig(raw: unknown): MachineConfig {
@@ -79,6 +184,7 @@ function parseMachineConfig(raw: unknown): MachineConfig {
     obj.drainTimeoutMs > 0
       ? obj.drainTimeoutMs
       : defaults.drainTimeoutMs;
+  const harnesses = parseHarnessConfigs(obj.harnesses);
 
   return {
     name,
@@ -88,6 +194,7 @@ function parseMachineConfig(raw: unknown): MachineConfig {
     allowRemoteTerminal,
     loopbackPort,
     drainTimeoutMs,
+    harnesses,
   };
 }
 
@@ -117,6 +224,36 @@ export function loadOrCreateMachineConfig(
   return parseMachineConfig(raw);
 }
 
+function mergeHarnessConfigPatch(
+  current: HarnessConfigRecord,
+  patch: HarnessConfigPatch,
+): HarnessConfigRecord {
+  const nextEnabled = patch.enabled !== undefined ? patch.enabled : current.enabled;
+  const nextCliPath =
+    patch.cliPath !== undefined ? normalizeOptionalString(patch.cliPath) : current.cliPath;
+  const nextCliArgs =
+    patch.cliArgs !== undefined ? normalizeOptionalArgs(patch.cliArgs) : current.cliArgs;
+  const nextDefaultModel =
+    patch.defaultModel !== undefined
+      ? normalizeOptionalString(patch.defaultModel)
+      : current.defaultModel;
+  const nextDefaultThinkingLevel =
+    patch.defaultThinkingLevel !== undefined
+      ? normalizeOptionalString(patch.defaultThinkingLevel)
+      : current.defaultThinkingLevel;
+
+  return harnessConfigRecordSchema.parse({
+    harnessId: current.harnessId,
+    enabled: nextEnabled,
+    ...(nextCliPath !== undefined ? { cliPath: nextCliPath } : {}),
+    ...(nextCliArgs !== undefined ? { cliArgs: nextCliArgs } : {}),
+    ...(nextDefaultModel !== undefined ? { defaultModel: nextDefaultModel } : {}),
+    ...(nextDefaultThinkingLevel !== undefined
+      ? { defaultThinkingLevel: nextDefaultThinkingLevel }
+      : {}),
+  });
+}
+
 export function applyRpcConfigPatch(
   configPath: string,
   current: MachineConfig,
@@ -136,14 +273,58 @@ export function applyRpcConfigPatch(
     }
   }
 
-  const allowedKeys = new Set(["name"]);
   for (const key of Object.keys(patch)) {
-    if (!allowedKeys.has(key)) {
+    if (!ALLOWED_TOP_LEVEL_RPC_PATCH_KEYS.has(key)) {
       throw new KotoTransportError(
         createKotoError("invalid_request", `Unknown or unsupported config field "${key}"`, false, {
           field: key,
         }),
       );
+    }
+  }
+
+  if (patch.harnesses !== undefined) {
+    if (!Array.isArray(patch.harnesses)) {
+      throw new KotoTransportError(
+        createKotoError("invalid_request", 'Config field "harnesses" must be an array', false, {
+          field: "harnesses",
+        }),
+      );
+    }
+    for (const entry of patch.harnesses) {
+      if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+        throw new KotoTransportError(
+          createKotoError("invalid_request", "Each harness config patch must be an object", false),
+        );
+      }
+      for (const nestedKey of Object.keys(entry as Record<string, unknown>)) {
+        if (PROTECTED_CONFIG_KEYS.has(nestedKey)) {
+          throw new KotoTransportError(
+            createKotoError(
+              "forbidden",
+              `Config field "${nestedKey}" is strictly read-only over RPC and can only be edited locally in config.json`,
+              false,
+              { field: nestedKey },
+            ),
+          );
+        }
+        if (!ALLOWED_HARNESS_PATCH_KEYS.has(nestedKey)) {
+          throw new KotoTransportError(
+            createKotoError(
+              "invalid_request",
+              `Unknown or unsupported harness config field "${nestedKey}"`,
+              false,
+              { field: nestedKey },
+            ),
+          );
+        }
+      }
+      const parsedEntry = harnessConfigPatchSchema.safeParse(entry);
+      if (!parsedEntry.success) {
+        throw new KotoTransportError(
+          createKotoError("invalid_request", parsedEntry.error.message, false),
+        );
+      }
     }
   }
 
@@ -163,9 +344,22 @@ export function applyRpcConfigPatch(
     nextName = trimmed;
   }
 
+  const nextHarnesses: Record<HarnessId, HarnessConfigRecord> = {
+    ...current.harnesses,
+  };
+  if (parsed.data.harnesses !== undefined) {
+    for (const harnessPatch of parsed.data.harnesses) {
+      nextHarnesses[harnessPatch.harnessId] = mergeHarnessConfigPatch(
+        nextHarnesses[harnessPatch.harnessId],
+        harnessPatch,
+      );
+    }
+  }
+
   const updated: MachineConfig = {
     ...current,
     name: nextName,
+    harnesses: nextHarnesses,
   };
   saveMachineConfig(configPath, updated, diskSpaceCheck);
   return updated;

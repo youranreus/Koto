@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type {
+  ModelInfo as ClaudeSdkModelInfo,
   Options as ClaudeSdkOptions,
   PermissionMode as ClaudeSdkPermissionMode,
   Query as ClaudeSdkQuery,
@@ -10,6 +11,8 @@ import type {
 import type { ClaudeQueryFn } from "./claude-adapter.ts";
 
 export interface FakeClaudeSdkOptions {
+  readonly models?: readonly ClaudeSdkModelInfo[];
+  readonly supportedModelsError?: Error;
   readonly onSetPermissionMode?: (
     requestedMode: ClaudeSdkPermissionMode,
     currentMode: ClaudeSdkPermissionMode,
@@ -23,8 +26,29 @@ export interface FakeClaudeSdkRecorder {
   readonly queryFn: ClaudeQueryFn;
   readonly capturedOptions: ClaudeSdkOptions[];
   readonly permissionModeHistory: ClaudeSdkPermissionMode[];
+  readonly modelHistory: Array<string | undefined>;
+  readonly appliedFlagSettingsHistory: Array<Record<string, unknown>>;
   readonly interruptCalls: number[];
 }
+
+const DEFAULT_FAKE_CLAUDE_MODELS: ClaudeSdkModelInfo[] = [
+  {
+    value: "claude-sonnet-4-5",
+    displayName: "Claude Sonnet 4.5",
+    description: "Balanced speed and coding intelligence.",
+    supportsEffort: true,
+    supportedEffortLevels: ["low", "medium", "high"],
+    supportsAdaptiveThinking: true,
+  },
+  {
+    value: "claude-opus-4-6",
+    displayName: "Claude Opus 4.6",
+    description: "Deepest reasoning for complex tasks.",
+    supportsEffort: true,
+    supportedEffortLevels: ["low", "medium", "high", "max"],
+    supportsAdaptiveThinking: true,
+  },
+];
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -73,6 +97,8 @@ function extractPromptText(msg: SDKUserMessage): string {
 export function createFakeClaudeSdk(fakeOptions: FakeClaudeSdkOptions = {}): FakeClaudeSdkRecorder {
   const capturedOptions: ClaudeSdkOptions[] = [];
   const permissionModeHistory: ClaudeSdkPermissionMode[] = [];
+  const modelHistory: Array<string | undefined> = [];
+  const appliedFlagSettingsHistory: Array<Record<string, unknown>> = [];
   const interruptCalls: number[] = [];
 
   const queryFn: ClaudeQueryFn = ({ prompt, options }) => {
@@ -88,7 +114,12 @@ export function createFakeClaudeSdk(fakeOptions: FakeClaudeSdkOptions = {}): Fak
           : randomUUID();
     const isResumed = typeof options?.resume === "string" && options.resume.length > 0;
     let currentPermissionMode: ClaudeSdkPermissionMode = options?.permissionMode ?? "default";
+    let currentModel: string | undefined = options?.model ?? "claude-sonnet-4-5";
+    let currentEffortLevel: string | null | undefined = options?.effort;
     permissionModeHistory.push(currentPermissionMode);
+    if (options?.model !== undefined) {
+      modelHistory.push(options.model);
+    }
 
     let closed = false;
     let activeTurnController: AbortController | null = null;
@@ -187,6 +218,17 @@ export function createFakeClaudeSdk(fakeOptions: FakeClaudeSdkOptions = {}): Fak
       options?.abortController?.signal.addEventListener("abort", onOuterAbort, { once: true });
 
       try {
+        if (promptText.includes("ECHO_MODEL_STATE")) {
+          emitSingleTextTurn(
+            "msg-model-state",
+            JSON.stringify({
+              model: currentModel ?? null,
+              effortLevel: currentEffortLevel ?? null,
+            }),
+          );
+          return;
+        }
+
         if (promptText.includes("CRASH_NOW")) {
           emit(makeStreamEvent({ type: "message_start", message: { id: "msg-crash" } }));
           emit(
@@ -545,6 +587,22 @@ export function createFakeClaudeSdk(fakeOptions: FakeClaudeSdkOptions = {}): Fak
       permissionModeHistory.push(mode);
       return { mode: currentPermissionMode };
     };
+    fakeQuery.supportedModels = async () => {
+      if (fakeOptions.supportedModelsError !== undefined) {
+        throw fakeOptions.supportedModelsError;
+      }
+      return [...(fakeOptions.models ?? DEFAULT_FAKE_CLAUDE_MODELS)];
+    };
+    fakeQuery.setModel = async (model?: string) => {
+      currentModel = model;
+      modelHistory.push(model);
+    };
+    fakeQuery.applyFlagSettings = async (settings) => {
+      appliedFlagSettingsHistory.push({ ...(settings as Record<string, unknown>) });
+      if ("effortLevel" in settings) {
+        currentEffortLevel = settings.effortLevel ?? null;
+      }
+    };
     fakeQuery.close = () => {
       closed = true;
       activeTurnController?.abort();
@@ -558,6 +616,8 @@ export function createFakeClaudeSdk(fakeOptions: FakeClaudeSdkOptions = {}): Fak
     queryFn,
     capturedOptions,
     permissionModeHistory,
+    modelHistory,
+    appliedFlagSettingsHistory,
     interruptCalls,
   };
 }

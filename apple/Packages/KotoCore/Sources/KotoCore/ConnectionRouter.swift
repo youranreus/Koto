@@ -94,6 +94,7 @@ public struct ConnectionRouterConfiguration: Sendable, Equatable {
             "acp",
             "codex",
             "claude",
+            "harness-catalog",
             "handoff",
             "runtime-requests",
             "git-diff",
@@ -378,6 +379,22 @@ public actor ConnectionRouter {
 
     public func fetchDirectorySnapshot() async throws -> KotoMachineDirectorySnapshot {
         try await sendRequest(method: "machine.directory.snapshot")
+    }
+
+    public func fetchHarnessCatalog(
+        _ params: KotoHarnessCatalogGetParams = KotoHarnessCatalogGetParams()
+    ) async throws -> KotoHarnessCatalogGetResult {
+        try await sendRequest(method: "harness.catalog.get", params: params)
+    }
+
+    public func refreshHarnessCatalog(
+        _ params: KotoHarnessCatalogRefreshParams = KotoHarnessCatalogRefreshParams()
+    ) async throws -> KotoHarnessCatalogRefreshResult {
+        try await sendRequest(
+            method: "harness.catalog.refresh",
+            params: params,
+            timeout: .seconds(30)
+        )
     }
 
     public func listProjects() async throws -> KotoProjectListResult {

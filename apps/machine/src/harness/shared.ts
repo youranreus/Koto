@@ -1,3 +1,5 @@
+import { accessSync, constants, statSync } from "node:fs";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
 import type { HarnessPermissionOption, HarnessPromptAttachment } from "./adapter.ts";
 
 export function asRecord(value: unknown): Record<string, unknown> | null {
@@ -27,4 +29,92 @@ export function buildStandardApprovalOptions(): HarnessPermissionOption[] {
     },
     { optionId: "decline", name: "Decline", kind: "reject_once", decision: "decline" },
   ];
+}
+
+function isExecutableFile(filePath: string): boolean {
+  try {
+    const stat = statSync(filePath);
+    if (!stat.isFile()) {
+      return false;
+    }
+    accessSync(filePath, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolves a command name or path to an executable file on disk using the provided env PATH.
+ */
+export function resolveExecutablePath(
+  command: string,
+  env?: NodeJS.ProcessEnv,
+): string | undefined {
+  const trimmed = command.trim();
+  if (trimmed.length === 0) {
+    return undefined;
+  }
+
+  if (isAbsolute(trimmed) || trimmed.includes("/") || trimmed.includes("\\")) {
+    const candidate = resolve(trimmed);
+    return isExecutableFile(candidate) ? candidate : undefined;
+  }
+
+  const pathEnv = env?.PATH ?? process.env.PATH ?? "";
+  for (const dir of pathEnv.split(delimiter)) {
+    const cleanDir = dir.trim();
+    if (cleanDir.length === 0) {
+      continue;
+    }
+    const candidate = join(cleanDir, trimmed);
+    if (isExecutableFile(candidate)) {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
+export function formatThinkingLevelLabel(value: string): string {
+  switch (value.toLowerCase()) {
+    case "off":
+    case "disabled":
+    case "none":
+      return "Off";
+    case "minimal":
+      return "Minimal";
+    case "low":
+      return "Low";
+    case "medium":
+      return "Medium";
+    case "high":
+      return "High";
+    case "xhigh":
+      return "Extra";
+    case "max":
+      return "Max";
+    case "adaptive":
+      return "Adaptive";
+    default:
+      return value.length > 0 ? `${value.charAt(0).toUpperCase()}${value.slice(1)}` : value;
+  }
+}
+
+const AUTH_ERROR_PATTERNS: readonly RegExp[] = [
+  /\bauth_required\b/i,
+  /\bunauthenticated\b/i,
+  /\bunauthorized\b/i,
+  /\bnot logged in\b/i,
+  /\blogin required\b/i,
+  /\bplease log in\b/i,
+  /\bsign in\b/i,
+  /\binvalid api key\b/i,
+  /\bmissing api key\b/i,
+  /\bauthentication required\b/i,
+  /\brequires authentication\b/i,
+  /\bnot authenticated\b/i,
+];
+
+export function isAuthErrorMessage(message: string): boolean {
+  return AUTH_ERROR_PATTERNS.some((pattern) => pattern.test(message));
 }

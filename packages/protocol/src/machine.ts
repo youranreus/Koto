@@ -13,6 +13,11 @@ import {
   resyncReasonSchema,
   runtimeModeSchema,
 } from "./enums.ts";
+import {
+  harnessCatalogSnapshotSchema,
+  harnessConfigPatchSchema,
+  harnessConfigRecordSchema,
+} from "./harness.ts";
 import { codingSessionSchema } from "./session.ts";
 import { managedWorktreeSchema } from "./worktree.ts";
 
@@ -47,6 +52,7 @@ export const MACHINE_EVENT_TYPES = [
   "worktree.created",
   "worktree.removed",
   "machine.status_changed",
+  "harness.catalog.updated",
   "session.created",
   "session.updated",
   "session.deleted",
@@ -111,6 +117,7 @@ export const machineDirectorySnapshotSchema = z.object({
   projects: z.array(projectSchema),
   sessions: z.array(codingSessionSchema).optional(),
   worktrees: z.array(managedWorktreeSchema).optional(),
+  harnessCatalog: harnessCatalogSnapshotSchema.optional(),
   generatedAt: isoTimestamp,
 });
 export type MachineDirectorySnapshot = z.infer<typeof machineDirectorySnapshotSchema>;
@@ -223,6 +230,7 @@ export const machineConfigViewSchema = z.object({
   maxRuntimeMode: runtimeModeSchema,
   mindMaxRuntimeMode: runtimeModeSchema,
   allowRemoteTerminal: z.boolean(),
+  harnesses: z.array(harnessConfigRecordSchema).optional(),
 });
 export type MachineConfigView = z.infer<typeof machineConfigViewSchema>;
 
@@ -233,6 +241,7 @@ export type MachineConfigGetResult = z.infer<typeof machineConfigGetResultSchema
 
 export const machineConfigUpdateParamsSchema = z.object({
   name: nonEmptyString.optional(),
+  harnesses: z.array(harnessConfigPatchSchema).optional(),
 });
 export type MachineConfigUpdateParams = z.infer<typeof machineConfigUpdateParamsSchema>;
 
