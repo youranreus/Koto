@@ -8,7 +8,9 @@ import type { AddressInfo } from "node:net";
 import {
   attachmentErrorResponseSchema,
   type EnrollRole,
+  type EphemeralFrame,
   type EventFrame,
+  ephemeralFrameSchema,
   formatKotoUri,
   HUB_ENROLL_CODE_MAX_TTL_SECONDS,
   HUB_ENROLL_CODE_TTL_SECONDS,
@@ -39,6 +41,26 @@ import {
   hubSubscribeAckResultSchema,
   type JsonObject,
   type JsonValue,
+  kanbanBoardGetParamsSchema,
+  kanbanTaskCommentAddParamsSchema,
+  kanbanTaskCreateParamsSchema,
+  kanbanTaskDeleteParamsSchema,
+  kanbanTaskGetParamsSchema,
+  kanbanTaskOpenMindSessionParamsSchema,
+  kanbanTaskScheduleParamsSchema,
+  kanbanTaskTransitionParamsSchema,
+  kanbanTaskUpdateParamsSchema,
+  type MindEphemeralEventType,
+  mindPromptResolveUnknownParamsSchema,
+  mindSessionCreateParamsSchema,
+  mindSessionDeleteParamsSchema,
+  mindSessionGetParamsSchema,
+  mindSessionInterruptParamsSchema,
+  mindSessionListParamsSchema,
+  mindSessionRenameParamsSchema,
+  mindSessionSendParamsSchema,
+  mindSettingsGetParamsSchema,
+  mindSettingsUpdateParamsSchema,
   PROTOCOL_VERSION,
   type ReqFrame,
   type ResFrame,
@@ -54,6 +76,7 @@ import {
   KotoTransportError,
   parseLogicalChannel,
   type StreamMux,
+  sessionChannel,
   type TransportConnection,
   utf8ByteLength,
   validateSubCursor,
@@ -61,6 +84,7 @@ import {
 } from "@koto/transport";
 import { HubAttachmentManager } from "./attachment-manager.ts";
 import { type HubConfigInput, type ResolvedHubConfig, resolveHubConfig } from "./config.ts";
+import { HermesSidecarService } from "./hermes/sidecar-service.ts";
 import {
   isForbiddenRemoteRpcMethod,
   isProxiableMachineRpcMethod,
@@ -78,6 +102,9 @@ export const HUB_DAEMON_CAPABILITIES = [
   "fts5-search",
   "cross-machine-proxy",
   "attachments",
+  "mind-sessions",
+  "mind-settings",
+  "kanban-board",
 ] as const;
 
 const ENROLL_MAX_BODY_BYTES = 16 * 1024; // 16 KiB cap for enroll JSON payloads
@@ -252,6 +279,7 @@ export class HubDaemon {
 
   private store: HubStore | null = null;
   private attachmentManager: HubAttachmentManager | null = null;
+  private hermesService: HermesSidecarService | null = null;
   private httpServer: HttpServer | null = null;
   private wssAdapter: WssServerAdapter | null = null;
   private listenResult: HubListenResult | null = null;
@@ -265,6 +293,7 @@ export class HubDaemon {
     { readonly device: HubDeviceSummary; readonly mux: StreamMux }
   >();
   private readonly eventSubscribers = new Map<TransportConnection, HubEventSubscriber>();
+  private readonly mindSessionSubscribers = new Map<string, Map<TransportConnection, StreamMux>>();
   private readonly inFlightRequests = new Set<Promise<unknown>>();
 
   constructor(options?: HubDaemonOptions) {
@@ -299,6 +328,24 @@ export class HubDaemon {
       );
     }
     return this.attachmentManager;
+  }
+
+  getHermesService(): HermesSidecarService | null {
+    return this.hermesService;
+  }
+
+  private requireHermesService(): HermesSidecarService {
+    if (this.hermesService === null) {
+      throw new KotoTransportError(
+        createKotoError(
+          "internal_error",
+          "Managed Hermes Mind sidecar is not enabled on this Hub",
+          false,
+          { reason: "hermes_not_configured" },
+        ),
+      );
+    }
+    return this.hermesService;
   }
 
   getHubId(): string {
@@ -435,6 +482,50 @@ export class HubDaemon {
         now: this.now,
       });
       this.attachmentManager.startCleanupLoop();
+
+      if (this.config.hermesEnabled) {
+        this.hermesService = new HermesSidecarService({
+          store: this.store,
+          hermesBin: this.config.hermesBin,
+          ...(this.config.hermesEnsureArgs !== undefined
+            ? { ensureArgs: this.config.hermesEnsureArgs }
+            : {}),
+          hermesHome: this.config.hermesHome,
+          hermesManagedDir: this.config.hermesManagedDir,
+          gatewaySocketPath: this.config.hermesGatewaySocketPath,
+          ...(this.config.hermesEnsureTimeoutMs !== undefined
+            ? { ensureTimeoutMs: this.config.hermesEnsureTimeoutMs }
+            : {}),
+          ...(this.config.hermesStopGraceMs !== undefined
+            ? { stopGraceMs: this.config.hermesStopGraceMs }
+            : {}),
+          ...(this.config.hermesRestartInitialBackoffMs !== undefined
+            ? { restartInitialBackoffMs: this.config.hermesRestartInitialBackoffMs }
+            : {}),
+          ...(this.config.hermesRestartMaxBackoffMs !== undefined
+            ? { restartMaxBackoffMs: this.config.hermesRestartMaxBackoffMs }
+            : {}),
+          ...(this.config.hermesMaxRestartsInWindow !== undefined
+            ? { maxRestartsInWindow: this.config.hermesMaxRestartsInWindow }
+            : {}),
+          ...(this.config.hermesEnv !== undefined ? { env: this.config.hermesEnv } : {}),
+          now: this.now,
+          onHubEvent: (event, payload) => {
+            if (this.store === null || this.status === "offline") {
+              return;
+            }
+            try {
+              this.publishEvent(event, payload);
+            } catch {
+              // Non-fatal during shutdown
+            }
+          },
+          onMindEphemeral: (sessionId, event, payload) => {
+            this.broadcastMindEphemeral(sessionId, event, payload);
+          },
+        });
+        await this.hermesService.start();
+      }
 
       this.wssAdapter = new WssServerAdapter({
         host: this.config.host,
@@ -660,7 +751,18 @@ export class HubDaemon {
   private async cleanupResources(): Promise<void> {
     this.issuedMachineEnrollCache.clear();
     this.eventSubscribers.clear();
+    this.mindSessionSubscribers.clear();
     this.proxyRouter.clearAll();
+
+    if (this.hermesService !== null) {
+      const hermes = this.hermesService;
+      this.hermesService = null;
+      try {
+        await hermes.stop();
+      } catch {
+        // ignore
+      }
+    }
 
     for (const [conn, entry] of [...this.activeConnections]) {
       try {
@@ -723,6 +825,12 @@ export class HubDaemon {
     }
     if (this.manuallyDegraded || this.store === null || !this.store.isReadable()) {
       return "degraded";
+    }
+    if (this.hermesService !== null) {
+      const sidecarStatus = this.hermesService.supervisor.getHealth().status;
+      if (sidecarStatus === "degraded" || sidecarStatus === "stopped") {
+        return "degraded";
+      }
     }
     return "ok";
   }
@@ -1143,6 +1251,7 @@ export class HubDaemon {
 
     connection.onClose(() => {
       this.eventSubscribers.delete(connection);
+      this.removeMindSessionSubscriberAll(connection);
       this.activeConnections.delete(connection);
 
       if (device.role === "machine") {
@@ -1510,6 +1619,152 @@ export class HubDaemon {
         });
       }
 
+      // ---- Mind Sidecar, Sessions, prompt.resolve_unknown & Settings (client-only) ----
+      case "mind.sidecar.status": {
+        assertDeviceRole(device, "client", req.method);
+        const hermes = this.requireHermesService();
+        return hermes.getSidecarStatus() as unknown as JsonObject;
+      }
+
+      case "mind.settings.get": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(mindSettingsGetParamsSchema, req.params, req.method);
+        const hermes = this.requireHermesService();
+        return hermes.getMindSettings(params) as unknown as JsonObject;
+      }
+
+      case "mind.settings.update": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(mindSettingsUpdateParamsSchema, req.params, req.method);
+        const hermes = this.requireHermesService();
+        return (await hermes.updateMindSettings(params)) as unknown as JsonObject;
+      }
+
+      case "mind.session.create": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(mindSessionCreateParamsSchema, req.params, req.method);
+        const hermes = this.requireHermesService();
+        return (await hermes.createMindSession(params)) as unknown as JsonObject;
+      }
+
+      case "mind.session.list": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(mindSessionListParamsSchema, req.params, req.method);
+        const hermes = this.requireHermesService();
+        return (await hermes.listMindSessions(params)) as unknown as JsonObject;
+      }
+
+      case "mind.session.get": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(mindSessionGetParamsSchema, req.params, req.method);
+        const hermes = this.requireHermesService();
+        return (await hermes.getMindSession(params)) as unknown as JsonObject;
+      }
+
+      case "mind.session.send": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(mindSessionSendParamsSchema, req.params, req.method);
+        const hermes = this.requireHermesService();
+        return (await hermes.sendMindMessage(params)) as unknown as JsonObject;
+      }
+
+      case "mind.session.interrupt": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(mindSessionInterruptParamsSchema, req.params, req.method);
+        const hermes = this.requireHermesService();
+        return (await hermes.interruptMindSession(params)) as unknown as JsonObject;
+      }
+
+      case "mind.session.delete": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(mindSessionDeleteParamsSchema, req.params, req.method);
+        const hermes = this.requireHermesService();
+        return (await hermes.deleteMindSession(params)) as unknown as JsonObject;
+      }
+
+      case "mind.session.rename": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(mindSessionRenameParamsSchema, req.params, req.method);
+        const hermes = this.requireHermesService();
+        return (await hermes.renameMindSession(params)) as unknown as JsonObject;
+      }
+
+      case "mind.prompt.resolve_unknown":
+      case "prompt.resolve_unknown": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(mindPromptResolveUnknownParamsSchema, req.params, req.method);
+        const hermes = this.requireHermesService();
+        return (await hermes.resolveUnknownPrompt(params)) as unknown as JsonObject;
+      }
+
+      // ---- Primary Task Kanban Board & Task -> Mind Session Handoff (client-only) ----
+      case "kanban.board.get": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(kanbanBoardGetParamsSchema, req.params, req.method);
+        const hermes = this.requireHermesService();
+        return (await hermes.getKanbanBoard(params)) as unknown as JsonObject;
+      }
+
+      case "kanban.task.get": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(kanbanTaskGetParamsSchema, req.params, req.method);
+        const hermes = this.requireHermesService();
+        return (await hermes.getKanbanTask(params)) as unknown as JsonObject;
+      }
+
+      case "kanban.task.create": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(kanbanTaskCreateParamsSchema, req.params, req.method);
+        const hermes = this.requireHermesService();
+        return (await hermes.createKanbanTask(params)) as unknown as JsonObject;
+      }
+
+      case "kanban.task.update": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(kanbanTaskUpdateParamsSchema, req.params, req.method);
+        const hermes = this.requireHermesService();
+        return (await hermes.updateKanbanTask(params)) as unknown as JsonObject;
+      }
+
+      case "kanban.task.transition": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(kanbanTaskTransitionParamsSchema, req.params, req.method);
+        const hermes = this.requireHermesService();
+        return (await hermes.transitionKanbanTask(params)) as unknown as JsonObject;
+      }
+
+      case "kanban.task.schedule": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(kanbanTaskScheduleParamsSchema, req.params, req.method);
+        const hermes = this.requireHermesService();
+        return (await hermes.scheduleKanbanTask(params)) as unknown as JsonObject;
+      }
+
+      case "kanban.task.comment.add": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(kanbanTaskCommentAddParamsSchema, req.params, req.method);
+        const hermes = this.requireHermesService();
+        return (await hermes.addKanbanTaskComment(params)) as unknown as JsonObject;
+      }
+
+      case "kanban.task.delete": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(kanbanTaskDeleteParamsSchema, req.params, req.method);
+        const hermes = this.requireHermesService();
+        return (await hermes.deleteKanbanTask(params)) as unknown as JsonObject;
+      }
+
+      case "kanban.task.open_mind_session": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(
+          kanbanTaskOpenMindSessionParamsSchema,
+          req.params,
+          req.method,
+        );
+        const hermes = this.requireHermesService();
+        return (await hermes.openMindSessionForTask(params)) as unknown as JsonObject;
+      }
+
       default: {
         // Explicit remote-forbidden check before transparent proxy (e.g., machine.config.update)
         if (device.role === "client" && isForbiddenRemoteRpcMethod(req.method)) {
@@ -1597,6 +1852,46 @@ export class HubDaemon {
         error: createKotoError("invalid_request", `Invalid channel "${sub.channel}"`, false),
       });
       await mux.sendControlFrame(errRes).catch(() => {});
+      return;
+    }
+
+    if (parsedChannel.kind === "session") {
+      const connEntry = this.activeConnections.get(connection);
+      if (connEntry?.device.role !== "client") {
+        const errRes: ResFrame = resFrameSchema.parse({
+          type: "res",
+          id: sub.id,
+          ok: false,
+          error: createKotoError(
+            "forbidden",
+            "Only paired clients may subscribe to Mind session streams",
+            false,
+          ),
+        });
+        await mux.sendControlFrame(errRes).catch(() => {});
+        return;
+      }
+
+      let subscribers = this.mindSessionSubscribers.get(parsedChannel.sessionId);
+      if (subscribers === undefined) {
+        subscribers = new Map();
+        this.mindSessionSubscribers.set(parsedChannel.sessionId, subscribers);
+      }
+      subscribers.set(connection, mux);
+
+      const ackRes: ResFrame = resFrameSchema.parse({
+        type: "res",
+        id: sub.id,
+        ok: true,
+        result: {
+          status: "subscribed",
+          channel: sub.channel,
+          sessionId: parsedChannel.sessionId,
+        },
+      });
+      await mux.sendControlFrame(ackRes).catch(() => {
+        this.removeMindSessionSubscriber(parsedChannel.sessionId, connection);
+      });
       return;
     }
 
@@ -1823,15 +2118,63 @@ export class HubDaemon {
   private handleUnsubscribe(connection: TransportConnection, unsub: UnsubFrame): void {
     if (unsub.channel === undefined) {
       this.eventSubscribers.delete(connection);
+      this.removeMindSessionSubscriberAll(connection);
       return;
     }
     try {
       const parsed = parseLogicalChannel(unsub.channel);
       if (parsed.kind === "events") {
         this.eventSubscribers.delete(connection);
+      } else if (parsed.kind === "session") {
+        this.removeMindSessionSubscriber(parsed.sessionId, connection);
       }
     } catch {
       // ignore invalid channel on unsub
+    }
+  }
+
+  private removeMindSessionSubscriber(sessionId: string, connection: TransportConnection): void {
+    const subscribers = this.mindSessionSubscribers.get(sessionId);
+    if (subscribers === undefined) {
+      return;
+    }
+    subscribers.delete(connection);
+    if (subscribers.size === 0) {
+      this.mindSessionSubscribers.delete(sessionId);
+    }
+  }
+
+  private removeMindSessionSubscriberAll(connection: TransportConnection): void {
+    for (const [sessionId, subscribers] of [...this.mindSessionSubscribers]) {
+      subscribers.delete(connection);
+      if (subscribers.size === 0) {
+        this.mindSessionSubscribers.delete(sessionId);
+      }
+    }
+  }
+
+  private broadcastMindEphemeral(
+    sessionId: string,
+    event: MindEphemeralEventType,
+    payload: JsonObject,
+  ): void {
+    const subscribers = this.mindSessionSubscribers.get(sessionId);
+    if (subscribers === undefined || subscribers.size === 0) {
+      return;
+    }
+    const frame: EphemeralFrame = ephemeralFrameSchema.parse({
+      type: "ephemeral",
+      channel: sessionChannel(sessionId),
+      event,
+      payload,
+      timestamp: new Date(this.now()).toISOString(),
+    });
+    for (const [conn, mux] of [...subscribers]) {
+      if (mux.state !== "open") {
+        this.removeMindSessionSubscriber(sessionId, conn);
+        continue;
+      }
+      mux.sendEphemeral(frame);
     }
   }
 

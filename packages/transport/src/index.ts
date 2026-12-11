@@ -119,6 +119,16 @@ export {
   type LocalLoopbackServerOptions,
 } from "./local-loopback.ts";
 export {
+  createRawWebSocketServer,
+  DEFAULT_LOOPBACK_RAW_WS_TIMEOUT_MS,
+  type DialLoopbackRawWebSocketOptions,
+  dialLoopbackRawWebSocket,
+  type RawWebSocketClient,
+  type RawWebSocketCloseEvent,
+  type RawWebSocketServerHandle,
+  type RawWebSocketServerOptions,
+} from "./loopback-ws.ts";
+export {
   composeSecurityDecorators,
   passthroughSecurityDecorator,
   type SecurityDecoratorContext,

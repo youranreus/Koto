@@ -1190,4 +1190,42 @@ describe("HubStore (hub.db persistence, migrations, hubSeq, clientActionId, hash
 
     store.close();
   });
+
+  it("persists and cleans up bidirectional mind_task_links", () => {
+    const dbPath = join(makeTempDir("koto-hub-links-"), "hub.db");
+    const store = new HubStore({ dbPath });
+
+    const link1 = store.upsertMindTaskLink({
+      taskId: "task-a",
+      mindSessionId: "mind-1",
+      taskTitle: "Task A",
+      nowMs: 1_700_000_000_000,
+    });
+    expect(link1.taskUri).toBe("koto://kanban/task-a");
+
+    store.upsertMindTaskLink({
+      taskId: "task-a",
+      mindSessionId: "mind-2",
+      taskTitle: "Task A",
+      nowMs: 1_700_000_005_000,
+    });
+    store.upsertMindTaskLink({
+      taskId: "task-b",
+      mindSessionId: "mind-1",
+      taskTitle: "Task B",
+      nowMs: 1_700_000_010_000,
+    });
+
+    expect(store.listLinkedMindSessionIds("task-a")).toEqual(["mind-2", "mind-1"]);
+    expect(store.listLinkedTaskIds("mind-1")).toEqual(["task-b", "task-a"]);
+
+    store.deleteLinksForMindSession("mind-2");
+    expect(store.listLinkedMindSessionIds("task-a")).toEqual(["mind-1"]);
+
+    store.deleteLinksForTask("task-a");
+    expect(store.listLinkedMindSessionIds("task-a")).toEqual([]);
+    expect(store.listLinkedTaskIds("mind-1")).toEqual(["task-b"]);
+
+    store.close();
+  });
 });

@@ -10,6 +10,10 @@ export const DEFAULT_HUB_DATA_DIR = "/data/hub";
 export const DEFAULT_HUB_HOST = "127.0.0.1";
 export const DEFAULT_HUB_PORT = 8787;
 export const DEFAULT_HUB_VERSION = "0.1.0";
+export const DEFAULT_HERMES_BIN = "hermes";
+export const DEFAULT_HERMES_HOME = "/data/hermes";
+export const DEFAULT_HERMES_MANAGED_DIR = "/opt/koto/hermes-managed";
+export const DEFAULT_HERMES_GATEWAY_SOCKET_PATH = "/run/koto/gateway.sock";
 
 export interface HubConfigInput {
   readonly dataDir?: string;
@@ -22,6 +26,18 @@ export interface HubConfigInput {
   readonly drainTimeoutMs?: number;
   readonly version?: string;
   readonly rateLimit?: EnrollRateLimiterOptions;
+  readonly hermesEnabled?: boolean;
+  readonly hermesBin?: string;
+  readonly hermesEnsureArgs?: readonly string[];
+  readonly hermesHome?: string;
+  readonly hermesManagedDir?: string;
+  readonly hermesGatewaySocketPath?: string;
+  readonly hermesEnsureTimeoutMs?: number;
+  readonly hermesStopGraceMs?: number;
+  readonly hermesRestartInitialBackoffMs?: number;
+  readonly hermesRestartMaxBackoffMs?: number;
+  readonly hermesMaxRestartsInWindow?: number;
+  readonly hermesEnv?: Readonly<Record<string, string | undefined>>;
 }
 
 export interface ResolvedHubConfig {
@@ -37,6 +53,18 @@ export interface ResolvedHubConfig {
   readonly drainTimeoutMs: number;
   readonly version: string;
   readonly rateLimit?: EnrollRateLimiterOptions;
+  readonly hermesEnabled: boolean;
+  readonly hermesBin: string;
+  readonly hermesEnsureArgs?: readonly string[];
+  readonly hermesHome: string;
+  readonly hermesManagedDir: string;
+  readonly hermesGatewaySocketPath: string;
+  readonly hermesEnsureTimeoutMs?: number;
+  readonly hermesStopGraceMs?: number;
+  readonly hermesRestartInitialBackoffMs?: number;
+  readonly hermesRestartMaxBackoffMs?: number;
+  readonly hermesMaxRestartsInWindow?: number;
+  readonly hermesEnv?: Readonly<Record<string, string | undefined>>;
 }
 
 export function resolveHubConfig(
@@ -81,6 +109,23 @@ export function resolveHubConfig(
 
   const version = input?.version ?? env.KOTO_HUB_VERSION ?? DEFAULT_HUB_VERSION;
 
+  const envHermesEnabledRaw = env.KOTO_HERMES_ENABLED?.trim().toLowerCase();
+  const hermesEnabled =
+    input?.hermesEnabled ?? (envHermesEnabledRaw === "1" || envHermesEnabledRaw === "true");
+  const hermesBin = input?.hermesBin ?? env.KOTO_HERMES_BIN ?? DEFAULT_HERMES_BIN;
+  const hermesHome =
+    input?.hermesHome ?? env.HERMES_HOME ?? env.KOTO_HERMES_HOME ?? DEFAULT_HERMES_HOME;
+  const hermesManagedDir =
+    input?.hermesManagedDir ??
+    env.HERMES_MANAGED_DIR ??
+    env.KOTO_HERMES_MANAGED_DIR ??
+    DEFAULT_HERMES_MANAGED_DIR;
+  const hermesGatewaySocketPath =
+    input?.hermesGatewaySocketPath ??
+    env.KOTO_HERMES_GATEWAY_SOCK ??
+    env.HERMES_GATEWAY_SOCK ??
+    DEFAULT_HERMES_GATEWAY_SOCKET_PATH;
+
   return {
     dataDir,
     dbPath,
@@ -94,5 +139,27 @@ export function resolveHubConfig(
     drainTimeoutMs,
     version,
     ...(input?.rateLimit !== undefined ? { rateLimit: input.rateLimit } : {}),
+    hermesEnabled,
+    hermesBin,
+    ...(input?.hermesEnsureArgs !== undefined ? { hermesEnsureArgs: input.hermesEnsureArgs } : {}),
+    hermesHome,
+    hermesManagedDir,
+    hermesGatewaySocketPath,
+    ...(input?.hermesEnsureTimeoutMs !== undefined
+      ? { hermesEnsureTimeoutMs: input.hermesEnsureTimeoutMs }
+      : {}),
+    ...(input?.hermesStopGraceMs !== undefined
+      ? { hermesStopGraceMs: input.hermesStopGraceMs }
+      : {}),
+    ...(input?.hermesRestartInitialBackoffMs !== undefined
+      ? { hermesRestartInitialBackoffMs: input.hermesRestartInitialBackoffMs }
+      : {}),
+    ...(input?.hermesRestartMaxBackoffMs !== undefined
+      ? { hermesRestartMaxBackoffMs: input.hermesRestartMaxBackoffMs }
+      : {}),
+    ...(input?.hermesMaxRestartsInWindow !== undefined
+      ? { hermesMaxRestartsInWindow: input.hermesMaxRestartsInWindow }
+      : {}),
+    ...(input?.hermesEnv !== undefined ? { hermesEnv: input.hermesEnv } : {}),
   };
 }

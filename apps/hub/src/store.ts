@@ -54,7 +54,9 @@ import {
   type JsonObject,
   type MachineState,
   type MachineStatus,
+  type MindTaskLink,
   machineStateSchema,
+  mindTaskLinkSchema,
   type Project,
   projectSchema,
   sessionDiffUpdatedPayloadSchema,
@@ -68,7 +70,7 @@ import {
   parseLogicalChannel,
 } from "@koto/transport";
 
-export const HUB_DB_SCHEMA_VERSION = 5;
+export const HUB_DB_SCHEMA_VERSION = 6;
 export const HUB_CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 const SCRYPT_KEYLEN = 32;
@@ -819,6 +821,24 @@ export class HubStore {
 
             CREATE INDEX IF NOT EXISTS idx_hub_attachments_status_lru
               ON attachments (status, last_accessed_at_ms ASC, created_at_ms ASC, attachment_id ASC);
+          `);
+        }
+
+        if (currentVersion < 6) {
+          this.db.exec(`
+            CREATE TABLE IF NOT EXISTS mind_task_links (
+              task_id TEXT NOT NULL,
+              mind_session_id TEXT NOT NULL,
+              task_title TEXT,
+              linked_at TEXT NOT NULL,
+              PRIMARY KEY (task_id, mind_session_id)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_mind_task_links_session
+              ON mind_task_links (mind_session_id, linked_at DESC);
+
+            CREATE INDEX IF NOT EXISTS idx_mind_task_links_task
+              ON mind_task_links (task_id, linked_at DESC);
           `);
         }
 
@@ -3212,5 +3232,73 @@ export class HubStore {
       expiresAtMs: row.expires_at_ms,
       lastAccessedAtMs: row.last_accessed_at_ms,
     };
+  }
+
+  upsertMindTaskLink(input: {
+    readonly taskId: string;
+    readonly mindSessionId: string;
+    readonly taskTitle?: string;
+    readonly nowMs?: number;
+  }): MindTaskLink {
+    this.assertOpen();
+    const linkedAt = new Date(input.nowMs ?? Date.now()).toISOString();
+    this.withTransaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO mind_task_links (task_id, mind_session_id, task_title, linked_at)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(task_id, mind_session_id) DO UPDATE SET
+             task_title = COALESCE(excluded.task_title, mind_task_links.task_title),
+             linked_at = excluded.linked_at`,
+        )
+        .run(input.taskId, input.mindSessionId, input.taskTitle ?? null, linkedAt);
+    });
+    return mindTaskLinkSchema.parse({
+      taskId: input.taskId,
+      taskUri: formatKotoUri({ kind: "kanban", taskId: input.taskId }),
+      mindSessionId: input.mindSessionId,
+      linkedAt,
+      ...(input.taskTitle !== undefined && input.taskTitle.length > 0
+        ? { taskTitle: input.taskTitle }
+        : {}),
+    });
+  }
+
+  listLinkedMindSessionIds(taskId: string): string[] {
+    this.assertOpen();
+    const rows = this.db
+      .prepare(
+        `SELECT mind_session_id FROM mind_task_links
+         WHERE task_id = ?
+         ORDER BY linked_at DESC, mind_session_id ASC`,
+      )
+      .all(taskId) as Array<{ mind_session_id: string }>;
+    return rows.map((r) => r.mind_session_id);
+  }
+
+  listLinkedTaskIds(mindSessionId: string): string[] {
+    this.assertOpen();
+    const rows = this.db
+      .prepare(
+        `SELECT task_id FROM mind_task_links
+         WHERE mind_session_id = ?
+         ORDER BY linked_at DESC, task_id ASC`,
+      )
+      .all(mindSessionId) as Array<{ task_id: string }>;
+    return rows.map((r) => r.task_id);
+  }
+
+  deleteLinksForTask(taskId: string): void {
+    this.assertOpen();
+    this.withTransaction(() => {
+      this.db.prepare("DELETE FROM mind_task_links WHERE task_id = ?").run(taskId);
+    });
+  }
+
+  deleteLinksForMindSession(mindSessionId: string): void {
+    this.assertOpen();
+    this.withTransaction(() => {
+      this.db.prepare("DELETE FROM mind_task_links WHERE mind_session_id = ?").run(mindSessionId);
+    });
   }
 }

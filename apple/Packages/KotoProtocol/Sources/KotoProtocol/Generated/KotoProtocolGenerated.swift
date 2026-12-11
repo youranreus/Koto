@@ -599,6 +599,21 @@ public enum KotoHubEventType: Codable, Sendable, Equatable {
     case sessionUpdated
     case sessionDeleted
     case syncResyncRequired
+    case mindSessionCreated
+    case mindSessionUpdated
+    case mindSessionDeleted
+    case mindTurnStarted
+    case mindTurnCompleted
+    case mindTurnUnknown
+    case mindTurnResolvedUnknown
+    case mindSettingsUpdated
+    case mindSidecarStatusChanged
+    case kanbanTaskCreated
+    case kanbanTaskUpdated
+    case kanbanTaskDeleted
+    case kanbanTaskCommented
+    case kanbanTaskUnblocked
+    case kanbanBoardSynced
     case unknown(String)
 
     public init(from decoder: Decoder) throws {
@@ -631,6 +646,36 @@ public enum KotoHubEventType: Codable, Sendable, Equatable {
             self = .sessionDeleted
         case "sync.resync_required":
             self = .syncResyncRequired
+        case "mind.session.created":
+            self = .mindSessionCreated
+        case "mind.session.updated":
+            self = .mindSessionUpdated
+        case "mind.session.deleted":
+            self = .mindSessionDeleted
+        case "mind.turn.started":
+            self = .mindTurnStarted
+        case "mind.turn.completed":
+            self = .mindTurnCompleted
+        case "mind.turn.unknown":
+            self = .mindTurnUnknown
+        case "mind.turn.resolved_unknown":
+            self = .mindTurnResolvedUnknown
+        case "mind.settings.updated":
+            self = .mindSettingsUpdated
+        case "mind.sidecar.status_changed":
+            self = .mindSidecarStatusChanged
+        case "kanban.task.created":
+            self = .kanbanTaskCreated
+        case "kanban.task.updated":
+            self = .kanbanTaskUpdated
+        case "kanban.task.deleted":
+            self = .kanbanTaskDeleted
+        case "kanban.task.commented":
+            self = .kanbanTaskCommented
+        case "kanban.task.unblocked":
+            self = .kanbanTaskUnblocked
+        case "kanban.board.synced":
+            self = .kanbanBoardSynced
         default:
             self = .unknown(rawValue)
         }
@@ -665,6 +710,36 @@ public enum KotoHubEventType: Codable, Sendable, Equatable {
             try container.encode("session.deleted")
         case .syncResyncRequired:
             try container.encode("sync.resync_required")
+        case .mindSessionCreated:
+            try container.encode("mind.session.created")
+        case .mindSessionUpdated:
+            try container.encode("mind.session.updated")
+        case .mindSessionDeleted:
+            try container.encode("mind.session.deleted")
+        case .mindTurnStarted:
+            try container.encode("mind.turn.started")
+        case .mindTurnCompleted:
+            try container.encode("mind.turn.completed")
+        case .mindTurnUnknown:
+            try container.encode("mind.turn.unknown")
+        case .mindTurnResolvedUnknown:
+            try container.encode("mind.turn.resolved_unknown")
+        case .mindSettingsUpdated:
+            try container.encode("mind.settings.updated")
+        case .mindSidecarStatusChanged:
+            try container.encode("mind.sidecar.status_changed")
+        case .kanbanTaskCreated:
+            try container.encode("kanban.task.created")
+        case .kanbanTaskUpdated:
+            try container.encode("kanban.task.updated")
+        case .kanbanTaskDeleted:
+            try container.encode("kanban.task.deleted")
+        case .kanbanTaskCommented:
+            try container.encode("kanban.task.commented")
+        case .kanbanTaskUnblocked:
+            try container.encode("kanban.task.unblocked")
+        case .kanbanBoardSynced:
+            try container.encode("kanban.board.synced")
         case .unknown(let rawValue):
             try container.encode(rawValue)
         }
@@ -907,6 +982,164 @@ public enum KotoInteractionMode: Codable, Sendable, Equatable {
             try container.encode("default")
         case .plan:
             try container.encode("plan")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoKanbanEventType: Codable, Sendable, Equatable {
+    case kanbanTaskCreated
+    case kanbanTaskUpdated
+    case kanbanTaskDeleted
+    case kanbanTaskCommented
+    case kanbanTaskUnblocked
+    case kanbanBoardSynced
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "kanban.task.created":
+            self = .kanbanTaskCreated
+        case "kanban.task.updated":
+            self = .kanbanTaskUpdated
+        case "kanban.task.deleted":
+            self = .kanbanTaskDeleted
+        case "kanban.task.commented":
+            self = .kanbanTaskCommented
+        case "kanban.task.unblocked":
+            self = .kanbanTaskUnblocked
+        case "kanban.board.synced":
+            self = .kanbanBoardSynced
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .kanbanTaskCreated:
+            try container.encode("kanban.task.created")
+        case .kanbanTaskUpdated:
+            try container.encode("kanban.task.updated")
+        case .kanbanTaskDeleted:
+            try container.encode("kanban.task.deleted")
+        case .kanbanTaskCommented:
+            try container.encode("kanban.task.commented")
+        case .kanbanTaskUnblocked:
+            try container.encode("kanban.task.unblocked")
+        case .kanbanBoardSynced:
+            try container.encode("kanban.board.synced")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoKanbanTaskPriority: Codable, Sendable, Equatable {
+    case low
+    case normal
+    case high
+    case urgent
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "low":
+            self = .low
+        case "normal":
+            self = .normal
+        case "high":
+            self = .high
+        case "urgent":
+            self = .urgent
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .low:
+            try container.encode("low")
+        case .normal:
+            try container.encode("normal")
+        case .high:
+            try container.encode("high")
+        case .urgent:
+            try container.encode("urgent")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoKanbanTaskStatus: Codable, Sendable, Equatable {
+    case triage
+    case todo
+    case ready
+    case inProgress
+    case review
+    case scheduled
+    case blocked
+    case done
+    case cancelled
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "triage":
+            self = .triage
+        case "todo":
+            self = .todo
+        case "ready":
+            self = .ready
+        case "in_progress":
+            self = .inProgress
+        case "review":
+            self = .review
+        case "scheduled":
+            self = .scheduled
+        case "blocked":
+            self = .blocked
+        case "done":
+            self = .done
+        case "cancelled":
+            self = .cancelled
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .triage:
+            try container.encode("triage")
+        case .todo:
+            try container.encode("todo")
+        case .ready:
+            try container.encode("ready")
+        case .inProgress:
+            try container.encode("in_progress")
+        case .review:
+            try container.encode("review")
+        case .scheduled:
+            try container.encode("scheduled")
+        case .blocked:
+            try container.encode("blocked")
+        case .done:
+            try container.encode("done")
+        case .cancelled:
+            try container.encode("cancelled")
         case .unknown(let rawValue):
             try container.encode(rawValue)
         }
@@ -1172,6 +1405,394 @@ public enum KotoMachineSubscribeMode: Codable, Sendable, Equatable {
             try container.encode("up_to_date")
         case .incremental:
             try container.encode("incremental")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoMindAdmissionStatus: Codable, Sendable, Equatable {
+    case queued
+    case started
+    case unknownOutcome
+    case terminal
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "queued":
+            self = .queued
+        case "started":
+            self = .started
+        case "unknown_outcome":
+            self = .unknownOutcome
+        case "terminal":
+            self = .terminal
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .queued:
+            try container.encode("queued")
+        case .started:
+            try container.encode("started")
+        case .unknownOutcome:
+            try container.encode("unknown_outcome")
+        case .terminal:
+            try container.encode("terminal")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoMindEphemeralEventType: Codable, Sendable, Equatable {
+    case mindMessageDelta
+    case mindReasoningDelta
+    case mindToolProgress
+    case mindStatusUpdate
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "mind.message.delta":
+            self = .mindMessageDelta
+        case "mind.reasoning.delta":
+            self = .mindReasoningDelta
+        case "mind.tool.progress":
+            self = .mindToolProgress
+        case "mind.status.update":
+            self = .mindStatusUpdate
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .mindMessageDelta:
+            try container.encode("mind.message.delta")
+        case .mindReasoningDelta:
+            try container.encode("mind.reasoning.delta")
+        case .mindToolProgress:
+            try container.encode("mind.tool.progress")
+        case .mindStatusUpdate:
+            try container.encode("mind.status.update")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoMindMessageRole: Codable, Sendable, Equatable {
+    case user
+    case assistant
+    case system
+    case tool
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "user":
+            self = .user
+        case "assistant":
+            self = .assistant
+        case "system":
+            self = .system
+        case "tool":
+            self = .tool
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .user:
+            try container.encode("user")
+        case .assistant:
+            try container.encode("assistant")
+        case .system:
+            try container.encode("system")
+        case .tool:
+            try container.encode("tool")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoMindSessionEventType: Codable, Sendable, Equatable {
+    case mindSessionCreated
+    case mindSessionUpdated
+    case mindSessionDeleted
+    case mindMessageUser
+    case mindMessageAssistant
+    case mindTurnStarted
+    case mindTurnCompleted
+    case mindTurnUnknown
+    case mindTurnResolvedUnknown
+    case mindToolStarted
+    case mindToolCompleted
+    case mindSettingsUpdated
+    case mindSidecarStatusChanged
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "mind.session.created":
+            self = .mindSessionCreated
+        case "mind.session.updated":
+            self = .mindSessionUpdated
+        case "mind.session.deleted":
+            self = .mindSessionDeleted
+        case "mind.message.user":
+            self = .mindMessageUser
+        case "mind.message.assistant":
+            self = .mindMessageAssistant
+        case "mind.turn.started":
+            self = .mindTurnStarted
+        case "mind.turn.completed":
+            self = .mindTurnCompleted
+        case "mind.turn.unknown":
+            self = .mindTurnUnknown
+        case "mind.turn.resolved_unknown":
+            self = .mindTurnResolvedUnknown
+        case "mind.tool.started":
+            self = .mindToolStarted
+        case "mind.tool.completed":
+            self = .mindToolCompleted
+        case "mind.settings.updated":
+            self = .mindSettingsUpdated
+        case "mind.sidecar.status_changed":
+            self = .mindSidecarStatusChanged
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .mindSessionCreated:
+            try container.encode("mind.session.created")
+        case .mindSessionUpdated:
+            try container.encode("mind.session.updated")
+        case .mindSessionDeleted:
+            try container.encode("mind.session.deleted")
+        case .mindMessageUser:
+            try container.encode("mind.message.user")
+        case .mindMessageAssistant:
+            try container.encode("mind.message.assistant")
+        case .mindTurnStarted:
+            try container.encode("mind.turn.started")
+        case .mindTurnCompleted:
+            try container.encode("mind.turn.completed")
+        case .mindTurnUnknown:
+            try container.encode("mind.turn.unknown")
+        case .mindTurnResolvedUnknown:
+            try container.encode("mind.turn.resolved_unknown")
+        case .mindToolStarted:
+            try container.encode("mind.tool.started")
+        case .mindToolCompleted:
+            try container.encode("mind.tool.completed")
+        case .mindSettingsUpdated:
+            try container.encode("mind.settings.updated")
+        case .mindSidecarStatusChanged:
+            try container.encode("mind.sidecar.status_changed")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoMindSessionStatus: Codable, Sendable, Equatable {
+    case idle
+    case running
+    case unknownTurn
+    case error
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "idle":
+            self = .idle
+        case "running":
+            self = .running
+        case "unknown_turn":
+            self = .unknownTurn
+        case "error":
+            self = .error
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .idle:
+            try container.encode("idle")
+        case .running:
+            try container.encode("running")
+        case .unknownTurn:
+            try container.encode("unknown_turn")
+        case .error:
+            try container.encode("error")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoMindSettingSource: Codable, Sendable, Equatable {
+    case user
+    case envSeed
+    case unset
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "user":
+            self = .user
+        case "env_seed":
+            self = .envSeed
+        case "unset":
+            self = .unset
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .user:
+            try container.encode("user")
+        case .envSeed:
+            try container.encode("env_seed")
+        case .unset:
+            try container.encode("unset")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoMindSidecarStatus: Codable, Sendable, Equatable {
+    case stopped
+    case starting
+    case ready
+    case restarting
+    case degraded
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "stopped":
+            self = .stopped
+        case "starting":
+            self = .starting
+        case "ready":
+            self = .ready
+        case "restarting":
+            self = .restarting
+        case "degraded":
+            self = .degraded
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .stopped:
+            try container.encode("stopped")
+        case .starting:
+            try container.encode("starting")
+        case .ready:
+            try container.encode("ready")
+        case .restarting:
+            try container.encode("restarting")
+        case .degraded:
+            try container.encode("degraded")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoMindTurnStatus: Codable, Sendable, Equatable {
+    case streaming
+    case queued
+    case steered
+    case complete
+    case interrupted
+    case error
+    case unknownOutcome
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "streaming":
+            self = .streaming
+        case "queued":
+            self = .queued
+        case "steered":
+            self = .steered
+        case "complete":
+            self = .complete
+        case "interrupted":
+            self = .interrupted
+        case "error":
+            self = .error
+        case "unknown_outcome":
+            self = .unknownOutcome
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .streaming:
+            try container.encode("streaming")
+        case .queued:
+            try container.encode("queued")
+        case .steered:
+            try container.encode("steered")
+        case .complete:
+            try container.encode("complete")
+        case .interrupted:
+            try container.encode("interrupted")
+        case .error:
+            try container.encode("error")
+        case .unknownOutcome:
+            try container.encode("unknown_outcome")
         case .unknown(let rawValue):
             try container.encode(rawValue)
         }
@@ -3395,6 +4016,435 @@ public struct KotoHubTranscriptEntry: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoKanbanBoardColumn: Codable, Sendable, Equatable {
+    public let status: KotoKanbanTaskStatus
+    public let title: String
+    public let taskCount: Int
+
+    public init(
+        status: KotoKanbanTaskStatus,
+        title: String,
+        taskCount: Int
+    ) {
+        self.status = status
+        self.title = title
+        self.taskCount = taskCount
+    }
+}
+
+public struct KotoKanbanBoardGetParams: Codable, Sendable, Equatable {
+    public let includeDone: Bool?
+    public let status: KotoKanbanTaskStatus?
+
+    public init(
+        includeDone: Bool? = nil,
+        status: KotoKanbanTaskStatus? = nil
+    ) {
+        self.includeDone = includeDone
+        self.status = status
+    }
+}
+
+public struct KotoKanbanBoardGetResult: Codable, Sendable, Equatable {
+    public let board: KotoKanbanBoardSnapshot
+
+    public init(
+        board: KotoKanbanBoardSnapshot
+    ) {
+        self.board = board
+    }
+}
+
+public struct KotoKanbanBoardSnapshot: Codable, Sendable, Equatable {
+    public let boardId: String
+    public let columns: [KotoKanbanBoardColumn]
+    public let tasks: [KotoKanbanTask]
+    public let latestKanbanEventId: Int
+    public let unreadCount: Int
+    public let epochId: String
+    public let hubSeq: Int
+    public let updatedAt: String
+
+    public init(
+        boardId: String,
+        columns: [KotoKanbanBoardColumn],
+        tasks: [KotoKanbanTask],
+        latestKanbanEventId: Int,
+        unreadCount: Int,
+        epochId: String,
+        hubSeq: Int,
+        updatedAt: String
+    ) {
+        self.boardId = boardId
+        self.columns = columns
+        self.tasks = tasks
+        self.latestKanbanEventId = latestKanbanEventId
+        self.unreadCount = unreadCount
+        self.epochId = epochId
+        self.hubSeq = hubSeq
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct KotoKanbanTask: Codable, Sendable, Equatable {
+    public let taskId: String
+    public let uri: String
+    public let title: String
+    public let description: String
+    public let status: KotoKanbanTaskStatus
+    public let priority: KotoKanbanTaskPriority
+    public let labels: [String]
+    public let parentIds: [String]
+    public let assignee: String?
+    public let scheduledUntil: String?
+    public let scheduleReason: String?
+    public let comments: [KotoKanbanTaskComment]
+    public let linkedMindSessionIds: [String]
+    public let createdAt: String
+    public let updatedAt: String
+
+    public init(
+        taskId: String,
+        uri: String,
+        title: String,
+        description: String,
+        status: KotoKanbanTaskStatus,
+        priority: KotoKanbanTaskPriority,
+        labels: [String],
+        parentIds: [String],
+        assignee: String? = nil,
+        scheduledUntil: String? = nil,
+        scheduleReason: String? = nil,
+        comments: [KotoKanbanTaskComment],
+        linkedMindSessionIds: [String],
+        createdAt: String,
+        updatedAt: String
+    ) {
+        self.taskId = taskId
+        self.uri = uri
+        self.title = title
+        self.description = description
+        self.status = status
+        self.priority = priority
+        self.labels = labels
+        self.parentIds = parentIds
+        self.assignee = assignee
+        self.scheduledUntil = scheduledUntil
+        self.scheduleReason = scheduleReason
+        self.comments = comments
+        self.linkedMindSessionIds = linkedMindSessionIds
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct KotoKanbanTaskComment: Codable, Sendable, Equatable {
+    public let commentId: String
+    public let taskId: String
+    public let author: String
+    public let body: String
+    public let createdAt: String
+
+    public init(
+        commentId: String,
+        taskId: String,
+        author: String,
+        body: String,
+        createdAt: String
+    ) {
+        self.commentId = commentId
+        self.taskId = taskId
+        self.author = author
+        self.body = body
+        self.createdAt = createdAt
+    }
+}
+
+public struct KotoKanbanTaskCommentAddParams: Codable, Sendable, Equatable {
+    public let taskId: String
+    public let body: String
+
+    public init(
+        taskId: String,
+        body: String
+    ) {
+        self.taskId = taskId
+        self.body = body
+    }
+}
+
+public struct KotoKanbanTaskCommentAddResult: Codable, Sendable, Equatable {
+    public let task: KotoKanbanTask
+    public let comment: KotoKanbanTaskComment
+
+    public init(
+        task: KotoKanbanTask,
+        comment: KotoKanbanTaskComment
+    ) {
+        self.task = task
+        self.comment = comment
+    }
+}
+
+public struct KotoKanbanTaskCreateParams: Codable, Sendable, Equatable {
+    public let title: String
+    public let description: String?
+    public let status: KotoKanbanTaskStatus?
+    public let priority: KotoKanbanTaskPriority?
+    public let labels: [String]?
+    public let parentIds: [String]?
+    public let scheduledUntil: String?
+    public let scheduleReason: String?
+
+    public init(
+        title: String,
+        description: String? = nil,
+        status: KotoKanbanTaskStatus? = nil,
+        priority: KotoKanbanTaskPriority? = nil,
+        labels: [String]? = nil,
+        parentIds: [String]? = nil,
+        scheduledUntil: String? = nil,
+        scheduleReason: String? = nil
+    ) {
+        self.title = title
+        self.description = description
+        self.status = status
+        self.priority = priority
+        self.labels = labels
+        self.parentIds = parentIds
+        self.scheduledUntil = scheduledUntil
+        self.scheduleReason = scheduleReason
+    }
+}
+
+public struct KotoKanbanTaskCreateResult: Codable, Sendable, Equatable {
+    public let task: KotoKanbanTask
+
+    public init(
+        task: KotoKanbanTask
+    ) {
+        self.task = task
+    }
+}
+
+public struct KotoKanbanTaskDeleteParams: Codable, Sendable, Equatable {
+    public let taskId: String
+
+    public init(
+        taskId: String
+    ) {
+        self.taskId = taskId
+    }
+}
+
+public struct KotoKanbanTaskDeleteResult: Codable, Sendable, Equatable {
+    public let taskId: String
+    public let deleted: Bool
+
+    public init(
+        taskId: String,
+        deleted: Bool
+    ) {
+        self.taskId = taskId
+        self.deleted = deleted
+    }
+}
+
+public struct KotoKanbanTaskDeletedPayload: Codable, Sendable, Equatable {
+    public let taskId: String
+    public let kanbanEventId: Int?
+    public let unreadCount: Int?
+
+    public init(
+        taskId: String,
+        kanbanEventId: Int? = nil,
+        unreadCount: Int? = nil
+    ) {
+        self.taskId = taskId
+        self.kanbanEventId = kanbanEventId
+        self.unreadCount = unreadCount
+    }
+}
+
+public struct KotoKanbanTaskEventPayload: Codable, Sendable, Equatable {
+    public let task: KotoKanbanTask
+    public let kanbanEventId: Int?
+    public let reason: String?
+    public let unreadCount: Int?
+
+    public init(
+        task: KotoKanbanTask,
+        kanbanEventId: Int? = nil,
+        reason: String? = nil,
+        unreadCount: Int? = nil
+    ) {
+        self.task = task
+        self.kanbanEventId = kanbanEventId
+        self.reason = reason
+        self.unreadCount = unreadCount
+    }
+}
+
+public struct KotoKanbanTaskGetParams: Codable, Sendable, Equatable {
+    public let taskId: String
+
+    public init(
+        taskId: String
+    ) {
+        self.taskId = taskId
+    }
+}
+
+public struct KotoKanbanTaskGetResult: Codable, Sendable, Equatable {
+    public let task: KotoKanbanTask
+
+    public init(
+        task: KotoKanbanTask
+    ) {
+        self.task = task
+    }
+}
+
+public struct KotoKanbanTaskOpenMindSessionParams: Codable, Sendable, Equatable {
+    public let taskId: String
+    public let mindSessionId: String?
+    public let createNew: Bool?
+    public let initialPrompt: String?
+
+    public init(
+        taskId: String,
+        mindSessionId: String? = nil,
+        createNew: Bool? = nil,
+        initialPrompt: String? = nil
+    ) {
+        self.taskId = taskId
+        self.mindSessionId = mindSessionId
+        self.createNew = createNew
+        self.initialPrompt = initialPrompt
+    }
+}
+
+public struct KotoKanbanTaskOpenMindSessionResult: Codable, Sendable, Equatable {
+    public let task: KotoKanbanTask
+    public let session: KotoMindSession
+    public let injectedReference: String
+    public let created: Bool
+    public let link: KotoMindTaskLink
+
+    public init(
+        task: KotoKanbanTask,
+        session: KotoMindSession,
+        injectedReference: String,
+        created: Bool,
+        link: KotoMindTaskLink
+    ) {
+        self.task = task
+        self.session = session
+        self.injectedReference = injectedReference
+        self.created = created
+        self.link = link
+    }
+}
+
+public struct KotoKanbanTaskScheduleParams: Codable, Sendable, Equatable {
+    public let taskId: String
+    public let until: String?
+    public let reason: String?
+
+    public init(
+        taskId: String,
+        until: String? = nil,
+        reason: String? = nil
+    ) {
+        self.taskId = taskId
+        self.until = until
+        self.reason = reason
+    }
+}
+
+public struct KotoKanbanTaskScheduleResult: Codable, Sendable, Equatable {
+    public let task: KotoKanbanTask
+
+    public init(
+        task: KotoKanbanTask
+    ) {
+        self.task = task
+    }
+}
+
+public struct KotoKanbanTaskTransitionParams: Codable, Sendable, Equatable {
+    public let taskId: String
+    public let status: KotoKanbanTaskStatus
+    public let until: String?
+    public let reason: String?
+
+    public init(
+        taskId: String,
+        status: KotoKanbanTaskStatus,
+        until: String? = nil,
+        reason: String? = nil
+    ) {
+        self.taskId = taskId
+        self.status = status
+        self.until = until
+        self.reason = reason
+    }
+}
+
+public struct KotoKanbanTaskTransitionResult: Codable, Sendable, Equatable {
+    public let task: KotoKanbanTask
+
+    public init(
+        task: KotoKanbanTask
+    ) {
+        self.task = task
+    }
+}
+
+public struct KotoKanbanTaskUpdateParams: Codable, Sendable, Equatable {
+    public let taskId: String
+    public let title: String?
+    public let description: String?
+    public let status: KotoKanbanTaskStatus?
+    public let priority: KotoKanbanTaskPriority?
+    public let labels: [String]?
+    public let scheduledUntil: String?
+    public let scheduleReason: String?
+    public let clearSchedule: Bool?
+
+    public init(
+        taskId: String,
+        title: String? = nil,
+        description: String? = nil,
+        status: KotoKanbanTaskStatus? = nil,
+        priority: KotoKanbanTaskPriority? = nil,
+        labels: [String]? = nil,
+        scheduledUntil: String? = nil,
+        scheduleReason: String? = nil,
+        clearSchedule: Bool? = nil
+    ) {
+        self.taskId = taskId
+        self.title = title
+        self.description = description
+        self.status = status
+        self.priority = priority
+        self.labels = labels
+        self.scheduledUntil = scheduledUntil
+        self.scheduleReason = scheduleReason
+        self.clearSchedule = clearSchedule
+    }
+}
+
+public struct KotoKanbanTaskUpdateResult: Codable, Sendable, Equatable {
+    public let task: KotoKanbanTask
+
+    public init(
+        task: KotoKanbanTask
+    ) {
+        self.task = task
+    }
+}
+
 public struct KotoError: Codable, Sendable, Equatable {
     public let code: KotoErrorCode
     public let message: String
@@ -3722,6 +4772,659 @@ public struct KotoManagedWorktree: Codable, Sendable, Equatable {
         self.setupOutput = setupOutput
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+    }
+}
+
+public struct KotoMindMessage: Codable, Sendable, Equatable {
+    public let messageId: String
+    public let sessionId: String
+    public let role: KotoMindMessageRole
+    public let text: String
+    public let reasoning: String?
+    public let toolName: String?
+    public let toolCallId: String?
+    public let status: KotoMindTurnStatus?
+    public let turnId: String?
+    public let createdAt: String
+
+    public init(
+        messageId: String,
+        sessionId: String,
+        role: KotoMindMessageRole,
+        text: String,
+        reasoning: String? = nil,
+        toolName: String? = nil,
+        toolCallId: String? = nil,
+        status: KotoMindTurnStatus? = nil,
+        turnId: String? = nil,
+        createdAt: String
+    ) {
+        self.messageId = messageId
+        self.sessionId = sessionId
+        self.role = role
+        self.text = text
+        self.reasoning = reasoning
+        self.toolName = toolName
+        self.toolCallId = toolCallId
+        self.status = status
+        self.turnId = turnId
+        self.createdAt = createdAt
+    }
+}
+
+public struct KotoMindMessageDeltaPayload: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let turnId: String?
+    public let delta: String
+    public let segment: Int?
+    public let offset: Int?
+
+    public init(
+        sessionId: String,
+        turnId: String? = nil,
+        delta: String,
+        segment: Int? = nil,
+        offset: Int? = nil
+    ) {
+        self.sessionId = sessionId
+        self.turnId = turnId
+        self.delta = delta
+        self.segment = segment
+        self.offset = offset
+    }
+}
+
+public struct KotoMindPromptResolveUnknownParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let admissionId: String
+    public let executionGeneration: Int
+
+    public init(
+        sessionId: String,
+        admissionId: String,
+        executionGeneration: Int
+    ) {
+        self.sessionId = sessionId
+        self.admissionId = admissionId
+        self.executionGeneration = executionGeneration
+    }
+}
+
+public struct KotoMindPromptResolveUnknownResult: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let admissionId: String
+    public let executionGeneration: Int
+    public let status: KotoMindAdmissionStatus
+    public let outcome: String?
+    public let authorityEpoch: Int?
+    public let sequence: Int?
+
+    public init(
+        sessionId: String,
+        admissionId: String,
+        executionGeneration: Int,
+        status: KotoMindAdmissionStatus,
+        outcome: String? = nil,
+        authorityEpoch: Int? = nil,
+        sequence: Int? = nil
+    ) {
+        self.sessionId = sessionId
+        self.admissionId = admissionId
+        self.executionGeneration = executionGeneration
+        self.status = status
+        self.outcome = outcome
+        self.authorityEpoch = authorityEpoch
+        self.sequence = sequence
+    }
+}
+
+public struct KotoMindProviderApiKeyStatus: Codable, Sendable, Equatable {
+    public let provider: String
+    public let configured: Bool
+    public let maskedKey: String?
+    public let source: KotoMindSettingSource
+
+    public init(
+        provider: String,
+        configured: Bool,
+        maskedKey: String? = nil,
+        source: KotoMindSettingSource
+    ) {
+        self.provider = provider
+        self.configured = configured
+        self.maskedKey = maskedKey
+        self.source = source
+    }
+}
+
+public struct KotoMindReasoningDeltaPayload: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let turnId: String?
+    public let delta: String
+
+    public init(
+        sessionId: String,
+        turnId: String? = nil,
+        delta: String
+    ) {
+        self.sessionId = sessionId
+        self.turnId = turnId
+        self.delta = delta
+    }
+}
+
+public struct KotoMindSession: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let title: String
+    public let status: KotoMindSessionStatus
+    public let messageCount: Int
+    public let model: String?
+    public let provider: String?
+    public let reasoningEffort: String?
+    public let unknownTurn: KotoMindUnknownTurn?
+    public let linkedTaskIds: [String]
+    public let createdAt: String
+    public let updatedAt: String
+
+    public init(
+        sessionId: String,
+        title: String,
+        status: KotoMindSessionStatus,
+        messageCount: Int,
+        model: String? = nil,
+        provider: String? = nil,
+        reasoningEffort: String? = nil,
+        unknownTurn: KotoMindUnknownTurn? = nil,
+        linkedTaskIds: [String],
+        createdAt: String,
+        updatedAt: String
+    ) {
+        self.sessionId = sessionId
+        self.title = title
+        self.status = status
+        self.messageCount = messageCount
+        self.model = model
+        self.provider = provider
+        self.reasoningEffort = reasoningEffort
+        self.unknownTurn = unknownTurn
+        self.linkedTaskIds = linkedTaskIds
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct KotoMindSessionCreateParams: Codable, Sendable, Equatable {
+    public let title: String?
+    public let model: String?
+    public let provider: String?
+    public let reasoningEffort: String?
+    public let initialPrompt: String?
+    public let linkedTaskId: String?
+
+    public init(
+        title: String? = nil,
+        model: String? = nil,
+        provider: String? = nil,
+        reasoningEffort: String? = nil,
+        initialPrompt: String? = nil,
+        linkedTaskId: String? = nil
+    ) {
+        self.title = title
+        self.model = model
+        self.provider = provider
+        self.reasoningEffort = reasoningEffort
+        self.initialPrompt = initialPrompt
+        self.linkedTaskId = linkedTaskId
+    }
+}
+
+public struct KotoMindSessionCreateResult: Codable, Sendable, Equatable {
+    public let session: KotoMindSession
+    public let messages: [KotoMindMessage]
+
+    public init(
+        session: KotoMindSession,
+        messages: [KotoMindMessage]
+    ) {
+        self.session = session
+        self.messages = messages
+    }
+}
+
+public struct KotoMindSessionDeleteParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+
+    public init(
+        sessionId: String
+    ) {
+        self.sessionId = sessionId
+    }
+}
+
+public struct KotoMindSessionDeleteResult: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let deleted: Bool
+
+    public init(
+        sessionId: String,
+        deleted: Bool
+    ) {
+        self.sessionId = sessionId
+        self.deleted = deleted
+    }
+}
+
+public struct KotoMindSessionDeletedPayload: Codable, Sendable, Equatable {
+    public let sessionId: String
+
+    public init(
+        sessionId: String
+    ) {
+        self.sessionId = sessionId
+    }
+}
+
+public struct KotoMindSessionGetParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let limit: Int?
+
+    public init(
+        sessionId: String,
+        limit: Int? = nil
+    ) {
+        self.sessionId = sessionId
+        self.limit = limit
+    }
+}
+
+public struct KotoMindSessionGetResult: Codable, Sendable, Equatable {
+    public let session: KotoMindSession
+    public let messages: [KotoMindMessage]
+    public let unknownTurn: KotoMindUnknownTurn?
+
+    public init(
+        session: KotoMindSession,
+        messages: [KotoMindMessage],
+        unknownTurn: KotoMindUnknownTurn? = nil
+    ) {
+        self.session = session
+        self.messages = messages
+        self.unknownTurn = unknownTurn
+    }
+}
+
+public struct KotoMindSessionInterruptParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+
+    public init(
+        sessionId: String
+    ) {
+        self.sessionId = sessionId
+    }
+}
+
+public struct KotoMindSessionInterruptResult: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let interrupted: Bool
+    public let status: String
+
+    public init(
+        sessionId: String,
+        interrupted: Bool,
+        status: String
+    ) {
+        self.sessionId = sessionId
+        self.interrupted = interrupted
+        self.status = status
+    }
+}
+
+public struct KotoMindSessionListParams: Codable, Sendable, Equatable {
+    public let limit: Int?
+    public let query: String?
+    public let linkedTaskId: String?
+
+    public init(
+        limit: Int? = nil,
+        query: String? = nil,
+        linkedTaskId: String? = nil
+    ) {
+        self.limit = limit
+        self.query = query
+        self.linkedTaskId = linkedTaskId
+    }
+}
+
+public struct KotoMindSessionListResult: Codable, Sendable, Equatable {
+    public let sessions: [KotoMindSession]
+    public let epochId: String
+    public let hubSeq: Int
+
+    public init(
+        sessions: [KotoMindSession],
+        epochId: String,
+        hubSeq: Int
+    ) {
+        self.sessions = sessions
+        self.epochId = epochId
+        self.hubSeq = hubSeq
+    }
+}
+
+public struct KotoMindSessionRenameParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let title: String
+
+    public init(
+        sessionId: String,
+        title: String
+    ) {
+        self.sessionId = sessionId
+        self.title = title
+    }
+}
+
+public struct KotoMindSessionRenameResult: Codable, Sendable, Equatable {
+    public let session: KotoMindSession
+
+    public init(
+        session: KotoMindSession
+    ) {
+        self.session = session
+    }
+}
+
+public struct KotoMindSessionSendParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let text: String
+    public let attachmentIds: [String]?
+    public let linkedTaskId: String?
+
+    public init(
+        sessionId: String,
+        text: String,
+        attachmentIds: [String]? = nil,
+        linkedTaskId: String? = nil
+    ) {
+        self.sessionId = sessionId
+        self.text = text
+        self.attachmentIds = attachmentIds
+        self.linkedTaskId = linkedTaskId
+    }
+}
+
+public struct KotoMindSessionSendResult: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let turnId: String?
+    public let admissionId: String?
+    public let status: KotoMindTurnStatus
+
+    public init(
+        sessionId: String,
+        turnId: String? = nil,
+        admissionId: String? = nil,
+        status: KotoMindTurnStatus
+    ) {
+        self.sessionId = sessionId
+        self.turnId = turnId
+        self.admissionId = admissionId
+        self.status = status
+    }
+}
+
+public struct KotoMindSessionUpdatedPayload: Codable, Sendable, Equatable {
+    public let session: KotoMindSession
+
+    public init(
+        session: KotoMindSession
+    ) {
+        self.session = session
+    }
+}
+
+public struct KotoMindSettings: Codable, Sendable, Equatable {
+    public let model: String
+    public let provider: String
+    public let reasoningEffort: String?
+    public let apiKeyConfigured: Bool
+    public let apiKeyMasked: String?
+    public let apiKeySource: KotoMindSettingSource
+    public let providerKeys: [KotoMindProviderApiKeyStatus]
+    public let soulMarkdown: String
+    public let managedProfile: String
+    public let managedLockedKeys: [String]
+    public let updatedAt: String
+
+    public init(
+        model: String,
+        provider: String,
+        reasoningEffort: String? = nil,
+        apiKeyConfigured: Bool,
+        apiKeyMasked: String? = nil,
+        apiKeySource: KotoMindSettingSource,
+        providerKeys: [KotoMindProviderApiKeyStatus],
+        soulMarkdown: String,
+        managedProfile: String,
+        managedLockedKeys: [String],
+        updatedAt: String
+    ) {
+        self.model = model
+        self.provider = provider
+        self.reasoningEffort = reasoningEffort
+        self.apiKeyConfigured = apiKeyConfigured
+        self.apiKeyMasked = apiKeyMasked
+        self.apiKeySource = apiKeySource
+        self.providerKeys = providerKeys
+        self.soulMarkdown = soulMarkdown
+        self.managedProfile = managedProfile
+        self.managedLockedKeys = managedLockedKeys
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct KotoMindSettingsGetParams: Codable, Sendable, Equatable {
+    public let includeProviderKeys: Bool?
+
+    public init(
+        includeProviderKeys: Bool? = nil
+    ) {
+        self.includeProviderKeys = includeProviderKeys
+    }
+}
+
+public struct KotoMindSettingsGetResult: Codable, Sendable, Equatable {
+    public let settings: KotoMindSettings
+    public let sidecar: KotoMindSidecarHealth
+
+    public init(
+        settings: KotoMindSettings,
+        sidecar: KotoMindSidecarHealth
+    ) {
+        self.settings = settings
+        self.sidecar = sidecar
+    }
+}
+
+public struct KotoMindSettingsUpdateParams: Codable, Sendable, Equatable {
+    public let model: String?
+    public let provider: String?
+    public let reasoningEffort: String?
+    public let apiKey: String?
+    public let apiKeyProvider: String?
+    public let soulMarkdown: String?
+
+    public init(
+        model: String? = nil,
+        provider: String? = nil,
+        reasoningEffort: String? = nil,
+        apiKey: String? = nil,
+        apiKeyProvider: String? = nil,
+        soulMarkdown: String? = nil
+    ) {
+        self.model = model
+        self.provider = provider
+        self.reasoningEffort = reasoningEffort
+        self.apiKey = apiKey
+        self.apiKeyProvider = apiKeyProvider
+        self.soulMarkdown = soulMarkdown
+    }
+}
+
+public struct KotoMindSettingsUpdateResult: Codable, Sendable, Equatable {
+    public let settings: KotoMindSettings
+
+    public init(
+        settings: KotoMindSettings
+    ) {
+        self.settings = settings
+    }
+}
+
+public struct KotoMindSidecarHealth: Codable, Sendable, Equatable {
+    public let status: KotoMindSidecarStatus
+    public let pid: Int?
+    public let instanceId: String?
+    public let profileId: String?
+    public let restartCount: Int
+    public let lastError: String?
+
+    public init(
+        status: KotoMindSidecarStatus,
+        pid: Int? = nil,
+        instanceId: String? = nil,
+        profileId: String? = nil,
+        restartCount: Int,
+        lastError: String? = nil
+    ) {
+        self.status = status
+        self.pid = pid
+        self.instanceId = instanceId
+        self.profileId = profileId
+        self.restartCount = restartCount
+        self.lastError = lastError
+    }
+}
+
+public struct KotoMindSidecarStatusResult: Codable, Sendable, Equatable {
+    public let sidecar: KotoMindSidecarHealth
+
+    public init(
+        sidecar: KotoMindSidecarHealth
+    ) {
+        self.sidecar = sidecar
+    }
+}
+
+public struct KotoMindTaskLink: Codable, Sendable, Equatable {
+    public let taskId: String
+    public let taskUri: String
+    public let mindSessionId: String
+    public let linkedAt: String
+    public let taskTitle: String?
+
+    public init(
+        taskId: String,
+        taskUri: String,
+        mindSessionId: String,
+        linkedAt: String,
+        taskTitle: String? = nil
+    ) {
+        self.taskId = taskId
+        self.taskUri = taskUri
+        self.mindSessionId = mindSessionId
+        self.linkedAt = linkedAt
+        self.taskTitle = taskTitle
+    }
+}
+
+public struct KotoMindToolProgressPayload: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let turnId: String?
+    public let toolCallId: String?
+    public let toolName: String
+    public let status: String
+    public let summary: String?
+
+    public init(
+        sessionId: String,
+        turnId: String? = nil,
+        toolCallId: String? = nil,
+        toolName: String,
+        status: String,
+        summary: String? = nil
+    ) {
+        self.sessionId = sessionId
+        self.turnId = turnId
+        self.toolCallId = toolCallId
+        self.toolName = toolName
+        self.status = status
+        self.summary = summary
+    }
+}
+
+public struct KotoMindTurnCompletedPayload: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let turnId: String?
+    public let status: KotoMindTurnStatus
+    public let text: String
+    public let reasoning: String?
+    public let error: String?
+    public let message: KotoMindMessage?
+
+    public init(
+        sessionId: String,
+        turnId: String? = nil,
+        status: KotoMindTurnStatus,
+        text: String,
+        reasoning: String? = nil,
+        error: String? = nil,
+        message: KotoMindMessage? = nil
+    ) {
+        self.sessionId = sessionId
+        self.turnId = turnId
+        self.status = status
+        self.text = text
+        self.reasoning = reasoning
+        self.error = error
+        self.message = message
+    }
+}
+
+public struct KotoMindTurnUnknownPayload: Codable, Sendable, Equatable {
+    public let unknownTurn: KotoMindUnknownTurn
+
+    public init(
+        unknownTurn: KotoMindUnknownTurn
+    ) {
+        self.unknownTurn = unknownTurn
+    }
+}
+
+public struct KotoMindUnknownTurn: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let admissionId: String
+    public let executionGeneration: Int
+    public let sequence: Int?
+    public let authorityEpoch: Int?
+    public let reason: String?
+    public let detectedAt: String?
+
+    public init(
+        sessionId: String,
+        admissionId: String,
+        executionGeneration: Int,
+        sequence: Int? = nil,
+        authorityEpoch: Int? = nil,
+        reason: String? = nil,
+        detectedAt: String? = nil
+    ) {
+        self.sessionId = sessionId
+        self.admissionId = admissionId
+        self.executionGeneration = executionGeneration
+        self.sequence = sequence
+        self.authorityEpoch = authorityEpoch
+        self.reason = reason
+        self.detectedAt = detectedAt
     }
 }
 

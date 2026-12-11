@@ -53,6 +53,21 @@ export const HUB_EVENT_TYPES = [
   "session.updated",
   "session.deleted",
   "sync.resync_required",
+  "mind.session.created",
+  "mind.session.updated",
+  "mind.session.deleted",
+  "mind.turn.started",
+  "mind.turn.completed",
+  "mind.turn.unknown",
+  "mind.turn.resolved_unknown",
+  "mind.settings.updated",
+  "mind.sidecar.status_changed",
+  "kanban.task.created",
+  "kanban.task.updated",
+  "kanban.task.deleted",
+  "kanban.task.commented",
+  "kanban.task.unblocked",
+  "kanban.board.synced",
 ] as const;
 export const hubEventTypeSchema = z.enum(HUB_EVENT_TYPES);
 export type HubEventType = z.infer<typeof hubEventTypeSchema>;

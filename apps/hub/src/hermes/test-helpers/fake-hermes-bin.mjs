@@ -1,0 +1,1093 @@
+#!/usr/bin/env node
+/**
+ * Realistic fake Hermes v1.0.0 Sidecar binary for Hub integration tests (#46).
+ * Strictly enforces the empirical #21 PoC contracts:
+ *  - `gateway ensure --json` spawns/reuses a live gateway process and prints JSON readiness.
+ *  - POSIX gateway.sock protocol 1: `identify`, `resolve-profile`, `session-ticket` (interactive | native-http).
+ *  - WS /api/ws: accepts ONLY `interactive` ticket via subprotocols ["hermes-gateway-v1", "hermes-gateway-ticket.<t>"].
+ *  - /api/plugins/kanban/* REST & WS /api/plugins/kanban/events: accepts ONLY loopback WITHOUT Origin +
+ *    X-Hermes-Gateway-Ticket with `native-http` ticket; runs native `wake_due_scheduled` auto-wakeup!
+ */
+import { spawn } from "node:child_process";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
+import { createConnection, createServer as createNetServer } from "node:net";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+const HERMES_HOME = process.env.HERMES_HOME;
+const HERMES_MANAGED_DIR = process.env.HERMES_MANAGED_DIR;
+const GATEWAY_SOCK = process.env.HERMES_GATEWAY_SOCK || join(HERMES_HOME || ".", "gateway.sock");
+
+function fail(msg) {
+  process.stderr.write(`${msg}\n`);
+  process.exit(1);
+}
+
+if (!HERMES_HOME) {
+  fail("HERMES_HOME is required");
+}
+if (!HERMES_MANAGED_DIR || !existsSync(join(HERMES_MANAGED_DIR, "config.yaml"))) {
+  fail(`HERMES_MANAGED_DIR/config.yaml missing: ${HERMES_MANAGED_DIR}`);
+}
+
+function querySocket(sockPath, payload, timeoutMs = 3000) {
+  return new Promise((resolve, reject) => {
+    if (!existsSync(sockPath)) {
+      reject(new Error("socket missing"));
+      return;
+    }
+    const conn = createConnection({ path: sockPath });
+    let buf = "";
+    const timer = setTimeout(() => {
+      conn.destroy();
+      reject(new Error("socket timeout"));
+    }, timeoutMs);
+    conn.on("connect", () => {
+      conn.write(`${JSON.stringify(payload)}\n`, "utf8");
+    });
+    conn.on("data", (chunk) => {
+      buf += chunk.toString("utf8");
+      const idx = buf.indexOf("\n");
+      if (idx !== -1) {
+        clearTimeout(timer);
+        conn.destroy();
+        try {
+          resolve(JSON.parse(buf.slice(0, idx)));
+        } catch (err) {
+          reject(err);
+        }
+      }
+    });
+    conn.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+  });
+}
+
+// ---- Minimal RFC 6455 Server WebSocket helper (zero deps) ----
+class MiniWsClient {
+  constructor(socket) {
+    this.socket = socket;
+    this.buf = Buffer.alloc(0);
+    this.closed = false;
+    this.messageHandlers = [];
+    this.closeHandlers = [];
+
+    socket.on("data", (chunk) => {
+      this.buf = Buffer.concat([this.buf, chunk]);
+      this.drainFrames();
+    });
+    socket.on("close", () => this.emitClose());
+    socket.on("error", () => this.emitClose());
+  }
+
+  onMessage(fn) {
+    this.messageHandlers.push(fn);
+  }
+
+  onClose(fn) {
+    this.closeHandlers.push(fn);
+  }
+
+  sendJson(obj) {
+    this.sendFrame(0x1, Buffer.from(JSON.stringify(obj), "utf8"));
+  }
+
+  sendFrame(opcode, payload) {
+    if (this.closed || this.socket.destroyed) return;
+    const len = payload.length;
+    let header;
+    if (len < 126) {
+      header = Buffer.from([0x80 | opcode, len]);
+    } else if (len < 65536) {
+      header = Buffer.alloc(4);
+      header[0] = 0x80 | opcode;
+      header[1] = 126;
+      header.writeUInt16BE(len, 2);
+    } else {
+      header = Buffer.alloc(10);
+      header[0] = 0x80 | opcode;
+      header[1] = 127;
+      header.writeBigUInt64BE(BigInt(len), 2);
+    }
+    try {
+      this.socket.write(Buffer.concat([header, payload]));
+    } catch {
+      this.emitClose();
+    }
+  }
+
+  close() {
+    if (this.closed) return;
+    this.sendFrame(0x8, Buffer.from([0x03, 0xe8]));
+    this.emitClose();
+    try {
+      this.socket.end();
+    } catch {
+      // ignore
+    }
+  }
+
+  emitClose() {
+    if (this.closed) return;
+    this.closed = true;
+    for (const fn of this.closeHandlers) fn();
+  }
+
+  drainFrames() {
+    while (this.buf.length >= 2) {
+      const b1 = this.buf[0];
+      const b2 = this.buf[1];
+      const opcode = b1 & 0x0f;
+      const masked = (b2 & 0x80) !== 0;
+      let length = b2 & 0x7f;
+      let offset = 2;
+      if (length === 126) {
+        if (this.buf.length < 4) return;
+        length = this.buf.readUInt16BE(2);
+        offset = 4;
+      } else if (length === 127) {
+        if (this.buf.length < 10) return;
+        length = Number(this.buf.readBigUInt64BE(2));
+        offset = 10;
+      }
+      const maskLen = masked ? 4 : 0;
+      if (this.buf.length < offset + maskLen + length) return;
+      const maskKey = masked ? this.buf.subarray(offset, offset + 4) : null;
+      offset += maskLen;
+      const payload = Buffer.from(this.buf.subarray(offset, offset + length));
+      this.buf = this.buf.subarray(offset + length);
+      if (maskKey) {
+        for (let i = 0; i < payload.length; i += 1) {
+          payload[i] ^= maskKey[i % 4];
+        }
+      }
+      if (opcode === 0x8) {
+        this.close();
+        return;
+      }
+      if (opcode === 0x9) {
+        this.sendFrame(0x0a, payload);
+        continue;
+      }
+      if (opcode === 0x1) {
+        const text = payload.toString("utf8");
+        for (const fn of this.messageHandlers) fn(text);
+      }
+    }
+  }
+}
+
+function acceptWsUpgrade(req, socket, negotiatedProtocol) {
+  const key = req.headers["sec-websocket-key"];
+  const accept = createHash("sha1").update(`${key}${WS_GUID}`, "ascii").digest("base64");
+  const lines = [
+    "HTTP/1.1 101 Switching Protocols",
+    "Upgrade: websocket",
+    "Connection: Upgrade",
+    `Sec-WebSocket-Accept: ${accept}`,
+  ];
+  if (negotiatedProtocol) {
+    lines.push(`Sec-WebSocket-Protocol: ${negotiatedProtocol}`);
+  }
+  lines.push("", "");
+  socket.write(lines.join("\r\n"));
+  return new MiniWsClient(socket);
+}
+
+function rejectUpgrade(socket, status = 403, reason = "Forbidden") {
+  socket.write(`HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+  socket.destroy();
+}
+
+// ---- Gateway Server (--serve) ----
+function runGatewayServer() {
+  mkdirSync(HERMES_HOME, { recursive: true });
+  mkdirSync(dirname(GATEWAY_SOCK), { recursive: true });
+  if (existsSync(GATEWAY_SOCK)) {
+    rmSync(GATEWAY_SOCK, { force: true });
+  }
+  if (GATEWAY_SOCK !== join(HERMES_HOME, "gateway.sock")) {
+    writeFileSync(join(HERMES_HOME, "gateway.sock.path"), `${GATEWAY_SOCK}\n`, "utf8");
+  }
+
+  const stateFile = join(HERMES_HOME, "fake-gateway-state.json");
+  const loadState = () => {
+    if (existsSync(stateFile)) {
+      try {
+        return JSON.parse(readFileSync(stateFile, "utf8"));
+      } catch {
+        // fallback
+      }
+    }
+    return { sessions: {}, tasks: {}, latestKanbanEventId: 0, configUpdates: [] };
+  };
+  const state = loadState();
+  const saveState = () => {
+    writeFileSync(stateFile, JSON.stringify(state, null, 2), "utf8");
+  };
+
+  const instanceId = `fake-inst-${randomBytes(4).toString("hex")}`;
+  const tickets = new Map(); // token -> { purpose, expiresAt }
+  const interactiveClients = new Set();
+  const kanbanEventClients = new Set();
+  const runningTurns = new Map(); // sessionId -> { timer }
+
+  const mintTicket = (purpose) => {
+    const token = `${purpose}-${randomBytes(12).toString("hex")}`;
+    tickets.set(token, { purpose, expiresAt: Date.now() + 30_000 });
+    return token;
+  };
+
+  const consumeTicket = (token, requiredPurpose) => {
+    if (!token) return false;
+    const entry = tickets.get(token);
+    if (!entry) return false;
+    tickets.delete(token);
+    if (Date.now() > entry.expiresAt) return false;
+    return entry.purpose === requiredPurpose;
+  };
+
+  const broadcastInteractiveEvent = (type, sessionId, payload) => {
+    const frame = {
+      jsonrpc: "2.0",
+      method: "event",
+      params: {
+        type,
+        ...(sessionId ? { session_id: sessionId } : {}),
+        payload,
+      },
+    };
+    for (const client of [...interactiveClients]) {
+      client.sendJson(frame);
+    }
+  };
+
+  const broadcastKanbanEvent = (taskId, kind, payload = {}) => {
+    state.latestKanbanEventId += 1;
+    saveState();
+    const ev = {
+      id: state.latestKanbanEventId,
+      task_id: taskId,
+      kind,
+      payload,
+      created_at: new Date().toISOString(),
+    };
+    for (const client of [...kanbanEventClients]) {
+      client.sendJson({ events: [ev] });
+    }
+  };
+
+  const resolveDeadlineFromParams = (until, reason) => {
+    let raw = typeof until === "string" && until.trim().length > 0 ? until.trim() : null;
+    if (!raw && typeof reason === "string") {
+      const m = /SCHEDULED_UNTIL=([^\s]+)/.exec(reason);
+      if (m) raw = m[1];
+    }
+    if (!raw) return null;
+    const ms = Date.parse(raw);
+    if (Number.isNaN(ms)) {
+      throw new Error(`Invalid scheduled deadline: ${raw}`);
+    }
+    return Math.floor(ms / 1000);
+  };
+
+  // Native Kanban dispatcher tick implementing Hermes v1.0.0 wake_due_scheduled (100ms in test mode)
+  const wakeTimer = setInterval(() => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    for (const task of Object.values(state.tasks)) {
+      if (
+        task.status === "scheduled" &&
+        typeof task.scheduled_until === "number" &&
+        task.scheduled_until <= nowSec
+      ) {
+        const deadline = task.scheduled_until;
+        task.status = "todo";
+        task.scheduled_until = null;
+        task.updated_at = new Date().toISOString();
+        broadcastKanbanEvent(task.id, "unblocked", {
+          reason: "scheduled deadline elapsed",
+          status: "todo",
+          deadline,
+        });
+      }
+    }
+  }, 100);
+  wakeTimer.unref();
+
+  const sendJsonHttp = (res, status, data) => {
+    const body = JSON.stringify(data);
+    res.writeHead(status, {
+      "Content-Type": "application/json",
+      "Content-Length": Buffer.byteLength(body),
+    });
+    res.end(body);
+  };
+
+  const readJsonHttp = (req) =>
+    new Promise((resolve, reject) => {
+      const chunks = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        const raw = Buffer.concat(chunks).toString("utf8").trim();
+        if (!raw) {
+          resolve({});
+          return;
+        }
+        try {
+          resolve(JSON.parse(raw));
+        } catch (err) {
+          reject(err);
+        }
+      });
+      req.on("error", reject);
+    });
+
+  const httpServer = createHttpServer(async (req, res) => {
+    const url = new URL(req.url || "/", "http://127.0.0.1");
+    const pathname = url.pathname;
+
+    // Enforce #21 empirical auth matrix on /api/plugins/kanban/*
+    if (pathname.startsWith("/api/plugins/kanban")) {
+      if (req.headers.origin !== undefined) {
+        sendJsonHttp(res, 403, { error: "Origin header forbidden on native-http kanban endpoint" });
+        return;
+      }
+      const ticket = req.headers["x-hermes-gateway-ticket"];
+      if (!consumeTicket(typeof ticket === "string" ? ticket : "", "native-http")) {
+        sendJsonHttp(res, 403, { error: "Valid native-http ticket required" });
+        return;
+      }
+
+      try {
+        if (req.method === "GET" && pathname === "/api/plugins/kanban/board") {
+          const allTasks = Object.values(state.tasks);
+          const colStatuses = [
+            "triage",
+            "todo",
+            "ready",
+            "in_progress",
+            "review",
+            "scheduled",
+            "blocked",
+            "done",
+          ];
+          const columns = colStatuses.map((st) => ({
+            status: st,
+            title: st.replace(/_/g, " "),
+            tasks: allTasks.filter((t) => t.status === st),
+          }));
+          sendJsonHttp(res, 200, {
+            columns,
+            latest_event_id: state.latestKanbanEventId,
+            now: Math.floor(Date.now() / 1000),
+            assignees: ["default"],
+            tenants: [],
+          });
+          return;
+        }
+
+        if (req.method === "POST" && pathname === "/api/plugins/kanban/tasks") {
+          const body = await readJsonHttp(req);
+          const id = `task-${randomBytes(4).toString("hex")}`;
+          const nowIso = new Date().toISOString();
+          const task = {
+            id,
+            title: String(body.title || "Untitled Task"),
+            description: String(body.description || ""),
+            status: body.triage ? "triage" : String(body.status || "todo"),
+            priority: String(body.priority || "normal"),
+            labels: Array.isArray(body.labels) ? body.labels : [],
+            parents: Array.isArray(body.parents) ? body.parents : [],
+            assignee: "default",
+            scheduled_until: null,
+            schedule_reason: null,
+            comments: [],
+            created_at: nowIso,
+            updated_at: nowIso,
+          };
+          state.tasks[id] = task;
+          broadcastKanbanEvent(id, "created", { status: task.status });
+          sendJsonHttp(res, 201, { task });
+          return;
+        }
+
+        const taskMatch =
+          /^\/api\/plugins\/kanban\/tasks\/([^/]+)(?:\/(schedule|unblock|comments))?$/.exec(
+            pathname,
+          );
+        if (taskMatch) {
+          const taskId = decodeURIComponent(taskMatch[1]);
+          const action = taskMatch[2];
+          const task = state.tasks[taskId];
+          if (!task) {
+            sendJsonHttp(res, 404, { error: `Task ${taskId} not found` });
+            return;
+          }
+
+          if (!action && req.method === "GET") {
+            sendJsonHttp(res, 200, { task, comments: task.comments });
+            return;
+          }
+
+          if (!action && req.method === "PATCH") {
+            const body = await readJsonHttp(req);
+            if (typeof body.title === "string") task.title = body.title;
+            if (typeof body.description === "string") task.description = body.description;
+            if (typeof body.priority === "string") task.priority = body.priority;
+            if (Array.isArray(body.labels)) task.labels = body.labels;
+            if (typeof body.status === "string") {
+              task.status = body.status;
+              if (body.status !== "scheduled") {
+                task.scheduled_until = null;
+              }
+            }
+            task.updated_at = new Date().toISOString();
+            broadcastKanbanEvent(taskId, "updated", { status: task.status });
+            sendJsonHttp(res, 200, { task });
+            return;
+          }
+
+          if (!action && req.method === "DELETE") {
+            delete state.tasks[taskId];
+            broadcastKanbanEvent(taskId, "deleted", {});
+            sendJsonHttp(res, 200, { deleted: taskId });
+            return;
+          }
+
+          if (action === "schedule" && req.method === "POST") {
+            const body = await readJsonHttp(req);
+            const deadline = resolveDeadlineFromParams(body.until, body.reason);
+            task.status = "scheduled";
+            task.scheduled_until = deadline;
+            task.schedule_reason = typeof body.reason === "string" ? body.reason : null;
+            task.updated_at = new Date().toISOString();
+            broadcastKanbanEvent(taskId, "scheduled", {
+              deadline,
+              reason: task.schedule_reason,
+            });
+            sendJsonHttp(res, 200, { task });
+            return;
+          }
+
+          if (action === "unblock" && req.method === "POST") {
+            task.status = "todo";
+            task.scheduled_until = null;
+            task.schedule_reason = null;
+            task.updated_at = new Date().toISOString();
+            broadcastKanbanEvent(taskId, "unblocked", { reason: "manual unblock", status: "todo" });
+            sendJsonHttp(res, 200, { task });
+            return;
+          }
+
+          if (action === "comments" && req.method === "POST") {
+            const body = await readJsonHttp(req);
+            const comment = {
+              id: `cmt-${randomBytes(4).toString("hex")}`,
+              author: "user",
+              body: String(body.body || ""),
+              created_at: new Date().toISOString(),
+            };
+            task.comments.push(comment);
+            task.updated_at = comment.created_at;
+            broadcastKanbanEvent(taskId, "commented", { comment_id: comment.id });
+            sendJsonHttp(res, 201, { comment, task });
+            return;
+          }
+        }
+      } catch (err) {
+        sendJsonHttp(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        return;
+      }
+    }
+
+    sendJsonHttp(res, 404, { error: "Not found" });
+  });
+
+  httpServer.on("upgrade", (req, socket) => {
+    const url = new URL(req.url || "/", "http://127.0.0.1");
+
+    if (url.pathname === "/api/ws") {
+      if (req.headers.origin !== undefined) {
+        rejectUpgrade(socket, 403, "Forbidden");
+        return;
+      }
+      const rawProtos = String(req.headers["sec-websocket-protocol"] || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const hasGatewayProto = rawProtos.includes("hermes-gateway-v1");
+      const ticketProto = rawProtos.find((p) => p.startsWith("hermes-gateway-ticket."));
+      const token = ticketProto ? ticketProto.slice("hermes-gateway-ticket.".length) : "";
+      if (!hasGatewayProto || !consumeTicket(token, "interactive")) {
+        rejectUpgrade(socket, 403, "Forbidden");
+        return;
+      }
+
+      const client = acceptWsUpgrade(req, socket, "hermes-gateway-v1");
+      interactiveClients.add(client);
+      client.onClose(() => interactiveClients.delete(client));
+
+      // First frame MUST be event(type: "gateway.ready") per #21 PoC
+      client.sendJson({
+        jsonrpc: "2.0",
+        method: "event",
+        params: {
+          type: "gateway.ready",
+          payload: { session_authority: true, change_events: true },
+        },
+      });
+
+      client.onMessage((raw) => {
+        let msg;
+        try {
+          msg = JSON.parse(raw);
+        } catch {
+          return;
+        }
+        const { id, method, params = {} } = msg;
+        const reply = (result) => client.sendJson({ jsonrpc: "2.0", id, result });
+        const replyErr = (code, message) =>
+          client.sendJson({ jsonrpc: "2.0", id, error: { code, message } });
+
+        if (method === "client.capabilities") {
+          reply({ server_requests: ["approval", "clarify"], declines_not_shown: true });
+          return;
+        }
+
+        if (method === "session.create") {
+          const sid = `mind-${randomBytes(4).toString("hex")}`;
+          const nowIso = new Date().toISOString();
+          const seedMsgs = Array.isArray(params.messages)
+            ? params.messages.map((m, idx) => ({
+                id: `${sid}-seed-${idx + 1}`,
+                role: m.role || "system",
+                content: m.content ?? m.text ?? "",
+                timestamp: nowIso,
+              }))
+            : [];
+          const session = {
+            session_id: sid,
+            id: sid,
+            title: params.title || "Mind Session",
+            model: params.model || "claude-sonnet-4-6",
+            provider: params.provider || "anthropic",
+            reasoning_effort: params.reasoning_effort || null,
+            started_at: nowIso,
+            updated_at: nowIso,
+            running: false,
+            messages: seedMsgs,
+            unknown_admission: null,
+          };
+          state.sessions[sid] = session;
+          saveState();
+          reply({
+            session_id: sid,
+            stored_session_id: sid,
+            message_count: seedMsgs.length,
+            messages: seedMsgs,
+            info: {
+              title: session.title,
+              model: session.model,
+              provider: session.provider,
+              reasoning_effort: session.reasoning_effort,
+            },
+          });
+          return;
+        }
+
+        if (method === "session.list") {
+          const sessions = Object.values(state.sessions).map((s) => ({
+            session_id: s.session_id,
+            id: s.id,
+            title: s.title,
+            started_at: s.started_at,
+            updated_at: s.updated_at,
+            message_count: s.messages.length,
+            running: s.running,
+            model: s.model,
+            provider: s.provider,
+            reasoning_effort: s.reasoning_effort,
+            ...(s.unknown_admission ? { unknown_admission: s.unknown_admission } : {}),
+          }));
+          reply({ sessions });
+          return;
+        }
+
+        if (method === "session.history") {
+          const s = state.sessions[params.session_id];
+          if (!s) {
+            replyErr(4004, `Session not found: ${params.session_id}`);
+            return;
+          }
+          reply({
+            count: s.messages.length,
+            messages: s.messages,
+            ...(s.unknown_admission ? { unknown_admission: s.unknown_admission } : {}),
+          });
+          return;
+        }
+
+        if (method === "session.title") {
+          const s = state.sessions[params.session_id];
+          if (!s) {
+            replyErr(4004, `Session not found: ${params.session_id}`);
+            return;
+          }
+          s.title = params.title || s.title;
+          s.updated_at = new Date().toISOString();
+          saveState();
+          broadcastInteractiveEvent("session.title", s.session_id, {
+            session_id: s.session_id,
+            title: s.title,
+          });
+          reply({ title: s.title, session_key: s.session_id });
+          return;
+        }
+
+        if (method === "session.delete") {
+          const s = state.sessions[params.session_id];
+          if (!s) {
+            replyErr(4004, `Session not found: ${params.session_id}`);
+            return;
+          }
+          delete state.sessions[params.session_id];
+          saveState();
+          reply({ deleted: params.session_id });
+          return;
+        }
+
+        if (method === "session.interrupt") {
+          const s = state.sessions[params.session_id];
+          if (!s) {
+            replyErr(4004, `Session not found: ${params.session_id}`);
+            return;
+          }
+          const active = runningTurns.get(s.session_id);
+          if (active) {
+            clearTimeout(active.timer);
+            runningTurns.delete(s.session_id);
+          }
+          s.running = false;
+          saveState();
+          broadcastInteractiveEvent("message.complete", s.session_id, {
+            turn_id: active?.turnId || "turn-interrupted",
+            status: "interrupted",
+            text: "",
+          });
+          reply({ status: "interrupted", interrupted: true });
+          return;
+        }
+
+        if (method === "prompt.submit") {
+          const s = state.sessions[params.session_id];
+          if (!s) {
+            replyErr(4004, `Session not found: ${params.session_id}`);
+            return;
+          }
+          if (s.unknown_admission) {
+            replyErr(4009, "Session has unresolved unknown admission; call prompt.resolve_unknown");
+            return;
+          }
+          const text = String(params.text || "");
+          const turnId = `turn-${randomUUID().slice(0, 8)}`;
+          const admissionId = `adm-${randomUUID().slice(0, 8)}`;
+          const nowIso = new Date().toISOString();
+          s.messages.push({
+            id: `msg-u-${randomBytes(4).toString("hex")}`,
+            role: "user",
+            content: text,
+            turn_id: turnId,
+            timestamp: nowIso,
+          });
+          s.running = true;
+          s.updated_at = nowIso;
+          saveState();
+
+          reply({ status: "streaming", turn_id: turnId, admission_id: admissionId });
+
+          if (text.includes("[TRIGGER_UNKNOWN]")) {
+            s.running = false;
+            s.unknown_admission = {
+              admission_id: admissionId,
+              execution_generation: 7,
+              sequence: 3,
+              authority_epoch: 1,
+              status: "unknown",
+              reason: "owner restarted mid-turn",
+            };
+            saveState();
+            setTimeout(() => {
+              broadcastInteractiveEvent("turn.unknown", s.session_id, s.unknown_admission);
+            }, 10);
+            return;
+          }
+
+          if (text.includes("[SLOW_TURN]")) {
+            broadcastInteractiveEvent("message.start", s.session_id, { turn_id: turnId });
+            const timer = setTimeout(() => {
+              runningTurns.delete(s.session_id);
+              s.running = false;
+              saveState();
+              broadcastInteractiveEvent("message.complete", s.session_id, {
+                turn_id: turnId,
+                status: "complete",
+                text: "slow complete",
+              });
+            }, 10_000);
+            timer.unref();
+            runningTurns.set(s.session_id, { timer, turnId });
+            return;
+          }
+
+          setTimeout(() => {
+            broadcastInteractiveEvent("message.start", s.session_id, { turn_id: turnId });
+            broadcastInteractiveEvent("reasoning.delta", s.session_id, {
+              turn_id: turnId,
+              text: "Thinking about your request...",
+            });
+            broadcastInteractiveEvent("message.delta", s.session_id, {
+              turn_id: turnId,
+              text: "Mind reply: ",
+              segment: 0,
+              offset: 0,
+            });
+            broadcastInteractiveEvent("message.delta", s.session_id, {
+              turn_id: turnId,
+              text: text,
+              segment: 0,
+              offset: 12,
+            });
+            const fullText = `Mind reply: ${text}`;
+            s.messages.push({
+              id: `msg-a-${randomBytes(4).toString("hex")}`,
+              role: "assistant",
+              content: fullText,
+              reasoning: "Thinking about your request...",
+              turn_id: turnId,
+              timestamp: new Date().toISOString(),
+            });
+            s.running = false;
+            s.updated_at = new Date().toISOString();
+            saveState();
+            broadcastInteractiveEvent("message.complete", s.session_id, {
+              turn_id: turnId,
+              status: "complete",
+              text: fullText,
+              reasoning: "Thinking about your request...",
+            });
+          }, 15);
+          return;
+        }
+
+        if (method === "prompt.resolve_unknown") {
+          const s = state.sessions[params.session_id];
+          if (!s?.unknown_admission) {
+            replyErr(4004, "No unknown admission for session");
+            return;
+          }
+          if (
+            s.unknown_admission.admission_id !== params.admission_id ||
+            s.unknown_admission.execution_generation !== params.execution_generation
+          ) {
+            replyErr(-32602, "Mismatched admission_id or execution_generation");
+            return;
+          }
+          const resolved = {
+            admission_id: s.unknown_admission.admission_id,
+            ref: { session_id: s.session_id },
+            sequence: s.unknown_admission.sequence,
+            status: "terminal",
+            outcome: "resolved_unknown",
+            authority_epoch: s.unknown_admission.authority_epoch,
+            execution_generation: s.unknown_admission.execution_generation,
+          };
+          s.unknown_admission = null;
+          saveState();
+          reply(resolved);
+          return;
+        }
+
+        if (method === "config.set" || method === "model.save_key" || method === "reload.env") {
+          state.configUpdates.push({ method, params });
+          saveState();
+          reply({ ok: true, key: params.key || method });
+          return;
+        }
+
+        replyErr(-32601, `Method not found: ${method}`);
+      });
+      return;
+    }
+
+    if (url.pathname === "/api/plugins/kanban/events") {
+      // Strictly reject Origin header and non-native-http tickets per #21 PoC
+      if (req.headers.origin !== undefined) {
+        rejectUpgrade(socket, 403, "Forbidden");
+        return;
+      }
+      const ticket = req.headers["x-hermes-gateway-ticket"];
+      if (!consumeTicket(typeof ticket === "string" ? ticket : "", "native-http")) {
+        rejectUpgrade(socket, 403, "Forbidden");
+        return;
+      }
+      const client = acceptWsUpgrade(req, socket);
+      kanbanEventClients.add(client);
+      client.onClose(() => kanbanEventClients.delete(client));
+      return;
+    }
+
+    rejectUpgrade(socket, 404, "Not Found");
+  });
+
+  httpServer.listen(0, "127.0.0.1", () => {
+    const addr = httpServer.address();
+    const apiOrigin = `http://127.0.0.1:${addr.port}`;
+    const wsUrl = `ws://127.0.0.1:${addr.port}/api/ws`;
+
+    const udsServer = createNetServer((socket) => {
+      let buf = "";
+      socket.on("data", (chunk) => {
+        buf += chunk.toString("utf8");
+        const idx = buf.indexOf("\n");
+        if (idx === -1) return;
+        const line = buf.slice(0, idx);
+        buf = buf.slice(idx + 1);
+        let req;
+        try {
+          req = JSON.parse(line);
+        } catch {
+          socket.write(`${JSON.stringify({ ok: false, protocol: 1, error: "JSONDecodeError" })}\n`);
+          return;
+        }
+        const id = req.id ?? 1;
+        if (req.protocol !== 1) {
+          socket.write(
+            `${JSON.stringify({ ok: false, protocol: 1, id, error: "PermissionError: invalid bootstrap envelope" })}\n`,
+          );
+          return;
+        }
+
+        if (req.verb === "identify") {
+          socket.write(
+            `${JSON.stringify({
+              ok: true,
+              protocol: 1,
+              id,
+              result: {
+                protocol: 1,
+                kind: "hermes-gateway",
+                pid: process.pid,
+                hermes_home: HERMES_HOME,
+                profile: "default",
+                code_version: "1.0.0",
+                instance_id: instanceId,
+                runtime_protocol: 1,
+                authority_epoch: 1,
+                state: "ready",
+                api_origin: apiOrigin,
+                served_profiles: [{ profile_id: HERMES_HOME, home: HERMES_HOME }],
+                parked_profiles: {},
+                capabilities: ["session-authority-v1", "durable-admission-v1", "event-replay-v1"],
+              },
+            })}\n`,
+          );
+          return;
+        }
+
+        if (req.verb === "resolve-profile") {
+          const home = req.params?.home;
+          if (home !== HERMES_HOME) {
+            socket.write(
+              `${JSON.stringify({
+                ok: true,
+                protocol: 1,
+                id,
+                result: {
+                  resolve_protocol: 1,
+                  state: "inaccessible",
+                  reason_code: "profile_mismatch",
+                  attachable: false,
+                  endpoint: null,
+                },
+              })}\n`,
+            );
+            return;
+          }
+          socket.write(
+            `${JSON.stringify({
+              ok: true,
+              protocol: 1,
+              id,
+              result: {
+                resolve_protocol: 1,
+                state: "ready",
+                reason_code: null,
+                attachable: true,
+                update_fenced: false,
+                control: "self",
+                endpoint: {
+                  profile_id: HERMES_HOME,
+                  instance_id: instanceId,
+                  authority_epoch: 1,
+                  runtime_protocol: 1,
+                  api_origin: apiOrigin,
+                  supervisor: "none",
+                  capabilities: ["durable-admission-v1", "event-replay-v1", "session-authority-v1"],
+                  ws_url: wsUrl,
+                  ws_protocol: "hermes-gateway-v1",
+                  ticket_protocol_prefix: "hermes-gateway-ticket.",
+                },
+              },
+            })}\n`,
+          );
+          return;
+        }
+
+        if (req.verb === "session-ticket") {
+          const p = req.params || {};
+          if (
+            p.profile_id !== HERMES_HOME ||
+            p.instance_id !== instanceId ||
+            (p.purpose !== "interactive" && p.purpose !== "native-http")
+          ) {
+            socket.write(
+              `${JSON.stringify({
+                ok: false,
+                protocol: 1,
+                id,
+                error: "PermissionError: bootstrap binding rejected",
+              })}\n`,
+            );
+            return;
+          }
+          const ticket = mintTicket(p.purpose);
+          socket.write(
+            `${JSON.stringify({
+              ok: true,
+              protocol: 1,
+              id,
+              result: {
+                ticket,
+                expires_in_seconds: 30,
+                instance_id: instanceId,
+                profile_id: HERMES_HOME,
+                runtime_protocol: 1,
+              },
+            })}\n`,
+          );
+          return;
+        }
+
+        socket.write(
+          `${JSON.stringify({ ok: false, protocol: 1, id, error: `unknown verb: '${req.verb}'` })}\n`,
+        );
+      });
+    });
+
+    udsServer.listen(GATEWAY_SOCK);
+
+    const shutdown = () => {
+      clearInterval(wakeTimer);
+      for (const c of [...interactiveClients]) c.close();
+      for (const c of [...kanbanEventClients]) c.close();
+      try {
+        udsServer.close();
+      } catch {
+        // ignore
+      }
+      try {
+        httpServer.close();
+      } catch {
+        // ignore
+      }
+      try {
+        if (existsSync(GATEWAY_SOCK)) rmSync(GATEWAY_SOCK, { force: true });
+      } catch {
+        // ignore
+      }
+      process.exit(0);
+    };
+    process.on("SIGTERM", shutdown);
+    process.on("SIGINT", shutdown);
+  });
+}
+
+async function runEnsure() {
+  // Check if an existing gateway is already alive on GATEWAY_SOCK
+  try {
+    const existing = await querySocket(GATEWAY_SOCK, { protocol: 1, id: 1, verb: "identify" }, 500);
+    if (existing?.ok && existing.result?.state === "ready") {
+      process.stdout.write(
+        `${JSON.stringify({
+          state: "ready",
+          endpoint: {
+            api_origin: existing.result.api_origin,
+            authority_epoch: existing.result.authority_epoch,
+            capabilities: existing.result.capabilities,
+            instance_id: existing.result.instance_id,
+            profile_id: HERMES_HOME,
+            runtime_protocol: 1,
+            supervisor: "none",
+          },
+          reason_code: null,
+          detail: null,
+        })}\n`,
+      );
+      process.exit(0);
+    }
+  } catch {
+    // Not running yet; launch below
+  }
+
+  const selfPath = fileURLToPath(import.meta.url);
+  const child = spawn(process.execPath, [selfPath, "--serve"], {
+    env: process.env,
+    detached: true,
+    stdio: "ignore",
+  });
+  child.unref();
+
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline) {
+    try {
+      const reply = await querySocket(GATEWAY_SOCK, { protocol: 1, id: 1, verb: "identify" }, 300);
+      if (reply?.ok && reply.result?.state === "ready") {
+        process.stdout.write(
+          `${JSON.stringify({
+            state: "ready",
+            endpoint: {
+              api_origin: reply.result.api_origin,
+              authority_epoch: reply.result.authority_epoch,
+              capabilities: reply.result.capabilities,
+              instance_id: reply.result.instance_id,
+              profile_id: HERMES_HOME,
+              runtime_protocol: 1,
+              supervisor: "none",
+            },
+            reason_code: null,
+            detail: null,
+          })}\n`,
+        );
+        process.exit(0);
+      }
+    } catch {
+      // keep polling briefly
+    }
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  fail("Fake Hermes gateway failed to become ready in time");
+}
+
+const args = process.argv.slice(2);
+if (args.includes("--serve")) {
+  runGatewayServer();
+} else if (args[0] === "gateway" && args[1] === "ensure") {
+  void runEnsure();
+} else {
+  fail(`Unsupported fake-hermes arguments: ${args.join(" ")}`);
+}

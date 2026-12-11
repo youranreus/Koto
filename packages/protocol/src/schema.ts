@@ -100,6 +100,35 @@ import {
 } from "./hub.ts";
 import { jsonValueSchema } from "./json.ts";
 import {
+  kanbanBoardColumnSchema,
+  kanbanBoardGetParamsSchema,
+  kanbanBoardGetResultSchema,
+  kanbanBoardSnapshotSchema,
+  kanbanEventTypeSchema,
+  kanbanTaskCommentAddParamsSchema,
+  kanbanTaskCommentAddResultSchema,
+  kanbanTaskCommentSchema,
+  kanbanTaskCreateParamsSchema,
+  kanbanTaskCreateResultSchema,
+  kanbanTaskDeletedPayloadSchema,
+  kanbanTaskDeleteParamsSchema,
+  kanbanTaskDeleteResultSchema,
+  kanbanTaskEventPayloadSchema,
+  kanbanTaskGetParamsSchema,
+  kanbanTaskGetResultSchema,
+  kanbanTaskOpenMindSessionParamsSchema,
+  kanbanTaskOpenMindSessionResultSchema,
+  kanbanTaskPrioritySchema,
+  kanbanTaskScheduleParamsSchema,
+  kanbanTaskScheduleResultSchema,
+  kanbanTaskSchema,
+  kanbanTaskStatusSchema,
+  kanbanTaskTransitionParamsSchema,
+  kanbanTaskTransitionResultSchema,
+  kanbanTaskUpdateParamsSchema,
+  kanbanTaskUpdateResultSchema,
+} from "./kanban.ts";
+import {
   authorizationLevelSchema,
   daemonDiscoveryInfoSchema,
   machineConfigGetResultSchema,
@@ -144,6 +173,51 @@ import {
   resyncRequiredPayloadSchema,
   runtimeModeSchema,
 } from "./machine.ts";
+import {
+  mindAdmissionStatusSchema,
+  mindEphemeralEventTypeSchema,
+  mindMessageDeltaPayloadSchema,
+  mindMessageRoleSchema,
+  mindMessageSchema,
+  mindPromptResolveUnknownParamsSchema,
+  mindPromptResolveUnknownResultSchema,
+  mindProviderApiKeyStatusSchema,
+  mindReasoningDeltaPayloadSchema,
+  mindSessionCreateParamsSchema,
+  mindSessionCreateResultSchema,
+  mindSessionDeletedPayloadSchema,
+  mindSessionDeleteParamsSchema,
+  mindSessionDeleteResultSchema,
+  mindSessionEventTypeSchema,
+  mindSessionGetParamsSchema,
+  mindSessionGetResultSchema,
+  mindSessionInterruptParamsSchema,
+  mindSessionInterruptResultSchema,
+  mindSessionListParamsSchema,
+  mindSessionListResultSchema,
+  mindSessionRenameParamsSchema,
+  mindSessionRenameResultSchema,
+  mindSessionSchema,
+  mindSessionSendParamsSchema,
+  mindSessionSendResultSchema,
+  mindSessionStatusSchema,
+  mindSessionUpdatedPayloadSchema,
+  mindSettingSourceSchema,
+  mindSettingsGetParamsSchema,
+  mindSettingsGetResultSchema,
+  mindSettingsSchema,
+  mindSettingsUpdateParamsSchema,
+  mindSettingsUpdateResultSchema,
+  mindSidecarHealthSchema,
+  mindSidecarStatusResultSchema,
+  mindSidecarStatusSchema,
+  mindTaskLinkSchema,
+  mindToolProgressPayloadSchema,
+  mindTurnCompletedPayloadSchema,
+  mindTurnStatusSchema,
+  mindTurnUnknownPayloadSchema,
+  mindUnknownTurnSchema,
+} from "./mind.ts";
 import {
   ptyCloseParamsSchema,
   ptyCloseReasonSchema,
@@ -501,6 +575,76 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(hubSessionDiffSummaryParamsSchema, { id: "HubSessionDiffSummaryParams" });
   registry.add(hubSessionDiffSummaryResultSchema, { id: "HubSessionDiffSummaryResult" });
   registry.add(hubMachineProxyParamsSchema, { id: "HubMachineProxyParams" });
+  registry.add(mindSessionStatusSchema, { id: "MindSessionStatus" });
+  registry.add(mindMessageRoleSchema, { id: "MindMessageRole" });
+  registry.add(mindTurnStatusSchema, { id: "MindTurnStatus" });
+  registry.add(mindAdmissionStatusSchema, { id: "MindAdmissionStatus" });
+  registry.add(mindSettingSourceSchema, { id: "MindSettingSource" });
+  registry.add(mindSidecarStatusSchema, { id: "MindSidecarStatus" });
+  registry.add(mindSessionEventTypeSchema, { id: "MindSessionEventType" });
+  registry.add(mindEphemeralEventTypeSchema, { id: "MindEphemeralEventType" });
+  registry.add(mindUnknownTurnSchema, { id: "MindUnknownTurn" });
+  registry.add(mindMessageSchema, { id: "MindMessage" });
+  registry.add(mindTaskLinkSchema, { id: "MindTaskLink" });
+  registry.add(mindSessionSchema, { id: "MindSession" });
+  registry.add(mindSessionCreateParamsSchema, { id: "MindSessionCreateParams" });
+  registry.add(mindSessionCreateResultSchema, { id: "MindSessionCreateResult" });
+  registry.add(mindSessionListParamsSchema, { id: "MindSessionListParams" });
+  registry.add(mindSessionListResultSchema, { id: "MindSessionListResult" });
+  registry.add(mindSessionGetParamsSchema, { id: "MindSessionGetParams" });
+  registry.add(mindSessionGetResultSchema, { id: "MindSessionGetResult" });
+  registry.add(mindSessionSendParamsSchema, { id: "MindSessionSendParams" });
+  registry.add(mindSessionSendResultSchema, { id: "MindSessionSendResult" });
+  registry.add(mindSessionInterruptParamsSchema, { id: "MindSessionInterruptParams" });
+  registry.add(mindSessionInterruptResultSchema, { id: "MindSessionInterruptResult" });
+  registry.add(mindSessionDeleteParamsSchema, { id: "MindSessionDeleteParams" });
+  registry.add(mindSessionDeleteResultSchema, { id: "MindSessionDeleteResult" });
+  registry.add(mindSessionRenameParamsSchema, { id: "MindSessionRenameParams" });
+  registry.add(mindSessionRenameResultSchema, { id: "MindSessionRenameResult" });
+  registry.add(mindPromptResolveUnknownParamsSchema, { id: "MindPromptResolveUnknownParams" });
+  registry.add(mindPromptResolveUnknownResultSchema, { id: "MindPromptResolveUnknownResult" });
+  registry.add(mindMessageDeltaPayloadSchema, { id: "MindMessageDeltaPayload" });
+  registry.add(mindReasoningDeltaPayloadSchema, { id: "MindReasoningDeltaPayload" });
+  registry.add(mindToolProgressPayloadSchema, { id: "MindToolProgressPayload" });
+  registry.add(mindSessionUpdatedPayloadSchema, { id: "MindSessionUpdatedPayload" });
+  registry.add(mindSessionDeletedPayloadSchema, { id: "MindSessionDeletedPayload" });
+  registry.add(mindTurnCompletedPayloadSchema, { id: "MindTurnCompletedPayload" });
+  registry.add(mindTurnUnknownPayloadSchema, { id: "MindTurnUnknownPayload" });
+  registry.add(mindProviderApiKeyStatusSchema, { id: "MindProviderApiKeyStatus" });
+  registry.add(mindSettingsSchema, { id: "MindSettings" });
+  registry.add(mindSidecarHealthSchema, { id: "MindSidecarHealth" });
+  registry.add(mindSettingsGetParamsSchema, { id: "MindSettingsGetParams" });
+  registry.add(mindSettingsGetResultSchema, { id: "MindSettingsGetResult" });
+  registry.add(mindSettingsUpdateParamsSchema, { id: "MindSettingsUpdateParams" });
+  registry.add(mindSettingsUpdateResultSchema, { id: "MindSettingsUpdateResult" });
+  registry.add(mindSidecarStatusResultSchema, { id: "MindSidecarStatusResult" });
+  registry.add(kanbanTaskStatusSchema, { id: "KanbanTaskStatus" });
+  registry.add(kanbanTaskPrioritySchema, { id: "KanbanTaskPriority" });
+  registry.add(kanbanEventTypeSchema, { id: "KanbanEventType" });
+  registry.add(kanbanTaskCommentSchema, { id: "KanbanTaskComment" });
+  registry.add(kanbanTaskSchema, { id: "KanbanTask" });
+  registry.add(kanbanBoardColumnSchema, { id: "KanbanBoardColumn" });
+  registry.add(kanbanBoardSnapshotSchema, { id: "KanbanBoardSnapshot" });
+  registry.add(kanbanBoardGetParamsSchema, { id: "KanbanBoardGetParams" });
+  registry.add(kanbanBoardGetResultSchema, { id: "KanbanBoardGetResult" });
+  registry.add(kanbanTaskGetParamsSchema, { id: "KanbanTaskGetParams" });
+  registry.add(kanbanTaskGetResultSchema, { id: "KanbanTaskGetResult" });
+  registry.add(kanbanTaskCreateParamsSchema, { id: "KanbanTaskCreateParams" });
+  registry.add(kanbanTaskCreateResultSchema, { id: "KanbanTaskCreateResult" });
+  registry.add(kanbanTaskUpdateParamsSchema, { id: "KanbanTaskUpdateParams" });
+  registry.add(kanbanTaskUpdateResultSchema, { id: "KanbanTaskUpdateResult" });
+  registry.add(kanbanTaskTransitionParamsSchema, { id: "KanbanTaskTransitionParams" });
+  registry.add(kanbanTaskTransitionResultSchema, { id: "KanbanTaskTransitionResult" });
+  registry.add(kanbanTaskScheduleParamsSchema, { id: "KanbanTaskScheduleParams" });
+  registry.add(kanbanTaskScheduleResultSchema, { id: "KanbanTaskScheduleResult" });
+  registry.add(kanbanTaskCommentAddParamsSchema, { id: "KanbanTaskCommentAddParams" });
+  registry.add(kanbanTaskCommentAddResultSchema, { id: "KanbanTaskCommentAddResult" });
+  registry.add(kanbanTaskDeleteParamsSchema, { id: "KanbanTaskDeleteParams" });
+  registry.add(kanbanTaskDeleteResultSchema, { id: "KanbanTaskDeleteResult" });
+  registry.add(kanbanTaskOpenMindSessionParamsSchema, { id: "KanbanTaskOpenMindSessionParams" });
+  registry.add(kanbanTaskOpenMindSessionResultSchema, { id: "KanbanTaskOpenMindSessionResult" });
+  registry.add(kanbanTaskEventPayloadSchema, { id: "KanbanTaskEventPayload" });
+  registry.add(kanbanTaskDeletedPayloadSchema, { id: "KanbanTaskDeletedPayload" });
 
   const exported = z.toJSONSchema(registry, {
     uri: (id) => `#/$defs/${id}`,

@@ -781,3 +781,126 @@ private func reencodeAsJSONValue<T: Encodable>(_ value: T) throws -> KotoJSONVal
     let unknownPriority = try decoder.decode(KotoHubSyncBatchPriority.self, from: Data("\"urgent\"".utf8))
     #expect(unknownPriority == .unknown("urgent"))
 }
+
+@Test func mindSessionSettingsAndKanbanModelsRoundTripWithOpenEnums() throws {
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
+
+    let unknownTurn = KotoMindUnknownTurn(
+        sessionId: "mind-sess-1",
+        admissionId: "adm-42",
+        executionGeneration: 2,
+        sequence: 5,
+        authorityEpoch: 1,
+        reason: "gateway restarted mid-turn",
+        detectedAt: "2026-12-11T18:00:00.000Z"
+    )
+    let mindSession = KotoMindSession(
+        sessionId: "mind-sess-1",
+        title: "Daily Research",
+        status: .unknownTurn,
+        messageCount: 3,
+        model: "claude-sonnet-4-6",
+        provider: "anthropic",
+        reasoningEffort: "high",
+        unknownTurn: unknownTurn,
+        linkedTaskIds: ["task-100"],
+        createdAt: "2026-12-11T17:00:00.000Z",
+        updatedAt: "2026-12-11T18:00:00.000Z"
+    )
+    #expect(try decoder.decode(KotoMindSession.self, from: try encoder.encode(mindSession)) == mindSession)
+
+    let resolveParams = KotoMindPromptResolveUnknownParams(
+        sessionId: "mind-sess-1",
+        admissionId: "adm-42",
+        executionGeneration: 2
+    )
+    #expect(try decoder.decode(KotoMindPromptResolveUnknownParams.self, from: try encoder.encode(resolveParams)) == resolveParams)
+
+    let resolveResult = KotoMindPromptResolveUnknownResult(
+        sessionId: "mind-sess-1",
+        admissionId: "adm-42",
+        executionGeneration: 2,
+        status: .terminal,
+        outcome: "resolved_unknown",
+        authorityEpoch: 1,
+        sequence: 5
+    )
+    #expect(try decoder.decode(KotoMindPromptResolveUnknownResult.self, from: try encoder.encode(resolveResult)) == resolveResult)
+
+    let settingsResult = KotoMindSettingsGetResult(
+        settings: KotoMindSettings(
+            model: "claude-sonnet-4-6",
+            provider: "anthropic",
+            reasoningEffort: "medium",
+            apiKeyConfigured: true,
+            apiKeyMasked: "sk-a****9876",
+            apiKeySource: .user,
+            providerKeys: [
+                KotoMindProviderApiKeyStatus(
+                    provider: "anthropic",
+                    configured: true,
+                    maskedKey: "sk-a****9876",
+                    source: .user
+                )
+            ],
+            soulMarkdown: "# Mind Soul",
+            managedProfile: "default",
+            managedLockedKeys: ["platforms.*", "webapp", "dashboard"],
+            updatedAt: "2026-12-11T18:00:00.000Z"
+        ),
+        sidecar: KotoMindSidecarHealth(
+            status: .ready,
+            pid: 9001,
+            instanceId: "inst-1",
+            profileId: "/data/hermes",
+            restartCount: 0
+        )
+    )
+    #expect(try decoder.decode(KotoMindSettingsGetResult.self, from: try encoder.encode(settingsResult)) == settingsResult)
+
+    let task = KotoKanbanTask(
+        taskId: "task-100",
+        uri: "koto://kanban/task-100",
+        title: "Verify native due-time wakeup",
+        description: "Pass explicit until and SCHEDULED_UNTIL",
+        status: .scheduled,
+        priority: .high,
+        labels: ["mind"],
+        parentIds: [],
+        assignee: "default",
+        scheduledUntil: "2026-12-12T09:00:00.000Z",
+        scheduleReason: "defer until morning SCHEDULED_UNTIL=2026-12-12T09:00:00.000Z",
+        comments: [
+            KotoKanbanTaskComment(
+                commentId: "cmt-1",
+                taskId: "task-100",
+                author: "user",
+                body: "Check tomorrow",
+                createdAt: "2026-12-11T18:01:00.000Z"
+            )
+        ],
+        linkedMindSessionIds: ["mind-sess-1"],
+        createdAt: "2026-12-11T17:30:00.000Z",
+        updatedAt: "2026-12-11T18:01:00.000Z"
+    )
+    let openResult = KotoKanbanTaskOpenMindSessionResult(
+        task: task,
+        session: mindSession,
+        injectedReference: "koto://kanban/task-100",
+        created: false,
+        link: KotoMindTaskLink(
+            taskId: "task-100",
+            taskUri: "koto://kanban/task-100",
+            mindSessionId: "mind-sess-1",
+            linkedAt: "2026-12-11T18:02:00.000Z",
+            taskTitle: "Verify native due-time wakeup"
+        )
+    )
+    #expect(try decoder.decode(KotoKanbanTaskOpenMindSessionResult.self, from: try encoder.encode(openResult)) == openResult)
+
+    #expect(try decoder.decode(KotoMindSessionStatus.self, from: Data("\"paused\"".utf8)) == .unknown("paused"))
+    #expect(try decoder.decode(KotoMindSidecarStatus.self, from: Data("\"upgrading\"".utf8)) == .unknown("upgrading"))
+    #expect(try decoder.decode(KotoKanbanTaskStatus.self, from: Data("\"archived_v2\"".utf8)) == .unknown("archived_v2"))
+    #expect(try decoder.decode(KotoKanbanTaskPriority.self, from: Data("\"critical\"".utf8)) == .unknown("critical"))
+}

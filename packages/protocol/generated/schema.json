@@ -1546,7 +1546,22 @@
         "session.created",
         "session.updated",
         "session.deleted",
-        "sync.resync_required"
+        "sync.resync_required",
+        "mind.session.created",
+        "mind.session.updated",
+        "mind.session.deleted",
+        "mind.turn.started",
+        "mind.turn.completed",
+        "mind.turn.unknown",
+        "mind.turn.resolved_unknown",
+        "mind.settings.updated",
+        "mind.sidecar.status_changed",
+        "kanban.task.created",
+        "kanban.task.updated",
+        "kanban.task.deleted",
+        "kanban.task.commented",
+        "kanban.task.unblocked",
+        "kanban.board.synced"
       ],
       "type": "string"
     },
@@ -2628,6 +2643,665 @@
         }
       ]
     },
+    "KanbanBoardColumn": {
+      "$id": "#/$defs/KanbanBoardColumn",
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/KanbanTaskStatus"
+        },
+        "taskCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "title": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "title",
+        "taskCount"
+      ],
+      "type": "object"
+    },
+    "KanbanBoardGetParams": {
+      "$id": "#/$defs/KanbanBoardGetParams",
+      "additionalProperties": false,
+      "properties": {
+        "includeDone": {
+          "type": "boolean"
+        },
+        "status": {
+          "$ref": "#/$defs/KanbanTaskStatus"
+        }
+      },
+      "type": "object"
+    },
+    "KanbanBoardGetResult": {
+      "$id": "#/$defs/KanbanBoardGetResult",
+      "additionalProperties": false,
+      "properties": {
+        "board": {
+          "$ref": "#/$defs/KanbanBoardSnapshot"
+        }
+      },
+      "required": [
+        "board"
+      ],
+      "type": "object"
+    },
+    "KanbanBoardSnapshot": {
+      "$id": "#/$defs/KanbanBoardSnapshot",
+      "additionalProperties": false,
+      "properties": {
+        "boardId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "columns": {
+          "items": {
+            "$ref": "#/$defs/KanbanBoardColumn"
+          },
+          "type": "array"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "hubSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "latestKanbanEventId": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/$defs/KanbanTask"
+          },
+          "type": "array"
+        },
+        "unreadCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "boardId",
+        "columns",
+        "tasks",
+        "latestKanbanEventId",
+        "unreadCount",
+        "epochId",
+        "hubSeq",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "KanbanEventType": {
+      "$id": "#/$defs/KanbanEventType",
+      "enum": [
+        "kanban.task.created",
+        "kanban.task.updated",
+        "kanban.task.deleted",
+        "kanban.task.commented",
+        "kanban.task.unblocked",
+        "kanban.board.synced"
+      ],
+      "type": "string"
+    },
+    "KanbanTask": {
+      "$id": "#/$defs/KanbanTask",
+      "additionalProperties": false,
+      "properties": {
+        "assignee": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "comments": {
+          "items": {
+            "$ref": "#/$defs/KanbanTaskComment"
+          },
+          "type": "array"
+        },
+        "createdAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "linkedMindSessionIds": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "parentIds": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "priority": {
+          "$ref": "#/$defs/KanbanTaskPriority"
+        },
+        "scheduleReason": {
+          "type": "string"
+        },
+        "scheduledUntil": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/KanbanTaskStatus"
+        },
+        "taskId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "uri": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "taskId",
+        "uri",
+        "title",
+        "description",
+        "status",
+        "priority",
+        "labels",
+        "parentIds",
+        "comments",
+        "linkedMindSessionIds",
+        "createdAt",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "KanbanTaskComment": {
+      "$id": "#/$defs/KanbanTaskComment",
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "commentId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "createdAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "taskId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "commentId",
+        "taskId",
+        "author",
+        "body",
+        "createdAt"
+      ],
+      "type": "object"
+    },
+    "KanbanTaskCommentAddParams": {
+      "$id": "#/$defs/KanbanTaskCommentAddParams",
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "taskId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "taskId",
+        "body"
+      ],
+      "type": "object"
+    },
+    "KanbanTaskCommentAddResult": {
+      "$id": "#/$defs/KanbanTaskCommentAddResult",
+      "additionalProperties": false,
+      "properties": {
+        "comment": {
+          "$ref": "#/$defs/KanbanTaskComment"
+        },
+        "task": {
+          "$ref": "#/$defs/KanbanTask"
+        }
+      },
+      "required": [
+        "task",
+        "comment"
+      ],
+      "type": "object"
+    },
+    "KanbanTaskCreateParams": {
+      "$id": "#/$defs/KanbanTaskCreateParams",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "parentIds": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "priority": {
+          "$ref": "#/$defs/KanbanTaskPriority"
+        },
+        "scheduleReason": {
+          "type": "string"
+        },
+        "scheduledUntil": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/KanbanTaskStatus"
+        },
+        "title": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "type": "object"
+    },
+    "KanbanTaskCreateResult": {
+      "$id": "#/$defs/KanbanTaskCreateResult",
+      "additionalProperties": false,
+      "properties": {
+        "task": {
+          "$ref": "#/$defs/KanbanTask"
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "type": "object"
+    },
+    "KanbanTaskDeleteParams": {
+      "$id": "#/$defs/KanbanTaskDeleteParams",
+      "additionalProperties": false,
+      "properties": {
+        "taskId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "taskId"
+      ],
+      "type": "object"
+    },
+    "KanbanTaskDeleteResult": {
+      "$id": "#/$defs/KanbanTaskDeleteResult",
+      "additionalProperties": false,
+      "properties": {
+        "deleted": {
+          "type": "boolean"
+        },
+        "taskId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "taskId",
+        "deleted"
+      ],
+      "type": "object"
+    },
+    "KanbanTaskDeletedPayload": {
+      "$id": "#/$defs/KanbanTaskDeletedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "kanbanEventId": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "taskId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "unreadCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "taskId"
+      ],
+      "type": "object"
+    },
+    "KanbanTaskEventPayload": {
+      "$id": "#/$defs/KanbanTaskEventPayload",
+      "additionalProperties": false,
+      "properties": {
+        "kanbanEventId": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "task": {
+          "$ref": "#/$defs/KanbanTask"
+        },
+        "unreadCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "type": "object"
+    },
+    "KanbanTaskGetParams": {
+      "$id": "#/$defs/KanbanTaskGetParams",
+      "additionalProperties": false,
+      "properties": {
+        "taskId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "taskId"
+      ],
+      "type": "object"
+    },
+    "KanbanTaskGetResult": {
+      "$id": "#/$defs/KanbanTaskGetResult",
+      "additionalProperties": false,
+      "properties": {
+        "task": {
+          "$ref": "#/$defs/KanbanTask"
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "type": "object"
+    },
+    "KanbanTaskOpenMindSessionParams": {
+      "$id": "#/$defs/KanbanTaskOpenMindSessionParams",
+      "additionalProperties": false,
+      "properties": {
+        "createNew": {
+          "type": "boolean"
+        },
+        "initialPrompt": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "mindSessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "taskId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "taskId"
+      ],
+      "type": "object"
+    },
+    "KanbanTaskOpenMindSessionResult": {
+      "$id": "#/$defs/KanbanTaskOpenMindSessionResult",
+      "additionalProperties": false,
+      "properties": {
+        "created": {
+          "type": "boolean"
+        },
+        "injectedReference": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "link": {
+          "$ref": "#/$defs/MindTaskLink"
+        },
+        "session": {
+          "$ref": "#/$defs/MindSession"
+        },
+        "task": {
+          "$ref": "#/$defs/KanbanTask"
+        }
+      },
+      "required": [
+        "task",
+        "session",
+        "injectedReference",
+        "created",
+        "link"
+      ],
+      "type": "object"
+    },
+    "KanbanTaskPriority": {
+      "$id": "#/$defs/KanbanTaskPriority",
+      "enum": [
+        "low",
+        "normal",
+        "high",
+        "urgent"
+      ],
+      "type": "string"
+    },
+    "KanbanTaskScheduleParams": {
+      "$id": "#/$defs/KanbanTaskScheduleParams",
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "taskId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "until": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "taskId"
+      ],
+      "type": "object"
+    },
+    "KanbanTaskScheduleResult": {
+      "$id": "#/$defs/KanbanTaskScheduleResult",
+      "additionalProperties": false,
+      "properties": {
+        "task": {
+          "$ref": "#/$defs/KanbanTask"
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "type": "object"
+    },
+    "KanbanTaskStatus": {
+      "$id": "#/$defs/KanbanTaskStatus",
+      "enum": [
+        "triage",
+        "todo",
+        "ready",
+        "in_progress",
+        "review",
+        "scheduled",
+        "blocked",
+        "done",
+        "cancelled"
+      ],
+      "type": "string"
+    },
+    "KanbanTaskTransitionParams": {
+      "$id": "#/$defs/KanbanTaskTransitionParams",
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/KanbanTaskStatus"
+        },
+        "taskId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "until": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "taskId",
+        "status"
+      ],
+      "type": "object"
+    },
+    "KanbanTaskTransitionResult": {
+      "$id": "#/$defs/KanbanTaskTransitionResult",
+      "additionalProperties": false,
+      "properties": {
+        "task": {
+          "$ref": "#/$defs/KanbanTask"
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "type": "object"
+    },
+    "KanbanTaskUpdateParams": {
+      "$id": "#/$defs/KanbanTaskUpdateParams",
+      "additionalProperties": false,
+      "properties": {
+        "clearSchedule": {
+          "type": "boolean"
+        },
+        "description": {
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "priority": {
+          "$ref": "#/$defs/KanbanTaskPriority"
+        },
+        "scheduleReason": {
+          "type": "string"
+        },
+        "scheduledUntil": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/KanbanTaskStatus"
+        },
+        "taskId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "taskId"
+      ],
+      "type": "object"
+    },
+    "KanbanTaskUpdateResult": {
+      "$id": "#/$defs/KanbanTaskUpdateResult",
+      "additionalProperties": false,
+      "properties": {
+        "task": {
+          "$ref": "#/$defs/KanbanTask"
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "type": "object"
+    },
     "KotoError": {
       "$id": "#/$defs/KotoError",
       "additionalProperties": false,
@@ -3189,6 +3863,1022 @@
         "status",
         "createdAt",
         "updatedAt"
+      ],
+      "type": "object"
+    },
+    "MindAdmissionStatus": {
+      "$id": "#/$defs/MindAdmissionStatus",
+      "enum": [
+        "queued",
+        "started",
+        "unknown_outcome",
+        "terminal"
+      ],
+      "type": "string"
+    },
+    "MindEphemeralEventType": {
+      "$id": "#/$defs/MindEphemeralEventType",
+      "enum": [
+        "mind.message.delta",
+        "mind.reasoning.delta",
+        "mind.tool.progress",
+        "mind.status.update"
+      ],
+      "type": "string"
+    },
+    "MindMessage": {
+      "$id": "#/$defs/MindMessage",
+      "additionalProperties": false,
+      "properties": {
+        "createdAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "messageId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "reasoning": {
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/$defs/MindMessageRole"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/MindTurnStatus"
+        },
+        "text": {
+          "type": "string"
+        },
+        "toolCallId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "toolName": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "messageId",
+        "sessionId",
+        "role",
+        "text",
+        "createdAt"
+      ],
+      "type": "object"
+    },
+    "MindMessageDeltaPayload": {
+      "$id": "#/$defs/MindMessageDeltaPayload",
+      "additionalProperties": false,
+      "properties": {
+        "delta": {
+          "type": "string"
+        },
+        "offset": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "segment": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "delta"
+      ],
+      "type": "object"
+    },
+    "MindMessageRole": {
+      "$id": "#/$defs/MindMessageRole",
+      "enum": [
+        "user",
+        "assistant",
+        "system",
+        "tool"
+      ],
+      "type": "string"
+    },
+    "MindPromptResolveUnknownParams": {
+      "$id": "#/$defs/MindPromptResolveUnknownParams",
+      "additionalProperties": false,
+      "properties": {
+        "admissionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "executionGeneration": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "admissionId",
+        "executionGeneration"
+      ],
+      "type": "object"
+    },
+    "MindPromptResolveUnknownResult": {
+      "$id": "#/$defs/MindPromptResolveUnknownResult",
+      "additionalProperties": false,
+      "properties": {
+        "admissionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "authorityEpoch": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "executionGeneration": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "sequence": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/MindAdmissionStatus"
+        }
+      },
+      "required": [
+        "sessionId",
+        "admissionId",
+        "executionGeneration",
+        "status"
+      ],
+      "type": "object"
+    },
+    "MindProviderApiKeyStatus": {
+      "$id": "#/$defs/MindProviderApiKeyStatus",
+      "additionalProperties": false,
+      "properties": {
+        "configured": {
+          "type": "boolean"
+        },
+        "maskedKey": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "provider": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/MindSettingSource"
+        }
+      },
+      "required": [
+        "provider",
+        "configured",
+        "source"
+      ],
+      "type": "object"
+    },
+    "MindReasoningDeltaPayload": {
+      "$id": "#/$defs/MindReasoningDeltaPayload",
+      "additionalProperties": false,
+      "properties": {
+        "delta": {
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "delta"
+      ],
+      "type": "object"
+    },
+    "MindSession": {
+      "$id": "#/$defs/MindSession",
+      "additionalProperties": false,
+      "properties": {
+        "createdAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "linkedTaskIds": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "messageCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "model": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "provider": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "reasoningEffort": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/MindSessionStatus"
+        },
+        "title": {
+          "type": "string"
+        },
+        "unknownTurn": {
+          "$ref": "#/$defs/MindUnknownTurn"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "title",
+        "status",
+        "messageCount",
+        "linkedTaskIds",
+        "createdAt",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "MindSessionCreateParams": {
+      "$id": "#/$defs/MindSessionCreateParams",
+      "additionalProperties": false,
+      "properties": {
+        "initialPrompt": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "linkedTaskId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "model": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "provider": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "reasoningEffort": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "MindSessionCreateResult": {
+      "$id": "#/$defs/MindSessionCreateResult",
+      "additionalProperties": false,
+      "properties": {
+        "messages": {
+          "items": {
+            "$ref": "#/$defs/MindMessage"
+          },
+          "type": "array"
+        },
+        "session": {
+          "$ref": "#/$defs/MindSession"
+        }
+      },
+      "required": [
+        "session",
+        "messages"
+      ],
+      "type": "object"
+    },
+    "MindSessionDeleteParams": {
+      "$id": "#/$defs/MindSessionDeleteParams",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "MindSessionDeleteResult": {
+      "$id": "#/$defs/MindSessionDeleteResult",
+      "additionalProperties": false,
+      "properties": {
+        "deleted": {
+          "type": "boolean"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "deleted"
+      ],
+      "type": "object"
+    },
+    "MindSessionDeletedPayload": {
+      "$id": "#/$defs/MindSessionDeletedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "MindSessionEventType": {
+      "$id": "#/$defs/MindSessionEventType",
+      "enum": [
+        "mind.session.created",
+        "mind.session.updated",
+        "mind.session.deleted",
+        "mind.message.user",
+        "mind.message.assistant",
+        "mind.turn.started",
+        "mind.turn.completed",
+        "mind.turn.unknown",
+        "mind.turn.resolved_unknown",
+        "mind.tool.started",
+        "mind.tool.completed",
+        "mind.settings.updated",
+        "mind.sidecar.status_changed"
+      ],
+      "type": "string"
+    },
+    "MindSessionGetParams": {
+      "$id": "#/$defs/MindSessionGetParams",
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "maximum": 500,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "MindSessionGetResult": {
+      "$id": "#/$defs/MindSessionGetResult",
+      "additionalProperties": false,
+      "properties": {
+        "messages": {
+          "items": {
+            "$ref": "#/$defs/MindMessage"
+          },
+          "type": "array"
+        },
+        "session": {
+          "$ref": "#/$defs/MindSession"
+        },
+        "unknownTurn": {
+          "$ref": "#/$defs/MindUnknownTurn"
+        }
+      },
+      "required": [
+        "session",
+        "messages"
+      ],
+      "type": "object"
+    },
+    "MindSessionInterruptParams": {
+      "$id": "#/$defs/MindSessionInterruptParams",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "MindSessionInterruptResult": {
+      "$id": "#/$defs/MindSessionInterruptResult",
+      "additionalProperties": false,
+      "properties": {
+        "interrupted": {
+          "type": "boolean"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "interrupted",
+        "status"
+      ],
+      "type": "object"
+    },
+    "MindSessionListParams": {
+      "$id": "#/$defs/MindSessionListParams",
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "linkedTaskId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "query": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "MindSessionListResult": {
+      "$id": "#/$defs/MindSessionListResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "hubSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sessions": {
+          "items": {
+            "$ref": "#/$defs/MindSession"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "sessions",
+        "epochId",
+        "hubSeq"
+      ],
+      "type": "object"
+    },
+    "MindSessionRenameParams": {
+      "$id": "#/$defs/MindSessionRenameParams",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "title"
+      ],
+      "type": "object"
+    },
+    "MindSessionRenameResult": {
+      "$id": "#/$defs/MindSessionRenameResult",
+      "additionalProperties": false,
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/MindSession"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
+    "MindSessionSendParams": {
+      "$id": "#/$defs/MindSessionSendParams",
+      "additionalProperties": false,
+      "properties": {
+        "attachmentIds": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "linkedTaskId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "text": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "text"
+      ],
+      "type": "object"
+    },
+    "MindSessionSendResult": {
+      "$id": "#/$defs/MindSessionSendResult",
+      "additionalProperties": false,
+      "properties": {
+        "admissionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/MindTurnStatus"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "status"
+      ],
+      "type": "object"
+    },
+    "MindSessionStatus": {
+      "$id": "#/$defs/MindSessionStatus",
+      "enum": [
+        "idle",
+        "running",
+        "unknown_turn",
+        "error"
+      ],
+      "type": "string"
+    },
+    "MindSessionUpdatedPayload": {
+      "$id": "#/$defs/MindSessionUpdatedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/MindSession"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
+    "MindSettingSource": {
+      "$id": "#/$defs/MindSettingSource",
+      "enum": [
+        "user",
+        "env_seed",
+        "unset"
+      ],
+      "type": "string"
+    },
+    "MindSettings": {
+      "$id": "#/$defs/MindSettings",
+      "additionalProperties": false,
+      "properties": {
+        "apiKeyConfigured": {
+          "type": "boolean"
+        },
+        "apiKeyMasked": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "apiKeySource": {
+          "$ref": "#/$defs/MindSettingSource"
+        },
+        "managedLockedKeys": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "managedProfile": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "providerKeys": {
+          "items": {
+            "$ref": "#/$defs/MindProviderApiKeyStatus"
+          },
+          "type": "array"
+        },
+        "reasoningEffort": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "soulMarkdown": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "model",
+        "provider",
+        "apiKeyConfigured",
+        "apiKeySource",
+        "providerKeys",
+        "soulMarkdown",
+        "managedProfile",
+        "managedLockedKeys",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "MindSettingsGetParams": {
+      "$id": "#/$defs/MindSettingsGetParams",
+      "additionalProperties": false,
+      "properties": {
+        "includeProviderKeys": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "MindSettingsGetResult": {
+      "$id": "#/$defs/MindSettingsGetResult",
+      "additionalProperties": false,
+      "properties": {
+        "settings": {
+          "$ref": "#/$defs/MindSettings"
+        },
+        "sidecar": {
+          "$ref": "#/$defs/MindSidecarHealth"
+        }
+      },
+      "required": [
+        "settings",
+        "sidecar"
+      ],
+      "type": "object"
+    },
+    "MindSettingsUpdateParams": {
+      "$id": "#/$defs/MindSettingsUpdateParams",
+      "additionalProperties": false,
+      "properties": {
+        "apiKey": {
+          "type": "string"
+        },
+        "apiKeyProvider": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "model": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "provider": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "reasoningEffort": {
+          "type": "string"
+        },
+        "soulMarkdown": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "MindSettingsUpdateResult": {
+      "$id": "#/$defs/MindSettingsUpdateResult",
+      "additionalProperties": false,
+      "properties": {
+        "settings": {
+          "$ref": "#/$defs/MindSettings"
+        }
+      },
+      "required": [
+        "settings"
+      ],
+      "type": "object"
+    },
+    "MindSidecarHealth": {
+      "$id": "#/$defs/MindSidecarHealth",
+      "additionalProperties": false,
+      "properties": {
+        "instanceId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "lastError": {
+          "type": "string"
+        },
+        "pid": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "profileId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "restartCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/$defs/MindSidecarStatus"
+        }
+      },
+      "required": [
+        "status",
+        "restartCount"
+      ],
+      "type": "object"
+    },
+    "MindSidecarStatus": {
+      "$id": "#/$defs/MindSidecarStatus",
+      "enum": [
+        "stopped",
+        "starting",
+        "ready",
+        "restarting",
+        "degraded"
+      ],
+      "type": "string"
+    },
+    "MindSidecarStatusResult": {
+      "$id": "#/$defs/MindSidecarStatusResult",
+      "additionalProperties": false,
+      "properties": {
+        "sidecar": {
+          "$ref": "#/$defs/MindSidecarHealth"
+        }
+      },
+      "required": [
+        "sidecar"
+      ],
+      "type": "object"
+    },
+    "MindTaskLink": {
+      "$id": "#/$defs/MindTaskLink",
+      "additionalProperties": false,
+      "properties": {
+        "linkedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "mindSessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "taskId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "taskTitle": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "taskUri": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "taskId",
+        "taskUri",
+        "mindSessionId",
+        "linkedAt"
+      ],
+      "type": "object"
+    },
+    "MindToolProgressPayload": {
+      "$id": "#/$defs/MindToolProgressPayload",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "toolCallId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "toolName": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "toolName",
+        "status"
+      ],
+      "type": "object"
+    },
+    "MindTurnCompletedPayload": {
+      "$id": "#/$defs/MindTurnCompletedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "message": {
+          "$ref": "#/$defs/MindMessage"
+        },
+        "reasoning": {
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/MindTurnStatus"
+        },
+        "text": {
+          "type": "string"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "status",
+        "text"
+      ],
+      "type": "object"
+    },
+    "MindTurnStatus": {
+      "$id": "#/$defs/MindTurnStatus",
+      "enum": [
+        "streaming",
+        "queued",
+        "steered",
+        "complete",
+        "interrupted",
+        "error",
+        "unknown_outcome"
+      ],
+      "type": "string"
+    },
+    "MindTurnUnknownPayload": {
+      "$id": "#/$defs/MindTurnUnknownPayload",
+      "additionalProperties": false,
+      "properties": {
+        "unknownTurn": {
+          "$ref": "#/$defs/MindUnknownTurn"
+        }
+      },
+      "required": [
+        "unknownTurn"
+      ],
+      "type": "object"
+    },
+    "MindUnknownTurn": {
+      "$id": "#/$defs/MindUnknownTurn",
+      "additionalProperties": false,
+      "properties": {
+        "admissionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "authorityEpoch": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "detectedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "executionGeneration": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "sequence": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "admissionId",
+        "executionGeneration"
       ],
       "type": "object"
     },
