@@ -656,6 +656,26 @@ final class KotoMacWorkbenchModel {
 
     // MARK: - Prompt & Turn Lifecycle
 
+    var retryingMessageEntryIds: Set<String> = []
+
+    func retryFailedUserMessage(entryId: String) {
+        guard let sessionId = selectedSessionId,
+              !store.isReadOnly,
+              !retryingMessageEntryIds.contains(entryId) else { return }
+
+        inlineErrorMessage = nil
+        retryingMessageEntryIds.insert(entryId)
+
+        Task {
+            defer { retryingMessageEntryIds.remove(entryId) }
+            do {
+                _ = try await store.retryFailedUserMessage(sessionId: sessionId, entryId: entryId)
+            } catch {
+                inlineErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
     func submitComposer() {
         let prompt = currentDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
         let draftKey = composerTarget.draftKey

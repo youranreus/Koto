@@ -14,17 +14,13 @@ public struct KotoCodeBlockStyle: StructuredText.CodeBlockStyle {
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                     .textCase(.lowercase)
                 Spacer(minLength: 0)
-                Button {
+                KotoCopyFeedbackButton(
+                    label: "复制",
+                    copiedLabel: "已复制",
+                    helpText: "复制代码"
+                ) {
                     configuration.codeBlock.copyToPasteboard()
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                        .padding(4)
                 }
-                .buttonStyle(.plain)
-                .kotoPointerCursor()
-                .help("复制代码")
             }
             .padding(.horizontal, KotoDesignTokens.Spacing.md)
             .padding(.top, KotoDesignTokens.Spacing.sm)

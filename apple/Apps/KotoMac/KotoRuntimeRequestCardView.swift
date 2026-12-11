@@ -57,14 +57,16 @@ struct KotoRuntimeRequestCardView: View {
     // MARK: - Header
 
     private var headerRow: some View {
-        HStack(spacing: KotoDesignTokens.Spacing.sm) {
+        HStack(alignment: .top, spacing: KotoDesignTokens.Spacing.sm) {
             Image(systemName: request.kind == .elicitation ? "questionmark.bubble.fill" : "shield.lefthalf.filled")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                .padding(.top, 1)
             Text(request.title)
                 .font(KotoDesignTokens.Typography.rowTitle)
                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-            Spacer(minLength: 0)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
             if isSubmitting {
                 ProgressView()
                     .controlSize(.mini)
@@ -72,13 +74,17 @@ struct KotoRuntimeRequestCardView: View {
             Text(request.kind == .elicitation ? "Runtime Request · 追问" : "Runtime Request · 审批")
                 .font(KotoDesignTokens.Typography.monoCaption)
                 .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                .fixedSize()
         }
     }
 
     // MARK: - Permission Actions
 
     private var permissionControls: some View {
-        HStack(spacing: KotoDesignTokens.Spacing.sm) {
+        KotoFlowLayout(
+            horizontalSpacing: KotoDesignTokens.Spacing.sm,
+            verticalSpacing: KotoDesignTokens.Spacing.xs
+        ) {
             actionButton("允许本次", tint: KotoDesignTokens.accentColor, filled: true) {
                 onRespond(.accept, matchingOptionId(for: .accept), nil)
             }
@@ -118,7 +124,10 @@ struct KotoRuntimeRequestCardView: View {
     private var elicitationControls: some View {
         VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
             if !request.options.isEmpty {
-                HStack(spacing: KotoDesignTokens.Spacing.xs) {
+                KotoFlowLayout(
+                    horizontalSpacing: KotoDesignTokens.Spacing.xs,
+                    verticalSpacing: KotoDesignTokens.Spacing.xs
+                ) {
                     ForEach(request.options, id: \.optionId) { option in
                         let isPicked = selectedOptionId == option.optionId
                         Button {
@@ -131,6 +140,8 @@ struct KotoRuntimeRequestCardView: View {
                                         ? KotoDesignTokens.accentColor
                                         : KotoDesignTokens.Colors.textPrimary
                                 )
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 6)
                                 .background(
@@ -172,7 +183,10 @@ struct KotoRuntimeRequestCardView: View {
             let trimmedText = freeTextResponse.trimmingCharacters(in: .whitespacesAndNewlines)
             let canSubmitAccept = !isDisabled && (selectedOptionId != nil || !trimmedText.isEmpty || request.options.isEmpty)
 
-            HStack(spacing: KotoDesignTokens.Spacing.sm) {
+            KotoFlowLayout(
+                horizontalSpacing: KotoDesignTokens.Spacing.sm,
+                verticalSpacing: KotoDesignTokens.Spacing.xs
+            ) {
                 actionButton("提交回复", tint: KotoDesignTokens.accentColor, filled: true) {
                     var payload: [String: KotoJSONValue] = [:]
                     if let selectedOptionId {

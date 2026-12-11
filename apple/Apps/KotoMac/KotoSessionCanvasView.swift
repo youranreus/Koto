@@ -7,10 +7,15 @@ import SwiftUI
 /// Solid high-whitespace Coding Session canvas for KotoMac local ADE workbench.
 /// Liquid Glass is strictly reserved for the top-left floating header capsule and bottom floating composer.
 struct KotoSessionCanvasView: View {
+    private static let topbarCapsuleHeight: CGFloat = 32
+
     @Bindable var model: KotoMacWorkbenchModel
     @Namespace private var composerNamespace
     @State private var canvasSize: CGSize = .zero
     @State private var bottomInsetHeight: CGFloat = 156
+    @State private var scrollFollowState = KotoStreamScrollFollowState()
+    @State private var isUserScrollDragging = false
+    @State private var scrollToBottomRequestToken = 0
 
     private var infoPanelMode: KotoProjectInfoPresentationMode {
         KotoProjectInfoLayoutPolicy.presentationMode(
@@ -90,6 +95,7 @@ struct KotoSessionCanvasView: View {
         .animation(.easeInOut(duration: 0.2), value: model.settledUndoToast)
         .animation(.easeInOut(duration: 0.18), value: model.isProjectInfoPopoverOpen)
         .animation(.easeInOut(duration: 0.2), value: currentInfoMode)
+        .animation(.easeInOut(duration: 0.16), value: scrollFollowState.showsScrollToBottomButton)
         .onChange(of: model.store.connectionState.isConnected) { wasConnected, isConnected in
             if !wasConnected && isConnected {
                 model.clearAttachmentLoadFailures()
@@ -98,6 +104,11 @@ struct KotoSessionCanvasView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: KotoDesignTokens.Spacing.sm) {
+                if model.selectedSession != nil && scrollFollowState.showsScrollToBottomButton {
+                    scrollToBottomFloatingButton
+                        .transition(.scale(scale: 0.85).combined(with: .opacity))
+                }
+
                 if let notice = model.store.lastNotice {
                     transientNoticeToast(notice)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -225,19 +236,24 @@ struct KotoSessionCanvasView: View {
         KotoFloatingGlassGroup(spacing: KotoDesignTokens.Spacing.sm) {
             HStack(spacing: KotoDesignTokens.Spacing.sm) {
                 unifiedHeaderTitlePill
+                    .layoutPriority(1)
 
                 if let session = model.selectedSession,
                    let sourceSessionId = session.handoffFromSessionId {
                     handoffSourceBadge(for: session, sourceSessionId: sourceSessionId)
+                        .layoutPriority(0.5)
                 }
 
                 if !model.selectedSessionDerivedHandoffs.isEmpty {
                     derivedHandoffsBadge(model.selectedSessionDerivedHandoffs)
+                        .layoutPriority(0.5)
                 }
 
-                Spacer(minLength: 0)
+                Spacer(minLength: 4)
 
                 topRightThreeButtonControlGroup
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(3)
             }
         }
     }
@@ -259,10 +275,12 @@ struct KotoSessionCanvasView: View {
                 .font(KotoDesignTokens.Typography.headerCapsuleSubtitle)
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                 .lineLimit(1)
+                .truncationMode(.tail)
 
             Text("/")
                 .font(KotoDesignTokens.Typography.headerCapsuleSubtitle)
                 .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                .fixedSize()
 
             if let session = model.selectedSession, model.isRenamingTopbarTitle {
                 KotoInlineRenameField(
@@ -276,12 +294,13 @@ struct KotoSessionCanvasView: View {
                         model.cancelRename()
                     }
                 )
-                .frame(minWidth: 140, idealWidth: 220, maxWidth: 320)
+                .frame(minWidth: 100, idealWidth: 180, maxWidth: 280)
             } else {
                 Text(headerSessionTitle)
                     .font(KotoDesignTokens.Typography.headerCapsuleTitle)
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                     .lineLimit(1)
+                    .truncationMode(.tail)
                     .onTapGesture(count: 2) {
                         model.beginTopbarRename()
                     }
@@ -307,11 +326,12 @@ struct KotoSessionCanvasView: View {
                     Capsule()
                         .fill(KotoDesignTokens.Colors.statusAttention.opacity(0.12))
                 )
+                .fixedSize()
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .kotoFloatingHeaderGlass(cornerRadius: KotoDesignTokens.Radius.xl)
+        .frame(height: Self.topbarCapsuleHeight)
+        .kotoFloatingControlGlass(interactive: false)
     }
 
     /// Top-right Liquid Glass icon-only 3-button control bar.
@@ -349,8 +369,8 @@ struct KotoSessionCanvasView: View {
                 model.toggleDiffSidebar()
             }
         }
-        .padding(.horizontal, 3)
-        .padding(.vertical, 3)
+        .padding(.horizontal, 4)
+        .frame(height: Self.topbarCapsuleHeight)
         .kotoFloatingControlGlass(interactive: true)
     }
 
@@ -425,9 +445,10 @@ struct KotoSessionCanvasView: View {
                     .font(KotoDesignTokens.Typography.caption)
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                     .lineLimit(1)
+                    .truncationMode(.tail)
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .frame(height: Self.topbarCapsuleHeight)
             .kotoFloatingControlGlass(interactive: canJump)
         }
         .buttonStyle(.plain)
@@ -451,9 +472,10 @@ struct KotoSessionCanvasView: View {
                         .font(KotoDesignTokens.Typography.caption)
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 7)
+                .frame(height: Self.topbarCapsuleHeight)
                 .kotoFloatingControlGlass(interactive: true)
             }
             .buttonStyle(.plain)
@@ -476,9 +498,10 @@ struct KotoSessionCanvasView: View {
                     Text("\(derived.count) 条 Handoff")
                         .font(KotoDesignTokens.Typography.caption)
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                        .lineLimit(1)
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 7)
+                .frame(height: Self.topbarCapsuleHeight)
                 .kotoFloatingControlGlass(interactive: true)
             }
             .menuStyle(.borderlessButton)
@@ -657,8 +680,27 @@ struct KotoSessionCanvasView: View {
 
     // MARK: - Active Coding Session Stream
 
+    private var scrollToBottomFloatingButton: some View {
+        Button {
+            scrollFollowState.userDidTapScrollToBottom()
+            scrollToBottomRequestToken += 1
+        } label: {
+            Image(systemName: "arrow.down")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                .frame(width: 32, height: 32)
+                .kotoFloatingControlGlass(interactive: true)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .kotoPointerCursor()
+        .help("回到底部")
+    }
+
     private func sessionStream(for session: KotoCodingSession) -> some View {
         let timeline = model.timelinePresentation
+        let scrollSignature = TimelineScrollContentSignature(timeline: timeline)
+        let latestPendingUserEntryId = Self.latestPendingUserEntryId(in: timeline.entries)
 
         return ScrollViewReader { proxy in
             ScrollView(.vertical) {
@@ -703,15 +745,73 @@ struct KotoSessionCanvasView: View {
                 .padding(.bottom, KotoDesignTokens.Spacing.xl)
                 .frame(maxWidth: .infinity)
             }
-            .onChange(of: timeline.entries.count) { _, _ in
+            .onScrollPhaseChange { _, newPhase in
+                isUserScrollDragging = (newPhase == .interacting || newPhase == .tracking)
+            }
+            .onScrollGeometryChange(for: StreamScrollGeometrySnapshot.self) { geo in
+                StreamScrollGeometrySnapshot(
+                    contentOffsetY: geo.contentOffset.y,
+                    contentHeight: geo.contentSize.height,
+                    visibleHeight: geo.containerSize.height,
+                    topInset: geo.contentInsets.top,
+                    bottomInset: geo.contentInsets.bottom
+                )
+            } action: { _, snapshot in
+                scrollFollowState.handleGeometryChange(
+                    contentOffsetY: snapshot.contentOffsetY,
+                    contentHeight: snapshot.contentHeight,
+                    visibleHeight: snapshot.visibleHeight,
+                    topInset: snapshot.topInset,
+                    bottomInset: snapshot.bottomInset,
+                    isUserDragging: isUserScrollDragging
+                )
+            }
+            .onAppear {
+                scrollFollowState.resetForSessionSwitch()
+                proxy.scrollTo("session-bottom", anchor: .bottom)
+                Task { @MainActor in
+                    await Task.yield()
+                    if scrollFollowState.isPinnedToBottom {
+                        proxy.scrollTo("session-bottom", anchor: .bottom)
+                    }
+                }
+            }
+            .onChange(of: session.sessionId) { _, _ in
+                scrollFollowState.resetForSessionSwitch()
+                proxy.scrollTo("session-bottom", anchor: .bottom)
+                Task { @MainActor in
+                    await Task.yield()
+                    if scrollFollowState.isPinnedToBottom {
+                        proxy.scrollTo("session-bottom", anchor: .bottom)
+                    }
+                }
+            }
+            .onChange(of: latestPendingUserEntryId) { _, newPendingId in
+                guard newPendingId != nil else { return }
+                scrollFollowState.userDidSendMessage()
                 withAnimation(.easeOut(duration: 0.2)) {
                     proxy.scrollTo("session-bottom", anchor: .bottom)
                 }
             }
-            .onChange(of: timeline.activeStream?.markdown.count ?? 0) { _, _ in
+            .onChange(of: scrollToBottomRequestToken) { _, _ in
+                withAnimation(.easeOut(duration: 0.22)) {
+                    proxy.scrollTo("session-bottom", anchor: .bottom)
+                }
+            }
+            .onChange(of: scrollSignature) { _, _ in
+                guard scrollFollowState.isPinnedToBottom else { return }
                 proxy.scrollTo("session-bottom", anchor: .bottom)
             }
         }
+    }
+
+    private static func latestPendingUserEntryId(in entries: [TranscriptEntry]) -> String? {
+        for entry in entries.reversed() {
+            if case .userMessage(_, _, _, .pending) = entry.kind {
+                return entry.id
+            }
+        }
+        return nil
     }
 
     @ViewBuilder
@@ -728,10 +828,22 @@ struct KotoSessionCanvasView: View {
     private func transcriptEntryView(_ entry: TranscriptEntry) -> some View {
         switch entry.kind {
         case .userMessage(let text, let attachments, _, let deliveryState):
-            userMessageBubble(text: text, attachments: attachments, deliveryState: deliveryState)
+            KotoUserMessageRowView(
+                text: text,
+                deliveryState: deliveryState,
+                isReadOnly: model.store.isReadOnly,
+                isRetrying: model.retryingMessageEntryIds.contains(entry.id),
+                onRetry: {
+                    model.retryFailedUserMessage(entryId: entry.id)
+                }
+            ) {
+                if !attachments.isEmpty {
+                    messageAttachmentsGrid(attachments)
+                }
+            }
 
         case .assistantMessage(let text):
-            KotoStreamingMarkdownView(markdown: text, isStreaming: false)
+            KotoAssistantMessageRowView(text: text)
 
         case .thinking(let text):
             KotoThinkingDisclosure(text: text, isStreaming: false)
@@ -749,56 +861,6 @@ struct KotoSessionCanvasView: View {
 
         case .runtimeRequest, .strategyUpdated, .harnessLifecycle:
             EmptyView()
-        }
-    }
-
-    private func userMessageBubble(
-        text: String,
-        attachments: [KotoAttachmentMetadata],
-        deliveryState: TranscriptDeliveryState
-    ) -> some View {
-        HStack {
-            Spacer(minLength: 64)
-            VStack(alignment: .trailing, spacing: 6) {
-                if !attachments.isEmpty {
-                    messageAttachmentsGrid(attachments)
-                }
-
-                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Text(text)
-                        .font(KotoDesignTokens.Typography.body)
-                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(
-                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xxl, style: .continuous)
-                                .fill(KotoDesignTokens.Colors.surfaceElevated)
-                        )
-                }
-
-                switch deliveryState {
-                case .pending:
-                    HStack(spacing: 4) {
-                        ProgressView()
-                            .controlSize(.mini)
-                        Text("发送中…")
-                            .font(KotoDesignTokens.Typography.rowMeta)
-                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                    }
-                case .confirmed:
-                    EmptyView()
-                case .failed(let error):
-                    HStack(spacing: 4) {
-                        Image(systemName: "exclamationmark.circle.fill")
-                            .font(.system(size: 11))
-                            .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
-                        Text("发送失败：\(error.message)")
-                            .font(KotoDesignTokens.Typography.rowMeta)
-                            .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
-                    }
-                }
-            }
         }
     }
 
@@ -1007,7 +1069,7 @@ struct KotoSessionCanvasView: View {
             if stream.toolCalls.count > 1 {
                 KotoToolCallGroupDisclosure(
                     toolCalls: stream.toolCalls,
-                    initiallyExpanded: true
+                    initiallyExpanded: false
                 )
             } else if let singleToolCall = stream.toolCalls.first {
                 KotoToolCallDisclosure(toolCall: singleToolCall)
@@ -1067,6 +1129,192 @@ struct KotoSessionCanvasView: View {
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
         }
         .padding(.top, KotoDesignTokens.Spacing.xl)
+    }
+}
+
+private struct StreamScrollGeometrySnapshot: Equatable {
+    let contentOffsetY: CGFloat
+    let contentHeight: CGFloat
+    let visibleHeight: CGFloat
+    let topInset: CGFloat
+    let bottomInset: CGFloat
+}
+
+private struct TimelineScrollContentSignature: Equatable {
+    struct ToolCallKey: Equatable {
+        let id: String
+        let status: KotoToolCallStatus
+        let title: String
+    }
+
+    let entriesCount: Int
+    let activeTurnId: String?
+    let activeMarkdownCount: Int
+    let activeThinkingCount: Int
+    let activeToolCalls: [ToolCallKey]
+    let pendingRuntimeRequestIds: [String]
+
+    init(timeline: KotoTimelinePresentation) {
+        self.entriesCount = timeline.entries.count
+        self.activeTurnId = timeline.activeStream?.turnId
+        self.activeMarkdownCount = timeline.activeStream?.markdown.count ?? 0
+        self.activeThinkingCount = timeline.activeStream?.thinking.count ?? 0
+        self.activeToolCalls = timeline.activeStream?.toolCalls.map {
+            ToolCallKey(id: $0.toolCallId, status: $0.status, title: $0.title)
+        } ?? []
+        self.pendingRuntimeRequestIds = timeline.pendingRuntimeRequests.map(\.requestId)
+    }
+}
+
+private struct KotoUserMessageRowView<AttachmentsContent: View>: View {
+    let text: String
+    let deliveryState: TranscriptDeliveryState
+    let isReadOnly: Bool
+    let isRetrying: Bool
+    let onRetry: () -> Void
+    @ViewBuilder let attachmentsContent: AttachmentsContent
+
+    @State private var isHovered = false
+    @State private var isCopyFeedbackActive = false
+
+    private var hasCopyableText: Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        HStack {
+            Spacer(minLength: 64)
+            VStack(alignment: .trailing, spacing: 5) {
+                attachmentsContent
+
+                if hasCopyableText {
+                    Text(text)
+                        .font(KotoDesignTokens.Typography.body)
+                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(
+                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xxl, style: .continuous)
+                                .fill(KotoDesignTokens.Colors.surfaceElevated)
+                        )
+                }
+
+                HStack(spacing: 8) {
+                    if hasCopyableText {
+                        KotoCopyFeedbackButton(
+                            text: text,
+                            label: "复制",
+                            helpText: "复制消息全文",
+                            onCopiedStateChange: { active in
+                                isCopyFeedbackActive = active
+                            }
+                        )
+                        .opacity(isHovered || isCopyFeedbackActive ? 1.0 : 0.0)
+                        .allowsHitTesting(isHovered || isCopyFeedbackActive)
+                    }
+
+                    switch deliveryState {
+                    case .pending:
+                        HStack(spacing: 4) {
+                            ProgressView()
+                                .controlSize(.mini)
+                            Text("发送中…")
+                                .font(KotoDesignTokens.Typography.rowMeta)
+                                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                        }
+                    case .confirmed:
+                        EmptyView()
+                    case .failed(let error):
+                        HStack(spacing: 6) {
+                            Image(systemName: "exclamationmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                            Text("发送失败：\(error.message)")
+                                .font(KotoDesignTokens.Typography.rowMeta)
+                                .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                                .lineLimit(2)
+
+                            Button {
+                                onRetry()
+                            } label: {
+                                HStack(spacing: 3) {
+                                    if isRetrying {
+                                        ProgressView()
+                                            .controlSize(.mini)
+                                    } else {
+                                        Image(systemName: "arrow.clockwise")
+                                            .font(.system(size: 10, weight: .semibold))
+                                    }
+                                    Text(isRetrying ? "重试中…" : "重试")
+                                        .font(.system(size: 11, weight: .semibold))
+                                }
+                                .foregroundStyle(isReadOnly ? KotoDesignTokens.Colors.textTertiary : KotoDesignTokens.accentColor)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(
+                                    Capsule()
+                                        .fill(
+                                            isReadOnly
+                                                ? KotoDesignTokens.Colors.surfaceSubtle
+                                                : KotoDesignTokens.accentColor.opacity(0.12)
+                                        )
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isReadOnly || isRetrying)
+                            .kotoPointerCursor(!isReadOnly && !isRetrying)
+                            .help(isReadOnly ? "本机 Machine 离线，暂不可重试" : "重新发送此条消息")
+                        }
+                    }
+                }
+                .frame(minHeight: 20)
+            }
+        }
+        .onHover { hovering in
+            withAnimation(.easeInOut(duration: 0.14)) {
+                isHovered = hovering
+            }
+        }
+    }
+}
+
+private struct KotoAssistantMessageRowView: View {
+    let text: String
+    @State private var isHovered = false
+    @State private var isCopyFeedbackActive = false
+
+    private var hasCopyableText: Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            KotoStreamingMarkdownView(markdown: text, isStreaming: false)
+
+            if hasCopyableText {
+                HStack(spacing: 6) {
+                    KotoCopyFeedbackButton(
+                        text: text,
+                        label: "复制",
+                        helpText: "复制回复全文",
+                        onCopiedStateChange: { active in
+                            isCopyFeedbackActive = active
+                        }
+                    )
+                    Spacer(minLength: 0)
+                }
+                .frame(minHeight: 20)
+                .opacity(isHovered || isCopyFeedbackActive ? 1.0 : 0.0)
+                .allowsHitTesting(isHovered || isCopyFeedbackActive)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onHover { hovering in
+            withAnimation(.easeInOut(duration: 0.14)) {
+                isHovered = hovering
+            }
+        }
     }
 }
 

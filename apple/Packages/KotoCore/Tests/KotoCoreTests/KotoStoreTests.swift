@@ -242,6 +242,7 @@ struct KotoStoreTests {
 
         final class ServerState: @unchecked Sendable {
             var shouldFailPrompt = false
+            var nextSeq = 7
         }
         let serverState = ServerState()
 
@@ -279,11 +280,19 @@ struct KotoStoreTests {
                         )))
                     } else {
                         let actionId = req.clientActionId!
+                        let promptText: String
+                        if case .string(let value) = req.params?["prompt"] {
+                            promptText = value
+                        } else {
+                            promptText = "Ship it"
+                        }
+                        let seq = serverState.nextSeq
+                        serverState.nextSeq += 1
                         let turn = KotoSessionTurn(
-                            turnId: "turn-42",
+                            turnId: "turn-\(seq)",
                             sessionId: "sess-1",
                             status: .running,
-                            prompt: "Ship it",
+                            prompt: promptText,
                             runtimeMode: .approvalRequired,
                             interactionMode: .default,
                             clientActionId: actionId,
@@ -294,7 +303,7 @@ struct KotoStoreTests {
                             turn: turn,
                             queued: false,
                             epochId: "epoch-1",
-                            sessionSeq: 7
+                            sessionSeq: seq
                         )
                         conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(res))))
 
@@ -302,14 +311,14 @@ struct KotoStoreTests {
                         let userEvent = KotoEventFrame(
                             channel: "session:sess-1",
                             event: "session.user_message",
-                            seq: 7,
+                            seq: seq,
                             epochId: "epoch-1",
                             timestamp: "2026-12-10T10:05:00Z",
                             payload: try! KotoJSONCodec.encodeToObject(
                                 KotoSessionUserMessagePayload(
                                     sessionId: "sess-1",
-                                    turnId: "turn-42",
-                                    text: "Ship it",
+                                    turnId: "turn-\(seq)",
+                                    text: promptText,
                                     clientActionId: actionId
                                 )
                             ),
@@ -362,6 +371,25 @@ struct KotoStoreTests {
         } else {
             Issue.record("Expected failed user message bubble, got \(String(describing: failedEntry))")
         }
+
+        // 3. Retry path: retrying the failed bubble resends with a fresh action id without wiping current composer draft
+        store.setComposerDraft("Unrelated draft in composer", for: "sess-1")
+        serverState.shouldFailPrompt = false
+        _ = try await store.retryFailedUserMessage(sessionId: "sess-1", entryId: "action:\(actionId2)")
+        #expect(store.composerDraft(for: "sess-1") == "Unrelated draft in composer")
+
+        let retriedConfirmed = await waitUntilMain {
+            let transcript = store.sessionDetailsById["sess-1"]?.transcript ?? []
+            let oldStillPresent = transcript.contains { $0.id == "action:\(actionId2)" }
+            let confirmedRetry = transcript.contains { entry in
+                if case .userMessage(let text, _, _, .confirmed) = entry.kind {
+                    return text == "Will fail"
+                }
+                return false
+            }
+            return !oldStillPresent && confirmedRetry
+        }
+        #expect(retriedConfirmed)
 
         await store.stop()
     }

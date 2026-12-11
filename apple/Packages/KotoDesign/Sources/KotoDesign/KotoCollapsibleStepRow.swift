@@ -4,6 +4,20 @@ import SwiftUI
 
 /// Pure Swift helper for formatting `KotoJSONValue` payloads inside collapsible tool call disclosures.
 public enum KotoJSONDisplayFormatter: Sendable {
+    /// Lightweight O(1) presence check used while a tool call disclosure is collapsed,
+    /// avoiding synchronous `JSONEncoder` formatting during high-frequency streaming updates.
+    public static func hasDisplayableContent(_ value: KotoJSONValue?) -> Bool {
+        guard let value else { return false }
+        switch value {
+        case .null:
+            return false
+        case .string(let text):
+            return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .bool, .int, .double, .array, .object:
+            return true
+        }
+    }
+
     public static func format(_ value: KotoJSONValue?, maxLength: Int = 4000) -> String? {
         guard let value else { return nil }
         let raw: String
@@ -33,11 +47,14 @@ public enum KotoJSONDisplayFormatter: Sendable {
     }
 }
 
-/// Collapsible thinking disclosure strip rendered on a restrained solid surface.
+/// Lightweight transparent single-line thinking disclosure (24–28pt) with bounded scrollable details on expand.
 public struct KotoThinkingDisclosure: View {
+    private static let detailMaxHeight: CGFloat = 260
+
     private let text: String
     private let isStreaming: Bool
     @State private var isExpanded: Bool
+    @State private var isHovered = false
 
     public init(text: String, isStreaming: Bool = false, initiallyExpanded: Bool = false) {
         self.text = text
@@ -46,56 +63,87 @@ public struct KotoThinkingDisclosure: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 4) {
             Button {
-                withAnimation(.easeInOut(duration: 0.18)) {
+                withAnimation(.easeInOut(duration: 0.16)) {
                     isExpanded.toggle()
                 }
             } label: {
-                HStack(spacing: KotoDesignTokens.Spacing.sm) {
+                HStack(spacing: 6) {
                     Image(systemName: isStreaming ? "sparkles" : "brain")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(isStreaming ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textTertiary)
-                        .frame(width: 14)
+                        .frame(width: 14, height: 14)
 
                     Text(isStreaming ? "正在思考…" : "思考过程")
                         .font(KotoDesignTokens.Typography.caption)
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                        .fixedSize()
 
-                    if !isExpanded {
+                    if !isExpanded, !summaryPreview.isEmpty {
                         Text(summaryPreview)
                             .font(KotoDesignTokens.Typography.rowMeta)
                             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                             .lineLimit(1)
+                            .truncationMode(.tail)
                     }
 
-                    Spacer(minLength: 0)
+                    Spacer(minLength: 4)
 
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                        .opacity(isHovered || isExpanded ? 1.0 : 0.65)
                 }
-                .padding(.horizontal, KotoDesignTokens.Spacing.md)
-                .padding(.vertical, KotoDesignTokens.Spacing.sm)
+                .padding(.horizontal, 8)
+                .frame(minHeight: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                        .fill(isHovered ? KotoDesignTokens.Colors.surfaceHover.opacity(0.65) : Color.clear)
+                )
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .onHover { hovering in
+                isHovered = hovering
+            }
             .kotoPointerCursor()
 
             if isExpanded {
-                Text(text)
-                    .font(KotoDesignTokens.Typography.bodyCompact)
-                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, KotoDesignTokens.Spacing.md)
-                    .padding(.bottom, KotoDesignTokens.Spacing.md)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: KotoDesignTokens.Spacing.sm) {
+                        Text("思考详情")
+                            .font(KotoDesignTokens.Typography.sectionLabel)
+                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                        Spacer(minLength: 0)
+                        KotoCopyFeedbackButton(
+                            text: text,
+                            label: "复制",
+                            helpText: "复制思考过程"
+                        )
+                    }
+
+                    KotoMaxHeightScrollView(maxHeight: Self.detailMaxHeight) {
+                        Text(text)
+                            .font(KotoDesignTokens.Typography.bodyCompact)
+                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                        .fill(KotoDesignTokens.Colors.surfaceSubtle.opacity(0.55))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                        .strokeBorder(KotoDesignTokens.Colors.borderSubtle.opacity(0.75), lineWidth: 0.5)
+                )
+                .padding(.leading, 8)
             }
         }
-        .background(
-            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                .fill(KotoDesignTokens.Colors.surfaceSubtle)
-        )
     }
 
     private var summaryPreview: String {
@@ -162,10 +210,11 @@ public struct KotoToolCallStatusPresentation: Sendable, Equatable {
     }
 }
 
-/// Solid-surface outer collapsible summary bar nesting individual collapsible `KotoToolCallDisclosure` rows.
+/// Lightweight transparent single-line group summary bar (24–28pt) nesting individual `KotoToolCallDisclosure` rows.
 public struct KotoToolCallGroupDisclosure: View {
     private let toolCalls: [KotoToolCallSummary]
     @State private var isExpanded: Bool
+    @State private var isHovered = false
 
     public init(toolCalls: [KotoToolCallSummary], initiallyExpanded: Bool = false) {
         self.toolCalls = toolCalls
@@ -176,58 +225,68 @@ public struct KotoToolCallGroupDisclosure: View {
         let aggregate = Self.aggregateStatus(for: toolCalls)
         let presentation = KotoToolCallStatusPresentation.descriptor(for: aggregate)
 
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 2) {
             Button {
-                withAnimation(.easeInOut(duration: 0.18)) {
+                withAnimation(.easeInOut(duration: 0.16)) {
                     isExpanded.toggle()
                 }
             } label: {
-                HStack(spacing: KotoDesignTokens.Spacing.sm) {
+                HStack(spacing: 6) {
                     statusIcon(for: presentation)
                         .frame(width: 14, height: 14)
 
                     Text(Self.summaryTitle(for: toolCalls))
-                        .font(KotoDesignTokens.Typography.rowTitle)
-                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                        .font(KotoDesignTokens.Typography.caption)
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                         .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
 
                     if !isExpanded, !collapsedPreview.isEmpty {
                         Text(collapsedPreview)
                             .font(KotoDesignTokens.Typography.rowMeta)
                             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                             .lineLimit(1)
+                            .truncationMode(.tail)
                     }
 
-                    Spacer(minLength: 0)
+                    Spacer(minLength: 4)
 
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                        .opacity(isHovered || isExpanded ? 1.0 : 0.65)
                 }
-                .padding(.horizontal, KotoDesignTokens.Spacing.md)
-                .padding(.vertical, KotoDesignTokens.Spacing.sm)
+                .padding(.horizontal, 8)
+                .frame(minHeight: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                        .fill(isHovered ? KotoDesignTokens.Colors.surfaceHover.opacity(0.65) : Color.clear)
+                )
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .onHover { hovering in
+                isHovered = hovering
+            }
             .kotoPointerCursor()
 
             if isExpanded {
-                VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.xs) {
-                    ForEach(toolCalls, id: \.toolCallId) { toolCall in
-                        KotoToolCallDisclosure(
-                            toolCall: toolCall,
-                            surfaceColor: KotoDesignTokens.Colors.surfaceElevated
-                        )
+                HStack(alignment: .top, spacing: 8) {
+                    Rectangle()
+                        .fill(KotoDesignTokens.Colors.borderSubtle)
+                        .frame(width: 1)
+                        .padding(.vertical, 4)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(toolCalls, id: \.toolCallId) { toolCall in
+                            KotoToolCallDisclosure(toolCall: toolCall)
+                        }
                     }
                 }
-                .padding(.horizontal, KotoDesignTokens.Spacing.sm)
-                .padding(.bottom, KotoDesignTokens.Spacing.sm)
+                .padding(.leading, 14)
+                .padding(.top, 2)
             }
         }
-        .background(
-            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                .fill(KotoDesignTokens.Colors.surfaceSubtle)
-        )
     }
 
     @ViewBuilder
@@ -237,7 +296,7 @@ public struct KotoToolCallGroupDisclosure: View {
                 .controlSize(.mini)
         } else {
             Image(systemName: presentation.symbolName)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(presentation.color)
         }
     }
@@ -278,92 +337,147 @@ public struct KotoToolCallGroupDisclosure: View {
     }
 }
 
-/// Collapsible tool call bar rendered on a solid surface with status indicator and monospace details.
+/// Lightweight transparent single-line tool call row (24–28pt) that defers JSON formatting until expanded
+/// and bounds detail height to ~260pt with internal scrolling and one-click copy.
 public struct KotoToolCallDisclosure: View {
+    private static let detailMaxHeight: CGFloat = 260
+
     private let toolCall: KotoToolCallSummary
-    private let surfaceColor: Color
     @State private var isExpanded: Bool
+    @State private var isHovered = false
 
     public init(
         toolCall: KotoToolCallSummary,
         initiallyExpanded: Bool = false,
-        surfaceColor: Color = KotoDesignTokens.Colors.surfaceSubtle
+        surfaceColor: Color = .clear
     ) {
         self.toolCall = toolCall
-        self.surfaceColor = surfaceColor
         self._isExpanded = State(initialValue: initiallyExpanded)
+        _ = surfaceColor
     }
 
     public var body: some View {
-        let formattedInput = KotoJSONDisplayFormatter.format(toolCall.rawInput)
-        let formattedOutput = KotoJSONDisplayFormatter.format(toolCall.rawOutput)
-        let hasDetails = formattedInput != nil || formattedOutput != nil
+        let hasDetails = KotoJSONDisplayFormatter.hasDisplayableContent(toolCall.rawInput)
+            || KotoJSONDisplayFormatter.hasDisplayableContent(toolCall.rawOutput)
         let statusPresentation = KotoToolCallStatusPresentation.descriptor(for: toolCall.status)
 
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 4) {
             Button {
                 guard hasDetails else { return }
-                withAnimation(.easeInOut(duration: 0.18)) {
+                withAnimation(.easeInOut(duration: 0.16)) {
                     isExpanded.toggle()
                 }
             } label: {
-                HStack(spacing: KotoDesignTokens.Spacing.sm) {
+                HStack(spacing: 6) {
                     statusIcon(for: statusPresentation)
                         .frame(width: 14, height: 14)
 
                     Text(toolCall.title)
-                        .font(KotoDesignTokens.Typography.rowTitle)
-                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                        .font(KotoDesignTokens.Typography.caption)
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                         .lineLimit(1)
+                        .truncationMode(.tail)
 
                     if let kind = toolCall.kind, !kind.isEmpty {
                         Text(kind)
-                            .font(KotoDesignTokens.Typography.monoCaption)
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
                             .background(
                                 RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
-                                    .fill(KotoDesignTokens.Colors.surfaceElevated)
+                                    .fill(KotoDesignTokens.Colors.surfaceSubtle)
                             )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
+                                    .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
+                            )
+                            .fixedSize()
                     }
 
-                    Spacer(minLength: 0)
+                    Spacer(minLength: 4)
 
                     Text(statusPresentation.label)
                         .font(KotoDesignTokens.Typography.rowMeta)
-                        .foregroundStyle(statusPresentation.color)
+                        .foregroundStyle(
+                            toolCall.status == .completed
+                                ? KotoDesignTokens.Colors.textTertiary
+                                : statusPresentation.color
+                        )
+                        .fixedSize()
 
                     if hasDetails {
                         Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 9.5, weight: .semibold))
                             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                            .opacity(isHovered || isExpanded ? 1.0 : 0.65)
                     }
                 }
-                .padding(.horizontal, KotoDesignTokens.Spacing.md)
-                .padding(.vertical, KotoDesignTokens.Spacing.sm)
+                .padding(.horizontal, 8)
+                .frame(minHeight: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                        .fill(isHovered ? KotoDesignTokens.Colors.surfaceHover.opacity(0.65) : Color.clear)
+                )
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .onHover { hovering in
+                isHovered = hovering
+            }
             .kotoPointerCursor(hasDetails)
 
             if isExpanded && hasDetails {
-                VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
-                    if let formattedInput {
-                        detailBlock(title: "输入", content: formattedInput)
-                    }
-                    if let formattedOutput {
-                        detailBlock(title: "输出", content: formattedOutput)
-                    }
-                }
-                .padding(.horizontal, KotoDesignTokens.Spacing.md)
-                .padding(.bottom, KotoDesignTokens.Spacing.md)
+                expandedDetailsView
+                    .padding(.leading, 8)
             }
         }
-        .background(
-            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                .fill(surfaceColor)
-        )
+    }
+
+    @ViewBuilder
+    private var expandedDetailsView: some View {
+        let formattedInput = KotoJSONDisplayFormatter.format(toolCall.rawInput)
+        let formattedOutput = KotoJSONDisplayFormatter.format(toolCall.rawOutput)
+        let combinedCopyText = Self.combinedDetailCopyText(input: formattedInput, output: formattedOutput)
+
+        if formattedInput != nil || formattedOutput != nil {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: KotoDesignTokens.Spacing.sm) {
+                    Text("工具详情")
+                        .font(KotoDesignTokens.Typography.sectionLabel)
+                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    Spacer(minLength: 0)
+                    if let combinedCopyText {
+                        KotoCopyFeedbackButton(
+                            text: combinedCopyText,
+                            label: "复制",
+                            helpText: "复制工具输入与输出"
+                        )
+                    }
+                }
+
+                KotoMaxHeightScrollView(maxHeight: Self.detailMaxHeight) {
+                    VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
+                        if let formattedInput {
+                            detailBlock(title: "输入", content: formattedInput)
+                        }
+                        if let formattedOutput {
+                            detailBlock(title: "输出", content: formattedOutput)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                    .fill(KotoDesignTokens.Colors.surfaceSubtle.opacity(0.55))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                    .strokeBorder(KotoDesignTokens.Colors.borderSubtle.opacity(0.75), lineWidth: 0.5)
+            )
+        }
     }
 
     @ViewBuilder
@@ -373,7 +487,7 @@ public struct KotoToolCallDisclosure: View {
                 .controlSize(.mini)
         } else {
             Image(systemName: presentation.symbolName)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(presentation.color)
         }
     }
@@ -392,9 +506,22 @@ public struct KotoToolCallDisclosure: View {
             }
             .padding(KotoDesignTokens.Spacing.sm)
             .background(
-                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
                     .fill(KotoDesignTokens.Colors.codeBlockBackground)
             )
+        }
+    }
+
+    private static func combinedDetailCopyText(input: String?, output: String?) -> String? {
+        switch (input, output) {
+        case (let input?, let output?):
+            return "输入:\n\(input)\n\n输出:\n\(output)"
+        case (let input?, nil):
+            return input
+        case (nil, let output?):
+            return output
+        case (nil, nil):
+            return nil
         }
     }
 

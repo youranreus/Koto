@@ -675,7 +675,8 @@ public final class KotoStore {
         interactionMode: KotoInteractionMode? = nil,
         model: String? = nil,
         thinkingLevel: String? = nil,
-        clientActionId: String = UUID().uuidString
+        clientActionId: String = UUID().uuidString,
+        clearDraft: Bool = true
     ) async throws -> KotoSessionPromptResult {
         let router = try requireWritableRouter()
 
@@ -700,8 +701,9 @@ public final class KotoStore {
             sessionDetailsById[sessionId] = detail
         }
 
-        // Clear composer draft on send
-        setComposerDraft("", for: sessionId)
+        if clearDraft {
+            setComposerDraft("", for: sessionId)
+        }
 
         let attachmentIds = attachments.isEmpty ? nil : attachments.map(\.attachmentId)
 
@@ -747,6 +749,36 @@ public final class KotoStore {
             markPendingUserMessageFailed(sessionId: sessionId, clientActionId: clientActionId, error: kotoError)
             throw error
         }
+    }
+
+    /// Retries a previously `.failed` local user message entry with a fresh `clientActionId`
+    /// without clearing any unrelated draft currently typed in the Composer.
+    @discardableResult
+    public func retryFailedUserMessage(
+        sessionId: String,
+        entryId: String,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoSessionPromptResult {
+        _ = try requireWritableRouter()
+
+        guard var detail = sessionDetailsById[sessionId],
+              let index = detail.transcript.firstIndex(where: { $0.id == entryId }),
+              case .userMessage(let text, let attachments, _, .failed) = detail.transcript[index].kind else {
+            throw KotoCoreError.wire(
+                KotoError(code: .notFound, message: "未找到可重试的失败消息", retryable: false)
+            )
+        }
+
+        detail.transcript.remove(at: index)
+        sessionDetailsById[sessionId] = detail
+
+        return try await sendPrompt(
+            sessionId: sessionId,
+            prompt: text,
+            attachments: attachments,
+            clientActionId: clientActionId,
+            clearDraft: false
+        )
     }
 
     public func cancelTurn(
