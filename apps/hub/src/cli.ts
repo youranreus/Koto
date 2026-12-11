@@ -6,6 +6,7 @@ import {
   HUB_ENROLL_CODE_TTL_SECONDS,
 } from "@koto/protocol";
 import { formatHostForUrl } from "@koto/transport";
+import { runHubBackup, runHubRestore } from "./backup-restore.ts";
 import { type HubConfigInput, resolveHubConfig } from "./config.ts";
 import { HubDaemon } from "./daemon.ts";
 import { formatHubDoctorReport, runHubDoctor } from "./doctor.ts";
@@ -18,13 +19,17 @@ export interface HubCliIo {
   readonly env?: NodeJS.ProcessEnv;
 }
 
-const CLI_BOOLEAN_OPTIONS = new Set(["json", "help"]);
+const CLI_BOOLEAN_OPTIONS = new Set(["json", "help", "include-attachments", "force"]);
 
 const CLI_PARSE_OPTIONS = {
   json: { type: "boolean", default: false },
   help: { type: "boolean", short: "h", default: false },
+  "include-attachments": { type: "boolean", default: false },
+  force: { type: "boolean", default: false },
+  output: { type: "string", short: "o" },
   "data-dir": { type: "string" },
   "db-path": { type: "string" },
+  "hermes-home": { type: "string" },
   host: { type: "string" },
   port: { type: "string" },
   "public-url": { type: "string" },
@@ -105,6 +110,7 @@ function readIntFlag(raw: string | undefined, key: string): number | undefined {
 function buildConfigInputFromFlags(values: ParsedCliValues): HubConfigInput {
   const dataDir = readStringFlag(values["data-dir"]);
   const dbPath = readStringFlag(values["db-path"]);
+  const hermesHome = readStringFlag(values["hermes-home"]);
   const host = readStringFlag(values.host);
   const port = readIntFlag(values.port, "port");
   const publicUrl = readStringFlag(values["public-url"]) ?? readStringFlag(values["hub-url"]);
@@ -114,6 +120,7 @@ function buildConfigInputFromFlags(values: ParsedCliValues): HubConfigInput {
   return {
     ...(dataDir !== undefined ? { dataDir } : {}),
     ...(dbPath !== undefined ? { dbPath } : {}),
+    ...(hermesHome !== undefined ? { hermesHome } : {}),
     ...(host !== undefined ? { host } : {}),
     ...(port !== undefined ? { port } : {}),
     ...(publicUrl !== undefined ? { publicUrl } : {}),
@@ -130,15 +137,20 @@ function printUsage(stdout: { write(chunk: string): boolean }): void {
       "Commands:",
       "  serve                                  Start the koto-hub daemon",
       "  enroll issue --role client|machine     Issue a one-time 10m enroll code & render QR",
+      "  backup [--output <path.tar.zst>]       Hot-backup Hub & Hermes SQLite/config into .tar.zst",
+      "  restore <archive.tar.zst>              Offline-restore archive & forcibly rotate epochId",
       "  doctor                                 Run structured health & security diagnostics",
       "",
       "Common options:",
       "  --data-dir <path>                      Hub data directory (default: /data/hub)",
       "  --db-path <path>                       SQLite path (default: <data-dir>/hub.db)",
+      "  --hermes-home <path>                   Hermes home directory (default: /data/hermes)",
       "  --host <host>                          Listen host (default: 127.0.0.1)",
       "  --port <port>                          Listen port (default: 8787)",
       "  --public-url <url>                     Public Hub URL (env: KOTO_PUBLIC_URL)",
       "  --trusted-proxies <csv>                Trusted proxy IP/CIDR allowlist (env: KOTO_TRUSTED_PROXIES)",
+      "  --include-attachments                  Include /data/hub/attachments in backup archive",
+      "  --force                                Allow restoring over a different hubId",
       "  --json                                 Output structured JSON where supported",
       "",
     ].join("\n"),
@@ -249,17 +261,93 @@ export async function runHubCli(
       }
     }
 
+    if (command === "backup") {
+      const outputPath = readStringFlag(parsed.values.output);
+      const result = runHubBackup({
+        ...(configInput.dataDir !== undefined ? { dataDir: configInput.dataDir } : {}),
+        ...(configInput.dbPath !== undefined ? { dbPath: configInput.dbPath } : {}),
+        ...(configInput.hermesHome !== undefined ? { hermesHome: configInput.hermesHome } : {}),
+        ...(outputPath !== undefined ? { outputPath } : {}),
+        includeAttachments: parsed.values["include-attachments"] === true,
+        env,
+      });
+
+      if (parsed.values.json) {
+        io.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      } else {
+        io.stdout.write(
+          [
+            `Backup created: ${result.outputPath}`,
+            `  hubId:               ${result.hubId}`,
+            `  epochId:             ${result.epochId}`,
+            `  hubSeq:              ${result.hubSeq}`,
+            `  sizeBytes:           ${result.sizeBytes}`,
+            `  sha256:              ${result.sha256}`,
+            `  includesAttachments: ${result.includesAttachments}`,
+            `  files:               ${result.fileCount} (${result.sqliteDatabases.length} SQLite DBs)`,
+            "",
+          ].join("\n"),
+        );
+      }
+      return 0;
+    }
+
+    if (command === "restore") {
+      if (subcommand === undefined || subcommand.trim().length === 0) {
+        io.stderr.write(
+          "Missing backup archive path: usage `koto-hub restore <archive.tar.zst>`\n",
+        );
+        return 1;
+      }
+
+      const result = runHubRestore({
+        archivePath: subcommand,
+        ...(configInput.dataDir !== undefined ? { dataDir: configInput.dataDir } : {}),
+        ...(configInput.dbPath !== undefined ? { dbPath: configInput.dbPath } : {}),
+        ...(configInput.hermesHome !== undefined ? { hermesHome: configInput.hermesHome } : {}),
+        force: parsed.values.force === true,
+        env,
+      });
+
+      if (parsed.values.json) {
+        io.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      } else {
+        io.stdout.write(
+          [
+            `Restore completed from: ${result.archivePath}`,
+            `  hubId:               ${result.hubId}`,
+            `  previousEpochId:     ${result.previousEpochId}`,
+            `  newEpochId:          ${result.newEpochId} (forced rotation)`,
+            `  includesAttachments: ${result.includesAttachments}`,
+            `  restoredFiles:       ${result.restoredFileCount} (${result.restoredSqliteDatabases.length} SQLite DBs)`,
+            "",
+          ].join("\n"),
+        );
+      }
+      return 0;
+    }
+
     if (command === "serve") {
       const resolved = resolveHubConfig(configInput, env);
       const daemon = new HubDaemon({
         dataDir: resolved.dataDir,
         dbPath: resolved.dbPath,
+        attachmentsDir: resolved.attachmentsDir,
         host: resolved.host,
         port: resolved.port,
         ...(resolved.publicUrl !== undefined ? { publicUrl: resolved.publicUrl } : {}),
         trustedProxies: resolved.trustedProxyRaw,
         drainTimeoutMs: resolved.drainTimeoutMs,
         version: resolved.version,
+        hermesEnabled: resolved.hermesEnabled,
+        hermesBin: resolved.hermesBin,
+        hermesHome: resolved.hermesHome,
+        hermesManagedDir: resolved.hermesManagedDir,
+        ...(resolved.hermesManagedPluginsDir !== undefined
+          ? { hermesManagedPluginsDir: resolved.hermesManagedPluginsDir }
+          : {}),
+        hermesGatewaySocketPath: resolved.hermesGatewaySocketPath,
+        hermesEnv: env,
       });
 
       const listen = await daemon.start();

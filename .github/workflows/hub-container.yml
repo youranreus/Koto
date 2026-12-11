@@ -1,0 +1,53 @@
+name: Hub Container
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - "deploy/**"
+      - ".dockerignore"
+      - "apps/hub/**"
+      - "packages/protocol/**"
+      - "packages/transport/**"
+      - "hermes/**"
+      - ".github/workflows/hub-container.yml"
+  pull_request:
+    paths:
+      - "deploy/**"
+      - ".dockerignore"
+      - "apps/hub/**"
+      - "packages/protocol/**"
+      - "packages/transport/**"
+      - "hermes/**"
+      - ".github/workflows/hub-container.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hub-container-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build All-in-One Hub image with Docker Buildx
+        run: |
+          docker buildx build \
+            --file deploy/hub/Dockerfile \
+            --load \
+            --tag koto-hub:ci-verify \
+            .
+
+      - name: Verify real Hermes Sidecar, zero-fingerprint /healthz, lockdown & DR backup/restore inside container
+        env:
+          KOTO_HUB_IMAGE: koto-hub:ci-verify
+          KOTO_HUB_BUILD: "0"
+        run: |
+          bash deploy/scripts/verify-container.sh

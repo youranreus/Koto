@@ -103,6 +103,7 @@ import {
 } from "./machine-proxy.ts";
 import { EnrollRateLimiter, resolveRequestOrigin } from "./network-security.ts";
 import { HubStore, type IssuedEnrollCode } from "./store.ts";
+import { HubWriterLock, resolveHubWriterLockPath } from "./writer-lock.ts";
 
 export const HUB_DAEMON_CAPABILITIES = [
   "stream-mux",
@@ -296,6 +297,7 @@ export class HubDaemon {
     { readonly method: string; readonly promise: Promise<JsonObject> }
   >();
 
+  private writerLock: HubWriterLock | null = null;
   private store: HubStore | null = null;
   private handoffOrchestrator: CrossMachineHandoffOrchestrator | null = null;
   private attachmentManager: HubAttachmentManager | null = null;
@@ -476,6 +478,10 @@ export class HubDaemon {
     }
 
     try {
+      this.writerLock = HubWriterLock.acquire(
+        resolveHubWriterLockPath(this.config.dbPath),
+        "koto-hub-daemon",
+      );
       this.store = new HubStore({
         dbPath: this.config.dbPath,
         appVersion: this.config.version,
@@ -899,6 +905,16 @@ export class HubDaemon {
       this.store = null;
       try {
         store.close();
+      } catch {
+        // ignore
+      }
+    }
+
+    if (this.writerLock !== null) {
+      const lock = this.writerLock;
+      this.writerLock = null;
+      try {
+        lock.release();
       } catch {
         // ignore
       }

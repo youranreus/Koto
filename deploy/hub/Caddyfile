@@ -1,0 +1,45 @@
+# Koto Hub Bundled Caddy 2 Reverse Proxy Configuration (ADR-0009)
+#
+# Mandatory ADR-0009 reverse-proxy baselines enforced below:
+#   1. 12 MiB max request body size (above Koto's 10 MiB attachment ceiling)
+#   2. Request & response buffering disabled (flush_interval -1)
+#   3. 300s read/write timeouts (paired with 10s Ping / 45s Pong keepalive)
+#   4. perMessageDeflate disabled (strip Sec-WebSocket-Extensions, no encode/compression)
+#      + accurate X-Forwarded-For / X-Forwarded-Proto passed to koto-hub (KOTO_TRUSTED_PROXIES)
+
+{
+	admin off
+	email {$KOTO_ACME_EMAIL}
+}
+
+{$KOTO_DOMAIN} {
+	# Zero-fingerprint: suppress server identification header
+	header -Server
+
+	# Baseline 1: 12 MiB request body ceiling
+	request_body {
+		max_size 12MB
+	}
+
+	reverse_proxy koto-hub:8787 {
+		# Baseline 2: Disable response buffering for streaming WS / HTTP frames
+		flush_interval -1
+
+		# Baseline 4: Disable perMessageDeflate negotiation on WebSocket upgrades
+		header_up -Sec-WebSocket-Extensions
+
+		# Accurate client origin headers (trusted only when peer matches KOTO_TRUSTED_PROXIES)
+		header_up Host {http.request.host}
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+
+		# Baseline 3: 300s read/write timeouts & disable upstream compression
+		transport http {
+			dial_timeout 10s
+			read_timeout 300s
+			write_timeout 300s
+			response_header_timeout 300s
+			compression off
+		}
+	}
+}

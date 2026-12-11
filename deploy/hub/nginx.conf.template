@@ -1,0 +1,73 @@
+# Koto Hub Host-Sidecar Nginx Reverse Proxy Template (Bypass Mode, ADR-0009)
+#
+# Use with: docker compose -f docker-compose.yml -f docker-compose.bypass.yml up -d koto-hub
+# Replace ${KOTO_DOMAIN} and TLS certificate paths, and configure:
+#   KOTO_TRUSTED_PROXIES=127.0.0.1,::1,172.16.0.0/12
+#
+# Mandatory ADR-0009 reverse-proxy baselines enforced below:
+#   1. client_max_body_size 12m (12 MiB ceiling above Koto's 10 MiB attachment limit)
+#   2. proxy_buffering off; proxy_request_buffering off;
+#   3. proxy_read_timeout 300s; proxy_send_timeout 300s;
+#   4. perMessageDeflate disabled (strip Sec-WebSocket-Extensions & gzip off)
+#      + X-Forwarded-For / X-Forwarded-Proto passed accurately.
+
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ${KOTO_DOMAIN};
+
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name ${KOTO_DOMAIN};
+
+    ssl_certificate     /etc/letsencrypt/live/${KOTO_DOMAIN}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${KOTO_DOMAIN}/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_session_timeout 1d;
+    ssl_session_cache   shared:KotoSSL:10m;
+
+    # Zero-fingerprint: hide Nginx version banner
+    server_tokens off;
+
+    # Baseline 1: 12 MiB request body limit (avoids Nginx 1m default rejecting attachments)
+    client_max_body_size 12m;
+
+    # Baseline 4 (HTTP): disable gzip so streaming / WS frames are never buffered or compressed
+    gzip off;
+
+    location / {
+        proxy_pass http://127.0.0.1:8787;
+        proxy_http_version 1.1;
+
+        # WebSocket upgrade headers
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+
+        # Baseline 4 (WS): strictly disable perMessageDeflate negotiation
+        proxy_set_header Sec-WebSocket-Extensions "";
+
+        # Accurate forwarding headers (honored only when proxy IP matches KOTO_TRUSTED_PROXIES)
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Real-IP $remote_addr;
+
+        # Baseline 2: disable request & response proxy buffering
+        proxy_buffering off;
+        proxy_request_buffering off;
+
+        # Baseline 3: 300s read/write timeouts (paired with 10s Ping / 45s Pong)
+        proxy_connect_timeout 10s;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+    }
+}

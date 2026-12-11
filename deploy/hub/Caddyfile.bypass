@@ -1,0 +1,36 @@
+# Koto Hub Host-Sidecar Caddy 2 Template (Bypass Mode, ADR-0009)
+#
+# Use with: docker compose -f docker-compose.yml -f docker-compose.bypass.yml up -d koto-hub
+# Replace hub.example.com with your KOTO_DOMAIN and set KOTO_TRUSTED_PROXIES=127.0.0.1,::1,172.16.0.0/12.
+
+hub.example.com {
+	# Zero-fingerprint: suppress server identification header
+	header -Server
+
+	# Baseline 1: 12 MiB request body ceiling
+	request_body {
+		max_size 12MB
+	}
+
+	reverse_proxy 127.0.0.1:8787 {
+		# Baseline 2: Disable response buffering
+		flush_interval -1
+
+		# Baseline 4: Disable perMessageDeflate on WebSocket upgrades
+		header_up -Sec-WebSocket-Extensions
+
+		# Accurate forwarding headers (validated against KOTO_TRUSTED_PROXIES)
+		header_up Host {http.request.host}
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+
+		# Baseline 3: 300s read/write timeouts & disable upstream compression
+		transport http {
+			dial_timeout 10s
+			read_timeout 300s
+			write_timeout 300s
+			response_header_timeout 300s
+			compression off
+		}
+	}
+}

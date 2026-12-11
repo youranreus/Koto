@@ -6,11 +6,33 @@ export function createHubHandshake(capabilities: readonly string[] = []): HelloF
 }
 
 export {
+  createTarBuffer,
+  createTarZstBuffer,
+  normalizeAndValidateArchivePath,
+  type ParseTarOptions,
+  parseTarBuffer,
+  parseTarZstBuffer,
+  type TarEntry,
+  type TarEntryInput,
+} from "./archive-tar-zst.ts";
+export {
   DEFAULT_HUB_ATTACHMENT_CLEANUP_INTERVAL_MS,
   HubAttachmentManager,
   type HubAttachmentManagerOptions,
   type HubRetentionSweepResult,
 } from "./attachment-manager.ts";
+export {
+  HUB_BACKUP_FORMAT,
+  HUB_BACKUP_SCHEMA_VERSION,
+  type HubBackupManifest,
+  type HubBackupManifestFile,
+  type HubBackupOptions,
+  type HubBackupResult,
+  type HubRestoreOptions,
+  type HubRestoreResult,
+  runHubBackup,
+  runHubRestore,
+} from "./backup-restore.ts";
 export { type HubCliIo, runHubCli } from "./cli.ts";
 export {
   DEFAULT_HERMES_BIN,
@@ -162,3 +184,9 @@ export {
   type RemoveMindSessionPinTarget,
   type StoredHubAttachmentRecord,
 } from "./store.ts";
+export {
+  HUB_WRITER_LOCK_FILENAME,
+  HubWriterLock,
+  HubWriterLockBusyError,
+  resolveHubWriterLockPath,
+} from "./writer-lock.ts";

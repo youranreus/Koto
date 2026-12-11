@@ -1,0 +1,113 @@
+# Koto Hub Official Default Docker Compose Stack (ADR-0009)
+#
+# Architecture:
+#   - `koto-hub`: Single-container All-in-One Hub + managed Hermes Sidecar (non-root UID 10001,
+#     read-only rootfs, 0700 tmpfs /run/koto, single persistent volume /data, 75s stop grace period).
+#   - `caddy`: Pre-tuned Caddy 2 automatic 443 TLS terminator (gray-cloud direct TLS) enforcing
+#     all 4 ADR-0009 proxy baselines (12 MiB body, buffering off, 300s timeouts, perMessageDeflate off).
+#
+# Quick start:
+#   cp .env.example .env   # set KOTO_DOMAIN and optional first-boot Mind seed vars
+#   docker compose up -d
+#   docker compose exec koto-hub koto-hub enroll issue --role client
+#
+# Host-sidecar Nginx/Caddy bypass mode:
+#   docker compose -f docker-compose.yml -f docker-compose.bypass.yml up -d koto-hub
+
+services:
+  koto-hub:
+    image: ${KOTO_HUB_IMAGE:-ghcr.io/youranreus/koto-hub:latest}
+    build:
+      context: ../..
+      dockerfile: deploy/hub/Dockerfile
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # Strictly >= 70s so koto-hub's 60s active-turn graceful drain finishes cleanly on SIGTERM.
+    stop_grace_period: 75s
+    tmpfs:
+      - /run/koto:rw,noexec,nosuid,nodev,mode=0700,uid=10001,gid=10001,size=64m
+      - /tmp:rw,noexec,nosuid,nodev,mode=0700,uid=10001,gid=10001,size=256m
+    volumes:
+      # Single persistent volume consolidating /data/hub and /data/hermes
+      - koto_data:/data
+      # Optional Apple APNs .p8 private key mount (read-only):
+      # - ./secrets/apns.p8:/run/secrets/apns.p8:ro
+    environment:
+      KOTO_PUBLIC_URL: ${KOTO_PUBLIC_URL:-https://${KOTO_DOMAIN:?Set KOTO_DOMAIN in .env}}
+      # Listens only on private internal Docker network; zero host ports published in default mode.
+      KOTO_HUB_HOST: 0.0.0.0
+      KOTO_HUB_PORT: ${KOTO_HUB_PORT:-8787}
+      KOTO_HUB_DRAIN_TIMEOUT_MS: ${KOTO_HUB_DRAIN_TIMEOUT_MS:-60000}
+      KOTO_TRUSTED_PROXIES: ${KOTO_TRUSTED_PROXIES:-172.16.0.0/12,127.0.0.1,::1}
+      KOTO_HERMES_ENABLED: ${KOTO_HERMES_ENABLED:-true}
+      # Optional first-boot Mind LLM seed (persisted into /data/hermes on boot; never overwrites user edits):
+      KOTO_MIND_PROVIDER: ${KOTO_MIND_PROVIDER:-}
+      KOTO_MIND_MODEL: ${KOTO_MIND_MODEL:-}
+      KOTO_MIND_API_KEY: ${KOTO_MIND_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      # Optional Apple APNs configuration (omitting disables push gracefully):
+      KOTO_APNS_TEAM_ID: ${KOTO_APNS_TEAM_ID:-}
+      KOTO_APNS_KEY_ID: ${KOTO_APNS_KEY_ID:-}
+      KOTO_APNS_BUNDLE_ID: ${KOTO_APNS_BUNDLE_ID:-}
+      KOTO_APNS_PRIVATE_KEY_PATH: ${KOTO_APNS_PRIVATE_KEY_PATH:-}
+      KOTO_APNS_PRIVATE_KEY_BASE64: ${KOTO_APNS_PRIVATE_KEY_BASE64:-}
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:' + (process.env.KOTO_HUB_PORT || '8787') + '/healthz').then(async (r) => process.exit(r.status === 200 && (await r.text()) === 'ok' ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+    networks:
+      - koto-internal
+
+  caddy:
+    image: caddy:2.9-alpine
+    restart: unless-stopped
+    depends_on:
+      koto-hub:
+        condition: service_healthy
+    environment:
+      KOTO_DOMAIN: ${KOTO_DOMAIN:?Set KOTO_DOMAIN in .env}
+      KOTO_ACME_EMAIL: ${KOTO_ACME_EMAIL:-}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+    networks:
+      - koto-internal
+
+volumes:
+  koto_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  koto-internal:
+    driver: bridge

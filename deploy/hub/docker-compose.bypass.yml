@@ -1,0 +1,15 @@
+# Host-sidecar reverse-proxy bypass override (ADR-0009)
+#
+# Use when your VPS already runs Nginx or Caddy on the host to terminate 443 TLS.
+# Publishes koto-hub strictly on host loopback 127.0.0.1:8787 (never 0.0.0.0).
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.bypass.yml up -d koto-hub
+#   # Then configure host Nginx (`nginx.conf.template`) or host Caddy (`Caddyfile.bypass`).
+
+services:
+  koto-hub:
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      KOTO_TRUSTED_PROXIES: ${KOTO_TRUSTED_PROXIES:-127.0.0.1,::1,172.16.0.0/12}
