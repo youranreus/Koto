@@ -276,6 +276,10 @@ export class HubDaemon {
   private readonly authenticatedRequests = new WeakMap<IncomingMessage, HubDeviceSummary>();
   // Ephemeral in-memory cache for in-process hub.enroll.issue_machine retries (bounded by 10m code TTL, never written to disk)
   private readonly issuedMachineEnrollCache = new Map<string, CachedIssuedMachineEnroll>();
+  private readonly inFlightClientActions = new Map<
+    string,
+    { readonly method: string; readonly promise: Promise<JsonObject> }
+  >();
 
   private store: HubStore | null = null;
   private attachmentManager: HubAttachmentManager | null = null;
@@ -1637,14 +1641,21 @@ export class HubDaemon {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(mindSettingsUpdateParamsSchema, req.params, req.method);
         const hermes = this.requireHermesService();
-        return (await hermes.updateMindSettings(params)) as unknown as JsonObject;
+        return await this.executeWithClientActionIdempotency(device.deviceId, req, async () => {
+          // Persisted idempotency result is strictly redacted/masked MindSettings (never plaintext apiKey).
+          return (await hermes.updateMindSettings(params)) as unknown as JsonObject;
+        });
       }
 
       case "mind.session.create": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(mindSessionCreateParamsSchema, req.params, req.method);
         const hermes = this.requireHermesService();
-        return (await hermes.createMindSession(params)) as unknown as JsonObject;
+        return await this.executeWithClientActionIdempotency(
+          device.deviceId,
+          req,
+          async () => (await hermes.createMindSession(params)) as unknown as JsonObject,
+        );
       }
 
       case "mind.session.list": {
@@ -1665,28 +1676,44 @@ export class HubDaemon {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(mindSessionSendParamsSchema, req.params, req.method);
         const hermes = this.requireHermesService();
-        return (await hermes.sendMindMessage(params)) as unknown as JsonObject;
+        return await this.executeWithClientActionIdempotency(
+          device.deviceId,
+          req,
+          async () => (await hermes.sendMindMessage(params)) as unknown as JsonObject,
+        );
       }
 
       case "mind.session.interrupt": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(mindSessionInterruptParamsSchema, req.params, req.method);
         const hermes = this.requireHermesService();
-        return (await hermes.interruptMindSession(params)) as unknown as JsonObject;
+        return await this.executeWithClientActionIdempotency(
+          device.deviceId,
+          req,
+          async () => (await hermes.interruptMindSession(params)) as unknown as JsonObject,
+        );
       }
 
       case "mind.session.delete": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(mindSessionDeleteParamsSchema, req.params, req.method);
         const hermes = this.requireHermesService();
-        return (await hermes.deleteMindSession(params)) as unknown as JsonObject;
+        return await this.executeWithClientActionIdempotency(
+          device.deviceId,
+          req,
+          async () => (await hermes.deleteMindSession(params)) as unknown as JsonObject,
+        );
       }
 
       case "mind.session.rename": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(mindSessionRenameParamsSchema, req.params, req.method);
         const hermes = this.requireHermesService();
-        return (await hermes.renameMindSession(params)) as unknown as JsonObject;
+        return await this.executeWithClientActionIdempotency(
+          device.deviceId,
+          req,
+          async () => (await hermes.renameMindSession(params)) as unknown as JsonObject,
+        );
       }
 
       case "mind.prompt.resolve_unknown":
@@ -1694,10 +1721,15 @@ export class HubDaemon {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(mindPromptResolveUnknownParamsSchema, req.params, req.method);
         const hermes = this.requireHermesService();
-        return (await hermes.resolveUnknownPrompt(params)) as unknown as JsonObject;
+        return await this.executeWithClientActionIdempotency(
+          device.deviceId,
+          req,
+          async () => (await hermes.resolveUnknownPrompt(params)) as unknown as JsonObject,
+          "mind.prompt.resolve_unknown",
+        );
       }
 
-      // ---- Primary Task Kanban Board & Task -> Mind Session Handoff (client-only) ----
+      // ---- Primary Task Kanban Board & Task -> Mind Session 关联转入 (client-only) ----
       case "kanban.board.get": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(kanbanBoardGetParamsSchema, req.params, req.method);
@@ -1716,42 +1748,66 @@ export class HubDaemon {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(kanbanTaskCreateParamsSchema, req.params, req.method);
         const hermes = this.requireHermesService();
-        return (await hermes.createKanbanTask(params)) as unknown as JsonObject;
+        return await this.executeWithClientActionIdempotency(
+          device.deviceId,
+          req,
+          async () => (await hermes.createKanbanTask(params)) as unknown as JsonObject,
+        );
       }
 
       case "kanban.task.update": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(kanbanTaskUpdateParamsSchema, req.params, req.method);
         const hermes = this.requireHermesService();
-        return (await hermes.updateKanbanTask(params)) as unknown as JsonObject;
+        return await this.executeWithClientActionIdempotency(
+          device.deviceId,
+          req,
+          async () => (await hermes.updateKanbanTask(params)) as unknown as JsonObject,
+        );
       }
 
       case "kanban.task.transition": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(kanbanTaskTransitionParamsSchema, req.params, req.method);
         const hermes = this.requireHermesService();
-        return (await hermes.transitionKanbanTask(params)) as unknown as JsonObject;
+        return await this.executeWithClientActionIdempotency(
+          device.deviceId,
+          req,
+          async () => (await hermes.transitionKanbanTask(params)) as unknown as JsonObject,
+        );
       }
 
       case "kanban.task.schedule": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(kanbanTaskScheduleParamsSchema, req.params, req.method);
         const hermes = this.requireHermesService();
-        return (await hermes.scheduleKanbanTask(params)) as unknown as JsonObject;
+        return await this.executeWithClientActionIdempotency(
+          device.deviceId,
+          req,
+          async () => (await hermes.scheduleKanbanTask(params)) as unknown as JsonObject,
+        );
       }
 
       case "kanban.task.comment.add": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(kanbanTaskCommentAddParamsSchema, req.params, req.method);
         const hermes = this.requireHermesService();
-        return (await hermes.addKanbanTaskComment(params)) as unknown as JsonObject;
+        return await this.executeWithClientActionIdempotency(
+          device.deviceId,
+          req,
+          async () => (await hermes.addKanbanTaskComment(params)) as unknown as JsonObject,
+        );
       }
 
       case "kanban.task.delete": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(kanbanTaskDeleteParamsSchema, req.params, req.method);
         const hermes = this.requireHermesService();
-        return (await hermes.deleteKanbanTask(params)) as unknown as JsonObject;
+        return await this.executeWithClientActionIdempotency(
+          device.deviceId,
+          req,
+          async () => (await hermes.deleteKanbanTask(params)) as unknown as JsonObject,
+        );
       }
 
       case "kanban.task.open_mind_session": {
@@ -1762,7 +1818,11 @@ export class HubDaemon {
           req.method,
         );
         const hermes = this.requireHermesService();
-        return (await hermes.openMindSessionForTask(params)) as unknown as JsonObject;
+        return await this.executeWithClientActionIdempotency(
+          device.deviceId,
+          req,
+          async () => (await hermes.openMindSessionForTask(params)) as unknown as JsonObject,
+        );
       }
 
       default: {
@@ -1804,6 +1864,58 @@ export class HubDaemon {
           }),
         );
       }
+    }
+  }
+
+  private async executeWithClientActionIdempotency(
+    deviceId: string,
+    req: ReqFrame,
+    executor: () => Promise<JsonObject>,
+    canonicalMethod: string = req.method,
+  ): Promise<JsonObject> {
+    const clientActionId = req.clientActionId;
+    if (clientActionId === undefined) {
+      return await executor();
+    }
+
+    const store = this.getStore();
+    const cached = store.lookupClientAction(deviceId, clientActionId, canonicalMethod, this.now());
+    if (cached !== null) {
+      return cached as JsonObject;
+    }
+
+    const inFlightKey = `${deviceId}\0${clientActionId}`;
+    const existing = this.inFlightClientActions.get(inFlightKey);
+    if (existing !== undefined) {
+      if (existing.method !== canonicalMethod) {
+        throw new KotoTransportError(
+          createKotoError(
+            "conflict",
+            `clientActionId "${clientActionId}" was already used for method "${existing.method}"`,
+            false,
+            {
+              deviceId,
+              clientActionId,
+              expectedMethod: existing.method,
+              requestedMethod: canonicalMethod,
+            },
+          ),
+        );
+      }
+      return await existing.promise;
+    }
+
+    const promise = (async (): Promise<JsonObject> => {
+      const result = await executor();
+      store.recordClientAction(deviceId, clientActionId, canonicalMethod, result, this.now());
+      return result;
+    })();
+
+    this.inFlightClientActions.set(inFlightKey, { method: canonicalMethod, promise });
+    try {
+      return await promise;
+    } finally {
+      this.inFlightClientActions.delete(inFlightKey);
     }
   }
 

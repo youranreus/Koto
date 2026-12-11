@@ -8,6 +8,7 @@ import {
   openSync,
   readFileSync,
   renameSync,
+  unlinkSync,
   writeSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -97,6 +98,7 @@ interface ParsedUserYaml {
   model?: string;
   provider?: string;
   reasoningEffort?: string;
+  modelOtherLines: string[];
   otherLines: string[];
 }
 
@@ -138,18 +140,75 @@ export function envKeyForProvider(provider: string): string {
   return safe.length > 0 ? `${safe.toUpperCase()}_API_KEY` : "OPENAI_API_KEY";
 }
 
-function atomicWriteFile(filePath: string, content: string, mode: number): void {
-  mkdirSync(dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.tmp.${process.pid}.${randomBytes(6).toString("hex")}`;
-  const fd = openSync(tmpPath, "wx", mode);
+function fsyncDirectory(dirPath: string): void {
+  let dirFd: number | null = null;
   try {
+    dirFd = openSync(dirPath, "r");
+    fsyncSync(dirFd);
+  } catch {
+    // Best-effort on filesystems that do not support directory fsync
+  } finally {
+    if (dirFd !== null) {
+      try {
+        closeSync(dirFd);
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+export function atomicWriteFile(filePath: string, content: string, mode: number): void {
+  const dir = dirname(filePath);
+  mkdirSync(dir, { recursive: true });
+  const tmpPath = `${filePath}.tmp.${process.pid}.${randomBytes(6).toString("hex")}`;
+  let fd: number | null = null;
+  let renamed = false;
+  try {
+    fd = openSync(tmpPath, "wx", mode);
     writeSync(fd, content, 0, "utf8");
     fsyncSync(fd);
-  } finally {
     closeSync(fd);
+    fd = null;
+    chmodSync(tmpPath, mode);
+    renameSync(tmpPath, filePath);
+    renamed = true;
+    fsyncDirectory(dir);
+  } catch (err) {
+    if (fd !== null) {
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore close error during cleanup
+      }
+    }
+    if (!renamed) {
+      try {
+        unlinkSync(tmpPath);
+      } catch {
+        // ignore unlink error during cleanup
+      }
+    }
+    throw err;
   }
-  chmodSync(tmpPath, mode);
-  renameSync(tmpPath, filePath);
+}
+
+function unescapeDoubleQuotedDotEnv(raw: string): string {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed === "string") {
+      return parsed;
+    }
+  } catch {
+    // Fallback for non-JSON dotenv escape sequences
+  }
+  return raw
+    .slice(1, -1)
+    .replace(/\\n/g, "\n")
+    .replace(/\\r/g, "\r")
+    .replace(/\\t/g, "\t")
+    .replace(/\\"/g, '"')
+    .replace(/\\\\/g, "\\");
 }
 
 function parseDotEnv(content: string): Map<string, string> {
@@ -165,10 +224,9 @@ function parseDotEnv(content: string): Map<string, string> {
     }
     const key = line.slice(0, eqIndex).trim();
     let val = line.slice(eqIndex + 1).trim();
-    if (
-      (val.startsWith('"') && val.endsWith('"') && val.length >= 2) ||
-      (val.startsWith("'") && val.endsWith("'") && val.length >= 2)
-    ) {
+    if (val.startsWith('"') && val.endsWith('"') && val.length >= 2) {
+      val = unescapeDoubleQuotedDotEnv(val);
+    } else if (val.startsWith("'") && val.endsWith("'") && val.length >= 2) {
       val = val.slice(1, -1);
     }
     if (key.length > 0) {
@@ -186,35 +244,79 @@ function serializeDotEnv(entries: Map<string, string>): string {
     if (value === undefined || value.length === 0) {
       continue;
     }
-    const needsQuotes = /[\s#"']/.test(value);
+    const needsQuotes = /[\s#"'\\\r\n]/.test(value);
     const escaped = needsQuotes ? JSON.stringify(value) : value;
     lines.push(`${key}=${escaped}`);
   }
   return lines.length > 0 ? `${lines.join("\n")}\n` : "";
 }
 
-function unquoteYamlScalar(raw: string): string {
+function stripUnquotedInlineComment(raw: string): string {
   const trimmed = raw.trim();
-  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+  if (trimmed.length === 0) {
+    return "";
+  }
+  if (trimmed.startsWith('"')) {
+    let escaped = false;
+    for (let i = 1; i < trimmed.length; i += 1) {
+      const ch = trimmed[i];
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch === "\\") {
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') {
+        return trimmed.slice(0, i + 1);
+      }
+    }
+    return trimmed;
+  }
+  if (trimmed.startsWith("'")) {
+    for (let i = 1; i < trimmed.length; i += 1) {
+      if (trimmed[i] === "'") {
+        if (trimmed[i + 1] === "'") {
+          i += 1;
+          continue;
+        }
+        return trimmed.slice(0, i + 1);
+      }
+    }
+    return trimmed;
+  }
+  const commentIdx = trimmed.search(/\s+#/);
+  return commentIdx >= 0 ? trimmed.slice(0, commentIdx).trim() : trimmed;
+}
+
+function unquoteYamlScalar(raw: string): string {
+  const cleaned = stripUnquotedInlineComment(raw);
+  if (cleaned.length >= 2 && cleaned.startsWith('"') && cleaned.endsWith('"')) {
     try {
-      return JSON.parse(trimmed) as string;
+      const parsed: unknown = JSON.parse(cleaned);
+      if (typeof parsed === "string") {
+        return parsed;
+      }
     } catch {
-      return trimmed.slice(1, -1);
+      return cleaned.slice(1, -1);
     }
   }
-  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
-    return trimmed.slice(1, -1).replace(/''/g, "'");
+  if (cleaned.length >= 2 && cleaned.startsWith("'") && cleaned.endsWith("'")) {
+    return cleaned.slice(1, -1).replace(/''/g, "'");
   }
-  return trimmed;
+  return cleaned;
 }
 
 function parseUserConfigYaml(content: string): ParsedUserYaml {
-  const result: ParsedUserYaml = { otherLines: [] };
+  const result: ParsedUserYaml = { modelOtherLines: [], otherLines: [] };
   const lines = content.split(/\r?\n/);
   let inModelBlock = false;
+  let modelSubIndent: number | null = null;
 
   for (const rawLine of lines) {
-    if (rawLine.trim().length === 0) {
+    const trimmed = rawLine.trim();
+    if (trimmed.length === 0) {
       if (!inModelBlock) {
         result.otherLines.push(rawLine);
       }
@@ -222,33 +324,69 @@ function parseUserConfigYaml(content: string): ParsedUserYaml {
     }
     const indent = rawLine.length - rawLine.trimStart().length;
     if (indent === 0) {
-      if (/^model\s*:/.test(rawLine.trim())) {
+      if (trimmed.startsWith("#")) {
+        inModelBlock = false;
+        modelSubIndent = null;
+        result.otherLines.push(rawLine);
+        continue;
+      }
+      const colonIdx = trimmed.indexOf(":");
+      const topKey = colonIdx > 0 ? trimmed.slice(0, colonIdx).trim() : "";
+      if (topKey === "model") {
         inModelBlock = true;
-        const inlineVal = rawLine.trim().slice("model:".length).trim();
-        if (inlineVal.length > 0 && !inlineVal.startsWith("#")) {
-          result.model = unquoteYamlScalar(inlineVal);
+        modelSubIndent = null;
+        const rawInline = trimmed.slice(colonIdx + 1).trim();
+        if (rawInline.length > 0 && !rawInline.startsWith("#")) {
+          const scalar = unquoteYamlScalar(rawInline);
+          if (scalar.length > 0) {
+            result.model = scalar;
+          }
         }
         continue;
       }
       inModelBlock = false;
+      modelSubIndent = null;
       result.otherLines.push(rawLine);
       continue;
     }
 
     if (inModelBlock) {
-      const trimmed = rawLine.trim();
+      if (trimmed.startsWith("#")) {
+        result.modelOtherLines.push(rawLine);
+        continue;
+      }
+      if (modelSubIndent === null) {
+        modelSubIndent = indent;
+      }
+      if (indent > modelSubIndent) {
+        // Nested item under an unknown sub-key inside model:
+        result.modelOtherLines.push(rawLine);
+        continue;
+      }
       const colonIdx = trimmed.indexOf(":");
       if (colonIdx > 0) {
         const subKey = trimmed.slice(0, colonIdx).trim();
         const subVal = unquoteYamlScalar(trimmed.slice(colonIdx + 1));
-        if (subKey === "default" && subVal.length > 0) {
-          result.model = subVal;
-        } else if (subKey === "provider" && subVal.length > 0) {
-          result.provider = subVal;
-        } else if (subKey === "reasoning_effort" && subVal.length > 0) {
-          result.reasoningEffort = subVal;
+        if (subKey === "default") {
+          if (subVal.length > 0) {
+            result.model = subVal;
+          }
+          continue;
+        }
+        if (subKey === "provider") {
+          if (subVal.length > 0) {
+            result.provider = subVal;
+          }
+          continue;
+        }
+        if (subKey === "reasoning_effort") {
+          if (subVal.length > 0) {
+            result.reasoningEffort = subVal;
+          }
+          continue;
         }
       }
+      result.modelOtherLines.push(rawLine);
       continue;
     }
 
@@ -263,7 +401,8 @@ function serializeUserConfigYaml(parsed: ParsedUserYaml): string {
   const hasModelFields =
     (parsed.model !== undefined && parsed.model.length > 0) ||
     (parsed.provider !== undefined && parsed.provider.length > 0) ||
-    (parsed.reasoningEffort !== undefined && parsed.reasoningEffort.length > 0);
+    (parsed.reasoningEffort !== undefined && parsed.reasoningEffort.length > 0) ||
+    parsed.modelOtherLines.length > 0;
 
   if (hasModelFields) {
     out.push("model:");
@@ -275,6 +414,9 @@ function serializeUserConfigYaml(parsed: ParsedUserYaml): string {
     }
     if (parsed.reasoningEffort !== undefined && parsed.reasoningEffort.length > 0) {
       out.push(`  reasoning_effort: ${JSON.stringify(parsed.reasoningEffort)}`);
+    }
+    for (const extraLine of parsed.modelOtherLines) {
+      out.push(extraLine);
     }
   }
 
@@ -619,7 +761,7 @@ export class HermesConfigStore {
 
   private readUserYaml(): ParsedUserYaml {
     if (!existsSync(this.configYamlPath)) {
-      return { otherLines: [] };
+      return { modelOtherLines: [], otherLines: [] };
     }
     return parseUserConfigYaml(readFileSync(this.configYamlPath, "utf8"));
   }

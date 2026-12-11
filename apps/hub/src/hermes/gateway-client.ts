@@ -12,12 +12,21 @@ export interface HermesGatewayNotification {
   readonly payload: Record<string, unknown>;
 }
 
+export interface HermesServerRequest {
+  readonly id: string | number;
+  readonly method: string;
+  readonly params: Record<string, unknown>;
+}
+
 export interface HermesGatewayClientOptions {
   readonly controlSocket: HermesControlSocketClient;
   readonly endpoint: HermesResolvedEndpoint;
   readonly handshakeTimeoutMs?: number;
   readonly requestTimeoutMs?: number;
   readonly onEvent?: (notification: HermesGatewayNotification) => void;
+  readonly onServerRequest?: (
+    request: HermesServerRequest,
+  ) => Promise<Record<string, unknown>> | Record<string, unknown>;
   readonly onDisconnect?: (reason: string) => void;
 }
 
@@ -33,6 +42,9 @@ export class HermesGatewayClient {
   private readonly handshakeTimeoutMs: number;
   private readonly requestTimeoutMs: number;
   private readonly onEvent?: (notification: HermesGatewayNotification) => void;
+  private readonly onServerRequest?: (
+    request: HermesServerRequest,
+  ) => Promise<Record<string, unknown>> | Record<string, unknown>;
   private readonly onDisconnect?: (reason: string) => void;
 
   private ws: RawWebSocketClient | null = null;
@@ -49,6 +61,9 @@ export class HermesGatewayClient {
     this.requestTimeoutMs = options.requestTimeoutMs ?? 30_000;
     if (options.onEvent !== undefined) {
       this.onEvent = options.onEvent;
+    }
+    if (options.onServerRequest !== undefined) {
+      this.onServerRequest = options.onServerRequest;
     }
     if (options.onDisconnect !== undefined) {
       this.onDisconnect = options.onDisconnect;
@@ -285,6 +300,25 @@ export class HermesGatewayClient {
       return;
     }
 
+    // JSON-RPC 2.0 server->client request (e.g. `approval`, `clarify`)
+    if (
+      (typeof msg.id === "number" || typeof msg.id === "string") &&
+      typeof msg.method === "string" &&
+      msg.result === undefined &&
+      msg.error === undefined
+    ) {
+      const reqParams =
+        typeof msg.params === "object" && msg.params !== null && !Array.isArray(msg.params)
+          ? (msg.params as Record<string, unknown>)
+          : {};
+      this.handleServerRequest({
+        id: msg.id,
+        method: msg.method,
+        params: reqParams,
+      });
+      return;
+    }
+
     // JSON-RPC 2.0 event notification: { jsonrpc: "2.0", method: "event", params: { type, session_id?, payload } }
     if (msg.method === "event" && typeof msg.params === "object" && msg.params !== null) {
       const params = msg.params as Record<string, unknown>;
@@ -307,12 +341,88 @@ export class HermesGatewayClient {
         onReady(payload);
       }
 
-      this.onEvent?.({
-        type,
-        ...(sessionId !== undefined ? { sessionId } : {}),
-        payload,
-      });
+      try {
+        this.onEvent?.({
+          type,
+          ...(sessionId !== undefined ? { sessionId } : {}),
+          payload,
+        });
+      } catch {
+        // Isolate notification consumer errors from the WS frame reader
+      }
     }
+  }
+
+  private handleServerRequest(request: HermesServerRequest): void {
+    const sendReply = (frame: Record<string, unknown>): void => {
+      if (this.ws === null || this.ws.readyState !== "open") {
+        return;
+      }
+      try {
+        this.ws.sendText(JSON.stringify(frame));
+      } catch {
+        // Ignore send errors if socket closed concurrently
+      }
+    };
+
+    if (this.onServerRequest !== undefined) {
+      void Promise.resolve()
+        .then(() => this.onServerRequest?.(request))
+        .then(
+          (result) => {
+            sendReply({
+              jsonrpc: "2.0",
+              id: request.id,
+              result: result ?? {},
+            });
+          },
+          (err: unknown) => {
+            sendReply({
+              jsonrpc: "2.0",
+              id: request.id,
+              error: {
+                code: -32000,
+                message: err instanceof Error ? err.message : String(err),
+              },
+            });
+          },
+        );
+      return;
+    }
+
+    // Fail-closed default responses so Hermes turns never stall waiting for an unanswered server request.
+    if (request.method === "approval") {
+      sendReply({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          choice: "deny",
+          reason: "No interactive approval handler attached",
+        },
+      });
+      return;
+    }
+
+    if (request.method === "clarify") {
+      sendReply({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          answers: null,
+          outcome: "cancelled",
+        },
+      });
+      return;
+    }
+
+    sendReply({
+      jsonrpc: "2.0",
+      id: request.id,
+      error: {
+        code: -32601,
+        message: `Unsupported server request "${request.method}"`,
+      },
+    });
   }
 
   private handleDisconnect(reason: string): void {

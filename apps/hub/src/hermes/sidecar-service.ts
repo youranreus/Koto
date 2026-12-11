@@ -90,9 +90,10 @@ import {
   mindTurnUnknownPayloadSchema,
   mindUnknownTurnSchema,
 } from "@koto/protocol";
-import { createKotoError, KotoTransportError } from "@koto/transport";
+import { createKotoError, isKotoTransportError, KotoTransportError } from "@koto/transport";
 import type { HubStore } from "../store.ts";
 import { HermesConfigStore } from "./config-store.ts";
+import { type MindCoalescedDelta, MindDeltaCoalescer } from "./delta-coalescer.ts";
 import type { HermesGatewayNotification } from "./gateway-client.ts";
 import type { HermesRawKanbanEvent } from "./kanban-bridge.ts";
 import { HermesSidecarSupervisor } from "./supervisor.ts";
@@ -196,6 +197,10 @@ export class HermesSidecarService {
 
   private readonly sessionCache = new Map<string, MindSession>();
   private readonly unknownTurns = new Map<string, MindUnknownTurn>();
+  private readonly storedToLiveSessionId = new Map<string, string>();
+  private readonly liveToStoredSessionId = new Map<string, string>();
+  private readonly inFlightResumes = new Map<string, Promise<string>>();
+  private readonly deltaCoalescer: MindDeltaCoalescer;
   private latestKanbanEventId = 0;
   private unreadKanbanCount = 0;
 
@@ -204,6 +209,12 @@ export class HermesSidecarService {
     this.now = options.now ?? (() => Date.now());
     this.onHubEvent = options.onHubEvent;
     this.onMindEphemeral = options.onMindEphemeral;
+
+    this.deltaCoalescer = new MindDeltaCoalescer({
+      onFlush: (batch) => {
+        this.emitCoalescedDelta(batch);
+      },
+    });
 
     this.configStore = new HermesConfigStore({
       hermesHome: options.hermesHome,
@@ -241,8 +252,17 @@ export class HermesSidecarService {
       onGatewayEvent: (notification) => {
         this.handleGatewayNotification(notification);
       },
+      onGatewayDisconnect: (source) => {
+        this.deltaCoalescer.flushAll();
+        if (source === "interactive-ws") {
+          this.clearAllLiveSessions();
+        }
+      },
       onKanbanEvent: (ev) => {
         void this.handleKanbanWsEvent(ev);
+      },
+      onKanbanConnected: () => {
+        void this.emitKanbanBoardSynced();
       },
     });
   }
@@ -252,6 +272,9 @@ export class HermesSidecarService {
   }
 
   async stop(): Promise<void> {
+    this.deltaCoalescer.flushAll();
+    this.deltaCoalescer.dispose();
+    this.clearAllLiveSessions();
     await this.supervisor.stop();
   }
 
@@ -295,17 +318,17 @@ export class HermesSidecarService {
             })
             .catch(() => {});
         }
-        if (
-          params.apiKey !== undefined &&
-          params.apiKey.trim().length > 0 &&
-          updated.changedApiKeyProvider !== undefined
-        ) {
-          await gw
-            .call("model.save_key", {
-              slug: updated.changedApiKeyProvider,
-              api_key: params.apiKey.trim(),
-            })
-            .catch(() => {});
+        if (params.apiKey !== undefined) {
+          const trimmedKey = params.apiKey.trim();
+          if (trimmedKey.length > 0 && updated.changedApiKeyProvider !== undefined) {
+            await gw
+              .call("model.save_key", {
+                slug: updated.changedApiKeyProvider,
+                api_key: trimmedKey,
+              })
+              .catch(() => {});
+          }
+          // Always trigger reload.env, including when clearing apiKey: "".
           await gw.call("reload.env", {}).catch(() => {});
         }
       } catch {
@@ -339,33 +362,36 @@ export class HermesSidecarService {
     };
 
     const raw = await gw.call("session.create", createPayload);
-    const sessionId = String(raw.stored_session_id ?? raw.session_id ?? "");
-    if (sessionId.length === 0) {
+    const storedSessionId = String(raw.stored_session_id ?? raw.session_id ?? "");
+    const liveSessionId = String(raw.session_id ?? storedSessionId);
+    if (storedSessionId.length === 0) {
       throw new KotoTransportError(
         createKotoError("protocol_error", "Hermes session.create returned empty session_id", true),
       );
     }
+    this.registerLiveSession(storedSessionId, liveSessionId);
 
     if (params.linkedTaskId !== undefined) {
       this.store.upsertMindTaskLink({
         taskId: params.linkedTaskId,
-        mindSessionId: sessionId,
+        mindSessionId: storedSessionId,
         nowMs: this.now(),
       });
     }
 
     const nowIso = new Date(this.now()).toISOString();
+    this.extractUnknownTurnFromRaw(storedSessionId, raw, nowIso, true);
     const rawMessages = Array.isArray(raw.messages) ? raw.messages : [];
     const messages = rawMessages
       .filter((m): m is Record<string, unknown> => typeof m === "object" && m !== null)
-      .map((m, idx) => this.normalizeMessage(sessionId, m, idx, nowIso));
+      .map((m, idx) => this.normalizeMessage(storedSessionId, m, idx, nowIso));
 
     const info =
       typeof raw.info === "object" && raw.info !== null
         ? (raw.info as Record<string, unknown>)
         : {};
     const session = this.buildMindSession({
-      sessionId,
+      sessionId: storedSessionId,
       title: String(info.title ?? params.title ?? "Mind Session"),
       status: "idle",
       messageCount: typeof raw.message_count === "number" ? raw.message_count : messages.length,
@@ -382,7 +408,7 @@ export class HermesSidecarService {
       updatedAt: nowIso,
     });
 
-    this.sessionCache.set(sessionId, session);
+    this.sessionCache.set(storedSessionId, session);
     this.onHubEvent(
       "mind.session.created",
       mindSessionUpdatedPayloadSchema.parse({ session }) as unknown as JsonObject,
@@ -390,13 +416,13 @@ export class HermesSidecarService {
 
     if (params.initialPrompt !== undefined) {
       await this.sendMindMessage({
-        sessionId,
+        sessionId: storedSessionId,
         text: params.initialPrompt,
       });
     }
 
     return mindSessionCreateResultSchema.parse({
-      session: this.sessionCache.get(sessionId) ?? session,
+      session: this.sessionCache.get(storedSessionId) ?? session,
       messages,
     });
   }
@@ -433,11 +459,18 @@ export class HermesSidecarService {
 
   async getMindSession(params: MindSessionGetParams): Promise<MindSessionGetResult> {
     const gw = this.supervisor.getGatewayClient();
+    const nowIso = new Date(this.now()).toISOString();
+
+    // Ensure session is resumed if not currently attached so CanonicalSnapshot.pending
+    // is inspected for crashed `status: "unknown"` admissions after a gateway restart.
+    if (!this.storedToLiveSessionId.has(params.sessionId)) {
+      await this.ensureLiveSession(params.sessionId);
+    }
+
     const rawHistory = await gw.call("session.history", {
       session_id: params.sessionId,
     });
 
-    const nowIso = new Date(this.now()).toISOString();
     const rawMessages = Array.isArray(rawHistory.messages) ? rawHistory.messages : [];
     const sliced =
       params.limit !== undefined && rawMessages.length > params.limit
@@ -447,8 +480,8 @@ export class HermesSidecarService {
       .filter((m): m is Record<string, unknown> => typeof m === "object" && m !== null)
       .map((m, idx) => this.normalizeMessage(params.sessionId, m, idx, nowIso));
 
-    // Check if Hermes history response carries any pending unknown admission
-    this.extractUnknownTurnFromRaw(params.sessionId, rawHistory, nowIso);
+    // Also inspect any pending/unknown metadata returned by session.history
+    this.extractUnknownTurnFromRaw(params.sessionId, rawHistory, nowIso, true);
 
     let session = this.sessionCache.get(params.sessionId);
     if (session === undefined) {
@@ -492,9 +525,12 @@ export class HermesSidecarService {
       });
     }
 
+    const liveSessionId = await this.ensureLiveSession(params.sessionId);
+    const promptText = this.formatPromptTextWithAttachments(params.text, params.attachmentIds);
+
     const raw = await gw.call("prompt.submit", {
-      session_id: params.sessionId,
-      text: params.text,
+      session_id: liveSessionId,
+      text: promptText,
     });
 
     const status = normalizeMindTurnStatus(raw.status ?? "streaming");
@@ -531,8 +567,10 @@ export class HermesSidecarService {
     params: MindSessionInterruptParams,
   ): Promise<MindSessionInterruptResult> {
     const gw = this.supervisor.getGatewayClient();
+    this.deltaCoalescer.flushSession(params.sessionId);
+    const liveSessionId = await this.ensureLiveSession(params.sessionId);
     const raw = await gw.call("session.interrupt", {
-      session_id: params.sessionId,
+      session_id: liveSessionId,
     });
 
     const interrupted = raw.interrupted !== false;
@@ -562,10 +600,30 @@ export class HermesSidecarService {
 
   async deleteMindSession(params: MindSessionDeleteParams): Promise<MindSessionDeleteResult> {
     const gw = this.supervisor.getGatewayClient();
+    this.deltaCoalescer.flushSession(params.sessionId);
+
+    // Hermes v1.0.0 refuses `session.delete` while the session is live in this gateway;
+    // close the active runtime session first before deleting the stored session.
+    const liveSessionId = this.storedToLiveSessionId.get(params.sessionId);
+    if (liveSessionId !== undefined) {
+      try {
+        await gw.call("session.close", {
+          session_id: liveSessionId,
+        });
+      } catch (err) {
+        // Ignore if the live runtime session was already closed/reclaimed
+        if (!isKotoTransportError(err) || err.kotoError.code !== "not_found") {
+          throw err;
+        }
+      }
+      this.clearLiveSession(params.sessionId);
+    }
+
     await gw.call("session.delete", {
       session_id: params.sessionId,
     });
 
+    this.clearLiveSession(params.sessionId);
     this.sessionCache.delete(params.sessionId);
     this.unknownTurns.delete(params.sessionId);
     this.store.deleteLinksForMindSession(params.sessionId);
@@ -585,8 +643,9 @@ export class HermesSidecarService {
 
   async renameMindSession(params: MindSessionRenameParams): Promise<MindSessionRenameResult> {
     const gw = this.supervisor.getGatewayClient();
+    const liveSessionId = await this.ensureLiveSession(params.sessionId);
     const raw = await gw.call("session.title", {
-      session_id: params.sessionId,
+      session_id: liveSessionId,
       title: params.title,
     });
 
@@ -608,10 +667,10 @@ export class HermesSidecarService {
     });
     this.sessionCache.set(params.sessionId, updated);
 
-    this.onHubEvent(
-      "mind.session.updated",
-      mindSessionUpdatedPayloadSchema.parse({ session: updated }) as unknown as JsonObject,
-    );
+    const parsedPayload = mindSessionUpdatedPayloadSchema.safeParse({ session: updated });
+    if (parsedPayload.success) {
+      this.onHubEvent("mind.session.updated", parsedPayload.data as unknown as JsonObject);
+    }
 
     return mindSessionRenameResultSchema.parse({
       session: updated,
@@ -622,9 +681,11 @@ export class HermesSidecarService {
     params: MindPromptResolveUnknownParams,
   ): Promise<MindPromptResolveUnknownResult> {
     const gw = this.supervisor.getGatewayClient();
+    this.deltaCoalescer.flushSession(params.sessionId);
+    const liveSessionId = await this.ensureLiveSession(params.sessionId);
     // Exact Hermes v1.0.0 PromptResolveUnknownParams contract from gateway-contract.openrpc.json.
     const raw = await gw.call("prompt.resolve_unknown", {
-      session_id: params.sessionId,
+      session_id: liveSessionId,
       admission_id: params.admissionId,
       execution_generation: params.executionGeneration,
     });
@@ -811,10 +872,12 @@ export class HermesSidecarService {
       nowMs: this.now(),
     });
 
-    // If caller supplied an initialPrompt, submit it with the structured koto://kanban/<taskId> reference.
+    // If caller supplied an initialPrompt, avoid double-injecting the structured task reference:
+    // - newly created sessions already received `injectedReference` as their system seed message;
+    // - existing sessions receive `injectedReference` prepended once with `initialPrompt`.
     if (params.initialPrompt !== undefined) {
       const promptText = created
-        ? `${injectedReference}\n\n${params.initialPrompt}`
+        ? params.initialPrompt
         : `${injectedReference}\n\n${params.initialPrompt}`;
       await this.sendMindMessage({
         sessionId: session.sessionId,
@@ -859,243 +922,555 @@ export class HermesSidecarService {
     });
   }
 
+  // ---- Session Lifecycle Helpers ----
+
+  private registerLiveSession(storedSessionId: string, liveSessionId: string): void {
+    const prevLive = this.storedToLiveSessionId.get(storedSessionId);
+    if (prevLive !== undefined && prevLive !== liveSessionId) {
+      this.liveToStoredSessionId.delete(prevLive);
+    }
+    this.storedToLiveSessionId.set(storedSessionId, liveSessionId);
+    this.liveToStoredSessionId.set(liveSessionId, storedSessionId);
+  }
+
+  private clearLiveSession(storedSessionId: string): void {
+    const liveId = this.storedToLiveSessionId.get(storedSessionId);
+    this.storedToLiveSessionId.delete(storedSessionId);
+    if (liveId !== undefined) {
+      this.liveToStoredSessionId.delete(liveId);
+    }
+    this.inFlightResumes.delete(storedSessionId);
+  }
+
+  private clearAllLiveSessions(): void {
+    this.storedToLiveSessionId.clear();
+    this.liveToStoredSessionId.clear();
+    this.inFlightResumes.clear();
+  }
+
+  private resolveStoredSessionId(rawSessionId: string, payload?: Record<string, unknown>): string {
+    if (
+      payload !== undefined &&
+      typeof payload.stored_session_id === "string" &&
+      payload.stored_session_id.length > 0
+    ) {
+      return payload.stored_session_id;
+    }
+    const mapped = this.liveToStoredSessionId.get(rawSessionId);
+    if (mapped !== undefined) {
+      return mapped;
+    }
+    if (payload !== undefined && typeof payload.ref === "object" && payload.ref !== null) {
+      const refId = (payload.ref as Record<string, unknown>).session_id;
+      if (typeof refId === "string" && refId.length > 0) {
+        return this.liveToStoredSessionId.get(refId) ?? refId;
+      }
+    }
+    return rawSessionId;
+  }
+
+  private async ensureLiveSession(storedSessionId: string): Promise<string> {
+    const existing = this.storedToLiveSessionId.get(storedSessionId);
+    if (existing !== undefined) {
+      return existing;
+    }
+
+    const inFlight = this.inFlightResumes.get(storedSessionId);
+    if (inFlight !== undefined) {
+      return await inFlight;
+    }
+
+    const resumePromise = (async (): Promise<string> => {
+      const gw = this.supervisor.getGatewayClient();
+      const raw = await gw.call("session.resume", {
+        session_id: storedSessionId,
+      });
+      const liveSessionId = String(raw.session_id ?? "");
+      if (liveSessionId.length === 0) {
+        throw new KotoTransportError(
+          createKotoError(
+            "protocol_error",
+            "Hermes session.resume returned empty session_id",
+            true,
+          ),
+        );
+      }
+      const resolvedStoredId =
+        typeof raw.stored_session_id === "string" && raw.stored_session_id.length > 0
+          ? raw.stored_session_id
+          : storedSessionId;
+
+      this.registerLiveSession(resolvedStoredId, liveSessionId);
+
+      const nowIso = new Date(this.now()).toISOString();
+      this.extractUnknownTurnFromRaw(resolvedStoredId, raw, nowIso, true);
+
+      const info =
+        typeof raw.info === "object" && raw.info !== null
+          ? (raw.info as Record<string, unknown>)
+          : {};
+      const cached = this.sessionCache.get(resolvedStoredId);
+      const unknownTurn = this.unknownTurns.get(resolvedStoredId);
+      const resumedSession = this.buildMindSession({
+        sessionId: resolvedStoredId,
+        title:
+          typeof info.title === "string" && info.title.length > 0
+            ? info.title
+            : (cached?.title ?? "Mind Session"),
+        status:
+          unknownTurn !== undefined
+            ? "unknown_turn"
+            : raw.running === true
+              ? "running"
+              : (cached?.status ?? "idle"),
+        messageCount:
+          typeof raw.message_count === "number" ? raw.message_count : (cached?.messageCount ?? 0),
+        ...(typeof info.model === "string" && info.model.length > 0
+          ? { model: info.model }
+          : cached?.model !== undefined
+            ? { model: cached.model }
+            : {}),
+        ...(typeof info.provider === "string" && info.provider.length > 0
+          ? { provider: info.provider }
+          : cached?.provider !== undefined
+            ? { provider: cached.provider }
+            : {}),
+        ...(typeof info.reasoning_effort === "string" && info.reasoning_effort.length > 0
+          ? { reasoningEffort: info.reasoning_effort }
+          : cached?.reasoningEffort !== undefined
+            ? { reasoningEffort: cached.reasoningEffort }
+            : {}),
+        createdAt: cached?.createdAt ?? nowIso,
+        updatedAt: cached?.updatedAt ?? nowIso,
+      });
+      this.sessionCache.set(resolvedStoredId, resumedSession);
+      return liveSessionId;
+    })();
+
+    this.inFlightResumes.set(storedSessionId, resumePromise);
+    try {
+      return await resumePromise;
+    } finally {
+      this.inFlightResumes.delete(storedSessionId);
+    }
+  }
+
+  private formatPromptTextWithAttachments(
+    text: string,
+    attachmentIds: readonly string[] | undefined,
+  ): string {
+    if (attachmentIds === undefined || attachmentIds.length === 0) {
+      return text;
+    }
+    const records = this.store.getAttachmentsByIds(attachmentIds);
+    const lines = attachmentIds.map((attachmentId) => {
+      const record = records.get(attachmentId);
+      if (record !== undefined) {
+        const meta = record.metadata;
+        return `- [Koto Attachment] id=${attachmentId} name=${meta.filename} mime=${meta.mimeType} bytes=${meta.sizeBytes} path=${record.storagePath}`;
+      }
+      return `- [Koto Attachment] id=${attachmentId}`;
+    });
+    return `${text}\n\n[Koto Attachments]\n${lines.join("\n")}`;
+  }
+
+  private emitCoalescedDelta(batch: MindCoalescedDelta): void {
+    try {
+      if (batch.type === "mind.message.delta") {
+        const parsed = mindMessageDeltaPayloadSchema.safeParse({
+          sessionId: batch.sessionId,
+          ...(batch.turnId !== undefined ? { turnId: batch.turnId } : {}),
+          delta: batch.delta,
+          ...(batch.segment !== undefined ? { segment: batch.segment } : {}),
+          ...(batch.offset !== undefined ? { offset: batch.offset } : {}),
+        });
+        if (!parsed.success) {
+          console.warn("[hermes-sidecar] Ignoring invalid coalesced mind.message.delta payload");
+          return;
+        }
+        this.onMindEphemeral(
+          batch.sessionId,
+          "mind.message.delta",
+          parsed.data as unknown as JsonObject,
+        );
+        return;
+      }
+
+      const parsed = mindReasoningDeltaPayloadSchema.safeParse({
+        sessionId: batch.sessionId,
+        ...(batch.turnId !== undefined ? { turnId: batch.turnId } : {}),
+        delta: batch.delta,
+      });
+      if (!parsed.success) {
+        console.warn("[hermes-sidecar] Ignoring invalid coalesced mind.reasoning.delta payload");
+        return;
+      }
+      this.onMindEphemeral(
+        batch.sessionId,
+        "mind.reasoning.delta",
+        parsed.data as unknown as JsonObject,
+      );
+    } catch (err) {
+      console.warn(
+        "[hermes-sidecar] Failed to emit coalesced delta:",
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  }
+
+  private async emitKanbanBoardSynced(): Promise<void> {
+    try {
+      const syncedAt = new Date(this.now()).toISOString();
+      try {
+        const snapshot = await this.getKanbanBoard({});
+        this.onHubEvent("kanban.board.synced", {
+          board: snapshot.board as unknown as JsonObject,
+          latestKanbanEventId: snapshot.board.latestKanbanEventId,
+          unreadCount: snapshot.board.unreadCount,
+          syncedAt,
+        });
+      } catch {
+        this.onHubEvent("kanban.board.synced", {
+          boardId: "primary",
+          latestKanbanEventId: this.latestKanbanEventId,
+          unreadCount: this.unreadKanbanCount,
+          syncedAt,
+        });
+      }
+    } catch (err) {
+      console.warn(
+        "[hermes-sidecar] Failed to emit kanban.board.synced:",
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  }
+
   // ---- Inbound Hermes Event Handlers ----
 
   private handleGatewayNotification(notification: HermesGatewayNotification): void {
-    const { type, sessionId, payload } = notification;
-    if (sessionId === undefined || sessionId.length === 0) {
-      return;
-    }
-
-    const nowIso = new Date(this.now()).toISOString();
-
-    if (type === "message.start") {
-      const turnId = typeof payload.turn_id === "string" ? payload.turn_id : undefined;
-      this.updateCachedSessionStatus(sessionId, "running", nowIso);
-      this.onHubEvent("mind.turn.started", {
-        sessionId,
-        ...(turnId !== undefined ? { turnId } : {}),
-        startedAt: nowIso,
-      });
-      return;
-    }
-
-    if (type === "message.delta") {
-      if (typeof payload.text !== "string" || payload.text.length === 0) {
+    try {
+      const { type, sessionId: rawSessionId, payload } = notification;
+      if (rawSessionId === undefined || rawSessionId.length === 0) {
         return;
       }
-      const deltaPayload = mindMessageDeltaPayloadSchema.parse({
-        sessionId,
-        ...(typeof payload.turn_id === "string" ? { turnId: payload.turn_id } : {}),
-        delta: payload.text,
-        ...(typeof payload.segment === "number" ? { segment: payload.segment } : {}),
-        ...(typeof payload.offset === "number" ? { offset: payload.offset } : {}),
-      });
-      this.onMindEphemeral(sessionId, "mind.message.delta", deltaPayload as unknown as JsonObject);
-      return;
-    }
 
-    if (type === "reasoning.delta" || type === "thinking.delta") {
-      const delta =
-        typeof payload.text === "string"
-          ? payload.text
-          : typeof payload.delta === "string"
-            ? payload.delta
-            : "";
-      if (delta.length === 0) {
+      const sessionId = this.resolveStoredSessionId(rawSessionId, payload);
+      const nowIso = new Date(this.now()).toISOString();
+
+      if (type === "message.start") {
+        const turnId = typeof payload.turn_id === "string" ? payload.turn_id : undefined;
+        this.updateCachedSessionStatus(sessionId, "running", nowIso);
+        this.onHubEvent("mind.turn.started", {
+          sessionId,
+          ...(turnId !== undefined ? { turnId } : {}),
+          startedAt: nowIso,
+        });
         return;
       }
-      const deltaPayload = mindReasoningDeltaPayloadSchema.parse({
-        sessionId,
-        ...(typeof payload.turn_id === "string" ? { turnId: payload.turn_id } : {}),
-        delta,
-      });
-      this.onMindEphemeral(
-        sessionId,
-        "mind.reasoning.delta",
-        deltaPayload as unknown as JsonObject,
-      );
-      return;
-    }
 
-    if (
-      type === "tool.start" ||
-      type === "tool.generating" ||
-      type === "tool.progress" ||
-      type === "tool.complete"
-    ) {
-      const toolName = String(payload.tool_name ?? payload.name ?? payload.tool ?? "tool");
-      const toolCallId =
-        typeof payload.tool_call_id === "string"
-          ? payload.tool_call_id
-          : typeof payload.id === "string"
-            ? payload.id
+      if (type === "message.delta") {
+        if (typeof payload.text !== "string" || payload.text.length === 0) {
+          return;
+        }
+        const turnId =
+          typeof payload.turn_id === "string" && payload.turn_id.length > 0
+            ? payload.turn_id
             : undefined;
-      const summary =
-        typeof payload.summary === "string"
-          ? payload.summary
-          : typeof payload.message === "string"
-            ? payload.message
+        const segment =
+          typeof payload.segment === "number" &&
+          Number.isInteger(payload.segment) &&
+          payload.segment >= 0
+            ? payload.segment
             : undefined;
-      const status =
+        const offset =
+          typeof payload.offset === "number" &&
+          Number.isInteger(payload.offset) &&
+          payload.offset >= 0
+            ? payload.offset
+            : undefined;
+        this.deltaCoalescer.push({
+          sessionId,
+          ...(turnId !== undefined ? { turnId } : {}),
+          type: "mind.message.delta",
+          delta: payload.text,
+          ...(segment !== undefined ? { segment } : {}),
+          ...(offset !== undefined ? { offset } : {}),
+        });
+        return;
+      }
+
+      if (type === "reasoning.delta" || type === "thinking.delta") {
+        const delta =
+          typeof payload.text === "string"
+            ? payload.text
+            : typeof payload.delta === "string"
+              ? payload.delta
+              : "";
+        if (delta.length === 0) {
+          return;
+        }
+        const turnId =
+          typeof payload.turn_id === "string" && payload.turn_id.length > 0
+            ? payload.turn_id
+            : undefined;
+        this.deltaCoalescer.push({
+          sessionId,
+          ...(turnId !== undefined ? { turnId } : {}),
+          type: "mind.reasoning.delta",
+          delta,
+        });
+        return;
+      }
+
+      if (
+        type === "tool.start" ||
+        type === "tool.generating" ||
+        type === "tool.progress" ||
         type === "tool.complete"
-          ? "complete"
-          : type === "tool.start"
-            ? "started"
-            : type === "tool.generating"
-              ? "generating"
-              : "running";
+      ) {
+        this.deltaCoalescer.flushSession(sessionId);
+        const toolName = String(payload.tool_name ?? payload.name ?? payload.tool ?? "tool");
+        const toolCallId =
+          typeof payload.tool_call_id === "string" && payload.tool_call_id.length > 0
+            ? payload.tool_call_id
+            : typeof payload.id === "string" && payload.id.length > 0
+              ? payload.id
+              : undefined;
+        const summary =
+          typeof payload.summary === "string"
+            ? payload.summary
+            : typeof payload.message === "string"
+              ? payload.message
+              : undefined;
+        const status =
+          type === "tool.complete"
+            ? "complete"
+            : type === "tool.start"
+              ? "started"
+              : type === "tool.generating"
+                ? "generating"
+                : "running";
 
-      const progressPayload = mindToolProgressPayloadSchema.parse({
-        sessionId,
-        ...(typeof payload.turn_id === "string" ? { turnId: payload.turn_id } : {}),
-        ...(toolCallId !== undefined ? { toolCallId } : {}),
-        toolName,
-        status,
-        ...(summary !== undefined ? { summary } : {}),
-      });
-      this.onMindEphemeral(
-        sessionId,
-        "mind.tool.progress",
-        progressPayload as unknown as JsonObject,
-      );
-      return;
-    }
-
-    if (type === "status.update") {
-      this.onMindEphemeral(sessionId, "mind.status.update", {
-        sessionId,
-        ...(typeof payload.kind === "string" ? { kind: payload.kind } : {}),
-        ...(typeof payload.message === "string" ? { message: payload.message } : {}),
-      });
-      return;
-    }
-
-    if (type === "message.complete") {
-      const text = typeof payload.text === "string" ? payload.text : "";
-      const reasoning = typeof payload.reasoning === "string" ? payload.reasoning : undefined;
-      const status = normalizeMindTurnStatus(payload.status ?? "complete");
-      const turnId = typeof payload.turn_id === "string" ? payload.turn_id : undefined;
-      const error = typeof payload.error === "string" ? payload.error : undefined;
-
-      const message = mindMessageSchema.parse({
-        messageId:
-          typeof payload.message_id === "string" ? payload.message_id : `msg-${randomUUID()}`,
-        sessionId,
-        role: "assistant",
-        text,
-        ...(reasoning !== undefined ? { reasoning } : {}),
-        status,
-        ...(turnId !== undefined ? { turnId } : {}),
-        createdAt: nowIso,
-      });
-
-      const completed = mindTurnCompletedPayloadSchema.parse({
-        sessionId,
-        ...(turnId !== undefined ? { turnId } : {}),
-        status,
-        text,
-        ...(reasoning !== undefined ? { reasoning } : {}),
-        ...(error !== undefined ? { error } : {}),
-        message,
-      });
-
-      this.updateCachedSessionStatus(sessionId, status === "error" ? "error" : "idle", nowIso, 1);
-      this.onHubEvent("mind.turn.completed", completed as unknown as JsonObject);
-      return;
-    }
-
-    if (type === "session.title" && typeof payload.title === "string") {
-      const existing = this.sessionCache.get(sessionId);
-      const updated = this.buildMindSession({
-        sessionId,
-        title: payload.title,
-        status: existing?.status ?? "idle",
-        messageCount: existing?.messageCount ?? 0,
-        ...(existing?.model !== undefined ? { model: existing.model } : {}),
-        ...(existing?.provider !== undefined ? { provider: existing.provider } : {}),
-        ...(existing?.reasoningEffort !== undefined
-          ? { reasoningEffort: existing.reasoningEffort }
-          : {}),
-        createdAt: existing?.createdAt ?? nowIso,
-        updatedAt: nowIso,
-      });
-      this.sessionCache.set(sessionId, updated);
-      this.onHubEvent(
-        "mind.session.updated",
-        mindSessionUpdatedPayloadSchema.parse({ session: updated }) as unknown as JsonObject,
-      );
-      return;
-    }
-
-    if (
-      type === "turn.unknown" ||
-      type === "admission.unknown" ||
-      type === "session.reclaimed" ||
-      payload.status === "unknown"
-    ) {
-      const unknownTurn = this.parseUnknownTurn(sessionId, payload, nowIso);
-      if (unknownTurn !== null) {
-        this.unknownTurns.set(sessionId, unknownTurn);
-        this.updateCachedSessionStatus(sessionId, "unknown_turn", nowIso);
-        this.onHubEvent(
-          "mind.turn.unknown",
-          mindTurnUnknownPayloadSchema.parse({ unknownTurn }) as unknown as JsonObject,
+        const parsedProgress = mindToolProgressPayloadSchema.safeParse({
+          sessionId,
+          ...(typeof payload.turn_id === "string" && payload.turn_id.length > 0
+            ? { turnId: payload.turn_id }
+            : {}),
+          ...(toolCallId !== undefined ? { toolCallId } : {}),
+          toolName: toolName.length > 0 ? toolName : "tool",
+          status,
+          ...(summary !== undefined ? { summary } : {}),
+        });
+        if (!parsedProgress.success) {
+          console.warn("[hermes-sidecar] Ignoring malformed tool progress notification");
+          return;
+        }
+        this.onMindEphemeral(
+          sessionId,
+          "mind.tool.progress",
+          parsedProgress.data as unknown as JsonObject,
         );
+        return;
       }
+
+      if (type === "status.update") {
+        this.onMindEphemeral(sessionId, "mind.status.update", {
+          sessionId,
+          ...(typeof payload.kind === "string" ? { kind: payload.kind } : {}),
+          ...(typeof payload.message === "string" ? { message: payload.message } : {}),
+        });
+        return;
+      }
+
+      if (type === "message.complete") {
+        // Flush any buffered deltas strictly BEFORE emitting mind.turn.completed.
+        this.deltaCoalescer.flushSession(sessionId);
+
+        const text = typeof payload.text === "string" ? payload.text : "";
+        const reasoning = typeof payload.reasoning === "string" ? payload.reasoning : undefined;
+        const status = normalizeMindTurnStatus(payload.status ?? "complete");
+        const turnId =
+          typeof payload.turn_id === "string" && payload.turn_id.length > 0
+            ? payload.turn_id
+            : undefined;
+        const error = typeof payload.error === "string" ? payload.error : undefined;
+
+        const parsedMessage = mindMessageSchema.safeParse({
+          messageId:
+            typeof payload.message_id === "string" && payload.message_id.length > 0
+              ? payload.message_id
+              : `msg-${randomUUID()}`,
+          sessionId,
+          role: "assistant",
+          text,
+          ...(reasoning !== undefined ? { reasoning } : {}),
+          status,
+          ...(turnId !== undefined ? { turnId } : {}),
+          createdAt: nowIso,
+        });
+        if (!parsedMessage.success) {
+          console.warn("[hermes-sidecar] Ignoring malformed message.complete message payload");
+          return;
+        }
+
+        const parsedCompleted = mindTurnCompletedPayloadSchema.safeParse({
+          sessionId,
+          ...(turnId !== undefined ? { turnId } : {}),
+          status,
+          text,
+          ...(reasoning !== undefined ? { reasoning } : {}),
+          ...(error !== undefined ? { error } : {}),
+          message: parsedMessage.data,
+        });
+        if (!parsedCompleted.success) {
+          console.warn("[hermes-sidecar] Ignoring malformed message.complete payload");
+          return;
+        }
+
+        this.updateCachedSessionStatus(sessionId, status === "error" ? "error" : "idle", nowIso, 1);
+        this.onHubEvent("mind.turn.completed", parsedCompleted.data as unknown as JsonObject);
+        return;
+      }
+
+      if (type === "error") {
+        this.deltaCoalescer.flushSession(sessionId);
+        this.updateCachedSessionStatus(sessionId, "error", nowIso);
+        return;
+      }
+
+      if (type === "session.title" && typeof payload.title === "string") {
+        const existing = this.sessionCache.get(sessionId);
+        const updated = this.buildMindSession({
+          sessionId,
+          title: payload.title,
+          status: existing?.status ?? "idle",
+          messageCount: existing?.messageCount ?? 0,
+          ...(existing?.model !== undefined ? { model: existing.model } : {}),
+          ...(existing?.provider !== undefined ? { provider: existing.provider } : {}),
+          ...(existing?.reasoningEffort !== undefined
+            ? { reasoningEffort: existing.reasoningEffort }
+            : {}),
+          createdAt: existing?.createdAt ?? nowIso,
+          updatedAt: nowIso,
+        });
+        this.sessionCache.set(sessionId, updated);
+        const parsedUpdated = mindSessionUpdatedPayloadSchema.safeParse({ session: updated });
+        if (parsedUpdated.success) {
+          this.onHubEvent("mind.session.updated", parsedUpdated.data as unknown as JsonObject);
+        }
+        return;
+      }
+
+      if (type === "session.reclaimed") {
+        this.deltaCoalescer.flushSession(sessionId);
+        this.clearLiveSession(sessionId);
+        const unknownTurn = this.parseUnknownTurn(sessionId, payload, nowIso);
+        if (unknownTurn !== null) {
+          this.recordUnknownTurn(sessionId, unknownTurn, nowIso, true);
+        }
+        return;
+      }
+
+      if (type === "prompt.receipt") {
+        if (payload.status === "unknown") {
+          this.deltaCoalescer.flushSession(sessionId);
+          const unknownTurn = this.parseUnknownTurn(sessionId, payload, nowIso);
+          if (unknownTurn !== null) {
+            this.recordUnknownTurn(sessionId, unknownTurn, nowIso, true);
+          }
+          return;
+        }
+        if (payload.status === "terminal") {
+          const existingUnknown = this.unknownTurns.get(sessionId);
+          if (
+            existingUnknown !== undefined &&
+            typeof payload.admission_id === "string" &&
+            existingUnknown.admissionId === payload.admission_id
+          ) {
+            this.unknownTurns.delete(sessionId);
+            this.updateCachedSessionStatus(sessionId, "idle", nowIso);
+          }
+        }
+        return;
+      }
+
+      if (type === "turn.unknown" || type === "admission.unknown" || payload.status === "unknown") {
+        this.deltaCoalescer.flushSession(sessionId);
+        const unknownTurn = this.parseUnknownTurn(sessionId, payload, nowIso);
+        if (unknownTurn !== null) {
+          this.recordUnknownTurn(sessionId, unknownTurn, nowIso, true);
+        }
+      }
+    } catch (err) {
+      console.warn(
+        "[hermes-sidecar] Ignoring malformed gateway notification:",
+        err instanceof Error ? err.message : String(err),
+      );
     }
   }
 
   private async handleKanbanWsEvent(ev: HermesRawKanbanEvent): Promise<void> {
-    if (ev.id !== undefined) {
-      this.latestKanbanEventId = Math.max(this.latestKanbanEventId, ev.id);
-    }
-    this.unreadKanbanCount += 1;
+    try {
+      if (ev.id !== undefined) {
+        this.latestKanbanEventId = Math.max(this.latestKanbanEventId, ev.id);
+      }
+      this.unreadKanbanCount += 1;
 
-    if (ev.kind === "deleted") {
-      this.store.deleteLinksForTask(ev.taskId);
-      this.onHubEvent(
-        "kanban.task.deleted",
-        kanbanTaskDeletedPayloadSchema.parse({
+      if (ev.kind === "deleted") {
+        this.store.deleteLinksForTask(ev.taskId);
+        const parsedDeleted = kanbanTaskDeletedPayloadSchema.safeParse({
           taskId: ev.taskId,
           ...(ev.id !== undefined ? { kanbanEventId: ev.id } : {}),
           unreadCount: this.unreadKanbanCount,
-        }) as unknown as JsonObject,
-      );
-      return;
-    }
+        });
+        if (!parsedDeleted.success) {
+          console.warn("[hermes-sidecar] Ignoring malformed kanban.task.deleted event");
+          return;
+        }
+        this.onHubEvent("kanban.task.deleted", parsedDeleted.data as unknown as JsonObject);
+        return;
+      }
 
-    let task: KanbanTask;
-    try {
-      const kb = this.supervisor.getKanbanBridge();
-      task = await kb.getTask(ev.taskId, this.store.listLinkedMindSessionIds(ev.taskId));
-    } catch {
-      return;
-    }
+      let task: KanbanTask;
+      try {
+        const kb = this.supervisor.getKanbanBridge();
+        task = await kb.getTask(ev.taskId, this.store.listLinkedMindSessionIds(ev.taskId));
+      } catch {
+        return;
+      }
 
-    const hubEventType: HubEventType =
-      ev.kind === "created"
-        ? "kanban.task.created"
-        : ev.kind === "commented"
-          ? "kanban.task.commented"
-          : ev.kind === "unblocked"
-            ? "kanban.task.unblocked"
-            : "kanban.task.updated";
+      const hubEventType: HubEventType =
+        ev.kind === "created"
+          ? "kanban.task.created"
+          : ev.kind === "commented"
+            ? "kanban.task.commented"
+            : ev.kind === "unblocked"
+              ? "kanban.task.unblocked"
+              : "kanban.task.updated";
 
-    const reason =
-      typeof ev.payload.reason === "string" && ev.payload.reason.length > 0
-        ? ev.payload.reason
-        : undefined;
+      const reason =
+        typeof ev.payload.reason === "string" && ev.payload.reason.length > 0
+          ? ev.payload.reason
+          : undefined;
 
-    this.onHubEvent(
-      hubEventType,
-      kanbanTaskEventPayloadSchema.parse({
+      const parsedTaskEvent = kanbanTaskEventPayloadSchema.safeParse({
         task,
         ...(ev.id !== undefined ? { kanbanEventId: ev.id } : {}),
         ...(reason !== undefined ? { reason } : {}),
         unreadCount: this.unreadKanbanCount,
-      }) as unknown as JsonObject,
-    );
+      });
+      if (!parsedTaskEvent.success) {
+        console.warn("[hermes-sidecar] Ignoring malformed kanban task event");
+        return;
+      }
+
+      this.onHubEvent(hubEventType, parsedTaskEvent.data as unknown as JsonObject);
+    } catch (err) {
+      console.warn(
+        "[hermes-sidecar] Ignoring malformed Kanban WS event:",
+        err instanceof Error ? err.message : String(err),
+      );
+    }
   }
 
   private normalizeSessionRow(row: Record<string, unknown>, nowIso: string): MindSession {
@@ -1168,24 +1543,73 @@ export class HermesSidecarService {
     if (admissionId.length === 0 || executionGeneration === null) {
       return null;
     }
-    return mindUnknownTurnSchema.parse({
+    const parsed = mindUnknownTurnSchema.safeParse({
       sessionId,
       admissionId,
       executionGeneration,
-      ...(typeof raw.sequence === "number" && raw.sequence >= 0 ? { sequence: raw.sequence } : {}),
-      ...(typeof raw.authority_epoch === "number" && raw.authority_epoch >= 0
+      ...(typeof raw.sequence === "number" && Number.isInteger(raw.sequence) && raw.sequence >= 0
+        ? { sequence: raw.sequence }
+        : {}),
+      ...(typeof raw.authority_epoch === "number" &&
+      Number.isInteger(raw.authority_epoch) &&
+      raw.authority_epoch >= 0
         ? { authorityEpoch: raw.authority_epoch }
         : {}),
       ...(typeof raw.reason === "string" ? { reason: raw.reason } : {}),
       detectedAt: nowIso,
     });
+    return parsed.success ? parsed.data : null;
+  }
+
+  private recordUnknownTurn(
+    sessionId: string,
+    unknownTurn: MindUnknownTurn,
+    nowIso: string,
+    emitEvent: boolean,
+  ): void {
+    const previous = this.unknownTurns.get(sessionId);
+    const isNew =
+      previous === undefined ||
+      previous.admissionId !== unknownTurn.admissionId ||
+      previous.executionGeneration !== unknownTurn.executionGeneration;
+    this.unknownTurns.set(sessionId, unknownTurn);
+    this.updateCachedSessionStatus(sessionId, "unknown_turn", nowIso);
+    if (emitEvent && isNew) {
+      const parsedPayload = mindTurnUnknownPayloadSchema.safeParse({ unknownTurn });
+      if (parsedPayload.success) {
+        this.onHubEvent("mind.turn.unknown", parsedPayload.data as unknown as JsonObject);
+      }
+    }
   }
 
   private extractUnknownTurnFromRaw(
     sessionId: string,
     raw: Record<string, unknown>,
     nowIso: string,
+    emitEvent = false,
   ): void {
+    // Primary Hermes v1.0.0 contract: CanonicalSnapshot.pending (array of CanonicalPendingAdmission)
+    if (Array.isArray(raw.pending)) {
+      const unknownEntry = raw.pending.find(
+        (item): item is Record<string, unknown> =>
+          typeof item === "object" &&
+          item !== null &&
+          (item as Record<string, unknown>).status === "unknown",
+      );
+      if (unknownEntry !== undefined) {
+        const parsed = this.parseUnknownTurn(sessionId, unknownEntry, nowIso);
+        if (parsed !== null) {
+          this.recordUnknownTurn(sessionId, parsed, nowIso, emitEvent);
+        }
+        return;
+      }
+      // Snapshot explicitly carried `pending` with no unknown entries: clear any stale unknown turn
+      if (this.unknownTurns.has(sessionId)) {
+        this.unknownTurns.delete(sessionId);
+      }
+    }
+
+    // Legacy / fallback fields if provided
     const candidate =
       typeof raw.unknown_admission === "object" && raw.unknown_admission !== null
         ? (raw.unknown_admission as Record<string, unknown>)
@@ -1195,7 +1619,7 @@ export class HermesSidecarService {
     if (candidate !== null) {
       const parsed = this.parseUnknownTurn(sessionId, candidate, nowIso);
       if (parsed !== null) {
-        this.unknownTurns.set(sessionId, parsed);
+        this.recordUnknownTurn(sessionId, parsed, nowIso, emitEvent);
       }
     }
   }
@@ -1245,9 +1669,9 @@ export class HermesSidecarService {
       updatedAt: nowIso,
     });
     this.sessionCache.set(sessionId, updated);
-    this.onHubEvent(
-      "mind.session.updated",
-      mindSessionUpdatedPayloadSchema.parse({ session: updated }) as unknown as JsonObject,
-    );
+    const parsedPayload = mindSessionUpdatedPayloadSchema.safeParse({ session: updated });
+    if (parsedPayload.success) {
+      this.onHubEvent("mind.session.updated", parsedPayload.data as unknown as JsonObject);
+    }
   }
 }

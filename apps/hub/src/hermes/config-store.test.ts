@@ -1,9 +1,22 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isKotoTransportError } from "@koto/transport";
 import { afterEach, describe, expect, it } from "vitest";
-import { assertUserConfigurableKey, HermesConfigStore, maskApiKey } from "./config-store.ts";
+import {
+  assertUserConfigurableKey,
+  atomicWriteFile,
+  HermesConfigStore,
+  maskApiKey,
+} from "./config-store.ts";
 
 describe("HermesConfigStore", () => {
   const dirs: string[] = [];
@@ -124,5 +137,99 @@ describe("HermesConfigStore", () => {
     expect(() => assertUserConfigurableKey("model.default")).not.toThrow();
     expect(maskApiKey("short")).toBe("****");
     expect(maskApiKey("sk-1234567890abcd")).toBe("sk-1****abcd");
+  });
+
+  it("round-trips escaped double-quoted .env values without corrupting escapes", () => {
+    const home = createTempHome();
+    const store = new HermesConfigStore({ hermesHome: home });
+    const trickyKey = 'sk-key with "quotes" \\ #hash-end99';
+
+    store.updateSettings({
+      provider: "openai",
+      apiKey: trickyKey,
+    });
+
+    // Updating an unrelated provider re-reads and re-serializes .env; original value must stay intact
+    store.updateSettings({
+      apiKeyProvider: "anthropic",
+      apiKey: "sk-ant-second-1234",
+    });
+
+    const rawEnv = readFileSync(store.dotEnvPath, "utf8");
+    expect(rawEnv).toContain(`OPENAI_API_KEY=${JSON.stringify(trickyKey)}`);
+
+    const settings = store.getSettings();
+    expect(settings.apiKeyMasked).toBe(maskApiKey(trickyKey));
+  });
+
+  it("handles whitespace around ':' and preserves unknown keys and comments in config.yaml", () => {
+    const home = createTempHome();
+    const store = new HermesConfigStore({ hermesHome: home });
+
+    // Case 1: inline `model : val` with whitespace before ':'
+    writeFileSync(
+      store.configYamlPath,
+      [
+        "# Top-level user comment",
+        "model : claude-opus-4-1 # inline comment",
+        "",
+        "memory:",
+        "  enabled: true",
+      ].join("\n"),
+      "utf8",
+    );
+    expect(store.getSettings().model).toBe("claude-opus-4-1");
+
+    // Case 2: nested model block with unknown sub-keys, nested list, and comments
+    writeFileSync(
+      store.configYamlPath,
+      [
+        "# User config header",
+        "model:",
+        "  # Keep this model comment",
+        "  default : claude-sonnet-4-6 # preferred",
+        "  provider : anthropic",
+        "  temperature: 0.25",
+        "  fallback_models:",
+        "    - gpt-4o",
+        "",
+        "# Other user section",
+        "terminal:",
+        "  shell: /bin/zsh",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const before = store.getSettings();
+    expect(before.model).toBe("claude-sonnet-4-6");
+    expect(before.provider).toBe("anthropic");
+
+    store.updateSettings({
+      model: "claude-opus-4-6",
+      reasoningEffort: "high",
+    });
+
+    const savedYaml = readFileSync(store.configYamlPath, "utf8");
+    expect(savedYaml).toContain('default: "claude-opus-4-6"');
+    expect(savedYaml).toContain('provider: "anthropic"');
+    expect(savedYaml).toContain('reasoning_effort: "high"');
+    expect(savedYaml).toContain("# Keep this model comment");
+    expect(savedYaml).toContain("temperature: 0.25");
+    expect(savedYaml).toContain("fallback_models:");
+    expect(savedYaml).toContain("    - gpt-4o");
+    expect(savedYaml).toContain("# User config header");
+    expect(savedYaml).toContain("# Other user section");
+    expect(savedYaml).toContain("terminal:");
+    expect(savedYaml).toContain("  shell: /bin/zsh");
+  });
+
+  it("cleans up .tmp.* files if atomicWriteFile fails during rename", () => {
+    const home = createTempHome();
+    const blockingDir = join(home, "target-is-dir");
+    mkdirSync(blockingDir);
+
+    expect(() => atomicWriteFile(blockingDir, "secret-content", 0o600)).toThrow();
+    const leftoverTmp = readdirSync(home).filter((name) => name.includes(".tmp."));
+    expect(leftoverTmp).toHaveLength(0);
   });
 });

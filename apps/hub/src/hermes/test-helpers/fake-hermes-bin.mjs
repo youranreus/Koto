@@ -19,7 +19,10 @@ import { fileURLToPath } from "node:url";
 const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const HERMES_HOME = process.env.HERMES_HOME;
 const HERMES_MANAGED_DIR = process.env.HERMES_MANAGED_DIR;
-const GATEWAY_SOCK = process.env.HERMES_GATEWAY_SOCK || join(HERMES_HOME || ".", "gateway.sock");
+const GATEWAY_SOCK =
+  process.env.HERMES_GATEWAY_SOCK ||
+  process.env.HERMES_GATEWAY_SOCKET ||
+  join(HERMES_HOME || ".", "gateway.sock");
 
 function fail(msg) {
   process.stderr.write(`${msg}\n`);
@@ -219,23 +222,82 @@ function runGatewayServer() {
   const loadState = () => {
     if (existsSync(stateFile)) {
       try {
-        return JSON.parse(readFileSync(stateFile, "utf8"));
+        const parsed = JSON.parse(readFileSync(stateFile, "utf8"));
+        return {
+          sessions: parsed.sessions || {},
+          tasks: parsed.tasks || {},
+          latestKanbanEventId: parsed.latestKanbanEventId || 0,
+          configUpdates: Array.isArray(parsed.configUpdates) ? parsed.configUpdates : [],
+          resumeCalls: Array.isArray(parsed.resumeCalls) ? parsed.resumeCalls : [],
+          closeCalls: Array.isArray(parsed.closeCalls) ? parsed.closeCalls : [],
+          lastChildEnvKeys: [],
+        };
       } catch {
         // fallback
       }
     }
-    return { sessions: {}, tasks: {}, latestKanbanEventId: 0, configUpdates: [] };
+    return {
+      sessions: {},
+      tasks: {},
+      latestKanbanEventId: 0,
+      configUpdates: [],
+      resumeCalls: [],
+      closeCalls: [],
+      lastChildEnvKeys: [],
+    };
   };
   const state = loadState();
+  // Record observed child env keys on startup for env-isolation verification.
+  state.lastChildEnvKeys = Object.keys(process.env).sort();
+  // Real Hermes crash recovery: any in-flight `started` admission persisted before an unclean
+  // shutdown becomes `status: "unknown"` in CanonicalSnapshot.pending after restart.
+  for (const s of Object.values(state.sessions)) {
+    if (!Array.isArray(s.pending)) {
+      s.pending = [];
+    }
+    for (const adm of s.pending) {
+      if (adm.status === "started") {
+        adm.status = "unknown";
+        adm.reason = "owner restarted mid-turn";
+      }
+    }
+    s.running = false;
+  }
   const saveState = () => {
     writeFileSync(stateFile, JSON.stringify(state, null, 2), "utf8");
   };
+  saveState();
 
   const instanceId = `fake-inst-${randomBytes(4).toString("hex")}`;
   const tickets = new Map(); // token -> { purpose, expiresAt }
   const interactiveClients = new Set();
   const kanbanEventClients = new Set();
-  const runningTurns = new Map(); // sessionId -> { timer }
+  const runningTurns = new Map(); // storedSessionId -> { timer, turnId, admissionId }
+  // Ephemeral runtime live sessions (NOT persisted across gateway restarts).
+  const liveSessions = new Map(); // liveSessionId -> storedSessionId
+  const storedToLive = new Map(); // storedSessionId -> liveSessionId
+
+  const buildCanonicalSnapshot = (s, liveId) => ({
+    session_id: liveId,
+    stored_session_id: s.stored_session_id,
+    messages: s.messages,
+    message_count: s.messages.length,
+    running: Boolean(s.running),
+    authority_epoch: 1,
+    replay_epoch: instanceId,
+    last_sequence: s.last_sequence || 0,
+    subscription_id: `sub-${randomBytes(4).toString("hex")}`,
+    revision: s.revision || 1,
+    execution_generation: s.execution_generation || 1,
+    pending: Array.isArray(s.pending) ? s.pending : [],
+    prompts: [],
+    info: {
+      title: s.title,
+      model: s.model,
+      provider: s.provider,
+      reasoning_effort: s.reasoning_effort,
+    },
+  });
 
   const mintTicket = (purpose) => {
     const token = `${purpose}-${randomBytes(12).toString("hex")}`;
@@ -560,19 +622,21 @@ function runGatewayServer() {
         }
 
         if (method === "session.create") {
-          const sid = `mind-${randomBytes(4).toString("hex")}`;
+          const storedId = `mind-${randomBytes(4).toString("hex")}`;
+          const liveId = `live-${randomBytes(6).toString("hex")}`;
           const nowIso = new Date().toISOString();
           const seedMsgs = Array.isArray(params.messages)
             ? params.messages.map((m, idx) => ({
-                id: `${sid}-seed-${idx + 1}`,
+                id: `${storedId}-seed-${idx + 1}`,
                 role: m.role || "system",
                 content: m.content ?? m.text ?? "",
                 timestamp: nowIso,
               }))
             : [];
           const session = {
-            session_id: sid,
-            id: sid,
+            stored_session_id: storedId,
+            session_id: storedId,
+            id: storedId,
             title: params.title || "Mind Session",
             model: params.model || "claude-sonnet-4-6",
             provider: params.provider || "anthropic",
@@ -580,30 +644,69 @@ function runGatewayServer() {
             started_at: nowIso,
             updated_at: nowIso,
             running: false,
+            last_sequence: 0,
+            revision: 1,
+            execution_generation: 1,
             messages: seedMsgs,
-            unknown_admission: null,
+            pending: [],
           };
-          state.sessions[sid] = session;
+          state.sessions[storedId] = session;
+          liveSessions.set(liveId, storedId);
+          storedToLive.set(storedId, liveId);
           saveState();
-          reply({
-            session_id: sid,
-            stored_session_id: sid,
-            message_count: seedMsgs.length,
-            messages: seedMsgs,
-            info: {
-              title: session.title,
-              model: session.model,
-              provider: session.provider,
-              reasoning_effort: session.reasoning_effort,
-            },
-          });
+          reply(buildCanonicalSnapshot(session, liveId));
+          return;
+        }
+
+        if (method === "session.resume") {
+          const storedId = String(params.session_id || "");
+          const s = state.sessions[storedId];
+          if (!s) {
+            replyErr(4004, `Stored session not found: ${storedId}`);
+            return;
+          }
+          let liveId = storedToLive.get(storedId);
+          if (!liveId) {
+            liveId = `live-${randomBytes(6).toString("hex")}`;
+            liveSessions.set(liveId, storedId);
+            storedToLive.set(storedId, liveId);
+          }
+          state.resumeCalls.push({ storedId, liveId });
+          saveState();
+          reply(buildCanonicalSnapshot(s, liveId));
+          return;
+        }
+
+        if (method === "session.close") {
+          const liveId = String(params.session_id || "");
+          const storedId = liveSessions.get(liveId);
+          if (!storedId) {
+            replyErr(4004, `Live session not found: ${liveId}`);
+            return;
+          }
+          liveSessions.delete(liveId);
+          if (storedToLive.get(storedId) === liveId) {
+            storedToLive.delete(storedId);
+          }
+          const active = runningTurns.get(storedId);
+          if (active) {
+            clearTimeout(active.timer);
+            runningTurns.delete(storedId);
+          }
+          const s = state.sessions[storedId];
+          if (s) {
+            s.running = false;
+          }
+          state.closeCalls.push({ liveId, storedId });
+          saveState();
+          reply({ closed: true, messages: [] });
           return;
         }
 
         if (method === "session.list") {
           const sessions = Object.values(state.sessions).map((s) => ({
-            session_id: s.session_id,
-            id: s.id,
+            session_id: s.stored_session_id || s.session_id,
+            id: s.stored_session_id || s.id,
             title: s.title,
             started_at: s.started_at,
             updated_at: s.updated_at,
@@ -612,7 +715,6 @@ function runGatewayServer() {
             model: s.model,
             provider: s.provider,
             reasoning_effort: s.reasoning_effort,
-            ...(s.unknown_admission ? { unknown_admission: s.unknown_admission } : {}),
           }));
           reply({ sessions });
           return;
@@ -627,54 +729,66 @@ function runGatewayServer() {
           reply({
             count: s.messages.length,
             messages: s.messages,
-            ...(s.unknown_admission ? { unknown_admission: s.unknown_admission } : {}),
           });
           return;
         }
 
         if (method === "session.title") {
-          const s = state.sessions[params.session_id];
+          const liveId = String(params.session_id || "");
+          const storedId = liveSessions.get(liveId);
+          const s = storedId ? state.sessions[storedId] : null;
           if (!s) {
-            replyErr(4004, `Session not found: ${params.session_id}`);
+            replyErr(4004, `Live session not found: ${liveId}; call session.resume first`);
             return;
           }
           s.title = params.title || s.title;
+          s.revision = (s.revision || 1) + 1;
           s.updated_at = new Date().toISOString();
           saveState();
-          broadcastInteractiveEvent("session.title", s.session_id, {
-            session_id: s.session_id,
+          // Per OpenRPC spec, session.title notification carries the stored session key.
+          broadcastInteractiveEvent("session.title", s.stored_session_id, {
+            session_id: s.stored_session_id,
             title: s.title,
           });
-          reply({ title: s.title, session_key: s.session_id });
+          reply({ title: s.title, session_key: s.stored_session_id });
           return;
         }
 
         if (method === "session.delete") {
-          const s = state.sessions[params.session_id];
+          const storedId = String(params.session_id || "");
+          const s = state.sessions[storedId];
           if (!s) {
-            replyErr(4004, `Session not found: ${params.session_id}`);
+            replyErr(4004, `Session not found: ${storedId}`);
             return;
           }
-          delete state.sessions[params.session_id];
+          // Hermes v1.0.0 strictly refuses session.delete while the session is live here.
+          if (storedToLive.has(storedId)) {
+            replyErr(4009, `Session ${storedId} is currently live; call session.close first`);
+            return;
+          }
+          delete state.sessions[storedId];
           saveState();
-          reply({ deleted: params.session_id });
+          reply({ deleted: storedId });
           return;
         }
 
         if (method === "session.interrupt") {
-          const s = state.sessions[params.session_id];
+          const liveId = String(params.session_id || "");
+          const storedId = liveSessions.get(liveId);
+          const s = storedId ? state.sessions[storedId] : null;
           if (!s) {
-            replyErr(4004, `Session not found: ${params.session_id}`);
+            replyErr(4004, `Live session not found: ${liveId}; call session.resume first`);
             return;
           }
-          const active = runningTurns.get(s.session_id);
+          const active = runningTurns.get(storedId);
           if (active) {
             clearTimeout(active.timer);
-            runningTurns.delete(s.session_id);
+            runningTurns.delete(storedId);
+            s.pending = (s.pending || []).filter((p) => p.admission_id !== active.admissionId);
           }
           s.running = false;
           saveState();
-          broadcastInteractiveEvent("message.complete", s.session_id, {
+          broadcastInteractiveEvent("message.complete", liveId, {
             turn_id: active?.turnId || "turn-interrupted",
             status: "interrupted",
             text: "",
@@ -684,19 +798,23 @@ function runGatewayServer() {
         }
 
         if (method === "prompt.submit") {
-          const s = state.sessions[params.session_id];
+          const liveId = String(params.session_id || "");
+          const storedId = liveSessions.get(liveId);
+          const s = storedId ? state.sessions[storedId] : null;
           if (!s) {
-            replyErr(4004, `Session not found: ${params.session_id}`);
+            replyErr(4004, `Live session not found: ${liveId}; call session.resume first`);
             return;
           }
-          if (s.unknown_admission) {
+          if (Array.isArray(s.pending) && s.pending.some((p) => p.status === "unknown")) {
             replyErr(4009, "Session has unresolved unknown admission; call prompt.resolve_unknown");
             return;
           }
           const text = String(params.text || "");
           const turnId = `turn-${randomUUID().slice(0, 8)}`;
           const admissionId = `adm-${randomUUID().slice(0, 8)}`;
+          const inputId = `inp-${randomUUID().slice(0, 8)}`;
           const nowIso = new Date().toISOString();
+          s.last_sequence = (s.last_sequence || 0) + 1;
           s.messages.push({
             id: `msg-u-${randomBytes(4).toString("hex")}`,
             role: "user",
@@ -712,51 +830,77 @@ function runGatewayServer() {
 
           if (text.includes("[TRIGGER_UNKNOWN]")) {
             s.running = false;
-            s.unknown_admission = {
+            s.execution_generation = 7;
+            const pendingAdmission = {
               admission_id: admissionId,
-              execution_generation: 7,
-              sequence: 3,
-              authority_epoch: 1,
+              ref: { profile_id: HERMES_HOME, session_id: storedId },
+              sequence: s.last_sequence,
               status: "unknown",
+              outcome: null,
+              authority_epoch: 1,
+              execution_generation: 7,
+              input_id: inputId,
+              text,
               reason: "owner restarted mid-turn",
             };
+            s.pending = [...(s.pending || []), pendingAdmission];
             saveState();
             setTimeout(() => {
-              broadcastInteractiveEvent("turn.unknown", s.session_id, s.unknown_admission);
+              broadcastInteractiveEvent("prompt.receipt", liveId, {
+                ...pendingAdmission,
+                session_id: liveId,
+                stored_session_id: storedId,
+              });
             }, 10);
             return;
           }
 
           if (text.includes("[SLOW_TURN]")) {
-            broadcastInteractiveEvent("message.start", s.session_id, { turn_id: turnId });
+            s.execution_generation = (s.execution_generation || 1) + 1;
+            const execGen = s.execution_generation;
+            const startedAdmission = {
+              admission_id: admissionId,
+              ref: { profile_id: HERMES_HOME, session_id: storedId },
+              sequence: s.last_sequence,
+              status: "started",
+              outcome: null,
+              authority_epoch: 1,
+              execution_generation: execGen,
+              input_id: inputId,
+              text,
+            };
+            s.pending = [...(s.pending || []), startedAdmission];
+            saveState();
+            broadcastInteractiveEvent("message.start", liveId, { turn_id: turnId });
             const timer = setTimeout(() => {
-              runningTurns.delete(s.session_id);
+              runningTurns.delete(storedId);
+              s.pending = (s.pending || []).filter((p) => p.admission_id !== admissionId);
               s.running = false;
               saveState();
-              broadcastInteractiveEvent("message.complete", s.session_id, {
+              broadcastInteractiveEvent("message.complete", liveId, {
                 turn_id: turnId,
                 status: "complete",
                 text: "slow complete",
               });
             }, 10_000);
             timer.unref();
-            runningTurns.set(s.session_id, { timer, turnId });
+            runningTurns.set(storedId, { timer, turnId, admissionId });
             return;
           }
 
           setTimeout(() => {
-            broadcastInteractiveEvent("message.start", s.session_id, { turn_id: turnId });
-            broadcastInteractiveEvent("reasoning.delta", s.session_id, {
+            broadcastInteractiveEvent("message.start", liveId, { turn_id: turnId });
+            broadcastInteractiveEvent("reasoning.delta", liveId, {
               turn_id: turnId,
               text: "Thinking about your request...",
             });
-            broadcastInteractiveEvent("message.delta", s.session_id, {
+            broadcastInteractiveEvent("message.delta", liveId, {
               turn_id: turnId,
               text: "Mind reply: ",
               segment: 0,
               offset: 0,
             });
-            broadcastInteractiveEvent("message.delta", s.session_id, {
+            broadcastInteractiveEvent("message.delta", liveId, {
               turn_id: turnId,
               text: text,
               segment: 0,
@@ -774,7 +918,7 @@ function runGatewayServer() {
             s.running = false;
             s.updated_at = new Date().toISOString();
             saveState();
-            broadcastInteractiveEvent("message.complete", s.session_id, {
+            broadcastInteractiveEvent("message.complete", liveId, {
               turn_id: turnId,
               status: "complete",
               text: fullText,
@@ -784,29 +928,61 @@ function runGatewayServer() {
           return;
         }
 
+        if (method === "prompt.receipt") {
+          const liveId = String(params.session_id || "");
+          const storedId = liveSessions.get(liveId);
+          const s = storedId ? state.sessions[storedId] : null;
+          if (!s) {
+            replyErr(4004, `Live session not found: ${liveId}; call session.resume first`);
+            return;
+          }
+          const adm = (s.pending || []).find((p) => p.admission_id === params.admission_id);
+          if (!adm) {
+            replyErr(4004, `Admission not found: ${params.admission_id}`);
+            return;
+          }
+          reply({
+            admission_id: adm.admission_id,
+            ref: adm.ref,
+            sequence: adm.sequence,
+            status: adm.status,
+            outcome: adm.outcome,
+            authority_epoch: adm.authority_epoch,
+            execution_generation: adm.execution_generation,
+          });
+          return;
+        }
+
         if (method === "prompt.resolve_unknown") {
-          const s = state.sessions[params.session_id];
-          if (!s?.unknown_admission) {
+          const liveId = String(params.session_id || "");
+          const storedId = liveSessions.get(liveId);
+          const s = storedId ? state.sessions[storedId] : null;
+          if (!s) {
+            replyErr(4004, `Live session not found: ${liveId}; call session.resume first`);
+            return;
+          }
+          const unknownAdm = (s.pending || []).find((p) => p.status === "unknown");
+          if (!unknownAdm) {
             replyErr(4004, "No unknown admission for session");
             return;
           }
           if (
-            s.unknown_admission.admission_id !== params.admission_id ||
-            s.unknown_admission.execution_generation !== params.execution_generation
+            unknownAdm.admission_id !== params.admission_id ||
+            unknownAdm.execution_generation !== params.execution_generation
           ) {
             replyErr(-32602, "Mismatched admission_id or execution_generation");
             return;
           }
           const resolved = {
-            admission_id: s.unknown_admission.admission_id,
-            ref: { session_id: s.session_id },
-            sequence: s.unknown_admission.sequence,
+            admission_id: unknownAdm.admission_id,
+            ref: { profile_id: HERMES_HOME, session_id: storedId },
+            sequence: unknownAdm.sequence,
             status: "terminal",
             outcome: "resolved_unknown",
-            authority_epoch: s.unknown_admission.authority_epoch,
-            execution_generation: s.unknown_admission.execution_generation,
+            authority_epoch: unknownAdm.authority_epoch,
+            execution_generation: unknownAdm.execution_generation,
           };
-          s.unknown_admission = null;
+          s.pending = (s.pending || []).filter((p) => p.admission_id !== unknownAdm.admission_id);
           saveState();
           reply(resolved);
           return;

@@ -42,6 +42,7 @@ export interface HermesKanbanBridgeOptions {
   readonly endpoint: HermesResolvedEndpoint;
   readonly requestTimeoutMs?: number;
   readonly onKanbanEvent?: (event: HermesRawKanbanEvent) => void;
+  readonly onEventsConnected?: () => void;
   readonly onEventsDisconnect?: (reason: string) => void;
 }
 
@@ -192,6 +193,7 @@ export class HermesKanbanBridge {
   private readonly endpoint: HermesResolvedEndpoint;
   private readonly requestTimeoutMs: number;
   private readonly onKanbanEvent?: (event: HermesRawKanbanEvent) => void;
+  private readonly onEventsConnected?: () => void;
   private readonly onEventsDisconnect?: (reason: string) => void;
 
   private eventsWs: RawWebSocketClient | null = null;
@@ -203,6 +205,9 @@ export class HermesKanbanBridge {
     this.requestTimeoutMs = options.requestTimeoutMs ?? 15_000;
     if (options.onKanbanEvent !== undefined) {
       this.onKanbanEvent = options.onKanbanEvent;
+    }
+    if (options.onEventsConnected !== undefined) {
+      this.onEventsConnected = options.onEventsConnected;
     }
     if (options.onEventsDisconnect !== undefined) {
       this.onEventsDisconnect = options.onEventsDisconnect;
@@ -256,6 +261,12 @@ export class HermesKanbanBridge {
     ws.onError(() => {
       // Handled on close
     });
+
+    try {
+      this.onEventsConnected?.();
+    } catch {
+      // Non-fatal callback error
+    }
   }
 
   closeEvents(): void {
@@ -587,6 +598,22 @@ export class HermesKanbanBridge {
     }
 
     return await new Promise<Record<string, unknown>>((resolve, reject) => {
+      let settled = false;
+      const resolveOnce = (value: Record<string, unknown>): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        resolve(value);
+      };
+      const rejectOnce = (err: unknown): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        reject(err);
+      };
+
       const req = httpRequest(
         {
           protocol: parsed.protocol,
@@ -601,6 +628,29 @@ export class HermesKanbanBridge {
           const chunks: Buffer[] = [];
           res.on("data", (chunk: Buffer | string) => {
             chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk);
+          });
+          res.on("error", (err) => {
+            rejectOnce(
+              new KotoTransportError(
+                createKotoError(
+                  "machine_disconnected",
+                  `Hermes Kanban ${method} ${path} response stream error: ${err.message}`,
+                  true,
+                ),
+                { cause: err },
+              ),
+            );
+          });
+          res.on("aborted", () => {
+            rejectOnce(
+              new KotoTransportError(
+                createKotoError(
+                  "machine_disconnected",
+                  `Hermes Kanban ${method} ${path} response stream aborted`,
+                  true,
+                ),
+              ),
+            );
           });
           res.on("end", () => {
             const rawText = Buffer.concat(chunks).toString("utf8").trim();
@@ -636,7 +686,7 @@ export class HermesKanbanBridge {
                         : statusCode === 409
                           ? "conflict"
                           : "internal_error";
-              reject(
+              rejectOnce(
                 new KotoTransportError(
                   createKotoError(code, errMsg, statusCode >= 500, {
                     httpStatus: statusCode,
@@ -647,7 +697,7 @@ export class HermesKanbanBridge {
               );
               return;
             }
-            resolve(
+            resolveOnce(
               typeof parsedBody === "object" && parsedBody !== null
                 ? (parsedBody as Record<string, unknown>)
                 : {},
@@ -658,7 +708,7 @@ export class HermesKanbanBridge {
 
       req.on("timeout", () => {
         req.destroy();
-        reject(
+        rejectOnce(
           new KotoTransportError(
             createKotoError(
               "timeout",
@@ -670,7 +720,7 @@ export class HermesKanbanBridge {
       });
 
       req.on("error", (err) => {
-        reject(
+        rejectOnce(
           new KotoTransportError(
             createKotoError(
               "machine_disconnected",
@@ -733,13 +783,17 @@ export class HermesKanbanBridge {
             ? new Date(ev.created_at > 1e12 ? ev.created_at : ev.created_at * 1000).toISOString()
             : undefined;
 
-      this.onKanbanEvent?.({
-        ...(id !== undefined ? { id } : {}),
-        taskId,
-        kind,
-        payload,
-        ...(createdAt !== undefined ? { createdAt } : {}),
-      });
+      try {
+        this.onKanbanEvent?.({
+          ...(id !== undefined ? { id } : {}),
+          taskId,
+          kind,
+          payload,
+          ...(createdAt !== undefined ? { createdAt } : {}),
+        });
+      } catch {
+        // Isolate consumer errors from the WS frame reader
+      }
     }
   }
 }

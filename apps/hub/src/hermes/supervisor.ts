@@ -9,8 +9,17 @@ import {
   type HermesIdentifyResult,
   type HermesResolvedEndpoint,
 } from "./control-socket.ts";
-import { HermesGatewayClient, type HermesGatewayNotification } from "./gateway-client.ts";
-import { HermesKanbanBridge, type HermesRawKanbanEvent } from "./kanban-bridge.ts";
+import {
+  HermesGatewayClient,
+  type HermesGatewayClientOptions,
+  type HermesGatewayNotification,
+  type HermesServerRequest,
+} from "./gateway-client.ts";
+import {
+  HermesKanbanBridge,
+  type HermesKanbanBridgeOptions,
+  type HermesRawKanbanEvent,
+} from "./kanban-bridge.ts";
 
 export interface HermesSupervisorOptions {
   readonly hermesBin: string;
@@ -28,15 +37,79 @@ export interface HermesSupervisorOptions {
   readonly configStore: HermesConfigStore;
   readonly onStatusChange?: (health: MindSidecarHealth) => void;
   readonly onGatewayEvent?: (event: HermesGatewayNotification) => void;
+  readonly onServerRequest?: (
+    request: HermesServerRequest,
+  ) => Promise<Record<string, unknown>> | Record<string, unknown>;
+  readonly onGatewayDisconnect?: (source: string, reason: string) => void;
   readonly onKanbanEvent?: (event: HermesRawKanbanEvent) => void;
+  readonly onKanbanConnected?: () => void;
+  /** Optional dependency injection seams for deterministic supervisor unit tests. */
+  readonly controlSocket?: HermesControlSocketClient;
+  readonly runGatewayEnsure?: (childEnv: NodeJS.ProcessEnv) => Promise<Record<string, unknown>>;
+  readonly createGatewayClient?: (options: HermesGatewayClientOptions) => HermesGatewayClient;
+  readonly createKanbanBridge?: (options: HermesKanbanBridgeOptions) => HermesKanbanBridge;
+  readonly terminatePid?: (pid: number) => Promise<void>;
 }
 
-const STRIPPED_HUB_ENV_KEYS = new Set([
-  "HUB_ADMIN_TOKEN",
-  "KOTO_ADMIN_TOKEN",
-  "KOTO_ADMIN_PASSWORD",
-  "KOTO_HUB_ADMIN_PASSWORD",
+const ALLOWED_CHILD_ENV_EXACT = new Set([
+  "PATH",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "LANG",
+  "TZ",
+  "TMPDIR",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+  "NODE_EXTRA_CA_CERTS",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "NO_PROXY",
+  "http_proxy",
+  "https_proxy",
+  "no_proxy",
+  "VIRTUAL_ENV",
+  "HERMES_GATEWAY_PROFILE",
 ]);
+
+const ALLOWED_CHILD_ENV_PREFIXES = ["LC_", "UV_", "PYTHON", "XDG_"] as const;
+
+/**
+ * Construct a strictly allowlisted environment for the managed Hermes child process.
+ *
+ * Explicitly excludes all `KOTO_*` Hub secrets (`KOTO_APNS_*`, `KOTO_MIND_*`,
+ * `KOTO_ADMIN_*`, `HUB_ADMIN_TOKEN`, etc.) and all LLM seed env vars
+ * (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY`,
+ * `HERMES_MODEL`, `HERMES_PROVIDER`, etc.) so `$HERMES_HOME/.env` and
+ * `$HERMES_HOME/config.yaml` remain the sole runtime authority across restarts.
+ */
+export function buildHermesChildEnv(input: {
+  readonly sourceEnv: Readonly<Record<string, string | undefined>>;
+  readonly hermesHome: string;
+  readonly hermesManagedDir: string;
+  readonly gatewaySocketPath?: string;
+}): NodeJS.ProcessEnv {
+  const childEnv: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(input.sourceEnv)) {
+    if (value === undefined) {
+      continue;
+    }
+    if (
+      ALLOWED_CHILD_ENV_EXACT.has(key) ||
+      ALLOWED_CHILD_ENV_PREFIXES.some((prefix) => key.startsWith(prefix))
+    ) {
+      childEnv[key] = value;
+    }
+  }
+  childEnv.HERMES_HOME = input.hermesHome;
+  childEnv.HERMES_MANAGED_DIR = input.hermesManagedDir;
+  if (input.gatewaySocketPath !== undefined) {
+    childEnv.HERMES_GATEWAY_SOCK = input.gatewaySocketPath;
+    childEnv.HERMES_GATEWAY_SOCKET = input.gatewaySocketPath;
+  }
+  return childEnv;
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -77,6 +150,7 @@ export class HermesSidecarSupervisor {
   private readonly recentRestartTimestamps: number[] = [];
   private lastError: string | undefined;
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
+  private activeRestartPromise: Promise<void> | null = null;
   private restarting = false;
   private stopping = false;
 
@@ -89,10 +163,14 @@ export class HermesSidecarSupervisor {
     this.restartMaxBackoffMs = options.restartMaxBackoffMs ?? 15_000;
     this.maxRestartsInWindow = options.maxRestartsInWindow ?? 5;
     this.restartWindowMs = options.restartWindowMs ?? 60_000;
-    this.controlSocket = new HermesControlSocketClient({
-      hermesHome: options.hermesHome,
-      ...(options.gatewaySocketPath !== undefined ? { socketPath: options.gatewaySocketPath } : {}),
-    });
+    this.controlSocket =
+      options.controlSocket ??
+      new HermesControlSocketClient({
+        hermesHome: options.hermesHome,
+        ...(options.gatewaySocketPath !== undefined
+          ? { socketPath: options.gatewaySocketPath }
+          : {}),
+      });
   }
 
   getHealth(): MindSidecarHealth {
@@ -146,10 +224,19 @@ export class HermesSidecarSupervisor {
     this.transitionStatus("starting");
     try {
       await this.ensureAndConnect();
+      if (this.stopping) {
+        await this.teardownResources();
+        return this.getHealth();
+      }
       this.lastError = undefined;
       this.transitionStatus("ready");
       return this.getHealth();
     } catch (err) {
+      this.closeBridges();
+      if (this.stopping) {
+        await this.teardownResources();
+        return this.getHealth();
+      }
       this.lastError = err instanceof Error ? err.message : String(err);
       this.transitionStatus("degraded");
       throw err;
@@ -162,12 +249,31 @@ export class HermesSidecarSupervisor {
 
     this.closeBridges();
 
+    if (this.activeRestartPromise !== null) {
+      try {
+        await this.activeRestartPromise;
+      } catch {
+        // Ignore restart failure while stopping
+      }
+    }
+
+    await this.teardownResources();
+    this.transitionStatus("stopped");
+  }
+
+  private async teardownResources(): Promise<void> {
+    this.closeBridges();
+
     const pid = this.identifyInfo?.pid;
     this.identifyInfo = null;
     this.endpoint = null;
 
-    if (pid !== undefined && pid > 0 && pid !== process.pid && isPidAlive(pid)) {
-      await this.terminateGatewayPid(pid);
+    if (pid !== undefined && pid > 0 && pid !== process.pid) {
+      if (this.options.terminatePid !== undefined) {
+        await this.options.terminatePid(pid);
+      } else if (isPidAlive(pid)) {
+        await this.terminateGatewayPid(pid);
+      }
     }
 
     if (
@@ -180,8 +286,6 @@ export class HermesSidecarSupervisor {
         // Non-fatal cleanup
       }
     }
-
-    this.transitionStatus("stopped");
   }
 
   private validateManagedDirReadOnly(): void {
@@ -212,25 +316,21 @@ export class HermesSidecarSupervisor {
   }
 
   private buildChildEnv(): NodeJS.ProcessEnv {
-    const sourceEnv = this.options.env ?? process.env;
-    const childEnv: NodeJS.ProcessEnv = {};
-    for (const [key, value] of Object.entries(sourceEnv)) {
-      if (value === undefined || STRIPPED_HUB_ENV_KEYS.has(key)) {
-        continue;
-      }
-      childEnv[key] = value;
-    }
-    childEnv.HERMES_HOME = this.options.hermesHome;
-    childEnv.HERMES_MANAGED_DIR = this.options.hermesManagedDir;
-    if (this.options.gatewaySocketPath !== undefined) {
-      childEnv.KOTO_HERMES_GATEWAY_SOCK = this.options.gatewaySocketPath;
-      childEnv.HERMES_GATEWAY_SOCK = this.options.gatewaySocketPath;
-    }
-    return childEnv;
+    return buildHermesChildEnv({
+      sourceEnv: this.options.env ?? process.env,
+      hermesHome: this.options.hermesHome,
+      hermesManagedDir: this.options.hermesManagedDir,
+      ...(this.options.gatewaySocketPath !== undefined
+        ? { gatewaySocketPath: this.options.gatewaySocketPath }
+        : {}),
+    });
   }
 
   private async runGatewayEnsure(): Promise<Record<string, unknown>> {
     const childEnv = this.buildChildEnv();
+    if (this.options.runGatewayEnsure !== undefined) {
+      return await this.options.runGatewayEnsure(childEnv);
+    }
     return await new Promise<Record<string, unknown>>((resolve, reject) => {
       execFile(
         this.options.hermesBin,
@@ -327,7 +427,16 @@ export class HermesSidecarSupervisor {
     this.closeBridges();
 
     await this.runGatewayEnsure();
+    if (this.stopping) {
+      return;
+    }
+
     const identified = await this.controlSocket.identify();
+    this.identifyInfo = identified;
+    if (this.stopping) {
+      return;
+    }
+
     if (identified.servedProfiles.length > 1) {
       throw new KotoTransportError(
         createKotoError(
@@ -339,23 +448,37 @@ export class HermesSidecarSupervisor {
     }
 
     const endpoint = await this.controlSocket.resolveProfile(this.options.hermesHome);
-    this.identifyInfo = identified;
     this.endpoint = endpoint;
+    if (this.stopping) {
+      return;
+    }
 
-    const gatewayClient = new HermesGatewayClient({
+    const gwOptions: HermesGatewayClientOptions = {
       controlSocket: this.controlSocket,
       endpoint,
       ...(this.options.onGatewayEvent !== undefined
         ? { onEvent: this.options.onGatewayEvent }
         : {}),
+      ...(this.options.onServerRequest !== undefined
+        ? { onServerRequest: this.options.onServerRequest }
+        : {}),
       onDisconnect: (reason) => {
         this.handleUnexpectedDisconnect("interactive-ws", reason);
       },
-    });
+    };
+    const gatewayClient =
+      this.options.createGatewayClient !== undefined
+        ? this.options.createGatewayClient(gwOptions)
+        : new HermesGatewayClient(gwOptions);
+
     await gatewayClient.connect();
+    if (this.stopping) {
+      gatewayClient.close();
+      return;
+    }
     this.gatewayClient = gatewayClient;
 
-    const kanbanBridge = new HermesKanbanBridge({
+    const kbOptions: HermesKanbanBridgeOptions = {
       controlSocket: this.controlSocket,
       endpoint,
       ...(this.options.onKanbanEvent !== undefined
@@ -364,9 +487,33 @@ export class HermesSidecarSupervisor {
       onEventsDisconnect: (reason) => {
         this.handleUnexpectedDisconnect("kanban-events-ws", reason);
       },
-    });
-    await kanbanBridge.connectEvents();
+    };
+    const kanbanBridge =
+      this.options.createKanbanBridge !== undefined
+        ? this.options.createKanbanBridge(kbOptions)
+        : new HermesKanbanBridge(kbOptions);
+
+    try {
+      await kanbanBridge.connectEvents();
+    } catch (err) {
+      // Ensure the already-open interactive gatewayClient is closed cleanly so no socket leaks.
+      kanbanBridge.closeEvents();
+      this.closeBridges();
+      throw err;
+    }
+
+    if (this.stopping) {
+      kanbanBridge.closeEvents();
+      this.closeBridges();
+      return;
+    }
+
     this.kanbanBridge = kanbanBridge;
+    try {
+      this.options.onKanbanConnected?.();
+    } catch {
+      // Non-fatal callback error
+    }
   }
 
   private closeBridges(): void {
@@ -380,6 +527,11 @@ export class HermesSidecarSupervisor {
   }
 
   private handleUnexpectedDisconnect(source: string, reason: string): void {
+    try {
+      this.options.onGatewayDisconnect?.(source, reason);
+    } catch {
+      // Non-fatal callback error
+    }
     if (this.stopping || this.restarting) {
       return;
     }
@@ -411,7 +563,9 @@ export class HermesSidecarSupervisor {
 
     this.restartTimer = setTimeout(() => {
       this.restartTimer = null;
-      void this.performRestart();
+      this.activeRestartPromise = this.performRestart().finally(() => {
+        this.activeRestartPromise = null;
+      });
     }, delayMs);
     this.restartTimer.unref();
   }
@@ -426,15 +580,24 @@ export class HermesSidecarSupervisor {
 
     try {
       await this.ensureAndConnect();
+      if (this.stopping) {
+        await this.teardownResources();
+        return;
+      }
       this.lastError = undefined;
       this.restarting = false;
       this.transitionStatus("ready");
     } catch (err) {
+      this.closeBridges();
       this.lastError = err instanceof Error ? err.message : String(err);
       this.restarting = false;
-      if (!this.stopping) {
-        this.scheduleControlledRestart();
+      if (this.stopping) {
+        await this.teardownResources();
+        return;
       }
+      this.scheduleControlledRestart();
+    } finally {
+      this.restarting = false;
     }
   }
 

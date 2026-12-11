@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -286,8 +286,8 @@ describe("Managed Hermes Sidecar, Mind Session & Primary Task Board integration 
     expect(isPidAlive(newPid)).toBe(false);
   });
 
-  it("streams Mind Session turns (ephemeral + persisted), handles interrupt, rename, delete, and prompt.resolve_unknown crash recovery", async () => {
-    const { hub, httpUrl, wsUrl } = await startHubWithHermes();
+  it("streams Mind Session turns (coalesced deltas + flush ordering), enforces OpenRPC session.resume/session.close lifecycle, passes attachmentIds, and recovers unknown turns from both prompt.receipt and CanonicalSnapshot.pending", async () => {
+    const { hub, httpUrl, wsUrl, hermesHome } = await startHubWithHermes();
     const client = await enrollAndConnect(hub, httpUrl, wsUrl, "client", "mac-client");
 
     const hubEvents: EventFrame[] = [];
@@ -311,34 +311,44 @@ describe("Managed Hermes Sidecar, Mind Session & Primary Task Board integration 
     })) as unknown as MindSessionCreateResult;
     expect(created.session.title).toBe("Research Session");
     const sid = created.session.sessionId;
+    expect(sid.startsWith("mind-")).toBe(true);
 
     // Subscribe to session:<sid> ephemeral streaming channel
     await client.mux.subscribe({ id: "sub-session", channel: sessionChannel(sid) });
 
-    // Send a normal prompt and observe streaming ephemeral deltas + persisted turn completion
+    // Send a normal prompt with attachmentIds and observe coalesced deltas + flush ordering
     const sent = (await client.mux.request("mind.session.send", {
       sessionId: sid,
       text: "Hello Mind",
+      attachmentIds: ["att-spec-1"],
     })) as unknown as MindSessionSendResult;
     expect(sent.status).toBe("streaming");
 
     await waitFor(
-      () => hubEvents.some((e) => e.event === "mind.turn.completed" && e.payload.sessionId === sid),
+      () =>
+        hubEvents.some((e) => e.event === "mind.turn.completed" && e.payload.sessionId === sid) &&
+        ephemerals.some((e) => e.event === "mind.message.delta"),
       4_000,
-      "mind.turn.completed event",
+      "mind.turn.completed event and coalesced mind.message.delta",
     );
 
     const reasoningDeltas = ephemerals.filter((e) => e.event === "mind.reasoning.delta");
     const textDeltas = ephemerals.filter((e) => e.event === "mind.message.delta");
-    expect(reasoningDeltas.length).toBeGreaterThanOrEqual(1);
-    expect(textDeltas.map((d) => String(d.payload.delta)).join("")).toBe("Mind reply: Hello Mind");
+    expect(reasoningDeltas).toHaveLength(1);
+    // Two rapid message.delta chunks were coalesced into 1 single batch before turn completion
+    expect(textDeltas).toHaveLength(1);
+    expect(String(textDeltas[0]?.payload.delta)).toContain("Mind reply: Hello Mind");
+    expect(String(textDeltas[0]?.payload.delta)).toContain("[Koto Attachments]");
+    expect(String(textDeltas[0]?.payload.delta)).toContain("att-spec-1");
 
-    // Verify history detail
+    // Verify history detail includes attachment reference
     const detail = (await client.mux.request("mind.session.get", {
       sessionId: sid,
     })) as unknown as MindSessionGetResult;
     expect(
-      detail.messages.some((m) => m.role === "assistant" && m.text === "Mind reply: Hello Mind"),
+      detail.messages.some(
+        (m) => m.role === "user" && m.text.includes("Hello Mind") && m.text.includes("att-spec-1"),
+      ),
     ).toBe(true);
 
     // Test interrupt on a slow turn
@@ -351,15 +361,15 @@ describe("Managed Hermes Sidecar, Mind Session & Primary Task Board integration 
     })) as { interrupted: boolean; status: string };
     expect(interrupted.interrupted).toBe(true);
 
-    // Test crash-turn unknown outcome + explicit prompt.resolve_unknown recovery
+    // Test 1: unknown turn detected via `prompt.receipt` notification
     await client.mux.request("mind.session.send", {
       sessionId: sid,
-      text: "[TRIGGER_UNKNOWN] simulate crash",
+      text: "[TRIGGER_UNKNOWN] simulate receipt unknown",
     });
     const unknownEvent = await waitFor(
       () => hubEvents.find((e) => e.event === "mind.turn.unknown"),
       4_000,
-      "mind.turn.unknown event",
+      "mind.turn.unknown event from prompt.receipt",
     );
     const unknownTurn = unknownEvent.payload.unknownTurn as {
       sessionId: string;
@@ -392,14 +402,51 @@ describe("Managed Hermes Sidecar, Mind Session & Primary Task Board integration 
     expect(resolved.status).toBe("terminal");
     expect(resolved.outcome).toBe("resolved_unknown");
 
-    // Subsequent prompt succeeds cleanly!
+    // Test 2: Real mid-turn sidecar crash (SIGKILL during [SLOW_TURN]) -> restart ->
+    // Hub MUST call `session.resume` and detect `status: "unknown"` from `CanonicalSnapshot.pending`!
+    const pidBeforeCrash = hub.getHermesService()?.supervisor.getHealth().pid;
+    expect(pidBeforeCrash).toBeGreaterThan(0);
+
+    await client.mux.request("mind.session.send", {
+      sessionId: sid,
+      text: "[SLOW_TURN] crash mid turn",
+    });
+    process.kill(pidBeforeCrash as number, "SIGKILL");
+
+    await waitFor(
+      () => {
+        const h = hub.getHermesService()?.supervisor.getHealth();
+        return h !== undefined && h.status === "ready" && h.pid !== pidBeforeCrash ? h : null;
+      },
+      6_000,
+      "Hermes sidecar recovery after mid-turn crash",
+    );
+
+    // Calling mind.session.get after restart triggers `session.resume` and detects `status: "unknown"`
+    // from CanonicalSnapshot.pending!
+    const afterCrashDetail = (await client.mux.request("mind.session.get", {
+      sessionId: sid,
+    })) as unknown as MindSessionGetResult;
+    expect(afterCrashDetail.session.status).toBe("unknown_turn");
+    expect(afterCrashDetail.unknownTurn).toBeDefined();
+
+    // Resolve the crash-recovered unknown turn using the resumed live runtime session_id
+    const resolvedAfterCrash = (await client.mux.request("mind.prompt.resolve_unknown", {
+      sessionId: sid,
+      admissionId: afterCrashDetail.unknownTurn?.admissionId ?? "",
+      executionGeneration: afterCrashDetail.unknownTurn?.executionGeneration ?? 0,
+    })) as unknown as MindPromptResolveUnknownResult;
+    expect(resolvedAfterCrash.status).toBe("terminal");
+    expect(resolvedAfterCrash.outcome).toBe("resolved_unknown");
+
+    // Subsequent prompt succeeds cleanly on the resumed live session!
     const afterResolve = (await client.mux.request("mind.session.send", {
       sessionId: sid,
       text: "Recovered cleanly",
     })) as unknown as MindSessionSendResult;
     expect(afterResolve.status).toBe("streaming");
 
-    // Rename & Delete
+    // Rename (live session.title) & Delete (must call session.close before session.delete!)
     const renamed = (await client.mux.request("mind.session.rename", {
       sessionId: sid,
       title: "Renamed Mind Session",
@@ -413,20 +460,35 @@ describe("Managed Hermes Sidecar, Mind Session & Primary Task Board integration 
     expect(
       hubEvents.some((e) => e.event === "mind.session.deleted" && e.payload.sessionId === sid),
     ).toBe(true);
+
+    // Verify fake-hermes observed both session.resume (after restart) and session.close (before delete)
+    const fakeState = JSON.parse(
+      readFileSync(join(hermesHome, "fake-gateway-state.json"), "utf8"),
+    ) as {
+      resumeCalls: Array<{ storedId: string; liveId: string }>;
+      closeCalls: Array<{ storedId: string; liveId: string }>;
+    };
+    expect(fakeState.resumeCalls.some((c) => c.storedId === sid)).toBe(true);
+    expect(fakeState.closeCalls.some((c) => c.storedId === sid)).toBe(true);
   });
 
-  it("applies first-boot env seed once, masks API keys on read, and preserves user config across Hub restarts", async () => {
+  it("applies first-boot env seed once, isolates child process env from seed/Hub secrets, triggers reload.env on apiKey clear, and preserves user config across Hub restarts", async () => {
     const baseDir = mkdtempSync(join(tmpdir(), "koto-hub-seed-"));
     cleanups.push(() => rmSync(baseDir, { recursive: true, force: true }));
 
-    // Boot 1 with initial env seed
+    // Boot 1 with initial env seed + Hub secrets + provider seed vars
     const boot1 = await startHubWithHermes({
       baseDir,
       hermesEnv: {
+        PATH: process.env.PATH ?? "/usr/bin:/bin",
         KOTO_MIND_PROVIDER: "anthropic",
         KOTO_MIND_MODEL: "claude-sonnet-4-6",
         KOTO_MIND_API_KEY: "sk-ant-first-boot-seed-1111",
         KOTO_MIND_SOUL: "# Initial Seed Soul",
+        KOTO_APNS_KEY: "super-secret-apns-key",
+        HUB_ADMIN_TOKEN: "super-secret-hub-admin",
+        OPENAI_API_KEY: "sk-proj-seed-should-not-enter-child",
+        HERMES_MODEL: "seed-model-should-not-enter-child",
       },
     });
     const client1 = await enrollAndConnect(
@@ -436,6 +498,26 @@ describe("Managed Hermes Sidecar, Mind Session & Primary Task Board integration 
       "client",
       "mac-1",
     );
+
+    // Assert child process env does NOT contain seed LLM env vars or Hub KOTO_* secrets!
+    const stateBoot1 = JSON.parse(
+      readFileSync(join(boot1.hermesHome, "fake-gateway-state.json"), "utf8"),
+    ) as { lastChildEnvKeys: string[] };
+    for (const forbidden of [
+      "OPENAI_API_KEY",
+      "ANTHROPIC_API_KEY",
+      "HERMES_MODEL",
+      "HERMES_PROVIDER",
+      "KOTO_MIND_API_KEY",
+      "KOTO_MIND_MODEL",
+      "KOTO_MIND_PROVIDER",
+      "KOTO_APNS_KEY",
+      "HUB_ADMIN_TOKEN",
+    ]) {
+      expect(stateBoot1.lastChildEnvKeys).not.toContain(forbidden);
+    }
+    expect(stateBoot1.lastChildEnvKeys).toContain("HERMES_HOME");
+    expect(stateBoot1.lastChildEnvKeys).toContain("HERMES_MANAGED_DIR");
 
     const initialSettings = (await client1.mux.request(
       "mind.settings.get",
@@ -448,6 +530,17 @@ describe("Managed Hermes Sidecar, Mind Session & Primary Task Board integration 
     expect(initialSettings.settings.apiKeySource).toBe("env_seed");
     expect(initialSettings.settings.soulMarkdown).toBe("# Initial Seed Soul");
     expect(JSON.stringify(initialSettings)).not.toContain("first-boot-seed");
+
+    // Clearing apiKey: "" must trigger reload.env on the live Hermes sidecar
+    const cleared = (await client1.mux.request("mind.settings.update", {
+      apiKey: "",
+      apiKeyProvider: "anthropic",
+    })) as unknown as MindSettingsUpdateResult;
+    expect(cleared.settings.apiKeyConfigured).toBe(false);
+    const stateAfterClear = JSON.parse(
+      readFileSync(join(boot1.hermesHome, "fake-gateway-state.json"), "utf8"),
+    ) as { configUpdates: Array<{ method: string }> };
+    expect(stateAfterClear.configUpdates.some((u) => u.method === "reload.env")).toBe(true);
 
     // User edits settings via Client RPC
     const updated = (await client1.mux.request("mind.settings.update", {
@@ -470,10 +563,12 @@ describe("Managed Hermes Sidecar, Mind Session & Primary Task Board integration 
     const boot2 = await startHubWithHermes({
       baseDir,
       hermesEnv: {
+        PATH: process.env.PATH ?? "/usr/bin:/bin",
         KOTO_MIND_PROVIDER: "anthropic",
         KOTO_MIND_MODEL: "claude-haiku-overwrite",
         KOTO_MIND_API_KEY: "sk-ant-overwrite-attempt-2222",
         OPENAI_API_KEY: "sk-proj-overwrite-attempt-3333",
+        HERMES_MODEL: "gpt-overwrite-attempt",
         KOTO_MIND_SOUL: "# Overwrite Attempt Soul",
       },
     });
@@ -484,6 +579,13 @@ describe("Managed Hermes Sidecar, Mind Session & Primary Task Board integration 
       "client",
       "mac-2",
     );
+
+    // Child process on restart STILL must not see OPENAI_API_KEY or HERMES_MODEL
+    const stateBoot2 = JSON.parse(
+      readFileSync(join(boot2.hermesHome, "fake-gateway-state.json"), "utf8"),
+    ) as { lastChildEnvKeys: string[] };
+    expect(stateBoot2.lastChildEnvKeys).not.toContain("OPENAI_API_KEY");
+    expect(stateBoot2.lastChildEnvKeys).not.toContain("HERMES_MODEL");
 
     const afterRestart = (await client2.mux.request(
       "mind.settings.get",
@@ -498,7 +600,83 @@ describe("Managed Hermes Sidecar, Mind Session & Primary Task Board integration 
     expect(PROTOCOL_VERSION).toBe(1);
   });
 
-  it("projects single primary Task board, schedules with until + native auto-wakeup broadcast, and links Task <-> Mind Session with koto://kanban/<taskId>", async () => {
+  it("enforces device-scoped 24h clientActionId idempotency across Mind & Kanban write RPCs without storing plaintext API keys", async () => {
+    const { hub, httpUrl, wsUrl } = await startHubWithHermes();
+    const client = await enrollAndConnect(hub, httpUrl, wsUrl, "client", "mac-idempotent");
+
+    // 1. mind.session.create retry with identical clientActionId returns cached session without duplicating
+    const create1 = (await client.mux.request(
+      "mind.session.create",
+      { title: "Idempotent Session" },
+      { clientActionId: "act-mind-create-1" },
+    )) as unknown as MindSessionCreateResult;
+    const create2 = (await client.mux.request(
+      "mind.session.create",
+      { title: "Idempotent Session" },
+      { clientActionId: "act-mind-create-1" },
+    )) as unknown as MindSessionCreateResult;
+    expect(create2.session.sessionId).toBe(create1.session.sessionId);
+
+    const listedSessions = (await client.mux.request(
+      "mind.session.list",
+      {},
+    )) as unknown as MindSessionListResult;
+    expect(listedSessions.sessions.filter((s) => s.title === "Idempotent Session")).toHaveLength(1);
+
+    // 2. kanban.task.create retry with identical clientActionId does not create a second task
+    const task1 = (await client.mux.request(
+      "kanban.task.create",
+      { title: "Idempotent Task" },
+      { clientActionId: "act-kanban-create-1" },
+    )) as unknown as KanbanTaskCreateResult;
+    const task2 = (await client.mux.request(
+      "kanban.task.create",
+      { title: "Idempotent Task" },
+      { clientActionId: "act-kanban-create-1" },
+    )) as unknown as KanbanTaskCreateResult;
+    expect(task2.task.taskId).toBe(task1.task.taskId);
+
+    const board = (await client.mux.request(
+      "kanban.board.get",
+      {},
+    )) as unknown as KanbanBoardGetResult;
+    expect(board.board.tasks.filter((t) => t.title === "Idempotent Task")).toHaveLength(1);
+
+    // 3. mind.settings.update stores ONLY masked/redacted MindSettings (never plaintext API key)
+    const secretKey = "sk-proj-never-persist-in-client-actions-8888";
+    const settings1 = (await client.mux.request(
+      "mind.settings.update",
+      { provider: "openai", model: "gpt-5.4", apiKey: secretKey },
+      { clientActionId: "act-settings-update-1" },
+    )) as unknown as MindSettingsUpdateResult;
+    const settings2 = (await client.mux.request(
+      "mind.settings.update",
+      { provider: "openai", model: "gpt-5.4", apiKey: secretKey },
+      { clientActionId: "act-settings-update-1" },
+    )) as unknown as MindSettingsUpdateResult;
+    expect(settings2).toEqual(settings1);
+    expect(JSON.stringify(settings2)).not.toContain(secretKey);
+
+    const cachedRaw = hub
+      .getStore()
+      .lookupClientAction(client.deviceId, "act-settings-update-1", "mind.settings.update");
+    expect(cachedRaw).not.toBeNull();
+    expect(JSON.stringify(cachedRaw)).not.toContain(secretKey);
+    expect(JSON.stringify(cachedRaw)).toContain("sk-p****8888");
+
+    // 4. Reusing same clientActionId on a different method rejects with conflict
+    await expect(
+      client.mux.request(
+        "kanban.task.create",
+        { title: "Wrong method reuse" },
+        { clientActionId: "act-mind-create-1" },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "conflict",
+    );
+  });
+
+  it("projects single primary Task board, emits kanban.board.synced on connect/reconnect, schedules with until + native auto-wakeup, and links Task <-> Mind Session without duplicating reference", async () => {
     const { hub, httpUrl, wsUrl } = await startHubWithHermes();
     const client = await enrollAndConnect(hub, httpUrl, wsUrl, "client", "ios-client");
 
@@ -510,6 +688,13 @@ describe("Managed Hermes Sidecar, Mind Session & Primary Task Board integration 
       epochId: hub.getEpochId(),
       afterSeq: 0,
     });
+
+    // 0. kanban.board.synced was emitted on initial connect (replayed via afterSeq: 0)
+    await waitFor(
+      () => hubEvents.some((e) => e.event === "kanban.board.synced"),
+      4_000,
+      "initial kanban.board.synced event",
+    );
 
     // 1. Create Task + Add Comment + Inspect Board
     const created = (await client.mux.request("kanban.task.create", {
@@ -580,37 +765,65 @@ describe("Managed Hermes Sidecar, Mind Session & Primary Task Board integration 
     expect(unblockedEv.payload.reason).toBe("scheduled deadline elapsed");
     expect((unblockedEv.payload.task as { status: string }).status).toBe("todo");
 
-    // 3. One-click Task -> Mind Session handoff with structured koto://kanban/<taskId> injection & bidirectional link
-    const handoff1 = (await client.mux.request("kanban.task.open_mind_session", {
+    // 3. One-click Task -> Mind Session link/open with initialPrompt injects reference ONCE (not twice!)
+    const linked1 = (await client.mux.request("kanban.task.open_mind_session", {
       taskId,
+      initialPrompt: "Summarize the WAL spike root cause",
     })) as unknown as KanbanTaskOpenMindSessionResult;
-    expect(handoff1.created).toBe(true);
-    expect(handoff1.injectedReference).toContain(`koto://kanban/${taskId}`);
-    expect(handoff1.injectedReference).toContain("Investigate SQLite WAL checkpoint");
-    expect(handoff1.injectedReference).toContain("Observed 12ms spike during 100-event backfill");
-    expect(handoff1.link.taskUri).toBe(`koto://kanban/${taskId}`);
-    expect(handoff1.task.linkedMindSessionIds).toContain(handoff1.session.sessionId);
-    expect(handoff1.session.linkedTaskIds).toContain(taskId);
+    expect(linked1.created).toBe(true);
+    expect(linked1.injectedReference).toContain(`koto://kanban/${taskId}`);
+    expect(linked1.injectedReference).toContain("Investigate SQLite WAL checkpoint");
+    expect(linked1.injectedReference).toContain("Observed 12ms spike during 100-event backfill");
+    expect(linked1.link.taskUri).toBe(`koto://kanban/${taskId}`);
+    expect(linked1.task.linkedMindSessionIds).toContain(linked1.session.sessionId);
+    expect(linked1.session.linkedTaskIds).toContain(taskId);
 
-    // Verify seed reference was injected into the interactive Mind Session history
+    // Wait for initialPrompt turn to settle and verify injectedReference appears ONLY ONCE
+    await waitFor(
+      () =>
+        hubEvents.some(
+          (e) =>
+            e.event === "mind.turn.completed" && e.payload.sessionId === linked1.session.sessionId,
+        ),
+      4_000,
+      "mind.turn.completed after open_mind_session initialPrompt",
+    );
+
     const mindDetail = (await client.mux.request("mind.session.get", {
-      sessionId: handoff1.session.sessionId,
+      sessionId: linked1.session.sessionId,
     })) as unknown as MindSessionGetResult;
     expect(mindDetail.session.linkedTaskIds).toContain(taskId);
-    expect(mindDetail.messages.some((m) => m.text.includes(`koto://kanban/${taskId}`))).toBe(true);
+    const systemRefMsgs = mindDetail.messages.filter(
+      (m) => m.role === "system" && m.text.includes(`koto://kanban/${taskId}`),
+    );
+    const userMsgs = mindDetail.messages.filter((m) => m.role === "user");
+    expect(systemRefMsgs).toHaveLength(1);
+    expect(userMsgs).toHaveLength(1);
+    expect(userMsgs[0]?.text).toBe("Summarize the WAL spike root cause");
+    expect(userMsgs[0]?.text).not.toContain("[Koto Kanban Task Reference]");
 
     // Verify bidirectional link persists on kanban.task.get
     const taskDetail = (await client.mux.request("kanban.task.get", {
       taskId,
     })) as unknown as KanbanTaskGetResult;
-    expect(taskDetail.task.linkedMindSessionIds).toContain(handoff1.session.sessionId);
+    expect(taskDetail.task.linkedMindSessionIds).toContain(linked1.session.sessionId);
 
     // Calling open_mind_session again switches into the existing linked Mind Session (created: false)
-    const handoff2 = (await client.mux.request("kanban.task.open_mind_session", {
+    // and when initialPrompt is passed into an existing session, injects reference once with the prompt
+    const linked2 = (await client.mux.request("kanban.task.open_mind_session", {
       taskId,
+      initialPrompt: "Follow up on checkpoint timing",
     })) as unknown as KanbanTaskOpenMindSessionResult;
-    expect(handoff2.created).toBe(false);
-    expect(handoff2.session.sessionId).toBe(handoff1.session.sessionId);
+    expect(linked2.created).toBe(false);
+    expect(linked2.session.sessionId).toBe(linked1.session.sessionId);
+
+    const mindDetailAfterExisting = (await client.mux.request("mind.session.get", {
+      sessionId: linked1.session.sessionId,
+    })) as unknown as MindSessionGetResult;
+    const followUpUserMsg = mindDetailAfterExisting.messages.find(
+      (m) => m.role === "user" && m.text.includes("Follow up on checkpoint timing"),
+    );
+    expect(followUpUserMsg?.text).toContain(`koto://kanban/${taskId}`);
 
     // 4. Delete Task & confirm kanban.task.deleted broadcast + link cleanup
     const del = (await client.mux.request("kanban.task.delete", {

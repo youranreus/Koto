@@ -47,12 +47,17 @@ function wrapWebSocket(ws: WebSocket, url: string): RawWebSocketClient {
   const messageListeners = new Set<(text: string) => void>();
   const closeListeners = new Set<(event: RawWebSocketCloseEvent) => void>();
   const errorListeners = new Set<(error: Error) => void>();
+  const bufferedMessages: string[] = [];
 
   ws.on("message", (data, isBinary) => {
     if (isBinary) {
       return;
     }
     const text = rawDataToUtf8(data);
+    if (messageListeners.size === 0) {
+      bufferedMessages.push(text);
+      return;
+    }
     for (const listener of [...messageListeners]) {
       listener(text);
     }
@@ -99,6 +104,14 @@ function wrapWebSocket(ws: WebSocket, url: string): RawWebSocketClient {
     },
     onMessage(listener: (text: string) => void): () => void {
       messageListeners.add(listener);
+      if (bufferedMessages.length > 0) {
+        const queued = bufferedMessages.splice(0, bufferedMessages.length);
+        for (const msg of queued) {
+          for (const current of [...messageListeners]) {
+            current(msg);
+          }
+        }
+      }
       return () => {
         messageListeners.delete(listener);
       };
