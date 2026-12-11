@@ -14,10 +14,15 @@ import {
 } from "@koto/transport";
 import type { HubStore } from "./store.ts";
 
+/**
+ * Machine RPC methods that are strictly local-loopback only and MUST NEVER be
+ * forwarded over Hub remote proxy (ADR-0005 / ADR-0009).
+ */
+export const FORBIDDEN_REMOTE_RPC_METHODS = new Set<string>(["machine.config.update"]);
+
 export const PROXIABLE_MACHINE_RPC_METHODS = new Set<string>([
   "machine.status",
   "machine.config.get",
-  "machine.config.update",
   "harness.catalog.get",
   "harness.catalog.refresh",
   "project.list",
@@ -84,8 +89,12 @@ export function isPtyRpcMethod(method: string): boolean {
   );
 }
 
+export function isForbiddenRemoteRpcMethod(method: string): boolean {
+  return FORBIDDEN_REMOTE_RPC_METHODS.has(method);
+}
+
 export function isProxiableMachineRpcMethod(method: string): boolean {
-  return PROXIABLE_MACHINE_RPC_METHODS.has(method);
+  return PROXIABLE_MACHINE_RPC_METHODS.has(method) && !FORBIDDEN_REMOTE_RPC_METHODS.has(method);
 }
 
 export function isWorktreeProxyMethod(method: string, params?: JsonObject): boolean {
@@ -176,12 +185,26 @@ export class MachineProxyRouter {
     if (machineId === undefined && typeof raw.projectId === "string" && raw.projectId.length > 0) {
       machineId = store.getProjectMachineId(raw.projectId);
     }
+    if (
+      machineId === undefined &&
+      typeof raw.targetProjectId === "string" &&
+      raw.targetProjectId.length > 0
+    ) {
+      machineId = store.getProjectMachineId(raw.targetProjectId);
+    }
+    if (
+      machineId === undefined &&
+      typeof raw.sourceSessionId === "string" &&
+      raw.sourceSessionId.length > 0
+    ) {
+      machineId = store.getSessionMachineId(raw.sourceSessionId);
+    }
 
     if (machineId === undefined) {
       throw new KotoTransportError(
         createKotoError(
           "invalid_request",
-          "Target machineId could not be resolved; pass params.machineId or a known sessionId/projectId",
+          "Target machineId could not be resolved; pass params.machineId or a known sessionId/projectId/targetProjectId/sourceSessionId",
           false,
         ),
       );
@@ -203,12 +226,12 @@ export class MachineProxyRouter {
   }): Promise<JsonValue | undefined> {
     const { store, machineId, method, params, clientActionId } = options;
 
-    // Defense-in-depth: machine.config.update is strictly local-loopback only (ADR-0005 / ADR-0009)
-    if (method === "machine.config.update") {
+    // Defense-in-depth: strictly local-loopback methods are forbidden over Hub remote proxy (ADR-0005 / ADR-0009)
+    if (isForbiddenRemoteRpcMethod(method)) {
       throw new KotoTransportError(
         createKotoError(
           "forbidden",
-          "machine.config.update is strictly forbidden over Hub remote proxy",
+          `${method} is strictly forbidden over Hub remote proxy`,
           false,
           { machineId, method },
         ),

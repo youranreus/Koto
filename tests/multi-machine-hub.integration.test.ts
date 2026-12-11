@@ -26,6 +26,7 @@ import type {
   HubSearchResult,
   HubSessionDiffSummaryResult,
   HubSessionTranscriptResult,
+  JsonObject,
   ProjectFileReadResult,
   ProjectGitStatusResult,
   SessionCreateResult,
@@ -756,11 +757,12 @@ describe("Dual-Machine + Hub end-to-end integration (#44)", () => {
     )) as unknown as SessionCreateResult;
     const sessId = createdSess.session.sessionId;
 
-    // 3. Test graceful shutdown broadcasts draining -> offline over hubSeq
+    // 3. Test graceful shutdown broadcasts draining -> offline over hubSeq (with zero duplicate draining events)
     await machine.shutdown({ drainTimeoutMs: 500 });
     await waitForCondition(
       () => statusTransitions.includes("draining") && statusTransitions.includes("offline"),
     );
+    expect(statusTransitions.filter((s) => s === "draining")).toHaveLength(1);
 
     // 4. Write 6 large (~250 KiB each = ~1.5 MiB total) durable session events while Machine is offline
     const offlineMachine = new MachineDaemon({
@@ -853,5 +855,66 @@ describe("Dual-Machine + Hub end-to-end integration (#44)", () => {
       }
     })();
     expect(directToMachine).toBe("forbidden");
+
+    // 6. Verify machine.config.update is strictly forbidden both transparently and via hub.machine.proxy
+    await expect(
+      clientMux.request("machine.config.update", {
+        machineId: enrolledMachine.machineId,
+        name: "Attempted Remote Rename",
+      }),
+    ).rejects.toSatisfy(
+      (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "forbidden",
+    );
+    await expect(
+      clientMux.request("hub.machine.proxy", {
+        machineId: enrolledMachine.machineId,
+        method: "machine.config.update",
+        params: { name: "Attempted Remote Rename" },
+      }),
+    ).rejects.toSatisfy(
+      (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "forbidden",
+    );
+
+    // 7. Verify paired machine credentials receive `forbidden` on all 6 cross-machine Hub read/search RPCs
+    const secondMachineCode = hub.issueLocalEnrollCode({ role: "machine" });
+    const machineEnrollHttp = await fetch(`${hubInfo.httpUrl}/api/v1/enroll`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: secondMachineCode.code,
+        role: "machine",
+        deviceName: "Role-Gate-Machine",
+      }),
+    });
+    const machineCred = (await machineEnrollHttp.json()) as {
+      deviceId: string;
+      credential: string;
+      wsUrl: string;
+    };
+    const machineRoleAdapter = new WssOutboundAdapter({
+      url: machineCred.wsUrl,
+      allowInsecureLoopbackWs: true,
+      role: "machine",
+      deviceId: machineCred.deviceId,
+      token: machineCred.credential,
+      autoReconnect: false,
+    });
+    const machineRoleConn = await machineRoleAdapter.connect();
+    const machineRoleMux = machineRoleConn.createStreamMux();
+    cleanupFns.push(() => machineRoleAdapter.close());
+
+    const forbiddenMachineQueryRpcs: ReadonlyArray<readonly [string, JsonObject]> = [
+      ["hub.machines.list", {}],
+      ["hub.projects.list", {}],
+      ["hub.sessions.list", {}],
+      ["hub.search", { query: "BIG_MARKER_1" }],
+      ["hub.session.transcript", { sessionId: sessId }],
+      ["hub.session.diff_summary", { sessionId: sessId }],
+    ];
+    for (const [method, params] of forbiddenMachineQueryRpcs) {
+      await expect(machineRoleMux.request(method, params)).rejects.toSatisfy(
+        (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "forbidden",
+      );
+    }
   });
 });

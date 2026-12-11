@@ -59,7 +59,11 @@ import {
   WssServerAdapter,
 } from "@koto/transport";
 import { type HubConfigInput, type ResolvedHubConfig, resolveHubConfig } from "./config.ts";
-import { isProxiableMachineRpcMethod, MachineProxyRouter } from "./machine-proxy.ts";
+import {
+  isForbiddenRemoteRpcMethod,
+  isProxiableMachineRpcMethod,
+  MachineProxyRouter,
+} from "./machine-proxy.ts";
 import { EnrollRateLimiter, resolveRequestOrigin } from "./network-security.ts";
 import { HubStore, type IssuedEnrollCode } from "./store.ts";
 
@@ -76,6 +80,50 @@ export const HUB_DAEMON_CAPABILITIES = [
 const ENROLL_MAX_BODY_BYTES = 16 * 1024; // 16 KiB cap for enroll JSON payloads
 const MAX_EPHEMERAL_ENROLL_CACHE_ENTRIES = 1_024;
 const MAX_DRAIN_EVENT_FLUSH_TIMEOUT_MS = 1_000;
+
+function parseRpcParams<T>(
+  schema: {
+    readonly safeParse: (input: unknown) =>
+      | { readonly success: true; readonly data: T }
+      | {
+          readonly success: false;
+          readonly error: { readonly issues: ReadonlyArray<{ readonly message: string }> };
+        };
+  },
+  rawParams: unknown,
+  method: string,
+): T {
+  const parsed = schema.safeParse(rawParams ?? {});
+  if (!parsed.success) {
+    throw new KotoTransportError(
+      createKotoError(
+        "invalid_request",
+        parsed.error.issues[0]?.message ?? `Invalid ${method} parameters`,
+        false,
+      ),
+    );
+  }
+  return parsed.data;
+}
+
+function assertDeviceRole(
+  device: HubDeviceSummary,
+  expectedRole: "client" | "machine",
+  method: string,
+): void {
+  if (device.role !== expectedRole) {
+    throw new KotoTransportError(
+      createKotoError(
+        "forbidden",
+        expectedRole === "client"
+          ? `Only paired clients may invoke ${method}`
+          : `Only authenticated machines may invoke ${method}`,
+        false,
+        { role: device.role, method },
+      ),
+    );
+  }
+}
 
 export interface HubDaemonOptions extends HubConfigInput {
   readonly retentionMaxCount?: number;
@@ -1048,17 +1096,8 @@ export class HubDaemon {
 
       case "hub.snapshot":
       case "hub.directory.snapshot": {
-        const parsed = hubEventsSubscribeParamsSchema.safeParse(req.params ?? {});
-        if (!parsed.success) {
-          throw new KotoTransportError(
-            createKotoError(
-              "invalid_request",
-              parsed.error.issues[0]?.message ?? "Invalid hub.snapshot parameters",
-              false,
-            ),
-          );
-        }
-        const snapshot = this.getDirectorySnapshot(parsed.data.excludeMachineIds);
+        const params = parseRpcParams(hubEventsSubscribeParamsSchema, req.params, req.method);
+        const snapshot = this.getDirectorySnapshot(params.excludeMachineIds);
         return snapshot as unknown as JsonObject;
       }
 
@@ -1207,40 +1246,22 @@ export class HubDaemon {
       }
 
       case "hub.machine.sync.hello": {
-        if (device.role !== "machine") {
+        assertDeviceRole(device, "machine", req.method);
+        const params = parseRpcParams(hubMachineSyncHelloParamsSchema, req.params, req.method);
+        if (params.machine.machineId !== device.deviceId) {
           throw new KotoTransportError(
             createKotoError(
               "forbidden",
-              "Only authenticated machines may invoke hub.machine.sync.hello",
-              false,
-              { role: device.role },
-            ),
-          );
-        }
-        const parsed = hubMachineSyncHelloParamsSchema.safeParse(req.params ?? {});
-        if (!parsed.success) {
-          throw new KotoTransportError(
-            createKotoError(
-              "invalid_request",
-              parsed.error.issues[0]?.message ?? "Invalid hub.machine.sync.hello parameters",
-              false,
-            ),
-          );
-        }
-        if (parsed.data.machine.machineId !== device.deviceId) {
-          throw new KotoTransportError(
-            createKotoError(
-              "forbidden",
-              `Machine sync machineId "${parsed.data.machine.machineId}" does not match authenticated deviceId "${device.deviceId}"`,
+              `Machine sync machineId "${params.machine.machineId}" does not match authenticated deviceId "${device.deviceId}"`,
               false,
             ),
           );
         }
 
-        const outcome = this.store.applyMachineSyncHello(parsed.data, this.now());
+        const outcome = this.store.applyMachineSyncHello(params, this.now());
         this.proxyRouter.updateMachineRuntimeFlags(device.deviceId, {
-          status: parsed.data.machine.status,
-          allowRemoteTerminal: parsed.data.machine.allowRemoteTerminal,
+          status: params.machine.status,
+          allowRemoteTerminal: params.machine.allowRemoteTerminal,
         });
         for (const ev of outcome.broadcastEvents) {
           void this.broadcastEvent(ev, device.deviceId);
@@ -1249,16 +1270,7 @@ export class HubDaemon {
       }
 
       case "hub.machine.sync.push": {
-        if (device.role !== "machine") {
-          throw new KotoTransportError(
-            createKotoError(
-              "forbidden",
-              "Only authenticated machines may invoke hub.machine.sync.push",
-              false,
-              { role: device.role },
-            ),
-          );
-        }
+        assertDeviceRole(device, "machine", req.method);
         if (req.params !== undefined) {
           const byteLen = utf8ByteLength(JSON.stringify(req.params));
           if (byteLen > HUB_MACHINE_BACKFILL_MAX_BYTES) {
@@ -1272,27 +1284,18 @@ export class HubDaemon {
             );
           }
         }
-        const parsed = hubMachineSyncBatchParamsSchema.safeParse(req.params ?? {});
-        if (!parsed.success) {
-          throw new KotoTransportError(
-            createKotoError(
-              "invalid_request",
-              parsed.error.issues[0]?.message ?? "Invalid hub.machine.sync.push parameters",
-              false,
-            ),
-          );
-        }
-        if (parsed.data.machineId !== device.deviceId) {
+        const params = parseRpcParams(hubMachineSyncBatchParamsSchema, req.params, req.method);
+        if (params.machineId !== device.deviceId) {
           throw new KotoTransportError(
             createKotoError(
               "forbidden",
-              `Sync batch machineId "${parsed.data.machineId}" does not match authenticated deviceId "${device.deviceId}"`,
+              `Sync batch machineId "${params.machineId}" does not match authenticated deviceId "${device.deviceId}"`,
               false,
             ),
           );
         }
 
-        const outcome = this.store.applyMachineSyncBatch(parsed.data, this.now());
+        const outcome = this.store.applyMachineSyncBatch(params, this.now());
         const latestMachine = this.store.getMachine(device.deviceId);
         if (latestMachine !== undefined) {
           this.proxyRouter.updateMachineRuntimeFlags(device.deviceId, {
@@ -1307,130 +1310,78 @@ export class HubDaemon {
       }
 
       case "hub.machines.list": {
-        const parsed = hubMachinesListParamsSchema.safeParse(req.params ?? {});
-        if (!parsed.success) {
-          throw new KotoTransportError(
-            createKotoError(
-              "invalid_request",
-              parsed.error.issues[0]?.message ?? "Invalid hub.machines.list parameters",
-              false,
-            ),
-          );
-        }
-        return this.store.listMachines(parsed.data) as unknown as JsonObject;
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(hubMachinesListParamsSchema, req.params, req.method);
+        return this.store.listMachines(params) as unknown as JsonObject;
       }
 
       case "hub.projects.list": {
-        const parsed = hubProjectsListParamsSchema.safeParse(req.params ?? {});
-        if (!parsed.success) {
-          throw new KotoTransportError(
-            createKotoError(
-              "invalid_request",
-              parsed.error.issues[0]?.message ?? "Invalid hub.projects.list parameters",
-              false,
-            ),
-          );
-        }
-        return this.store.listProjects(parsed.data) as unknown as JsonObject;
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(hubProjectsListParamsSchema, req.params, req.method);
+        return this.store.listProjects(params) as unknown as JsonObject;
       }
 
       case "hub.sessions.list": {
-        const parsed = hubSessionsListParamsSchema.safeParse(req.params ?? {});
-        if (!parsed.success) {
-          throw new KotoTransportError(
-            createKotoError(
-              "invalid_request",
-              parsed.error.issues[0]?.message ?? "Invalid hub.sessions.list parameters",
-              false,
-            ),
-          );
-        }
-        return this.store.listSessions(parsed.data) as unknown as JsonObject;
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(hubSessionsListParamsSchema, req.params, req.method);
+        return this.store.listSessions(params) as unknown as JsonObject;
       }
 
       case "hub.search": {
-        const parsed = hubSearchParamsSchema.safeParse(req.params ?? {});
-        if (!parsed.success) {
-          throw new KotoTransportError(
-            createKotoError(
-              "invalid_request",
-              parsed.error.issues[0]?.message ?? "Invalid hub.search parameters",
-              false,
-            ),
-          );
-        }
-        return this.store.searchContext(parsed.data) as unknown as JsonObject;
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(hubSearchParamsSchema, req.params, req.method);
+        return this.store.searchContext(params) as unknown as JsonObject;
       }
 
       case "hub.session.transcript": {
-        const parsed = hubSessionTranscriptParamsSchema.safeParse(req.params ?? {});
-        if (!parsed.success) {
-          throw new KotoTransportError(
-            createKotoError(
-              "invalid_request",
-              parsed.error.issues[0]?.message ?? "Invalid hub.session.transcript parameters",
-              false,
-            ),
-          );
-        }
-        return this.store.getSessionTranscript(parsed.data) as unknown as JsonObject;
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(hubSessionTranscriptParamsSchema, req.params, req.method);
+        return this.store.getSessionTranscript(params) as unknown as JsonObject;
       }
 
       case "hub.session.diff_summary": {
-        const parsed = hubSessionDiffSummaryParamsSchema.safeParse(req.params ?? {});
-        if (!parsed.success) {
-          throw new KotoTransportError(
-            createKotoError(
-              "invalid_request",
-              parsed.error.issues[0]?.message ?? "Invalid hub.session.diff_summary parameters",
-              false,
-            ),
-          );
-        }
-        return this.store.getSessionDiffSummary(parsed.data) as unknown as JsonObject;
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(hubSessionDiffSummaryParamsSchema, req.params, req.method);
+        return this.store.getSessionDiffSummary(params) as unknown as JsonObject;
       }
 
       case "hub.machine.proxy": {
-        if (device.role !== "client") {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(hubMachineProxyParamsSchema, req.params, req.method);
+        if (
+          isForbiddenRemoteRpcMethod(params.method) ||
+          !isProxiableMachineRpcMethod(params.method)
+        ) {
           throw new KotoTransportError(
             createKotoError(
               "forbidden",
-              "Only paired clients may invoke cross-machine proxy RPCs",
+              `RPC method "${params.method}" is not permitted over cross-machine proxy`,
               false,
-              { role: device.role },
-            ),
-          );
-        }
-        const parsed = hubMachineProxyParamsSchema.safeParse(req.params ?? {});
-        if (!parsed.success) {
-          throw new KotoTransportError(
-            createKotoError(
-              "invalid_request",
-              parsed.error.issues[0]?.message ?? "Invalid hub.machine.proxy parameters",
-              false,
-            ),
-          );
-        }
-        if (!isProxiableMachineRpcMethod(parsed.data.method)) {
-          throw new KotoTransportError(
-            createKotoError(
-              "forbidden",
-              `RPC method "${parsed.data.method}" is not permitted over cross-machine proxy`,
-              false,
-              { method: parsed.data.method },
+              { method: params.method },
             ),
           );
         }
         return await this.proxyRouter.forwardRpc({
           store: this.store,
-          machineId: parsed.data.machineId,
-          method: parsed.data.method,
-          ...(parsed.data.params !== undefined ? { params: parsed.data.params } : {}),
+          machineId: params.machineId,
+          method: params.method,
+          ...(params.params !== undefined ? { params: params.params } : {}),
           ...(req.clientActionId !== undefined ? { clientActionId: req.clientActionId } : {}),
         });
       }
 
       default: {
+        // Explicit remote-forbidden check before transparent proxy (e.g., machine.config.update)
+        if (device.role === "client" && isForbiddenRemoteRpcMethod(req.method)) {
+          throw new KotoTransportError(
+            createKotoError(
+              "forbidden",
+              `RPC method "${req.method}" is strictly forbidden over Hub remote proxy`,
+              false,
+              { method: req.method },
+            ),
+          );
+        }
         // Transparent cross-machine RPC proxy for standard Machine RPC methods invoked by Clients
         if (device.role === "client" && isProxiableMachineRpcMethod(req.method)) {
           const { machineId, forwardedParams } = this.proxyRouter.resolveTargetMachineId(

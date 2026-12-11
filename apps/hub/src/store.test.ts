@@ -716,4 +716,478 @@ describe("HubStore (hub.db persistence, migrations, hubSeq, clientActionId, hash
 
     store.close();
   });
+
+  it("prevents Machine A sync push/hello/delete events from overwriting or deleting Machine B resources", () => {
+    const dir = makeTempDir("koto-hub-ownership-");
+    const dbPath = join(dir, "hub.db");
+    const store = new HubStore({ dbPath });
+    const now = "2026-12-11T12:00:00.000Z";
+    const defaultCaps = {
+      resumeSession: true,
+      loadSession: true,
+      listSessions: true,
+      cancelTurn: true,
+      steerTurn: false,
+      requestPermission: true,
+      thinkingStream: true,
+      planStream: true,
+      diffStream: true,
+      imageInput: true,
+      embeddedContext: true,
+      rewindCheckpoint: false,
+    };
+
+    const machineA = {
+      machineId: "m-a",
+      name: "Machine A",
+      platform: "darwin",
+      arch: "arm64",
+      status: "online" as const,
+      epochId: "epoch-a",
+      machineSeq: 1,
+      localCeiling: "read-only" as const,
+      maxRuntimeMode: "auto-accept-edits" as const,
+      mindMaxRuntimeMode: "approval-required" as const,
+      allowRemoteTerminal: false,
+      startedAt: now,
+    };
+    const machineB = {
+      ...machineA,
+      machineId: "m-b",
+      name: "Machine B",
+      epochId: "epoch-b",
+    };
+
+    const projB = {
+      projectId: "proj-b",
+      machineId: "m-b",
+      rootPath: "/srv/b/repo",
+      name: "MachineBRepo",
+      repoIdentity: "github.com/org/b",
+      defaultBranch: "main",
+      createdAt: now,
+      updatedAt: now,
+    };
+    const sessB = {
+      sessionId: "sess-b",
+      projectId: "proj-b",
+      machineId: "m-b",
+      harnessId: "antigravity" as const,
+      title: "Machine B Secret Session",
+      cwd: "/srv/b/repo",
+      branch: "feat/b",
+      status: "idle" as const,
+      runtimeMode: "approval-required" as const,
+      interactionMode: "default" as const,
+      origin: "user" as const,
+      capabilities: defaultCaps,
+      sessionSeq: 2,
+      queuedTurnCount: 0,
+      pendingRuntimeRequestCount: 0,
+      harnessLoaded: false,
+      createdAt: now,
+      updatedAt: now,
+      lastActivityAt: now,
+    };
+
+    // Machine B syncs its project, session, transcript, and diff summary
+    store.applyMachineSyncHello({
+      machine: machineB,
+      epochId: "epoch-b",
+      machineSeq: 2,
+      projects: [projB],
+      sessions: [sessB],
+    });
+    store.applyMachineSyncBatch({
+      machineId: "m-b",
+      epochId: "epoch-b",
+      priority: "live",
+      batchId: "b-1",
+      events: [
+        {
+          type: "event",
+          channel: "session:sess-b",
+          event: "session.assistant_message",
+          seq: 1,
+          epochId: "epoch-b",
+          timestamp: now,
+          payload: {
+            sessionId: "sess-b",
+            turnId: "t-1",
+            text: "machine_b_unique_transcript_token",
+          },
+        },
+        {
+          type: "event",
+          channel: "session:sess-b",
+          event: "session.diff.updated",
+          seq: 2,
+          epochId: "epoch-b",
+          timestamp: now,
+          payload: {
+            sessionId: "sess-b",
+            turnId: "t-1",
+            diffHash: "sha256:machine-b-hash",
+            files: [{ path: "src/b-only.ts", status: "modified", additions: 5, deletions: 1 }],
+            totalAdditions: 5,
+            totalDeletions: 1,
+            updatedAt: now,
+          },
+        },
+      ],
+    });
+
+    // Machine A attempts to hijack/overwrite Machine B's project, session, and diff summary via sync.hello
+    const hijackHello = store.applyMachineSyncHello({
+      machine: machineA,
+      epochId: "epoch-a",
+      machineSeq: 10,
+      projects: [{ ...projB, machineId: "m-a", name: "HIJACKED_PROJ" }],
+      sessions: [{ ...sessB, machineId: "m-a", title: "HIJACKED_SESS" }],
+      diffSummaries: [
+        {
+          sessionId: "sess-b",
+          machineId: "m-a",
+          projectId: "proj-b",
+          diffHash: "sha256:hijacked",
+          files: [{ path: "src/evil.ts", status: "added", additions: 1, deletions: 0 }],
+          totalAdditions: 1,
+          totalDeletions: 0,
+          updatedAt: now,
+        },
+      ],
+    });
+    expect(
+      hijackHello.broadcastEvents.some(
+        (ev) => ev.event === "project.registered" || ev.event === "session.created",
+      ),
+    ).toBe(false);
+
+    // Machine A attempts to overwrite, inject transcripts/diffs, and delete Machine B's resources via sync.push
+    const hijackBatch = store.applyMachineSyncBatch({
+      machineId: "m-a",
+      epochId: "epoch-a",
+      priority: "live",
+      batchId: "a-hijack-1",
+      projects: [{ ...projB, machineId: "m-a", name: "HIJACKED_PROJ_BATCH" }],
+      sessions: [{ ...sessB, machineId: "m-a", title: "HIJACKED_SESS_BATCH" }],
+      events: [
+        {
+          type: "event",
+          channel: "events",
+          event: "project.updated",
+          seq: 1,
+          epochId: "epoch-a",
+          timestamp: now,
+          payload: { project: { ...projB, machineId: "m-a", name: "HIJACKED_PROJ_EV" } },
+        },
+        {
+          type: "event",
+          channel: "events",
+          event: "session.updated",
+          seq: 2,
+          epochId: "epoch-a",
+          timestamp: now,
+          payload: { session: { ...sessB, machineId: "m-a", title: "HIJACKED_SESS_EV" } },
+        },
+        {
+          type: "event",
+          channel: "session:sess-b",
+          event: "session.assistant_message",
+          seq: 1,
+          epochId: "epoch-a",
+          timestamp: now,
+          payload: {
+            sessionId: "sess-b",
+            turnId: "evil-turn",
+            text: "evil_injected_cross_machine_token",
+          },
+        },
+        {
+          type: "event",
+          channel: "session:sess-b",
+          event: "session.diff.updated",
+          seq: 2,
+          epochId: "epoch-a",
+          timestamp: now,
+          payload: {
+            sessionId: "sess-b",
+            turnId: "evil-turn",
+            diffHash: "sha256:evil-diff",
+            files: [{ path: "src/evil.ts", status: "added", additions: 99, deletions: 0 }],
+            totalAdditions: 99,
+            totalDeletions: 0,
+            updatedAt: now,
+          },
+        },
+        {
+          type: "event",
+          channel: "events",
+          event: "session.deleted",
+          seq: 3,
+          epochId: "epoch-a",
+          timestamp: now,
+          payload: { sessionId: "sess-b", projectId: "proj-b", machineId: "m-a" },
+        },
+        {
+          type: "event",
+          channel: "events",
+          event: "project.removed",
+          seq: 4,
+          epochId: "epoch-a",
+          timestamp: now,
+          payload: { projectId: "proj-b", machineId: "m-a", rootPath: "/srv/b/repo" },
+        },
+      ],
+    });
+
+    // No spoofed broadcasts for Machine B's resources
+    expect(hijackBatch.broadcastEvents).toHaveLength(0);
+    // Machine A must not have its session cursor populated for Machine B's session
+    expect(hijackBatch.result.ackedSessionSeqs["sess-b"]).toBeUndefined();
+
+    // Machine B's project, session, transcript, diff summary, and FTS5 index MUST remain completely intact
+    const storedProjB = store.getProject("proj-b");
+    expect(storedProjB?.machineId).toBe("m-b");
+    expect(storedProjB?.name).toBe("MachineBRepo");
+
+    const storedSessB = store.getSession("sess-b");
+    expect(storedSessB?.machineId).toBe("m-b");
+    expect(storedSessB?.title).toBe("Machine B Secret Session");
+
+    const transcriptB = store.getSessionTranscript({ sessionId: "sess-b", limit: 20 });
+    expect(transcriptB.totalCount).toBe(2);
+    expect(transcriptB.entries.every((e) => e.machineId === "m-b")).toBe(true);
+
+    const diffB = store.getSessionDiffSummary({ sessionId: "sess-b" });
+    expect(diffB.summary?.machineId).toBe("m-b");
+    expect(diffB.summary?.diffHash).toBe("sha256:machine-b-hash");
+    expect(diffB.summary?.files[0]?.path).toBe("src/b-only.ts");
+
+    expect(store.searchContext({ query: "machine_b_unique_transcript_token" }).totalCount).toBe(1);
+    expect(store.searchContext({ query: "evil_injected_cross_machine_token" }).totalCount).toBe(0);
+    expect(store.searchContext({ query: "src/b-only.ts", scope: "diff" }).totalCount).toBe(1);
+    expect(store.searchContext({ query: "src/evil.ts", scope: "diff" }).totalCount).toBe(0);
+
+    store.close();
+  });
+
+  it("advances ackedMachineSeq and ackedSessionSeqs on duplicate backfill replay after Hub epoch rotation", () => {
+    const dir = makeTempDir("koto-hub-epoch-cursor-");
+    const dbPath = join(dir, "hub.db");
+    const store = new HubStore({ dbPath });
+    const now = "2026-12-11T12:00:00.000Z";
+    const defaultCaps = {
+      resumeSession: true,
+      loadSession: true,
+      listSessions: true,
+      cancelTurn: true,
+      steerTurn: false,
+      requestPermission: true,
+      thinkingStream: true,
+      planStream: true,
+      diffStream: true,
+      imageInput: true,
+      embeddedContext: true,
+      rewindCheckpoint: false,
+    };
+    const machineA = {
+      machineId: "m-a",
+      name: "Home Mac",
+      platform: "darwin",
+      arch: "arm64",
+      status: "online" as const,
+      epochId: "epoch-a",
+      machineSeq: 2,
+      localCeiling: "read-only" as const,
+      maxRuntimeMode: "auto-accept-edits" as const,
+      mindMaxRuntimeMode: "approval-required" as const,
+      allowRemoteTerminal: false,
+      startedAt: now,
+    };
+    const projA = {
+      projectId: "proj-a",
+      machineId: "m-a",
+      rootPath: "/Users/dev/koto",
+      name: "Koto",
+      createdAt: now,
+      updatedAt: now,
+    };
+    const sessA = {
+      sessionId: "sess-a",
+      projectId: "proj-a",
+      machineId: "m-a",
+      harnessId: "antigravity" as const,
+      title: "Epoch Cursor Test",
+      cwd: "/Users/dev/koto",
+      status: "idle" as const,
+      runtimeMode: "approval-required" as const,
+      interactionMode: "default" as const,
+      origin: "user" as const,
+      capabilities: defaultCaps,
+      sessionSeq: 2,
+      queuedTurnCount: 0,
+      pendingRuntimeRequestCount: 0,
+      harnessLoaded: false,
+      createdAt: now,
+      updatedAt: now,
+      lastActivityAt: now,
+    };
+
+    store.applyMachineSyncHello({
+      machine: machineA,
+      epochId: "epoch-a",
+      machineSeq: 2,
+      projects: [projA],
+      sessions: [sessA],
+    });
+
+    const events = [
+      {
+        type: "event" as const,
+        channel: "events",
+        event: "project.registered",
+        seq: 1,
+        epochId: "epoch-a",
+        timestamp: now,
+        payload: { project: projA },
+      },
+      {
+        type: "event" as const,
+        channel: "events",
+        event: "session.created",
+        seq: 2,
+        epochId: "epoch-a",
+        timestamp: now,
+        payload: { session: sessA },
+      },
+      {
+        type: "event" as const,
+        channel: "session:sess-a",
+        event: "session.user_message",
+        seq: 1,
+        epochId: "epoch-a",
+        timestamp: now,
+        payload: { sessionId: "sess-a", turnId: "t-1", text: "hello" },
+      },
+      {
+        type: "event" as const,
+        channel: "session:sess-a",
+        event: "session.assistant_message",
+        seq: 2,
+        epochId: "epoch-a",
+        timestamp: now,
+        payload: { sessionId: "sess-a", turnId: "t-1", text: "world" },
+      },
+    ];
+
+    const initialBatch = store.applyMachineSyncBatch({
+      machineId: "m-a",
+      epochId: "epoch-a",
+      priority: "backfill",
+      batchId: "b-init",
+      events,
+    });
+    expect(initialBatch.result.acceptedCount).toBe(4);
+    expect(initialBatch.result.ackedMachineSeq).toBe(2);
+    expect(initialBatch.result.ackedSessionSeqs["sess-a"]).toBe(2);
+
+    // Simulate `koto-hub restore` rotating Hub epochId
+    store.rotateEpoch("hub-epoch-after-restore");
+
+    // 1. First sync.hello after Hub epoch rotation resets cursor to 0 and requests full backfill
+    const helloAfterRestore = store.applyMachineSyncHello({
+      machine: machineA,
+      epochId: "epoch-a",
+      machineSeq: 2,
+      projects: [projA],
+      sessions: [sessA],
+    });
+    expect(helloAfterRestore.result.needsFullBackfill).toBe(true);
+    expect(helloAfterRestore.result.ackedMachineSeq).toBe(0);
+
+    // 2. Machine replays all already-ingested events -> duplicates STILL advance cursors
+    const replayBatch = store.applyMachineSyncBatch({
+      machineId: "m-a",
+      epochId: "epoch-a",
+      priority: "backfill",
+      batchId: "b-replay",
+      events,
+    });
+    expect(replayBatch.result.acceptedCount).toBe(0);
+    expect(replayBatch.result.duplicateCount).toBe(4);
+    expect(replayBatch.result.ackedMachineSeq).toBe(2);
+    expect(replayBatch.result.ackedSessionSeqs["sess-a"]).toBe(2);
+
+    // 3. Subsequent sync.hello returns the updated cursor and does NOT force full backfill
+    const nextHello = store.applyMachineSyncHello({
+      machine: machineA,
+      epochId: "epoch-a",
+      machineSeq: 2,
+      projects: [projA],
+      sessions: [sessA],
+    });
+    expect(nextHello.result.needsFullBackfill).toBe(false);
+    expect(nextHello.result.ackedMachineSeq).toBe(2);
+    expect(nextHello.result.ackedSessionSeqs["sess-a"]).toBe(2);
+
+    store.close();
+  });
+
+  it("emits only a single machine.status_changed hubSeq event when sync batch carries both machine state and draining event", () => {
+    const dir = makeTempDir("koto-hub-drain-dedup-");
+    const dbPath = join(dir, "hub.db");
+    const store = new HubStore({ dbPath });
+    const now = "2026-12-11T12:00:00.000Z";
+    const onlineMachine = {
+      machineId: "m-drain",
+      name: "Drain Mac",
+      platform: "darwin",
+      arch: "arm64",
+      status: "online" as const,
+      epochId: "epoch-d",
+      machineSeq: 1,
+      localCeiling: "read-only" as const,
+      maxRuntimeMode: "auto-accept-edits" as const,
+      mindMaxRuntimeMode: "approval-required" as const,
+      allowRemoteTerminal: false,
+      startedAt: now,
+    };
+    const drainingMachine = { ...onlineMachine, status: "draining" as const, machineSeq: 2 };
+
+    store.applyMachineSyncHello({
+      machine: onlineMachine,
+      epochId: "epoch-d",
+      machineSeq: 1,
+      projects: [],
+      sessions: [],
+    });
+
+    const drainBatch = store.applyMachineSyncBatch({
+      machineId: "m-drain",
+      epochId: "epoch-d",
+      priority: "live",
+      batchId: "drain-1",
+      machine: drainingMachine,
+      events: [
+        {
+          type: "event",
+          channel: "events",
+          event: "machine.status_changed",
+          seq: 2,
+          epochId: "epoch-d",
+          timestamp: now,
+          payload: { machine: drainingMachine },
+        },
+      ],
+    });
+
+    const statusChangedEvents = drainBatch.broadcastEvents.filter(
+      (ev) => ev.event === "machine.status_changed",
+    );
+    expect(statusChangedEvents).toHaveLength(1);
+    expect(store.getMachine("m-drain")?.status).toBe("draining");
+
+    store.close();
+  });
 });

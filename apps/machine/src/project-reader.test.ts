@@ -139,6 +139,96 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
     }
   });
 
+  it("allows valid in-root filenames starting with '..' like '..config' while still blocking parent traversal", () => {
+    const baseDir = makeTempDir("koto-reader-dotdot-db-");
+    const projectDir = makeTempDir("koto-reader-dotdot-proj-");
+
+    mkdirSync(join(projectDir, "src"), { recursive: true });
+    writeFileSync(join(projectDir, "..config"), "root_double_dot=true\n", "utf8");
+    writeFileSync(join(projectDir, "src/..config"), "nested_double_dot=true\n", "utf8");
+
+    const store = new MachineStore({
+      dbPath: join(baseDir, "machine.db"),
+      machineId: "machine-read-dotdot",
+    });
+
+    try {
+      const { project } = store.registerProject({ rootPath: projectDir, name: "DotDotProj" });
+      const reader = new ProjectReadManager({ store, getEnv: () => process.env });
+
+      const rootDotDot = reader.readProjectFile({
+        projectId: project.projectId,
+        path: "..config",
+      });
+      expect(rootDotDot.path).toBe("..config");
+      expect(rootDotDot.content).toContain("root_double_dot=true");
+      expect(rootDotDot.truncated).toBe(false);
+
+      const nestedDotDot = reader.readProjectFile({
+        projectId: project.projectId,
+        path: "src/..config",
+      });
+      expect(nestedDotDot.path).toBe("src/..config");
+      expect(nestedDotDot.content).toContain("nested_double_dot=true");
+
+      // Bare ".." and "../..config" MUST still be rejected as parent traversal
+      for (const badPath of ["..", "../..config"]) {
+        try {
+          reader.readProjectFile({ projectId: project.projectId, path: badPath });
+          expect.unreachable(`Should reject traversal path ${badPath}`);
+        } catch (err) {
+          expect(isKotoTransportError(err)).toBe(true);
+          if (isKotoTransportError(err)) {
+            expect(err.kotoError.code).toBe("forbidden");
+          }
+        }
+      }
+    } finally {
+      store.close();
+    }
+  });
+
+  it("reports truncated=true when endLine is omitted on a file with more than 400 lines", () => {
+    const baseDir = makeTempDir("koto-reader-long-db-");
+    const projectDir = makeTempDir("koto-reader-long-proj-");
+
+    const lines = Array.from({ length: 450 }, (_, idx) => `line-${idx + 1}`);
+    writeFileSync(join(projectDir, "long.txt"), lines.join("\n"), "utf8");
+
+    const store = new MachineStore({
+      dbPath: join(baseDir, "machine.db"),
+      machineId: "machine-read-long",
+    });
+
+    try {
+      const { project } = store.registerProject({ rootPath: projectDir, name: "LongFileProj" });
+      const reader = new ProjectReadManager({ store, getEnv: () => process.env });
+
+      // Omitted endLine on 450-line file caps at 400 lines -> truncated MUST be true
+      const firstPage = reader.readProjectFile({
+        projectId: project.projectId,
+        path: "long.txt",
+      });
+      expect(firstPage.startLine).toBe(1);
+      expect(firstPage.endLine).toBe(400);
+      expect(firstPage.totalLines).toBe(450);
+      expect(firstPage.truncated).toBe(true);
+
+      // Starting at line 51 with omitted endLine reaches line 450 (exact 400 lines, hits EOF) -> truncated MUST be false
+      const tailPage = reader.readProjectFile({
+        projectId: project.projectId,
+        path: "long.txt",
+        startLine: 51,
+      });
+      expect(tailPage.startLine).toBe(51);
+      expect(tailPage.endLine).toBe(450);
+      expect(tailPage.totalLines).toBe(450);
+      expect(tailPage.truncated).toBe(false);
+    } finally {
+      store.close();
+    }
+  });
+
   it("reports live git status for git repositories and clean non-git fallback", async () => {
     const baseDir = makeTempDir("koto-gitstatus-db-");
     const repoDir = makeTempDir("koto-gitstatus-repo-");

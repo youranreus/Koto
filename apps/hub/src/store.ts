@@ -1461,7 +1461,9 @@ export class HubStore {
           continue;
         }
         const prev = existingProjectMap.get(project.projectId);
-        this.upsertProjectInTx(project, nowMs);
+        if (!this.upsertProjectInTx(project, nowMs, machineId)) {
+          continue;
+        }
         if (prev === undefined) {
           broadcastEvents.push(
             this.insertEventInTx(
@@ -1484,19 +1486,20 @@ export class HubStore {
       }
       for (const [oldProjectId, oldProject] of existingProjectMap) {
         if (!incomingProjectIds.has(oldProjectId)) {
-          this.deleteProjectInTx(oldProjectId);
-          broadcastEvents.push(
-            this.insertEventInTx(
-              "project.removed",
-              {
-                projectId: oldProject.projectId,
-                machineId: oldProject.machineId,
-                rootPath: oldProject.rootPath,
-              },
-              nowMs,
-              machineId,
-            ),
-          );
+          if (this.deleteProjectInTx(oldProjectId, machineId)) {
+            broadcastEvents.push(
+              this.insertEventInTx(
+                "project.removed",
+                {
+                  projectId: oldProject.projectId,
+                  machineId: oldProject.machineId,
+                  rootPath: oldProject.rootPath,
+                },
+                nowMs,
+                machineId,
+              ),
+            );
+          }
         }
       }
 
@@ -1518,7 +1521,9 @@ export class HubStore {
           continue;
         }
         const prev = existingSessionMap.get(session.sessionId);
-        this.upsertSessionInTx(session, nowMs);
+        if (!this.upsertSessionInTx(session, nowMs, machineId)) {
+          continue;
+        }
         if (prev === undefined) {
           broadcastEvents.push(
             this.insertEventInTx(
@@ -1541,19 +1546,20 @@ export class HubStore {
       }
       for (const [oldSessionId, oldSession] of existingSessionMap) {
         if (!incomingSessionIds.has(oldSessionId)) {
-          this.deleteSessionInTx(oldSessionId);
-          broadcastEvents.push(
-            this.insertEventInTx(
-              "session.deleted",
-              {
-                sessionId: oldSession.sessionId,
-                projectId: oldSession.projectId,
-                machineId: oldSession.machineId,
-              },
-              nowMs,
-              machineId,
-            ),
-          );
+          if (this.deleteSessionInTx(oldSessionId, machineId)) {
+            broadcastEvents.push(
+              this.insertEventInTx(
+                "session.deleted",
+                {
+                  sessionId: oldSession.sessionId,
+                  projectId: oldSession.projectId,
+                  machineId: oldSession.machineId,
+                },
+                nowMs,
+                machineId,
+              ),
+            );
+          }
         }
       }
 
@@ -1561,7 +1567,7 @@ export class HubStore {
       if (input.diffSummaries !== undefined) {
         for (const summary of input.diffSummaries) {
           if (summary.machineId === machineId) {
-            this.upsertDiffSummaryInTx(summary);
+            this.upsertDiffSummaryInTx(summary, machineId);
           }
         }
       }
@@ -1585,14 +1591,13 @@ export class HubStore {
       ) {
         needsFullBackfill = true;
         if (cursorRow !== undefined && cursorRow.machine_epoch_id !== input.epochId) {
-          // Machine rotated epoch (e.g., DB reset): clear stale epoch dedupe records & session cursors
+          // Machine rotated epoch (e.g., DB reset): clear stale epoch dedupe records
           this.db
             .prepare("DELETE FROM machine_ingested_events WHERE machine_id = ? AND epoch_id != ?")
             .run(machineId, input.epochId);
-          this.db
-            .prepare("DELETE FROM machine_session_cursors WHERE machine_id = ?")
-            .run(machineId);
         }
+        // Reset session cursors on full backfill so duplicate/new replay advances them cleanly
+        this.db.prepare("DELETE FROM machine_session_cursors WHERE machine_id = ?").run(machineId);
         this.db
           .prepare(
             `INSERT OR REPLACE INTO machine_cursors (
@@ -1693,7 +1698,7 @@ export class HubStore {
       if (input.projects !== undefined) {
         for (const project of input.projects) {
           if (project.machineId === machineId) {
-            this.upsertProjectInTx(project, nowMs);
+            this.upsertProjectInTx(project, nowMs, machineId);
           }
         }
       }
@@ -1701,7 +1706,7 @@ export class HubStore {
       if (input.sessions !== undefined) {
         for (const session of input.sessions) {
           if (session.machineId === machineId) {
-            this.upsertSessionInTx(session, nowMs);
+            this.upsertSessionInTx(session, nowMs, machineId);
           }
         }
       }
@@ -1745,36 +1750,50 @@ export class HubStore {
             )
             .run(machineId, frame.epochId, frame.seq, frame.event, nowIso);
 
+          if (frame.epochId === input.epochId) {
+            ackedMachineSeq = Math.max(ackedMachineSeq, frame.seq);
+          }
+
           if (Number(insertRes.changes) === 0) {
             duplicateCount += 1;
             continue;
           }
           acceptedCount += 1;
-          if (frame.epochId === input.epochId && frame.seq > ackedMachineSeq) {
-            ackedMachineSeq = frame.seq;
-          }
 
-          this.applyGlobalMachineEventInTx(machineId, frame, nowMs, broadcastEvents);
+          this.applyGlobalMachineEventInTx(
+            machineId,
+            frame,
+            nowMs,
+            broadcastEvents,
+            input.priority,
+          );
         } else if (parsedChannel.kind === "session") {
           const sessionId = parsedChannel.sessionId;
-          const inserted = this.applySessionEventInTx(machineId, sessionId, frame);
-          if (!inserted) {
+          const applyStatus = this.applySessionEventInTx(machineId, sessionId, frame);
+          if (applyStatus === "rejected") {
+            continue;
+          }
+
+          const currentSessionAck = ackedSessionSeqs[sessionId] ?? 0;
+          if (frame.epochId === input.epochId) {
+            const nextSessionAck = Math.max(currentSessionAck, frame.seq);
+            if (nextSessionAck > currentSessionAck) {
+              ackedSessionSeqs[sessionId] = nextSessionAck;
+              this.db
+                .prepare(
+                  `INSERT OR REPLACE INTO machine_session_cursors (
+                    machine_id, session_id, machine_epoch_id, acked_session_seq, updated_at
+                  ) VALUES (?, ?, ?, ?, ?)`,
+                )
+                .run(machineId, sessionId, input.epochId, nextSessionAck, nowIso);
+            }
+          }
+
+          if (applyStatus === "duplicate") {
             duplicateCount += 1;
             continue;
           }
           acceptedCount += 1;
-
-          const currentSessionAck = ackedSessionSeqs[sessionId] ?? 0;
-          if (frame.epochId === input.epochId && frame.seq > currentSessionAck) {
-            ackedSessionSeqs[sessionId] = frame.seq;
-            this.db
-              .prepare(
-                `INSERT OR REPLACE INTO machine_session_cursors (
-                  machine_id, session_id, machine_epoch_id, acked_session_seq, updated_at
-                ) VALUES (?, ?, ?, ?, ?)`,
-              )
-              .run(machineId, sessionId, input.epochId, frame.seq, nowIso);
-          }
         }
       }
 
@@ -2160,8 +2179,17 @@ export class HubStore {
       .run(parsed.machineId, JSON.stringify(parsed), new Date(nowMs).toISOString());
   }
 
-  private upsertProjectInTx(project: Project, nowMs: number): void {
+  private upsertProjectInTx(project: Project, nowMs: number, expectedMachineId?: string): boolean {
     const parsed = projectSchema.parse(project);
+    if (expectedMachineId !== undefined && parsed.machineId !== expectedMachineId) {
+      return false;
+    }
+    const existingOwner = this.db
+      .prepare("SELECT machine_id FROM projects WHERE project_id = ?")
+      .get(parsed.projectId) as { machine_id: string } | undefined;
+    if (existingOwner !== undefined && existingOwner.machine_id !== parsed.machineId) {
+      return false;
+    }
     this.db
       .prepare(
         `INSERT OR REPLACE INTO projects (project_id, machine_id, root_path, repo_identity, project_json, updated_at)
@@ -2175,20 +2203,49 @@ export class HubStore {
         JSON.stringify(parsed),
         new Date(nowMs).toISOString(),
       );
+    return true;
   }
 
-  private deleteProjectInTx(projectId: string): void {
-    const sessionRows = this.db
-      .prepare("SELECT session_id FROM coding_sessions WHERE project_id = ?")
-      .all(projectId) as unknown as Array<{ session_id: string }>;
-    for (const row of sessionRows) {
-      this.deleteSessionInTx(row.session_id);
+  private deleteProjectInTx(projectId: string, machineId: string): boolean {
+    const existingOwner = this.db
+      .prepare("SELECT machine_id FROM projects WHERE project_id = ?")
+      .get(projectId) as { machine_id: string } | undefined;
+    if (existingOwner === undefined || existingOwner.machine_id !== machineId) {
+      return false;
     }
-    this.db.prepare("DELETE FROM projects WHERE project_id = ?").run(projectId);
+    const sessionRows = this.db
+      .prepare("SELECT session_id FROM coding_sessions WHERE project_id = ? AND machine_id = ?")
+      .all(projectId, machineId) as unknown as Array<{ session_id: string }>;
+    for (const row of sessionRows) {
+      this.deleteSessionInTx(row.session_id, machineId);
+    }
+    const res = this.db
+      .prepare("DELETE FROM projects WHERE project_id = ? AND machine_id = ?")
+      .run(projectId, machineId);
+    return Number(res.changes) > 0;
   }
 
-  private upsertSessionInTx(session: CodingSession, nowMs: number): void {
+  private upsertSessionInTx(
+    session: CodingSession,
+    nowMs: number,
+    expectedMachineId?: string,
+  ): boolean {
     const parsed = codingSessionSchema.parse(session);
+    if (expectedMachineId !== undefined && parsed.machineId !== expectedMachineId) {
+      return false;
+    }
+    const existingOwner = this.db
+      .prepare("SELECT machine_id FROM coding_sessions WHERE session_id = ?")
+      .get(parsed.sessionId) as { machine_id: string } | undefined;
+    if (existingOwner !== undefined && existingOwner.machine_id !== parsed.machineId) {
+      return false;
+    }
+    const projectOwner = this.db
+      .prepare("SELECT machine_id FROM projects WHERE project_id = ?")
+      .get(parsed.projectId) as { machine_id: string } | undefined;
+    if (projectOwner !== undefined && projectOwner.machine_id !== parsed.machineId) {
+      return false;
+    }
     this.db
       .prepare(
         `INSERT OR REPLACE INTO coding_sessions (session_id, machine_id, project_id, session_json, updated_at)
@@ -2233,18 +2290,60 @@ export class HubStore {
         parsed.updatedAt,
         truncateForIndex(searchableContent),
       );
+    return true;
   }
 
-  private deleteSessionInTx(sessionId: string): void {
-    this.db.prepare("DELETE FROM coding_sessions WHERE session_id = ?").run(sessionId);
-    this.db.prepare("DELETE FROM session_transcript_events WHERE session_id = ?").run(sessionId);
-    this.db.prepare("DELETE FROM session_diff_summaries WHERE session_id = ?").run(sessionId);
-    this.db.prepare("DELETE FROM machine_session_cursors WHERE session_id = ?").run(sessionId);
-    this.db.prepare("DELETE FROM context_fts WHERE session_id = ?").run(sessionId);
+  private deleteSessionInTx(sessionId: string, machineId: string): boolean {
+    const existingOwner = this.db
+      .prepare("SELECT machine_id FROM coding_sessions WHERE session_id = ?")
+      .get(sessionId) as { machine_id: string } | undefined;
+    if (existingOwner !== undefined && existingOwner.machine_id !== machineId) {
+      return false;
+    }
+    const sessDel = this.db
+      .prepare("DELETE FROM coding_sessions WHERE session_id = ? AND machine_id = ?")
+      .run(sessionId, machineId);
+    const transcriptDel = this.db
+      .prepare("DELETE FROM session_transcript_events WHERE session_id = ? AND machine_id = ?")
+      .run(sessionId, machineId);
+    const diffDel = this.db
+      .prepare("DELETE FROM session_diff_summaries WHERE session_id = ? AND machine_id = ?")
+      .run(sessionId, machineId);
+    this.db
+      .prepare("DELETE FROM machine_session_cursors WHERE session_id = ? AND machine_id = ?")
+      .run(sessionId, machineId);
+    this.db
+      .prepare("DELETE FROM context_fts WHERE session_id = ? AND machine_id = ?")
+      .run(sessionId, machineId);
+    return (
+      Number(sessDel.changes) > 0 ||
+      Number(transcriptDel.changes) > 0 ||
+      Number(diffDel.changes) > 0
+    );
   }
 
-  private upsertDiffSummaryInTx(summary: HubSessionDiffSummaryRecord): void {
+  private upsertDiffSummaryInTx(
+    summary: HubSessionDiffSummaryRecord,
+    expectedMachineId?: string,
+  ): boolean {
     const parsed = hubSessionDiffSummaryRecordSchema.parse(summary);
+    if (expectedMachineId !== undefined && parsed.machineId !== expectedMachineId) {
+      return false;
+    }
+    const existingDiffOwner = this.db
+      .prepare("SELECT machine_id FROM session_diff_summaries WHERE session_id = ?")
+      .get(parsed.sessionId) as { machine_id: string } | undefined;
+    if (existingDiffOwner !== undefined && existingDiffOwner.machine_id !== parsed.machineId) {
+      return false;
+    }
+    const session = this.getSession(parsed.sessionId);
+    if (session !== undefined && session.machineId !== parsed.machineId) {
+      return false;
+    }
+    const project = this.getProject(parsed.projectId);
+    if (project !== undefined && project.machineId !== parsed.machineId) {
+      return false;
+    }
     this.db
       .prepare(
         `INSERT OR REPLACE INTO session_diff_summaries (
@@ -2264,8 +2363,6 @@ export class HubStore {
         parsed.updatedAt,
       );
 
-    const session = this.getSession(parsed.sessionId);
-    const project = this.getProject(parsed.projectId);
     const repoIdentity = project?.repoIdentity ?? "";
     const docKey = `diff:${parsed.machineId}:${parsed.sessionId}`;
     this.db.prepare("DELETE FROM context_fts WHERE doc_key = ?").run(docKey);
@@ -2301,6 +2398,7 @@ export class HubStore {
           truncateForIndex(diffText),
         );
     }
+    return true;
   }
 
   private applyGlobalMachineEventInTx(
@@ -2308,14 +2406,18 @@ export class HubStore {
     frame: EventFrame,
     nowMs: number,
     broadcastEvents: EventFrame[],
+    priority: HubMachineSyncBatchParams["priority"] = "live",
   ): void {
     const payload = frame.payload;
     switch (frame.event) {
       case "project.registered":
       case "project.updated": {
         const parsed = projectSchema.safeParse(payload.project);
-        if (parsed.success && parsed.data.machineId === machineId) {
-          this.upsertProjectInTx(parsed.data, nowMs);
+        if (
+          parsed.success &&
+          parsed.data.machineId === machineId &&
+          this.upsertProjectInTx(parsed.data, nowMs, machineId)
+        ) {
           broadcastEvents.push(
             this.insertEventInTx(
               frame.event,
@@ -2331,8 +2433,11 @@ export class HubStore {
 
       case "project.removed": {
         const projectId = typeof payload.projectId === "string" ? payload.projectId : undefined;
-        if (projectId !== undefined && projectId.length > 0) {
-          this.deleteProjectInTx(projectId);
+        if (
+          projectId !== undefined &&
+          projectId.length > 0 &&
+          this.deleteProjectInTx(projectId, machineId)
+        ) {
           broadcastEvents.push(
             this.insertEventInTx(
               "project.removed",
@@ -2349,8 +2454,11 @@ export class HubStore {
       case "session.created":
       case "session.updated": {
         const parsed = codingSessionSchema.safeParse(payload.session);
-        if (parsed.success && parsed.data.machineId === machineId) {
-          this.upsertSessionInTx(parsed.data, nowMs);
+        if (
+          parsed.success &&
+          parsed.data.machineId === machineId &&
+          this.upsertSessionInTx(parsed.data, nowMs, machineId)
+        ) {
           broadcastEvents.push(
             this.insertEventInTx(
               frame.event,
@@ -2366,8 +2474,11 @@ export class HubStore {
 
       case "session.deleted": {
         const sessionId = typeof payload.sessionId === "string" ? payload.sessionId : undefined;
-        if (sessionId !== undefined && sessionId.length > 0) {
-          this.deleteSessionInTx(sessionId);
+        if (
+          sessionId !== undefined &&
+          sessionId.length > 0 &&
+          this.deleteSessionInTx(sessionId, machineId)
+        ) {
           broadcastEvents.push(
             this.insertEventInTx(
               "session.deleted",
@@ -2382,17 +2493,23 @@ export class HubStore {
       }
 
       case "machine.status_changed": {
+        if (priority === "backfill") {
+          break;
+        }
         const parsed = machineStateSchema.safeParse(payload.machine);
         if (parsed.success && parsed.data.machineId === machineId) {
+          const prev = this.getMachine(machineId);
           this.upsertMachineInTx(parsed.data, nowMs);
-          broadcastEvents.push(
-            this.insertEventInTx(
-              "machine.status_changed",
-              { machine: parsed.data as unknown as JsonObject },
-              nowMs,
-              machineId,
-            ),
-          );
+          if (prev === undefined || prev.status !== parsed.data.status) {
+            broadcastEvents.push(
+              this.insertEventInTx(
+                "machine.status_changed",
+                { machine: parsed.data as unknown as JsonObject },
+                nowMs,
+                machineId,
+              ),
+            );
+          }
         }
         break;
       }
@@ -2402,12 +2519,37 @@ export class HubStore {
     }
   }
 
-  private applySessionEventInTx(machineId: string, sessionId: string, frame: EventFrame): boolean {
+  private applySessionEventInTx(
+    machineId: string,
+    sessionId: string,
+    frame: EventFrame,
+  ): "inserted" | "duplicate" | "rejected" {
     const session = this.getSession(sessionId);
+    if (session !== undefined && session.machineId !== machineId) {
+      return "rejected";
+    }
+    const existingDiffOwner = this.db
+      .prepare("SELECT machine_id FROM session_diff_summaries WHERE session_id = ?")
+      .get(sessionId) as { machine_id: string } | undefined;
+    if (existingDiffOwner !== undefined && existingDiffOwner.machine_id !== machineId) {
+      return "rejected";
+    }
+    const foreignTranscript = this.db
+      .prepare(
+        "SELECT 1 FROM session_transcript_events WHERE session_id = ? AND machine_id != ? LIMIT 1",
+      )
+      .get(sessionId, machineId);
+    if (foreignTranscript !== undefined) {
+      return "rejected";
+    }
+
     const projectId =
       session?.projectId ??
       (typeof frame.payload.projectId === "string" ? frame.payload.projectId : "unknown");
-    const project = session !== undefined ? this.getProject(session.projectId) : undefined;
+    const project = projectId !== "unknown" ? this.getProject(projectId) : undefined;
+    if (project !== undefined && project.machineId !== machineId) {
+      return "rejected";
+    }
     const repoIdentity = project?.repoIdentity ?? "";
     const meta = extractTranscriptMetadata(frame);
 
@@ -2433,7 +2575,7 @@ export class HubStore {
       );
 
     if (Number(insertRes.changes) === 0) {
-      return false;
+      return "duplicate";
     }
 
     if (meta.indexableText !== undefined && meta.indexableText.length > 0) {
@@ -2462,21 +2604,24 @@ export class HubStore {
     if (frame.event === "session.diff.updated") {
       const parsedDiff = sessionDiffUpdatedPayloadSchema.safeParse(frame.payload);
       if (parsedDiff.success) {
-        this.upsertDiffSummaryInTx({
-          sessionId,
+        this.upsertDiffSummaryInTx(
+          {
+            sessionId,
+            machineId,
+            projectId,
+            diffHash: parsedDiff.data.diffHash,
+            ...(session?.branch !== undefined ? { branch: session.branch } : {}),
+            files: parsedDiff.data.files,
+            totalAdditions: parsedDiff.data.totalAdditions,
+            totalDeletions: parsedDiff.data.totalDeletions,
+            updatedAt: parsedDiff.data.updatedAt,
+          },
           machineId,
-          projectId,
-          diffHash: parsedDiff.data.diffHash,
-          ...(session?.branch !== undefined ? { branch: session.branch } : {}),
-          files: parsedDiff.data.files,
-          totalAdditions: parsedDiff.data.totalAdditions,
-          totalDeletions: parsedDiff.data.totalDeletions,
-          updatedAt: parsedDiff.data.updatedAt,
-        });
+        );
       }
     }
 
-    return true;
+    return "inserted";
   }
 
   buildDirectorySnapshot(

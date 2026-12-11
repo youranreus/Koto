@@ -54,7 +54,14 @@ function truncateUtf8ToBytes(
 
 function isOutsideRoot(realRoot: string, targetPath: string): boolean {
   const rel = relative(realRoot, targetPath);
-  return rel.length === 0 || rel === "." || rel.startsWith("..") || isAbsolute(rel);
+  return (
+    rel.length === 0 ||
+    rel === "." ||
+    rel === ".." ||
+    rel.startsWith("../") ||
+    rel.startsWith("..\\") ||
+    isAbsolute(rel)
+  );
 }
 
 function parseBranchHeader(headerLine: string): {
@@ -243,18 +250,20 @@ export class ProjectReadManager {
     }
 
     const startLine = params.startLine ?? 1;
-    const requestedEndLine = params.endLine ?? startLine + PROJECT_FILE_READ_MAX_LINES - 1;
-    if (requestedEndLine < startLine) {
+    const maxAllowedEndLine = startLine + PROJECT_FILE_READ_MAX_LINES - 1;
+    if (params.endLine !== undefined && params.endLine < startLine) {
       throw new KotoTransportError(
         createKotoError(
           "invalid_request",
-          `endLine (${requestedEndLine}) must be >= startLine (${startLine})`,
+          `endLine (${params.endLine}) must be >= startLine (${startLine})`,
           false,
         ),
       );
     }
-    const maxAllowedEndLine = startLine + PROJECT_FILE_READ_MAX_LINES - 1;
-    const effectiveEndLine = Math.min(requestedEndLine, maxAllowedEndLine);
+    const effectiveEndLine =
+      params.endLine === undefined
+        ? maxAllowedEndLine
+        : Math.min(params.endLine, maxAllowedEndLine);
     const maxBytes = Math.min(
       params.maxBytes ?? PROJECT_FILE_READ_MAX_BYTES,
       PROJECT_FILE_READ_MAX_BYTES,
@@ -299,7 +308,6 @@ export class ProjectReadManager {
 
     const slicedLines =
       startLine > totalLines ? [] : allLines.slice(startLine - 1, effectiveEndLine);
-    const lineCapped = requestedEndLine > maxAllowedEndLine && totalLines > maxAllowedEndLine;
     const joined = slicedLines.join("\n");
     const bounded = truncateUtf8ToBytes(joined, maxBytes);
 
@@ -309,6 +317,10 @@ export class ProjectReadManager {
         : startLine +
           (bounded.truncated ? bounded.text.split("\n").length : slicedLines.length) -
           1;
+    const lineCapped =
+      params.endLine === undefined
+        ? startLine <= totalLines && actualEndLine < totalLines
+        : params.endLine > maxAllowedEndLine && totalLines > maxAllowedEndLine;
     const normalizedRelPath = relative(target.cwd, realFilePath).replaceAll("\\", "/");
 
     return projectFileReadResultSchema.parse({

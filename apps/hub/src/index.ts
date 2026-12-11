@@ -32,6 +32,8 @@ export {
 } from "./doctor.ts";
 export {
   type ConnectedMachineHandle,
+  FORBIDDEN_REMOTE_RPC_METHODS,
+  isForbiddenRemoteRpcMethod,
   isProxiableMachineRpcMethod,
   isPtyRpcMethod,
   isWorktreeProxyMethod,

@@ -25,12 +25,24 @@ import type { MachineHubCredentials } from "./hub-credentials.ts";
 import type { MachineStore } from "./store.ts";
 
 export const DEFAULT_BACKFILL_YIELD_MS = 10;
+export const DEFAULT_SYNC_RETRY_DELAY_MS = 250;
+export const DEFAULT_MAX_SYNC_RETRY_DELAY_MS = 5_000;
+export const DEFAULT_MAX_SYNC_RETRIES_BEFORE_RECONNECT = 3;
+export const DEFAULT_MAX_LIVE_PUSH_RETRIES = 2;
+export const DEFAULT_MAX_PENDING_LIVE_EVENTS = 1_000;
 const ENVELOPE_OVERHEAD_RESERVE_BYTES = 512;
+const MAX_OVERFLOW_BACKFILL_PASSES = 5;
 
 export interface ChunkEventsOptions {
   readonly maxEvents?: number;
   readonly maxBytes?: number;
   readonly envelopeOverheadBytes?: number;
+  /**
+   * Optional template of the exact `hub.machine.sync.push` params (without `events`)
+   * so chunking accounts for the exact UTF-8 byte length of the full serialized payload,
+   * including `machine: MachineState` and all envelope fields.
+   */
+  readonly batchEnvelope?: Omit<HubMachineSyncBatchParams, "events">;
 }
 
 export interface EventBatchChunk {
@@ -60,12 +72,15 @@ export function chunkEventsForBackfill(
       MACHINE_BACKFILL_MAX_BATCH_BYTES,
     ),
   );
-  const overhead = options.envelopeOverheadBytes ?? ENVELOPE_OVERHEAD_RESERVE_BYTES;
-  const payloadBudget = Math.max(512, maxBytes - overhead);
+  const emptyEnvelopeBytes =
+    options.batchEnvelope !== undefined
+      ? utf8ByteLength(JSON.stringify({ ...options.batchEnvelope, events: [] }))
+      : (options.envelopeOverheadBytes ?? ENVELOPE_OVERHEAD_RESERVE_BYTES) + 2;
+  const payloadBudget = Math.max(0, maxBytes - emptyEnvelopeBytes);
 
   const chunks: EventBatchChunk[] = [];
   let current: EventFrame[] = [];
-  let currentBytes = 2; // "[]"
+  let currentEventsBytes = 0;
 
   for (const frame of events) {
     const serializedBytes = utf8ByteLength(JSON.stringify(frame));
@@ -74,19 +89,25 @@ export function chunkEventsForBackfill(
     if (
       current.length > 0 &&
       (current.length >= maxEvents ||
-        currentBytes + separatorBytes + serializedBytes > payloadBudget)
+        currentEventsBytes + separatorBytes + serializedBytes > payloadBudget)
     ) {
-      chunks.push({ events: current, estimatedBytes: currentBytes + overhead });
+      chunks.push({
+        events: current,
+        estimatedBytes: emptyEnvelopeBytes + currentEventsBytes,
+      });
       current = [];
-      currentBytes = 2;
+      currentEventsBytes = 0;
     }
 
     current.push(frame);
-    currentBytes += (current.length > 1 ? 1 : 0) + serializedBytes;
+    currentEventsBytes += (current.length > 1 ? 1 : 0) + serializedBytes;
   }
 
   if (current.length > 0) {
-    chunks.push({ events: current, estimatedBytes: currentBytes + overhead });
+    chunks.push({
+      events: current,
+      estimatedBytes: emptyEnvelopeBytes + currentEventsBytes,
+    });
   }
 
   return chunks;
@@ -113,6 +134,11 @@ export interface MachineHubSyncClientOptions {
   readonly backfillMaxBatchEvents?: number;
   readonly backfillMaxBatchBytes?: number;
   readonly backfillYieldMs?: number;
+  readonly syncRetryDelayMs?: number;
+  readonly maxSyncRetryDelayMs?: number;
+  readonly maxSyncRetriesBeforeReconnect?: number;
+  readonly maxLivePushRetries?: number;
+  readonly maxPendingLiveEvents?: number;
   readonly onSyncError?: (err: unknown) => void;
 }
 
@@ -145,6 +171,11 @@ export class MachineHubSyncClient {
   private readonly backfillMaxBatchEvents: number;
   private readonly backfillMaxBatchBytes: number;
   private readonly backfillYieldMs: number;
+  private readonly syncRetryDelayMs: number;
+  private readonly maxSyncRetryDelayMs: number;
+  private readonly maxSyncRetriesBeforeReconnect: number;
+  private readonly maxLivePushRetries: number;
+  private readonly maxPendingLiveEvents: number;
   private readonly onSyncError: ((err: unknown) => void) | undefined;
 
   private activeConnection: TransportConnection | null = null;
@@ -155,6 +186,10 @@ export class MachineHubSyncClient {
 
   private readonly pendingLiveEvents: EventFrame[] = [];
   private flushingLive = false;
+  private livePushFailures = 0;
+  private liveQueueOverflowed = false;
+  private handshakeRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private liveRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
   private backfillBatchesSent = 0;
   private backfillEventsSent = 0;
@@ -165,7 +200,10 @@ export class MachineHubSyncClient {
   private lastHubEpochId: string | null = null;
   private lastAckedMachineSeq = 0;
 
-  private readonly syncWaiters: Array<() => void> = [];
+  private readonly syncWaiters: Array<{
+    readonly resolve: () => void;
+    readonly reject: (err: Error) => void;
+  }> = [];
   private readonly unsubConnect: () => void;
   private readonly unsubDisconnect: () => void;
 
@@ -178,6 +216,23 @@ export class MachineHubSyncClient {
       options.backfillMaxBatchEvents ?? MACHINE_BACKFILL_MAX_BATCH_EVENTS;
     this.backfillMaxBatchBytes = options.backfillMaxBatchBytes ?? MACHINE_BACKFILL_MAX_BATCH_BYTES;
     this.backfillYieldMs = options.backfillYieldMs ?? DEFAULT_BACKFILL_YIELD_MS;
+    this.syncRetryDelayMs = Math.max(10, options.syncRetryDelayMs ?? DEFAULT_SYNC_RETRY_DELAY_MS);
+    this.maxSyncRetryDelayMs = Math.max(
+      this.syncRetryDelayMs,
+      options.maxSyncRetryDelayMs ?? DEFAULT_MAX_SYNC_RETRY_DELAY_MS,
+    );
+    this.maxSyncRetriesBeforeReconnect = Math.max(
+      1,
+      options.maxSyncRetriesBeforeReconnect ?? DEFAULT_MAX_SYNC_RETRIES_BEFORE_RECONNECT,
+    );
+    this.maxLivePushRetries = Math.max(
+      0,
+      options.maxLivePushRetries ?? DEFAULT_MAX_LIVE_PUSH_RETRIES,
+    );
+    this.maxPendingLiveEvents = Math.max(
+      1,
+      options.maxPendingLiveEvents ?? DEFAULT_MAX_PENDING_LIVE_EVENTS,
+    );
     this.onSyncError = options.onSyncError;
 
     this.adapter = new WssOutboundAdapter({
@@ -197,9 +252,12 @@ export class MachineHubSyncClient {
     });
 
     this.unsubDisconnect = this.adapter.onDisconnect(() => {
+      this.clearRetryTimers();
       this.activeConnection = null;
       this.activeMux = null;
       this.synced = false;
+      this.livePushFailures = 0;
+      this.liveQueueOverflowed = false;
       this.pendingLiveEvents.length = 0;
     });
   }
@@ -249,27 +307,37 @@ export class MachineHubSyncClient {
     }
     return new Promise<void>((resolve, reject) => {
       let done = false;
-      const onSynced = (): void => {
-        if (done) {
-          return;
-        }
-        done = true;
-        clearTimeout(timer);
-        resolve();
+      const waiter = {
+        resolve: () => {
+          if (done) {
+            return;
+          }
+          done = true;
+          clearTimeout(timer);
+          resolve();
+        },
+        reject: (err: Error) => {
+          if (done) {
+            return;
+          }
+          done = true;
+          clearTimeout(timer);
+          reject(err);
+        },
       };
       const timer = setTimeout(() => {
         if (done) {
           return;
         }
         done = true;
-        const idx = this.syncWaiters.indexOf(onSynced);
+        const idx = this.syncWaiters.indexOf(waiter);
         if (idx !== -1) {
           this.syncWaiters.splice(idx, 1);
         }
         reject(new Error(`Timed out waiting for Hub sync after ${timeoutMs}ms`));
       }, timeoutMs);
       timer.unref();
-      this.syncWaiters.push(onSynced);
+      this.syncWaiters.push(waiter);
     });
   }
 
@@ -278,10 +346,24 @@ export class MachineHubSyncClient {
       // Durable events in machine.db will be backfilled automatically upon reconnect.
       return;
     }
-    this.pendingLiveEvents.push(frame);
-    if (this.synced) {
-      void this.flushLiveQueue();
+    if (!this.synced) {
+      if (this.pendingLiveEvents.length >= this.maxPendingLiveEvents) {
+        // Cap live queue while unsynced; durable SQLite backfill catches up once handshake succeeds.
+        this.pendingLiveEvents.length = 0;
+        this.liveQueueOverflowed = true;
+        return;
+      }
+      this.pendingLiveEvents.push(frame);
+      return;
     }
+
+    if (this.pendingLiveEvents.length >= this.maxPendingLiveEvents) {
+      this.pendingLiveEvents.length = 0;
+      this.triggerResyncAfterLiveFailure();
+      return;
+    }
+    this.pendingLiveEvents.push(frame);
+    void this.flushLiveQueue();
   }
 
   async flushDrainingStatus(drainingEvent: EventFrame, timeoutMs = 500): Promise<void> {
@@ -289,13 +371,27 @@ export class MachineHubSyncClient {
     if (this.closed || mux === null || mux.state !== "open") {
       return;
     }
+    // Remove duplicate drainingEvent from pendingLiveEvents if broadcastEvent enqueued it
+    for (let i = this.pendingLiveEvents.length - 1; i >= 0; i -= 1) {
+      const queued = this.pendingLiveEvents[i];
+      if (
+        queued !== undefined &&
+        queued.channel === drainingEvent.channel &&
+        queued.epochId === drainingEvent.epochId &&
+        queued.seq === drainingEvent.seq
+      ) {
+        this.pendingLiveEvents.splice(i, 1);
+      }
+    }
+
     const machine = this.getMachineState();
+    // Omit top-level `machine` wrapper because `drainingEvent` already carries `payload.machine`,
+    // preventing Hub from emitting duplicate `machine.status_changed` hubSeq events.
     const payload: HubMachineSyncBatchParams = {
       machineId: machine.machineId,
       epochId: this.store.getEpochId(),
       priority: "live",
       batchId: `drain-${randomUUID()}`,
-      machine,
       events: [drainingEvent],
     };
 
@@ -324,12 +420,32 @@ export class MachineHubSyncClient {
     this.closed = true;
     this.synced = false;
     this.syncGeneration += 1;
+    this.clearRetryTimers();
     this.pendingLiveEvents.length = 0;
+    this.livePushFailures = 0;
+    this.liveQueueOverflowed = false;
     this.unsubConnect();
     this.unsubDisconnect();
     this.activeConnection = null;
     this.activeMux = null;
+
+    const waiters = this.syncWaiters.splice(0);
+    for (const waiter of waiters) {
+      waiter.reject(new Error("MachineHubSyncClient is closed"));
+    }
+
     await this.adapter.close({ code: 1000, reason: "machine_shutdown" });
+  }
+
+  private clearRetryTimers(): void {
+    if (this.handshakeRetryTimer !== null) {
+      clearTimeout(this.handshakeRetryTimer);
+      this.handshakeRetryTimer = null;
+    }
+    if (this.liveRetryTimer !== null) {
+      clearTimeout(this.liveRetryTimer);
+      this.liveRetryTimer = null;
+    }
   }
 
   private handleConnected(connection: TransportConnection): void {
@@ -337,13 +453,16 @@ export class MachineHubSyncClient {
       connection.close({ code: 1000, reason: "machine_shutdown" });
       return;
     }
+    this.clearRetryTimers();
     const generation = ++this.syncGeneration;
     const mux = this.attachRemoteConnection(connection);
     this.activeConnection = connection;
     this.activeMux = mux;
     this.synced = false;
+    this.livePushFailures = 0;
+    this.liveQueueOverflowed = false;
 
-    void this.performSyncHandshakeAndBackfill(generation, connection, mux);
+    void this.performSyncHandshakeAndBackfill(generation, connection, mux, 0);
   }
 
   private isGenerationActive(
@@ -360,10 +479,69 @@ export class MachineHubSyncClient {
     );
   }
 
+  private scheduleHandshakeRetry(
+    generation: number,
+    connection: TransportConnection,
+    mux: StreamMux,
+    nextAttempt: number,
+  ): void {
+    if (!this.isGenerationActive(generation, connection, mux)) {
+      return;
+    }
+    if (nextAttempt >= this.maxSyncRetriesBeforeReconnect) {
+      this.adapter.reconnectNow();
+      return;
+    }
+    if (this.handshakeRetryTimer !== null) {
+      clearTimeout(this.handshakeRetryTimer);
+    }
+    const retryDelay = Math.min(
+      this.syncRetryDelayMs * 2 ** Math.max(0, nextAttempt - 1),
+      this.maxSyncRetryDelayMs,
+    );
+    this.handshakeRetryTimer = setTimeout(() => {
+      this.handshakeRetryTimer = null;
+      if (this.isGenerationActive(generation, connection, mux)) {
+        void this.performSyncHandshakeAndBackfill(generation, connection, mux, nextAttempt);
+      }
+    }, retryDelay);
+    this.handshakeRetryTimer.unref();
+  }
+
+  private triggerResyncAfterLiveFailure(): void {
+    const connection = this.activeConnection;
+    const mux = this.activeMux;
+    if (this.closed || connection === null || mux === null || mux.state !== "open") {
+      return;
+    }
+    this.synced = false;
+    this.liveQueueOverflowed = true;
+    const generation = ++this.syncGeneration;
+    this.clearRetryTimers();
+    this.scheduleHandshakeRetry(generation, connection, mux, 1);
+  }
+
+  private gatherMissedEvents(
+    afterMachineSeq: number,
+    ackedSessionSeqs: Readonly<Record<string, number>>,
+    fullBackfill: boolean,
+  ): EventFrame[] {
+    const missedEvents: EventFrame[] = [];
+    missedEvents.push(...this.store.getEventsAfter(fullBackfill ? 0 : afterMachineSeq));
+
+    const currentSessions = this.store.listSessions();
+    for (const session of currentSessions) {
+      const afterSessionSeq = fullBackfill ? 0 : (ackedSessionSeqs[session.sessionId] ?? 0);
+      missedEvents.push(...this.store.getSessionEventsAfter(session.sessionId, afterSessionSeq));
+    }
+    return missedEvents;
+  }
+
   private async performSyncHandshakeAndBackfill(
     generation: number,
     connection: TransportConnection,
     mux: StreamMux,
+    attempt: number,
   ): Promise<void> {
     try {
       const machine = this.getMachineState();
@@ -391,64 +569,84 @@ export class MachineHubSyncClient {
       this.lastHubEpochId = helloResult.hubEpochId;
       this.lastAckedMachineSeq = helloResult.ackedMachineSeq;
 
-      // Gather all missed durable events from machine.db (global machine events + per-session events)
-      const missedEvents: EventFrame[] = [];
-      const afterMachineSeq = helloResult.needsFullBackfill ? 0 : helloResult.ackedMachineSeq;
-      missedEvents.push(...this.store.getEventsAfter(afterMachineSeq));
+      let cursorMachineSeq = helloResult.needsFullBackfill ? 0 : helloResult.ackedMachineSeq;
+      const cursorSessionSeqs: Record<string, number> = helloResult.needsFullBackfill
+        ? {}
+        : { ...helloResult.ackedSessionSeqs };
+      let fullBackfillPass = helloResult.needsFullBackfill;
 
-      const currentSessions = this.store.listSessions();
-      for (const session of currentSessions) {
-        const afterSessionSeq = helloResult.needsFullBackfill
-          ? 0
-          : (helloResult.ackedSessionSeqs[session.sessionId] ?? 0);
-        missedEvents.push(...this.store.getSessionEventsAfter(session.sessionId, afterSessionSeq));
-      }
+      for (let pass = 0; pass <= MAX_OVERFLOW_BACKFILL_PASSES; pass += 1) {
+        // Clear overflow flag BEFORE reading SQLite so any overflow during this pass triggers a follow-up pass.
+        this.liveQueueOverflowed = false;
 
-      // Send missed events in low-priority idempotent batches (<= 100 events / <= 1 MiB)
-      if (missedEvents.length > 0) {
-        const chunks = chunkEventsForBackfill(missedEvents, {
-          maxEvents: this.backfillMaxBatchEvents,
-          maxBytes: this.backfillMaxBatchBytes,
-        });
+        const missedEvents = this.gatherMissedEvents(
+          cursorMachineSeq,
+          cursorSessionSeqs,
+          fullBackfillPass,
+        );
+        fullBackfillPass = false;
 
-        for (let i = 0; i < chunks.length; i += 1) {
-          if (!this.isGenerationActive(generation, connection, mux)) {
-            return;
-          }
-          const chunk = chunks[i];
-          if (chunk === undefined || chunk.events.length === 0) {
-            continue;
-          }
-
-          const batchParams: HubMachineSyncBatchParams = {
+        if (missedEvents.length > 0) {
+          const maxIndexPlaceholder = String(Math.max(missedEvents.length, 1)).replace(/./g, "9");
+          const backfillEnvelope: Omit<HubMachineSyncBatchParams, "events"> = {
             machineId: machine.machineId,
             epochId,
             priority: "backfill",
-            batchId: `backfill-${generation}-${i}-${randomUUID()}`,
-            events: [...chunk.events],
+            batchId: `backfill-${generation}-${pass}-${maxIndexPlaceholder}-${"0".repeat(36)}`,
           };
+          const chunks = chunkEventsForBackfill(missedEvents, {
+            maxEvents: this.backfillMaxBatchEvents,
+            maxBytes: this.backfillMaxBatchBytes,
+            batchEnvelope: backfillEnvelope,
+          });
 
-          const batchBytes = utf8ByteLength(JSON.stringify(batchParams));
-          const rawBatchRes = await mux.request(
-            "hub.machine.sync.push",
-            batchParams as unknown as JsonObject,
-          );
-          if (!this.isGenerationActive(generation, connection, mux)) {
-            return;
+          for (let i = 0; i < chunks.length; i += 1) {
+            if (!this.isGenerationActive(generation, connection, mux)) {
+              return;
+            }
+            const chunk = chunks[i];
+            if (chunk === undefined || chunk.events.length === 0) {
+              continue;
+            }
+
+            const batchParams: HubMachineSyncBatchParams = {
+              machineId: machine.machineId,
+              epochId,
+              priority: "backfill",
+              batchId: `backfill-${generation}-${pass}-${i}-${randomUUID()}`,
+              events: [...chunk.events],
+            };
+
+            const batchBytes = utf8ByteLength(JSON.stringify(batchParams));
+            const rawBatchRes = await mux.request(
+              "hub.machine.sync.push",
+              batchParams as unknown as JsonObject,
+            );
+            if (!this.isGenerationActive(generation, connection, mux)) {
+              return;
+            }
+
+            const batchRes = hubMachineSyncBatchResultSchema.parse(rawBatchRes);
+            this.backfillBatchesSent += 1;
+            this.backfillEventsSent += chunk.events.length;
+            this.maxBatchEvents = Math.max(this.maxBatchEvents, chunk.events.length);
+            this.maxBatchBytes = Math.max(this.maxBatchBytes, batchBytes);
+            this.lastHubEpochId = batchRes.hubEpochId;
+            this.lastAckedMachineSeq = Math.max(this.lastAckedMachineSeq, batchRes.ackedMachineSeq);
+            cursorMachineSeq = Math.max(cursorMachineSeq, batchRes.ackedMachineSeq);
+            for (const [sid, sseq] of Object.entries(batchRes.ackedSessionSeqs)) {
+              cursorSessionSeqs[sid] = Math.max(cursorSessionSeqs[sid] ?? 0, sseq);
+            }
+
+            // Low-priority yield between batches so control-plane RPCs & live traffic are never starved
+            if (i + 1 < chunks.length) {
+              await delay(this.backfillYieldMs);
+            }
           }
+        }
 
-          const batchRes = hubMachineSyncBatchResultSchema.parse(rawBatchRes);
-          this.backfillBatchesSent += 1;
-          this.backfillEventsSent += chunk.events.length;
-          this.maxBatchEvents = Math.max(this.maxBatchEvents, chunk.events.length);
-          this.maxBatchBytes = Math.max(this.maxBatchBytes, batchBytes);
-          this.lastHubEpochId = batchRes.hubEpochId;
-          this.lastAckedMachineSeq = Math.max(this.lastAckedMachineSeq, batchRes.ackedMachineSeq);
-
-          // Low-priority yield between batches so control-plane RPCs & live traffic are never starved
-          if (i + 1 < chunks.length) {
-            await delay(this.backfillYieldMs);
-          }
+        if (!this.liveQueueOverflowed) {
+          break;
         }
       }
 
@@ -457,15 +655,34 @@ export class MachineHubSyncClient {
       }
 
       this.synced = true;
+      this.livePushFailures = 0;
       await this.flushLiveQueue();
 
-      const waiters = this.syncWaiters.splice(0);
-      for (const resolveWaiter of waiters) {
-        resolveWaiter();
+      if (this.isGenerationActive(generation, connection, mux) && this.synced) {
+        const waiters = this.syncWaiters.splice(0);
+        for (const waiter of waiters) {
+          waiter.resolve();
+        }
       }
     } catch (err) {
       this.onSyncError?.(err);
+      this.scheduleHandshakeRetry(generation, connection, mux, attempt + 1);
     }
+  }
+
+  private async sendLiveBatch(
+    mux: StreamMux,
+    batchParams: HubMachineSyncBatchParams,
+  ): Promise<void> {
+    const batchBytes = utf8ByteLength(JSON.stringify(batchParams));
+    const rawRes = await mux.request("hub.machine.sync.push", batchParams as unknown as JsonObject);
+    const batchRes = hubMachineSyncBatchResultSchema.parse(rawRes);
+    this.liveBatchesSent += 1;
+    this.liveEventsSent += batchParams.events.length;
+    this.maxBatchEvents = Math.max(this.maxBatchEvents, batchParams.events.length);
+    this.maxBatchBytes = Math.max(this.maxBatchBytes, batchBytes);
+    this.lastHubEpochId = batchRes.hubEpochId;
+    this.lastAckedMachineSeq = Math.max(this.lastAckedMachineSeq, batchRes.ackedMachineSeq);
   }
 
   private async flushLiveQueue(): Promise<void> {
@@ -475,6 +692,10 @@ export class MachineHubSyncClient {
     const mux = this.activeMux;
     if (mux === null || mux.state !== "open") {
       return;
+    }
+    if (this.liveRetryTimer !== null) {
+      clearTimeout(this.liveRetryTimer);
+      this.liveRetryTimer = null;
     }
 
     this.flushingLive = true;
@@ -487,41 +708,110 @@ export class MachineHubSyncClient {
         this.pendingLiveEvents.length > 0
       ) {
         const drained = this.pendingLiveEvents.splice(0);
-        const chunks = chunkEventsForBackfill(drained, {
-          maxEvents: this.backfillMaxBatchEvents,
-          maxBytes: this.backfillMaxBatchBytes,
-        });
         const machine = this.getMachineState();
         const epochId = this.store.getEpochId();
+        const batchIdTemplate = `live-${"0".repeat(36)}`;
 
-        for (const chunk of chunks) {
+        const envelopeWithMachine: Omit<HubMachineSyncBatchParams, "events"> = {
+          machineId: machine.machineId,
+          epochId,
+          priority: "live",
+          batchId: batchIdTemplate,
+          machine,
+        };
+        const envelopeWithoutMachine: Omit<HubMachineSyncBatchParams, "events"> = {
+          machineId: machine.machineId,
+          epochId,
+          priority: "live",
+          batchId: batchIdTemplate,
+        };
+
+        const effectiveMaxBytes = Math.max(
+          1024,
+          Math.min(this.backfillMaxBatchBytes, MACHINE_BACKFILL_MAX_BATCH_BYTES),
+        );
+        const emptyWithMachineBytes = utf8ByteLength(
+          JSON.stringify({ ...envelopeWithMachine, events: [] }),
+        );
+        let maxSingleEventBytes = 0;
+        for (const frame of drained) {
+          const len = utf8ByteLength(JSON.stringify(frame));
+          if (len > maxSingleEventBytes) {
+            maxSingleEventBytes = len;
+          }
+        }
+
+        const mustSplitMachineState =
+          emptyWithMachineBytes + maxSingleEventBytes > effectiveMaxBytes;
+        const chunks = chunkEventsForBackfill(drained, {
+          maxEvents: this.backfillMaxBatchEvents,
+          maxBytes: effectiveMaxBytes,
+          batchEnvelope: mustSplitMachineState ? envelopeWithoutMachine : envelopeWithMachine,
+        });
+
+        let sentEventCount = 0;
+        try {
+          if (mustSplitMachineState && emptyWithMachineBytes <= effectiveMaxBytes) {
+            if (this.closed || this.activeMux !== mux || mux.state !== "open") {
+              return;
+            }
+            await this.sendLiveBatch(mux, {
+              machineId: machine.machineId,
+              epochId,
+              priority: "live",
+              batchId: `live-${randomUUID()}`,
+              machine,
+              events: [],
+            });
+          }
+
+          for (const chunk of chunks) {
+            if (this.closed || this.activeMux !== mux || mux.state !== "open") {
+              return;
+            }
+            const batchParams: HubMachineSyncBatchParams = {
+              machineId: machine.machineId,
+              epochId,
+              priority: "live",
+              batchId: `live-${randomUUID()}`,
+              ...(!mustSplitMachineState ? { machine } : {}),
+              events: [...chunk.events],
+            };
+            await this.sendLiveBatch(mux, batchParams);
+            sentEventCount += chunk.events.length;
+            this.livePushFailures = 0;
+          }
+        } catch (err) {
+          this.onSyncError?.(err);
           if (this.closed || this.activeMux !== mux || mux.state !== "open") {
             return;
           }
-          const batchParams: HubMachineSyncBatchParams = {
-            machineId: machine.machineId,
-            epochId,
-            priority: "live",
-            batchId: `live-${randomUUID()}`,
-            machine,
-            events: [...chunk.events],
-          };
-          const batchBytes = utf8ByteLength(JSON.stringify(batchParams));
-          const rawRes = await mux.request(
-            "hub.machine.sync.push",
-            batchParams as unknown as JsonObject,
+          const unsentEvents = drained.slice(sentEventCount);
+          this.livePushFailures += 1;
+          if (
+            this.livePushFailures > this.maxLivePushRetries ||
+            unsentEvents.length + this.pendingLiveEvents.length > this.maxPendingLiveEvents
+          ) {
+            this.pendingLiveEvents.length = 0;
+            this.livePushFailures = 0;
+            this.triggerResyncAfterLiveFailure();
+            return;
+          }
+          if (unsentEvents.length > 0) {
+            this.pendingLiveEvents.unshift(...unsentEvents);
+          }
+          const retryDelay = Math.min(
+            this.syncRetryDelayMs * 2 ** (this.livePushFailures - 1),
+            this.maxSyncRetryDelayMs,
           );
-          const batchRes = hubMachineSyncBatchResultSchema.parse(rawRes);
-          this.liveBatchesSent += 1;
-          this.liveEventsSent += chunk.events.length;
-          this.maxBatchEvents = Math.max(this.maxBatchEvents, chunk.events.length);
-          this.maxBatchBytes = Math.max(this.maxBatchBytes, batchBytes);
-          this.lastHubEpochId = batchRes.hubEpochId;
-          this.lastAckedMachineSeq = Math.max(this.lastAckedMachineSeq, batchRes.ackedMachineSeq);
+          this.liveRetryTimer = setTimeout(() => {
+            this.liveRetryTimer = null;
+            void this.flushLiveQueue();
+          }, retryDelay);
+          this.liveRetryTimer.unref();
+          return;
         }
       }
-    } catch (err) {
-      this.onSyncError?.(err);
     } finally {
       this.flushingLive = false;
     }
