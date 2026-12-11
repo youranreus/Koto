@@ -90,6 +90,7 @@ struct KotoNewSessionSurfaceView: View {
                                     )
                                 }
                                 .buttonStyle(.plain)
+                                .kotoPointerCursor()
                             }
                         }
                     }
@@ -301,6 +302,7 @@ struct KotoNewSessionSurfaceView: View {
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
+                                    .kotoPointerCursor()
 
                                     Button {
                                         model.requestRemoveWorktree(wt.worktreeId)
@@ -312,6 +314,7 @@ struct KotoNewSessionSurfaceView: View {
                                     }
                                     .buttonStyle(.plain)
                                     .disabled(model.store.isReadOnly || model.isRemovingWorktree)
+                                    .kotoPointerCursor(!(model.store.isReadOnly || model.isRemovingWorktree))
                                     .help("安全回收该受管 Worktree")
                                 }
                                 .padding(.horizontal, KotoDesignTokens.Spacing.md)
@@ -356,6 +359,7 @@ struct KotoNewSessionSurfaceView: View {
             )
         }
         .buttonStyle(.plain)
+        .kotoPointerCursor()
     }
 
     private func branchActionChip(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
@@ -371,6 +375,7 @@ struct KotoNewSessionSurfaceView: View {
                 )
         }
         .buttonStyle(.plain)
+        .kotoPointerCursor()
     }
 
     private func harnessOption(_ harnessId: KotoHarnessId) -> some View {
@@ -391,5 +396,6 @@ struct KotoNewSessionSurfaceView: View {
                 )
         }
         .buttonStyle(.plain)
+        .kotoPointerCursor()
     }
 }

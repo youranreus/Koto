@@ -23,6 +23,7 @@ public struct KotoCodeBlockStyle: StructuredText.CodeBlockStyle {
                         .padding(4)
                 }
                 .buttonStyle(.plain)
+                .kotoPointerCursor()
                 .help("复制代码")
             }
             .padding(.horizontal, KotoDesignTokens.Spacing.md)

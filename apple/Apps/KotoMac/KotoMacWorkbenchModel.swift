@@ -416,6 +416,20 @@ final class KotoMacWorkbenchModel {
 
     // MARK: - Prompt & Turn Lifecycle
 
+    private func makeInitialSessionTitle(prompt: String, projectId: String) -> String? {
+        let firstLine = prompt
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first(where: { !$0.isEmpty })
+        if let firstLine, !firstLine.isEmpty {
+            if firstLine.count > 48 {
+                return String(firstLine.prefix(48)) + "…"
+            }
+            return firstLine
+        }
+        return store.projectsById[projectId]?.name
+    }
+
     func submitComposer() {
         let prompt = currentDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
         let draftKey = composerTarget.draftKey
@@ -485,6 +499,7 @@ final class KotoMacWorkbenchModel {
                     let session = try await store.createSession(
                         projectId: projectId,
                         harnessId: draftHarnessId,
+                        title: makeInitialSessionTitle(prompt: prompt, projectId: projectId),
                         runtimeMode: clampedRuntimeMode,
                         interactionMode: draftInteractionMode,
                         worktreeId: targetWorktreeId,

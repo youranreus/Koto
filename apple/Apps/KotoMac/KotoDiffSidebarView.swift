@@ -127,6 +127,7 @@ struct KotoDiffSidebarView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(model.store.isReadOnly || model.isLoadingDiffSummary)
+                .kotoPointerCursor(!(model.store.isReadOnly || model.isLoadingDiffSummary))
                 .help("刷新工作区变更")
 
                 Button {
@@ -142,6 +143,7 @@ struct KotoDiffSidebarView: View {
                         )
                 }
                 .buttonStyle(.plain)
+                .kotoPointerCursor()
                 .help("关闭右侧 Diff 侧栏")
             }
 
@@ -186,6 +188,7 @@ struct KotoDiffSidebarView: View {
                 )
         }
         .buttonStyle(.plain)
+        .kotoPointerCursor()
     }
 
     private var viewModeToggleGroup: some View {
@@ -224,6 +227,7 @@ struct KotoDiffSidebarView: View {
             )
         }
         .buttonStyle(.plain)
+        .kotoPointerCursor()
     }
 
     // MARK: - Changed Files List with File-Level Stage / Unstage / Discard
@@ -269,6 +273,7 @@ struct KotoDiffSidebarView: View {
             )
         }
         .buttonStyle(.plain)
+        .kotoPointerCursor()
     }
 
     private func fileRow(_ file: KotoGitDiffFileSummary) -> some View {
@@ -309,6 +314,7 @@ struct KotoDiffSidebarView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .kotoPointerCursor()
 
             HStack(spacing: 4) {
                 if isBusy {
@@ -368,6 +374,7 @@ struct KotoDiffSidebarView: View {
         }
         .buttonStyle(.plain)
         .disabled(model.store.isReadOnly)
+        .kotoPointerCursor(!model.store.isReadOnly)
         .help(help)
     }
 
@@ -414,6 +421,7 @@ struct KotoDiffSidebarView: View {
                     )
             }
             .buttonStyle(.plain)
+            .kotoPointerCursor()
             .help("将选中代码行引用注入底部输入框")
 
             Button {
@@ -424,6 +432,7 @@ struct KotoDiffSidebarView: View {
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
             }
             .buttonStyle(.plain)
+            .kotoPointerCursor()
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
@@ -491,6 +500,7 @@ struct KotoDiffSidebarView: View {
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
             }
             .buttonStyle(.plain)
+            .kotoPointerCursor()
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)

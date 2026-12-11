@@ -115,6 +115,7 @@ struct KotoHandoffSheetView: View {
                 )
         }
         .buttonStyle(.plain)
+        .kotoPointerCursor()
     }
 
     private func worktreeSection(for session: KotoCodingSession) -> some View {
@@ -257,6 +258,7 @@ struct KotoHandoffSheetView: View {
             }
             .keyboardShortcut(.cancelAction)
             .disabled(model.isSubmittingHandoff)
+            .kotoPointerCursor(!model.isSubmittingHandoff)
 
             Button {
                 model.submitHandoff()
@@ -272,6 +274,7 @@ struct KotoHandoffSheetView: View {
             .buttonStyle(.borderedProminent)
             .keyboardShortcut(.defaultAction)
             .disabled(model.isSubmittingHandoff || model.store.isReadOnly)
+            .kotoPointerCursor(!(model.isSubmittingHandoff || model.store.isReadOnly))
         }
     }
 
@@ -299,6 +302,7 @@ struct KotoHandoffSheetView: View {
             )
         }
         .buttonStyle(.plain)
+        .kotoPointerCursor()
     }
 
     private func branchActionChip(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
@@ -314,6 +318,7 @@ struct KotoHandoffSheetView: View {
                 )
         }
         .buttonStyle(.plain)
+        .kotoPointerCursor()
     }
 }
 

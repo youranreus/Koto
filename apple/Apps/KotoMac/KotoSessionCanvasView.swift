@@ -150,17 +150,6 @@ struct KotoSessionCanvasView: View {
                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                 .lineLimit(1)
 
-            if let session = model.selectedSession {
-                KotoHarnessBadge(harnessId: session.harnessId, showsLabel: false)
-            } else {
-                KotoHarnessBadge(harnessId: model.draftHarnessId, showsLabel: false)
-            }
-
-            if let session = model.selectedSession,
-               (session.branch != nil || session.worktreeId != nil) {
-                inlineBranchIndicator(for: session)
-            }
-
             if model.store.isReadOnly {
                 HStack(spacing: 4) {
                     Circle()
@@ -183,88 +172,37 @@ struct KotoSessionCanvasView: View {
         .kotoFloatingHeaderGlass(cornerRadius: KotoDesignTokens.Radius.xl)
     }
 
-    private func inlineBranchIndicator(for session: KotoCodingSession) -> some View {
-        let activeWorktree = session.worktreeId.flatMap { model.store.worktreesById[$0] }
-        return HStack(spacing: 4) {
-            Image(systemName: session.worktreeId != nil ? "square.stack.3d.up.fill" : "arrow.triangle.branch")
-                .font(.system(size: 9.5, weight: .semibold))
-                .foregroundStyle(
-                    activeWorktree != nil
-                        ? KotoDesignTokens.accentColor
-                        : KotoDesignTokens.Colors.textTertiary
-                )
-
-            if let branch = session.branch, !branch.isEmpty {
-                Text(branch)
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                    .lineLimit(1)
-            } else if session.worktreeId != nil {
-                Text(activeWorktree != nil ? "Worktree" : "已回收")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(
-                        activeWorktree != nil
-                            ? KotoDesignTokens.accentColor
-                            : KotoDesignTokens.Colors.textTertiary
-                    )
-            }
-
-            if let wt = activeWorktree, !model.store.isReadOnly {
-                Button {
-                    model.requestRemoveWorktree(wt.worktreeId)
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                }
-                .buttonStyle(.plain)
-                .disabled(model.isRemovingWorktree)
-                .help("显式安全回收受管 Worktree：\(wt.path)")
-            }
-        }
-        .padding(.horizontal, 6.5)
-        .padding(.vertical, 2.5)
-        .background(
-            Capsule()
-                .fill(KotoDesignTokens.Colors.surfaceSubtle.opacity(0.85))
-        )
-        .help(session.worktreePath ?? session.cwd)
-    }
-
-    /// Top-right Liquid Glass 3-button control bar (`信息浮层` / `底栏终端` / `右侧栏`).
+    /// Top-right Liquid Glass icon-only 3-button control bar.
     /// Strictly consolidates all 3 toggles per docs/spec/koto-v1.md §5.1 & §5.3 with zero duplicate buttons.
     private var topRightThreeButtonControlGroup: some View {
         let hasSession = model.selectedSession != nil
         return HStack(spacing: 2) {
             topRightControlButton(
-                title: "信息浮层",
                 systemImage: "square.grid.2x2",
                 isActive: model.isProjectInfoPopoverOpen,
                 isDisabled: false,
                 badgeCount: nil,
-                helpText: model.isProjectInfoPopoverOpen ? "收起项目与会话信息浮层" : "打开项目与会话信息浮层"
+                helpText: "项目与会话信息浮层"
             ) {
                 model.toggleProjectInfoPopover()
             }
 
             topRightControlButton(
-                title: "底栏终端",
                 systemImage: "terminal",
                 isActive: model.isTerminalDrawerOpen && hasSession,
                 isDisabled: !hasSession,
                 badgeCount: nil,
-                helpText: model.isTerminalDrawerOpen ? "收起底栏本机交互终端" : "打开底栏本机交互终端"
+                helpText: "底栏交互式终端"
             ) {
                 model.toggleTerminalDrawer()
             }
 
             topRightControlButton(
-                title: "右侧栏",
                 systemImage: "sidebar.right",
                 isActive: model.isDiffSidebarOpen && hasSession,
                 isDisabled: !hasSession,
                 badgeCount: hasSession && model.activeDiffFileCount > 0 ? model.activeDiffFileCount : nil,
-                helpText: model.isDiffSidebarOpen ? "收起右侧 Diff 审阅岛" : "打开右侧 Diff 审阅岛"
+                helpText: "右侧 Diff 审阅岛"
             ) {
                 model.toggleDiffSidebar()
             }
@@ -275,7 +213,6 @@ struct KotoSessionCanvasView: View {
     }
 
     private func topRightControlButton(
-        title: String,
         systemImage: String,
         isActive: Bool,
         isDisabled: Bool,
@@ -284,11 +221,9 @@ struct KotoSessionCanvasView: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 4.5) {
+            HStack(spacing: 4) {
                 Image(systemName: systemImage)
-                    .font(.system(size: 11, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: 12, weight: .semibold))
                 if let badgeCount {
                     Text("\(badgeCount)")
                         .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
@@ -300,8 +235,8 @@ struct KotoSessionCanvasView: View {
                     ? KotoDesignTokens.Colors.textTertiary
                     : (isActive ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textSecondary)
             )
-            .padding(.horizontal, 8.5)
-            .padding(.vertical, 4.5)
+            .frame(minWidth: 28, minHeight: 24)
+            .padding(.horizontal, badgeCount == nil ? 0 : 6)
             .background(
                 Capsule()
                     .fill(isActive ? KotoDesignTokens.accentColor.opacity(0.13) : Color.clear)
@@ -310,6 +245,7 @@ struct KotoSessionCanvasView: View {
         }
         .buttonStyle(.plain)
         .disabled(isDisabled)
+        .kotoPointerCursor(!isDisabled)
         .help(helpText)
     }
 
@@ -351,6 +287,7 @@ struct KotoSessionCanvasView: View {
         }
         .buttonStyle(.plain)
         .disabled(!canJump)
+        .kotoPointerCursor(canJump)
         .help(canJump ? "点击跳回源 Coding Session：\(sourceTitle)" : "源会话不在当前目录缓存中")
     }
 
@@ -375,6 +312,7 @@ struct KotoSessionCanvasView: View {
                 .kotoFloatingControlGlass(interactive: true)
             }
             .buttonStyle(.plain)
+            .kotoPointerCursor()
             .help("跳转到衍生 Handoff 会话：\(child.title)")
         } else {
             Menu {
@@ -400,6 +338,7 @@ struct KotoSessionCanvasView: View {
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
+            .kotoPointerCursor()
             .help("查看并跳转到从此会话衍生的下游 Handoff 会话")
         }
     }
@@ -421,6 +360,7 @@ struct KotoSessionCanvasView: View {
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
             }
             .buttonStyle(.plain)
+            .kotoPointerCursor()
             .help("关闭提示")
         }
         .padding(.horizontal, 12)
@@ -715,6 +655,7 @@ struct KotoSessionCanvasView: View {
                 )
             }
             .buttonStyle(.plain)
+            .kotoPointerCursor()
             .onAppear {
                 model.loadAttachmentDataIfNeeded(for: attachment)
             }
@@ -768,6 +709,7 @@ struct KotoSessionCanvasView: View {
                 )
             }
             .buttonStyle(.plain)
+            .kotoPointerCursor()
         }
     }
 
@@ -879,6 +821,7 @@ private struct KotoAttachmentPreviewSheet: View {
                     dismiss()
                 }
                 .keyboardShortcut(.escape, modifiers: [])
+                .kotoPointerCursor()
             }
 
             if isExpired {

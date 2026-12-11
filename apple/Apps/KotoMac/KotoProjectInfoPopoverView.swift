@@ -121,6 +121,7 @@ struct KotoProjectInfoPopoverView: View {
                     }
                     .menuStyle(.borderlessButton)
                     .disabled(model.activeWorkingDirectoryPath == nil)
+                    .kotoPointerCursor(model.activeWorkingDirectoryPath != nil)
 
                     if model.selectedSession != nil {
                         Button {
@@ -147,6 +148,7 @@ struct KotoProjectInfoPopoverView: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(model.store.isReadOnly)
+                        .kotoPointerCursor(!model.store.isReadOnly)
                     }
 
                     Spacer(minLength: 0)
@@ -249,6 +251,7 @@ struct KotoProjectInfoPopoverView: View {
                         }
                         .menuStyle(.borderlessButton)
                         .disabled(model.store.isReadOnly || model.isSwitchingBranch || localBranches.isEmpty)
+                        .kotoPointerCursor(!(model.store.isReadOnly || model.isSwitchingBranch || localBranches.isEmpty))
 
                         Button {
                             isCreatingBranch.toggle()
@@ -269,6 +272,7 @@ struct KotoProjectInfoPopoverView: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(model.store.isReadOnly || model.isSwitchingBranch)
+                        .kotoPointerCursor(!(model.store.isReadOnly || model.isSwitchingBranch))
 
                         Spacer(minLength: 0)
                     }
@@ -302,6 +306,7 @@ struct KotoProjectInfoPopoverView: View {
                                     .fill(KotoDesignTokens.accentColor)
                             )
                             .disabled(newBranchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .kotoPointerCursor(!newBranchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
                     }
                 }
@@ -367,6 +372,7 @@ struct KotoProjectInfoPopoverView: View {
                             .buttonStyle(.plain)
                             .font(KotoDesignTokens.Typography.caption)
                             .foregroundStyle(KotoDesignTokens.accentColor)
+                            .kotoPointerCursor()
                         }
 
                         Button {
@@ -378,6 +384,7 @@ struct KotoProjectInfoPopoverView: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(model.store.isReadOnly || model.isRemovingWorktree)
+                        .kotoPointerCursor(!(model.store.isReadOnly || model.isRemovingWorktree))
                         .help("回收受管 Worktree")
                     }
                     .padding(.horizontal, 8)
@@ -465,6 +472,7 @@ struct KotoProjectInfoPopoverView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(!canCommitAndPush)
+                    .kotoPointerCursor(canCommitAndPush)
                 }
 
                 if let statusMsg = model.commitStatusMessage {
@@ -505,6 +513,7 @@ struct KotoProjectInfoPopoverView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(model.store.isReadOnly)
+                    .kotoPointerCursor(!model.store.isReadOnly)
                 }
 
                 if isAddingScript {
@@ -565,6 +574,11 @@ struct KotoProjectInfoPopoverView: View {
                                 newScriptName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                     || newScriptCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                     || model.isUpdatingQuickScripts
+                            )
+                            .kotoPointerCursor(
+                                !(newScriptName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                    || newScriptCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                    || model.isUpdatingQuickScripts)
                             )
                         }
                     }
@@ -629,6 +643,7 @@ struct KotoProjectInfoPopoverView: View {
                             )
                     }
                     .buttonStyle(.plain)
+                    .kotoPointerCursor()
                 }
 
                 Button {
@@ -649,6 +664,7 @@ struct KotoProjectInfoPopoverView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(model.store.isReadOnly || isRunning)
+                .kotoPointerCursor(!(model.store.isReadOnly || isRunning))
                 .help("执行脚本 \(script.name)")
 
                 Button {
@@ -660,6 +676,7 @@ struct KotoProjectInfoPopoverView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(model.store.isReadOnly || model.isUpdatingQuickScripts)
+                .kotoPointerCursor(!(model.store.isReadOnly || model.isUpdatingQuickScripts))
             }
 
             if isExpanded, let lastResult {

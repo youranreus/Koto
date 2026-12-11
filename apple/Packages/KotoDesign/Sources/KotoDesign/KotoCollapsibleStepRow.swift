@@ -80,6 +80,7 @@ public struct KotoThinkingDisclosure: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .kotoPointerCursor()
 
             if isExpanded {
                 Text(text)
@@ -208,6 +209,7 @@ public struct KotoToolCallGroupDisclosure: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .kotoPointerCursor()
 
             if isExpanded {
                 VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.xs) {
@@ -343,6 +345,7 @@ public struct KotoToolCallDisclosure: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .kotoPointerCursor(hasDetails)
 
             if isExpanded && hasDetails {
                 VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {

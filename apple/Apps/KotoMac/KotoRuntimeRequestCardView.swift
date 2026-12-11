@@ -150,6 +150,7 @@ struct KotoRuntimeRequestCardView: View {
                                 )
                         }
                         .buttonStyle(.plain)
+                        .kotoPointerCursor(!isDisabled)
                     }
                 }
                 .disabled(isDisabled)
@@ -214,5 +215,6 @@ struct KotoRuntimeRequestCardView: View {
                 )
         }
         .buttonStyle(.plain)
+        .kotoPointerCursor(!isDisabled)
     }
 }

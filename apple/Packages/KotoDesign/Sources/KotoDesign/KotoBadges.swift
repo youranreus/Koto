@@ -1,26 +1,78 @@
 import KotoCore
 import KotoProtocol
 import SwiftUI
+#if canImport(AppKit)
+import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
 
 /// Metadata describing a Harness icon & display label.
 public struct KotoHarnessDescriptor: Sendable, Equatable {
     public let symbolName: String
     public let displayName: String
     public let tintHex: UInt32
+    public let brandAssetName: String?
+    public let usesTemplateRendering: Bool
+
+    public init(
+        symbolName: String,
+        displayName: String,
+        tintHex: UInt32,
+        brandAssetName: String? = nil,
+        usesTemplateRendering: Bool = false
+    ) {
+        self.symbolName = symbolName
+        self.displayName = displayName
+        self.tintHex = tintHex
+        self.brandAssetName = brandAssetName
+        self.usesTemplateRendering = usesTemplateRendering
+    }
 
     public static func descriptor(for harnessId: KotoHarnessId) -> KotoHarnessDescriptor {
         switch harnessId {
         case .antigravity:
-            return KotoHarnessDescriptor(symbolName: "sparkles", displayName: "Antigravity", tintHex: 0x1680F3)
+            return KotoHarnessDescriptor(
+                symbolName: "sparkles",
+                displayName: "Antigravity",
+                tintHex: 0x1680F3,
+                brandAssetName: "harness-antigravity",
+                usesTemplateRendering: false
+            )
         case .codex:
-            return KotoHarnessDescriptor(symbolName: "terminal", displayName: "Codex", tintHex: 0x10A37F)
+            return KotoHarnessDescriptor(
+                symbolName: "terminal",
+                displayName: "Codex",
+                tintHex: 0x10A37F,
+                brandAssetName: "harness-codex",
+                usesTemplateRendering: true
+            )
         case .claude:
-            return KotoHarnessDescriptor(symbolName: "asterisk", displayName: "Claude", tintHex: 0xD97757)
+            return KotoHarnessDescriptor(
+                symbolName: "asterisk",
+                displayName: "Claude",
+                tintHex: 0xD97757,
+                brandAssetName: "harness-claude",
+                usesTemplateRendering: false
+            )
         case .acp:
-            return KotoHarnessDescriptor(symbolName: "cpu", displayName: "ACP", tintHex: 0x6366F1)
+            return KotoHarnessDescriptor(
+                symbolName: "cpu",
+                displayName: "ACP",
+                tintHex: 0x6366F1
+            )
         case .unknown(let raw):
-            return KotoHarnessDescriptor(symbolName: "bolt.horizontal", displayName: raw, tintHex: 0x6B7280)
+            return KotoHarnessDescriptor(
+                symbolName: "bolt.horizontal",
+                displayName: raw,
+                tintHex: 0x6B7280
+            )
         }
+    }
+
+    public static func brandImageURL(for harnessId: KotoHarnessId) -> URL? {
+        guard let assetName = descriptor(for: harnessId).brandAssetName else { return nil }
+        return Bundle.module.url(forResource: assetName, withExtension: "png")
     }
 }
 
@@ -28,33 +80,71 @@ public struct KotoHarnessDescriptor: Sendable, Equatable {
 public struct KotoHarnessBadge: View {
     private let harnessId: KotoHarnessId
     private let showsLabel: Bool
+    private let iconSize: CGFloat
 
-    public init(harnessId: KotoHarnessId, showsLabel: Bool = false) {
+    public init(harnessId: KotoHarnessId, showsLabel: Bool = false, iconSize: CGFloat = 15) {
         self.harnessId = harnessId
         self.showsLabel = showsLabel
+        self.iconSize = iconSize
     }
 
     public var body: some View {
         let info = KotoHarnessDescriptor.descriptor(for: harnessId)
-        let tint = KotoDesignTokens.Colors.hex(info.tintHex)
 
-        HStack(spacing: 4) {
-            Image(systemName: info.symbolName)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(tint)
+        HStack(spacing: 5) {
+            harnessIcon(for: info)
             if showsLabel {
                 Text(info.displayName)
                     .font(KotoDesignTokens.Typography.caption)
-                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
             }
         }
-        .padding(.horizontal, showsLabel ? 7 : 5)
-        .padding(.vertical, 3)
-        .background(
-            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
-                .fill(tint.opacity(0.12))
-        )
+        .padding(.horizontal, showsLabel ? 6 : 2)
+        .padding(.vertical, showsLabel ? 3 : 2)
         .help(info.displayName)
+    }
+
+    @ViewBuilder
+    private func harnessIcon(for info: KotoHarnessDescriptor) -> some View {
+        if let assetName = info.brandAssetName,
+           let image = Self.loadBundledImage(named: assetName) {
+            if info.usesTemplateRendering {
+                image
+                    .renderingMode(.template)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                    .frame(width: iconSize, height: iconSize)
+            } else {
+                image
+                    .renderingMode(.original)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(width: iconSize, height: iconSize)
+            }
+        } else {
+            Image(systemName: info.symbolName)
+                .font(.system(size: max(10, iconSize - 3), weight: .semibold))
+                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                .frame(width: iconSize, height: iconSize)
+        }
+    }
+
+    private static func loadBundledImage(named name: String) -> Image? {
+        guard let url = Bundle.module.url(forResource: name, withExtension: "png") else {
+            return nil
+        }
+        #if canImport(AppKit)
+        guard let nsImage = NSImage(contentsOf: url) else { return nil }
+        return Image(nsImage: nsImage)
+        #elseif canImport(UIKit)
+        guard let uiImage = UIImage(contentsOfFile: url.path) else { return nil }
+        return Image(uiImage: uiImage)
+        #else
+        return nil
+        #endif
     }
 }
 

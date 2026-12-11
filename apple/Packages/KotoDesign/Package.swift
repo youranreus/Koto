@@ -24,6 +24,9 @@ let package = Package(
             dependencies: [
                 .product(name: "KotoCore", package: "KotoCore"),
                 .product(name: "Textual", package: "textual"),
+            ],
+            resources: [
+                .process("Resources"),
             ]
         ),
         .testTarget(

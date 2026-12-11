@@ -84,6 +84,28 @@ private func makeTestSession(
     #expect(KotoHarnessDescriptor.descriptor(for: .unknown("custom-acp")).displayName == "custom-acp")
 }
 
+@Test func bundledHarnessBrandIconsExistAndLoad() throws {
+    let cases: [(KotoHarnessId, String, Bool)] = [
+        (.antigravity, "harness-antigravity", false),
+        (.claude, "harness-claude", false),
+        (.codex, "harness-codex", true),
+    ]
+
+    for (harnessId, expectedAsset, expectedTemplate) in cases {
+        let descriptor = KotoHarnessDescriptor.descriptor(for: harnessId)
+        #expect(descriptor.brandAssetName == expectedAsset)
+        #expect(descriptor.usesTemplateRendering == expectedTemplate)
+
+        let url = try #require(KotoHarnessDescriptor.brandImageURL(for: harnessId))
+        let data = try Data(contentsOf: url)
+        #expect(data.count > 100)
+        // Verify PNG magic header (\x89PNG)
+        #expect(Array(data.prefix(4)) == [0x89, 0x50, 0x4E, 0x47])
+    }
+
+    #expect(KotoHarnessDescriptor.brandImageURL(for: .unknown("custom")) == nil)
+}
+
 @Test func sidebarGrouperPartitionsAndSortsSessions() {
     let project = makeTestProject(id: "proj-1", name: "Koto")
     let s1 = makeTestSession(

@@ -48,6 +48,7 @@ struct KotoFloatingComposerView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(!canAddMoreAttachments(gate: gate))
+                    .kotoPointerCursor(canAddMoreAttachments(gate: gate))
                     .help(attachButtonHelp(gate: gate))
 
                     TextField(gate.placeholder, text: draftBinding, axis: .vertical)
@@ -78,6 +79,7 @@ struct KotoFloatingComposerView: View {
                                     )
                             }
                             .buttonStyle(.plain)
+                            .kotoPointerCursor()
                             .help("中断当前回合")
                         }
 
@@ -110,6 +112,7 @@ struct KotoFloatingComposerView: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(!gate.canSend)
+                        .kotoPointerCursor(gate.canSend)
                         .keyboardShortcut(.return, modifiers: [.command])
                         .help(sendButtonHelp(gate: gate))
                     }
@@ -167,6 +170,7 @@ struct KotoFloatingComposerView: View {
                             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                     }
                     .buttonStyle(.plain)
+                    .kotoPointerCursor()
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 5)
@@ -244,6 +248,7 @@ struct KotoFloatingComposerView: View {
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
             }
             .buttonStyle(.plain)
+            .kotoPointerCursor()
             .help("移除附件")
         }
         .padding(.horizontal, 8)
@@ -358,6 +363,7 @@ struct KotoFloatingComposerView: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
             .disabled(disableChanges)
+            .kotoPointerCursor(!disableChanges)
             .help("权限策略（上限：\(KotoStrategyPolicy.displayName(for: ceiling))）")
 
             Menu {
@@ -382,6 +388,7 @@ struct KotoFloatingComposerView: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
             .disabled(disableChanges)
+            .kotoPointerCursor(!disableChanges)
             .help("交互模式（默认 / 计划）")
 
             Spacer(minLength: 0)

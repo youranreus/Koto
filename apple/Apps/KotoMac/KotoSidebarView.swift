@@ -11,6 +11,7 @@ import SwiftUI
 /// Strictly avoids Liquid Glass and horizontal content dividers per docs/spec/koto-v1.md §5.3.
 struct KotoSidebarView: View {
     @Bindable var model: KotoMacWorkbenchModel
+    @State private var isBrandHovered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -75,8 +76,12 @@ struct KotoSidebarView: View {
         .padding(.vertical, 8)
         .background(
             RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                .fill(KotoDesignTokens.Colors.surfaceSubtle)
+                .fill(isBrandHovered ? KotoDesignTokens.Colors.surfaceHover : Color.clear)
         )
+        .contentShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous))
+        .onHover { hovering in
+            isBrandHovered = hovering
+        }
     }
 
     private var kotoAvatarIcon: some View {
@@ -123,6 +128,7 @@ struct KotoSidebarView: View {
                             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                     }
                     .buttonStyle(.plain)
+                    .kotoPointerCursor()
                 }
             }
             .padding(.horizontal, 8)
@@ -276,6 +282,7 @@ struct KotoSidebarView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .kotoPointerCursor(!isSearchActive)
 
             if isExpanded && !sessions.isEmpty {
                 ScrollView(.vertical, showsIndicators: false) {
@@ -344,6 +351,7 @@ private struct KotoSidebarIconButton: View {
         }
         .buttonStyle(.plain)
         .disabled(isDisabled)
+        .kotoPointerCursor(!isDisabled)
         .help(helpText)
         .onHover { hovering in
             isHovered = hovering
@@ -475,21 +483,10 @@ private struct KotoSidebarSessionRow: View {
                 RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
                     .fill(rowBackgroundColor)
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                    .strokeBorder(
-                        isSelected ? KotoDesignTokens.Colors.borderSubtle : Color.clear,
-                        lineWidth: 1
-                    )
-            )
-            .shadow(
-                color: isSelected ? Color.black.opacity(0.04) : .clear,
-                radius: 3,
-                y: 1
-            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .kotoPointerCursor()
         .onHover { hovering in
             isHovered = hovering
         }
@@ -529,7 +526,7 @@ private struct KotoSidebarSessionRow: View {
 
     private var rowBackgroundColor: Color {
         if isSelected {
-            return KotoDesignTokens.Colors.cardSelected
+            return KotoDesignTokens.Colors.surfaceSelected
         }
         if isHovered {
             return KotoDesignTokens.Colors.surfaceHover

@@ -160,6 +160,7 @@ struct KotoTerminalDrawerView: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .kotoPointerCursor()
             }
 
             Button {
@@ -172,6 +173,7 @@ struct KotoTerminalDrawerView: View {
                     .frame(width: 24, height: 24)
             }
             .buttonStyle(.plain)
+            .kotoPointerCursor()
             .help("清屏")
 
             if controller.ptyId != nil {
@@ -184,6 +186,7 @@ struct KotoTerminalDrawerView: View {
                         .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.plain)
+                .kotoPointerCursor()
                 .help("关闭当前会话终端进程")
             }
 
@@ -196,6 +199,7 @@ struct KotoTerminalDrawerView: View {
                     .frame(width: 24, height: 24)
             }
             .buttonStyle(.plain)
+            .kotoPointerCursor()
             .help("收起终端抽屉")
         }
         .padding(.horizontal, KotoDesignTokens.Spacing.md)
