@@ -7,7 +7,7 @@ import SwiftUI
 /// Solid high-whitespace Coding Session canvas for KotoMac local ADE workbench.
 /// Liquid Glass is strictly reserved for the top-left floating header capsule and bottom floating composer.
 struct KotoSessionCanvasView: View {
-    private static let topbarCapsuleHeight: CGFloat = 32
+    private static let topbarCapsuleHeight: CGFloat = 38
 
     @Bindable var model: KotoMacWorkbenchModel
     @Namespace private var composerNamespace
@@ -81,7 +81,7 @@ struct KotoSessionCanvasView: View {
         .overlay(alignment: .bottom) {
             if model.selectedSession != nil && scrollFollowState.showsScrollToBottomButton {
                 scrollToBottomFloatingButton
-                    .padding(.bottom, bottomInsetHeight + 8)
+                    .padding(.bottom, 2)
                     .transition(.scale(scale: 0.85).combined(with: .opacity))
             }
         }
@@ -264,12 +264,12 @@ struct KotoSessionCanvasView: View {
         let projectName = model.selectedProject?.name ?? "未选择 Project"
         let projectKey = model.selectedProject?.projectId ?? projectName
 
-        return HStack(spacing: 7) {
+        return HStack(spacing: 8) {
             if model.selectedProject != nil {
                 KotoProjectMonogram(
                     projectKey: projectKey,
                     projectName: projectName,
-                    size: 16
+                    size: 18
                 )
             }
 
@@ -331,7 +331,7 @@ struct KotoSessionCanvasView: View {
                 .fixedSize()
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 14)
         .frame(height: Self.topbarCapsuleHeight)
         .kotoFloatingControlGlass(interactive: false)
     }
@@ -340,8 +340,8 @@ struct KotoSessionCanvasView: View {
     /// Strictly consolidates all 3 toggles per docs/spec/koto-v1.md §5.1 & §5.3 with zero duplicate buttons.
     private var topRightThreeButtonControlGroup: some View {
         let hasSession = model.selectedSession != nil
-        return HStack(spacing: 2) {
-            topRightControlButton(
+        return HStack(spacing: 3) {
+            KotoTopRightControlButton(
                 systemImage: "square.grid.2x2",
                 isActive: model.isProjectInfoPopoverOpen,
                 isDisabled: false,
@@ -351,7 +351,7 @@ struct KotoSessionCanvasView: View {
                 model.toggleProjectInfoPopover()
             }
 
-            topRightControlButton(
+            KotoTopRightControlButton(
                 systemImage: "terminal",
                 isActive: model.isTerminalDrawerOpen && hasSession,
                 isDisabled: !hasSession,
@@ -361,7 +361,7 @@ struct KotoSessionCanvasView: View {
                 model.toggleTerminalDrawer()
             }
 
-            topRightControlButton(
+            KotoTopRightControlButton(
                 systemImage: "sidebar.right",
                 isActive: model.isDiffSidebarOpen && hasSession,
                 isDisabled: !hasSession,
@@ -371,46 +371,9 @@ struct KotoSessionCanvasView: View {
                 model.toggleDiffSidebar()
             }
         }
-        .padding(.horizontal, 4)
+        .padding(.horizontal, 5)
         .frame(height: Self.topbarCapsuleHeight)
         .kotoFloatingControlGlass(interactive: true)
-    }
-
-    private func topRightControlButton(
-        systemImage: String,
-        isActive: Bool,
-        isDisabled: Bool,
-        badgeCount: Int?,
-        helpText: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 12, weight: .semibold))
-                if let badgeCount {
-                    Text("\(badgeCount)")
-                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(KotoDesignTokens.accentColor)
-                }
-            }
-            .foregroundStyle(
-                isDisabled
-                    ? KotoDesignTokens.Colors.textTertiary
-                    : (isActive ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textSecondary)
-            )
-            .frame(minWidth: 28, minHeight: 24)
-            .padding(.horizontal, badgeCount == nil ? 0 : 6)
-            .background(
-                Capsule()
-                    .fill(isActive ? KotoDesignTokens.accentColor.opacity(0.13) : Color.clear)
-            )
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .disabled(isDisabled)
-        .kotoPointerCursor(!isDisabled)
-        .help(helpText)
     }
 
     private var headerSessionTitle: String {
@@ -449,7 +412,7 @@ struct KotoSessionCanvasView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 12)
             .frame(height: Self.topbarCapsuleHeight)
             .kotoFloatingControlGlass(interactive: canJump)
         }
@@ -476,7 +439,7 @@ struct KotoSessionCanvasView: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 12)
                 .frame(height: Self.topbarCapsuleHeight)
                 .kotoFloatingControlGlass(interactive: true)
             }
@@ -502,7 +465,7 @@ struct KotoSessionCanvasView: View {
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                         .lineLimit(1)
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 12)
                 .frame(height: Self.topbarCapsuleHeight)
                 .kotoFloatingControlGlass(interactive: true)
             }
@@ -712,7 +675,7 @@ struct KotoSessionCanvasView: View {
 
         return ScrollViewReader { proxy in
             ScrollView(.vertical) {
-                LazyVStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.lg) {
+                VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.lg) {
                     if timeline.items.isEmpty && timeline.activeStream == nil {
                         emptySessionHint(for: session)
                     } else {
@@ -760,15 +723,21 @@ struct KotoSessionCanvasView: View {
                 KotoScrollGeometrySnapshot(
                     contentOffsetY: geo.contentOffset.y,
                     contentHeight: geo.contentSize.height,
-                    visibleHeight: geo.containerSize.height,
+                    visibleHeight: geo.visibleRect.height,
                     topInset: geo.contentInsets.top,
                     bottomInset: geo.contentInsets.bottom
                 )
-            } action: { _, snapshot in
+            } action: { oldSnapshot, snapshot in
                 scrollFollowState.handleGeometryChange(
                     snapshot,
                     isUserDragging: isUserScrollDragging
                 )
+                if scrollFollowState.isPinnedToBottom
+                    && !isUserScrollDragging
+                    && snapshot.contentHeight > oldSnapshot.contentHeight + 1
+                    && snapshot.distanceFromBottom > 1 {
+                    proxy.scrollTo("session-bottom", anchor: .bottom)
+                }
             }
             .onAppear {
                 resetScrollForSessionSwitch(proxy: proxy)
@@ -1130,6 +1099,68 @@ struct KotoSessionCanvasView: View {
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
         }
         .padding(.top, KotoDesignTokens.Spacing.xl)
+    }
+}
+
+private struct KotoTopRightControlButton: View {
+    let systemImage: String
+    let isActive: Bool
+    let isDisabled: Bool
+    let badgeCount: Int?
+    let helpText: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    private var foregroundColor: Color {
+        if isDisabled {
+            return KotoDesignTokens.Colors.textTertiary
+        }
+        if isActive {
+            return KotoDesignTokens.accentColor
+        }
+        return isHovered ? KotoDesignTokens.Colors.textPrimary : KotoDesignTokens.Colors.textSecondary
+    }
+
+    private var backgroundColor: Color {
+        if isDisabled {
+            return .clear
+        }
+        if isActive {
+            return KotoDesignTokens.accentColor.opacity(isHovered ? 0.20 : 0.14)
+        }
+        return isHovered ? Color.primary.opacity(0.09) : .clear
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 13.5, weight: .semibold))
+                if let badgeCount {
+                    Text("\(badgeCount)")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(KotoDesignTokens.accentColor)
+                }
+            }
+            .foregroundStyle(foregroundColor)
+            .frame(minWidth: 34, minHeight: 30)
+            .padding(.horizontal, badgeCount == nil ? 0 : 8)
+            .background(
+                Capsule()
+                    .fill(backgroundColor)
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .onHover { hovering in
+            withAnimation(.easeInOut(duration: 0.12)) {
+                isHovered = hovering
+            }
+        }
+        .kotoPointerCursor(!isDisabled)
+        .help(helpText)
     }
 }
 

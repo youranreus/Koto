@@ -25,12 +25,12 @@ import Testing
     )
 
     // Minimum window height (640pt) with 136pt composer reservation:
-    // top(52) + panelHeight + bottomGap(16) + composer(136) <= 640 -> max 436pt
+    // top(56) + panelHeight + bottomGap(16) + composer(136) <= 640 -> max 432pt
     let smallWindowMax = KotoProjectInfoLayoutPolicy.maxPanelHeight(
         canvasHeight: 640,
         composerReservedHeight: 136
     )
-    #expect(smallWindowMax == 436)
+    #expect(smallWindowMax == 432)
     #expect(KotoProjectInfoLayoutPolicy.topHeaderClearance + smallWindowMax + 136 <= 640)
 
     // Very short height still respects safe positive floor

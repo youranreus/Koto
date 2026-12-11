@@ -186,6 +186,52 @@ import Testing
     #expect(state.showsScrollToBottomButton == false)
 }
 
+@Test func streamScrollFollowDoesNotFalselyUnpinWhenContentShrinksDuringTurnTransition() {
+    var state = KotoStreamScrollFollowState()
+
+    // Pinned at bottom of a tall streaming response (maxOffsetY = 4200 + 150 - 600 = 3750)
+    state.handleGeometryChange(
+        KotoScrollGeometrySnapshot(
+            contentOffsetY: 3750,
+            contentHeight: 4200,
+            visibleHeight: 600,
+            topInset: 0,
+            bottomInset: 150
+        ),
+        isUserDragging: false
+    )
+    #expect(state.isPinnedToBottom == true)
+
+    // Turn completes: active stream collapses briefly while committed StructuredText parses,
+    // shrinking contentHeight and clamping contentOffsetY downward without user dragging.
+    state.handleGeometryChange(
+        KotoScrollGeometrySnapshot(
+            contentOffsetY: 500,
+            contentHeight: 1200,
+            visibleHeight: 600,
+            topInset: 0,
+            bottomInset: 150
+        ),
+        isUserDragging: false
+    )
+    #expect(state.isPinnedToBottom == true)
+    #expect(state.showsScrollToBottomButton == false)
+
+    // Committed StructuredText expands back to 4200pt -> still pinned so caller can scroll to bottom!
+    state.handleGeometryChange(
+        KotoScrollGeometrySnapshot(
+            contentOffsetY: 500,
+            contentHeight: 4200,
+            visibleHeight: 600,
+            topInset: 0,
+            bottomInset: 150
+        ),
+        isUserDragging: false
+    )
+    #expect(state.isPinnedToBottom == true)
+    #expect(state.showsScrollToBottomButton == false)
+}
+
 @Test func flowLayoutWrapsItemsWithinNarrowWidthAndHandlesZeroWidthProbe() {
     // 4 permission buttons of width 90, 110, 90, 60 with 8pt horizontal & 6pt vertical spacing
     // Inside a narrow 240pt container (e.g. when Diff sidebar is open):

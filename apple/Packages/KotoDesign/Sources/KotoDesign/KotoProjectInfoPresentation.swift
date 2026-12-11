@@ -21,7 +21,7 @@ public enum KotoProjectInfoLayoutPolicy: Sendable {
     public static let panelWidth: CGFloat = 284
     public static let rowHeight: CGFloat = 32
     public static let inlineMinimumCanvasWidth: CGFloat = 880
-    public static let topHeaderClearance: CGFloat = 52
+    public static let topHeaderClearance: CGFloat = 56
     public static let bottomClearancePadding: CGFloat = 16
     public static let minimumPanelHeight: CGFloat = 160
 

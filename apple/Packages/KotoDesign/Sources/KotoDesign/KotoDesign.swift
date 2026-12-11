@@ -177,8 +177,8 @@ public enum KotoDesignTokens: Sendable {
     /// SF Pro & SF Mono typographic hierarchy.
     public enum Typography: Sendable {
         public static let pageTitle: Font = .system(size: 18, weight: .semibold, design: .default)
-        public static let headerCapsuleTitle: Font = .system(size: 13.5, weight: .semibold, design: .default)
-        public static let headerCapsuleSubtitle: Font = .system(size: 12.5, weight: .medium, design: .default)
+        public static let headerCapsuleTitle: Font = .system(size: 14, weight: .semibold, design: .default)
+        public static let headerCapsuleSubtitle: Font = .system(size: 13, weight: .medium, design: .default)
         public static let sectionLabel: Font = .system(size: 11, weight: .semibold, design: .default)
         public static let rowTitle: Font = .system(size: 13, weight: .medium, design: .default)
         public static let rowMeta: Font = .system(size: 11.5, weight: .regular, design: .default)

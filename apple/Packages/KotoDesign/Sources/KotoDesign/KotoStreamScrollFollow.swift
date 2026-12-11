@@ -22,6 +22,14 @@ public struct KotoScrollGeometrySnapshot: Sendable, Equatable {
         self.topInset = topInset
         self.bottomInset = bottomInset
     }
+
+    public var maxOffsetY: CGFloat {
+        max(-topInset, contentHeight + bottomInset - visibleHeight)
+    }
+
+    public var distanceFromBottom: CGFloat {
+        max(0, maxOffsetY - contentOffsetY)
+    }
 }
 
 /// Pure, deterministic state machine governing smart bottom-follow scrolling in a streaming
@@ -30,8 +38,10 @@ public struct KotoScrollGeometrySnapshot: Sendable, Equatable {
 /// Invariants:
 /// - Starts pinned to bottom (`isPinnedToBottom == true`).
 /// - Content height growing beneath the viewport while pinned does NOT falsely unpin.
-/// - Any upward scroll gesture immediately unpins — even within `pinThreshold` — so streaming
-///   tokens never fight a user scrolling up to read history.
+/// - Non-user content height shrinkage (e.g. turn completion or disclosure collapse) clamping
+///   `contentOffsetY` downward does NOT falsely unpin.
+/// - Any genuine upward scroll gesture immediately unpins — even within `pinThreshold` — so
+///   streaming tokens never fight a user scrolling up to read history.
 /// - Scrolling back within `pinThreshold` of the bottom (without moving upward) re-pins.
 /// - Switching sessions, sending a message, or tapping "scroll to bottom" explicitly re-pins.
 public struct KotoStreamScrollFollowState: Sendable, Equatable {
@@ -42,6 +52,7 @@ public struct KotoStreamScrollFollowState: Sendable, Equatable {
     public private(set) var showsScrollToBottomButton: Bool = false
 
     private var lastContentOffsetY: CGFloat?
+    private var lastContentHeight: CGFloat?
 
     public init(pinThreshold: CGFloat = 48, buttonRevealThreshold: CGFloat = 64) {
         self.pinThreshold = pinThreshold
@@ -52,6 +63,7 @@ public struct KotoStreamScrollFollowState: Sendable, Equatable {
         isPinnedToBottom = true
         showsScrollToBottomButton = false
         lastContentOffsetY = nil
+        lastContentHeight = nil
     }
 
     public mutating func userDidSendMessage() {
@@ -75,14 +87,16 @@ public struct KotoStreamScrollFollowState: Sendable, Equatable {
             isPinnedToBottom = true
             showsScrollToBottomButton = false
             lastContentOffsetY = snapshot.contentOffsetY
+            lastContentHeight = snapshot.contentHeight
             return
         }
 
-        let maxOffsetY = max(-snapshot.topInset, snapshot.contentHeight + snapshot.bottomInset - snapshot.visibleHeight)
-        let distanceFromBottom = max(0, maxOffsetY - snapshot.contentOffsetY)
+        let distanceFromBottom = snapshot.distanceFromBottom
+        let contentShrank = lastContentHeight.map { snapshot.contentHeight < $0 - 1 } ?? false
         let movedUpward = lastContentOffsetY.map { snapshot.contentOffsetY < $0 - 1.5 } ?? false
+        let userMovedUpward = movedUpward && (isUserDragging || !contentShrank)
 
-        if movedUpward && distanceFromBottom > 1 {
+        if userMovedUpward && distanceFromBottom > 1 {
             isPinnedToBottom = false
             showsScrollToBottomButton = distanceFromBottom > buttonRevealThreshold
         } else if distanceFromBottom <= pinThreshold {
@@ -96,5 +110,6 @@ public struct KotoStreamScrollFollowState: Sendable, Equatable {
         }
 
         lastContentOffsetY = snapshot.contentOffsetY
+        lastContentHeight = snapshot.contentHeight
     }
 }
