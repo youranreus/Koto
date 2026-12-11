@@ -42,7 +42,7 @@ struct KotoSessionCanvasView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            if model.isProjectInfoPopoverOpen {
+            if model.isProjectInfoPopoverOpen && currentInfoMode == .popover {
                 Color.clear
                     .contentShape(Rectangle())
                     .ignoresSafeArea()
@@ -73,6 +73,7 @@ struct KotoSessionCanvasView: View {
         .modifier(
             KotoPopoverEscapeDismissModifier(
                 isActive: model.isProjectInfoPopoverOpen
+                    && currentInfoMode == .popover
                     && !model.isRenamingTopbarTitle
                     && !model.isHandoffSheetPresented
                     && model.pendingSessionDeletion == nil

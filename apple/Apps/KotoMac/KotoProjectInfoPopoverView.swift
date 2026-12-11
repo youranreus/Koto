@@ -27,6 +27,7 @@ struct KotoProjectInfoPopoverView: View {
 
         ScrollView(.vertical, showsIndicators: false) {
             panelContent
+                .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { proxy in
                     proxy.size.height
                 } action: { newHeight in
@@ -105,14 +106,12 @@ struct KotoProjectInfoPopoverView: View {
                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                 .lineLimit(1)
 
-            Text(machineStatusLabel)
-                .font(.system(size: 11, weight: .regular))
-                .foregroundStyle(
-                    model.store.isReadOnly
-                        ? KotoDesignTokens.Colors.statusAttention
-                        : KotoDesignTokens.Colors.textTertiary
-                )
-                .lineLimit(1)
+            if model.store.isReadOnly {
+                Text("离线")
+                    .font(.system(size: 11, weight: .regular))
+                    .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                    .lineLimit(1)
+            }
 
             Spacer(minLength: 4)
 
@@ -241,19 +240,6 @@ struct KotoProjectInfoPopoverView: View {
             return KotoDesignTokens.Colors.statusAttention
         case .offline, .none, .unknown:
             return KotoDesignTokens.Colors.textTertiary
-        }
-    }
-
-    private var machineStatusLabel: String {
-        if model.store.isReadOnly {
-            return "离线只读"
-        }
-        switch model.store.machine?.status {
-        case .online: return "在线"
-        case .draining: return "排空中"
-        case .degraded: return "降级"
-        case .offline: return "离线"
-        case .none, .unknown: return "连接中"
         }
     }
 
