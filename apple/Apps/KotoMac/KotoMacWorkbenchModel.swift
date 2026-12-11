@@ -930,6 +930,9 @@ final class KotoMacWorkbenchModel {
             defer { inFlightLifecycleSessionIds.remove(sessionId) }
             do {
                 _ = try await store.settleSession(sessionId: sessionId)
+                if selectedSessionId == sessionId {
+                    isTerminalDrawerOpen = false
+                }
                 if let controller = terminalControllersBySessionId.removeValue(forKey: sessionId) {
                     await controller.close(store: store, clearError: true)
                 }
@@ -1105,6 +1108,7 @@ final class KotoMacWorkbenchModel {
                         ?? store.sessions.first {
                         selectSession(nextActive.sessionId)
                     } else {
+                        isTerminalDrawerOpen = false
                         selectedSessionId = nil
                         isComposingNewSession = true
                     }

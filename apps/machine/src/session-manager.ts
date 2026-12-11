@@ -1553,24 +1553,7 @@ export class SessionManager {
           exclusiveWorktreeId = worktree.worktreeId;
           // Fast dirty pre-check before aborting a running session or deleting anything
           if (params.forceRemoveWorktree !== true) {
-            const dirtyCheck = await this.worktrees.inspectWorktreeDirty(worktree.path);
-            if (dirtyCheck.isDirty) {
-              throw new KotoTransportError(
-                createKotoError(
-                  "conflict",
-                  `Managed Worktree "${worktree.slug}" has ${dirtyCheck.changedFilesCount} uncommitted change(s); confirm force removal to proceed`,
-                  false,
-                  {
-                    reason: "worktree_dirty",
-                    worktreeId: worktree.worktreeId,
-                    path: worktree.path,
-                    branch: worktree.branch,
-                    changedFilesCount: dirtyCheck.changedFilesCount,
-                    dirtySummary: dirtyCheck.dirtySummary,
-                  },
-                ),
-              );
-            }
+            await this.worktrees.assertWorktreeClean(worktree);
           }
         }
       }

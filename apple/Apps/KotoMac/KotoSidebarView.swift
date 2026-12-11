@@ -442,7 +442,6 @@ private struct KotoSidebarSessionRow: View {
 
     @State private var isHovered = false
     @State private var isQuickActionHovered = false
-    @FocusState private var isRenameFieldFocused: Bool
 
     private var isSettled: Bool {
         KotoSessionSidebarGrouper.isSettled(session.status)
@@ -454,136 +453,112 @@ private struct KotoSidebarSessionRow: View {
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            Button {
-                guard !isRenaming else { return }
-                onSelect()
-            } label: {
-                VStack(alignment: .leading, spacing: 4.5) {
-                    // Row 1: Project monogram + project name + subtle branch pill + relative timestamp
-                    HStack(spacing: 5) {
-                        KotoProjectMonogram(
-                            projectKey: session.projectId,
-                            projectName: projectName,
-                            size: 18
-                        )
+            VStack(alignment: .leading, spacing: 4.5) {
+                // Row 1: Project monogram + project name + subtle branch pill + relative timestamp
+                HStack(spacing: 5) {
+                    KotoProjectMonogram(
+                        projectKey: session.projectId,
+                        projectName: projectName,
+                        size: 18
+                    )
 
-                        Text(projectName)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                            .lineLimit(1)
+                    Text(projectName)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                        .lineLimit(1)
 
-                        if let branch = session.branch, !branch.isEmpty {
-                            Text(branch)
-                                .font(.system(size: 10, weight: .regular, design: .monospaced))
-                                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                                .lineLimit(1)
-                                .padding(.horizontal, 4.5)
-                                .padding(.vertical, 1)
-                                .background(
-                                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
-                                        .fill(KotoDesignTokens.Colors.surfaceSubtle)
-                                )
-                        }
-
-                        Spacer(minLength: 4)
-
-                        Text(KotoRelativeTimeFormatter.format(isoTimestamp: session.lastActivityAt))
-                            .font(.system(size: 10.5))
+                    if let branch = session.branch, !branch.isEmpty {
+                        Text(branch)
+                            .font(.system(size: 10, weight: .regular, design: .monospaced))
                             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                             .lineLimit(1)
-                            .fixedSize()
-                            .opacity(showsQuickAction ? 0 : 1)
+                            .padding(.horizontal, 4.5)
+                            .padding(.vertical, 1)
+                            .background(
+                                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
+                                    .fill(KotoDesignTokens.Colors.surfaceSubtle)
+                            )
                     }
 
-                    // Row 2: Status dot + session title (or inline rename TextField)
-                    HStack(spacing: 5) {
-                        if let dotColor = titleStatusDotColor {
-                            Circle()
-                                .fill(dotColor)
-                                .frame(width: 6.5, height: 6.5)
-                        }
+                    Spacer(minLength: 4)
 
-                        if isRenaming {
-                            TextField("输入会话标题", text: $renameText)
-                                .textFieldStyle(.plain)
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                                .focused($isRenameFieldFocused)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 2)
-                                .background(
-                                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
-                                        .fill(KotoDesignTokens.Colors.canvasBackground)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
-                                        .strokeBorder(KotoDesignTokens.accentColor.opacity(0.75), lineWidth: 1)
-                                )
-                                .onSubmit {
-                                    onCommitRename()
-                                }
-                                .onExitCommand {
-                                    onCancelRename()
-                                }
-                                .onAppear {
-                                    isRenameFieldFocused = true
-                                }
-                                .onChange(of: isRenameFieldFocused) { wasFocused, isFocused in
-                                    if wasFocused && !isFocused && isRenaming {
-                                        onCommitRename()
-                                    }
-                                }
-                        } else {
-                            Text(session.title.isEmpty ? "未命名会话" : session.title)
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                                .lineLimit(1)
-                        }
+                    Text(KotoRelativeTimeFormatter.format(isoTimestamp: session.lastActivityAt))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .opacity(showsQuickAction ? 0 : 1)
+                }
+
+                // Row 2: Status dot + session title (or inline rename TextField)
+                HStack(spacing: 5) {
+                    if let dotColor = titleStatusDotColor {
+                        Circle()
+                            .fill(dotColor)
+                            .frame(width: 6.5, height: 6.5)
                     }
 
-                    // Row 3: Machine status dot + machine name + badges (left), Harness icon (right)
-                    HStack(spacing: 5) {
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(isMachineOnline ? KotoDesignTokens.Colors.statusOnline : KotoDesignTokens.Colors.statusOffline)
-                                .frame(width: 5.5, height: 5.5)
-
-                            Text(machineName)
-                                .font(.system(size: 11))
-                                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                                .lineLimit(1)
-
-                            KotoSessionOriginBadge(origin: session.origin)
-
-                            if let attentionLabel = attentionBadgeLabel {
-                                Text(attentionLabel.text)
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(attentionLabel.color)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1.5)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
-                                            .fill(attentionLabel.color.opacity(0.14))
-                                    )
-                                    .lineLimit(1)
-                                    .fixedSize()
-                            }
-                        }
-
-                        Spacer(minLength: 4)
-
-                        KotoHarnessBadge(harnessId: session.harnessId, showsLabel: false)
+                    if isRenaming {
+                        KotoInlineRenameField(
+                            text: $renameText,
+                            font: .system(size: 12.5, weight: .semibold),
+                            horizontalPadding: 5,
+                            onCommit: onCommitRename,
+                            onCancel: onCancelRename
+                        )
+                    } else {
+                        Text(session.title.isEmpty ? "未命名会话" : session.title)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                            .lineLimit(1)
                     }
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 8)
-                .background(
-                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                        .fill(rowBackgroundColor)
-                )
-                .contentShape(Rectangle())
+
+                // Row 3: Machine status dot + machine name + badges (left), Harness icon (right)
+                HStack(spacing: 5) {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(isMachineOnline ? KotoDesignTokens.Colors.statusOnline : KotoDesignTokens.Colors.statusOffline)
+                            .frame(width: 5.5, height: 5.5)
+
+                        Text(machineName)
+                            .font(.system(size: 11))
+                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                            .lineLimit(1)
+
+                        KotoSessionOriginBadge(origin: session.origin)
+
+                        if let attentionLabel = attentionBadgeLabel {
+                            Text(attentionLabel.text)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(attentionLabel.color)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
+                                        .fill(attentionLabel.color.opacity(0.14))
+                                )
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    KotoHarnessBadge(harnessId: session.harnessId, showsLabel: false)
+                }
             }
-            .buttonStyle(.plain)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
+                    .fill(rowBackgroundColor)
+            )
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard !isRenaming else { return }
+                onSelect()
+            }
             .kotoPointerCursor(!isRenaming)
 
             if showsQuickAction {
@@ -735,5 +710,60 @@ private struct KotoSidebarSessionRow: View {
             return KotoDesignTokens.Colors.surfaceHover
         }
         return .clear
+    }
+}
+
+/// Shared inline rename `TextField` used by both the sidebar session row and topbar title capsule.
+struct KotoInlineRenameField: View {
+    @Binding var text: String
+    let font: Font
+    var horizontalPadding: CGFloat = 6
+    let onCommit: () -> Void
+    let onCancel: () -> Void
+
+    @FocusState private var isFocused: Bool
+    @State private var didFinish = false
+
+    var body: some View {
+        TextField("输入会话标题", text: $text)
+            .textFieldStyle(.plain)
+            .font(font)
+            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+            .focused($isFocused)
+            .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, 2)
+            .background(
+                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
+                    .fill(KotoDesignTokens.Colors.canvasBackground)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
+                    .strokeBorder(KotoDesignTokens.accentColor.opacity(0.75), lineWidth: 1)
+            )
+            .onSubmit {
+                finish(commit: true)
+            }
+            .onExitCommand {
+                finish(commit: false)
+            }
+            .onAppear {
+                didFinish = false
+                isFocused = true
+            }
+            .onChange(of: isFocused) { wasFocused, nowFocused in
+                if wasFocused && !nowFocused {
+                    finish(commit: true)
+                }
+            }
+    }
+
+    private func finish(commit: Bool) {
+        guard !didFinish else { return }
+        didFinish = true
+        if commit {
+            onCommit()
+        } else {
+            onCancel()
+        }
     }
 }

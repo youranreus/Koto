@@ -207,6 +207,32 @@ export class WorktreeManager {
     return undefined;
   }
 
+  /**
+   * Throws a structured `conflict` (`reason: "worktree_dirty"`) error when the managed worktree
+   * contains uncommitted changes on disk. Shared by `removeWorktree` and `session.delete` pre-checks.
+   */
+  async assertWorktreeClean(worktree: ManagedWorktree): Promise<WorktreeDirtyCheck> {
+    const dirtyCheck = await this.inspectWorktreeDirty(worktree.path);
+    if (dirtyCheck.isDirty) {
+      throw new KotoTransportError(
+        createKotoError(
+          "conflict",
+          `Managed Worktree "${worktree.slug}" has ${dirtyCheck.changedFilesCount} uncommitted change(s); confirm force removal to proceed`,
+          false,
+          {
+            reason: "worktree_dirty",
+            worktreeId: worktree.worktreeId,
+            path: worktree.path,
+            branch: worktree.branch,
+            changedFilesCount: dirtyCheck.changedFilesCount,
+            dirtySummary: dirtyCheck.dirtySummary,
+          },
+        ),
+      );
+    }
+    return dirtyCheck;
+  }
+
   async inspectWorktreeDirty(worktreePath: string): Promise<WorktreeDirtyCheck> {
     if (!existsSync(worktreePath)) {
       return {
@@ -866,24 +892,9 @@ export class WorktreeManager {
     }
 
     // Mandatory dirty check before removal (ADR-0004 / Issue #31)
-    const dirtyCheck = await this.inspectWorktreeDirty(worktree.path);
-    if (dirtyCheck.isDirty && !force) {
-      throw new KotoTransportError(
-        createKotoError(
-          "conflict",
-          `Managed Worktree "${worktree.slug}" has ${dirtyCheck.changedFilesCount} uncommitted change(s); confirm force removal to proceed`,
-          false,
-          {
-            reason: "worktree_dirty",
-            worktreeId: worktree.worktreeId,
-            path: worktree.path,
-            branch: worktree.branch,
-            changedFilesCount: dirtyCheck.changedFilesCount,
-            dirtySummary: dirtyCheck.dirtySummary,
-          },
-        ),
-      );
-    }
+    const dirtyCheck = force
+      ? await this.inspectWorktreeDirty(worktree.path)
+      : await this.assertWorktreeClean(worktree);
 
     const project = this.store.getProject(worktree.projectId);
     if (project !== undefined && (await this.isGitRepository(project.rootPath))) {

@@ -8,7 +8,6 @@ import SwiftUI
 /// Liquid Glass is strictly reserved for the top-left floating header capsule and bottom floating composer.
 struct KotoSessionCanvasView: View {
     @Bindable var model: KotoMacWorkbenchModel
-    @FocusState private var isTopbarTitleFocused: Bool
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -188,36 +187,18 @@ struct KotoSessionCanvasView: View {
                 .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
 
             if let session = model.selectedSession, model.isRenamingTopbarTitle {
-                TextField("输入会话标题", text: $model.renameDraftTitle)
-                    .textFieldStyle(.plain)
-                    .font(KotoDesignTokens.Typography.headerCapsuleTitle)
-                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                    .focused($isTopbarTitleFocused)
-                    .frame(minWidth: 140, idealWidth: 220, maxWidth: 320)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
-                            .fill(KotoDesignTokens.Colors.canvasBackground)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
-                            .strokeBorder(KotoDesignTokens.accentColor.opacity(0.75), lineWidth: 1)
-                    )
-                    .onSubmit {
+                KotoInlineRenameField(
+                    text: $model.renameDraftTitle,
+                    font: KotoDesignTokens.Typography.headerCapsuleTitle,
+                    horizontalPadding: 6,
+                    onCommit: {
                         model.commitRename(forSessionId: session.sessionId)
-                    }
-                    .onExitCommand {
+                    },
+                    onCancel: {
                         model.cancelRename()
                     }
-                    .onAppear {
-                        isTopbarTitleFocused = true
-                    }
-                    .onChange(of: isTopbarTitleFocused) { wasFocused, isFocused in
-                        if wasFocused && !isFocused && model.isRenamingTopbarTitle {
-                            model.commitRename(forSessionId: session.sessionId)
-                        }
-                    }
+                )
+                .frame(minWidth: 140, idealWidth: 220, maxWidth: 320)
             } else {
                 Text(headerSessionTitle)
                     .font(KotoDesignTokens.Typography.headerCapsuleTitle)
