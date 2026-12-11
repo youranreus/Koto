@@ -160,6 +160,7 @@ export {
   type WebSocketTlsOptions,
 } from "./ws-dial.ts";
 export { WebSocketFrameChannel, type WebSocketFrameChannelOptions } from "./ws-frame-channel.ts";
+export { formatHostForUrl } from "./ws-server-base.ts";
 export {
   type ReconnectScheduledEvent,
   type WssAdapterState,

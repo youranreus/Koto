@@ -13,6 +13,7 @@ import {
   HUB_ENROLL_CODE_TTL_SECONDS,
   type HubDeviceSummary,
   type HubDirectorySnapshot,
+  type HubEnrollIssueMachineResult,
   type HubEventType,
   type HubState,
   type HubStatus,
@@ -36,6 +37,7 @@ import {
 } from "@koto/protocol";
 import {
   createKotoError,
+  formatHostForUrl,
   GLOBAL_EVENTS_MAX_CATCHUP_LAG,
   isKotoTransportError,
   KotoTransportError,
@@ -57,6 +59,8 @@ export const HUB_DAEMON_CAPABILITIES = [
 ] as const;
 
 const ENROLL_MAX_BODY_BYTES = 16 * 1024; // 16 KiB cap for enroll JSON payloads
+const MAX_EPHEMERAL_ENROLL_CACHE_ENTRIES = 1_024;
+const MAX_DRAIN_EVENT_FLUSH_TIMEOUT_MS = 1_000;
 
 export interface HubDaemonOptions extends HubConfigInput {
   readonly retentionMaxCount?: number;
@@ -64,6 +68,7 @@ export interface HubDaemonOptions extends HubConfigInput {
   readonly clientActionTtlMs?: number;
   readonly maxCatchupLag?: number;
   readonly allowedOrigins?: readonly string[];
+  readonly now?: () => number;
   readonly customRpcHandler?: (
     req: ReqFrame,
     device: HubDeviceSummary,
@@ -97,8 +102,9 @@ interface HubEventSubscriber {
   readonly pendingLiveEvents: Array<{ readonly frame: EventFrame; readonly machineId?: string }>;
 }
 
-function formatHostForUrl(host: string): string {
-  return host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+interface CachedIssuedMachineEnroll {
+  readonly result: HubEnrollIssueMachineResult;
+  readonly expiresAtMs: number;
 }
 
 function toWsBaseUrl(httpBaseUrl: string): string {
@@ -163,9 +169,12 @@ export class HubDaemon {
   readonly config: ResolvedHubConfig;
 
   private readonly options: HubDaemonOptions;
+  private readonly now: () => number;
   private readonly maxCatchupLag: number;
   private readonly rateLimiter: EnrollRateLimiter;
   private readonly authenticatedRequests = new WeakMap<IncomingMessage, HubDeviceSummary>();
+  // Ephemeral in-memory cache for in-process hub.enroll.issue_machine retries (bounded by 10m code TTL, never written to disk)
+  private readonly issuedMachineEnrollCache = new Map<string, CachedIssuedMachineEnroll>();
 
   private store: HubStore | null = null;
   private httpServer: HttpServer | null = null;
@@ -185,6 +194,7 @@ export class HubDaemon {
 
   constructor(options?: HubDaemonOptions) {
     this.options = options ?? {};
+    this.now = options?.now ?? (() => Date.now());
     this.config = resolveHubConfig(options);
     this.maxCatchupLag = options?.maxCatchupLag ?? GLOBAL_EVENTS_MAX_CATCHUP_LAG;
     this.rateLimiter = new EnrollRateLimiter(this.config.rateLimit);
@@ -240,7 +250,7 @@ export class HubDaemon {
       protocolVersion: PROTOCOL_VERSION,
       connectedMachineCount,
       connectedClientCount,
-      startedAt: this.startedAt ?? new Date().toISOString(),
+      startedAt: this.startedAt ?? new Date(this.now()).toISOString(),
       version: this.config.version,
     });
   }
@@ -257,7 +267,7 @@ export class HubDaemon {
       issuedBy: "cli",
       ...(input.label !== undefined ? { label: input.label } : {}),
       ...(input.ttlSeconds !== undefined ? { ttlSeconds: input.ttlSeconds } : {}),
-      ...(input.nowMs !== undefined ? { nowMs: input.nowMs } : {}),
+      nowMs: input.nowMs ?? this.now(),
     });
     const hubUrl = this.resolvePublicUrl();
     const enrollUri = formatKotoUri({
@@ -283,8 +293,11 @@ export class HubDaemon {
     },
   ): EventFrame {
     const store = this.getStore();
-    const frame = store.appendEvent(event, payload, options);
-    this.broadcastEvent(frame, options?.machineId);
+    const frame = store.appendEvent(event, payload, {
+      ...options,
+      nowMs: options?.nowMs ?? this.now(),
+    });
+    void this.broadcastEvent(frame, options?.machineId);
     return frame;
   }
 
@@ -396,7 +409,7 @@ export class HubDaemon {
         srv.listen(this.config.port, this.config.host);
       });
 
-      this.startedAt = new Date().toISOString();
+      this.startedAt = new Date(this.now()).toISOString();
       this.status = this.manuallyDegraded ? "degraded" : "ok";
       const httpUrl = `http://${formatHostForUrl(this.config.host)}:${address.port}`;
       const wsUrl = `ws://${formatHostForUrl(this.config.host)}:${address.port}/ws`;
@@ -435,10 +448,18 @@ export class HubDaemon {
         this.status = "draining";
         if (this.store !== null) {
           try {
-            const ev = this.store.appendEvent("hub.status_changed", {
-              hub: this.getHubState() as unknown as JsonObject,
-            });
-            this.broadcastEvent(ev);
+            const ev = this.store.appendEvent(
+              "hub.status_changed",
+              {
+                hub: this.getHubState() as unknown as JsonObject,
+              },
+              { nowMs: this.now() },
+            );
+            const flushTimeoutMs = Math.min(
+              MAX_DRAIN_EVENT_FLUSH_TIMEOUT_MS,
+              Math.max(50, drainTimeoutMs),
+            );
+            await this.flushWithTimeout(this.broadcastEvent(ev), flushTimeoutMs);
           } catch {
             // Do not block graceful shutdown if status broadcast fails.
           }
@@ -490,7 +511,25 @@ export class HubDaemon {
     return { drained: true, remainingCount: 0 };
   }
 
+  private async flushWithTimeout(task: Promise<void>, timeoutMs: number): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      await Promise.race([
+        task,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, timeoutMs);
+          timer.unref();
+        }),
+      ]);
+    } finally {
+      if (timer !== null) {
+        clearTimeout(timer);
+      }
+    }
+  }
+
   private async cleanupResources(): Promise<void> {
+    this.issuedMachineEnrollCache.clear();
     this.eventSubscribers.clear();
 
     for (const [conn, entry] of [...this.activeConnections]) {
@@ -570,6 +609,33 @@ export class HubDaemon {
     return `http://${formatHostForUrl(this.config.host)}:${this.config.port}`;
   }
 
+  private resolveAndValidateEnrollUrls(
+    req: IncomingMessage,
+    resolvedProto: "http" | "https",
+  ): { readonly hubUrl: string; readonly wsUrl: string } {
+    const derivedFromHostHeader =
+      this.config.publicUrl === undefined &&
+      typeof req.headers.host === "string" &&
+      req.headers.host.trim().length > 0;
+    const hubUrl = this.resolvePublicUrl(req, resolvedProto);
+    const parsed = new URL(hubUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new Error("Unsupported Hub URL protocol");
+    }
+    if (
+      derivedFromHostHeader &&
+      (parsed.pathname !== "/" ||
+        parsed.search !== "" ||
+        parsed.hash !== "" ||
+        parsed.username !== "" ||
+        parsed.password !== "")
+    ) {
+      throw new Error("Malformed Host header");
+    }
+    const wsUrl = toWsBaseUrl(hubUrl);
+    return { hubUrl, wsUrl };
+  }
+
   private async handleHttpRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     let pathname: string;
     try {
@@ -644,13 +710,16 @@ export class HubDaemon {
 
     if (this.store === null || this.status === "draining" || this.status === "offline") {
       this.sendJson(res, 503, {
-        error: createKotoError("internal_error", "Hub is not accepting enrollments", true),
+        error: createKotoError("internal_error", "Hub is not accepting enrollments", true, {
+          reason: "hub_draining",
+        }),
       });
       return;
     }
 
+    const nowMs = this.now();
     const origin = resolveRequestOrigin(req, this.config.trustedProxies);
-    const rateDecision = this.rateLimiter.consumeRequest(origin.clientIp);
+    const rateDecision = this.rateLimiter.consumeRequest(origin.clientIp, nowMs);
     if (!rateDecision.allowed) {
       const retryAfter = String(rateDecision.retryAfterSeconds ?? 60);
       this.sendJson(
@@ -678,13 +747,29 @@ export class HubDaemon {
       const rawBody = await readJsonBody(req, ENROLL_MAX_BODY_BYTES);
       const parsed = hubEnrollRequestSchema.safeParse(rawBody);
       if (!parsed.success) {
-        this.rateLimiter.recordFailure(origin.clientIp);
+        this.rateLimiter.recordFailure(origin.clientIp, nowMs);
         this.sendJson(res, 400, {
           error: createKotoError(
             "invalid_request",
             parsed.error.issues[0]?.message ?? "Invalid enrollment request",
             false,
           ),
+        });
+        return;
+      }
+
+      // Resolve and validate Hub/WS URLs BEFORE consuming the one-time enroll code
+      // so a malformed Host header never burns the code or leaves an orphaned device row.
+      let hubUrl: string;
+      let wsUrl: string;
+      try {
+        const resolvedUrls = this.resolveAndValidateEnrollUrls(req, origin.proto);
+        hubUrl = resolvedUrls.hubUrl;
+        wsUrl = resolvedUrls.wsUrl;
+      } catch {
+        this.rateLimiter.recordFailure(origin.clientIp, nowMs);
+        this.sendJson(res, 400, {
+          error: createKotoError("invalid_request", "Invalid Host header or Hub URL", false),
         });
         return;
       }
@@ -696,16 +781,14 @@ export class HubDaemon {
         ...(parsed.data.deviceId !== undefined ? { deviceId: parsed.data.deviceId } : {}),
         ...(parsed.data.platform !== undefined ? { platform: parsed.data.platform } : {}),
         ...(parsed.data.arch !== undefined ? { arch: parsed.data.arch } : {}),
+        nowMs,
       });
 
       this.rateLimiter.recordSuccess(origin.clientIp);
-      this.broadcastEvent(
+      void this.broadcastEvent(
         outcome.event,
         outcome.device.role === "machine" ? outcome.device.deviceId : undefined,
       );
-
-      const hubUrl = this.resolvePublicUrl(req, origin.proto);
-      const wsUrl = toWsBaseUrl(hubUrl);
 
       const response = hubEnrollResponseSchema.parse({
         deviceId: outcome.device.deviceId,
@@ -720,19 +803,16 @@ export class HubDaemon {
 
       this.sendJson(res, 200, response);
     } catch (err) {
-      this.rateLimiter.recordFailure(origin.clientIp);
-      if (isKotoTransportError(err)) {
+      this.rateLimiter.recordFailure(origin.clientIp, nowMs);
+      if (isKotoTransportError(err) && err.kotoError.code !== "internal_error") {
         this.sendJson(res, httpStatusForKotoError(err.kotoError.code), {
           error: err.kotoError,
         });
         return;
       }
+      // Strictly zero-fingerprint on unauthenticated /api/v1/enroll: never leak raw err.message in 500s.
       this.sendJson(res, 500, {
-        error: createKotoError(
-          "internal_error",
-          err instanceof Error ? err.message : "Enrollment failed",
-          false,
-        ),
+        error: createKotoError("internal_error", "Enrollment failed", false),
       });
     }
   }
@@ -778,7 +858,7 @@ export class HubDaemon {
 
     if (this.store !== null) {
       try {
-        this.store.touchDeviceLastSeen(device.deviceId);
+        this.store.touchDeviceLastSeen(device.deviceId, this.now());
       } catch {
         // Non-fatal telemetry update
       }
@@ -817,6 +897,48 @@ export class HubDaemon {
     });
   }
 
+  private lookupEphemeralEnrollCache(
+    deviceId: string,
+    clientActionId: string,
+    nowMs: number,
+  ): HubEnrollIssueMachineResult | null {
+    for (const [key, entry] of this.issuedMachineEnrollCache) {
+      if (nowMs > entry.expiresAtMs) {
+        this.issuedMachineEnrollCache.delete(key);
+      }
+    }
+    const key = `${deviceId}\0${clientActionId}`;
+    const cached = this.issuedMachineEnrollCache.get(key);
+    if (cached === undefined) {
+      return null;
+    }
+    return cached.result;
+  }
+
+  private storeEphemeralEnrollCache(
+    deviceId: string,
+    clientActionId: string,
+    result: HubEnrollIssueMachineResult,
+    expiresAtMs: number,
+    nowMs: number,
+  ): void {
+    for (const [key, entry] of this.issuedMachineEnrollCache) {
+      if (nowMs > entry.expiresAtMs) {
+        this.issuedMachineEnrollCache.delete(key);
+      }
+    }
+    if (this.issuedMachineEnrollCache.size >= MAX_EPHEMERAL_ENROLL_CACHE_ENTRIES) {
+      const oldestKey = this.issuedMachineEnrollCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.issuedMachineEnrollCache.delete(oldestKey);
+      }
+    }
+    this.issuedMachineEnrollCache.set(`${deviceId}\0${clientActionId}`, {
+      result,
+      expiresAtMs,
+    });
+  }
+
   private async handleRpcRequest(
     req: ReqFrame,
     device: HubDeviceSummary,
@@ -825,6 +947,15 @@ export class HubDaemon {
     if (this.store === null) {
       throw new KotoTransportError(
         createKotoError("internal_error", "Hub daemon is not initialized", true),
+      );
+    }
+
+    if (this.status === "draining" || this.status === "offline") {
+      throw new KotoTransportError(
+        createKotoError("internal_error", "Hub is draining and not accepting new requests", true, {
+          reason: "hub_draining",
+          status: this.status,
+        }),
       );
     }
 
@@ -837,19 +968,22 @@ export class HubDaemon {
 
       case "hub.snapshot":
       case "hub.directory.snapshot": {
-        const params = hubEventsSubscribeParamsSchema.parse(req.params ?? {});
-        const snapshot = this.getDirectorySnapshot(params.excludeMachineIds);
+        const parsed = hubEventsSubscribeParamsSchema.safeParse(req.params ?? {});
+        if (!parsed.success) {
+          throw new KotoTransportError(
+            createKotoError(
+              "invalid_request",
+              parsed.error.issues[0]?.message ?? "Invalid hub.snapshot parameters",
+              false,
+            ),
+          );
+        }
+        const snapshot = this.getDirectorySnapshot(parsed.data.excludeMachineIds);
         return snapshot as unknown as JsonObject;
       }
 
       case "hub.enroll.issue":
       case "hub.enroll.issue_machine": {
-        if (this.status === "draining" || this.status === "offline") {
-          throw new KotoTransportError(
-            createKotoError("internal_error", "Hub is draining and not accepting mutations", true),
-          );
-        }
-
         // Only paired Clients may issue machine enroll codes over authenticated RPC.
         if (device.role !== "client") {
           throw new KotoTransportError(
@@ -885,10 +1019,42 @@ export class HubDaemon {
           );
         }
 
+        const nowMs = this.now();
         if (req.clientActionId !== undefined) {
-          const cached = this.store.lookupClientAction(req.clientActionId, req.method);
-          if (cached !== null) {
-            return hubEnrollIssueMachineResultSchema.parse(cached) as unknown as JsonObject;
+          const cachedMeta = this.store.lookupClientAction(
+            device.deviceId,
+            req.clientActionId,
+            req.method,
+            nowMs,
+          );
+          if (cachedMeta !== null) {
+            const ephemeral = this.lookupEphemeralEnrollCache(
+              device.deviceId,
+              req.clientActionId,
+              nowMs,
+            );
+            if (ephemeral !== null) {
+              return ephemeral as unknown as JsonObject;
+            }
+            const metaRecord =
+              typeof cachedMeta === "object" && cachedMeta !== null
+                ? (cachedMeta as Record<string, unknown>)
+                : {};
+            throw new KotoTransportError(
+              createKotoError(
+                "conflict",
+                "Enrollment code for this clientActionId is no longer retrievable (expired or hub restarted); retry with a new clientActionId",
+                false,
+                {
+                  reason: "enroll_code_expired",
+                  clientActionId: req.clientActionId,
+                  ...(typeof metaRecord.codeId === "string" ? { codeId: metaRecord.codeId } : {}),
+                  ...(typeof metaRecord.expiresAt === "string"
+                    ? { expiresAt: metaRecord.expiresAt }
+                    : {}),
+                },
+              ),
+            );
           }
         }
 
@@ -909,6 +1075,7 @@ export class HubDaemon {
           issuedBy: `client:${device.deviceId}`,
           ...(parsed.data.label !== undefined ? { label: parsed.data.label } : {}),
           ttlSeconds,
+          nowMs,
         });
 
         const hubUrl = this.resolvePublicUrl();
@@ -930,7 +1097,30 @@ export class HubDaemon {
         });
 
         if (req.clientActionId !== undefined) {
-          this.store.recordClientAction(req.clientActionId, req.method, result);
+          // NEVER persist plaintext code or enrollUri to SQLite client_actions.
+          // Persist only redacted non-secret metadata in SQLite, and cache the plaintext
+          // result strictly in volatile memory bounded by the code's 10m expiresAt.
+          this.store.recordClientAction(
+            device.deviceId,
+            req.clientActionId,
+            req.method,
+            {
+              codeId: issued.codeId,
+              role: issued.role,
+              expiresAt: issued.expiresAt,
+              ttlSeconds: issued.ttlSeconds,
+              ...(issued.label !== undefined ? { label: issued.label } : {}),
+              redacted: true,
+            },
+            nowMs,
+          );
+          this.storeEphemeralEnrollCache(
+            device.deviceId,
+            req.clientActionId,
+            result,
+            nowMs + issued.ttlSeconds * 1000,
+            nowMs,
+          );
         }
 
         return result as unknown as JsonObject;
@@ -957,6 +1147,7 @@ export class HubDaemon {
       ...(excludeMachineIds !== undefined && excludeMachineIds.length > 0
         ? { excludeMachineIds }
         : {}),
+      nowMs: this.now(),
     });
   }
 
@@ -966,6 +1157,22 @@ export class HubDaemon {
     sub: SubFrame,
   ): Promise<void> {
     if (this.store === null || mux.state !== "open") {
+      return;
+    }
+
+    if (this.status === "draining" || this.status === "offline") {
+      const errRes: ResFrame = resFrameSchema.parse({
+        type: "res",
+        id: sub.id,
+        ok: false,
+        error: createKotoError(
+          "internal_error",
+          "Hub is draining and not accepting new subscriptions",
+          true,
+          { reason: "hub_draining", status: this.status },
+        ),
+      });
+      await mux.sendControlFrame(errRes).catch(() => {});
       return;
     }
 
@@ -998,11 +1205,16 @@ export class HubDaemon {
       return;
     }
 
+    const nowMs = this.now();
+    // Enforce 7-day retention pruning on the read/subscribe path so a quiet Hub with
+    // no recent writes returns resync_required instead of replaying expired events.
+    this.store.pruneEvents(nowMs);
+
     const excludedList = sub.excludeMachineIds ?? [];
     const excludedSet = new Set(excludedList);
     const currentEpochId = this.store.getEpochId();
     const latestSeq = this.store.getLatestSeq();
-    const oldestRetainedSeq = this.store.getOldestRetainedSeq();
+    const oldestRetainedSeq = this.store.getOldestRetainedSeq(nowMs);
 
     let evaluation = validateSubCursor(sub, {
       currentEpochId,
@@ -1029,16 +1241,6 @@ export class HubDaemon {
     }
 
     if (evaluation.mode === "up_to_date") {
-      const subscriber: HubEventSubscriber = {
-        connection,
-        mux,
-        excludedMachineIds: excludedSet,
-        lastDeliveredSeq: latestSeq,
-        replaying: true,
-        pendingLiveEvents: [],
-      };
-      this.eventSubscribers.set(connection, subscriber);
-
       const ackResult = hubSubscribeAckResultSchema.parse({
         status: "subscribed",
         mode: "up_to_date",
@@ -1046,40 +1248,29 @@ export class HubDaemon {
         hubSeq: latestSeq,
         ...(excludedList.length > 0 ? { excludedMachineIds: [...excludedSet] } : {}),
       });
-      const ackRes: ResFrame = resFrameSchema.parse({
+      const responseFrame: ResFrame = resFrameSchema.parse({
         type: "res",
         id: sub.id,
         ok: true,
         result: ackResult as unknown as JsonObject,
       });
 
-      try {
-        await mux.sendControlFrame(ackRes);
-      } catch {
-        if (this.eventSubscribers.get(connection) === subscriber) {
-          this.eventSubscribers.delete(connection);
-        }
-        return;
-      }
-      await this.drainSubscriberQueue(connection, subscriber);
+      await this.attachSubscriberAndSendResponse({
+        connection,
+        mux,
+        excludedMachineIds: excludedSet,
+        lastDeliveredSeq: latestSeq,
+        responseFrame,
+      });
       return;
     }
 
     if (evaluation.mode === "incremental") {
       const replayEvents = this.store.getEventsAfter(sub.afterSeq ?? 0, {
         ...(excludedList.length > 0 ? { excludeMachineIds: excludedList } : {}),
+        nowMs,
       });
       const syncedSeq = latestSeq;
-
-      const subscriber: HubEventSubscriber = {
-        connection,
-        mux,
-        excludedMachineIds: excludedSet,
-        lastDeliveredSeq: syncedSeq,
-        replaying: true,
-        pendingLiveEvents: [],
-      };
-      this.eventSubscribers.set(connection, subscriber);
 
       const ackResult = hubSubscribeAckResultSchema.parse({
         status: "subscribed",
@@ -1089,37 +1280,21 @@ export class HubDaemon {
         replayCount: replayEvents.length,
         ...(excludedList.length > 0 ? { excludedMachineIds: [...excludedSet] } : {}),
       });
-      const ackRes: ResFrame = resFrameSchema.parse({
+      const responseFrame: ResFrame = resFrameSchema.parse({
         type: "res",
         id: sub.id,
         ok: true,
         result: ackResult as unknown as JsonObject,
       });
 
-      try {
-        await mux.sendControlFrame(ackRes);
-      } catch {
-        if (this.eventSubscribers.get(connection) === subscriber) {
-          this.eventSubscribers.delete(connection);
-        }
-        return;
-      }
-
-      for (const frame of replayEvents) {
-        if (mux.state !== "open" || this.eventSubscribers.get(connection) !== subscriber) {
-          return;
-        }
-        try {
-          await mux.sendEvent(frame);
-        } catch {
-          if (this.eventSubscribers.get(connection) === subscriber) {
-            this.eventSubscribers.delete(connection);
-          }
-          return;
-        }
-      }
-
-      await this.drainSubscriberQueue(connection, subscriber);
+      await this.attachSubscriberAndSendResponse({
+        connection,
+        mux,
+        excludedMachineIds: excludedSet,
+        lastDeliveredSeq: syncedSeq,
+        responseFrame,
+        replayEvents,
+      });
       return;
     }
 
@@ -1134,17 +1309,7 @@ export class HubDaemon {
       snapshot,
     });
 
-    const subscriber: HubEventSubscriber = {
-      connection,
-      mux,
-      excludedMachineIds: excludedSet,
-      lastDeliveredSeq: snapshot.hubSeq,
-      replaying: true,
-      pendingLiveEvents: [],
-    };
-    this.eventSubscribers.set(connection, subscriber);
-
-    const resyncRes: ResFrame = resFrameSchema.parse({
+    const responseFrame: ResFrame = resFrameSchema.parse({
       type: "res",
       id: sub.id,
       ok: false,
@@ -1156,15 +1321,67 @@ export class HubDaemon {
       ),
     });
 
+    await this.attachSubscriberAndSendResponse({
+      connection,
+      mux,
+      excludedMachineIds: excludedSet,
+      lastDeliveredSeq: snapshot.hubSeq,
+      responseFrame,
+    });
+  }
+
+  private async attachSubscriberAndSendResponse(options: {
+    readonly connection: TransportConnection;
+    readonly mux: StreamMux;
+    readonly excludedMachineIds: ReadonlySet<string>;
+    readonly lastDeliveredSeq: number;
+    readonly responseFrame: ResFrame;
+    readonly replayEvents?: readonly EventFrame[];
+  }): Promise<void> {
+    const subscriber: HubEventSubscriber = {
+      connection: options.connection,
+      mux: options.mux,
+      excludedMachineIds: options.excludedMachineIds,
+      lastDeliveredSeq: options.lastDeliveredSeq,
+      replaying: true,
+      pendingLiveEvents: [],
+    };
+    this.eventSubscribers.set(options.connection, subscriber);
+
     try {
-      await mux.sendControlFrame(resyncRes);
+      await options.mux.sendControlFrame(options.responseFrame);
     } catch {
-      if (this.eventSubscribers.get(connection) === subscriber) {
-        this.eventSubscribers.delete(connection);
-      }
+      this.removeSubscriberIfCurrent(options.connection, subscriber);
       return;
     }
-    await this.drainSubscriberQueue(connection, subscriber);
+
+    if (options.replayEvents !== undefined) {
+      for (const frame of options.replayEvents) {
+        if (
+          options.mux.state !== "open" ||
+          this.eventSubscribers.get(options.connection) !== subscriber
+        ) {
+          return;
+        }
+        try {
+          await options.mux.sendEvent(frame);
+        } catch {
+          this.removeSubscriberIfCurrent(options.connection, subscriber);
+          return;
+        }
+      }
+    }
+
+    await this.drainSubscriberQueue(options.connection, subscriber);
+  }
+
+  private removeSubscriberIfCurrent(
+    connection: TransportConnection,
+    subscriber: HubEventSubscriber,
+  ): void {
+    if (this.eventSubscribers.get(connection) === subscriber) {
+      this.eventSubscribers.delete(connection);
+    }
   }
 
   private async drainSubscriberQueue(
@@ -1186,9 +1403,7 @@ export class HubDaemon {
       try {
         await subscriber.mux.sendEvent(next.frame);
       } catch {
-        if (this.eventSubscribers.get(connection) === subscriber) {
-          this.eventSubscribers.delete(connection);
-        }
+        this.removeSubscriberIfCurrent(connection, subscriber);
         return;
       }
     }
@@ -1210,7 +1425,8 @@ export class HubDaemon {
     }
   }
 
-  private broadcastEvent(frame: EventFrame, machineId?: string): void {
+  private async broadcastEvent(frame: EventFrame, machineId?: string): Promise<void> {
+    const sends: Array<Promise<void>> = [];
     for (const [conn, subscriber] of [...this.eventSubscribers]) {
       if (subscriber.mux.state !== "open") {
         this.eventSubscribers.delete(conn);
@@ -1232,11 +1448,14 @@ export class HubDaemon {
       if (machineId !== undefined && subscriber.excludedMachineIds.has(machineId)) {
         continue;
       }
-      void subscriber.mux.sendEvent(frame).catch(() => {
-        if (this.eventSubscribers.get(conn) === subscriber) {
-          this.eventSubscribers.delete(conn);
-        }
-      });
+      sends.push(
+        subscriber.mux.sendEvent(frame).catch(() => {
+          this.removeSubscriberIfCurrent(conn, subscriber);
+        }),
+      );
+    }
+    if (sends.length > 0) {
+      await Promise.allSettled(sends);
     }
   }
 }

@@ -1,6 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import {
   type EventFrame,
   hubDirectorySnapshotSchema,
@@ -303,12 +305,319 @@ describe("HubDaemon integration", () => {
       kotoError: { code: "forbidden" },
     });
 
-    // 10. Database contains NO plaintext credentials or enroll codes
+    // 10. Raw SQLite tables (client_actions, enroll_codes, devices) AND DB/WAL files contain NO plaintext secrets
+    const inspectDb = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const clientActionsRows = inspectDb
+        .prepare("SELECT device_id, client_action_id, method, result_json FROM client_actions")
+        .all() as unknown as Array<{
+        device_id: string;
+        client_action_id: string;
+        method: string;
+        result_json: string;
+      }>;
+      const enrollCodesRows = inspectDb
+        .prepare("SELECT * FROM enroll_codes")
+        .all() as unknown as Array<Record<string, unknown>>;
+      const devicesRows = inspectDb.prepare("SELECT * FROM devices").all() as unknown as Array<
+        Record<string, unknown>
+      >;
+
+      expect(clientActionsRows).toHaveLength(1);
+      expect(clientActionsRows[0]?.device_id).toBe(clientEnrolled.deviceId);
+      const serializedTables = JSON.stringify({
+        clientActionsRows,
+        enrollCodesRows,
+        devicesRows,
+      });
+      for (const secret of [
+        clientEnrolled.credential,
+        machineEnrolled.credential,
+        clientCode.code,
+        issuedMachine.code,
+        issuedMachine.enrollUri,
+      ]) {
+        expect(serializedTables).not.toContain(secret);
+      }
+    } finally {
+      inspectDb.close();
+    }
+
     const rawDb = readFileSync(dbPath).toString("latin1");
-    expect(rawDb).not.toContain(clientEnrolled.credential);
-    expect(rawDb).not.toContain(machineEnrolled.credential);
-    expect(rawDb).not.toContain(clientCode.code);
-    expect(rawDb).not.toContain(issuedMachine.code);
+    const rawWal = existsSync(`${dbPath}-wal`)
+      ? readFileSync(`${dbPath}-wal`).toString("latin1")
+      : "";
+    for (const secret of [
+      clientEnrolled.credential,
+      machineEnrolled.credential,
+      clientCode.code,
+      issuedMachine.code,
+      issuedMachine.enrollUri,
+    ]) {
+      expect(rawDb).not.toContain(secret);
+      expect(rawWal).not.toContain(secret);
+    }
+  });
+
+  it("scopes clientActionId per device and rejects hub.enroll.issue_machine replay after 10m expiry or restart without leaking or duplicating codes", async () => {
+    let nowMs = 1_700_000_000_000;
+    const dir = makeTempDir("koto-hub-enroll-idem-");
+    const dbPath = join(dir, "hub.db");
+
+    const startInstance = async (): Promise<{
+      daemon: HubDaemon;
+      baseUrl: string;
+      wsUrl: string;
+    }> => {
+      const daemon = new HubDaemon({
+        dataDir: dir,
+        dbPath,
+        host: "127.0.0.1",
+        port: 0,
+        publicUrl: "https://hub.koto.test",
+        now: () => nowMs,
+      });
+      const listen = await daemon.start();
+      cleanups.push(async () => {
+        await daemon.shutdown({ drainTimeoutMs: 1_000 });
+      });
+      return { daemon, baseUrl: listen.httpUrl, wsUrl: listen.wsUrl };
+    };
+
+    const enrollClient = async (
+      daemon: HubDaemon,
+      baseUrl: string,
+      name: string,
+    ): Promise<{ deviceId: string; credential: string }> => {
+      const code = daemon.issueLocalEnrollCode({ role: "client", nowMs });
+      const res = await fetch(`${baseUrl}/api/v1/enroll`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: code.code, role: "client", deviceName: name }),
+      });
+      expect(res.status).toBe(200);
+      return hubEnrollResponseSchema.parse(await res.json());
+    };
+
+    const inst1 = await startInstance();
+    const clientA = await enrollClient(inst1.daemon, inst1.baseUrl, "Client A");
+    const clientB = await enrollClient(inst1.daemon, inst1.baseUrl, "Client B");
+
+    const { mux: muxA } = await connectPeer({
+      wsUrl: inst1.wsUrl,
+      role: "client",
+      token: clientA.credential,
+      deviceId: clientA.deviceId,
+    });
+    const { mux: muxB } = await connectPeer({
+      wsUrl: inst1.wsUrl,
+      role: "client",
+      token: clientB.credential,
+      deviceId: clientB.deviceId,
+    });
+
+    // Client A issues a machine code with clientActionId "shared-action"
+    const issuedA1 = hubEnrollIssueMachineResultSchema.parse(
+      await muxA.request(
+        "hub.enroll.issue_machine",
+        { label: "Box A", ttlSeconds: 600 },
+        { clientActionId: "shared-action" },
+      ),
+    );
+
+    // Same Client A retry within 10m returns exact same code without issuing a duplicate
+    nowMs += 30_000;
+    const issuedA2 = hubEnrollIssueMachineResultSchema.parse(
+      await muxA.request(
+        "hub.enroll.issue_machine",
+        { label: "Box A", ttlSeconds: 600 },
+        { clientActionId: "shared-action" },
+      ),
+    );
+    expect(issuedA2).toEqual(issuedA1);
+
+    // Different Client B using the SAME clientActionId gets its own distinct code (device-scoped)
+    const issuedB = hubEnrollIssueMachineResultSchema.parse(
+      await muxB.request(
+        "hub.enroll.issue_machine",
+        { label: "Box B", ttlSeconds: 600 },
+        { clientActionId: "shared-action" },
+      ),
+    );
+    expect(issuedB.code).not.toBe(issuedA1.code);
+
+    // Advance past Client A's 10m code expiry (still inside 24h client_actions window)
+    nowMs += 601_000;
+    await expect(
+      muxA.request(
+        "hub.enroll.issue_machine",
+        { label: "Box A" },
+        { clientActionId: "shared-action" },
+      ),
+    ).rejects.toMatchObject({
+      kotoError: {
+        code: "conflict",
+        details: { reason: "enroll_code_expired" },
+      },
+    });
+
+    // Issue another code for Client A, then restart Hub BEFORE 10m expiry
+    const issuedBeforeRestart = hubEnrollIssueMachineResultSchema.parse(
+      await muxA.request(
+        "hub.enroll.issue_machine",
+        { label: "Before Restart", ttlSeconds: 600 },
+        { clientActionId: "restart-action" },
+      ),
+    );
+
+    await inst1.daemon.shutdown({ drainTimeoutMs: 1_000 });
+
+    // Start a fresh daemon on the same hub.db (in-memory cache is cleared on restart)
+    nowMs += 5_000;
+    const inst2 = await startInstance();
+    const { mux: muxA2 } = await connectPeer({
+      wsUrl: inst2.wsUrl,
+      role: "client",
+      token: clientA.credential,
+      deviceId: clientA.deviceId,
+    });
+
+    // Replaying clientActionId after restart rejects cleanly instead of leaking from disk or issuing duplicate
+    await expect(
+      muxA2.request(
+        "hub.enroll.issue_machine",
+        { label: "Before Restart" },
+        { clientActionId: "restart-action" },
+      ),
+    ).rejects.toMatchObject({
+      kotoError: {
+        code: "conflict",
+        details: { reason: "enroll_code_expired" },
+      },
+    });
+
+    // Verify no extra enroll_codes rows were created on rejected replays and no secrets exist in SQLite
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const codeCountRow = db
+        .prepare("SELECT COUNT(*) AS cnt FROM enroll_codes WHERE role = 'machine'")
+        .get() as { cnt: number };
+      expect(codeCountRow.cnt).toBe(3);
+
+      const actionRows = db
+        .prepare("SELECT result_json FROM client_actions")
+        .all() as unknown as Array<{ result_json: string }>;
+      const allActionJson = actionRows.map((r) => r.result_json).join("\n");
+      expect(allActionJson).not.toContain(issuedA1.code);
+      expect(allActionJson).not.toContain(issuedB.code);
+      expect(allActionJson).not.toContain(issuedBeforeRestart.code);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("validates Host header before consuming enroll code and hides internal error details on /api/v1/enroll", async () => {
+    const { daemon, baseUrl } = await startHub({ omitDefaultPublicUrl: true });
+    const parsedUrl = new URL(baseUrl);
+    const issued = daemon.issueLocalEnrollCode({ role: "client", label: "Valid Mac" });
+
+    // Send malformed Host header via node:http request (cannot be spoofed cleanly via undici fetch)
+    const badHostResult = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const req = httpRequest(
+        {
+          hostname: parsedUrl.hostname,
+          port: Number(parsedUrl.port),
+          path: "/api/v1/enroll",
+          method: "POST",
+          headers: {
+            Host: "evil.example.com/injected",
+            "Content-Type": "application/json",
+          },
+        },
+        (res) => {
+          let body = "";
+          res.setEncoding("utf8");
+          res.on("data", (chunk: string) => {
+            body += chunk;
+          });
+          res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+        },
+      );
+      req.on("error", reject);
+      req.end(
+        JSON.stringify({
+          code: issued.code,
+          role: "client",
+          deviceName: "Should Not Consume",
+        }),
+      );
+    });
+
+    expect(badHostResult.status).toBe(400);
+    expect(daemon.getStore().listDevices()).toHaveLength(0);
+
+    // One-time code was NOT burned; subsequent valid request succeeds
+    const validRes = await fetch(`${baseUrl}/api/v1/enroll`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: issued.code,
+        role: "client",
+        deviceName: "Valid Mac",
+      }),
+    });
+    expect(validRes.status).toBe(200);
+    expect(daemon.getStore().listDevices()).toHaveLength(1);
+
+    // Unexpected internal error on /api/v1/enroll must NOT leak raw err.message
+    const originalConsume = daemon.getStore().consumeEnrollCode.bind(daemon.getStore());
+    daemon.getStore().consumeEnrollCode = () => {
+      throw new Error("SQLITE_SECRET_INTERNAL_PATH:/data/hub/hub.db");
+    };
+    try {
+      const errRes = await fetch(`${baseUrl}/api/v1/enroll`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: "any-code",
+          role: "client",
+          deviceName: "Error Probe",
+        }),
+      });
+      expect(errRes.status).toBe(500);
+      const errBody = await errRes.text();
+      expect(errBody).not.toContain("SQLITE_SECRET_INTERNAL_PATH");
+      expect(errBody).toContain("Enrollment failed");
+    } finally {
+      daemon.getStore().consumeEnrollCode = originalConsume;
+    }
+  });
+
+  it("returns structured invalid_request KotoError when hub.snapshot receives invalid params", async () => {
+    const { daemon, baseUrl, wsUrl } = await startHub();
+    const clientCode = daemon.issueLocalEnrollCode({ role: "client" });
+    const enrollRes = await fetch(`${baseUrl}/api/v1/enroll`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: clientCode.code,
+        role: "client",
+        deviceName: "Snapshot Client",
+      }),
+    });
+    const enrolled = hubEnrollResponseSchema.parse(await enrollRes.json());
+    const { mux } = await connectPeer({
+      wsUrl,
+      role: "client",
+      token: enrolled.credential,
+      deviceId: enrolled.deviceId,
+    });
+
+    await expect(
+      mux.request("hub.snapshot", { excludeMachineIds: "not-an-array" }),
+    ).rejects.toMatchObject({
+      kotoError: { code: "invalid_request" },
+    });
   });
 
   it("enforces KOTO_TRUSTED_PROXIES spoof protection, rate limiting, and failure circuit breaking on /api/v1/enroll", async () => {
@@ -578,7 +887,8 @@ describe("HubDaemon integration", () => {
     expect(lagPayload.reason).toBe("lag_exceeded");
     expect(hubDirectorySnapshotSchema.parse(lagPayload.snapshot).machines).toHaveLength(1);
 
-    // 4. Pruned/expired history -> resync_required (history_pruned)
+    // 4. Pruned/expired history -> resync_required (history_pruned) WITHOUT manually calling store.pruneEvents()
+    // Verified in dedicated clock-advancement test below; also verify explicit prune still triggers history_pruned.
     daemon.getStore().pruneEvents(Date.now() + 8 * 24 * 60 * 60 * 1000);
     const prunedRes = await sendSubAndAwaitRes(mux2, {
       id: "sub-pruned",
@@ -599,6 +909,46 @@ describe("HubDaemon integration", () => {
     expect(epochRes.ok).toBe(false);
     const epochPayload = hubResyncRequiredPayloadSchema.parse(epochRes.error?.details);
     expect(epochPayload.reason).toBe("epoch_mismatch");
+  });
+
+  it("prunes >7d expired events on the subscribe read path even on a quiet Hub without manual pruneEvents()", async () => {
+    let currentTimeMs = 1_700_000_000_000;
+    const { daemon, baseUrl, wsUrl } = await startHub({
+      now: () => currentTimeMs,
+    });
+
+    const clientCode = daemon.issueLocalEnrollCode({ role: "client", nowMs: currentTimeMs });
+    const enrollRes = await fetch(`${baseUrl}/api/v1/enroll`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: clientCode.code, role: "client", deviceName: "Quiet Client" }),
+    });
+    expect(enrollRes.status).toBe(200);
+    const enrolled = hubEnrollResponseSchema.parse(await enrollRes.json());
+
+    const ev1 = daemon.publishEvent("project.updated", { step: 1 });
+    const ev2 = daemon.publishEvent("project.updated", { step: 2 });
+    expect(ev2.seq).toBe(ev1.seq + 1);
+
+    // Advance clock > 7 days WITHOUT writing new events and WITHOUT calling store.pruneEvents()
+    currentTimeMs += 8 * 24 * 60 * 60 * 1000;
+
+    const { mux } = await connectPeer({
+      wsUrl,
+      role: "client",
+      token: enrolled.credential,
+      deviceId: enrolled.deviceId,
+    });
+
+    const subRes = await sendSubAndAwaitRes(mux, {
+      id: "sub-expired-quiet-hub",
+      epochId: daemon.getEpochId(),
+      afterSeq: ev1.seq,
+    });
+    expect(subRes.ok).toBe(false);
+    expect(subRes.error?.code).toBe("resync_required");
+    const payload = hubResyncRequiredPayloadSchema.parse(subRes.error?.details);
+    expect(payload.reason).toBe("history_pruned");
   });
 
   it("drains in-flight requests cleanly on shutdown (SIGTERM) and rejects new requests while draining", async () => {
@@ -639,6 +989,14 @@ describe("HubDaemon integration", () => {
       deviceId: enrolled.deviceId,
     });
 
+    // Subscribe before shutdown so peer receives hub.status_changed (draining) before disconnect
+    const receivedEvents: EventFrame[] = [];
+    mux.onEvent((frame) => {
+      receivedEvents.push(frame);
+    });
+    const initialSub = await sendSubAndAwaitRes(mux, { id: "sub-before-drain" });
+    expect(initialSub.error?.code).toBe("resync_required");
+
     // Kick off an in-flight RPC
     const slowCallPromise = mux.request("test.slow");
     await slowRpcStartedPromise;
@@ -658,6 +1016,23 @@ describe("HubDaemon integration", () => {
     });
     expect(enrollDuringDrain.status).toBe(503);
 
+    // While draining, ALL new incoming WS RPCs (including hub.status, hub.snapshot, hub.enroll.issue_machine)
+    // and new subscriptions are rejected with structured hub_draining KotoError
+    await expect(mux.request("hub.status")).rejects.toMatchObject({
+      kotoError: { retryable: true, details: { reason: "hub_draining" } },
+    });
+    await expect(mux.request("hub.snapshot", {})).rejects.toMatchObject({
+      kotoError: { retryable: true, details: { reason: "hub_draining" } },
+    });
+    await expect(mux.request("hub.enroll.issue_machine", {})).rejects.toMatchObject({
+      kotoError: { retryable: true, details: { reason: "hub_draining" } },
+    });
+
+    const subDuringDrain = await sendSubAndAwaitRes(mux, { id: "sub-during-drain" });
+    expect(subDuringDrain.ok).toBe(false);
+    expect(subDuringDrain.error?.retryable).toBe(true);
+    expect(subDuringDrain.error?.details?.reason).toBe("hub_draining");
+
     // Complete the in-flight RPC and verify clean drain
     releaseSlowRpc();
     const slowResult = await slowCallPromise;
@@ -666,6 +1041,49 @@ describe("HubDaemon integration", () => {
     const drainOutcome = await shutdownPromise;
     expect(drainOutcome.drained).toBe(true);
     expect(drainOutcome.timedOutRequestCount).toBe(0);
+
+    // Active subscriber must have received the draining hub.status_changed event before disconnect
+    const drainingEvent = receivedEvents.find(
+      (ev) =>
+        ev.event === "hub.status_changed" &&
+        (ev.payload.hub as { status?: string } | undefined)?.status === "draining",
+    );
+    expect(drainingEvent).toBeDefined();
+  });
+
+  it("flushes hub.status_changed draining event to active peers before disconnect even with zero in-flight requests", async () => {
+    const { daemon, baseUrl, wsUrl } = await startHub();
+    const clientCode = daemon.issueLocalEnrollCode({ role: "client" });
+    const enrollRes = await fetch(`${baseUrl}/api/v1/enroll`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: clientCode.code, role: "client", deviceName: "Idle Peer" }),
+    });
+    const enrolled = hubEnrollResponseSchema.parse(await enrollRes.json());
+    const { mux } = await connectPeer({
+      wsUrl,
+      role: "client",
+      token: enrolled.credential,
+      deviceId: enrolled.deviceId,
+    });
+
+    const receivedEvents: EventFrame[] = [];
+    mux.onEvent((frame) => {
+      receivedEvents.push(frame);
+    });
+    await sendSubAndAwaitRes(mux, { id: "sub-idle-peer" });
+
+    const outcome = await daemon.shutdown({ reason: "SIGTERM", drainTimeoutMs: 1_000 });
+    expect(outcome.drained).toBe(true);
+
+    // Give client socket event loop a tick to process already-flushed frame before asserting
+    await new Promise((r) => setTimeout(r, 20));
+    const drainingEvent = receivedEvents.find(
+      (ev) =>
+        ev.event === "hub.status_changed" &&
+        (ev.payload.hub as { status?: string } | undefined)?.status === "draining",
+    );
+    expect(drainingEvent).toBeDefined();
   });
 
   it("forces clean teardown when in-flight request exceeds drain timeout", async () => {

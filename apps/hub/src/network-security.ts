@@ -287,9 +287,15 @@ export function resolveRequestOrigin(
   let proto: "http" | "https" = directProto;
   const rawProto = readSingleHeader(req.headers, "x-forwarded-proto");
   if (rawProto !== undefined) {
-    const firstProto = rawProto.split(",")[0]?.trim().toLowerCase();
-    if (firstProto === "http" || firstProto === "https") {
-      proto = firstProto;
+    // Align with right-to-left proxy trust: read the rightmost hop appended by the
+    // trusted reverse proxy so a client-spoofed leftmost value cannot downgrade proto.
+    const protoEntries = rawProto
+      .split(",")
+      .map((item) => item.trim().toLowerCase())
+      .filter((item) => item.length > 0);
+    const rightmostProto = protoEntries[protoEntries.length - 1];
+    if (rightmostProto === "http" || rightmostProto === "https") {
+      proto = rightmostProto;
     }
   }
 

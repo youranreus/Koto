@@ -209,6 +209,114 @@ describe("koto-hub CLI (enroll issue, doctor, serve + SIGTERM drain)", () => {
     const report = JSON.parse(io.getStdout()) as HubDoctorReport;
     expect(report.overallStatus).toBe("pass");
     expect(report.checks).toHaveLength(4);
+
+    // Flag before subcommand (`--json doctor`) and explicit `--json=true` / `--json=false`
+    const ioBefore = createBufferStreams();
+    const exitBefore = await runHubCli(
+      [
+        "--json",
+        "doctor",
+        "--data-dir",
+        dir,
+        "--db-path",
+        dbPath,
+        "--public-url",
+        "https://hub.example.com",
+        "--trusted-proxies",
+        "127.0.0.1,::1",
+      ],
+      { stdout: ioBefore.stdout, stderr: ioBefore.stderr, env: {} },
+    );
+    expect(exitBefore).toBe(0);
+    const reportBefore = JSON.parse(ioBefore.getStdout()) as HubDoctorReport;
+    expect(reportBefore.overallStatus).toBe("pass");
+
+    const ioEqTrue = createBufferStreams();
+    const exitEqTrue = await runHubCli(
+      [
+        "--json=true",
+        "doctor",
+        "--data-dir",
+        dir,
+        "--db-path",
+        dbPath,
+        "--public-url",
+        "https://hub.example.com",
+        "--trusted-proxies",
+        "127.0.0.1,::1",
+      ],
+      { stdout: ioEqTrue.stdout, stderr: ioEqTrue.stderr, env: {} },
+    );
+    expect(exitEqTrue).toBe(0);
+    expect((JSON.parse(ioEqTrue.getStdout()) as HubDoctorReport).overallStatus).toBe("pass");
+
+    const ioEqFalse = createBufferStreams();
+    const exitEqFalse = await runHubCli(
+      [
+        "doctor",
+        "--json=false",
+        "--data-dir",
+        dir,
+        "--db-path",
+        dbPath,
+        "--public-url",
+        "https://hub.example.com",
+        "--trusted-proxies",
+        "127.0.0.1,::1",
+      ],
+      { stdout: ioEqFalse.stdout, stderr: ioEqFalse.stderr, env: {} },
+    );
+    expect(exitEqFalse).toBe(0);
+    expect(ioEqFalse.getStdout()).toContain("koto-hub doctor (PASS)");
+  });
+
+  it("formats IPv6 --host ::1 with brackets in hubUrl and enrollUri, and rejects unknown flags cleanly", async () => {
+    const dir = makeTempDir("koto-hub-cli-ipv6-");
+    chmodSync(dir, 0o700);
+    const dbPath = join(dir, "hub.db");
+
+    const io = createBufferStreams();
+    const exitCode = await runHubCli(
+      [
+        "enroll",
+        "issue",
+        "--role",
+        "client",
+        "--data-dir",
+        dir,
+        "--db-path",
+        dbPath,
+        "--host",
+        "::1",
+        "--port",
+        "8787",
+        "--json",
+      ],
+      { stdout: io.stdout, stderr: io.stderr, env: {} },
+    );
+    expect(exitCode).toBe(0);
+    const parsed = JSON.parse(io.getStdout()) as {
+      hubUrl: string;
+      enrollUri: string;
+      code: string;
+      role: string;
+    };
+    expect(parsed.hubUrl).toBe("http://[::1]:8787");
+    expect(parseKotoUri(parsed.enrollUri)).toEqual({
+      kind: "enroll",
+      hub: "http://[::1]:8787",
+      code: parsed.code,
+      role: "client",
+    });
+
+    const badIo = createBufferStreams();
+    const badExit = await runHubCli(["doctor", "--unknown-flag"], {
+      stdout: badIo.stdout,
+      stderr: badIo.stderr,
+      env: {},
+    });
+    expect(badExit).toBe(1);
+    expect(badIo.getStderr().length).toBeGreaterThan(0);
   });
 
   it("starts `koto-hub serve` as a child process, serves /healthz, and exits cleanly on SIGTERM", async () => {

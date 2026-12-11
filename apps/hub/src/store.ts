@@ -31,7 +31,7 @@ import {
   KotoTransportError,
 } from "@koto/transport";
 
-export const HUB_DB_SCHEMA_VERSION = 2;
+export const HUB_DB_SCHEMA_VERSION = 3;
 export const HUB_CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 const SCRYPT_KEYLEN = 32;
@@ -269,35 +269,6 @@ export class HubStore {
 
         if (currentVersion < 2) {
           this.db.exec(`
-            CREATE TABLE IF NOT EXISTS hub_meta (
-              key TEXT PRIMARY KEY,
-              value TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS hub_events (
-              seq INTEGER PRIMARY KEY,
-              epoch_id TEXT NOT NULL,
-              event TEXT NOT NULL,
-              machine_id TEXT,
-              payload_json TEXT NOT NULL,
-              client_action_id TEXT,
-              timestamp TEXT NOT NULL,
-              created_at_ms INTEGER NOT NULL
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_hub_events_epoch_seq
-              ON hub_events (epoch_id, seq);
-
-            CREATE INDEX IF NOT EXISTS idx_hub_events_created_at_ms
-              ON hub_events (created_at_ms);
-
-            CREATE TABLE IF NOT EXISTS client_actions (
-              client_action_id TEXT PRIMARY KEY,
-              method TEXT NOT NULL,
-              result_json TEXT NOT NULL,
-              created_at_ms INTEGER NOT NULL
-            );
-
             CREATE TABLE IF NOT EXISTS devices (
               device_id TEXT PRIMARY KEY,
               role TEXT NOT NULL,
@@ -357,6 +328,58 @@ export class HubStore {
 
             CREATE INDEX IF NOT EXISTS idx_coding_sessions_machine_id
               ON coding_sessions (machine_id);
+          `);
+        }
+
+        if (currentVersion < 3) {
+          const cols = this.db
+            .prepare("PRAGMA table_info(client_actions)")
+            .all() as unknown as Array<{ name: string }>;
+          const hasDeviceId = cols.some((col) => col.name === "device_id");
+          if (cols.length === 0) {
+            this.db.exec(`
+              CREATE TABLE client_actions (
+                device_id TEXT NOT NULL,
+                client_action_id TEXT NOT NULL,
+                method TEXT NOT NULL,
+                result_json TEXT NOT NULL,
+                created_at_ms INTEGER NOT NULL,
+                PRIMARY KEY (device_id, client_action_id)
+              );
+            `);
+          } else if (!hasDeviceId) {
+            this.db.exec(`
+              CREATE TABLE client_actions_v3 (
+                device_id TEXT NOT NULL,
+                client_action_id TEXT NOT NULL,
+                method TEXT NOT NULL,
+                result_json TEXT NOT NULL,
+                created_at_ms INTEGER NOT NULL,
+                PRIMARY KEY (device_id, client_action_id)
+              );
+
+              INSERT INTO client_actions_v3 (
+                device_id, client_action_id, method, result_json, created_at_ms
+              )
+              SELECT
+                '__legacy__',
+                client_action_id,
+                method,
+                CASE
+                  WHEN method IN ('hub.enroll.issue', 'hub.enroll.issue_machine')
+                    THEN '{"redacted":true}'
+                  ELSE result_json
+                END,
+                created_at_ms
+              FROM client_actions;
+
+              DROP TABLE client_actions;
+              ALTER TABLE client_actions_v3 RENAME TO client_actions;
+            `);
+          }
+          this.db.exec(`
+            CREATE INDEX IF NOT EXISTS idx_client_actions_created_at_ms
+              ON client_actions (created_at_ms);
           `);
         }
 
@@ -504,11 +527,19 @@ export class HubStore {
     return newEpochId;
   }
 
-  getOldestRetainedSeq(): number | undefined {
+  getOldestRetainedSeq(nowMs?: number): number | undefined {
     this.assertOpen();
-    const row = this.db
-      .prepare("SELECT MIN(seq) AS min_seq FROM hub_events WHERE epoch_id = ?")
-      .get(this.epochId) as { min_seq: number | null } | undefined;
+    const row = (
+      nowMs !== undefined
+        ? this.db
+            .prepare(
+              "SELECT MIN(seq) AS min_seq FROM hub_events WHERE epoch_id = ? AND created_at_ms >= ?",
+            )
+            .get(this.epochId, nowMs - this.retentionMaxAgeMs)
+        : this.db
+            .prepare("SELECT MIN(seq) AS min_seq FROM hub_events WHERE epoch_id = ?")
+            .get(this.epochId)
+    ) as { min_seq: number | null } | undefined;
     return row?.min_seq ?? undefined;
   }
 
@@ -540,35 +571,46 @@ export class HubStore {
 
   getEventsAfter(
     afterSeq: number,
-    options?: { readonly excludeMachineIds?: readonly string[]; readonly limit?: number },
+    options?: {
+      readonly excludeMachineIds?: readonly string[];
+      readonly limit?: number;
+      readonly nowMs?: number;
+    },
   ): EventFrame[] {
     this.assertOpen();
-    const excluded =
+    const excludedIds =
       options?.excludeMachineIds !== undefined && options.excludeMachineIds.length > 0
-        ? new Set(options.excludeMachineIds)
-        : null;
+        ? [...new Set(options.excludeMachineIds)]
+        : [];
 
-    const sql =
-      options?.limit !== undefined
-        ? `SELECT seq, epoch_id, event, machine_id, payload_json, client_action_id, timestamp
-           FROM hub_events
-           WHERE epoch_id = ? AND seq > ?
-           ORDER BY seq ASC
-           LIMIT ?`
-        : `SELECT seq, epoch_id, event, machine_id, payload_json, client_action_id, timestamp
-           FROM hub_events
-           WHERE epoch_id = ? AND seq > ?
-           ORDER BY seq ASC`;
+    const conditions = ["epoch_id = ?", "seq > ?"];
+    const params: Array<string | number> = [this.epochId, afterSeq];
 
-    const rows = (options?.limit !== undefined
-      ? this.db.prepare(sql).all(this.epochId, afterSeq, options.limit)
-      : this.db.prepare(sql).all(this.epochId, afterSeq)) as unknown as HubEventRow[];
+    if (options?.nowMs !== undefined) {
+      conditions.push("created_at_ms >= ?");
+      params.push(options.nowMs - this.retentionMaxAgeMs);
+    }
+
+    if (excludedIds.length > 0) {
+      const placeholders = excludedIds.map(() => "?").join(", ");
+      conditions.push(`(machine_id IS NULL OR machine_id NOT IN (${placeholders}))`);
+      params.push(...excludedIds);
+    }
+
+    let sql = `SELECT seq, epoch_id, event, machine_id, payload_json, client_action_id, timestamp
+               FROM hub_events
+               WHERE ${conditions.join(" AND ")}
+               ORDER BY seq ASC`;
+
+    if (options?.limit !== undefined) {
+      sql += "\n               LIMIT ?";
+      params.push(options.limit);
+    }
+
+    const rows = this.db.prepare(sql).all(...params) as unknown as HubEventRow[];
 
     const frames: EventFrame[] = [];
     for (const row of rows) {
-      if (excluded !== null && row.machine_id !== null && excluded.has(row.machine_id)) {
-        continue;
-      }
       frames.push(
         eventFrameSchema.parse({
           type: "event",
@@ -593,6 +635,7 @@ export class HubStore {
   }
 
   lookupClientAction(
+    deviceId: string,
     clientActionId: string,
     method: string,
     nowMs: number = Date.now(),
@@ -600,16 +643,20 @@ export class HubStore {
     this.assertOpen();
     const row = this.db
       .prepare(
-        "SELECT method, result_json, created_at_ms FROM client_actions WHERE client_action_id = ?",
+        `SELECT method, result_json, created_at_ms
+         FROM client_actions
+         WHERE device_id = ? AND client_action_id = ?`,
       )
-      .get(clientActionId) as unknown as ClientActionRow | undefined;
+      .get(deviceId, clientActionId) as unknown as ClientActionRow | undefined;
 
     if (row === undefined) {
       return null;
     }
 
     if (nowMs - row.created_at_ms > this.clientActionTtlMs) {
-      this.db.prepare("DELETE FROM client_actions WHERE client_action_id = ?").run(clientActionId);
+      this.db
+        .prepare("DELETE FROM client_actions WHERE device_id = ? AND client_action_id = ?")
+        .run(deviceId, clientActionId);
       return null;
     }
 
@@ -619,7 +666,7 @@ export class HubStore {
           "conflict",
           `clientActionId "${clientActionId}" was already used for method "${row.method}"`,
           false,
-          { clientActionId, expectedMethod: row.method, requestedMethod: method },
+          { deviceId, clientActionId, expectedMethod: row.method, requestedMethod: method },
         ),
       );
     }
@@ -628,6 +675,7 @@ export class HubStore {
   }
 
   recordClientAction(
+    deviceId: string,
     clientActionId: string,
     method: string,
     result: unknown,
@@ -635,7 +683,7 @@ export class HubStore {
   ): void {
     this.assertOpen();
     this.withTransaction(() => {
-      this.recordClientActionInTx(clientActionId, method, result, nowMs);
+      this.recordClientActionInTx(deviceId, clientActionId, method, result, nowMs);
       this.pruneClientActionsInTx(nowMs);
     });
   }
@@ -1041,6 +1089,7 @@ export class HubStore {
   }
 
   private recordClientActionInTx(
+    deviceId: string,
     clientActionId: string,
     method: string,
     result: unknown,
@@ -1049,10 +1098,10 @@ export class HubStore {
     this.db
       .prepare(
         `INSERT OR REPLACE INTO client_actions (
-          client_action_id, method, result_json, created_at_ms
-        ) VALUES (?, ?, ?, ?)`,
+          device_id, client_action_id, method, result_json, created_at_ms
+        ) VALUES (?, ?, ?, ?, ?)`,
       )
-      .run(clientActionId, method, JSON.stringify(result), nowMs);
+      .run(deviceId, clientActionId, method, JSON.stringify(result), nowMs);
   }
 
   private pruneClientActionsInTx(nowMs: number): void {

@@ -84,6 +84,40 @@ describe("KOTO_TRUSTED_PROXIES parsing and header spoofing protection", () => {
     expect(origin.clientIp).toBe("198.51.100.8");
     expect(origin.proto).toBe("http");
   });
+
+  it("reads rightmost X-Forwarded-Proto hop so spoofed client proto cannot downgrade trusted proxy https", () => {
+    const trusted = parseTrustedProxies("127.0.0.1").valid;
+
+    // Client spoofs "http" before trusted proxy appends "https"
+    const spoofedDowngrade = fakeRequest({
+      remoteAddress: "127.0.0.1",
+      headers: {
+        "x-forwarded-for": "198.51.100.8",
+        "x-forwarded-proto": "http, https",
+      },
+    });
+    expect(resolveRequestOrigin(spoofedDowngrade, trusted).proto).toBe("https");
+
+    // Client spoofs "https" before trusted proxy appends "http"
+    const spoofedUpgrade = fakeRequest({
+      remoteAddress: "127.0.0.1",
+      headers: {
+        "x-forwarded-for": "198.51.100.8",
+        "x-forwarded-proto": "https, http",
+      },
+    });
+    expect(resolveRequestOrigin(spoofedUpgrade, trusted).proto).toBe("http");
+
+    // Invalid rightmost entry falls back to direct socket proto instead of trusting leftmost entry
+    const invalidRightmost = fakeRequest({
+      remoteAddress: "127.0.0.1",
+      headers: {
+        "x-forwarded-for": "198.51.100.8",
+        "x-forwarded-proto": "https, javascript:alert(1)",
+      },
+    });
+    expect(resolveRequestOrigin(invalidRightmost, trusted).proto).toBe("http");
+  });
 });
 
 describe("EnrollRateLimiter (source-IP rate limit + failure circuit breaker)", () => {

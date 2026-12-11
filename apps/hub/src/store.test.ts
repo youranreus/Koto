@@ -48,15 +48,31 @@ describe("HubStore (hub.db persistence, migrations, hubSeq, clientActionId, hash
     reopened.close();
   });
 
-  it("creates a valid .pre-vX.Y.Z.bak snapshot before migrating an existing older schema version", () => {
+  it("creates a valid .pre-vX.Y.Z.bak snapshot before migrating an existing v1 schema to latest", () => {
     const dir = makeTempDir("koto-hub-migrate-");
     const dbPath = join(dir, "hub.db");
 
-    // Seed an existing v1 database with persisted hub_meta
+    // Seed an existing v1 database with persisted hub_meta, hub_events, and v1 client_actions
     const seedDb = new DatabaseSync(dbPath);
     seedDb.exec("PRAGMA journal_mode = WAL;");
     seedDb.exec(`
       CREATE TABLE hub_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE hub_events (
+        seq INTEGER PRIMARY KEY,
+        epoch_id TEXT NOT NULL,
+        event TEXT NOT NULL,
+        machine_id TEXT,
+        payload_json TEXT NOT NULL,
+        client_action_id TEXT,
+        timestamp TEXT NOT NULL,
+        created_at_ms INTEGER NOT NULL
+      );
+      CREATE TABLE client_actions (
+        client_action_id TEXT PRIMARY KEY,
+        method TEXT NOT NULL,
+        result_json TEXT NOT NULL,
+        created_at_ms INTEGER NOT NULL
+      );
       INSERT INTO hub_meta (key, value) VALUES ('hub_id', 'hub-legacy-1');
       INSERT INTO hub_meta (key, value) VALUES ('epoch_id', 'epoch-legacy-1');
       INSERT INTO hub_meta (key, value) VALUES ('latest_hub_seq', '0');
@@ -84,7 +100,74 @@ describe("HubStore (hub.db persistence, migrations, hubSeq, clientActionId, hash
     backupDb.close();
   });
 
-  it("enforces retention (max count + max age), excludeMachineIds filtering, and epoch rotation", () => {
+  it("migrates v2 client_actions to device-scoped v3 schema and scrubs any legacy enroll secrets", () => {
+    const dir = makeTempDir("koto-hub-migrate-v2-");
+    const dbPath = join(dir, "hub.db");
+    const t0 = 1_700_000_000_000;
+
+    const seedDb = new DatabaseSync(dbPath);
+    seedDb.exec("PRAGMA journal_mode = WAL;");
+    seedDb.exec(`
+      CREATE TABLE hub_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE hub_events (
+        seq INTEGER PRIMARY KEY,
+        epoch_id TEXT NOT NULL,
+        event TEXT NOT NULL,
+        machine_id TEXT,
+        payload_json TEXT NOT NULL,
+        client_action_id TEXT,
+        timestamp TEXT NOT NULL,
+        created_at_ms INTEGER NOT NULL
+      );
+      CREATE TABLE client_actions (
+        client_action_id TEXT PRIMARY KEY,
+        method TEXT NOT NULL,
+        result_json TEXT NOT NULL,
+        created_at_ms INTEGER NOT NULL
+      );
+      INSERT INTO hub_meta (key, value) VALUES ('hub_id', 'hub-v2');
+      INSERT INTO hub_meta (key, value) VALUES ('epoch_id', 'epoch-v2');
+      INSERT INTO hub_meta (key, value) VALUES ('latest_hub_seq', '0');
+      INSERT INTO client_actions (client_action_id, method, result_json, created_at_ms)
+        VALUES ('legacy-enroll', 'hub.enroll.issue_machine', '{"code":"LEAKED_SECRET","enrollUri":"koto://enroll?code=LEAKED_SECRET"}', ${t0});
+      INSERT INTO client_actions (client_action_id, method, result_json, created_at_ms)
+        VALUES ('legacy-other', 'hub.other', '{"ok":true}', ${t0});
+      PRAGMA user_version = 2;
+    `);
+    seedDb.close();
+
+    const store = new HubStore({ dbPath, appVersion: "0.10.0" });
+    expect(store.getSchemaVersion()).toBe(HUB_DB_SCHEMA_VERSION);
+    expect(
+      store.lookupClientAction("__legacy__", "legacy-enroll", "hub.enroll.issue_machine", t0 + 100),
+    ).toEqual({
+      redacted: true,
+    });
+    expect(store.lookupClientAction("__legacy__", "legacy-other", "hub.other", t0 + 100)).toEqual({
+      ok: true,
+    });
+    // Device-scoped writes on migrated DB work cleanly
+    store.recordClientAction("dev-1", "shared-act", "hub.other", { who: "dev-1" }, t0 + 100);
+    store.recordClientAction("dev-2", "shared-act", "hub.other", { who: "dev-2" }, t0 + 100);
+    expect(store.lookupClientAction("dev-1", "shared-act", "hub.other", t0 + 200)).toEqual({
+      who: "dev-1",
+    });
+    expect(store.lookupClientAction("dev-2", "shared-act", "hub.other", t0 + 200)).toEqual({
+      who: "dev-2",
+    });
+    store.close();
+
+    const checkDb = new DatabaseSync(dbPath, { readOnly: true });
+    const rows = checkDb
+      .prepare("SELECT result_json FROM client_actions")
+      .all() as unknown as Array<{ result_json: string }>;
+    for (const row of rows) {
+      expect(row.result_json).not.toContain("LEAKED_SECRET");
+    }
+    checkDb.close();
+  });
+
+  it("enforces retention (max count + max age), SQL excludeMachineIds with limit, and epoch rotation", () => {
     const dir = makeTempDir("koto-hub-retention-");
     const dbPath = join(dir, "hub.db");
 
@@ -113,6 +196,10 @@ describe("HubStore (hub.db persistence, migrations, hubSeq, clientActionId, hash
       store.getEventsAfter(0, { excludeMachineIds: ["machine-local"] }).map((e) => e.seq),
     ).toEqual([5, 7]);
 
+    // Read-path age filtering excludes expired events even before pruneEvents() runs
+    expect(store.getOldestRetainedSeq(baseTime + 2_000)).toBeUndefined();
+    expect(store.getEventsAfter(0, { nowMs: baseTime + 2_000 })).toEqual([]);
+
     // Age-based pruning never regresses latestSeq
     store.pruneEvents(baseTime + 2_000);
     expect(store.getOldestRetainedSeq()).toBeUndefined();
@@ -127,25 +214,83 @@ describe("HubStore (hub.db persistence, migrations, hubSeq, clientActionId, hash
     store.close();
   });
 
-  it("enforces 24h clientActionId idempotency and rejects cross-method reuse", () => {
+  it("applies excludeMachineIds in SQL before LIMIT so getEventsAfter never under-returns", () => {
+    const dir = makeTempDir("koto-hub-limit-filter-");
+    const dbPath = join(dir, "hub.db");
+    const store = new HubStore({ dbPath, retentionMaxCount: 50 });
+    const t0 = 1_700_000_000_000;
+
+    // First 3 events belong to excluded local machine
+    for (let i = 1; i <= 3; i += 1) {
+      store.appendEvent(
+        "project.updated",
+        { i },
+        { machineId: "machine-local", nowMs: t0 + i * 10 },
+      );
+    }
+    // Next 3 events belong to remote machine
+    for (let i = 4; i <= 6; i += 1) {
+      store.appendEvent(
+        "project.updated",
+        { i },
+        { machineId: "machine-remote", nowMs: t0 + i * 10 },
+      );
+    }
+    // Event 7 has machineId = undefined (global hub event, machine_id IS NULL)
+    store.appendEvent("hub.status_changed", { status: "ok" }, { nowMs: t0 + 70 });
+
+    const limited3 = store.getEventsAfter(0, {
+      excludeMachineIds: ["machine-local"],
+      limit: 3,
+    });
+    expect(limited3.map((e) => e.seq)).toEqual([4, 5, 6]);
+
+    const limited4 = store.getEventsAfter(0, {
+      excludeMachineIds: ["machine-local"],
+      limit: 4,
+    });
+    expect(limited4.map((e) => e.seq)).toEqual([4, 5, 6, 7]);
+    store.close();
+  });
+
+  it("enforces device-scoped 24h clientActionId idempotency and rejects cross-method reuse", () => {
     const dir = makeTempDir("koto-hub-idem-");
     const dbPath = join(dir, "hub.db");
     const store = new HubStore({ dbPath, clientActionTtlMs: 1_000 });
 
     const t0 = 1_700_000_000_000;
-    store.recordClientAction("act-1", "hub.enroll.issue_machine", { code: "c1" }, t0);
-
-    expect(store.lookupClientAction("act-1", "hub.enroll.issue_machine", t0 + 500)).toEqual({
-      code: "c1",
-    });
-
-    // Cross-method reuse throws conflict
-    expect(() => store.lookupClientAction("act-1", "hub.other_method", t0 + 500)).toThrow(
-      KotoTransportError,
+    store.recordClientAction(
+      "device-a",
+      "act-1",
+      "hub.enroll.issue_machine",
+      { redacted: true },
+      t0,
     );
 
+    expect(
+      store.lookupClientAction("device-a", "act-1", "hub.enroll.issue_machine", t0 + 500),
+    ).toEqual({
+      redacted: true,
+    });
+
+    // Different device with same clientActionId does not collide
+    expect(
+      store.lookupClientAction("device-b", "act-1", "hub.enroll.issue_machine", t0 + 500),
+    ).toBeNull();
+    store.recordClientAction("device-b", "act-1", "hub.other_method", { ok: true }, t0 + 500);
+    expect(store.lookupClientAction("device-b", "act-1", "hub.other_method", t0 + 600)).toEqual({
+      ok: true,
+    });
+
+    // Cross-method reuse on the same device throws conflict
+    expect(() =>
+      store.lookupClientAction("device-a", "act-1", "hub.other_method", t0 + 500),
+    ).toThrow(KotoTransportError);
+
     // Expired after TTL returns null
-    expect(store.lookupClientAction("act-1", "hub.enroll.issue_machine", t0 + 1_500)).toBeNull();
+    expect(
+      store.lookupClientAction("device-a", "act-1", "hub.enroll.issue_machine", t0 + 1_500),
+    ).toBeNull();
     store.close();
   });
 

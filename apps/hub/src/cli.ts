@@ -1,9 +1,11 @@
+import { parseArgs as nodeParseArgs } from "node:util";
 import {
   enrollRoleSchema,
   formatKotoUri,
   HUB_ENROLL_CODE_MAX_TTL_SECONDS,
   HUB_ENROLL_CODE_TTL_SECONDS,
 } from "@koto/protocol";
+import { formatHostForUrl } from "@koto/transport";
 import { type HubConfigInput, resolveHubConfig } from "./config.ts";
 import { HubDaemon } from "./daemon.ts";
 import { formatHubDoctorReport, runHubDoctor } from "./doctor.ts";
@@ -16,66 +18,98 @@ export interface HubCliIo {
   readonly env?: NodeJS.ProcessEnv;
 }
 
-interface ParsedArgs {
-  readonly positionals: string[];
-  readonly flags: Map<string, string | boolean>;
-}
+const CLI_BOOLEAN_OPTIONS = new Set(["json", "help"]);
 
-function parseArgs(argv: readonly string[]): ParsedArgs {
-  const positionals: string[] = [];
-  const flags = new Map<string, string | boolean>();
+const CLI_PARSE_OPTIONS = {
+  json: { type: "boolean", default: false },
+  help: { type: "boolean", short: "h", default: false },
+  "data-dir": { type: "string" },
+  "db-path": { type: "string" },
+  host: { type: "string" },
+  port: { type: "string" },
+  "public-url": { type: "string" },
+  "hub-url": { type: "string" },
+  "trusted-proxies": { type: "string" },
+  "drain-timeout-ms": { type: "string" },
+  role: { type: "string" },
+  "ttl-seconds": { type: "string" },
+  label: { type: "string" },
+} as const;
 
-  for (let i = 0; i < argv.length; i += 1) {
-    const token = argv[i];
-    if (token === undefined) {
+type ParsedCliValues = ReturnType<typeof parseCliArgs>["values"];
+
+function normalizeBooleanAssignmentArgs(argv: readonly string[]): string[] {
+  const normalized: string[] = [];
+  let afterTerminator = false;
+  for (const token of argv) {
+    if (afterTerminator) {
+      normalized.push(token);
+      continue;
+    }
+    if (token === "--") {
+      afterTerminator = true;
+      normalized.push(token);
       continue;
     }
     if (token.startsWith("--")) {
-      const body = token.slice(2);
-      const eqIdx = body.indexOf("=");
+      const eqIdx = token.indexOf("=");
       if (eqIdx !== -1) {
-        flags.set(body.slice(0, eqIdx), body.slice(eqIdx + 1));
-      } else {
-        const next = argv[i + 1];
-        if (next !== undefined && !next.startsWith("--")) {
-          flags.set(body, next);
-          i += 1;
-        } else {
-          flags.set(body, true);
+        const name = token.slice(2, eqIdx);
+        const value = token.slice(eqIdx + 1).toLowerCase();
+        if (CLI_BOOLEAN_OPTIONS.has(name)) {
+          if (value === "true") {
+            normalized.push(`--${name}`);
+            continue;
+          }
+          if (value === "false") {
+            normalized.push(`--no-${name}`);
+            continue;
+          }
         }
       }
-    } else {
-      positionals.push(token);
     }
+    normalized.push(token);
   }
-  return { positionals, flags };
+  return normalized;
 }
 
-function readStringFlag(flags: Map<string, string | boolean>, key: string): string | undefined {
-  const value = flags.get(key);
+function parseCliArgs(argv: readonly string[]) {
+  return nodeParseArgs({
+    args: normalizeBooleanAssignmentArgs(argv),
+    options: CLI_PARSE_OPTIONS,
+    allowPositionals: true,
+    allowNegative: true,
+    strict: true,
+  });
+}
+
+function readStringFlag(value: string | undefined): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
-function readIntFlag(flags: Map<string, string | boolean>, key: string): number | undefined {
-  const raw = readStringFlag(flags, key);
-  if (raw === undefined) {
+function readIntFlag(raw: string | undefined, key: string): number | undefined {
+  const value = readStringFlag(raw);
+  if (value === undefined) {
     return undefined;
   }
-  const parsed = Number.parseInt(raw, 10);
-  if (!Number.isInteger(parsed)) {
-    throw new Error(`Flag --${key} must be an integer, got "${raw}"`);
+  if (!/^-?\d+$/.test(value)) {
+    throw new Error(`Flag --${key} must be an integer, got "${value}"`);
+  }
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isSafeInteger(parsed)) {
+    throw new Error(`Flag --${key} must be an integer, got "${value}"`);
   }
   return parsed;
 }
 
-function buildConfigInputFromFlags(flags: Map<string, string | boolean>): HubConfigInput {
-  const dataDir = readStringFlag(flags, "data-dir");
-  const dbPath = readStringFlag(flags, "db-path");
-  const host = readStringFlag(flags, "host");
-  const port = readIntFlag(flags, "port");
-  const publicUrl = readStringFlag(flags, "public-url") ?? readStringFlag(flags, "hub-url");
-  const trustedProxies = readStringFlag(flags, "trusted-proxies");
-  const drainTimeoutMs = readIntFlag(flags, "drain-timeout-ms");
+function buildConfigInputFromFlags(values: ParsedCliValues): HubConfigInput {
+  const dataDir = readStringFlag(values["data-dir"]);
+  const dbPath = readStringFlag(values["db-path"]);
+  const host = readStringFlag(values.host);
+  const port = readIntFlag(values.port, "port");
+  const publicUrl = readStringFlag(values["public-url"]) ?? readStringFlag(values["hub-url"]);
+  const trustedProxies = readStringFlag(values["trusted-proxies"]);
+  const drainTimeoutMs = readIntFlag(values["drain-timeout-ms"], "drain-timeout-ms");
 
   return {
     ...(dataDir !== undefined ? { dataDir } : {}),
@@ -116,20 +150,21 @@ export async function runHubCli(
   io: HubCliIo = { stdout: process.stdout, stderr: process.stderr, env: process.env },
 ): Promise<number> {
   const env = io.env ?? process.env;
-  const parsed = parseArgs(argv);
-  const [command, subcommand] = parsed.positionals;
-
-  if (command === undefined || command === "help" || parsed.flags.has("help")) {
-    printUsage(io.stdout);
-    return 0;
-  }
 
   try {
-    const configInput = buildConfigInputFromFlags(parsed.flags);
+    const parsed = parseCliArgs(argv);
+    const [command, subcommand] = parsed.positionals;
+
+    if (command === undefined || command === "help" || parsed.values.help) {
+      printUsage(io.stdout);
+      return 0;
+    }
+
+    const configInput = buildConfigInputFromFlags(parsed.values);
 
     if (command === "doctor") {
       const report = runHubDoctor(configInput, env);
-      if (parsed.flags.get("json") === true) {
+      if (parsed.values.json) {
         io.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
       } else {
         io.stdout.write(formatHubDoctorReport(report));
@@ -138,7 +173,7 @@ export async function runHubCli(
     }
 
     if (command === "enroll" && subcommand === "issue") {
-      const rawRole = readStringFlag(parsed.flags, "role");
+      const rawRole = readStringFlag(parsed.values.role);
       const roleParsed = enrollRoleSchema.safeParse(rawRole);
       if (!roleParsed.success) {
         io.stderr.write(
@@ -147,7 +182,8 @@ export async function runHubCli(
         return 1;
       }
 
-      const ttlSeconds = readIntFlag(parsed.flags, "ttl-seconds") ?? HUB_ENROLL_CODE_TTL_SECONDS;
+      const ttlSeconds =
+        readIntFlag(parsed.values["ttl-seconds"], "ttl-seconds") ?? HUB_ENROLL_CODE_TTL_SECONDS;
       if (ttlSeconds <= 0 || ttlSeconds > HUB_ENROLL_CODE_MAX_TTL_SECONDS) {
         io.stderr.write(
           `Invalid --ttl-seconds: must be between 1 and ${HUB_ENROLL_CODE_MAX_TTL_SECONDS}\n`,
@@ -155,9 +191,10 @@ export async function runHubCli(
         return 1;
       }
 
-      const label = readStringFlag(parsed.flags, "label");
+      const label = readStringFlag(parsed.values.label);
       const resolved = resolveHubConfig(configInput, env);
-      const hubUrl = resolved.publicUrl ?? `http://${resolved.host}:${resolved.port}`;
+      const hubUrl =
+        resolved.publicUrl ?? `http://${formatHostForUrl(resolved.host)}:${resolved.port}`;
 
       const store = new HubStore({ dbPath: resolved.dbPath, appVersion: resolved.version });
       try {
@@ -176,7 +213,7 @@ export async function runHubCli(
         });
         const qr = renderQrTerminal(enrollUri);
 
-        if (parsed.flags.get("json") === true) {
+        if (parsed.values.json) {
           io.stdout.write(
             `${JSON.stringify(
               {
