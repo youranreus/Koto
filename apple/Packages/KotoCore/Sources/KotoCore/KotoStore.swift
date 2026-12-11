@@ -26,6 +26,7 @@ public final class KotoStore {
     public internal(set) var worktreesById: [String: KotoManagedWorktree] = [:]
     public internal(set) var sessionDetailsById: [String: SessionDetailState] = [:]
     public internal(set) var diffSummariesBySessionId: [String: KotoSessionDiffSummaryResult] = [:]
+    public internal(set) var remoteIndexedDiffSummariesBySessionId: [String: KotoHubSessionDiffSummaryRecord] = [:]
     public internal(set) var pendingRuntimeRequestsById: [String: KotoRuntimeRequest] = [:]
     public internal(set) var composerDrafts: [String: String] = [:]
     public internal(set) var lastNotice: TransientNotice?
@@ -258,6 +259,89 @@ public final class KotoStore {
 
     public func handoffDerivedSessions(for sessionId: String) -> [KotoCodingSession] {
         sessions.filter { $0.handoffFromSessionId == sessionId }
+    }
+
+    public func handoffSourceMachineName(for session: KotoCodingSession) -> String? {
+        if let name = session.handoffSource?.machineName?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !name.isEmpty {
+            return name
+        }
+        if let sourceMachineId = session.handoffSource?.machineId,
+           let machine = machinesById[sourceMachineId] {
+            return machine.name
+        }
+        if let sourceSession = handoffSourceSession(for: session),
+           let machine = machinesById[sourceSession.machineId] {
+            return machine.name
+        }
+        return nil
+    }
+
+    public func isCrossMachineHandoff(for session: KotoCodingSession) -> Bool {
+        if let sourceMachineId = session.handoffSource?.machineId {
+            return sourceMachineId != session.machineId
+        }
+        if let sourceSession = handoffSourceSession(for: session) {
+            return sourceSession.machineId != session.machineId
+        }
+        return false
+    }
+
+    /// Enforces ADR-0004 / §2 Invariant 9:
+    /// Interactive PTY terminal drawer is enabled ONLY for local loopback Coding Sessions;
+    /// remote Machine sessions with `allowRemoteTerminal == false` strictly hide/disable terminal entry.
+    public func canUseInteractiveTerminal(forSessionId sessionId: String) -> Bool {
+        guard let session = sessionsById[sessionId] else { return false }
+        if isLocalMachine(session.machineId) {
+            return true
+        }
+        if effectiveLocalMachineId == nil && !isHubConfigured {
+            return true
+        }
+        return false
+    }
+
+    public func recommendedHandoffTargetProjects(
+        for sourceSession: KotoCodingSession,
+        targetMachineId: String? = nil
+    ) -> [HandoffTargetProjectRecommendation] {
+        let sourceProject = projectsById[sourceSession.projectId]
+        let sourceRepoIdentity = sourceProject?.repoIdentity?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasSourceRepo = sourceRepoIdentity != nil && !(sourceRepoIdentity?.isEmpty ?? true)
+
+        let candidateProjects: [KotoProject]
+        if let targetMachineId {
+            candidateProjects = projects.filter { $0.machineId == targetMachineId }
+        } else {
+            candidateProjects = projects
+        }
+
+        let items: [HandoffTargetProjectRecommendation] = candidateProjects.map { project in
+            let machine = machinesById[project.machineId]
+            let isOnline = isMachineWritable(project.machineId)
+            let isSameRepo = hasSourceRepo
+                && project.repoIdentity?.trimmingCharacters(in: .whitespacesAndNewlines) == sourceRepoIdentity
+            let isCrossMachine = project.machineId != sourceSession.machineId
+            return HandoffTargetProjectRecommendation(
+                project: project,
+                machine: machine,
+                isSameRepoIdentity: isSameRepo,
+                isCrossMachine: isCrossMachine,
+                isTargetOnline: isOnline
+            )
+        }
+
+        return items.sorted { lhs, rhs in
+            let lhsRank = lhs.sortRank
+            let rhsRank = rhs.sortRank
+            if lhsRank != rhsRank {
+                return lhsRank < rhsRank
+            }
+            if lhs.project.name != rhs.project.name {
+                return lhs.project.name.localizedCaseInsensitiveCompare(rhs.project.name) == .orderedAscending
+            }
+            return lhs.project.projectId < rhs.project.projectId
+        }
     }
 
     /// Returns the active managed Git Worktree exclusively bound to `sessionId`,

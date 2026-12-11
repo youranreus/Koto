@@ -41,6 +41,8 @@ struct KotoSidebarView: View {
             for: model.store.connectionState,
             machineName: model.store.machine?.name
         )
+        let hubInfo = KotoHubConnectionPresentation.summary(for: model.store.hubConnectionState)
+        let onlineMachineCount = model.store.machines.filter { model.store.isMachineWritable($0.machineId) }.count
 
         return HStack(spacing: 10) {
             kotoAvatarIcon
@@ -51,7 +53,25 @@ struct KotoSidebarView: View {
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
 
-                    if !model.store.projects.isEmpty {
+                    if model.isMultiMachineActive {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(hubInfo.tint)
+                                .frame(width: 5.5, height: 5.5)
+                            Text(
+                                model.store.isHubConnected
+                                    ? "Hub · \(onlineMachineCount) 台在线"
+                                    : "Hub · \(hubInfo.label)"
+                            )
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                        }
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            Capsule().fill(KotoDesignTokens.Colors.surfaceSubtle)
+                        )
+                    } else if !model.store.projects.isEmpty {
                         Text("\(model.store.projects.count) Project")
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
@@ -79,9 +99,14 @@ struct KotoSidebarView: View {
                 .fill(isBrandHovered ? KotoDesignTokens.Colors.surfaceHover : Color.clear)
         )
         .contentShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous))
+        .onTapGesture {
+            model.openSettings(tab: .hub)
+        }
         .onHover { hovering in
             isBrandHovered = hovering
         }
+        .kotoPointerCursor()
+        .help(model.store.isHubConfigured ? "查看 Hub 与多机连接状态" : "配对自建 Hub 以接入多台 Machine")
     }
 
     private var kotoAvatarIcon: some View {
@@ -114,7 +139,10 @@ struct KotoSidebarView: View {
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
 
-                TextField("搜索会话 / Project / 分支…", text: $model.searchQuery)
+                TextField(
+                    model.isMultiMachineActive ? "搜索会话 / Project / Machine / 分支…" : "搜索会话 / Project / 分支…",
+                    text: $model.searchQuery
+                )
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
@@ -214,25 +242,35 @@ struct KotoSidebarView: View {
     }
 
     private func sessionRows(for sessions: [KotoCodingSession]) -> some View {
-        let machineName = model.store.machine?.name ?? "本机 Machine"
-        let isMachineOnline = model.store.connectionState.isConnected
-        let isReadOnly = model.store.isReadOnly
-
-        return VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 3) {
             ForEach(sessions, id: \.sessionId) { session in
                 let isSelected = !model.isComposingNewSession && model.selectedSessionId == session.sessionId
                 let projectName = model.store.projectsById[session.projectId]?.name ?? "未命名 Project"
+                let isLocal = model.store.isLocalMachine(session.machineId)
+                    || (model.store.localMachineId == nil && model.store.machine == nil && !model.store.isHubConfigured)
+                let sessionMachine = model.store.machinesById[session.machineId]
+                let machineName = sessionMachine?.name ?? (isLocal ? (model.store.machine?.name ?? "本机 Machine") : session.machineId)
+                let isMachineOnline = model.store.isSessionWritable(session.sessionId)
+                let machineStatus: KotoMachineStatus = isLocal
+                    ? (model.store.connectionState.isConnected ? (sessionMachine?.status ?? .online) : .offline)
+                    : (model.store.isHubConnected ? (sessionMachine?.status ?? .offline) : .offline)
+                let isSessionReadOnly = !isMachineOnline
                 let isRenaming = model.renamingSidebarSessionId == session.sessionId
                 let isBusy = model.inFlightLifecycleSessionIds.contains(session.sessionId)
                 let canSettle = model.canSettle(session)
+                let canHandoff = model.canHandoffSession(session)
 
                 KotoSidebarSessionRow(
                     session: session,
                     projectName: projectName,
                     machineName: machineName,
+                    isRemoteMachine: !isLocal,
+                    machineStatus: machineStatus,
                     isMachineOnline: isMachineOnline,
                     isSelected: isSelected,
-                    isReadOnly: isReadOnly,
+                    isReadOnly: isSessionReadOnly,
+                    canHandoff: canHandoff,
+                    isMultiMachine: model.isMultiMachineActive,
                     isLifecycleBusy: isBusy,
                     canSettle: canSettle,
                     isRenaming: isRenaming,
@@ -339,10 +377,10 @@ struct KotoSidebarView: View {
         HStack(spacing: 4) {
             KotoSidebarIconButton(
                 systemImage: "folder.badge.plus",
-                isDisabled: model.store.isReadOnly,
-                helpText: model.store.isReadOnly
-                    ? "本机 Machine 离线，暂不可添加 Project"
-                    : "添加 Project"
+                isDisabled: model.store.isLocalMachineReadOnly,
+                helpText: model.store.isLocalMachineReadOnly
+                    ? "本机 Machine 离线，暂不可添加本地 Project"
+                    : "添加本地 Project"
             ) {
                 model.presentRegisterProjectPicker()
             }
@@ -351,7 +389,7 @@ struct KotoSidebarView: View {
 
             KotoSidebarIconButton(
                 systemImage: "arrow.clockwise",
-                helpText: "刷新本机 Machine 状态与会话列表"
+                helpText: model.isMultiMachineActive ? "刷新本机与 Hub 多机状态" : "刷新本机 Machine 状态与会话列表"
             ) {
                 model.refreshWorkbench()
             }
@@ -430,9 +468,13 @@ private struct KotoSidebarSessionRow: View {
     let session: KotoCodingSession
     let projectName: String
     let machineName: String
+    let isRemoteMachine: Bool
+    let machineStatus: KotoMachineStatus
     let isMachineOnline: Bool
     let isSelected: Bool
     let isReadOnly: Bool
+    let canHandoff: Bool
+    let isMultiMachine: Bool
     let isLifecycleBusy: Bool
     let canSettle: Bool
     let isRenaming: Bool
@@ -522,17 +564,48 @@ private struct KotoSidebarSessionRow: View {
                     }
                 }
 
-                // Row 3: Machine status dot + machine name + badges (left), Harness icon (right)
+                // Row 3: Machine status dot + machine badge + origin/attention badges (left), Harness icon (right)
                 HStack(spacing: 5) {
                     HStack(spacing: 4) {
-                        Circle()
-                            .fill(isMachineOnline ? KotoDesignTokens.Colors.statusOnline : KotoDesignTokens.Colors.statusOffline)
-                            .frame(width: 5.5, height: 5.5)
+                        if isRemoteMachine {
+                            let badge = KotoHubConnectionPresentation.machineStatusBadge(for: machineStatus)
+                            HStack(spacing: 3.5) {
+                                Circle()
+                                    .fill(badge.tint)
+                                    .frame(width: 5.5, height: 5.5)
+                                Image(systemName: "server.rack")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                                Text(machineName)
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(
+                                        isMachineOnline
+                                            ? KotoDesignTokens.Colors.textSecondary
+                                            : KotoDesignTokens.Colors.textTertiary
+                                    )
+                                    .lineLimit(1)
+                                if !isMachineOnline {
+                                    Text("离线")
+                                        .font(.system(size: 9.5, weight: .medium))
+                                        .foregroundStyle(KotoDesignTokens.Colors.statusOffline)
+                                }
+                            }
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
+                                    .fill(KotoDesignTokens.Colors.surfaceSubtle)
+                            )
+                        } else {
+                            Circle()
+                                .fill(isMachineOnline ? KotoDesignTokens.Colors.statusOnline : KotoDesignTokens.Colors.statusOffline)
+                                .frame(width: 5.5, height: 5.5)
 
-                        Text(machineName)
-                            .font(.system(size: 11))
-                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                            .lineLimit(1)
+                            Text(machineName)
+                                .font(.system(size: 11))
+                                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                                .lineLimit(1)
+                        }
 
                         KotoSessionOriginBadge(origin: session.origin)
 
@@ -605,9 +678,12 @@ private struct KotoSidebarSessionRow: View {
             Button {
                 onHandoff()
             } label: {
-                Label("跨 Harness Handoff…", systemImage: "arrow.triangle.swap")
+                Label(
+                    isMultiMachine ? "Handoff（跨机 / 跨 Harness）…" : "跨 Harness Handoff…",
+                    systemImage: "arrow.triangle.swap"
+                )
             }
-            .disabled(isReadOnly)
+            .disabled(!canHandoff)
 
             Divider()
 

@@ -2868,6 +2868,10 @@ public struct KotoGitDiffFileSummary: Codable, Sendable, Equatable {
 
 public struct KotoHandoffBrief: Codable, Sendable, Equatable {
     public let sourceSessionId: String
+    public let sourceMachineId: String?
+    public let sourceMachineName: String?
+    public let targetMachineId: String?
+    public let targetMachineName: String?
     public let sourceHarnessId: KotoHarnessId
     public let sourceTitle: String
     public let sourceProjectId: String
@@ -2882,6 +2886,10 @@ public struct KotoHandoffBrief: Codable, Sendable, Equatable {
 
     public init(
         sourceSessionId: String,
+        sourceMachineId: String? = nil,
+        sourceMachineName: String? = nil,
+        targetMachineId: String? = nil,
+        targetMachineName: String? = nil,
         sourceHarnessId: KotoHarnessId,
         sourceTitle: String,
         sourceProjectId: String,
@@ -2895,6 +2903,10 @@ public struct KotoHandoffBrief: Codable, Sendable, Equatable {
         generatedAt: String
     ) {
         self.sourceSessionId = sourceSessionId
+        self.sourceMachineId = sourceMachineId
+        self.sourceMachineName = sourceMachineName
+        self.targetMachineId = targetMachineId
+        self.targetMachineName = targetMachineName
         self.sourceHarnessId = sourceHarnessId
         self.sourceTitle = sourceTitle
         self.sourceProjectId = sourceProjectId
@@ -2911,6 +2923,8 @@ public struct KotoHandoffBrief: Codable, Sendable, Equatable {
 
 public struct KotoHandoffSourceSummary: Codable, Sendable, Equatable {
     public let sessionId: String
+    public let machineId: String?
+    public let machineName: String?
     public let harnessId: KotoHarnessId
     public let title: String
     public let projectId: String
@@ -2919,6 +2933,8 @@ public struct KotoHandoffSourceSummary: Codable, Sendable, Equatable {
 
     public init(
         sessionId: String,
+        machineId: String? = nil,
+        machineName: String? = nil,
         harnessId: KotoHarnessId,
         title: String,
         projectId: String,
@@ -2926,6 +2942,8 @@ public struct KotoHandoffSourceSummary: Codable, Sendable, Equatable {
         worktreeId: String? = nil
     ) {
         self.sessionId = sessionId
+        self.machineId = machineId
+        self.machineName = machineName
         self.harnessId = harnessId
         self.title = title
         self.projectId = projectId
@@ -2962,6 +2980,8 @@ public struct KotoHandoffWorkspaceSummary: Codable, Sendable, Equatable {
     public let dirtySummary: String?
     public let unpushedCommitCount: Int?
     public let diffFiles: [KotoSessionDiffFileSummary]?
+    public let sourceMachineOnline: Bool?
+    public let workspaceVerified: Bool?
 
     public init(
         cwd: String,
@@ -2971,7 +2991,9 @@ public struct KotoHandoffWorkspaceSummary: Codable, Sendable, Equatable {
         changedFilesCount: Int,
         dirtySummary: String? = nil,
         unpushedCommitCount: Int? = nil,
-        diffFiles: [KotoSessionDiffFileSummary]? = nil
+        diffFiles: [KotoSessionDiffFileSummary]? = nil,
+        sourceMachineOnline: Bool? = nil,
+        workspaceVerified: Bool? = nil
     ) {
         self.cwd = cwd
         self.branch = branch
@@ -2981,6 +3003,8 @@ public struct KotoHandoffWorkspaceSummary: Codable, Sendable, Equatable {
         self.dirtySummary = dirtySummary
         self.unpushedCommitCount = unpushedCommitCount
         self.diffFiles = diffFiles
+        self.sourceMachineOnline = sourceMachineOnline
+        self.workspaceVerified = workspaceVerified
     }
 }
 
@@ -3890,6 +3914,145 @@ public struct KotoHubSessionDiffSummaryResult: Codable, Sendable, Equatable {
         self.summary = summary
         self.machineStatus = machineStatus
         self.stale = stale
+    }
+}
+
+public struct KotoHubSessionHandoffParams: Codable, Sendable, Equatable {
+    public let sourceSessionId: String
+    public let sourceMachineId: String?
+    public let targetMachineId: String
+    public let targetProjectId: String
+    public let targetHarnessId: KotoHarnessId
+    public let title: String?
+    public let runtimeMode: KotoRuntimeMode?
+    public let interactionMode: KotoInteractionMode?
+    public let model: String?
+    public let thinkingLevel: String?
+    public let origin: KotoSessionOrigin?
+    public let worktreeId: String?
+    public let createWorktree: KotoSessionCreateWorktreeSpec?
+    public let useMainWorkspace: Bool?
+    public let note: String?
+    public let autoStartTurn: Bool?
+
+    public init(
+        sourceSessionId: String,
+        sourceMachineId: String? = nil,
+        targetMachineId: String,
+        targetProjectId: String,
+        targetHarnessId: KotoHarnessId,
+        title: String? = nil,
+        runtimeMode: KotoRuntimeMode? = nil,
+        interactionMode: KotoInteractionMode? = nil,
+        model: String? = nil,
+        thinkingLevel: String? = nil,
+        origin: KotoSessionOrigin? = nil,
+        worktreeId: String? = nil,
+        createWorktree: KotoSessionCreateWorktreeSpec? = nil,
+        useMainWorkspace: Bool? = nil,
+        note: String? = nil,
+        autoStartTurn: Bool? = nil
+    ) {
+        self.sourceSessionId = sourceSessionId
+        self.sourceMachineId = sourceMachineId
+        self.targetMachineId = targetMachineId
+        self.targetProjectId = targetProjectId
+        self.targetHarnessId = targetHarnessId
+        self.title = title
+        self.runtimeMode = runtimeMode
+        self.interactionMode = interactionMode
+        self.model = model
+        self.thinkingLevel = thinkingLevel
+        self.origin = origin
+        self.worktreeId = worktreeId
+        self.createWorktree = createWorktree
+        self.useMainWorkspace = useMainWorkspace
+        self.note = note
+        self.autoStartTurn = autoStartTurn
+    }
+}
+
+public struct KotoHubSessionHandoffPreviewParams: Codable, Sendable, Equatable {
+    public let sourceSessionId: String
+    public let sourceMachineId: String?
+
+    public init(
+        sourceSessionId: String,
+        sourceMachineId: String? = nil
+    ) {
+        self.sourceSessionId = sourceSessionId
+        self.sourceMachineId = sourceMachineId
+    }
+}
+
+public struct KotoHubSessionHandoffPreviewResult: Codable, Sendable, Equatable {
+    public let sourceSession: KotoCodingSession
+    public let sourceMachine: KotoMachineState
+    public let sourceProject: KotoProject?
+    public let sourceMachineOnline: Bool
+    public let workspaceVerified: Bool
+    public let workspace: KotoHandoffWorkspaceSummary
+    public let hasUncommittedChanges: Bool
+    public let hasUnpushedCommits: Bool
+    public let warnings: [String]
+    public let recommendedTargetProjects: [KotoProject]
+    public let generatedAt: String
+
+    public init(
+        sourceSession: KotoCodingSession,
+        sourceMachine: KotoMachineState,
+        sourceProject: KotoProject? = nil,
+        sourceMachineOnline: Bool,
+        workspaceVerified: Bool,
+        workspace: KotoHandoffWorkspaceSummary,
+        hasUncommittedChanges: Bool,
+        hasUnpushedCommits: Bool,
+        warnings: [String],
+        recommendedTargetProjects: [KotoProject],
+        generatedAt: String
+    ) {
+        self.sourceSession = sourceSession
+        self.sourceMachine = sourceMachine
+        self.sourceProject = sourceProject
+        self.sourceMachineOnline = sourceMachineOnline
+        self.workspaceVerified = workspaceVerified
+        self.workspace = workspace
+        self.hasUncommittedChanges = hasUncommittedChanges
+        self.hasUnpushedCommits = hasUnpushedCommits
+        self.warnings = warnings
+        self.recommendedTargetProjects = recommendedTargetProjects
+        self.generatedAt = generatedAt
+    }
+}
+
+public struct KotoHubSessionHandoffResult: Codable, Sendable, Equatable {
+    public let session: KotoCodingSession
+    public let brief: KotoHandoffBrief
+    public let turn: KotoSessionTurn?
+    public let sourceMachineOnline: Bool
+    public let workspaceVerified: Bool
+    public let warnings: [String]
+    public let hubEpochId: String
+    public let hubSeq: Int
+
+    public init(
+        session: KotoCodingSession,
+        brief: KotoHandoffBrief,
+        turn: KotoSessionTurn? = nil,
+        sourceMachineOnline: Bool,
+        workspaceVerified: Bool,
+        warnings: [String],
+        hubEpochId: String,
+        hubSeq: Int
+    ) {
+        self.session = session
+        self.brief = brief
+        self.turn = turn
+        self.sourceMachineOnline = sourceMachineOnline
+        self.workspaceVerified = workspaceVerified
+        self.warnings = warnings
+        self.hubEpochId = hubEpochId
+        self.hubSeq = hubSeq
     }
 }
 
@@ -7164,6 +7327,55 @@ public struct KotoSessionHandoffParams: Codable, Sendable, Equatable {
         self.createWorktree = createWorktree
         self.useMainWorkspace = useMainWorkspace
         self.note = note
+        self.autoStartTurn = autoStartTurn
+    }
+}
+
+public struct KotoSessionHandoffReceiveParams: Codable, Sendable, Equatable {
+    public let targetProjectId: String
+    public let targetHarnessId: KotoHarnessId
+    public let handoffSource: KotoHandoffSourceSummary
+    public let brief: KotoHandoffBrief
+    public let title: String?
+    public let runtimeMode: KotoRuntimeMode?
+    public let interactionMode: KotoInteractionMode?
+    public let model: String?
+    public let thinkingLevel: String?
+    public let origin: KotoSessionOrigin?
+    public let worktreeId: String?
+    public let createWorktree: KotoSessionCreateWorktreeSpec?
+    public let useMainWorkspace: Bool?
+    public let autoStartTurn: Bool?
+
+    public init(
+        targetProjectId: String,
+        targetHarnessId: KotoHarnessId,
+        handoffSource: KotoHandoffSourceSummary,
+        brief: KotoHandoffBrief,
+        title: String? = nil,
+        runtimeMode: KotoRuntimeMode? = nil,
+        interactionMode: KotoInteractionMode? = nil,
+        model: String? = nil,
+        thinkingLevel: String? = nil,
+        origin: KotoSessionOrigin? = nil,
+        worktreeId: String? = nil,
+        createWorktree: KotoSessionCreateWorktreeSpec? = nil,
+        useMainWorkspace: Bool? = nil,
+        autoStartTurn: Bool? = nil
+    ) {
+        self.targetProjectId = targetProjectId
+        self.targetHarnessId = targetHarnessId
+        self.handoffSource = handoffSource
+        self.brief = brief
+        self.title = title
+        self.runtimeMode = runtimeMode
+        self.interactionMode = interactionMode
+        self.model = model
+        self.thinkingLevel = thinkingLevel
+        self.origin = origin
+        self.worktreeId = worktreeId
+        self.createWorktree = createWorktree
+        self.useMainWorkspace = useMainWorkspace
         self.autoStartTurn = autoStartTurn
     }
 }

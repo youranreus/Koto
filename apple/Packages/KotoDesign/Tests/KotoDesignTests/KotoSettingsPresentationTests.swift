@@ -1,4 +1,5 @@
 import Foundation
+import KotoCore
 import KotoProtocol
 import Testing
 @testable import KotoDesign
@@ -323,4 +324,124 @@ private func makeCatalogEntry(
         homeDirectory: URL(fileURLWithPath: "/Users/example")
     )
     #expect(defaultHome.path == "/Users/example/.koto/userdata/config.json")
+}
+
+@Test func hubPairingPresentationQRCodeAndCommandFormatterWorkCrossPlatform() {
+    #expect(KotoSettingsTab.allCases.contains(.hub))
+    #expect(KotoHubConnectionPresentation.summary(for: .unconfigured).label == "未配对")
+    #expect(
+        KotoHubConnectionPresentation.summary(
+            for: .unauthorized(KotoError(code: .unauthorized, message: "revoked", retryable: false))
+        ).label == "凭证已失效"
+    )
+    #expect(KotoHubConnectionPresentation.machineStatusBadge(for: .online).label == "在线")
+    #expect(KotoHubConnectionPresentation.machineStatusBadge(for: .degraded).label == "降级")
+    #expect(KotoHubConnectionPresentation.machineStatusBadge(for: .draining).label == "排空中")
+    #expect(KotoHubConnectionPresentation.machineStatusBadge(for: .offline).label == "离线")
+
+    let uri = "koto://enroll?hub=https%3A%2F%2Fhub.example.com&code=abc123&role=machine"
+    let cmd = KotoMachineEnrollCommandFormatter.command(for: uri)
+    #expect(cmd == "koto-machine enroll \"\(uri)\"")
+
+    let qr = KotoQRCodeRenderer.renderCGImage(from: uri, scale: 4.0)
+    #expect(qr != nil)
+    #expect((qr?.width ?? 0) > 64)
+    #expect((qr?.height ?? 0) > 64)
+}
+
+@Test func multiMachineSidebarSearchAndComposerGateHandleRemoteOfflineCleanly() {
+    let remoteMachine = KotoMachineState(
+        machineId: "machine-vps",
+        name: "Tokyo Cloud VPS",
+        platform: "linux",
+        arch: "amd64",
+        status: .offline,
+        epochId: "e1",
+        machineSeq: 1,
+        localCeiling: .readOnly,
+        maxRuntimeMode: .approvalRequired,
+        mindMaxRuntimeMode: .approvalRequired,
+        allowRemoteTerminal: false,
+        startedAt: "2026-12-10T09:00:00.000Z"
+    )
+    let remoteProject = KotoProject(
+        projectId: "proj-vps",
+        machineId: "machine-vps",
+        rootPath: "/srv/api",
+        name: "Backend API",
+        createdAt: "2026-12-10T09:00:00.000Z",
+        updatedAt: "2026-12-10T09:00:00.000Z"
+    )
+    let remoteSession = KotoCodingSession(
+        sessionId: "sess-vps-1",
+        projectId: "proj-vps",
+        machineId: "machine-vps",
+        harnessId: .codex,
+        title: "Investigate memory leak",
+        cwd: "/srv/api",
+        branch: "main",
+        status: .idle,
+        runtimeMode: .approvalRequired,
+        interactionMode: .`default`,
+        origin: .user,
+        capabilities: makeSampleCapabilities(),
+        sessionSeq: 2,
+        queuedTurnCount: 0,
+        pendingRuntimeRequestCount: 0,
+        harnessLoaded: false,
+        createdAt: "2026-12-10T10:00:00.000Z",
+        updatedAt: "2026-12-10T10:00:00.000Z",
+        lastActivityAt: "2026-12-10T10:00:00.000Z"
+    )
+
+    // Sidebar search matches remote Machine name
+    let sections = KotoSessionSidebarGrouper.sections(
+        sessions: [remoteSession],
+        projectsById: ["proj-vps": remoteProject],
+        machinesById: ["machine-vps": remoteMachine],
+        searchQuery: "tokyo"
+    )
+    #expect(sections.count == 1)
+    #expect(sections[0].sessions.map(\.sessionId) == ["sess-vps-1"])
+
+    // Remote Machine offline -> composer enters read-only with clear offline notice even if Hub is connected
+    let connectedHub = HubConnectionState.connected(
+        HubConnectedInfo(
+            hubId: "hub-1",
+            deviceId: "client-1",
+            epochId: "hub-e1",
+            protocolVersion: 1,
+            peerRole: .hub,
+            negotiatedCapabilities: [],
+            hubUrl: "https://hub.example.com",
+            wsUrl: "wss://hub.example.com/ws"
+        )
+    )
+    let offlineGate = KotoComposerGateState.evaluateForTargetMachine(
+        isTargetLocalMachine: false,
+        localConnectionState: .disconnected,
+        hubConnectionState: connectedHub,
+        targetMachineName: "Tokyo Cloud VPS",
+        targetMachineStatus: .offline,
+        draftText: "hello",
+        target: .existingSession(sessionId: "sess-vps-1")
+    )
+    #expect(offlineGate.isReadOnly == true)
+    #expect(offlineGate.canSend == false)
+    #expect(offlineGate.offlineNotice?.contains("Tokyo Cloud VPS") == true)
+    #expect(offlineGate.offlineNotice?.contains("离线") == true)
+
+    // Remote Machine online -> composer writable even if local Machine loopback is disconnected
+    let onlineGate = KotoComposerGateState.evaluateForTargetMachine(
+        isTargetLocalMachine: false,
+        localConnectionState: .disconnected,
+        hubConnectionState: connectedHub,
+        targetMachineName: "Tokyo Cloud VPS",
+        targetMachineStatus: .online,
+        draftText: "hello",
+        target: .existingSession(sessionId: "sess-vps-1")
+    )
+    #expect(onlineGate.isReadOnly == false)
+    #expect(onlineGate.canSend == true)
+    #expect(onlineGate.offlineNotice == nil)
 }

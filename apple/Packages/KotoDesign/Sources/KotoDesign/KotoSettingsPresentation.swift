@@ -1,4 +1,6 @@
+import CoreImage
 import Foundation
+import KotoCore
 import KotoProtocol
 import SwiftUI
 
@@ -6,6 +8,7 @@ import SwiftUI
 
 public enum KotoSettingsTab: String, CaseIterable, Identifiable, Sendable {
     case harness
+    case hub
     case general
     case project
 
@@ -14,6 +17,7 @@ public enum KotoSettingsTab: String, CaseIterable, Identifiable, Sendable {
     public var title: String {
         switch self {
         case .harness: return "智能体提供商"
+        case .hub: return "Hub 与多机"
         case .general: return "通用"
         case .project: return "项目"
         }
@@ -22,6 +26,7 @@ public enum KotoSettingsTab: String, CaseIterable, Identifiable, Sendable {
     public var subtitle: String {
         switch self {
         case .harness: return "配置本机智能体提供商、启用开关与默认模型"
+        case .hub: return "配对自建 Hub、查看已接入设备与签发一次性 Machine 配对码"
         case .general: return "默认外部编辑器、安全上限与初始化引导"
         case .project: return "管理已添加的项目及 Worktree 初始化脚本"
         }
@@ -30,6 +35,7 @@ public enum KotoSettingsTab: String, CaseIterable, Identifiable, Sendable {
     public var systemImage: String {
         switch self {
         case .harness: return "bolt.horizontal"
+        case .hub: return "network"
         case .general: return "slider.horizontal.3"
         case .project: return "folder"
         }
@@ -441,5 +447,128 @@ public enum KotoSecurityCeilingPresentation: Sendable {
         case .fullAccess: return "full-access"
         case .unknown(let raw): return raw
         }
+    }
+}
+
+// MARK: - Hub Pairing, Machine Status & QR Code Presentation
+
+public struct KotoHubConnectionSummary: Sendable, Equatable {
+    public let label: String
+    public let detail: String?
+    public let tint: Color
+    public let isConnected: Bool
+
+    public init(label: String, detail: String?, tint: Color, isConnected: Bool) {
+        self.label = label
+        self.detail = detail
+        self.tint = tint
+        self.isConnected = isConnected
+    }
+}
+
+public enum KotoHubConnectionPresentation: Sendable {
+    public static func summary(for state: HubConnectionState) -> KotoHubConnectionSummary {
+        switch state {
+        case .unconfigured:
+            return KotoHubConnectionSummary(
+                label: "未配对",
+                detail: "当前运行于纯本机回环模式",
+                tint: KotoDesignTokens.Colors.statusOffline,
+                isConnected: false
+            )
+        case .disconnected:
+            return KotoHubConnectionSummary(
+                label: "离线",
+                detail: "已保存 Hub 凭证，但尚未建立连接",
+                tint: KotoDesignTokens.Colors.statusOffline,
+                isConnected: false
+            )
+        case .connecting(let attempt):
+            return KotoHubConnectionSummary(
+                label: "连接中",
+                detail: attempt > 1 ? "正在连接 Hub（第 \(attempt) 次尝试）…" : "正在建立 WSS 连接…",
+                tint: KotoDesignTokens.Colors.statusRunning,
+                isConnected: false
+            )
+        case .connected(let info):
+            return KotoHubConnectionSummary(
+                label: "在线",
+                detail: info.hubUrl,
+                tint: KotoDesignTokens.Colors.statusOnline,
+                isConnected: true
+            )
+        case .reconnecting(let attempt, _, let lastError):
+            return KotoHubConnectionSummary(
+                label: "重连中",
+                detail: lastError ?? "连接中断，正在自动重连（第 \(attempt) 次）…",
+                tint: KotoDesignTokens.Colors.statusAttention,
+                isConnected: false
+            )
+        case .unauthorized(let error):
+            return KotoHubConnectionSummary(
+                label: "凭证已失效",
+                detail: error.message,
+                tint: KotoDesignTokens.Colors.statusDanger,
+                isConnected: false
+            )
+        case .incompatible(let error):
+            return KotoHubConnectionSummary(
+                label: "协议不兼容",
+                detail: error.message,
+                tint: KotoDesignTokens.Colors.statusDanger,
+                isConnected: false
+            )
+        }
+    }
+
+    public static func machineStatusBadge(for status: KotoMachineStatus) -> (label: String, tint: Color) {
+        switch status {
+        case .online:
+            return ("在线", KotoDesignTokens.Colors.statusOnline)
+        case .degraded:
+            return ("降级", KotoDesignTokens.Colors.statusAttention)
+        case .draining:
+            return ("排空中", KotoDesignTokens.Colors.statusAttention)
+        case .offline:
+            return ("离线", KotoDesignTokens.Colors.statusOffline)
+        case .unknown(let raw):
+            return (raw, KotoDesignTokens.Colors.statusOffline)
+        }
+    }
+}
+
+public enum KotoMachineEnrollCommandFormatter: Sendable {
+    public static func command(for enrollURI: String) -> String {
+        let escaped = enrollURI
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "$", with: "\\$")
+            .replacingOccurrences(of: "`", with: "\\`")
+        return "koto-machine enroll \"\(escaped)\""
+    }
+}
+
+/// Cross-platform (macOS 26 + iOS 26) zero-dependency QR code generator using CoreImage `CIQRCodeGenerator`.
+public enum KotoQRCodeRenderer: Sendable {
+    public static func renderCGImage(
+        from payload: String,
+        scale: CGFloat = 8.0,
+        correctionLevel: String = "M"
+    ) -> CGImage? {
+        guard !payload.isEmpty, let data = payload.data(using: .utf8) else {
+            return nil
+        }
+        guard let filter = CIFilter(name: "CIQRCodeGenerator") else {
+            return nil
+        }
+        filter.setValue(data, forKey: "inputMessage")
+        filter.setValue(correctionLevel, forKey: "inputCorrectionLevel")
+        guard let outputImage = filter.outputImage else {
+            return nil
+        }
+        let clampedScale = max(1.0, scale)
+        let transformed = outputImage.transformed(by: CGAffineTransform(scaleX: clampedScale, y: clampedScale))
+        let context = CIContext(options: nil)
+        return context.createCGImage(transformed, from: transformed.extent)
     }
 }

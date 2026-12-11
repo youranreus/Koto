@@ -39,6 +39,8 @@ struct KotoDiffSidebarView: View {
 
                     diffWebContent
                 }
+            } else if let indexed = model.activeRemoteIndexedDiffSummary {
+                offlineCompactDiffSummaryView(indexed)
             } else if model.isLoadingDiffSummary {
                 VStack {
                     Spacer()
@@ -52,7 +54,7 @@ struct KotoDiffSidebarView: View {
                 emptyState(
                     icon: "doc.text.magnifyingglass",
                     title: "Diff 审阅岛",
-                    subtitle: model.store.isReadOnly ? "本机 Machine 离线，暂不可读取实时 Git 变更。" : "点击刷新以加载当前工作区变更。"
+                    subtitle: model.isActiveTargetReadOnly ? "所属 Machine 离线，暂不可读取实时 Git 变更。" : "点击刷新以加载当前工作区变更。"
                 )
             }
         }
@@ -126,8 +128,8 @@ struct KotoDiffSidebarView: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .disabled(model.store.isReadOnly || model.isLoadingDiffSummary)
-                .kotoPointerCursor(!(model.store.isReadOnly || model.isLoadingDiffSummary))
+                .disabled(model.isActiveTargetReadOnly || model.isLoadingDiffSummary)
+                .kotoPointerCursor(!(model.isActiveTargetReadOnly || model.isLoadingDiffSummary))
                 .help("刷新工作区变更")
 
                 Button {
@@ -369,12 +371,12 @@ struct KotoDiffSidebarView: View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(model.store.isReadOnly ? KotoDesignTokens.Colors.textTertiary : tint)
+                .foregroundStyle(model.isActiveTargetReadOnly ? KotoDesignTokens.Colors.textTertiary : tint)
                 .frame(width: 22, height: 22)
         }
         .buttonStyle(.plain)
-        .disabled(model.store.isReadOnly)
-        .kotoPointerCursor(!model.store.isReadOnly)
+        .disabled(model.isActiveTargetReadOnly)
+        .kotoPointerCursor(!model.isActiveTargetReadOnly)
         .help(help)
     }
 
@@ -451,7 +453,7 @@ struct KotoDiffSidebarView: View {
                 path: model.activeDiffPatch?.path ?? model.selectedDiffFilePath,
                 diffHash: model.activeDiffPatch?.diffHash,
                 viewMode: model.diffViewMode,
-                readOnly: model.store.isReadOnly,
+                readOnly: model.isActiveTargetReadOnly,
                 hasActiveSelection: model.activeLineSelection != nil,
                 onLineSelectionChanged: { selection in
                     model.activeLineSelection = selection
@@ -481,6 +483,91 @@ struct KotoDiffSidebarView: View {
     }
 
     // MARK: - Helpers
+
+    private func offlineCompactDiffSummaryView(_ record: KotoHubSessionDiffSummaryRecord) -> some View {
+        VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "wifi.slash")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                    .padding(.top, 1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("远端 Machine 离线 · 只读 Diff 摘要")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                    Text("仅展示 Hub 最近同步的紧凑变更清单（+\(record.totalAdditions) / -\(record.totalDeletions)），原机上线后可查看完整补丁与执行 Git 操作。")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                    .fill(KotoDesignTokens.Colors.statusAttention.opacity(0.08))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                    .strokeBorder(KotoDesignTokens.Colors.statusAttention.opacity(0.28), lineWidth: 0.5)
+            )
+
+            if record.files.isEmpty {
+                emptyState(
+                    icon: "checkmark.circle",
+                    title: "无索引变更文件",
+                    subtitle: "最近一次同步时工作区没有改动记录。"
+                )
+            } else {
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(record.files, id: \.path) { file in
+                            HStack(spacing: 8) {
+                                compactFileStatusBadge(for: file.status)
+                                Text(file.path)
+                                    .font(KotoDesignTokens.Typography.monoCaption)
+                                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer(minLength: 4)
+                                HStack(spacing: 4) {
+                                    Text("+\(file.additions)")
+                                        .foregroundStyle(KotoDesignTokens.Colors.statusOnline)
+                                    Text("-\(file.deletions)")
+                                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                                }
+                                .font(KotoDesignTokens.Typography.monoCaption)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(
+                                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                                    .fill(KotoDesignTokens.Colors.canvasBackground)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                                    .strokeBorder(KotoDesignTokens.Colors.borderSubtle.opacity(0.6), lineWidth: 0.5)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func compactFileStatusBadge(for status: KotoDiffFileStatus) -> some View {
+        let (letter, color): (String, Color) = switch status {
+        case .added: ("A", KotoDesignTokens.Colors.statusOnline)
+        case .deleted: ("D", KotoDesignTokens.Colors.statusDanger)
+        case .renamed: ("R", KotoDesignTokens.accentColor)
+        case .modified, .unknown: ("M", KotoDesignTokens.Colors.statusAttention)
+        }
+        return Text(letter)
+            .font(.system(size: 10, weight: .bold, design: .monospaced))
+            .foregroundStyle(color)
+            .frame(width: 14)
+    }
 
     private func errorBanner(_ message: String) -> some View {
         HStack(spacing: 6) {

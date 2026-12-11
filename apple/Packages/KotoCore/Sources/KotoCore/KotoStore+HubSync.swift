@@ -21,6 +21,35 @@ extension KotoStore {
             deviceName: deviceName,
             deviceId: deviceId
         )
+        return await completeHubEnrollment(credential)
+    }
+
+    /// Pairs this Client device with a self-hosted Hub using manually entered Hub URL + one-time `client` enroll code.
+    @discardableResult
+    public func enrollHub(
+        hubURL: URL,
+        code: String,
+        deviceName: String,
+        deviceId: String? = nil
+    ) async throws -> HubCredential {
+        guard let client = enrollmentClient else {
+            throw KotoCoreError.hubNotConfigured("HubEnrollmentClient is not configured on KotoStore")
+        }
+        let trimmedCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedCode.isEmpty else {
+            throw KotoCoreError.invalidEnrollURI("Enrollment code must not be empty")
+        }
+        try HubEnrollmentClient.validateHubHTTPURL(hubURL)
+        let uri = KotoEnrollURI(hubURL: hubURL, code: trimmedCode, role: .client)
+        let credential = try await client.enroll(
+            uri,
+            deviceName: deviceName,
+            deviceId: deviceId
+        )
+        return await completeHubEnrollment(credential)
+    }
+
+    private func completeHubEnrollment(_ credential: HubCredential) async -> HubCredential {
         hubCredential = credential
         hubIncompatibleError = nil
         await attachmentClient.setHubEndpoint(credential.attachmentEndpoint)
@@ -129,12 +158,78 @@ extension KotoStore {
         machineId: String? = nil
     ) async throws -> KotoHubSessionDiffSummaryResult {
         let hub = try requireConnectedHubRouter()
-        return try await hub.fetchSessionDiffSummary(
+        let result = try await hub.fetchSessionDiffSummary(
             KotoHubSessionDiffSummaryParams(
                 sessionId: sessionId,
                 machineId: machineId ?? sessionsById[sessionId]?.machineId
             )
         )
+        if let summary = result.summary {
+            remoteIndexedDiffSummariesBySessionId[sessionId] = summary
+        }
+        return result
+    }
+
+    // MARK: - Cross-Machine Handoff Preview & Execute
+
+    public func previewCrossMachineHandoff(
+        sourceSessionId: String,
+        sourceMachineId: String? = nil
+    ) async throws -> KotoHubSessionHandoffPreviewResult {
+        let hub = try requireConnectedHubRouter()
+        return try await hub.previewCrossMachineHandoff(
+            KotoHubSessionHandoffPreviewParams(
+                sourceSessionId: sourceSessionId,
+                sourceMachineId: sourceMachineId ?? sessionsById[sourceSessionId]?.machineId
+            )
+        )
+    }
+
+    @discardableResult
+    public func executeCrossMachineHandoff(
+        sourceSessionId: String,
+        sourceMachineId: String? = nil,
+        targetMachineId: String,
+        targetProjectId: String,
+        targetHarnessId: KotoHarnessId,
+        title: String? = nil,
+        runtimeMode: KotoRuntimeMode? = nil,
+        interactionMode: KotoInteractionMode? = nil,
+        model: String? = nil,
+        thinkingLevel: String? = nil,
+        origin: KotoSessionOrigin? = nil,
+        worktreeId: String? = nil,
+        createWorktree: KotoSessionCreateWorktreeSpec? = nil,
+        useMainWorkspace: Bool? = nil,
+        note: String? = nil,
+        autoStartTurn: Bool? = nil,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoHubSessionHandoffResult {
+        let hub = try requireConnectedHubRouter()
+        let result = try await hub.executeCrossMachineHandoff(
+            KotoHubSessionHandoffParams(
+                sourceSessionId: sourceSessionId,
+                sourceMachineId: sourceMachineId ?? sessionsById[sourceSessionId]?.machineId,
+                targetMachineId: targetMachineId,
+                targetProjectId: targetProjectId,
+                targetHarnessId: targetHarnessId,
+                title: title,
+                runtimeMode: runtimeMode,
+                interactionMode: interactionMode,
+                model: model,
+                thinkingLevel: thinkingLevel,
+                origin: origin,
+                worktreeId: worktreeId,
+                createWorktree: createWorktree,
+                useMainWorkspace: useMainWorkspace,
+                note: note,
+                autoStartTurn: autoStartTurn
+            ),
+            clientActionId: clientActionId
+        )
+        sessionsById[result.session.sessionId] = result.session
+        try? cache?.upsertSession(result.session)
+        return result
     }
 
     public func readProjectFile(
@@ -620,6 +715,11 @@ extension KotoStore {
             KotoHubSessionTranscriptParams(sessionId: sessionId, machineId: machineId)
         )
         applyRemoteIndexedTranscript(transcriptResult)
+        if let diffResult = try? await hubRouter.fetchSessionDiffSummary(
+            KotoHubSessionDiffSummaryParams(sessionId: sessionId, machineId: machineId)
+        ), let summary = diffResult.summary {
+            remoteIndexedDiffSummariesBySessionId[sessionId] = summary
+        }
     }
 
     internal func refreshRemoteSessionTranscriptIfConnected(sessionId: String, machineId: String) {
@@ -726,6 +826,7 @@ extension KotoStore {
             sessionsById.removeValue(forKey: sessionId)
             sessionDetailsById.removeValue(forKey: sessionId)
             diffSummariesBySessionId.removeValue(forKey: sessionId)
+            remoteIndexedDiffSummariesBySessionId.removeValue(forKey: sessionId)
         }
         for (worktreeId, worktree) in worktreesById where worktree.machineId != localId {
             worktreesById.removeValue(forKey: worktreeId)

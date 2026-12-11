@@ -101,7 +101,12 @@ export function isWorktreeProxyMethod(method: string, params?: JsonObject): bool
   if (method === "worktree.create") {
     return true;
   }
-  if ((method === "session.create" || method === "session.handoff") && params !== undefined) {
+  if (
+    (method === "session.create" ||
+      method === "session.handoff" ||
+      method === "session.handoff.receive") &&
+    params !== undefined
+  ) {
     return params.createWorktree !== undefined && params.createWorktree !== null;
   }
   return false;

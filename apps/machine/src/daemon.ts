@@ -59,6 +59,7 @@ import {
   sessionGitCommitPushParamsSchema,
   sessionGitFileActionParamsSchema,
   sessionHandoffParamsSchema,
+  sessionHandoffReceiveParamsSchema,
   sessionListParamsSchema,
   sessionListResultSchema,
   sessionPromptParamsSchema,
@@ -1404,6 +1405,26 @@ export class MachineDaemon {
             );
           }
           return (await this.sessions.handoffSession(
+            parsed.data,
+            clientActionId,
+          )) as unknown as JsonObject;
+        }
+
+        case "session.handoff.receive": {
+          this.assertAcceptingMutations();
+          const clientActionId = this.requireClientActionId(req);
+          if (this.sessions === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Session manager is not initialized", true),
+            );
+          }
+          const parsed = sessionHandoffReceiveParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return (await this.sessions.receiveCrossMachineHandoff(
             parsed.data,
             clientActionId,
           )) as unknown as JsonObject;

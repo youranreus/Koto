@@ -34,6 +34,8 @@ import {
   hubResyncRequiredPayloadSchema,
   hubSearchParamsSchema,
   hubSessionDiffSummaryParamsSchema,
+  hubSessionHandoffParamsSchema,
+  hubSessionHandoffPreviewParamsSchema,
   hubSessionsListParamsSchema,
   hubSessionTranscriptParamsSchema,
   hubStateSchema,
@@ -92,6 +94,7 @@ import {
   type HubInternalLoopbackInfo,
   HubInternalLoopbackServer,
 } from "./context/internal-loopback-server.ts";
+import { CrossMachineHandoffOrchestrator } from "./handoff.ts";
 import { HermesSidecarService } from "./hermes/sidecar-service.ts";
 import {
   isForbiddenRemoteRpcMethod,
@@ -109,6 +112,7 @@ export const HUB_DAEMON_CAPABILITIES = [
   "machine-sync",
   "fts5-search",
   "cross-machine-proxy",
+  "cross-machine-handoff",
   "attachments",
   "mind-sessions",
   "mind-settings",
@@ -293,6 +297,7 @@ export class HubDaemon {
   >();
 
   private store: HubStore | null = null;
+  private handoffOrchestrator: CrossMachineHandoffOrchestrator | null = null;
   private attachmentManager: HubAttachmentManager | null = null;
   private internalLoopbackServer: HubInternalLoopbackServer | null = null;
   private hermesService: HermesSidecarService | null = null;
@@ -485,6 +490,26 @@ export class HubDaemon {
           : {}),
       });
       this.store.markAllMachinesOfflineOnBoot(this.now());
+
+      this.handoffOrchestrator = new CrossMachineHandoffOrchestrator({
+        store: this.store,
+        proxyRouter: this.proxyRouter,
+        now: this.now,
+        onSessionCreated: (session) => {
+          if (this.store === null || this.status === "offline") {
+            return;
+          }
+          try {
+            this.publishEvent(
+              "session.created",
+              { session: session as unknown as JsonObject },
+              { machineId: session.machineId },
+            );
+          } catch {
+            // Non-fatal during shutdown
+          }
+        },
+      });
 
       this.attachmentManager = new HubAttachmentManager({
         store: this.store,
@@ -868,6 +893,7 @@ export class HubDaemon {
       this.attachmentManager = null;
     }
 
+    this.handoffOrchestrator = null;
     if (this.store !== null) {
       const store = this.store;
       this.store = null;
@@ -1654,6 +1680,42 @@ export class HubDaemon {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(hubSessionDiffSummaryParamsSchema, req.params, req.method);
         return this.store.getSessionDiffSummary(params) as unknown as JsonObject;
+      }
+
+      case "hub.session.handoff.preview": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(hubSessionHandoffPreviewParamsSchema, req.params, req.method);
+        if (this.handoffOrchestrator === null) {
+          throw new KotoTransportError(
+            createKotoError(
+              "internal_error",
+              "Cross-Machine Handoff orchestrator is not initialized",
+              true,
+            ),
+          );
+        }
+        return (await this.handoffOrchestrator.preview(params)) as unknown as JsonObject;
+      }
+
+      case "hub.session.handoff": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(hubSessionHandoffParamsSchema, req.params, req.method);
+        if (this.handoffOrchestrator === null) {
+          throw new KotoTransportError(
+            createKotoError(
+              "internal_error",
+              "Cross-Machine Handoff orchestrator is not initialized",
+              true,
+            ),
+          );
+        }
+        const orchestrator = this.handoffOrchestrator;
+        return await this.executeWithClientActionIdempotency(
+          device.deviceId,
+          req,
+          async () =>
+            (await orchestrator.execute(params, req.clientActionId)) as unknown as JsonObject,
+        );
       }
 
       case "hub.machine.proxy": {

@@ -445,3 +445,36 @@ public enum TransientNotice: Sendable, Equatable {
         }
     }
 }
+
+/// Ranked target Project recommendation for cross-Machine / cross-Harness Handoff UI.
+public struct HandoffTargetProjectRecommendation: Sendable, Equatable, Identifiable {
+    public let project: KotoProject
+    public let machine: KotoMachineState?
+    public let isSameRepoIdentity: Bool
+    public let isCrossMachine: Bool
+    public let isTargetOnline: Bool
+
+    public var id: String { project.projectId }
+
+    public init(
+        project: KotoProject,
+        machine: KotoMachineState?,
+        isSameRepoIdentity: Bool,
+        isCrossMachine: Bool,
+        isTargetOnline: Bool
+    ) {
+        self.project = project
+        self.machine = machine
+        self.isSameRepoIdentity = isSameRepoIdentity
+        self.isCrossMachine = isCrossMachine
+        self.isTargetOnline = isTargetOnline
+    }
+
+    public var sortRank: Int {
+        guard isTargetOnline else { return 4 }
+        if isSameRepoIdentity && isCrossMachine { return 0 }
+        if isSameRepoIdentity { return 1 }
+        if isCrossMachine { return 2 }
+        return 3
+    }
+}

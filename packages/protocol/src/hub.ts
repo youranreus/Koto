@@ -1,14 +1,20 @@
 import { z } from "zod";
-import { resyncReasonSchema } from "./enums.ts";
+import { interactionModeSchema, resyncReasonSchema, runtimeModeSchema } from "./enums.ts";
 import { eventFrameSchema } from "./frames.ts";
+import { harnessIdSchema } from "./harness.ts";
 import { jsonObjectSchema } from "./json.ts";
 import { machineStateSchema, machineStatusSchema, projectSchema } from "./machine.ts";
 import {
   codingSessionSchema,
   codingSessionStatusSchema,
+  handoffBriefSchema,
+  handoffWorkspaceSummarySchema,
   sessionDiffFileSummarySchema,
+  sessionOriginSchema,
+  sessionTurnSchema,
 } from "./session.ts";
 import { enrollRoleSchema } from "./uri.ts";
+import { sessionCreateWorktreeSpecSchema } from "./worktree.ts";
 
 const nonEmptyString = z.string().min(1);
 const isoTimestamp = z.iso.datetime();
@@ -405,3 +411,56 @@ export const hubMachineProxyParamsSchema = z.object({
   params: jsonObjectSchema.optional(),
 });
 export type HubMachineProxyParams = z.infer<typeof hubMachineProxyParamsSchema>;
+
+export const hubSessionHandoffPreviewParamsSchema = z.object({
+  sourceSessionId: nonEmptyString,
+  sourceMachineId: nonEmptyString.optional(),
+});
+export type HubSessionHandoffPreviewParams = z.infer<typeof hubSessionHandoffPreviewParamsSchema>;
+
+export const hubSessionHandoffPreviewResultSchema = z.object({
+  sourceSession: codingSessionSchema,
+  sourceMachine: machineStateSchema,
+  sourceProject: projectSchema.optional(),
+  sourceMachineOnline: z.boolean(),
+  workspaceVerified: z.boolean(),
+  workspace: handoffWorkspaceSummarySchema,
+  hasUncommittedChanges: z.boolean(),
+  hasUnpushedCommits: z.boolean(),
+  warnings: z.array(nonEmptyString),
+  recommendedTargetProjects: z.array(projectSchema),
+  generatedAt: isoTimestamp,
+});
+export type HubSessionHandoffPreviewResult = z.infer<typeof hubSessionHandoffPreviewResultSchema>;
+
+export const hubSessionHandoffParamsSchema = z.object({
+  sourceSessionId: nonEmptyString,
+  sourceMachineId: nonEmptyString.optional(),
+  targetMachineId: nonEmptyString,
+  targetProjectId: nonEmptyString,
+  targetHarnessId: harnessIdSchema,
+  title: nonEmptyString.optional(),
+  runtimeMode: runtimeModeSchema.optional(),
+  interactionMode: interactionModeSchema.optional(),
+  model: nonEmptyString.optional(),
+  thinkingLevel: nonEmptyString.optional(),
+  origin: sessionOriginSchema.optional(),
+  worktreeId: nonEmptyString.optional(),
+  createWorktree: sessionCreateWorktreeSpecSchema.optional(),
+  useMainWorkspace: z.boolean().optional(),
+  note: z.string().optional(),
+  autoStartTurn: z.boolean().optional(),
+});
+export type HubSessionHandoffParams = z.infer<typeof hubSessionHandoffParamsSchema>;
+
+export const hubSessionHandoffResultSchema = z.object({
+  session: codingSessionSchema,
+  brief: handoffBriefSchema,
+  turn: sessionTurnSchema.optional(),
+  sourceMachineOnline: z.boolean(),
+  workspaceVerified: z.boolean(),
+  warnings: z.array(nonEmptyString),
+  hubEpochId: nonEmptyString,
+  hubSeq: nonNegativeInt,
+});
+export type HubSessionHandoffResult = z.infer<typeof hubSessionHandoffResultSchema>;

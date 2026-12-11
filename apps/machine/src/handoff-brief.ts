@@ -24,6 +24,10 @@ export interface BuildHandoffBriefInput {
   readonly targetHarnessId: HarnessId;
   readonly targetCwd: string;
   readonly targetBranch?: string;
+  readonly sourceMachineId?: string;
+  readonly sourceMachineName?: string;
+  readonly targetMachineId?: string;
+  readonly targetMachineName?: string;
   readonly note?: string;
   readonly generatedAt?: string;
 }
@@ -131,18 +135,38 @@ export function renderHandoffPrompt(input: {
   readonly targetHarnessId: HarnessId;
   readonly targetCwd: string;
   readonly targetBranch?: string;
+  readonly sourceMachineId?: string;
+  readonly sourceMachineName?: string;
+  readonly targetMachineId?: string;
+  readonly targetMachineName?: string;
   readonly workspace: HandoffWorkspaceSummary;
   readonly recentTranscript: readonly HandoffTranscriptEntry[];
   readonly note?: string;
 }): string {
   const sections: string[] = [];
+  const isCrossMachine =
+    input.sourceMachineId !== undefined &&
+    input.targetMachineId !== undefined &&
+    input.sourceMachineId !== input.targetMachineId;
 
   sections.push(
     [
       "# Structured Handoff Brief",
       "",
-      `You are continuing work handed off from a prior Koto Coding Session.`,
+      isCrossMachine
+        ? `You are continuing work handed off from another Machine's Koto Coding Session.`
+        : `You are continuing work handed off from a prior Koto Coding Session.`,
       `- **Source Session**: ${input.sourceSession.title} (\`${input.sourceSession.sessionId}\`)`,
+      ...(input.sourceMachineId !== undefined
+        ? [
+            `- **Source Machine**: ${input.sourceMachineName ?? input.sourceMachineId} (\`${input.sourceMachineId}\`)`,
+          ]
+        : []),
+      ...(input.targetMachineId !== undefined
+        ? [
+            `- **Target Machine**: ${input.targetMachineName ?? input.targetMachineId} (\`${input.targetMachineId}\`)`,
+          ]
+        : []),
       `- **Source Harness**: ${harnessDisplayName(input.sourceSession.harnessId)} (\`${input.sourceSession.harnessId}\`)`,
       `- **Target Harness**: ${harnessDisplayName(input.targetHarnessId)} (\`${input.targetHarnessId}\`)`,
       `- **Source Working Directory**: \`${input.sourceSession.cwd}\``,
@@ -158,17 +182,33 @@ export function renderHandoffPrompt(input: {
 
   // Workspace status & uncommitted changes
   const wsLines: string[] = ["## Workspace & Git Status"];
+  if (
+    input.workspace.workspaceVerified === false ||
+    input.workspace.sourceMachineOnline === false
+  ) {
+    wsLines.push(
+      "- **WARNING (Source Machine Offline / Unverified Workspace)**: The source Machine was offline when this handoff was created, so live uncommitted changes and unpushed commits could NOT be verified. Context below is built from Hub's persisted transcript and compact Diff summary.",
+    );
+  }
   if (!input.workspace.isGitRepository) {
     wsLines.push("- Not a Git repository.");
   } else {
     wsLines.push(`- **Branch**: \`${input.workspace.branch ?? "(detached HEAD)"}\``);
     wsLines.push(
       input.workspace.isDirty
-        ? `- **Uncommitted Changes**: YES (${input.workspace.changedFilesCount} file(s))`
+        ? `- **Uncommitted Changes**: YES (${input.workspace.changedFilesCount} file(s))${
+            isCrossMachine ? " — NOT automatically synced to target Machine" : ""
+          }`
         : "- **Uncommitted Changes**: Clean working tree",
     );
     if (input.workspace.unpushedCommitCount !== undefined) {
-      wsLines.push(`- **Unpushed Commits**: ${input.workspace.unpushedCommitCount}`);
+      wsLines.push(
+        `- **Unpushed Commits**: ${input.workspace.unpushedCommitCount}${
+          isCrossMachine && input.workspace.unpushedCommitCount > 0
+            ? " — may not yet be pushed to remote or available on target Machine"
+            : ""
+        }`,
+      );
     }
     if (input.workspace.dirtySummary) {
       wsLines.push("", "```text", input.workspace.dirtySummary, "```");
@@ -217,11 +257,20 @@ export function buildHandoffBrief(input: BuildHandoffBriefInput): HandoffBrief {
   };
 
   const trimmedNote = input.note?.trim();
+  const sourceMachineId = input.sourceMachineId ?? input.sourceSession.machineId;
   const renderedPrompt = renderHandoffPrompt({
     sourceSession: input.sourceSession,
     targetHarnessId: input.targetHarnessId,
     targetCwd: input.targetCwd,
     ...(input.targetBranch !== undefined ? { targetBranch: input.targetBranch } : {}),
+    sourceMachineId,
+    ...(input.sourceMachineName !== undefined
+      ? { sourceMachineName: input.sourceMachineName }
+      : {}),
+    ...(input.targetMachineId !== undefined ? { targetMachineId: input.targetMachineId } : {}),
+    ...(input.targetMachineName !== undefined
+      ? { targetMachineName: input.targetMachineName }
+      : {}),
     workspace,
     recentTranscript: entries,
     ...(trimmedNote && trimmedNote.length > 0 ? { note: trimmedNote } : {}),
@@ -229,6 +278,14 @@ export function buildHandoffBrief(input: BuildHandoffBriefInput): HandoffBrief {
 
   return handoffBriefSchema.parse({
     sourceSessionId: input.sourceSession.sessionId,
+    sourceMachineId,
+    ...(input.sourceMachineName !== undefined
+      ? { sourceMachineName: input.sourceMachineName }
+      : {}),
+    ...(input.targetMachineId !== undefined ? { targetMachineId: input.targetMachineId } : {}),
+    ...(input.targetMachineName !== undefined
+      ? { targetMachineName: input.targetMachineName }
+      : {}),
     sourceHarnessId: input.sourceSession.harnessId,
     sourceTitle: input.sourceSession.title,
     sourceProjectId: input.sourceSession.projectId,

@@ -17,7 +17,9 @@ struct KotoMacWorkbenchView: View {
                     KotoSessionCanvasView(model: model)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                    if model.isTerminalDrawerOpen, let session = model.selectedSession {
+                    if model.isTerminalDrawerOpen,
+                       model.canShowTerminalForSelectedSession,
+                       let session = model.selectedSession {
                         KotoTerminalDrawerView(model: model, session: session)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }

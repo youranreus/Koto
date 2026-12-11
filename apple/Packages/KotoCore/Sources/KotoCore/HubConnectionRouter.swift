@@ -94,6 +94,7 @@ public struct HubConnectionRouterConfiguration: Sendable, Equatable {
             "exclude-machine-ids",
             "fts5-search",
             "cross-machine-proxy",
+            "cross-machine-handoff",
             "attachments",
             "mind-sessions",
             "mind-settings",
@@ -419,6 +420,27 @@ public actor HubConnectionRouter {
         _ params: KotoHubSessionDiffSummaryParams
     ) async throws -> KotoHubSessionDiffSummaryResult {
         try await sendRequest(method: "hub.session.diff_summary", params: params)
+    }
+
+    public func previewCrossMachineHandoff(
+        _ params: KotoHubSessionHandoffPreviewParams
+    ) async throws -> KotoHubSessionHandoffPreviewResult {
+        try await sendRequest(method: "hub.session.handoff.preview", params: params)
+    }
+
+    public func executeCrossMachineHandoff(
+        _ params: KotoHubSessionHandoffParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoHubSessionHandoffResult {
+        let timeout: Duration = params.createWorktree != nil
+            ? configuration.worktreeRPCTimeout
+            : max(configuration.defaultRPCTimeout, .seconds(30))
+        return try await sendRequest(
+            method: "hub.session.handoff",
+            params: params,
+            clientActionId: clientActionId,
+            timeout: timeout
+        )
     }
 
     // MARK: - Cross-Machine Proxy RPC

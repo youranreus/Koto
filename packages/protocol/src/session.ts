@@ -132,6 +132,8 @@ export type SessionEphemeralEventType = z.infer<typeof sessionEphemeralEventType
 
 export const handoffSourceSummarySchema = z.object({
   sessionId: nonEmptyString,
+  machineId: nonEmptyString.optional(),
+  machineName: nonEmptyString.optional(),
   harnessId: harnessIdSchema,
   title: nonEmptyString,
   projectId: nonEmptyString,
@@ -399,6 +401,8 @@ export const handoffWorkspaceSummarySchema = z.object({
   dirtySummary: z.string().optional(),
   unpushedCommitCount: nonNegativeInt.optional(),
   diffFiles: z.array(sessionDiffFileSummarySchema).optional(),
+  sourceMachineOnline: z.boolean().optional(),
+  workspaceVerified: z.boolean().optional(),
 });
 export type HandoffWorkspaceSummary = z.infer<typeof handoffWorkspaceSummarySchema>;
 
@@ -412,6 +416,10 @@ export type HandoffTranscriptEntry = z.infer<typeof handoffTranscriptEntrySchema
 
 export const handoffBriefSchema = z.object({
   sourceSessionId: nonEmptyString,
+  sourceMachineId: nonEmptyString.optional(),
+  sourceMachineName: nonEmptyString.optional(),
+  targetMachineId: nonEmptyString.optional(),
+  targetMachineName: nonEmptyString.optional(),
   sourceHarnessId: harnessIdSchema,
   sourceTitle: nonEmptyString,
   sourceProjectId: nonEmptyString,
@@ -685,6 +693,24 @@ export const sessionHandoffResultSchema = z.object({
   sessionSeq: nonNegativeInt,
 });
 export type SessionHandoffResult = z.infer<typeof sessionHandoffResultSchema>;
+
+export const sessionHandoffReceiveParamsSchema = z.object({
+  targetProjectId: nonEmptyString,
+  targetHarnessId: harnessIdSchema,
+  handoffSource: handoffSourceSummarySchema,
+  brief: handoffBriefSchema,
+  title: nonEmptyString.optional(),
+  runtimeMode: runtimeModeSchema.optional(),
+  interactionMode: interactionModeSchema.optional(),
+  model: nonEmptyString.optional(),
+  thinkingLevel: nonEmptyString.optional(),
+  origin: sessionOriginSchema.optional(),
+  worktreeId: nonEmptyString.optional(),
+  createWorktree: sessionCreateWorktreeSpecSchema.optional(),
+  useMainWorkspace: z.boolean().optional(),
+  autoStartTurn: z.boolean().optional(),
+});
+export type SessionHandoffReceiveParams = z.infer<typeof sessionHandoffReceiveParamsSchema>;
 
 export const sessionSettleParamsSchema = z.object({
   sessionId: nonEmptyString,

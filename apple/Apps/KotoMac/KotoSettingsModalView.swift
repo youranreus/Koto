@@ -114,18 +114,30 @@ struct KotoSettingsModalView: View {
             for: model.store.connectionState,
             machineName: model.store.machine?.name
         )
+        let hubInfo = KotoHubConnectionPresentation.summary(for: model.store.hubConnectionState)
         let readyCount = model.readyEnabledHarnessCount
         let totalCount = model.orderedHarnessEntries.count
 
-        return VStack(alignment: .leading, spacing: 3) {
+        return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Circle()
                     .fill(machineInfo.color)
                     .frame(width: 6.5, height: 6.5)
-                Text(machineInfo.stateLabel)
+                Text("本机 · \(machineInfo.stateLabel)")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     .lineLimit(1)
+            }
+            if model.store.isHubConfigured {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(hubInfo.tint)
+                        .frame(width: 6.5, height: 6.5)
+                    Text("Hub · \(hubInfo.label)")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                        .lineLimit(1)
+                }
             }
             Text("\(readyCount) / \(totalCount) 个已就绪")
                 .font(.system(size: 10.5))
@@ -156,6 +168,8 @@ struct KotoSettingsModalView: View {
                     switch model.selectedSettingsTab {
                     case .harness:
                         harnessTabContent
+                    case .hub:
+                        hubTabContent
                     case .general:
                         generalTabContent
                     case .project:
@@ -181,10 +195,18 @@ struct KotoSettingsModalView: View {
             if model.selectedSettingsTab == .harness {
                 KotoPlainRefreshIconButton(
                     isRefreshing: model.isRefreshingAllHarnesses,
-                    isDisabled: model.store.isReadOnly || model.isRefreshingAllHarnesses,
+                    isDisabled: model.store.isLocalMachineReadOnly || model.isRefreshingAllHarnesses,
                     helpText: "刷新全部智能体提供商"
                 ) {
                     model.refreshAllHarnesses()
+                }
+            } else if model.selectedSettingsTab == .hub && model.store.isHubConfigured {
+                KotoPlainRefreshIconButton(
+                    isRefreshing: false,
+                    isDisabled: false,
+                    helpText: "刷新 Hub 与远端设备状态"
+                ) {
+                    model.reconnectHubFromSettings()
                 }
             } else if model.selectedSettingsTab == .project && !model.store.projects.isEmpty {
                 Button {
@@ -201,12 +223,12 @@ struct KotoSettingsModalView: View {
                     .padding(.vertical, 5.5)
                     .background(
                         RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                            .fill(model.store.isReadOnly ? KotoDesignTokens.Colors.textTertiary.opacity(0.4) : KotoDesignTokens.accentColor)
+                            .fill(model.store.isLocalMachineReadOnly ? KotoDesignTokens.Colors.textTertiary.opacity(0.4) : KotoDesignTokens.accentColor)
                     )
                 }
                 .buttonStyle(.plain)
-                .disabled(model.store.isReadOnly)
-                .kotoPointerCursor(!model.store.isReadOnly)
+                .disabled(model.store.isLocalMachineReadOnly)
+                .kotoPointerCursor(!model.store.isLocalMachineReadOnly)
             }
         }
     }
@@ -286,7 +308,7 @@ struct KotoSettingsModalView: View {
 
                     KotoPlainRefreshIconButton(
                         isRefreshing: isProbing,
-                        isDisabled: model.store.isReadOnly || isProbing,
+                        isDisabled: model.store.isLocalMachineReadOnly || isProbing,
                         helpText: "刷新 \(entry.displayName) 状态"
                     ) {
                         model.refreshSingleHarness(entry.harnessId)
@@ -296,7 +318,7 @@ struct KotoSettingsModalView: View {
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .controlSize(.small)
-                        .disabled(model.store.isReadOnly || isUpdating)
+                        .disabled(model.store.isLocalMachineReadOnly || isUpdating)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 11)
@@ -304,9 +326,9 @@ struct KotoSettingsModalView: View {
                 // Ready state: Default Model + Default Thinking Level rows
                 if entry.status == .ready {
                     settingsHairline
-                    harnessModelRow(entry, isDisabled: model.store.isReadOnly || !entry.enabled || isUpdating)
+                    harnessModelRow(entry, isDisabled: model.store.isLocalMachineReadOnly || !entry.enabled || isUpdating)
                     settingsHairline
-                    harnessThinkingRow(entry, isDisabled: model.store.isReadOnly || !entry.enabled || isUpdating)
+                    harnessThinkingRow(entry, isDisabled: model.store.isLocalMachineReadOnly || !entry.enabled || isUpdating)
                 } else if probeInfo.showsCommandHelper, let command = probeInfo.recommendedCommand {
                     // Not installed / Not authenticated / Error command helper bar
                     KotoHarnessCommandHelperBar(
@@ -498,7 +520,7 @@ struct KotoSettingsModalView: View {
                     RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
                         .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
                 )
-                .disabled(model.store.isReadOnly || isUpdating)
+                .disabled(model.store.isLocalMachineReadOnly || isUpdating)
                 .onSubmit {
                     Task {
                         _ = await model.saveHarnessCliPath(entry.harnessId, cliPath: binding.wrappedValue)
@@ -518,13 +540,13 @@ struct KotoSettingsModalView: View {
                 .background(
                     RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
                         .fill(
-                            (model.store.isReadOnly || isUpdating)
+                            (model.store.isLocalMachineReadOnly || isUpdating)
                                 ? KotoDesignTokens.Colors.textTertiary.opacity(0.4)
                                 : KotoDesignTokens.accentColor
                         )
                 )
-                .disabled(model.store.isReadOnly || isUpdating)
-                .kotoPointerCursor(!model.store.isReadOnly && !isUpdating)
+                .disabled(model.store.isLocalMachineReadOnly || isUpdating)
+                .kotoPointerCursor(!model.store.isLocalMachineReadOnly && !isUpdating)
 
                 if let existingPath = entry.cliPath, !existingPath.isEmpty {
                     Button("清除") {
@@ -540,8 +562,8 @@ struct KotoSettingsModalView: View {
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 5)
-                    .disabled(model.store.isReadOnly || isUpdating)
-                    .kotoPointerCursor(!model.store.isReadOnly && !isUpdating)
+                    .disabled(model.store.isLocalMachineReadOnly || isUpdating)
+                    .kotoPointerCursor(!model.store.isLocalMachineReadOnly && !isUpdating)
                 }
             }
 
@@ -623,7 +645,639 @@ struct KotoSettingsModalView: View {
         return parts.isEmpty ? "等待配置" : parts.joined(separator: " · ")
     }
 
-    // MARK: - Tab 2: General (Editor Preference + ADR-0005 Read-Only Ceiling + Reopen Onboarding)
+    // MARK: - Tab 2: Hub Pairing, Connected Machines & In-App Machine Enroll Issuance
+
+    private var hubTabContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if model.store.isHubConfigured {
+                hubPairedStatusCard
+                hubConnectedMachinesSection
+                hubIssueMachineEnrollSection
+            } else {
+                hubUnpairedEnrollSection
+            }
+        }
+    }
+
+    private var hubUnpairedEnrollSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader("连接自建 Koto Hub")
+
+            KotoSettingsCard {
+                VStack(alignment: .leading, spacing: 0) {
+                    // Header description + mode segmented pills
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: "network")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(KotoDesignTokens.accentColor)
+                                .frame(width: 28, height: 28)
+                                .background(
+                                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                                        .fill(KotoDesignTokens.accentColor.opacity(0.12))
+                                )
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("尚未配对 Hub（当前为纯本机模式）")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                                Text("在自建 VPS 上运行 `koto-hub enroll issue --role client` 获取一次性配对 URI 或配对码，即可将本机与远端 Machine 统一纳入工作台。")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+
+                        HStack(spacing: 4) {
+                            ForEach(HubPairingInputMode.allCases) { mode in
+                                let isSelected = model.hubPairingMode == mode
+                                Button {
+                                    model.hubPairingMode = mode
+                                    model.settingsErrorMessage = nil
+                                } label: {
+                                    Text(mode.label)
+                                        .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                                        .foregroundStyle(isSelected ? KotoDesignTokens.Colors.textPrimary : KotoDesignTokens.Colors.textSecondary)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 4.5)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                                                .fill(isSelected ? KotoDesignTokens.Colors.surfaceSelected : Color.clear)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .kotoPointerCursor()
+                            }
+                        }
+                        .padding(3)
+                        .background(
+                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                                .fill(KotoDesignTokens.Colors.surfaceSubtle)
+                        )
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+
+                    settingsHairline
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        if model.hubPairingMode == .uri {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("配对 URI（koto://enroll?...）")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                                TextField(
+                                    "koto://enroll?hub=https%3A%2F%2Fhub.example.com&code=...&role=client",
+                                    text: $model.hubEnrollURIInput
+                                )
+                                .textFieldStyle(.plain)
+                                .font(KotoDesignTokens.Typography.monoCaption)
+                                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 6.5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                                        .fill(KotoDesignTokens.Colors.sidebarBackground)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                                        .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
+                                )
+                                .onSubmit {
+                                    model.enrollHubFromSettings()
+                                }
+                            }
+                        } else {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Hub 地址")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                                TextField("https://hub.example.com", text: $model.hubManualURLInput)
+                                    .textFieldStyle(.plain)
+                                    .font(KotoDesignTokens.Typography.monoCaption)
+                                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 6.5)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                                            .fill(KotoDesignTokens.Colors.sidebarBackground)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                                            .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
+                                    )
+                            }
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("一次性 Client 配对码")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                                TextField("粘贴 10 分钟内有效的一次性配对码", text: $model.hubManualCodeInput)
+                                    .textFieldStyle(.plain)
+                                    .font(KotoDesignTokens.Typography.monoCaption)
+                                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 6.5)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                                            .fill(KotoDesignTokens.Colors.sidebarBackground)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                                            .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
+                                    )
+                                    .onSubmit {
+                                        model.enrollHubFromSettings()
+                                    }
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("本设备名称")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                            TextField("MacBook Pro", text: $model.hubDeviceNameInput)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 12))
+                                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 6)
+                                .background(
+                                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                                        .fill(KotoDesignTokens.Colors.sidebarBackground)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                                        .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
+                                )
+                        }
+
+                        HStack(spacing: 10) {
+                            Button {
+                                model.enrollHubFromSettings()
+                            } label: {
+                                HStack(spacing: 6) {
+                                    if model.isEnrollingHub {
+                                        ProgressView()
+                                            .controlSize(.mini)
+                                            .tint(.white)
+                                    }
+                                    Text(model.isEnrollingHub ? "正在配对…" : "配对并连接 Hub")
+                                        .font(.system(size: 12, weight: .semibold))
+                                }
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 6.5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                                        .fill(model.isEnrollingHub ? KotoDesignTokens.accentColor.opacity(0.6) : KotoDesignTokens.accentColor)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(model.isEnrollingHub)
+                            .kotoPointerCursor(!model.isEnrollingHub)
+
+                            Text("凭证独立存储于本机钥匙串（不经 iCloud 同步）")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                        }
+                        .padding(.top, 2)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                }
+            }
+        }
+    }
+
+    private var hubPairedStatusCard: some View {
+        let summary = KotoHubConnectionPresentation.summary(for: model.store.hubConnectionState)
+        let credential = model.store.hubCredential
+
+        return VStack(alignment: .leading, spacing: 8) {
+            sectionHeader("Hub 连接状态")
+
+            KotoSettingsCard {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 10) {
+                        Circle()
+                            .fill(summary.tint)
+                            .frame(width: 9, height: 9)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text("自建 Hub")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+
+                                Text(summary.label)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(summary.tint)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background(
+                                        Capsule().fill(summary.tint.opacity(0.14))
+                                    )
+                            }
+
+                            Text(credential?.hubUrl ?? summary.detail ?? "—")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+
+                            if let detail = summary.detail, detail != credential?.hubUrl {
+                                Text(detail)
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                                    .lineLimit(2)
+                            }
+                        }
+
+                        Spacer(minLength: 8)
+
+                        if !summary.isConnected {
+                            Button("重连") {
+                                model.reconnectHubFromSettings()
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(
+                                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                                    .fill(KotoDesignTokens.Colors.surfaceElevated)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                                    .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
+                            )
+                            .kotoPointerCursor()
+                        }
+
+                        Button {
+                            model.isConfirmingHubUnpair = true
+                        } label: {
+                            Text("解除配对")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                                        .fill(KotoDesignTokens.Colors.statusDanger.opacity(0.10))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(model.isUnpairingHub)
+                        .kotoPointerCursor(!model.isUnpairingHub)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+
+                    if let credential {
+                        settingsHairline
+                        HStack(spacing: 14) {
+                            Text("Device ID: \(credential.deviceId)")
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer(minLength: 4)
+                            if let hubState = model.store.hubState {
+                                Text("在线 Machine: \(hubState.connectedMachineCount) · 在线 Client: \(hubState.connectedClientCount)")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                    }
+
+                    if model.isConfirmingHubUnpair {
+                        settingsHairline
+                        HStack(spacing: 10) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                            Text("确认解除与 Hub 的配对？本机钥匙串凭证与远端缓存将被清除，本机回环 ADE 不受影响。")
+                                .font(.system(size: 11))
+                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 4)
+                            Button("取消") {
+                                model.isConfirmingHubUnpair = false
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .kotoPointerCursor()
+
+                            Button(model.isUnpairingHub ? "解除中…" : "确认解除") {
+                                model.unpairHubFromSettings()
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
+                                    .fill(KotoDesignTokens.Colors.statusDanger)
+                            )
+                            .disabled(model.isUnpairingHub)
+                            .kotoPointerCursor(!model.isUnpairingHub)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(KotoDesignTokens.Colors.statusDanger.opacity(0.06))
+                    }
+                }
+            }
+        }
+    }
+
+    private var hubConnectedMachinesSection: some View {
+        let machines = model.store.machines
+
+        return VStack(alignment: .leading, spacing: 8) {
+            sectionHeader("已接入 Machine（\(machines.count)）")
+
+            KotoSettingsCard {
+                if machines.isEmpty {
+                    Text("暂未发现已接入的 Machine。可使用下方按钮签发一次性 Machine 配对码接入新设备。")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                } else {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(machines.enumerated()), id: \.element.machineId) { index, machine in
+                            if index > 0 {
+                                settingsHairline
+                            }
+                            hubMachineRow(machine)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func hubMachineRow(_ machine: KotoMachineState) -> some View {
+        let isLocal = model.store.isLocalMachine(machine.machineId)
+        let effectiveStatus: KotoMachineStatus = isLocal
+            ? (model.store.connectionState.isConnected ? machine.status : .offline)
+            : (model.store.isHubConnected ? machine.status : .offline)
+        let badge = KotoHubConnectionPresentation.machineStatusBadge(for: effectiveStatus)
+        let projectCount = model.store.projects(forMachineId: machine.machineId).count
+        let sessionCount = model.store.sessions(forMachineId: machine.machineId).count
+
+        return HStack(spacing: 10) {
+            Image(systemName: isLocal ? "laptopcomputer" : "server.rack")
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                .frame(width: 24, height: 24)
+                .background(
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
+                        .fill(KotoDesignTokens.Colors.surfaceSubtle)
+                )
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(machine.name)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                        .lineLimit(1)
+
+                    if isLocal {
+                        Text("本机回环")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(KotoDesignTokens.accentColor)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(
+                                Capsule().fill(KotoDesignTokens.accentColor.opacity(0.12))
+                            )
+                    }
+                }
+
+                Text("\(machine.platform)/\(machine.arch) · \(projectCount) Project · \(sessionCount) 会话")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(badge.tint)
+                    .frame(width: 6, height: 6)
+                Text(badge.label)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(badge.tint)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2.5)
+            .background(
+                Capsule().fill(badge.tint.opacity(0.13))
+            )
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9.5)
+    }
+
+    private var hubIssueMachineEnrollSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionHeader("接入新的 Machine（端内代签一次性配对码）")
+
+            KotoSettingsCard {
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 9) {
+                        Text("为另一台电脑或云主机签发 10 分钟一次性 `machine` 配对码。遵循安全约束（ADR-0009），端内仅可代签 `machine` 配对码，新增 `client` 配对码请仅在 VPS 终端执行 `koto-hub enroll issue --role client`。")
+                            .font(.system(size: 11))
+                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        HStack(spacing: 8) {
+                            TextField("设备备注（可选，例如：云主机 / 公司 Mac）", text: $model.machineEnrollLabelInput)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 12))
+                                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 6)
+                                .background(
+                                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                                        .fill(KotoDesignTokens.Colors.sidebarBackground)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                                        .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
+                                )
+                                .disabled(!model.store.isHubConnected || model.isIssuingMachineEnrollCode)
+
+                            Button {
+                                model.issueMachineEnrollCodeFromSettings()
+                            } label: {
+                                HStack(spacing: 5) {
+                                    if model.isIssuingMachineEnrollCode {
+                                        ProgressView()
+                                            .controlSize(.mini)
+                                            .tint(.white)
+                                    } else {
+                                        Image(systemName: "qrcode")
+                                            .font(.system(size: 11.5, weight: .semibold))
+                                    }
+                                    Text(model.isIssuingMachineEnrollCode ? "签发中…" : "签发 Machine 配对码")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                }
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6.5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                                        .fill(
+                                            (!model.store.isHubConnected || model.isIssuingMachineEnrollCode)
+                                                ? KotoDesignTokens.Colors.textTertiary.opacity(0.4)
+                                                : KotoDesignTokens.accentColor
+                                        )
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!model.store.isHubConnected || model.isIssuingMachineEnrollCode)
+                            .kotoPointerCursor(model.store.isHubConnected && !model.isIssuingMachineEnrollCode)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+
+                    if let issued = model.issuedMachineEnrollResult {
+                        settingsHairline
+                        issuedMachineEnrollCard(issued)
+                    }
+                }
+            }
+        }
+    }
+
+    private func issuedMachineEnrollCard(_ issued: KotoHubEnrollIssueMachineResult) -> some View {
+        let command = KotoMachineEnrollCommandFormatter.command(for: issued.enrollUri)
+        let qrImage = KotoQRCodeRenderer.renderCGImage(from: issued.enrollUri, scale: 6.0)
+
+        return HStack(alignment: .top, spacing: 14) {
+            if let qrImage {
+                Image(decorative: qrImage, scale: 1.0)
+                    .interpolation(.none)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 124, height: 124)
+                    .padding(8)
+                    .background(
+                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                            .fill(Color.white)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                            .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
+                    )
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Text("一次性 Machine 配对凭证")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+
+                    if let label = issued.label, !label.isEmpty {
+                        Text(label)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(
+                                Capsule().fill(KotoDesignTokens.Colors.surfaceSubtle)
+                            )
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Text("有效期 \(issued.ttlSeconds / 60) 分钟")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("在目标电脑 / VPS 终端运行：")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+
+                    Text(command)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                        .textSelection(.enabled)
+                        .lineLimit(3)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                                .fill(KotoDesignTokens.Colors.modalCardBackground)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                                .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
+                        )
+                }
+
+                HStack(spacing: 8) {
+                    Button {
+                        model.copyCommandToPasteboard(command)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "doc.on.doc")
+                                .font(.system(size: 10.5, weight: .medium))
+                            Text("复制 enroll 命令")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                                .fill(KotoDesignTokens.Colors.modalCardBackground)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                                .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .kotoPointerCursor()
+
+                    Button {
+                        model.copyToPasteboard(issued.enrollUri)
+                        model.showSettingsFeedback("已复制配对 URI")
+                    } label: {
+                        Text("复制 URI")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4.5)
+                    }
+                    .buttonStyle(.plain)
+                    .kotoPointerCursor()
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(KotoDesignTokens.Colors.sidebarBackground.opacity(0.75))
+    }
+
+    // MARK: - Tab 3: General (Editor Preference + ADR-0005 Read-Only Ceiling + Reopen Onboarding)
 
     private var generalTabContent: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -869,6 +1523,10 @@ struct KotoSettingsModalView: View {
         let isConfirmingRemove = confirmingRemoveProjectId == project.projectId
         let isBusy = model.inFlightProjectMutationIds.contains(project.projectId)
 
+        let isProjectWritable = model.store.isProjectWritable(project.projectId)
+        let projectMachine = model.store.machinesById[project.machineId]
+        let isRemoteProject = !model.store.isLocalMachine(project.machineId) && model.isMultiMachineActive
+
         return KotoSettingsCard {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
@@ -884,6 +1542,26 @@ struct KotoSettingsModalView: View {
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                                 .lineLimit(1)
+
+                            if isRemoteProject {
+                                let badge = KotoHubConnectionPresentation.machineStatusBadge(
+                                    for: model.store.isHubConnected ? (projectMachine?.status ?? .offline) : .offline
+                                )
+                                HStack(spacing: 3.5) {
+                                    Circle()
+                                        .fill(badge.tint)
+                                        .frame(width: 5, height: 5)
+                                    Text(projectMachine?.name ?? project.machineId)
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                                }
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 1.5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
+                                        .fill(KotoDesignTokens.Colors.surfaceSubtle)
+                                )
+                            }
 
                             if let branch = project.defaultBranch, !branch.isEmpty {
                                 Text(branch)
@@ -935,8 +1613,8 @@ struct KotoSettingsModalView: View {
                                 RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
                                     .fill(KotoDesignTokens.Colors.statusDanger)
                             )
-                            .disabled(model.store.isReadOnly || isBusy)
-                            .kotoPointerCursor(!model.store.isReadOnly && !isBusy)
+                            .disabled(!isProjectWritable || isBusy)
+                            .kotoPointerCursor(isProjectWritable && !isBusy)
                         }
                     } else {
                         HStack(spacing: 6) {
@@ -971,8 +1649,8 @@ struct KotoSettingsModalView: View {
                                     .frame(width: 26, height: 24)
                             }
                             .buttonStyle(.plain)
-                            .disabled(model.store.isReadOnly || isBusy)
-                            .kotoPointerCursor(!model.store.isReadOnly && !isBusy)
+                            .disabled(!isProjectWritable || isBusy)
+                            .kotoPointerCursor(isProjectWritable && !isBusy)
                             .help("移除项目（不会删除磁盘源码）")
                         }
                     }
@@ -1002,7 +1680,7 @@ struct KotoSettingsModalView: View {
                                     RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
                                         .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
                                 )
-                                .disabled(model.store.isReadOnly || isBusy)
+                                .disabled(!isProjectWritable || isBusy)
                                 .onSubmit {
                                     saveProjectCommand(projectId: project.projectId)
                                 }
@@ -1018,13 +1696,13 @@ struct KotoSettingsModalView: View {
                             .background(
                                 RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
                                     .fill(
-                                        (model.store.isReadOnly || isBusy)
+                                        (!isProjectWritable || isBusy)
                                             ? KotoDesignTokens.Colors.textTertiary.opacity(0.4)
                                             : KotoDesignTokens.accentColor
                                     )
                             )
-                            .disabled(model.store.isReadOnly || isBusy)
-                            .kotoPointerCursor(!model.store.isReadOnly && !isBusy)
+                            .disabled(!isProjectWritable || isBusy)
+                            .kotoPointerCursor(isProjectWritable && !isBusy)
                         }
                     }
                     .padding(.horizontal, 14)

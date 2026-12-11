@@ -82,12 +82,12 @@ struct KotoNewSessionSurfaceView: View {
         }
         .buttonStyle(.plain)
         .fixedSize()
-        .disabled(model.store.isReadOnly)
-        .opacity(model.store.isReadOnly ? 0.5 : 1.0)
+        .disabled(model.store.isLocalMachineReadOnly)
+        .opacity(model.store.isLocalMachineReadOnly ? 0.5 : 1.0)
         .onHover { hovering in
             isProjectPickerHovered = hovering
         }
-        .kotoPointerCursor(!model.store.isReadOnly)
+        .kotoPointerCursor(!model.store.isLocalMachineReadOnly)
         .help("添加新项目")
     }
 
@@ -95,6 +95,11 @@ struct KotoNewSessionSurfaceView: View {
         let activeProject = model.selectedProject
         let projectName = activeProject?.name ?? "选择 Project"
         let projectKey = activeProject?.projectId ?? projectName
+        let machineGroups = model.draftProjectMachineGroups
+        let showMachineGroups = machineGroups.count > 1 || model.isMultiMachineActive
+        let isRemoteDraft = activeProject.map { !model.store.isLocalMachine($0.machineId) } ?? false
+        let activeMachineName = activeProject.flatMap { model.store.machinesById[$0.machineId]?.name }
+        let activeMachineWritable = activeProject.map { model.store.isProjectWritable($0.projectId) } ?? false
 
         return Button {
             isProjectPickerPresented.toggle()
@@ -111,6 +116,22 @@ struct KotoNewSessionSurfaceView: View {
                     .font(.system(size: 23, weight: .semibold))
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                     .lineLimit(1)
+                if isRemoteDraft, let activeMachineName {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(activeMachineWritable ? KotoDesignTokens.Colors.statusOnline : KotoDesignTokens.Colors.statusOffline)
+                            .frame(width: 6, height: 6)
+                        Text(activeMachineName)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(
+                        Capsule().fill(KotoDesignTokens.Colors.surfaceSubtle)
+                    )
+                }
                 Image(systemName: "chevron.down")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
@@ -133,36 +154,77 @@ struct KotoNewSessionSurfaceView: View {
         .popover(isPresented: $isProjectPickerPresented, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 2) {
                 ScrollView(.vertical) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(model.store.projects, id: \.projectId) { project in
-                            let isSelected = model.effectiveDraftProjectId == project.projectId
-                            KotoProjectPickerRow(
-                                project: project,
-                                isSelected: isSelected
-                            ) {
-                                model.selectDraftProject(project.projectId)
-                                isProjectPickerPresented = false
+                    VStack(alignment: .leading, spacing: showMachineGroups ? 8 : 2) {
+                        if showMachineGroups {
+                            ForEach(machineGroups) { group in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 5) {
+                                        Circle()
+                                            .fill(group.isWritable ? KotoDesignTokens.Colors.statusOnline : KotoDesignTokens.Colors.statusOffline)
+                                            .frame(width: 5.5, height: 5.5)
+                                        Image(systemName: group.isLocalMachine ? "laptopcomputer" : "server.rack")
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                                        Text(group.isLocalMachine ? "\(group.machineName)（本机）" : group.machineName)
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                                            .lineLimit(1)
+                                        Spacer(minLength: 4)
+                                        if !group.isWritable {
+                                            Text("离线")
+                                                .font(.system(size: 9.5, weight: .medium))
+                                                .foregroundStyle(KotoDesignTokens.Colors.statusOffline)
+                                        }
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.top, 2)
+                                    .padding(.bottom, 1)
+
+                                    ForEach(group.projects, id: \.projectId) { project in
+                                        let isSelected = model.effectiveDraftProjectId == project.projectId
+                                        KotoProjectPickerRow(
+                                            project: project,
+                                            isSelected: isSelected,
+                                            isDisabled: !group.isWritable
+                                        ) {
+                                            model.selectDraftProject(project.projectId)
+                                            isProjectPickerPresented = false
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            ForEach(model.store.projects, id: \.projectId) { project in
+                                let isSelected = model.effectiveDraftProjectId == project.projectId
+                                KotoProjectPickerRow(
+                                    project: project,
+                                    isSelected: isSelected,
+                                    isDisabled: false
+                                ) {
+                                    model.selectDraftProject(project.projectId)
+                                    isProjectPickerPresented = false
+                                }
                             }
                         }
                     }
                 }
-                .frame(maxHeight: 240)
+                .frame(maxHeight: 280)
 
                 Divider()
                     .opacity(0.5)
                     .padding(.vertical, 4)
 
                 KotoProjectPickerActionRow(
-                    title: "添加新 Project…",
+                    title: "添加本地 Project…",
                     systemImage: "plus",
-                    isDisabled: model.store.isReadOnly
+                    isDisabled: model.store.isLocalMachineReadOnly
                 ) {
                     isProjectPickerPresented = false
                     model.presentRegisterProjectPicker()
                 }
             }
             .padding(8)
-            .frame(width: 268)
+            .frame(width: showMachineGroups ? 304 : 268)
         }
     }
 }
@@ -170,6 +232,7 @@ struct KotoNewSessionSurfaceView: View {
 private struct KotoProjectPickerRow: View {
     let project: KotoProject
     let isSelected: Bool
+    var isDisabled: Bool = false
     let action: () -> Void
 
     @State private var isHovered: Bool = false
@@ -182,10 +245,11 @@ private struct KotoProjectPickerRow: View {
                     projectName: project.name,
                     size: 18
                 )
+                .opacity(isDisabled ? 0.5 : 1.0)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(project.name)
                         .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
-                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                        .foregroundStyle(isDisabled ? KotoDesignTokens.Colors.textTertiary : KotoDesignTokens.Colors.textPrimary)
                         .lineLimit(1)
                     Text(project.rootPath)
                         .font(.system(size: 10, design: .monospaced))
@@ -205,15 +269,16 @@ private struct KotoProjectPickerRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
-                    .fill(isHovered ? Color.primary.opacity(0.055) : Color.clear)
+                    .fill(isHovered && !isDisabled ? Color.primary.opacity(0.055) : Color.clear)
             )
             .contentShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous))
         }
         .buttonStyle(.plain)
+        .disabled(isDisabled)
         .onHover { hovering in
             isHovered = hovering
         }
-        .kotoPointerCursor()
+        .kotoPointerCursor(!isDisabled)
     }
 }
 

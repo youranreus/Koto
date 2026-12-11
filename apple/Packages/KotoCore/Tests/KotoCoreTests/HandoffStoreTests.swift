@@ -174,4 +174,220 @@ struct HandoffStoreTests {
         #expect(hydrated.handoffDerivedSessions(for: sourceSession.sessionId).map(\.sessionId) == [derivedCodex.sessionId])
         #expect(hydrated.sessionDetailsById[derivedCodex.sessionId]?.handoffBrief?.sourceTitle == sourceSession.title)
     }
+
+    @Test("recommendedHandoffTargetProjects prioritizes same-repoIdentity online cross-machine projects and terminal gating blocks remote sessions")
+    @MainActor
+    func crossMachineRecommendationsAndTerminalGating() throws {
+        let store = KotoStore(router: nil, cache: nil)
+        store.connectionState = .connected(
+            ConnectedMachineInfo(
+                machineId: "machine-local",
+                ownerId: "owner-1",
+                epochId: "local-epoch-1",
+                protocolVersion: 1,
+                peerRole: .machine,
+                negotiatedCapabilities: []
+            )
+        )
+        store.hubConnectionState = .connected(
+            HubConnectedInfo(
+                hubId: "hub-1",
+                deviceId: "client-1",
+                epochId: "hub-epoch-1",
+                protocolVersion: 1,
+                peerRole: .hub,
+                negotiatedCapabilities: [],
+                hubUrl: "https://hub.example.com",
+                wsUrl: "wss://hub.example.com/ws"
+            )
+        )
+
+        let localMachine = KotoMachineState(
+            machineId: "machine-local",
+            name: "MacBook Pro",
+            platform: "darwin",
+            arch: "arm64",
+            status: .online,
+            epochId: "local-epoch-1",
+            machineSeq: 1,
+            localCeiling: .readOnly,
+            maxRuntimeMode: .approvalRequired,
+            mindMaxRuntimeMode: .approvalRequired,
+            allowRemoteTerminal: false,
+            startedAt: "2026-12-10T09:00:00.000Z"
+        )
+        let vpsOnline = KotoMachineState(
+            machineId: "machine-vps",
+            name: "Cloud VPS",
+            platform: "linux",
+            arch: "amd64",
+            status: .online,
+            epochId: "vps-epoch-1",
+            machineSeq: 1,
+            localCeiling: .readOnly,
+            maxRuntimeMode: .approvalRequired,
+            mindMaxRuntimeMode: .approvalRequired,
+            allowRemoteTerminal: false,
+            startedAt: "2026-12-10T09:00:00.000Z"
+        )
+        let officeOffline = KotoMachineState(
+            machineId: "machine-office",
+            name: "Office Mac",
+            platform: "darwin",
+            arch: "arm64",
+            status: .offline,
+            epochId: "office-epoch-1",
+            machineSeq: 1,
+            localCeiling: .readOnly,
+            maxRuntimeMode: .approvalRequired,
+            mindMaxRuntimeMode: .approvalRequired,
+            allowRemoteTerminal: false,
+            startedAt: "2026-12-10T09:00:00.000Z"
+        )
+
+        let localProj = KotoProject(
+            projectId: "proj-local",
+            machineId: "machine-local",
+            rootPath: "/Users/dev/Koto",
+            name: "Koto Local",
+            repoIdentity: "github.com/youranreus/Koto",
+            createdAt: "2026-12-10T09:00:00.000Z",
+            updatedAt: "2026-12-10T09:00:00.000Z"
+        )
+        let vpsSameRepo = KotoProject(
+            projectId: "proj-vps-koto",
+            machineId: "machine-vps",
+            rootPath: "/srv/koto",
+            name: "ZZZ Koto VPS",
+            repoIdentity: "github.com/youranreus/Koto",
+            createdAt: "2026-12-10T09:00:00.000Z",
+            updatedAt: "2026-12-10T09:00:00.000Z"
+        )
+        let vpsOther = KotoProject(
+            projectId: "proj-vps-other",
+            machineId: "machine-vps",
+            rootPath: "/srv/notes",
+            name: "AAA Notes",
+            repoIdentity: "github.com/youranreus/Notes",
+            createdAt: "2026-12-10T09:00:00.000Z",
+            updatedAt: "2026-12-10T09:00:00.000Z"
+        )
+        let officeSameRepoOffline = KotoProject(
+            projectId: "proj-office-koto",
+            machineId: "machine-office",
+            rootPath: "/Users/work/Koto",
+            name: "AAA Koto Office",
+            repoIdentity: "github.com/youranreus/Koto",
+            createdAt: "2026-12-10T09:00:00.000Z",
+            updatedAt: "2026-12-10T09:00:00.000Z"
+        )
+
+        let localSession = KotoCodingSession(
+            sessionId: "sess-local",
+            projectId: "proj-local",
+            machineId: "machine-local",
+            harnessId: .antigravity,
+            title: "Build Hub UI",
+            cwd: "/Users/dev/Koto",
+            branch: "main",
+            status: .idle,
+            runtimeMode: .approvalRequired,
+            interactionMode: .`default`,
+            origin: .user,
+            capabilities: makeCapabilities(),
+            sessionSeq: 1,
+            queuedTurnCount: 0,
+            pendingRuntimeRequestCount: 0,
+            harnessLoaded: true,
+            createdAt: "2026-12-10T10:00:00.000Z",
+            updatedAt: "2026-12-10T10:00:00.000Z",
+            lastActivityAt: "2026-12-10T10:00:00.000Z"
+        )
+        let remoteDerived = KotoCodingSession(
+            sessionId: "sess-vps",
+            projectId: "proj-vps-koto",
+            machineId: "machine-vps",
+            harnessId: .codex,
+            title: "Build Hub UI → codex",
+            cwd: "/srv/koto",
+            branch: "main",
+            status: .idle,
+            runtimeMode: .approvalRequired,
+            interactionMode: .`default`,
+            origin: .handoff,
+            handoffFromSessionId: "sess-local",
+            handoffSource: KotoHandoffSourceSummary(
+                sessionId: "sess-local",
+                machineId: "machine-local",
+                machineName: "MacBook Pro",
+                harnessId: .antigravity,
+                title: "Build Hub UI",
+                projectId: "proj-local",
+                branch: "main"
+            ),
+            capabilities: makeCapabilities(),
+            sessionSeq: 1,
+            queuedTurnCount: 0,
+            pendingRuntimeRequestCount: 0,
+            harnessLoaded: true,
+            createdAt: "2026-12-10T10:05:00.000Z",
+            updatedAt: "2026-12-10T10:05:00.000Z",
+            lastActivityAt: "2026-12-10T10:05:00.000Z"
+        )
+
+        store.applyDirectorySnapshot(
+            KotoMachineDirectorySnapshot(
+                epochId: "local-epoch-1",
+                machineSeq: 1,
+                machine: localMachine,
+                projects: [localProj],
+                sessions: [localSession],
+                worktrees: [],
+                generatedAt: "2026-12-10T10:00:00.000Z"
+            ),
+            markSessionDetailsStale: false
+        )
+        store.applyHubDirectorySnapshot(
+            KotoHubDirectorySnapshot(
+                epochId: "hub-epoch-1",
+                hubSeq: 5,
+                hub: KotoHubState(
+                    hubId: "hub-1",
+                    status: .ok,
+                    epochId: "hub-epoch-1",
+                    hubSeq: 5,
+                    protocolVersion: 1,
+                    connectedMachineCount: 1,
+                    connectedClientCount: 1,
+                    startedAt: "2026-12-10T09:00:00.000Z"
+                ),
+                machines: [vpsOnline, officeOffline],
+                projects: [vpsSameRepo, vpsOther, officeSameRepoOffline],
+                sessions: [remoteDerived],
+                generatedAt: "2026-12-10T10:05:00.000Z"
+            ),
+            markRemoteSessionDetailsStale: false
+        )
+
+        let recs = store.recommendedHandoffTargetProjects(for: localSession)
+        #expect(recs.map(\.project.projectId) == [
+            "proj-vps-koto",     // Rank 0: online cross-machine same repoIdentity
+            "proj-local",        // Rank 1: online same-machine same repoIdentity
+            "proj-vps-other",    // Rank 2: online cross-machine different repo
+            "proj-office-koto",  // Rank 4: offline
+        ])
+        #expect(recs[0].isSameRepoIdentity == true)
+        #expect(recs[0].isCrossMachine == true)
+        #expect(recs[0].isTargetOnline == true)
+
+        // Bidirectional cross-machine lineage
+        #expect(store.isCrossMachineHandoff(for: remoteDerived) == true)
+        #expect(store.handoffSourceMachineName(for: remoteDerived) == "MacBook Pro")
+        #expect(store.handoffSourceSession(for: remoteDerived)?.sessionId == "sess-local")
+        #expect(store.handoffDerivedSessions(for: "sess-local").map(\.sessionId) == ["sess-vps"])
+
+        // ADR-0004 / Invariant 9 terminal gating
+        #expect(store.canUseInteractiveTerminal(forSessionId: "sess-local") == true)
+        #expect(store.canUseInteractiveTerminal(forSessionId: "sess-vps") == false)
+    }
 }

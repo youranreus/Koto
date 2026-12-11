@@ -433,6 +433,24 @@ export class ProjectReadManager {
       });
     }
 
+    let ahead = branchInfo.ahead;
+    if (ahead === 0 && branchInfo.upstream === undefined && branchInfo.branch !== undefined) {
+      const remotesRun = await this.execGit(["remote"], target.cwd, env);
+      if (remotesRun.exitCode === 0 && remotesRun.stdout.trim().length > 0) {
+        const unpushedRun = await this.execGit(
+          ["rev-list", "--count", "HEAD", "--not", "--remotes"],
+          target.cwd,
+          env,
+        );
+        if (unpushedRun.exitCode === 0) {
+          const parsedAhead = Number.parseInt(unpushedRun.stdout.trim(), 10);
+          if (Number.isFinite(parsedAhead) && parsedAhead > 0) {
+            ahead = parsedAhead;
+          }
+        }
+      }
+    }
+
     return projectGitStatusResultSchema.parse({
       projectId: target.projectId,
       machineId: target.machineId,
@@ -440,7 +458,7 @@ export class ProjectReadManager {
       isGitRepository: true,
       ...(branchInfo.branch !== undefined ? { branch: branchInfo.branch } : {}),
       ...(branchInfo.upstream !== undefined ? { upstream: branchInfo.upstream } : {}),
-      ahead: branchInfo.ahead,
+      ahead,
       behind: branchInfo.behind,
       dirty: entries.length > 0,
       stagedCount,

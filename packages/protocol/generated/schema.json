@@ -623,6 +623,14 @@
         "sourceHarnessId": {
           "$ref": "#/$defs/HarnessId"
         },
+        "sourceMachineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sourceMachineName": {
+          "minLength": 1,
+          "type": "string"
+        },
         "sourceProjectId": {
           "minLength": 1,
           "type": "string"
@@ -636,6 +644,14 @@
           "type": "string"
         },
         "sourceWorktreeId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "targetMachineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "targetMachineName": {
           "minLength": 1,
           "type": "string"
         },
@@ -666,6 +682,14 @@
         },
         "harnessId": {
           "$ref": "#/$defs/HarnessId"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineName": {
+          "minLength": 1,
+          "type": "string"
         },
         "projectId": {
           "minLength": 1,
@@ -759,10 +783,16 @@
         "isGitRepository": {
           "type": "boolean"
         },
+        "sourceMachineOnline": {
+          "type": "boolean"
+        },
         "unpushedCommitCount": {
           "maximum": 9007199254740991,
           "minimum": 0,
           "type": "integer"
+        },
+        "workspaceVerified": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -2241,6 +2271,201 @@
       "required": [
         "machineStatus",
         "stale"
+      ],
+      "type": "object"
+    },
+    "HubSessionHandoffParams": {
+      "$id": "#/$defs/HubSessionHandoffParams",
+      "additionalProperties": false,
+      "properties": {
+        "autoStartTurn": {
+          "type": "boolean"
+        },
+        "createWorktree": {
+          "$ref": "#/$defs/SessionCreateWorktreeSpec"
+        },
+        "interactionMode": {
+          "$ref": "#/$defs/InteractionMode"
+        },
+        "model": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "origin": {
+          "$ref": "#/$defs/SessionOrigin"
+        },
+        "runtimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "sourceMachineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sourceSessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "targetHarnessId": {
+          "$ref": "#/$defs/HarnessId"
+        },
+        "targetMachineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "targetProjectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "thinkingLevel": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "useMainWorkspace": {
+          "type": "boolean"
+        },
+        "worktreeId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sourceSessionId",
+        "targetMachineId",
+        "targetProjectId",
+        "targetHarnessId"
+      ],
+      "type": "object"
+    },
+    "HubSessionHandoffPreviewParams": {
+      "$id": "#/$defs/HubSessionHandoffPreviewParams",
+      "additionalProperties": false,
+      "properties": {
+        "sourceMachineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sourceSessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sourceSessionId"
+      ],
+      "type": "object"
+    },
+    "HubSessionHandoffPreviewResult": {
+      "$id": "#/$defs/HubSessionHandoffPreviewResult",
+      "additionalProperties": false,
+      "properties": {
+        "generatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "hasUncommittedChanges": {
+          "type": "boolean"
+        },
+        "hasUnpushedCommits": {
+          "type": "boolean"
+        },
+        "recommendedTargetProjects": {
+          "items": {
+            "$ref": "#/$defs/Project"
+          },
+          "type": "array"
+        },
+        "sourceMachine": {
+          "$ref": "#/$defs/MachineState"
+        },
+        "sourceMachineOnline": {
+          "type": "boolean"
+        },
+        "sourceProject": {
+          "$ref": "#/$defs/Project"
+        },
+        "sourceSession": {
+          "$ref": "#/$defs/CodingSession"
+        },
+        "warnings": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "workspace": {
+          "$ref": "#/$defs/HandoffWorkspaceSummary"
+        },
+        "workspaceVerified": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "sourceSession",
+        "sourceMachine",
+        "sourceMachineOnline",
+        "workspaceVerified",
+        "workspace",
+        "hasUncommittedChanges",
+        "hasUnpushedCommits",
+        "warnings",
+        "recommendedTargetProjects",
+        "generatedAt"
+      ],
+      "type": "object"
+    },
+    "HubSessionHandoffResult": {
+      "$id": "#/$defs/HubSessionHandoffResult",
+      "additionalProperties": false,
+      "properties": {
+        "brief": {
+          "$ref": "#/$defs/HandoffBrief"
+        },
+        "hubEpochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "hubSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/$defs/CodingSession"
+        },
+        "sourceMachineOnline": {
+          "type": "boolean"
+        },
+        "turn": {
+          "$ref": "#/$defs/SessionTurn"
+        },
+        "warnings": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "workspaceVerified": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "session",
+        "brief",
+        "sourceMachineOnline",
+        "workspaceVerified",
+        "warnings",
+        "hubEpochId",
+        "hubSeq"
       ],
       "type": "object"
     },
@@ -7498,6 +7723,66 @@
       "required": [
         "sourceSessionId",
         "targetHarnessId"
+      ],
+      "type": "object"
+    },
+    "SessionHandoffReceiveParams": {
+      "$id": "#/$defs/SessionHandoffReceiveParams",
+      "additionalProperties": false,
+      "properties": {
+        "autoStartTurn": {
+          "type": "boolean"
+        },
+        "brief": {
+          "$ref": "#/$defs/HandoffBrief"
+        },
+        "createWorktree": {
+          "$ref": "#/$defs/SessionCreateWorktreeSpec"
+        },
+        "handoffSource": {
+          "$ref": "#/$defs/HandoffSourceSummary"
+        },
+        "interactionMode": {
+          "$ref": "#/$defs/InteractionMode"
+        },
+        "model": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "origin": {
+          "$ref": "#/$defs/SessionOrigin"
+        },
+        "runtimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "targetHarnessId": {
+          "$ref": "#/$defs/HarnessId"
+        },
+        "targetProjectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "thinkingLevel": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "useMainWorkspace": {
+          "type": "boolean"
+        },
+        "worktreeId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "targetProjectId",
+        "targetHarnessId",
+        "handoffSource",
+        "brief"
       ],
       "type": "object"
     },

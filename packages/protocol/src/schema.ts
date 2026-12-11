@@ -85,6 +85,10 @@ import {
   hubSessionDiffSummaryParamsSchema,
   hubSessionDiffSummaryRecordSchema,
   hubSessionDiffSummaryResultSchema,
+  hubSessionHandoffParamsSchema,
+  hubSessionHandoffPreviewParamsSchema,
+  hubSessionHandoffPreviewResultSchema,
+  hubSessionHandoffResultSchema,
   hubSessionsListParamsSchema,
   hubSessionsListResultSchema,
   hubSessionTranscriptParamsSchema,
@@ -275,6 +279,7 @@ import {
   sessionGetResultSchema,
   sessionHandoffParamsSchema,
   sessionHandoffReceivedPayloadSchema,
+  sessionHandoffReceiveParamsSchema,
   sessionHandoffResultSchema,
   sessionHarnessLifecyclePayloadSchema,
   sessionListParamsSchema,
@@ -496,6 +501,7 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(sessionStrategyUpdateResultSchema, { id: "SessionStrategyUpdateResult" });
   registry.add(sessionHandoffParamsSchema, { id: "SessionHandoffParams" });
   registry.add(sessionHandoffResultSchema, { id: "SessionHandoffResult" });
+  registry.add(sessionHandoffReceiveParamsSchema, { id: "SessionHandoffReceiveParams" });
   registry.add(sessionSettleParamsSchema, { id: "SessionSettleParams" });
   registry.add(sessionSettleResultSchema, { id: "SessionSettleResult" });
   registry.add(sessionReopenParamsSchema, { id: "SessionReopenParams" });
@@ -589,6 +595,10 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(hubSessionDiffSummaryParamsSchema, { id: "HubSessionDiffSummaryParams" });
   registry.add(hubSessionDiffSummaryResultSchema, { id: "HubSessionDiffSummaryResult" });
   registry.add(hubMachineProxyParamsSchema, { id: "HubMachineProxyParams" });
+  registry.add(hubSessionHandoffPreviewParamsSchema, { id: "HubSessionHandoffPreviewParams" });
+  registry.add(hubSessionHandoffPreviewResultSchema, { id: "HubSessionHandoffPreviewResult" });
+  registry.add(hubSessionHandoffParamsSchema, { id: "HubSessionHandoffParams" });
+  registry.add(hubSessionHandoffResultSchema, { id: "HubSessionHandoffResult" });
   registry.add(mindSessionStatusSchema, { id: "MindSessionStatus" });
   registry.add(mindMessageRoleSchema, { id: "MindMessageRole" });
   registry.add(mindTurnStatusSchema, { id: "MindTurnStatus" });

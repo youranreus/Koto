@@ -35,6 +35,10 @@ import {
   hubSearchResultSchema,
   hubSessionDiffSummaryParamsSchema,
   hubSessionDiffSummaryResultSchema,
+  hubSessionHandoffParamsSchema,
+  hubSessionHandoffPreviewParamsSchema,
+  hubSessionHandoffPreviewResultSchema,
+  hubSessionHandoffResultSchema,
   hubSessionsListParamsSchema,
   hubSessionsListResultSchema,
   hubSessionTranscriptParamsSchema,
@@ -44,6 +48,7 @@ import {
   hubStatusResultSchema,
   hubSubscribeAckResultSchema,
   PROTOCOL_VERSION,
+  sessionHandoffReceiveParamsSchema,
 } from "./index.ts";
 
 const NOW = "2026-12-11T10:00:00.000Z";
@@ -420,5 +425,143 @@ describe("Hub base wire protocol schemas", () => {
         events: oversizedEvents,
       }).success,
     ).toBe(false);
+  });
+
+  it("validates cross-Machine Handoff preview, execute, and receive schemas", () => {
+    const previewParams = hubSessionHandoffPreviewParamsSchema.parse({
+      sourceSessionId: "sess-src-1",
+      sourceMachineId: "machine-1",
+    });
+    expect(previewParams.sourceSessionId).toBe("sess-src-1");
+
+    const sampleSession = {
+      sessionId: "sess-src-1",
+      projectId: "proj-1",
+      machineId: "machine-1",
+      harnessId: "antigravity" as const,
+      title: "Fix auth",
+      cwd: "/Users/dev/koto",
+      branch: "feat/auth",
+      status: "idle" as const,
+      runtimeMode: "approval-required" as const,
+      interactionMode: "default" as const,
+      origin: "user" as const,
+      capabilities: {
+        resumeSession: true,
+        loadSession: true,
+        listSessions: true,
+        cancelTurn: true,
+        steerTurn: false,
+        requestPermission: true,
+        thinkingStream: true,
+        planStream: true,
+        diffStream: true,
+        imageInput: true,
+        embeddedContext: true,
+        rewindCheckpoint: false,
+      },
+      sessionSeq: 4,
+      queuedTurnCount: 0,
+      pendingRuntimeRequestCount: 0,
+      harnessLoaded: true,
+      createdAt: NOW,
+      updatedAt: NOW,
+      lastActivityAt: NOW,
+    };
+
+    const previewResult = hubSessionHandoffPreviewResultSchema.parse({
+      sourceSession: sampleSession,
+      sourceMachine: sampleMachineState,
+      sourceProject: sampleProject,
+      sourceMachineOnline: true,
+      workspaceVerified: true,
+      workspace: {
+        cwd: "/Users/dev/koto",
+        branch: "feat/auth",
+        isGitRepository: true,
+        isDirty: true,
+        changedFilesCount: 2,
+        dirtySummary: " M src/auth.ts\n?? src/tmp.ts",
+        unpushedCommitCount: 1,
+        sourceMachineOnline: true,
+        workspaceVerified: true,
+      },
+      hasUncommittedChanges: true,
+      hasUnpushedCommits: true,
+      warnings: ["Uncommitted changes on source Machine", "1 unpushed commit on feat/auth"],
+      recommendedTargetProjects: [sampleProject],
+      generatedAt: NOW,
+    });
+    expect(previewResult.hasUncommittedChanges).toBe(true);
+    expect(previewResult.hasUnpushedCommits).toBe(true);
+
+    const handoffParams = hubSessionHandoffParamsSchema.parse({
+      sourceSessionId: "sess-src-1",
+      targetMachineId: "machine-2",
+      targetProjectId: "proj-2",
+      targetHarnessId: "codex",
+      createWorktree: {
+        branch: "feat/handoff-auth",
+        createBranch: true,
+      },
+      note: "Continue implementing auth tests",
+    });
+    expect(handoffParams.targetMachineId).toBe("machine-2");
+
+    const sampleBrief = {
+      sourceSessionId: "sess-src-1",
+      sourceMachineId: "machine-1",
+      sourceMachineName: "Home Mac",
+      targetMachineId: "machine-2",
+      targetMachineName: "Cloud VPS",
+      sourceHarnessId: "antigravity" as const,
+      sourceTitle: "Fix auth",
+      sourceProjectId: "proj-1",
+      sourceCwd: "/Users/dev/koto",
+      sourceBranch: "feat/auth",
+      workspace: previewResult.workspace,
+      recentTranscript: [{ role: "user" as const, text: "Please fix auth", timestamp: NOW }],
+      note: "Continue implementing auth tests",
+      renderedPrompt: "# Structured Handoff Brief",
+      generatedAt: NOW,
+    };
+
+    const receiveParams = sessionHandoffReceiveParamsSchema.parse({
+      targetProjectId: "proj-2",
+      targetHarnessId: "codex",
+      handoffSource: {
+        sessionId: "sess-src-1",
+        machineId: "machine-1",
+        machineName: "Home Mac",
+        harnessId: "antigravity",
+        title: "Fix auth",
+        projectId: "proj-1",
+        branch: "feat/auth",
+      },
+      brief: sampleBrief,
+      autoStartTurn: true,
+    });
+    expect(receiveParams.handoffSource.machineId).toBe("machine-1");
+
+    const handoffResult = hubSessionHandoffResultSchema.parse({
+      session: {
+        ...sampleSession,
+        sessionId: "sess-target-2",
+        projectId: "proj-2",
+        machineId: "machine-2",
+        harnessId: "codex",
+        origin: "handoff",
+        handoffFromSessionId: "sess-src-1",
+        handoffSource: receiveParams.handoffSource,
+      },
+      brief: sampleBrief,
+      sourceMachineOnline: true,
+      workspaceVerified: true,
+      warnings: previewResult.warnings,
+      hubEpochId: "hub-epoch-1",
+      hubSeq: 55,
+    });
+    expect(handoffResult.session.handoffFromSessionId).toBe("sess-src-1");
+    expect(handoffResult.session.handoffSource?.machineId).toBe("machine-1");
   });
 });

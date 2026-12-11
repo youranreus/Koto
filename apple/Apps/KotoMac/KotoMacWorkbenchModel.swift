@@ -36,6 +36,29 @@ enum DraftWorktreeMode: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum HubPairingInputMode: String, CaseIterable, Identifiable, Sendable {
+    case uri
+    case manual
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .uri: return "粘贴配对 URI"
+        case .manual: return "手动输入"
+        }
+    }
+}
+
+struct LocalHandoffWorkspaceWarning: Equatable, Sendable {
+    let isDirty: Bool
+    let changedFilesCount: Int
+    let unpushedCommitCount: Int
+    let dirtySummary: String?
+    let branch: String?
+    let warnings: [String]
+}
+
 struct SettledUndoToast: Identifiable, Equatable, Sendable {
     let id: UUID
     let sessionId: String
@@ -107,6 +130,8 @@ final class KotoMacWorkbenchModel {
     var pendingDirtyWorktreeConflict: WorktreeDirtyConflict?
     var isHandoffSheetPresented: Bool = false
     var handoffSourceSessionId: String?
+    var handoffTargetMachineId: String?
+    var handoffTargetProjectId: String?
     var handoffTargetHarnessId: KotoHarnessId = .codex
     var handoffWorktreeMode: DraftWorktreeMode = .mainWorkspace
     var handoffWorktreeBranch: String = ""
@@ -114,8 +139,26 @@ final class KotoMacWorkbenchModel {
     var handoffWorktreeBaseBranch: String = ""
     var handoffSelectedWorktreeId: String?
     var handoffNote: String = ""
+    var handoffPreview: KotoHubSessionHandoffPreviewResult?
+    var handoffLocalWorkspaceWarning: LocalHandoffWorkspaceWarning?
+    var isLoadingHandoffPreview: Bool = false
     var isSubmittingHandoff: Bool = false
     var handoffErrorMessage: String?
+
+    // MARK: - Hub Pairing & Machine Enroll Issuance State
+
+    var hubPairingMode: HubPairingInputMode = .uri
+    var hubEnrollURIInput: String = ""
+    var hubManualURLInput: String = ""
+    var hubManualCodeInput: String = ""
+    var hubDeviceNameInput: String = Host.current().localizedName ?? "KotoMac"
+    var isEnrollingHub: Bool = false
+    var isConfirmingHubUnpair: Bool = false
+    var isUnpairingHub: Bool = false
+    var machineEnrollLabelInput: String = ""
+    var isIssuingMachineEnrollCode: Bool = false
+    var issuedMachineEnrollResult: KotoHubEnrollIssueMachineResult?
+    var loadingRemoteCatalogMachineIds: Set<String> = []
     var isSubmitting: Bool = false
     var isUpdatingStrategy: Bool = false
     var inFlightRuntimeRequestIds: Set<String> = []
@@ -299,17 +342,100 @@ final class KotoMacWorkbenchModel {
         return store.diffSummariesBySessionId[session.sessionId]
     }
 
+    var activeRemoteIndexedDiffSummary: KotoHubSessionDiffSummaryRecord? {
+        guard let session = selectedSession else { return nil }
+        return store.remoteIndexedDiffSummariesBySessionId[session.sessionId]
+    }
+
     var activeDiffFileCount: Int {
         if let summary = activeDiffSummary {
             return summary.files.count
         }
+        if let indexed = activeRemoteIndexedDiffSummary {
+            return indexed.files.count
+        }
         return activeSessionDetail?.latestDiff?.files.count ?? 0
+    }
+
+    var isMultiMachineActive: Bool {
+        store.isHubConfigured || store.machines.count > 1
+    }
+
+    var activeTargetMachineId: String? {
+        if let session = selectedSession {
+            return session.machineId
+        }
+        if let pending = pendingNewSessionLaunch,
+           let project = store.projectsById[pending.projectId] {
+            return project.machineId
+        }
+        if let project = selectedProject {
+            return project.machineId
+        }
+        return store.localMachineId ?? store.machine?.machineId
+    }
+
+    var activeTargetMachine: KotoMachineState? {
+        if let machineId = activeTargetMachineId, let machine = store.machinesById[machineId] {
+            return machine
+        }
+        return store.machine
+    }
+
+    var isActiveTargetLocalMachine: Bool {
+        guard let machineId = activeTargetMachineId else {
+            return true
+        }
+        if store.isLocalMachine(machineId) {
+            return true
+        }
+        if store.localMachineId == nil && store.machine == nil && !store.isHubConfigured {
+            return true
+        }
+        return false
+    }
+
+    var isActiveTargetReadOnly: Bool {
+        if let session = selectedSession {
+            return !store.isSessionWritable(session.sessionId)
+        }
+        if let projectId = effectiveDraftProjectId {
+            return !store.isProjectWritable(projectId)
+        }
+        return store.isLocalMachineReadOnly
+    }
+
+    var canShowTerminalForSelectedSession: Bool {
+        guard let session = selectedSession else { return false }
+        return store.canUseInteractiveTerminal(forSessionId: session.sessionId)
+    }
+
+    var activeAttachmentTarget: KotoAttachmentTarget {
+        if let session = selectedSession {
+            return store.attachmentTarget(forSessionId: session.sessionId)
+        }
+        if let projectId = effectiveDraftProjectId,
+           let machineId = store.projectsById[projectId]?.machineId {
+            return .codingSession(machineId: machineId)
+        }
+        return .localMachine
+    }
+
+    var draftProjectMachineGroups: [KotoDraftProjectMachineGroup] {
+        KotoDraftProjectGrouper.groups(
+            projects: store.projects,
+            machinesById: store.machinesById,
+            localMachineId: store.localMachineId ?? store.machine?.machineId,
+            isLocalConnected: store.connectionState.isConnected,
+            isHubConnected: store.isHubConnected
+        )
     }
 
     var sidebarSections: [KotoSessionSidebarSection] {
         KotoSessionSidebarGrouper.sections(
             sessions: store.sessions,
             projectsById: store.projectsById,
+            machinesById: store.machinesById,
             searchQuery: searchQuery
         )
     }
@@ -358,14 +484,78 @@ final class KotoMacWorkbenchModel {
         return store.sessionsById[sessionId]
     }
 
+    var effectiveHandoffTargetProjectId: String? {
+        if let explicit = handoffTargetProjectId, store.projectsById[explicit] != nil {
+            return explicit
+        }
+        return handoffSourceSession?.projectId
+    }
+
+    var effectiveHandoffTargetMachineId: String? {
+        if let explicit = handoffTargetMachineId, store.machinesById[explicit] != nil {
+            return explicit
+        }
+        if let projId = effectiveHandoffTargetProjectId,
+           let proj = store.projectsById[projId] {
+            return proj.machineId
+        }
+        return handoffSourceSession?.machineId
+    }
+
+    var handoffTargetProjectRecommendations: [HandoffTargetProjectRecommendation] {
+        guard let source = handoffSourceSession else { return [] }
+        return store.recommendedHandoffTargetProjects(
+            for: source,
+            targetMachineId: effectiveHandoffTargetMachineId
+        )
+    }
+
+    var handoffAllTargetRecommendations: [HandoffTargetProjectRecommendation] {
+        guard let source = handoffSourceSession else { return [] }
+        return store.recommendedHandoffTargetProjects(for: source)
+    }
+
+    var handoffTargetHarnessEntries: [KotoHarnessCatalogEntry] {
+        if let targetMachineId = effectiveHandoffTargetMachineId,
+           let catalog = store.harnessCatalog(forMachineId: targetMachineId) {
+            return KotoHarnessSettingsPresentation.orderedEntries(from: catalog.harnesses)
+        }
+        return KotoHarnessSettingsPresentation.orderedEntries(from: store.harnesses)
+    }
+
     var handoffProjectBranches: KotoProjectBranchesListResult? {
-        guard let projectId = handoffSourceSession?.projectId else { return nil }
+        guard let projectId = effectiveHandoffTargetProjectId else { return nil }
         return branchesByProjectId[projectId]
     }
 
     var handoffProjectWorktrees: [KotoManagedWorktree] {
-        guard let projectId = handoffSourceSession?.projectId else { return [] }
+        guard let projectId = effectiveHandoffTargetProjectId else { return [] }
         return store.worktrees(forProjectId: projectId)
+    }
+
+    var isCrossMachineHandoffSelection: Bool {
+        guard let source = handoffSourceSession,
+              let targetMachineId = effectiveHandoffTargetMachineId else {
+            return false
+        }
+        return source.machineId != targetMachineId
+    }
+
+    var handoffActiveWarnings: [String] {
+        if let preview = handoffPreview {
+            return preview.warnings
+        }
+        if let localWarn = handoffLocalWorkspaceWarning {
+            return localWarn.warnings
+        }
+        return []
+    }
+
+    var handoffWorkspaceDirtySummary: String? {
+        if let preview = handoffPreview {
+            return preview.workspace.dirtySummary
+        }
+        return handoffLocalWorkspaceWarning?.dirtySummary
     }
 
     var currentDraftText: String {
@@ -383,11 +573,17 @@ final class KotoMacWorkbenchModel {
     }
 
     var effectiveMaxRuntimeMode: KotoRuntimeMode {
-        KotoStrategyPolicy.effectiveMaxRuntimeMode(
-            machineMax: store.machineConfig?.maxRuntimeMode,
+        let machineMax = isActiveTargetLocalMachine
+            ? (store.machineConfig?.maxRuntimeMode ?? activeTargetMachine?.maxRuntimeMode)
+            : activeTargetMachine?.maxRuntimeMode
+        let mindMax = isActiveTargetLocalMachine
+            ? (store.machineConfig?.mindMaxRuntimeMode ?? activeTargetMachine?.mindMaxRuntimeMode)
+            : activeTargetMachine?.mindMaxRuntimeMode
+        return KotoStrategyPolicy.effectiveMaxRuntimeMode(
+            machineMax: machineMax,
             projectMax: selectedProject?.maxRuntimeMode,
             origin: selectedSession?.origin ?? .user,
-            mindMax: store.machineConfig?.mindMaxRuntimeMode
+            mindMax: mindMax
         )
     }
 
@@ -412,8 +608,16 @@ final class KotoMacWorkbenchModel {
         selectedSession?.capabilities.steerTurn ?? false
     }
 
+    var activeHarnessCatalogEntries: [KotoHarnessCatalogEntry] {
+        if let machineId = activeTargetMachineId,
+           let catalog = store.harnessCatalog(forMachineId: machineId) {
+            return catalog.harnesses
+        }
+        return store.harnessCatalog?.harnesses ?? []
+    }
+
     var composerModelPicker: KotoComposerModelPickerPresentation {
-        let entries = store.harnessCatalog?.harnesses ?? []
+        let entries = activeHarnessCatalogEntries
         if let session = selectedSession {
             return KotoComposerModelPickerPresentation.buildForExistingSession(
                 session: session,
@@ -471,14 +675,18 @@ final class KotoMacWorkbenchModel {
             }
             return KotoComposerGateState(
                 canSend: false,
-                isReadOnly: store.isReadOnly,
+                isReadOnly: isActiveTargetReadOnly,
                 offlineNotice: nil,
                 placeholder: placeholder
             )
         }
         let workspaceError = draftWorkspaceValidationError
-        return KotoComposerGateState.evaluate(
-            connectionState: store.connectionState,
+        return KotoComposerGateState.evaluateForTargetMachine(
+            isTargetLocalMachine: isActiveTargetLocalMachine,
+            localConnectionState: store.connectionState,
+            hubConnectionState: store.hubConnectionState,
+            targetMachineName: activeTargetMachine?.name,
+            targetMachineStatus: activeTargetMachine?.status,
             draftText: currentDraftText,
             target: composerTarget,
             isSubmitting: isSubmitting,
@@ -520,8 +728,11 @@ final class KotoMacWorkbenchModel {
                 await refreshDiffSummary()
             }
         }
-        if let projectId = selectedProject?.projectId, !store.isReadOnly {
+        if let projectId = selectedProject?.projectId, store.isProjectWritable(projectId) {
             refreshBranches(forProjectId: projectId)
+        }
+        if let machineId = activeTargetMachineId, !store.isLocalMachine(machineId) {
+            ensureHarnessCatalogLoaded(forMachineId: machineId)
         }
     }
 
@@ -542,6 +753,14 @@ final class KotoMacWorkbenchModel {
         commitErrorMessage = nil
         branchSwitchErrorMessage = nil
 
+        if !store.canUseInteractiveTerminal(forSessionId: sessionId) {
+            isTerminalDrawerOpen = false
+        }
+
+        if let machineId = store.sessionsById[sessionId]?.machineId, !store.isLocalMachine(machineId) {
+            ensureHarnessCatalogLoaded(forMachineId: machineId)
+        }
+
         Task {
             if let previousId, previousId != sessionId {
                 await store.closeSession(previousId)
@@ -555,10 +774,12 @@ final class KotoMacWorkbenchModel {
             if isDiffSidebarOpen || isProjectInfoPopoverOpen {
                 await refreshDiffSummary()
             }
-            if isProjectInfoPopoverOpen, let projectId = selectedProject?.projectId, !store.isReadOnly {
+            if isProjectInfoPopoverOpen,
+               let projectId = selectedProject?.projectId,
+               store.isProjectWritable(projectId) {
                 refreshBranches(forProjectId: projectId)
             }
-            if isTerminalDrawerOpen {
+            if isTerminalDrawerOpen && store.canUseInteractiveTerminal(forSessionId: sessionId) {
                 let controller = ensureTerminalController(for: sessionId)
                 await controller.ensureStarted(store: store)
             }
@@ -568,6 +789,10 @@ final class KotoMacWorkbenchModel {
     // MARK: - Bottom Interactive PTY Terminal Controls
 
     func toggleTerminalDrawer() {
+        guard canShowTerminalForSelectedSession else {
+            isTerminalDrawerOpen = false
+            return
+        }
         isTerminalDrawerOpen.toggle()
         if isTerminalDrawerOpen, let sessionId = selectedSession?.sessionId {
             let controller = ensureTerminalController(for: sessionId)
@@ -611,7 +836,7 @@ final class KotoMacWorkbenchModel {
     // MARK: - Project Registration (macOS NSOpenPanel)
 
     func presentRegisterProjectPicker(allowsMultipleSelection: Bool = false) {
-        guard !store.isReadOnly else {
+        guard !store.isLocalMachineReadOnly else {
             let msg = "本机 koto-machine 离线，无法添加 Project"
             inlineErrorMessage = msg
             settingsErrorMessage = msg
@@ -660,7 +885,7 @@ final class KotoMacWorkbenchModel {
 
     func retryFailedUserMessage(entryId: String) {
         guard let sessionId = selectedSessionId,
-              !store.isReadOnly,
+              store.isSessionWritable(sessionId),
               !retryingMessageEntryIds.contains(entryId) else { return }
 
         inlineErrorMessage = nil
@@ -884,8 +1109,8 @@ final class KotoMacWorkbenchModel {
     // MARK: - Composer Attachments (File Picker, Paste Screenshot, >32 KiB Text Auto-Convert)
 
     func chooseAttachmentsFromPanel() {
-        guard !store.isReadOnly else {
-            inlineErrorMessage = "本机 Machine 离线，暂不可上传附件"
+        guard !isActiveTargetReadOnly else {
+            inlineErrorMessage = "目标 Machine 离线，暂不可上传附件"
             return
         }
         let remaining = KotoAttachmentLimits.maxPerMessage - currentPendingAttachments.count
@@ -906,8 +1131,8 @@ final class KotoMacWorkbenchModel {
     }
 
     func addAttachmentFiles(urls: [URL]) {
-        guard !store.isReadOnly else {
-            inlineErrorMessage = "本机 Machine 离线，暂不可上传附件"
+        guard !isActiveTargetReadOnly else {
+            inlineErrorMessage = "目标 Machine 离线，暂不可上传附件"
             return
         }
         inlineErrorMessage = nil
@@ -1024,7 +1249,7 @@ final class KotoMacWorkbenchModel {
         source: KotoAttachmentSource,
         readOnlyMessage: String
     ) {
-        guard !store.isReadOnly else {
+        guard !isActiveTargetReadOnly else {
             inlineErrorMessage = readOnlyMessage
             return
         }
@@ -1058,6 +1283,7 @@ final class KotoMacWorkbenchModel {
             inlineErrorMessage = nil
         }
         pendingUploadCount += 1
+        let target = activeAttachmentTarget
 
         Task {
             defer { pendingUploadCount = max(0, pendingUploadCount - 1) }
@@ -1066,7 +1292,8 @@ final class KotoMacWorkbenchModel {
                     data: data,
                     filename: filename,
                     mimeType: mimeType,
-                    source: source
+                    source: source,
+                    target: target
                 )
                 attachmentDataCacheById[metadata.attachmentId] = data
                 var list = pendingAttachmentsByDraftKey[draftKey] ?? []
@@ -1096,10 +1323,11 @@ final class KotoMacWorkbenchModel {
         }
         attachmentLoadFailuresById.removeValue(forKey: id)
         loadingAttachmentIds.insert(id)
+        let target = activeAttachmentTarget
         Task {
             defer { loadingAttachmentIds.remove(id) }
             do {
-                let result = try await store.fetchAttachmentData(for: attachment)
+                let result = try await store.fetchAttachmentData(for: attachment, target: target)
                 switch result {
                 case .available(let data, _):
                     attachmentDataCacheById[id] = data
@@ -1114,7 +1342,7 @@ final class KotoMacWorkbenchModel {
                 }
             } catch {
                 if case KotoCoreError.readOnlyDisconnected = error {
-                    attachmentLoadFailuresById[id] = "本机 Machine 离线，未缓存预览不可用"
+                    attachmentLoadFailuresById[id] = "Machine 离线，未缓存预览不可用"
                 } else {
                     attachmentLoadFailuresById[id] = "预览加载失败：\(error.localizedDescription)"
                 }
@@ -1135,7 +1363,7 @@ final class KotoMacWorkbenchModel {
     }
 
     func cancelActiveTurn() {
-        guard let session = selectedSession, !store.isReadOnly else { return }
+        guard let session = selectedSession, store.isSessionWritable(session.sessionId) else { return }
         inlineErrorMessage = nil
         Task {
             do {
@@ -1161,7 +1389,7 @@ final class KotoMacWorkbenchModel {
         }
 
         if let session = selectedSession {
-            guard !store.isReadOnly, !isUpdatingStrategy else { return }
+            guard store.isSessionWritable(session.sessionId), !isUpdatingStrategy else { return }
             let targetRuntime = runtimeMode ?? session.runtimeMode
             let targetInteraction = interactionMode ?? session.interactionMode
             let targetModel = model ?? session.model
@@ -1213,7 +1441,8 @@ final class KotoMacWorkbenchModel {
     }
 
     func syncDraftHarnessDefaultsIfNeeded() {
-        guard let entries = store.harnessCatalog?.harnesses, !entries.isEmpty else { return }
+        let entries = activeHarnessCatalogEntries
+        guard !entries.isEmpty else { return }
         let ordered = KotoHarnessSettingsPresentation.orderedEntries(from: entries)
         let currentEntry = ordered.first(where: { $0.harnessId == draftHarnessId })
         if currentEntry == nil || !(currentEntry!.enabled && currentEntry!.status == .ready) {
@@ -1251,7 +1480,7 @@ final class KotoMacWorkbenchModel {
     }
 
     func selectComposerModel(_ modelId: String, harnessId: KotoHarnessId? = nil) {
-        let entries = store.harnessCatalog?.harnesses ?? []
+        let entries = activeHarnessCatalogEntries
         if let session = selectedSession {
             // Existing session is locked to its own Harness (ADR-0004)
             let activeEntry = entries.first(where: { $0.harnessId == session.harnessId })
@@ -1284,7 +1513,7 @@ final class KotoMacWorkbenchModel {
 
     func selectComposerHarnessDefault(_ harnessId: KotoHarnessId) {
         guard selectedSession == nil else { return }
-        let entries = store.harnessCatalog?.harnesses ?? []
+        let entries = activeHarnessCatalogEntries
         guard let entry = entries.first(where: { $0.harnessId == harnessId }),
               entry.enabled && entry.status == .ready else {
             return
@@ -1345,7 +1574,7 @@ final class KotoMacWorkbenchModel {
         optionId: String? = nil,
         responsePayload: [String: KotoJSONValue]? = nil
     ) {
-        guard !store.isReadOnly, !inFlightRuntimeRequestIds.contains(request.requestId) else { return }
+        guard store.isSessionWritable(request.sessionId), !inFlightRuntimeRequestIds.contains(request.requestId) else { return }
         inlineErrorMessage = nil
         inFlightRuntimeRequestIds.insert(request.requestId)
         Task {
@@ -1371,7 +1600,7 @@ final class KotoMacWorkbenchModel {
     // MARK: - Coding Session Lifecycle (Settled, Reopen, Rename, Delete, Clipboard)
 
     func canSettle(_ session: KotoCodingSession) -> Bool {
-        guard !store.isReadOnly else { return false }
+        guard store.isSessionWritable(session.sessionId) else { return false }
         guard !KotoSessionSidebarGrouper.isSettled(session.status) else { return false }
         if session.status == .running || session.status == .awaitingApproval {
             return false
@@ -1383,7 +1612,7 @@ final class KotoMacWorkbenchModel {
     }
 
     func settleSession(_ session: KotoCodingSession) {
-        guard !store.isReadOnly, !inFlightLifecycleSessionIds.contains(session.sessionId) else { return }
+        guard store.isSessionWritable(session.sessionId), !inFlightLifecycleSessionIds.contains(session.sessionId) else { return }
         inlineErrorMessage = nil
         inFlightLifecycleSessionIds.insert(session.sessionId)
         let sessionId = session.sessionId
@@ -1407,7 +1636,7 @@ final class KotoMacWorkbenchModel {
     }
 
     func reopenSession(_ sessionId: String) {
-        guard !store.isReadOnly, !inFlightLifecycleSessionIds.contains(sessionId) else { return }
+        guard store.isSessionWritable(sessionId), !inFlightLifecycleSessionIds.contains(sessionId) else { return }
         inlineErrorMessage = nil
         inFlightLifecycleSessionIds.insert(sessionId)
 
@@ -1451,14 +1680,14 @@ final class KotoMacWorkbenchModel {
     }
 
     func beginSidebarRename(for session: KotoCodingSession) {
-        guard !store.isReadOnly else { return }
+        guard store.isSessionWritable(session.sessionId) else { return }
         isRenamingTopbarTitle = false
         renamingSidebarSessionId = session.sessionId
         renameDraftTitle = session.title
     }
 
     func beginTopbarRename() {
-        guard let session = selectedSession, !store.isReadOnly else { return }
+        guard let session = selectedSession, store.isSessionWritable(session.sessionId) else { return }
         renamingSidebarSessionId = nil
         isRenamingTopbarTitle = true
         renameDraftTitle = session.title
@@ -1475,7 +1704,7 @@ final class KotoMacWorkbenchModel {
         let currentTitle = store.sessionsById[sessionId]?.title
         cancelRename()
 
-        guard !store.isReadOnly, !trimmed.isEmpty, trimmed != currentTitle, !isSubmittingRename else {
+        guard store.isSessionWritable(sessionId), !trimmed.isEmpty, trimmed != currentTitle, !isSubmittingRename else {
             return
         }
 
@@ -1492,7 +1721,7 @@ final class KotoMacWorkbenchModel {
     }
 
     func requestDeleteSession(_ session: KotoCodingSession) {
-        guard !store.isReadOnly else { return }
+        guard store.isSessionWritable(session.sessionId) else { return }
         let detail = store.sessionDetailsById[session.sessionId]
         let isRunningOrPending = session.status == .running
             || session.status == .awaitingApproval
@@ -1540,7 +1769,7 @@ final class KotoMacWorkbenchModel {
         removeWorktree: Bool,
         forceRemoveWorktree: Bool
     ) {
-        guard !store.isReadOnly, !isDeletingSession else { return }
+        guard store.isSessionWritable(sessionId), !isDeletingSession else { return }
         inlineErrorMessage = nil
         isDeletingSession = true
 
@@ -1609,8 +1838,29 @@ final class KotoMacWorkbenchModel {
         if !draftWorktreeCreateNewBranch {
             draftWorktreeBranch = ""
         }
+        if let machineId = store.projectsById[projectId]?.machineId, !store.isLocalMachine(machineId) {
+            ensureHarnessCatalogLoaded(forMachineId: machineId)
+        }
+        syncDraftHarnessDefaultsIfNeeded()
         Task {
             await loadGitContextForDraftProject()
+        }
+    }
+
+    func ensureHarnessCatalogLoaded(forMachineId machineId: String) {
+        guard store.isMachineWritable(machineId),
+              store.harnessCatalog(forMachineId: machineId) == nil,
+              !loadingRemoteCatalogMachineIds.contains(machineId) else {
+            return
+        }
+        loadingRemoteCatalogMachineIds.insert(machineId)
+        Task {
+            defer { loadingRemoteCatalogMachineIds.remove(machineId) }
+            if (try? await store.fetchHarnessCatalog(machineId: machineId)) != nil {
+                if activeTargetMachineId == machineId {
+                    syncDraftHarnessDefaultsIfNeeded()
+                }
+            }
         }
     }
 
@@ -1636,7 +1886,7 @@ final class KotoMacWorkbenchModel {
     }
 
     func loadGitContextForDraftProject() async {
-        guard !store.isReadOnly, let projectId = effectiveDraftProjectId else { return }
+        guard let projectId = effectiveDraftProjectId, store.isProjectWritable(projectId) else { return }
         isLoadingBranches = true
         defer { isLoadingBranches = false }
         do {
@@ -1675,7 +1925,9 @@ final class KotoMacWorkbenchModel {
     }
 
     func requestRemoveWorktree(_ worktreeId: String, force: Bool = false) {
-        guard !store.isReadOnly, !isRemovingWorktree else { return }
+        let targetMachineId = store.worktreesById[worktreeId]?.machineId
+        let writable = targetMachineId.map { store.isMachineWritable($0) } ?? !store.isLocalMachineReadOnly
+        guard writable, !isRemovingWorktree else { return }
         inlineErrorMessage = nil
         isRemovingWorktree = true
         Task {
@@ -1696,7 +1948,19 @@ final class KotoMacWorkbenchModel {
         }
     }
 
-    // MARK: - Same-Machine Cross-Harness Handoff
+    // MARK: - Cross-Machine & Cross-Harness Handoff
+
+    func canHandoffSession(_ session: KotoCodingSession) -> Bool {
+        if store.isSessionWritable(session.sessionId) {
+            return true
+        }
+        // Even if the source Machine is offline, cross-Machine Handoff is allowed whenever Hub is
+        // connected and at least one online target Machine with a Project exists.
+        if store.isHubConnected {
+            return store.projects.contains { store.isProjectWritable($0.projectId) }
+        }
+        return false
+    }
 
     func presentHandoffSheet(forSessionId explicitSessionId: String? = nil) {
         let targetSession: KotoCodingSession?
@@ -1705,42 +1969,185 @@ final class KotoMacWorkbenchModel {
         } else {
             targetSession = selectedSession
         }
-        guard let session = targetSession, !store.isReadOnly else { return }
+        guard let session = targetSession, canHandoffSession(session) else { return }
         handoffSourceSessionId = session.sessionId
-        switch session.harnessId {
-        case .antigravity:
-            handoffTargetHarnessId = .codex
-        case .codex:
-            handoffTargetHarnessId = .claude
-        case .claude:
-            handoffTargetHarnessId = .antigravity
-        default:
-            handoffTargetHarnessId = .codex
+        handoffPreview = nil
+        handoffLocalWorkspaceWarning = nil
+        handoffNote = ""
+        handoffErrorMessage = nil
+
+        // Choose default target Machine & Project:
+        // - If source Machine is offline, pick the #1 recommended online target Project (preferring same repoIdentity).
+        // - If multi-machine with a same-repoIdentity match on another online Machine, highlight & keep smart default:
+        //   when source is online, keep same-machine default if user only wants Harness switch, OR if source is offline
+        //   automatically pick the top online recommendation.
+        let allRecs = store.recommendedHandoffTargetProjects(for: session)
+        let defaultRec: HandoffTargetProjectRecommendation?
+        if !store.isMachineWritable(session.machineId) {
+            defaultRec = allRecs.first(where: \.isTargetOnline)
+        } else if let sameRepoCross = allRecs.first(where: { $0.isTargetOnline && $0.isCrossMachine && $0.isSameRepoIdentity }) {
+            defaultRec = sameRepoCross
+        } else {
+            defaultRec = allRecs.first(where: { $0.project.projectId == session.projectId && $0.isTargetOnline })
+                ?? allRecs.first(where: \.isTargetOnline)
         }
 
-        if let wtId = session.worktreeId, store.worktreesById[wtId]?.status == .active {
+        let targetProjectId = defaultRec?.project.projectId ?? session.projectId
+        let targetMachineId = defaultRec?.project.machineId ?? session.machineId
+        handoffTargetMachineId = targetMachineId
+        handoffTargetProjectId = targetProjectId
+
+        selectDefaultHandoffHarness(forSource: session, targetMachineId: targetMachineId)
+
+        if targetMachineId == session.machineId && targetProjectId == session.projectId,
+           let wtId = session.worktreeId,
+           store.worktreesById[wtId]?.status == .active {
             handoffWorktreeMode = .reuseExisting
             handoffSelectedWorktreeId = wtId
         } else {
             handoffWorktreeMode = .mainWorkspace
-            handoffSelectedWorktreeId = store.worktrees(forProjectId: session.projectId).first?.worktreeId
+            handoffSelectedWorktreeId = store.worktrees(forProjectId: targetProjectId).first?.worktreeId
         }
         handoffWorktreeBranch = ""
         handoffWorktreeCreateNewBranch = true
-        handoffWorktreeBaseBranch = session.branch ?? ""
-        handoffNote = ""
-        handoffErrorMessage = nil
+        handoffWorktreeBaseBranch = (targetProjectId == session.projectId ? session.branch : nil)
+            ?? store.projectsById[targetProjectId]?.defaultBranch
+            ?? ""
         isHandoffSheetPresented = true
 
-        let projectId = session.projectId
+        if !store.isLocalMachine(targetMachineId) {
+            ensureHarnessCatalogLoaded(forMachineId: targetMachineId)
+        }
+
+        Task {
+            await loadGitContextForProject(targetProjectId)
+            await loadHandoffPreview(for: session)
+        }
+    }
+
+    private func selectDefaultHandoffHarness(
+        forSource sourceSession: KotoCodingSession,
+        targetMachineId: String
+    ) {
+        if let catalog = store.harnessCatalog(forMachineId: targetMachineId) {
+            let ready = KotoHarnessSettingsPresentation.orderedEntries(from: catalog.harnesses)
+                .filter { $0.enabled && $0.status == .ready }
+            if targetMachineId != sourceSession.machineId,
+               let sameTrack = ready.first(where: { $0.harnessId == sourceSession.harnessId }) {
+                handoffTargetHarnessId = sameTrack.harnessId
+                return
+            }
+            if let alternate = ready.first(where: { $0.harnessId != sourceSession.harnessId }) {
+                handoffTargetHarnessId = alternate.harnessId
+                return
+            }
+            if let firstReady = ready.first {
+                handoffTargetHarnessId = firstReady.harnessId
+                return
+            }
+        }
+        switch sourceSession.harnessId {
+        case .antigravity:
+            handoffTargetHarnessId = targetMachineId == sourceSession.machineId ? .codex : .antigravity
+        case .codex:
+            handoffTargetHarnessId = targetMachineId == sourceSession.machineId ? .claude : .codex
+        case .claude:
+            handoffTargetHarnessId = targetMachineId == sourceSession.machineId ? .antigravity : .claude
+        default:
+            handoffTargetHarnessId = .codex
+        }
+    }
+
+    func selectHandoffTargetMachine(_ machineId: String) {
+        guard handoffTargetMachineId != machineId else { return }
+        handoffTargetMachineId = machineId
+        handoffErrorMessage = nil
+
+        if let source = handoffSourceSession {
+            let machineRecs = store.recommendedHandoffTargetProjects(for: source, targetMachineId: machineId)
+            if let top = machineRecs.first {
+                selectHandoffTargetProject(top.project.projectId)
+            } else {
+                handoffTargetProjectId = nil
+            }
+            selectDefaultHandoffHarness(forSource: source, targetMachineId: machineId)
+        }
+        if !store.isLocalMachine(machineId) {
+            ensureHarnessCatalogLoaded(forMachineId: machineId)
+        }
+    }
+
+    func selectHandoffTargetProject(_ projectId: String) {
+        handoffTargetProjectId = projectId
+        if let proj = store.projectsById[projectId] {
+            handoffTargetMachineId = proj.machineId
+            if !store.isLocalMachine(proj.machineId) {
+                ensureHarnessCatalogLoaded(forMachineId: proj.machineId)
+            }
+        }
+        handoffWorktreeMode = .mainWorkspace
+        handoffSelectedWorktreeId = store.worktrees(forProjectId: projectId).first?.worktreeId
+        handoffWorktreeBranch = ""
+        handoffWorktreeBaseBranch = store.projectsById[projectId]?.defaultBranch ?? ""
+        handoffErrorMessage = nil
+
         Task {
             await loadGitContextForProject(projectId)
         }
     }
 
+    func loadHandoffPreview(for sourceSession: KotoCodingSession) async {
+        isLoadingHandoffPreview = true
+        defer { isLoadingHandoffPreview = false }
+
+        if store.isHubConnected {
+            do {
+                let preview = try await store.previewCrossMachineHandoff(
+                    sourceSessionId: sourceSession.sessionId,
+                    sourceMachineId: sourceSession.machineId
+                )
+                if handoffSourceSessionId == sourceSession.sessionId {
+                    handoffPreview = preview
+                }
+                return
+            } catch {
+                // Fall back to direct local git status inspection when local Machine isn't enrolled in Hub
+            }
+        }
+
+        // Pure local or local-only Machine fallback: live-check local git status for uncommitted/unpushed warnings
+        if store.isSessionWritable(sourceSession.sessionId) {
+            if let gitStatus = try? await store.fetchProjectGitStatus(
+                projectId: sourceSession.projectId,
+                sessionId: sourceSession.sessionId
+            ) {
+                var warnings: [String] = []
+                if gitStatus.dirty && !gitStatus.entries.isEmpty {
+                    warnings.append("源工作区存在 \(gitStatus.entries.count) 个未提交改动文件；跨机交接不会自动同步未提交源码。")
+                }
+                if gitStatus.ahead > 0 {
+                    let branchLabel = gitStatus.branch.map { "（分支 \($0)）" } ?? ""
+                    warnings.append("源工作区存在 \(gitStatus.ahead) 次未 push 的本地提交\(branchLabel)。")
+                }
+                let dirtyLines = gitStatus.entries.prefix(10).map { "\($0.indexStatus)\($0.worktreeStatus) \($0.path)" }
+                let dirtySummary = dirtyLines.isEmpty ? nil : dirtyLines.joined(separator: "\n")
+                if handoffSourceSessionId == sourceSession.sessionId {
+                    handoffLocalWorkspaceWarning = LocalHandoffWorkspaceWarning(
+                        isDirty: gitStatus.dirty,
+                        changedFilesCount: gitStatus.entries.count,
+                        unpushedCommitCount: gitStatus.ahead,
+                        dirtySummary: dirtySummary,
+                        branch: gitStatus.branch,
+                        warnings: warnings
+                    )
+                }
+            }
+        }
+    }
+
     func selectHandoffWorktreeMode(_ mode: DraftWorktreeMode) {
         handoffWorktreeMode = mode
-        if mode == .reuseExisting, let projectId = handoffSourceSession?.projectId {
+        if mode == .reuseExisting, let projectId = effectiveHandoffTargetProjectId {
             let selected = handoffSelectedWorktreeId.flatMap { store.worktreesById[$0] }
             if selected == nil || selected?.projectId != projectId {
                 handoffSelectedWorktreeId = store.worktrees(forProjectId: projectId).first?.worktreeId
@@ -1760,7 +2167,7 @@ final class KotoMacWorkbenchModel {
     }
 
     func loadGitContextForProject(_ projectId: String) async {
-        guard !store.isReadOnly else { return }
+        guard store.isProjectWritable(projectId) else { return }
         isLoadingBranches = true
         defer { isLoadingBranches = false }
         do {
@@ -1779,7 +2186,11 @@ final class KotoMacWorkbenchModel {
     }
 
     func submitHandoff() {
-        guard let sourceSession = handoffSourceSession, !store.isReadOnly, !isSubmittingHandoff else { return }
+        guard let sourceSession = handoffSourceSession,
+              let targetProjectId = effectiveHandoffTargetProjectId,
+              let targetMachineId = effectiveHandoffTargetMachineId,
+              store.isMachineWritable(targetMachineId),
+              !isSubmittingHandoff else { return }
         handoffErrorMessage = nil
 
         var targetWorktreeId: String?
@@ -1792,56 +2203,83 @@ final class KotoMacWorkbenchModel {
         case .reuseExisting:
             guard let selectedWtId = handoffSelectedWorktreeId,
                   let selectedWt = store.worktreesById[selectedWtId],
-                  selectedWt.projectId == sourceSession.projectId else {
+                  selectedWt.projectId == targetProjectId else {
                 handoffErrorMessage = "请选择要复用的受管 Worktree"
                 return
             }
             targetWorktreeId = selectedWtId
         case .createNew:
             let trimmedBranch = handoffWorktreeBranch.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedBranch.isEmpty else {
-                handoffErrorMessage = "请指定新建或检出的分支名称"
+            if !handoffWorktreeCreateNewBranch && trimmedBranch.isEmpty {
+                handoffErrorMessage = "请选择要检出的已有分支"
                 return
             }
             let trimmedBase = handoffWorktreeBaseBranch.trimmingCharacters(in: .whitespacesAndNewlines)
             targetCreateWorktree = KotoSessionCreateWorktreeSpec(
-                branch: trimmedBranch,
+                branch: trimmedBranch.isEmpty ? nil : trimmedBranch,
                 createBranch: handoffWorktreeCreateNewBranch,
                 baseBranch: handoffWorktreeCreateNewBranch && !trimmedBase.isEmpty ? trimmedBase : nil
             )
         }
 
         let trimmedNote = handoffNote.trimmingCharacters(in: .whitespacesAndNewlines)
-        let sourceProjectMax = store.projectsById[sourceSession.projectId]?.maxRuntimeMode
-        let sourceCeiling = KotoStrategyPolicy.effectiveMaxRuntimeMode(
-            machineMax: store.machineConfig?.maxRuntimeMode,
-            projectMax: sourceProjectMax,
-            origin: sourceSession.origin,
-            mindMax: store.machineConfig?.mindMaxRuntimeMode
+        let targetMachine = store.machinesById[targetMachineId]
+        let targetProjectMax = store.projectsById[targetProjectId]?.maxRuntimeMode
+        let targetCeiling = KotoStrategyPolicy.effectiveMaxRuntimeMode(
+            machineMax: store.isLocalMachine(targetMachineId)
+                ? (store.machineConfig?.maxRuntimeMode ?? targetMachine?.maxRuntimeMode)
+                : targetMachine?.maxRuntimeMode,
+            projectMax: targetProjectMax,
+            origin: .handoff,
+            mindMax: targetMachine?.mindMaxRuntimeMode
         )
         let clampedRuntimeMode = KotoStrategyPolicy.clamped(
             sourceSession.runtimeMode,
-            ceiling: sourceCeiling
+            ceiling: targetCeiling
         )
+        let isCrossMachine = targetMachineId != sourceSession.machineId
 
         isSubmittingHandoff = true
         Task {
             defer { isSubmittingHandoff = false }
             do {
-                let result = try await store.handoffSession(
-                    sourceSessionId: sourceSession.sessionId,
-                    targetHarnessId: handoffTargetHarnessId,
-                    runtimeMode: clampedRuntimeMode,
-                    interactionMode: sourceSession.interactionMode,
-                    worktreeId: targetWorktreeId,
-                    createWorktree: targetCreateWorktree,
-                    useMainWorkspace: useMainWorkspace,
-                    note: trimmedNote.isEmpty ? nil : trimmedNote,
-                    autoStartTurn: true
-                )
+                let newSessionId: String
+                if isCrossMachine {
+                    let result = try await store.executeCrossMachineHandoff(
+                        sourceSessionId: sourceSession.sessionId,
+                        sourceMachineId: sourceSession.machineId,
+                        targetMachineId: targetMachineId,
+                        targetProjectId: targetProjectId,
+                        targetHarnessId: handoffTargetHarnessId,
+                        runtimeMode: clampedRuntimeMode,
+                        interactionMode: sourceSession.interactionMode,
+                        worktreeId: targetWorktreeId,
+                        createWorktree: targetCreateWorktree,
+                        useMainWorkspace: useMainWorkspace,
+                        note: trimmedNote.isEmpty ? nil : trimmedNote,
+                        autoStartTurn: true
+                    )
+                    newSessionId = result.session.sessionId
+                } else {
+                    let result = try await store.handoffSession(
+                        sourceSessionId: sourceSession.sessionId,
+                        targetHarnessId: handoffTargetHarnessId,
+                        targetProjectId: targetProjectId,
+                        runtimeMode: clampedRuntimeMode,
+                        interactionMode: sourceSession.interactionMode,
+                        worktreeId: targetWorktreeId,
+                        createWorktree: targetCreateWorktree,
+                        useMainWorkspace: useMainWorkspace,
+                        note: trimmedNote.isEmpty ? nil : trimmedNote,
+                        autoStartTurn: true
+                    )
+                    newSessionId = result.session.sessionId
+                }
                 isHandoffSheetPresented = false
                 handoffSourceSessionId = nil
-                selectSession(result.session.sessionId)
+                handoffPreview = nil
+                handoffLocalWorkspaceWarning = nil
+                selectSession(newSessionId)
             } catch {
                 handoffErrorMessage = "发起 Handoff 失败：\(error.localizedDescription)"
             }
@@ -1890,7 +2328,19 @@ final class KotoMacWorkbenchModel {
     }
 
     func refreshDiffSummary() async {
-        guard let session = selectedSession, !store.isReadOnly else { return }
+        guard let session = selectedSession else { return }
+        if !store.isSessionWritable(session.sessionId) {
+            if !store.isLocalMachine(session.machineId) && store.isHubConnected {
+                isLoadingDiffSummary = true
+                diffErrorMessage = nil
+                defer { isLoadingDiffSummary = false }
+                _ = try? await store.fetchRemoteSessionDiffSummary(
+                    sessionId: session.sessionId,
+                    machineId: session.machineId
+                )
+            }
+            return
+        }
         isLoadingDiffSummary = true
         diffErrorMessage = nil
         defer { isLoadingDiffSummary = false }
@@ -1910,7 +2360,7 @@ final class KotoMacWorkbenchModel {
     }
 
     func loadActiveDiffPatch() async {
-        guard let session = selectedSession, !store.isReadOnly else { return }
+        guard let session = selectedSession, store.isSessionWritable(session.sessionId) else { return }
         let summary = store.diffSummariesBySessionId[session.sessionId]
         let targetPath = selectedDiffFilePath
 
@@ -1954,7 +2404,7 @@ final class KotoMacWorkbenchModel {
         path: String,
         confirmedDiscard: Bool = false
     ) {
-        guard let session = selectedSession, !store.isReadOnly else { return }
+        guard let session = selectedSession, store.isSessionWritable(session.sessionId) else { return }
         if action == .discard && !confirmedDiscard {
             pendingDiscardFilePath = path
             return
@@ -2028,10 +2478,10 @@ final class KotoMacWorkbenchModel {
         syncMachineMetricsSubscription()
         guard isOpen else { return }
 
-        if let projectId = selectedProject?.projectId, !store.isReadOnly {
+        if let projectId = selectedProject?.projectId, store.isProjectWritable(projectId) {
             refreshBranches(forProjectId: projectId)
         }
-        if selectedSession != nil, !store.isReadOnly {
+        if selectedSession != nil {
             Task {
                 await refreshDiffSummary()
             }
@@ -2070,7 +2520,7 @@ final class KotoMacWorkbenchModel {
     }
 
     func checkoutBranch(_ branch: String, createBranch: Bool = false) {
-        guard let session = selectedSession, !store.isReadOnly else { return }
+        guard let session = selectedSession, store.isSessionWritable(session.sessionId) else { return }
         let trimmed = branch.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !isSwitchingBranch else { return }
 
@@ -2097,7 +2547,7 @@ final class KotoMacWorkbenchModel {
     }
 
     func refreshBranches(forProjectId projectId: String) {
-        guard !store.isReadOnly else { return }
+        guard store.isProjectWritable(projectId) else { return }
         Task {
             isLoadingBranches = true
             defer { isLoadingBranches = false }
@@ -2121,7 +2571,7 @@ final class KotoMacWorkbenchModel {
     }
 
     func submitCommitAndPush() {
-        guard let session = selectedSession, !store.isReadOnly else { return }
+        guard let session = selectedSession, store.isSessionWritable(session.sessionId) else { return }
         let trimmed = commitMessageDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !isCommittingAndPushing else { return }
 
@@ -2160,9 +2610,9 @@ final class KotoMacWorkbenchModel {
 
     private var desiredMachineMetricsSubscription: Bool {
         KotoProjectInfoLayoutPolicy.shouldSubscribeMachineMetrics(
-            isPanelOpen: isProjectInfoPopoverOpen,
+            isPanelOpen: isProjectInfoPopoverOpen && isActiveTargetLocalMachine,
             isMonitoringEnabled: isMachineMetricsMonitoringEnabled,
-            isReadOnly: store.isReadOnly
+            isReadOnly: store.isLocalMachineReadOnly
         )
     }
 
@@ -2237,12 +2687,114 @@ final class KotoMacWorkbenchModel {
         settingsErrorMessage = nil
         isSettingsPresented = true
 
-        if !store.isReadOnly {
+        if !store.isLocalMachineReadOnly {
             externalEditorCatalog.refresh()
             if store.harnessCatalog == nil {
                 Task {
                     _ = try? await store.fetchHarnessCatalog()
                 }
+            }
+        }
+    }
+
+    // MARK: - Hub Pairing, Unpair & In-App Machine Enroll Code Issuance
+
+    func enrollHubFromSettings() {
+        guard !isEnrollingHub else { return }
+        settingsErrorMessage = nil
+
+        let deviceName = hubDeviceNameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? (Host.current().localizedName ?? "KotoMac")
+            : hubDeviceNameInput.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        isEnrollingHub = true
+        Task {
+            defer { isEnrollingHub = false }
+            do {
+                switch hubPairingMode {
+                case .uri:
+                    let uri = hubEnrollURIInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !uri.isEmpty else {
+                        settingsErrorMessage = "请粘贴 koto://enroll?... 配对 URI"
+                        return
+                    }
+                    _ = try await store.enrollHub(uriString: uri, deviceName: deviceName)
+                    hubEnrollURIInput = ""
+
+                case .manual:
+                    let rawURL = hubManualURLInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let code = hubManualCodeInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard let hubURL = URL(string: rawURL), !rawURL.isEmpty else {
+                        settingsErrorMessage = "请输入有效的 Hub 地址（例如 https://hub.example.com）"
+                        return
+                    }
+                    guard !code.isEmpty else {
+                        settingsErrorMessage = "请输入一次性 client 配对码"
+                        return
+                    }
+                    _ = try await store.enrollHub(hubURL: hubURL, code: code, deviceName: deviceName)
+                    hubManualCodeInput = ""
+                }
+                issuedMachineEnrollResult = nil
+                isConfirmingHubUnpair = false
+                showSettingsFeedback("已配对 Hub 并开始同步多机上下文")
+            } catch {
+                settingsErrorMessage = "Hub 配对失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func reconnectHubFromSettings() {
+        settingsErrorMessage = nil
+        store.refreshDirectory(includingSessionId: selectedSession?.sessionId)
+        showSettingsFeedback("正在尝试重新连接 Hub…")
+    }
+
+    func unpairHubFromSettings() {
+        guard !isUnpairingHub else { return }
+        settingsErrorMessage = nil
+        isUnpairingHub = true
+        Task {
+            defer {
+                isUnpairingHub = false
+                isConfirmingHubUnpair = false
+            }
+            let currentSessionId = selectedSessionId
+            await store.unpairHub()
+            issuedMachineEnrollResult = nil
+            if let currentSessionId, store.sessionsById[currentSessionId] == nil {
+                if let nextLocal = store.sessions.first {
+                    selectSession(nextLocal.sessionId)
+                } else {
+                    selectedSessionId = nil
+                    isComposingNewSession = true
+                }
+            }
+            if let draftId = draftProjectId, store.projectsById[draftId] == nil {
+                draftProjectId = store.projects.first?.projectId
+            }
+            showSettingsFeedback("已解除 Hub 配对，本机模式保持可用")
+        }
+    }
+
+    /// Strictly issues ONLY a one-time `machine` enroll code via `hub.enroll.issue_machine` (ADR-0009).
+    /// NEVER offers `client` enroll code issuance in-app.
+    func issueMachineEnrollCodeFromSettings() {
+        guard store.isHubConnected, !isIssuingMachineEnrollCode else { return }
+        settingsErrorMessage = nil
+        isIssuingMachineEnrollCode = true
+        let label = machineEnrollLabelInput.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        Task {
+            defer { isIssuingMachineEnrollCode = false }
+            do {
+                let result = try await store.issueMachineEnrollCode(
+                    label: label.isEmpty ? nil : label
+                )
+                issuedMachineEnrollResult = result
+                showSettingsFeedback("已签发一次性 Machine 配对码（10 分钟内有效）")
+            } catch {
+                settingsErrorMessage = "签发 Machine 配对码失败：\(error.localizedDescription)"
             }
         }
     }
@@ -2292,7 +2844,7 @@ final class KotoMacWorkbenchModel {
     }
 
     func refreshAllHarnesses(autoEnableReady: Bool = false) {
-        guard !store.isReadOnly else {
+        guard !store.isLocalMachineReadOnly else {
             settingsErrorMessage = "本机 koto-machine 离线，暂不可刷新智能体提供商"
             return
         }
@@ -2315,7 +2867,7 @@ final class KotoMacWorkbenchModel {
     }
 
     func refreshSingleHarness(_ harnessId: KotoHarnessId, autoEnableIfReady: Bool = false) {
-        guard !store.isReadOnly else {
+        guard !store.isLocalMachineReadOnly else {
             settingsErrorMessage = "本机 koto-machine 离线，暂不可刷新智能体提供商"
             return
         }
@@ -2340,7 +2892,7 @@ final class KotoMacWorkbenchModel {
     }
 
     func setHarnessEnabled(_ harnessId: KotoHarnessId, enabled: Bool, fromOnboarding: Bool = false) {
-        guard !store.isReadOnly else {
+        guard !store.isLocalMachineReadOnly else {
             settingsErrorMessage = "本机 koto-machine 离线，无法修改智能体提供商开关"
             return
         }
@@ -2353,7 +2905,7 @@ final class KotoMacWorkbenchModel {
     }
 
     func setHarnessDefaultModel(entry: KotoHarnessCatalogEntry, modelId: String) {
-        guard !store.isReadOnly else {
+        guard !store.isLocalMachineReadOnly else {
             settingsErrorMessage = "本机 koto-machine 离线，无法修改默认模型"
             return
         }
@@ -2366,7 +2918,7 @@ final class KotoMacWorkbenchModel {
     }
 
     func setHarnessDefaultThinkingLevel(_ harnessId: KotoHarnessId, thinkingLevel: String) {
-        guard !store.isReadOnly else {
+        guard !store.isLocalMachineReadOnly else {
             settingsErrorMessage = "本机 koto-machine 离线，无法修改默认 Thinking 档位"
             return
         }
@@ -2376,7 +2928,7 @@ final class KotoMacWorkbenchModel {
 
     @discardableResult
     func saveHarnessCliPath(_ harnessId: KotoHarnessId, cliPath: String) async -> Bool {
-        guard !store.isReadOnly else {
+        guard !store.isLocalMachineReadOnly else {
             settingsErrorMessage = "本机 koto-machine 离线，无法保存自定义 CLI 路径"
             return false
         }
@@ -2426,8 +2978,8 @@ final class KotoMacWorkbenchModel {
 
     @discardableResult
     func updateProjectWorktreeSetupCommand(projectId: String, command: String) async -> Bool {
-        guard !store.isReadOnly else {
-            settingsErrorMessage = "本机 koto-machine 离线，无法修改项目配置"
+        guard store.isProjectWritable(projectId) else {
+            settingsErrorMessage = "所属 Machine 离线，无法修改项目配置"
             return false
         }
         guard !inFlightProjectMutationIds.contains(projectId) else { return false }
@@ -2451,8 +3003,8 @@ final class KotoMacWorkbenchModel {
     }
 
     func removeRegisteredProject(projectId: String) {
-        guard !store.isReadOnly else {
-            settingsErrorMessage = "本机 koto-machine 离线，无法移除项目"
+        guard store.isProjectWritable(projectId) else {
+            settingsErrorMessage = "所属 Machine 离线，无法移除项目"
             return
         }
         guard !inFlightProjectMutationIds.contains(projectId) else { return }

@@ -70,8 +70,10 @@ struct KotoProjectInfoPopoverView: View {
                 contextUsageGroup(contextUsage)
             }
 
-            groupDivider
-            machinePerformanceGroup
+            if model.isActiveTargetLocalMachine {
+                groupDivider
+                machinePerformanceGroup
+            }
         }
         .padding(.vertical, 8)
         .padding(.horizontal, 8)
@@ -90,7 +92,7 @@ struct KotoProjectInfoPopoverView: View {
     private var environmentGroup: some View {
         VStack(alignment: .leading, spacing: 2) {
             machineAndFinderRow
-            if model.defaultExternalEditor != .finder {
+            if model.isActiveTargetLocalMachine && model.defaultExternalEditor != .finder {
                 defaultEditorSplitRow
             }
 
@@ -102,18 +104,33 @@ struct KotoProjectInfoPopoverView: View {
 
     private var machineAndFinderRow: some View {
         let hasPath = model.activeWorkingDirectoryPath != nil
+        let isLocal = model.isActiveTargetLocalMachine
+        let machineName = model.activeTargetMachine?.name ?? (isLocal ? "本机 Machine" : (model.activeTargetMachineId ?? "远端 Machine"))
+
         return HStack(spacing: 8) {
             Circle()
                 .fill(machineStatusColor)
                 .frame(width: 7, height: 7)
                 .padding(.leading, 4)
 
-            Text(model.store.machine?.name ?? "本机 Machine")
+            Text(machineName)
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                 .lineLimit(1)
 
-            if model.store.isReadOnly {
+            if !isLocal {
+                Text("远端")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(
+                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
+                            .fill(KotoDesignTokens.Colors.surfaceSubtle)
+                    )
+            }
+
+            if model.isActiveTargetReadOnly {
                 Text("离线")
                     .font(.system(size: 11, weight: .regular))
                     .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
@@ -122,23 +139,38 @@ struct KotoProjectInfoPopoverView: View {
 
             Spacer(minLength: 4)
 
-            Button {
-                model.openInFinder()
-            } label: {
-                Image(systemName: "folder")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(
-                        hasPath
-                            ? KotoDesignTokens.Colors.textSecondary
-                            : KotoDesignTokens.Colors.textTertiary.opacity(0.5)
-                    )
-                    .frame(width: 24, height: 24)
-                    .contentShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous))
+            if isLocal {
+                Button {
+                    model.openInFinder()
+                } label: {
+                    Image(systemName: "folder")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(
+                            hasPath
+                                ? KotoDesignTokens.Colors.textSecondary
+                                : KotoDesignTokens.Colors.textTertiary.opacity(0.5)
+                        )
+                        .frame(width: 24, height: 24)
+                        .contentShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous))
+                }
+                .buttonStyle(HoverIconButtonStyle())
+                .disabled(!hasPath)
+                .kotoPointerCursor(hasPath)
+                .help(model.activeWorkingDirectoryPath.map { "在 Finder 中打开：\($0)" } ?? "在 Finder 中打开目录")
+            } else if let remotePath = model.activeWorkingDirectoryPath {
+                Button {
+                    model.copyToPasteboard(remotePath)
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous))
+                }
+                .buttonStyle(HoverIconButtonStyle())
+                .kotoPointerCursor()
+                .help("复制远端路径：\(remotePath)")
             }
-            .buttonStyle(HoverIconButtonStyle())
-            .disabled(!hasPath)
-            .kotoPointerCursor(hasPath)
-            .help(model.activeWorkingDirectoryPath.map { "在 Finder 中打开：\($0)" } ?? "在 Finder 中打开目录")
         }
         .padding(.horizontal, 6)
         .frame(height: KotoProjectInfoLayoutPolicy.rowHeight)
@@ -219,10 +251,10 @@ struct KotoProjectInfoPopoverView: View {
     }
 
     private var handoffRow: some View {
-        let isEnabled = !model.store.isReadOnly
+        let isEnabled = model.selectedSession.map { model.canHandoffSession($0) } ?? false
         return FlatInfoActionRow(
             icon: "arrow.triangle.swap",
-            title: "跨 Harness Handoff",
+            title: model.isMultiMachineActive ? "跨机 / 跨 Harness Handoff" : "跨 Harness Handoff",
             isEnabled: isEnabled
         ) {
             Image(systemName: "chevron.right")
@@ -237,10 +269,10 @@ struct KotoProjectInfoPopoverView: View {
     }
 
     private var machineStatusColor: Color {
-        if model.store.isReadOnly {
+        if model.isActiveTargetReadOnly {
             return KotoDesignTokens.Colors.statusAttention
         }
-        switch model.store.machine?.status {
+        switch model.activeTargetMachine?.status {
         case .online:
             return KotoDesignTokens.Colors.statusOnline
         case .draining, .degraded:
@@ -254,14 +286,15 @@ struct KotoProjectInfoPopoverView: View {
 
     private var gitAndChangesGroup: some View {
         let summary = model.activeDiffSummary
-        let fileCount = summary?.files.count ?? model.activeSessionDetail?.latestDiff?.files.count ?? 0
-        let additions = summary?.totalAdditions ?? model.activeSessionDetail?.latestDiff?.totalAdditions ?? 0
-        let deletions = summary?.totalDeletions ?? model.activeSessionDetail?.latestDiff?.totalDeletions ?? 0
+        let indexed = model.activeRemoteIndexedDiffSummary
+        let fileCount = summary?.files.count ?? indexed?.files.count ?? model.activeSessionDetail?.latestDiff?.files.count ?? 0
+        let additions = summary?.totalAdditions ?? indexed?.totalAdditions ?? model.activeSessionDetail?.latestDiff?.totalAdditions ?? 0
+        let deletions = summary?.totalDeletions ?? indexed?.totalDeletions ?? model.activeSessionDetail?.latestDiff?.totalDeletions ?? 0
         let canCommitRowExpand = KotoProjectInfoLayoutPolicy.canExpandCommitForm(
             changedFileCount: fileCount,
             additions: additions,
             deletions: deletions,
-            isReadOnly: model.store.isReadOnly
+            isReadOnly: model.isActiveTargetReadOnly
         )
 
         return VStack(alignment: .leading, spacing: 2) {
@@ -352,9 +385,9 @@ struct KotoProjectInfoPopoverView: View {
                                 .frame(height: 24)
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(FlatRowButtonStyle(isEnabled: !model.store.isReadOnly && !model.isSwitchingBranch))
-                            .disabled(model.store.isReadOnly || model.isSwitchingBranch)
-                            .kotoPointerCursor(!model.store.isReadOnly && !model.isSwitchingBranch && !isCurrent)
+                            .buttonStyle(FlatRowButtonStyle(isEnabled: !model.isActiveTargetReadOnly && !model.isSwitchingBranch))
+                            .disabled(model.isActiveTargetReadOnly || model.isSwitchingBranch)
+                            .kotoPointerCursor(!model.isActiveTargetReadOnly && !model.isSwitchingBranch && !isCurrent)
                         }
                     }
                 }
@@ -369,7 +402,7 @@ struct KotoProjectInfoPopoverView: View {
                             RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
                                 .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
                         )
-                        .disabled(model.store.isReadOnly || model.isSwitchingBranch)
+                        .disabled(model.isActiveTargetReadOnly || model.isSwitchingBranch)
                         .onSubmit {
                             createNewBranchIfValid()
                         }
@@ -446,8 +479,8 @@ struct KotoProjectInfoPopoverView: View {
                                     .frame(width: 18, height: 18)
                             }
                             .buttonStyle(.plain)
-                            .disabled(model.store.isReadOnly || model.isRemovingWorktree)
-                            .kotoPointerCursor(!(model.store.isReadOnly || model.isRemovingWorktree))
+                            .disabled(model.isActiveTargetReadOnly || model.isRemovingWorktree)
+                            .kotoPointerCursor(!(model.isActiveTargetReadOnly || model.isRemovingWorktree))
                             .help("回收受管 Worktree")
                         }
                         .padding(.horizontal, 6)
@@ -466,14 +499,14 @@ struct KotoProjectInfoPopoverView: View {
     }
 
     private var canCreateNewBranch: Bool {
-        !model.store.isReadOnly
+        !model.isActiveTargetReadOnly
             && !model.isSwitchingBranch
             && !newBranchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func createNewBranchIfValid() {
         let name = newBranchName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, !model.store.isReadOnly, !model.isSwitchingBranch else { return }
+        guard !name.isEmpty, !model.isActiveTargetReadOnly, !model.isSwitchingBranch else { return }
         model.checkoutBranch(name, createBranch: true)
         newBranchName = ""
         withAnimation(.easeInOut(duration: 0.16)) {
@@ -488,7 +521,7 @@ struct KotoProjectInfoPopoverView: View {
             isEnabled: canExpand
         ) {
             if !canExpand {
-                Text(model.store.isReadOnly ? "离线只读" : "无改动")
+                Text(model.isActiveTargetReadOnly ? "离线只读" : "无改动")
                     .font(.system(size: 11))
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
             } else {
@@ -514,7 +547,7 @@ struct KotoProjectInfoPopoverView: View {
                     RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
                         .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
                 )
-                .disabled(model.store.isReadOnly || model.isCommittingAndPushing)
+                .disabled(model.isActiveTargetReadOnly || model.isCommittingAndPushing)
                 .onSubmit {
                     if canCommitAndPush {
                         model.submitCommitAndPush()
@@ -571,7 +604,7 @@ struct KotoProjectInfoPopoverView: View {
     }
 
     private var canCommitAndPush: Bool {
-        !model.store.isReadOnly
+        !model.isActiveTargetReadOnly
             && !model.isCommittingAndPushing
             && !model.commitMessageDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -685,7 +718,7 @@ struct KotoProjectInfoPopoverView: View {
                             detail: "\(metrics.diskMountPath) · \(String(format: "%.1f%%", metrics.diskUsagePercent))"
                         )
                     }
-                } else if model.store.isReadOnly {
+                } else if model.store.isLocalMachineReadOnly {
                     Text("离线只读，暂不可采样")
                         .font(.system(size: 11))
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)

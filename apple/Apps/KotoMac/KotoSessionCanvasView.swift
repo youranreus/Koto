@@ -209,7 +209,7 @@ struct KotoSessionCanvasView: View {
                 isExpired: item.attachment.status == .expired
                     || model.attachmentExpiredIds.contains(item.attachment.attachmentId),
                 loadFailure: model.attachmentLoadFailuresById[item.attachment.attachmentId],
-                isOffline: model.store.isReadOnly
+                isOffline: model.isActiveTargetReadOnly
             )
         }
         .alert(
@@ -263,6 +263,8 @@ struct KotoSessionCanvasView: View {
     private var unifiedHeaderTitlePill: some View {
         let projectName = model.selectedProject?.name ?? "未选择 Project"
         let projectKey = model.selectedProject?.projectId ?? projectName
+        let isRemote = !model.isActiveTargetLocalMachine
+        let remoteMachineName = model.activeTargetMachine?.name ?? model.activeTargetMachineId
 
         return HStack(spacing: 8) {
             if model.selectedProject != nil {
@@ -271,6 +273,25 @@ struct KotoSessionCanvasView: View {
                     projectName: projectName,
                     size: 18
                 )
+            }
+
+            if isRemote, let remoteMachineName {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(model.isActiveTargetReadOnly ? KotoDesignTokens.Colors.statusOffline : KotoDesignTokens.Colors.statusOnline)
+                        .frame(width: 5.5, height: 5.5)
+                    Text(remoteMachineName)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(
+                    Capsule()
+                        .fill(KotoDesignTokens.Colors.surfaceSubtle)
+                )
+                .fixedSize()
             }
 
             Text(projectName)
@@ -307,13 +328,13 @@ struct KotoSessionCanvasView: View {
                         model.beginTopbarRename()
                     }
                     .help(
-                        model.selectedSession != nil && !model.store.isReadOnly
+                        model.selectedSession != nil && !model.isActiveTargetReadOnly
                             ? "双击重命名会话"
                             : headerSessionTitle
                     )
             }
 
-            if model.store.isReadOnly {
+            if model.isActiveTargetReadOnly {
                 HStack(spacing: 4) {
                     Circle()
                         .fill(KotoDesignTokens.Colors.statusAttention)
@@ -336,10 +357,11 @@ struct KotoSessionCanvasView: View {
         .kotoFloatingControlGlass(interactive: false)
     }
 
-    /// Top-right Liquid Glass icon-only 3-button control bar.
-    /// Strictly consolidates all 3 toggles per docs/spec/koto-v1.md §5.1 & §5.3 with zero duplicate buttons.
+    /// Top-right Liquid Glass icon-only control bar.
+    /// Strictly hides remote interactive terminal button when `allowRemoteTerminal: false` (ADR-0004 / §2 Invariant 9).
     private var topRightThreeButtonControlGroup: some View {
         let hasSession = model.selectedSession != nil
+        let canUseTerminal = model.canShowTerminalForSelectedSession
         return HStack(spacing: 3) {
             KotoTopRightControlButton(
                 systemImage: "square.grid.2x2",
@@ -351,14 +373,16 @@ struct KotoSessionCanvasView: View {
                 model.toggleProjectInfoPopover()
             }
 
-            KotoTopRightControlButton(
-                systemImage: "terminal",
-                isActive: model.isTerminalDrawerOpen && hasSession,
-                isDisabled: !hasSession,
-                badgeCount: nil,
-                helpText: "底栏交互式终端"
-            ) {
-                model.toggleTerminalDrawer()
+            if !hasSession || canUseTerminal {
+                KotoTopRightControlButton(
+                    systemImage: "terminal",
+                    isActive: model.isTerminalDrawerOpen && canUseTerminal,
+                    isDisabled: !canUseTerminal,
+                    badgeCount: nil,
+                    helpText: "底栏交互式终端"
+                ) {
+                    model.toggleTerminalDrawer()
+                }
             }
 
             KotoTopRightControlButton(
@@ -393,6 +417,11 @@ struct KotoSessionCanvasView: View {
         let sourceSession = model.selectedSessionHandoffSource
         let sourceTitle = sourceSession?.title ?? session.handoffSource?.title ?? "源会话"
         let sourceHarness = sourceSession?.harnessId ?? session.handoffSource?.harnessId
+        let isCrossMachine = model.store.isCrossMachineHandoff(for: session)
+        let sourceMachineName = model.store.handoffSourceMachineName(for: session)
+        let labelText = isCrossMachine && sourceMachineName != nil
+            ? "来自 \(sourceMachineName!) · \(sourceTitle)"
+            : "来自 \(sourceTitle)"
         let canJump = sourceSession != nil
 
         return Button {
@@ -406,7 +435,7 @@ struct KotoSessionCanvasView: View {
                 if let sourceHarness {
                     KotoHarnessBadge(harnessId: sourceHarness, showsLabel: false)
                 }
-                Text("来自 \(sourceTitle)")
+                Text(labelText)
                     .font(KotoDesignTokens.Typography.caption)
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                     .lineLimit(1)
@@ -419,7 +448,7 @@ struct KotoSessionCanvasView: View {
         .buttonStyle(.plain)
         .disabled(!canJump)
         .kotoPointerCursor(canJump)
-        .help(canJump ? "点击跳回源 Coding Session：\(sourceTitle)" : "源会话不在当前目录缓存中")
+        .help(canJump ? "点击跳回源 Coding Session：\(labelText)" : "源会话不在当前目录缓存中")
     }
 
     @ViewBuilder
@@ -561,7 +590,7 @@ struct KotoSessionCanvasView: View {
                 KotoUserMessageRowView(
                     text: pending.prompt,
                     deliveryState: .confirmed(seq: 0),
-                    isReadOnly: model.store.isReadOnly,
+                    isReadOnly: model.isActiveTargetReadOnly,
                     isRetrying: false,
                     onRetry: {}
                 ) {
@@ -693,7 +722,7 @@ struct KotoSessionCanvasView: View {
                     ForEach(timeline.pendingRuntimeRequests, id: \.requestId) { request in
                         KotoRuntimeRequestCardView(
                             request: request,
-                            isReadOnly: model.store.isReadOnly,
+                            isReadOnly: model.isActiveTargetReadOnly,
                             isSubmitting: model.inFlightRuntimeRequestIds.contains(request.requestId)
                         ) { decision, optionId, responsePayload in
                             model.respondToRuntimeRequest(
@@ -801,7 +830,7 @@ struct KotoSessionCanvasView: View {
             KotoUserMessageRowView(
                 text: text,
                 deliveryState: deliveryState,
-                isReadOnly: model.store.isReadOnly,
+                isReadOnly: model.isActiveTargetReadOnly,
                 isRetrying: model.retryingMessageEntryIds.contains(entry.id),
                 onRetry: {
                     model.retryFailedUserMessage(entryId: entry.id)
@@ -911,12 +940,12 @@ struct KotoSessionCanvasView: View {
                             .clipShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous))
                     } else if let loadFailure {
                         HStack(alignment: .top, spacing: 8) {
-                            Image(systemName: model.store.isReadOnly ? "wifi.slash" : "exclamationmark.triangle")
+                            Image(systemName: model.isActiveTargetReadOnly ? "wifi.slash" : "exclamationmark.triangle")
                                 .font(.system(size: 14, weight: .medium))
                                 .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                                 .padding(.top, 2)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(model.store.isReadOnly ? "离线暂不可预览" : "图片预览不可用")
+                                Text(model.isActiveTargetReadOnly ? "离线暂不可预览" : "图片预览不可用")
                                     .font(KotoDesignTokens.Typography.caption)
                                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                                 Text(loadFailure)

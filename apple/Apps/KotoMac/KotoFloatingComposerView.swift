@@ -1084,8 +1084,8 @@ struct KotoComposerContextStripView: View {
                                             .padding(5)
                                     }
                                     .buttonStyle(.plain)
-                                    .disabled(model.store.isReadOnly || model.isRemovingWorktree)
-                                    .kotoPointerCursor(!(model.store.isReadOnly || model.isRemovingWorktree))
+                                    .disabled(model.isActiveTargetReadOnly || model.isRemovingWorktree)
+                                    .kotoPointerCursor(!(model.isActiveTargetReadOnly || model.isRemovingWorktree))
                                     .help("安全回收该受管 Worktree")
                                 }
                             }

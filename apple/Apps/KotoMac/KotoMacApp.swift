@@ -10,8 +10,22 @@ struct KotoMacApp: App {
     init() {
         let cache = Self.openPersistentCache()
         let discoveryReader = Self.makeDiscoveryReader()
-        let router = ConnectionRouter(discoveryReader: discoveryReader)
-        let store = KotoStore(router: router, cache: cache)
+        let localRouter = ConnectionRouter(discoveryReader: discoveryReader)
+        let credentialStore = KotoKeychainStore()
+        let hubRouter = HubConnectionRouter(credentialStore: credentialStore)
+        let enrollmentClient = HubEnrollmentClient(credentialStore: credentialStore)
+        let dualRouter = DualConnectionRouter(
+            localRouter: localRouter,
+            hubRouter: hubRouter,
+            localDiscoveryReader: discoveryReader
+        )
+        let store = KotoStore(
+            dualRouter: dualRouter,
+            localDiscoveryReader: discoveryReader,
+            credentialStore: credentialStore,
+            enrollmentClient: enrollmentClient,
+            cache: cache
+        )
         _workbenchModel = State(initialValue: KotoMacWorkbenchModel(store: store))
     }
 
