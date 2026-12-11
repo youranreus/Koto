@@ -54,6 +54,26 @@ import {
   harnessProbeStatusSchema,
   harnessThinkingOptionSchema,
 } from "./harness.ts";
+import {
+  deviceStatusSchema,
+  hubDeviceEnrolledPayloadSchema,
+  hubDeviceSummarySchema,
+  hubDirectorySnapshotSchema,
+  hubEnrollIssueMachineParamsSchema,
+  hubEnrollIssueMachineResultSchema,
+  hubEnrollRequestSchema,
+  hubEnrollResponseSchema,
+  hubEventsSubscribeParamsSchema,
+  hubEventTypeSchema,
+  hubHealthStatusSchema,
+  hubResyncRequiredPayloadSchema,
+  hubStateSchema,
+  hubStatusChangedPayloadSchema,
+  hubStatusResultSchema,
+  hubStatusSchema,
+  hubSubscribeAckResultSchema,
+  hubSubscribeModeSchema,
+} from "./hub.ts";
 import { jsonValueSchema } from "./json.ts";
 import {
   authorizationLevelSchema,
@@ -405,6 +425,24 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(attachmentMetadataSchema, { id: "AttachmentMetadata" });
   registry.add(attachmentUploadResponseSchema, { id: "AttachmentUploadResponse" });
   registry.add(attachmentErrorResponseSchema, { id: "AttachmentErrorResponse" });
+  registry.add(hubStatusSchema, { id: "HubStatus" });
+  registry.add(hubHealthStatusSchema, { id: "HubHealthStatus" });
+  registry.add(hubSubscribeModeSchema, { id: "HubSubscribeMode" });
+  registry.add(deviceStatusSchema, { id: "DeviceStatus" });
+  registry.add(hubEventTypeSchema, { id: "HubEventType" });
+  registry.add(hubStateSchema, { id: "HubState" });
+  registry.add(hubStatusResultSchema, { id: "HubStatusResult" });
+  registry.add(hubStatusChangedPayloadSchema, { id: "HubStatusChangedPayload" });
+  registry.add(hubDeviceSummarySchema, { id: "HubDeviceSummary" });
+  registry.add(hubDeviceEnrolledPayloadSchema, { id: "HubDeviceEnrolledPayload" });
+  registry.add(hubDirectorySnapshotSchema, { id: "HubDirectorySnapshot" });
+  registry.add(hubEventsSubscribeParamsSchema, { id: "HubEventsSubscribeParams" });
+  registry.add(hubSubscribeAckResultSchema, { id: "HubSubscribeAckResult" });
+  registry.add(hubResyncRequiredPayloadSchema, { id: "HubResyncRequiredPayload" });
+  registry.add(hubEnrollRequestSchema, { id: "HubEnrollRequest" });
+  registry.add(hubEnrollResponseSchema, { id: "HubEnrollResponse" });
+  registry.add(hubEnrollIssueMachineParamsSchema, { id: "HubEnrollIssueMachineParams" });
+  registry.add(hubEnrollIssueMachineResultSchema, { id: "HubEnrollIssueMachineResult" });
 
   const exported = z.toJSONSchema(registry, {
     uri: (id) => `#/$defs/${id}`,

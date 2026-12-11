@@ -1,0 +1,715 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type EventFrame,
+  hubDirectorySnapshotSchema,
+  hubEnrollIssueMachineResultSchema,
+  hubEnrollResponseSchema,
+  hubResyncRequiredPayloadSchema,
+  hubStatusResultSchema,
+  hubSubscribeAckResultSchema,
+  parseKotoUri,
+  type ResFrame,
+} from "@koto/protocol";
+import {
+  EVENTS_CHANNEL,
+  KotoTransportError,
+  type StreamMux,
+  WssOutboundAdapter,
+} from "@koto/transport";
+import { afterEach, describe, expect, it } from "vitest";
+import { HubDaemon, type HubDaemonOptions } from "./daemon.ts";
+
+const tempDirs: string[] = [];
+const cleanups: Array<() => Promise<void> | void> = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+async function startHub(
+  options?: Partial<HubDaemonOptions> & { readonly omitDefaultPublicUrl?: boolean },
+): Promise<{
+  daemon: HubDaemon;
+  baseUrl: string;
+  wsUrl: string;
+  dbPath: string;
+}> {
+  const { omitDefaultPublicUrl, ...daemonOptions } = options ?? {};
+  const dir = makeTempDir("koto-hub-daemon-");
+  const dbPath = join(dir, "hub.db");
+  const daemon = new HubDaemon({
+    dataDir: dir,
+    dbPath,
+    host: "127.0.0.1",
+    port: 0,
+    ...(omitDefaultPublicUrl === true
+      ? {}
+      : { publicUrl: daemonOptions.publicUrl ?? "https://hub.koto.test" }),
+    ...daemonOptions,
+  });
+  const listen = await daemon.start();
+  cleanups.push(async () => {
+    await daemon.shutdown({ drainTimeoutMs: 1_000 });
+  });
+  return {
+    daemon,
+    baseUrl: listen.httpUrl,
+    wsUrl: listen.wsUrl,
+    dbPath,
+  };
+}
+
+async function connectPeer(options: {
+  wsUrl: string;
+  role: "client" | "machine";
+  token: string;
+  deviceId?: string;
+}): Promise<{ adapter: WssOutboundAdapter; mux: StreamMux }> {
+  const adapter = new WssOutboundAdapter({
+    url: options.wsUrl,
+    allowInsecureLoopbackWs: true,
+    role: options.role,
+    token: options.token,
+    ...(options.deviceId !== undefined ? { deviceId: options.deviceId } : {}),
+    capabilities: ["stream-mux", "hub-events"],
+  });
+  cleanups.push(() => adapter.close());
+  const conn = await adapter.connect();
+  const mux = conn.createStreamMux({ heartbeat: { enabled: false } });
+  cleanups.push(() => mux.close());
+  return { adapter, mux };
+}
+
+function sendSubAndAwaitRes(
+  mux: StreamMux,
+  sub: {
+    id: string;
+    afterSeq?: number;
+    epochId?: string;
+    excludeMachineIds?: string[];
+  },
+): Promise<ResFrame> {
+  return new Promise<ResFrame>((resolve, reject) => {
+    const unsub = mux.onControlFrame((frame) => {
+      if (frame.type === "res" && frame.id === sub.id) {
+        unsub();
+        resolve(frame);
+      }
+    });
+    void mux
+      .subscribe({
+        id: sub.id,
+        channel: EVENTS_CHANNEL,
+        ...(sub.afterSeq !== undefined ? { afterSeq: sub.afterSeq } : {}),
+        ...(sub.epochId !== undefined ? { epochId: sub.epochId } : {}),
+        ...(sub.excludeMachineIds !== undefined
+          ? { excludeMachineIds: sub.excludeMachineIds }
+          : {}),
+      })
+      .catch((err) => {
+        unsub();
+        reject(err);
+      });
+  });
+}
+
+afterEach(async () => {
+  for (const fn of cleanups.splice(0).reverse()) {
+    try {
+      await fn();
+    } catch {
+      // ignore teardown errors
+    }
+  }
+  for (const dir of tempDirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("HubDaemon integration", () => {
+  it("exposes strictly zero-fingerprint GET /healthz returning only ok or degraded", async () => {
+    const { daemon, baseUrl } = await startHub({ version: "9.9.9-secret" });
+
+    const okRes = await fetch(`${baseUrl}/healthz`);
+    expect(okRes.status).toBe(200);
+    expect(okRes.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(okRes.headers.get("cache-control")).toBe("no-store");
+    expect(okRes.headers.get("server")).toBeNull();
+    expect(okRes.headers.get("x-powered-by")).toBeNull();
+    const okBody = await okRes.text();
+    expect(okBody).toBe("ok");
+    expect(okBody).not.toContain("9.9.9");
+    expect(okBody).not.toContain(daemon.getHubId());
+
+    daemon.setDegraded(true);
+    const degradedRes = await fetch(`${baseUrl}/healthz`);
+    expect(degradedRes.status).toBe(503);
+    expect(await degradedRes.text()).toBe("degraded");
+  });
+
+  it("runs complete tiered enroll lifecycle: CLI client -> WS auth -> Client RPC machine -> Machine WS auth, hard rejecting client role over RPC", async () => {
+    const { daemon, baseUrl, wsUrl, dbPath } = await startHub();
+
+    // 1. Issue client enroll code locally (VPS CLI seam)
+    const clientCode = daemon.issueLocalEnrollCode({ role: "client", label: "My Mac" });
+
+    // 2. Consume via POST /api/v1/enroll
+    const enrollRes = await fetch(`${baseUrl}/api/v1/enroll`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: clientCode.code,
+        role: "client",
+        deviceName: "My MacBook Pro",
+        platform: "darwin",
+        arch: "arm64",
+      }),
+    });
+    expect(enrollRes.status).toBe(200);
+    const clientEnrolled = hubEnrollResponseSchema.parse(await enrollRes.json());
+    expect(clientEnrolled.role).toBe("client");
+    expect(clientEnrolled.hubUrl).toBe("https://hub.koto.test");
+    expect(clientEnrolled.wsUrl).toBe("wss://hub.koto.test/ws");
+
+    // Replay of consumed code is rejected
+    const replayRes = await fetch(`${baseUrl}/api/v1/enroll`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: clientCode.code,
+        role: "client",
+        deviceName: "Attacker Mac",
+      }),
+    });
+    expect(replayRes.status).toBe(409);
+
+    // 3. Unauthenticated or invalid credential WS connection is rejected
+    const badClient = new WssOutboundAdapter({
+      url: wsUrl,
+      allowInsecureLoopbackWs: true,
+      role: "client",
+      token: "invalid-token",
+    });
+    cleanups.push(() => badClient.close());
+    await expect(badClient.connect()).rejects.toThrow(KotoTransportError);
+
+    // 4. Connect paired client over WssServerAdapter
+    const { mux: clientMux } = await connectPeer({
+      wsUrl,
+      role: "client",
+      token: clientEnrolled.credential,
+      deviceId: clientEnrolled.deviceId,
+    });
+
+    // Check hub.status RPC
+    const statusRaw = await clientMux.request("hub.status");
+    const status = hubStatusResultSchema.parse(statusRaw);
+    expect(status.hub.hubId).toBe(clientEnrolled.hubId);
+    expect(status.hub.epochId).toBe(clientEnrolled.epochId);
+    expect(status.hub.connectedClientCount).toBe(1);
+    expect(status.hub.connectedMachineCount).toBe(0);
+
+    // 5. HARD REJECT issuing client enroll code via paired Client RPC
+    await expect(
+      clientMux.request("hub.enroll.issue_machine", { role: "client" }),
+    ).rejects.toMatchObject({
+      kotoError: { code: "forbidden" },
+    });
+    await expect(clientMux.request("hub.enroll.issue", { role: "client" })).rejects.toMatchObject({
+      kotoError: { code: "forbidden" },
+    });
+
+    // 6. Paired Client CAN issue machine enroll code (with 24h clientActionId idempotency)
+    const issueRaw1 = await clientMux.request(
+      "hub.enroll.issue_machine",
+      { label: "Home Linux Box" },
+      { clientActionId: "action-issue-machine-1" },
+    );
+    const issuedMachine = hubEnrollIssueMachineResultSchema.parse(issueRaw1);
+    expect(issuedMachine.role).toBe("machine");
+    expect(parseKotoUri(issuedMachine.enrollUri)).toEqual({
+      kind: "enroll",
+      hub: "https://hub.koto.test",
+      code: issuedMachine.code,
+      role: "machine",
+    });
+
+    // Duplicate clientActionId returns exact cached result without issuing a second code
+    const issueRaw2 = await clientMux.request(
+      "hub.enroll.issue_machine",
+      { label: "Home Linux Box" },
+      { clientActionId: "action-issue-machine-1" },
+    );
+    expect(hubEnrollIssueMachineResultSchema.parse(issueRaw2)).toEqual(issuedMachine);
+
+    // 7. Machine consumes client-issued machine enroll code
+    const machineEnrollRes = await fetch(`${baseUrl}/api/v1/enroll`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: issuedMachine.code,
+        role: "machine",
+        deviceName: "Home Linux Box",
+        platform: "linux",
+        arch: "x64",
+      }),
+    });
+    expect(machineEnrollRes.status).toBe(200);
+    const machineEnrolled = hubEnrollResponseSchema.parse(await machineEnrollRes.json());
+    expect(machineEnrolled.role).toBe("machine");
+
+    // 8. Machine credential CANNOT impersonate role "client" during WS handshake
+    const impersonator = new WssOutboundAdapter({
+      url: wsUrl,
+      allowInsecureLoopbackWs: true,
+      role: "client",
+      token: machineEnrolled.credential,
+    });
+    cleanups.push(() => impersonator.close());
+    const impersonatorConn = await impersonator.connect();
+    const impersonatorClosed = await new Promise<{
+      code: number | undefined;
+      reason: string | undefined;
+    }>((resolve) => {
+      impersonatorConn.onClose((ev) => resolve({ code: ev.code, reason: ev.reason }));
+    });
+    expect(impersonatorClosed.code).toBe(4003);
+    expect(impersonatorClosed.reason).toBe("forbidden");
+
+    // Machine credential is also rejected at HTTP upgrade on /ws/client
+    const wrongPathImpersonator = new WssOutboundAdapter({
+      url: `${wsUrl}/client`,
+      allowInsecureLoopbackWs: true,
+      role: "client",
+      token: machineEnrolled.credential,
+    });
+    cleanups.push(() => wrongPathImpersonator.close());
+    await expect(wrongPathImpersonator.connect()).rejects.toThrow(KotoTransportError);
+
+    // 9. Machine connects with role "machine", and CANNOT call hub.enroll.issue_machine
+    const { mux: machineMux } = await connectPeer({
+      wsUrl,
+      role: "machine",
+      token: machineEnrolled.credential,
+      deviceId: machineEnrolled.deviceId,
+    });
+    await expect(
+      machineMux.request("hub.enroll.issue_machine", { label: "Escalated" }),
+    ).rejects.toMatchObject({
+      kotoError: { code: "forbidden" },
+    });
+
+    // 10. Database contains NO plaintext credentials or enroll codes
+    const rawDb = readFileSync(dbPath).toString("latin1");
+    expect(rawDb).not.toContain(clientEnrolled.credential);
+    expect(rawDb).not.toContain(machineEnrolled.credential);
+    expect(rawDb).not.toContain(clientCode.code);
+    expect(rawDb).not.toContain(issuedMachine.code);
+  });
+
+  it("enforces KOTO_TRUSTED_PROXIES spoof protection, rate limiting, and failure circuit breaking on /api/v1/enroll", async () => {
+    // Hub with NO trusted proxies: spoofed X-Forwarded-For headers must be ignored
+    const { baseUrl: untrustedBaseUrl } = await startHub({
+      trustedProxies: [],
+      rateLimit: {
+        maxRequestsPerWindow: 10,
+        windowMs: 60_000,
+        failureThreshold: 3,
+        failureWindowMs: 60_000,
+        circuitOpenMs: 60_000,
+      },
+    });
+
+    for (let i = 0; i < 3; i += 1) {
+      const res = await fetch(`${untrustedBaseUrl}/api/v1/enroll`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          // Attempt to spoof a fresh source IP on every request
+          "X-Forwarded-For": `198.51.100.${i + 1}`,
+        },
+        body: JSON.stringify({
+          code: `bad-code-${i}`,
+          role: "client",
+          deviceName: "Spoofer",
+        }),
+      });
+      expect(res.status).toBe(401);
+    }
+
+    // 4th attempt is blocked by circuit breaker despite another spoofed X-Forwarded-For
+    const blockedRes = await fetch(`${untrustedBaseUrl}/api/v1/enroll`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Forwarded-For": "203.0.113.99",
+      },
+      body: JSON.stringify({
+        code: "bad-code-4",
+        role: "client",
+        deviceName: "Spoofer",
+      }),
+    });
+    expect(blockedRes.status).toBe(429);
+    expect(blockedRes.headers.get("retry-after")).toBeTruthy();
+
+    // Hub WITH 127.0.0.1 in trustedProxies: X-Forwarded-For separates distinct client IPs
+    const { baseUrl: trustedBaseUrl } = await startHub({
+      trustedProxies: ["127.0.0.1", "::1"],
+      rateLimit: {
+        maxRequestsPerWindow: 2,
+        windowMs: 60_000,
+        failureThreshold: 10,
+        circuitOpenMs: 60_000,
+      },
+    });
+
+    // Two requests from client A hit rate limit on 3rd
+    for (let i = 0; i < 2; i += 1) {
+      const r = await fetch(`${trustedBaseUrl}/api/v1/enroll`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Forwarded-For": "198.51.100.10",
+        },
+        body: JSON.stringify({ code: "nope", role: "client", deviceName: "A" }),
+      });
+      expect(r.status).toBe(401);
+    }
+    const clientABlocked = await fetch(`${trustedBaseUrl}/api/v1/enroll`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Forwarded-For": "198.51.100.10",
+      },
+      body: JSON.stringify({ code: "nope", role: "client", deviceName: "A" }),
+    });
+    expect(clientABlocked.status).toBe(429);
+
+    // Distinct client B behind trusted proxy is NOT blocked
+    const clientB = await fetch(`${trustedBaseUrl}/api/v1/enroll`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Forwarded-For": "198.51.100.20",
+      },
+      body: JSON.stringify({ code: "nope", role: "client", deviceName: "B" }),
+    });
+    expect(clientB.status).toBe(401);
+
+    // X-Forwarded-Proto is honored ONLY when direct peer is in KOTO_TRUSTED_PROXIES
+    const { daemon: untrustedProtoHub, baseUrl: untrustedProtoUrl } = await startHub({
+      omitDefaultPublicUrl: true,
+      trustedProxies: [],
+    });
+    const code1 = untrustedProtoHub.issueLocalEnrollCode({ role: "client" });
+    const resUntrustedProto = await fetch(`${untrustedProtoUrl}/api/v1/enroll`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Forwarded-Proto": "https",
+      },
+      body: JSON.stringify({ code: code1.code, role: "client", deviceName: "Untrusted Proto" }),
+    });
+    expect(resUntrustedProto.status).toBe(200);
+    const enrolledUntrustedProto = hubEnrollResponseSchema.parse(await resUntrustedProto.json());
+    expect(enrolledUntrustedProto.hubUrl.startsWith("http://")).toBe(true);
+    expect(enrolledUntrustedProto.wsUrl.startsWith("ws://")).toBe(true);
+
+    const { daemon: trustedProtoHub, baseUrl: trustedProtoUrl } = await startHub({
+      omitDefaultPublicUrl: true,
+      trustedProxies: ["127.0.0.1", "::1"],
+    });
+    const code2 = trustedProtoHub.issueLocalEnrollCode({ role: "client" });
+    const resTrustedProto = await fetch(`${trustedProtoUrl}/api/v1/enroll`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Forwarded-Proto": "https",
+      },
+      body: JSON.stringify({ code: code2.code, role: "client", deviceName: "Trusted Proto" }),
+    });
+    expect(resTrustedProto.status).toBe(200);
+    const enrolledTrustedProto = hubEnrollResponseSchema.parse(await resTrustedProto.json());
+    expect(enrolledTrustedProto.hubUrl.startsWith("https://")).toBe(true);
+    expect(enrolledTrustedProto.wsUrl.startsWith("wss://")).toBe(true);
+
+    // Expired enroll code over HTTP is rejected with 401
+    const expiredCode = trustedProtoHub.issueLocalEnrollCode({
+      role: "machine",
+      nowMs: Date.now() - 15 * 60 * 1000,
+    });
+    const expiredRes = await fetch(`${trustedProtoUrl}/api/v1/enroll`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: expiredCode.code,
+        role: "machine",
+        deviceName: "Late Machine",
+      }),
+    });
+    expect(expiredRes.status).toBe(401);
+  });
+
+  it("supports hub.events excludeMachineIds filtering, incremental replay, and resync_required on lag/pruning/epoch mismatch", async () => {
+    const { daemon, baseUrl, wsUrl } = await startHub({
+      maxCatchupLag: 4,
+      retentionMaxCount: 20,
+    });
+    const now = "2026-12-11T10:00:00.000Z";
+
+    // Seed two machines in Hub directory
+    daemon.getStore().upsertMachine({
+      machineId: "machine-local",
+      name: "Local Mac",
+      platform: "darwin",
+      arch: "arm64",
+      status: "online",
+      epochId: "me-local",
+      machineSeq: 1,
+      localCeiling: "read-only",
+      maxRuntimeMode: "auto-accept-edits",
+      mindMaxRuntimeMode: "approval-required",
+      allowRemoteTerminal: false,
+      startedAt: now,
+    });
+    daemon.getStore().upsertMachine({
+      machineId: "machine-remote",
+      name: "Cloud Linux",
+      platform: "linux",
+      arch: "x64",
+      status: "online",
+      epochId: "me-remote",
+      machineSeq: 1,
+      localCeiling: "approve-required",
+      maxRuntimeMode: "auto",
+      mindMaxRuntimeMode: "approval-required",
+      allowRemoteTerminal: false,
+      startedAt: now,
+    });
+
+    // Enroll client & connect
+    const clientCode = daemon.issueLocalEnrollCode({ role: "client" });
+    const enrollRes = await fetch(`${baseUrl}/api/v1/enroll`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: clientCode.code,
+        role: "client",
+        deviceName: "macOS Client",
+      }),
+    });
+    const enrolled = hubEnrollResponseSchema.parse(await enrollRes.json());
+    const { mux } = await connectPeer({
+      wsUrl,
+      role: "client",
+      token: enrolled.credential,
+      deviceId: enrolled.deviceId,
+    });
+
+    // 1. Initial sync (no afterSeq) -> resync_required with snapshot excluding machine-local
+    const initialRes = await sendSubAndAwaitRes(mux, {
+      id: "sub-initial",
+      excludeMachineIds: ["machine-local"],
+    });
+    expect(initialRes.ok).toBe(false);
+    expect(initialRes.error?.code).toBe("resync_required");
+    const initialPayload = hubResyncRequiredPayloadSchema.parse(initialRes.error?.details);
+    expect(initialPayload.reason).toBe("initial_sync");
+    expect(initialPayload.snapshot.machines.map((m) => m.machineId)).toEqual(["machine-remote"]);
+    expect(initialPayload.snapshot.excludedMachineIds).toEqual(["machine-local"]);
+
+    // Live events: local machine event is filtered out, remote machine event is delivered
+    const liveEvents: EventFrame[] = [];
+    mux.onEvent((frame) => {
+      liveEvents.push(frame);
+    });
+
+    daemon.publishEvent("project.updated", { source: "local" }, { machineId: "machine-local" });
+    daemon.publishEvent("project.updated", { source: "remote" }, { machineId: "machine-remote" });
+
+    await new Promise((r) => setTimeout(r, 50));
+    expect(liveEvents).toHaveLength(1);
+    expect(liveEvents[0]?.payload).toEqual({ source: "remote" });
+
+    // 2. Incremental replay within catchup window (lag <= maxCatchupLag) with excludeMachineIds
+    const { mux: mux2 } = await connectPeer({
+      wsUrl,
+      role: "client",
+      token: enrolled.credential,
+      deviceId: enrolled.deviceId,
+    });
+    const replayed: EventFrame[] = [];
+    mux2.onEvent((frame) => {
+      replayed.push(frame);
+    });
+
+    const incRes = await sendSubAndAwaitRes(mux2, {
+      id: "sub-inc",
+      epochId: initialPayload.expectedEpochId,
+      afterSeq: initialPayload.latestHubSeq,
+      excludeMachineIds: ["machine-local"],
+    });
+    expect(incRes.ok).toBe(true);
+    const ack = hubSubscribeAckResultSchema.parse(incRes.result);
+    expect(ack.mode).toBe("incremental");
+    expect(ack.replayCount).toBe(1);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(replayed).toHaveLength(1);
+    expect(replayed[0]?.payload).toEqual({ source: "remote" });
+
+    // 3. Exceeding maxCatchupLag -> resync_required (lag_exceeded) with compact snapshot
+    for (let i = 0; i < 5; i += 1) {
+      daemon.publishEvent("project.updated", { i }, { machineId: "machine-remote" });
+    }
+    const lagRes = await sendSubAndAwaitRes(mux2, {
+      id: "sub-lag",
+      epochId: initialPayload.expectedEpochId,
+      afterSeq: initialPayload.latestHubSeq,
+      excludeMachineIds: ["machine-local"],
+    });
+    expect(lagRes.ok).toBe(false);
+    expect(lagRes.error?.code).toBe("resync_required");
+    const lagPayload = hubResyncRequiredPayloadSchema.parse(lagRes.error?.details);
+    expect(lagPayload.reason).toBe("lag_exceeded");
+    expect(hubDirectorySnapshotSchema.parse(lagPayload.snapshot).machines).toHaveLength(1);
+
+    // 4. Pruned/expired history -> resync_required (history_pruned)
+    daemon.getStore().pruneEvents(Date.now() + 8 * 24 * 60 * 60 * 1000);
+    const prunedRes = await sendSubAndAwaitRes(mux2, {
+      id: "sub-pruned",
+      epochId: initialPayload.expectedEpochId,
+      afterSeq: daemon.getStore().getLatestSeq() - 1,
+      excludeMachineIds: ["machine-local"],
+    });
+    expect(prunedRes.ok).toBe(false);
+    const prunedPayload = hubResyncRequiredPayloadSchema.parse(prunedRes.error?.details);
+    expect(prunedPayload.reason).toBe("history_pruned");
+
+    // 5. Epoch mismatch -> resync_required (epoch_mismatch)
+    const epochRes = await sendSubAndAwaitRes(mux2, {
+      id: "sub-epoch",
+      epochId: "stale-epoch-id",
+      afterSeq: 1,
+    });
+    expect(epochRes.ok).toBe(false);
+    const epochPayload = hubResyncRequiredPayloadSchema.parse(epochRes.error?.details);
+    expect(epochPayload.reason).toBe("epoch_mismatch");
+  });
+
+  it("drains in-flight requests cleanly on shutdown (SIGTERM) and rejects new requests while draining", async () => {
+    let releaseSlowRpc!: () => void;
+    let slowRpcStarted!: () => void;
+    const slowRpcStartedPromise = new Promise<void>((resolve) => {
+      slowRpcStarted = resolve;
+    });
+
+    const { daemon, baseUrl, wsUrl } = await startHub({
+      customRpcHandler: async (req) => {
+        if (req.method === "test.slow") {
+          slowRpcStarted();
+          await new Promise<void>((resolve) => {
+            releaseSlowRpc = resolve;
+          });
+          return { completed: true };
+        }
+        return undefined;
+      },
+    });
+
+    const clientCode = daemon.issueLocalEnrollCode({ role: "client" });
+    const enrollRes = await fetch(`${baseUrl}/api/v1/enroll`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: clientCode.code,
+        role: "client",
+        deviceName: "Drain Client",
+      }),
+    });
+    const enrolled = hubEnrollResponseSchema.parse(await enrollRes.json());
+    const { mux } = await connectPeer({
+      wsUrl,
+      role: "client",
+      token: enrolled.credential,
+      deviceId: enrolled.deviceId,
+    });
+
+    // Kick off an in-flight RPC
+    const slowCallPromise = mux.request("test.slow");
+    await slowRpcStartedPromise;
+
+    // Trigger graceful shutdown while slow RPC is still in flight
+    const shutdownPromise = daemon.shutdown({ reason: "SIGTERM", drainTimeoutMs: 5_000 });
+
+    // While draining, /healthz reports degraded (503) and /api/v1/enroll rejects (503)
+    const healthDuringDrain = await fetch(`${baseUrl}/healthz`);
+    expect(healthDuringDrain.status).toBe(503);
+    expect(await healthDuringDrain.text()).toBe("degraded");
+
+    const enrollDuringDrain = await fetch(`${baseUrl}/api/v1/enroll`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: "x", role: "client", deviceName: "late" }),
+    });
+    expect(enrollDuringDrain.status).toBe(503);
+
+    // Complete the in-flight RPC and verify clean drain
+    releaseSlowRpc();
+    const slowResult = await slowCallPromise;
+    expect(slowResult).toEqual({ completed: true });
+
+    const drainOutcome = await shutdownPromise;
+    expect(drainOutcome.drained).toBe(true);
+    expect(drainOutcome.timedOutRequestCount).toBe(0);
+  });
+
+  it("forces clean teardown when in-flight request exceeds drain timeout", async () => {
+    let hungStarted!: () => void;
+    const hungStartedPromise = new Promise<void>((resolve) => {
+      hungStarted = resolve;
+    });
+
+    const { daemon, baseUrl, wsUrl } = await startHub({
+      customRpcHandler: async (req) => {
+        if (req.method === "test.hung") {
+          hungStarted();
+          await new Promise<void>(() => {
+            // Never resolves — tests timeout boundary
+          });
+        }
+        return undefined;
+      },
+    });
+
+    const clientCode = daemon.issueLocalEnrollCode({ role: "client" });
+    const enrollRes = await fetch(`${baseUrl}/api/v1/enroll`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: clientCode.code,
+        role: "client",
+        deviceName: "Hung Client",
+      }),
+    });
+    const enrolled = hubEnrollResponseSchema.parse(await enrollRes.json());
+    const { mux } = await connectPeer({
+      wsUrl,
+      role: "client",
+      token: enrolled.credential,
+      deviceId: enrolled.deviceId,
+    });
+
+    const hungPromise = mux.request("test.hung", {}, { timeoutMs: 2_000 }).catch(() => "aborted");
+    await hungStartedPromise;
+
+    const drainOutcome = await daemon.shutdown({ reason: "SIGTERM", drainTimeoutMs: 100 });
+    expect(drainOutcome.drained).toBe(false);
+    expect(drainOutcome.timedOutRequestCount).toBeGreaterThanOrEqual(1);
+    await hungPromise;
+  });
+});

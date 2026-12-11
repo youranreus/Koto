@@ -346,6 +346,14 @@
       ],
       "type": "object"
     },
+    "DeviceStatus": {
+      "$id": "#/$defs/DeviceStatus",
+      "enum": [
+        "active",
+        "revoked"
+      ],
+      "type": "string"
+    },
     "DiffFileStatus": {
       "$id": "#/$defs/DiffFileStatus",
       "enum": [
@@ -1249,6 +1257,498 @@
         "capabilities"
       ],
       "type": "object"
+    },
+    "HubDeviceEnrolledPayload": {
+      "$id": "#/$defs/HubDeviceEnrolledPayload",
+      "additionalProperties": false,
+      "properties": {
+        "device": {
+          "$ref": "#/$defs/HubDeviceSummary"
+        }
+      },
+      "required": [
+        "device"
+      ],
+      "type": "object"
+    },
+    "HubDeviceSummary": {
+      "$id": "#/$defs/HubDeviceSummary",
+      "additionalProperties": false,
+      "properties": {
+        "arch": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "createdAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "deviceId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "lastSeenAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "platform": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "revokedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/$defs/EnrollRole"
+        },
+        "status": {
+          "$ref": "#/$defs/DeviceStatus"
+        }
+      },
+      "required": [
+        "deviceId",
+        "role",
+        "name",
+        "status",
+        "createdAt"
+      ],
+      "type": "object"
+    },
+    "HubDirectorySnapshot": {
+      "$id": "#/$defs/HubDirectorySnapshot",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "excludedMachineIds": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "generatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "hub": {
+          "$ref": "#/$defs/HubState"
+        },
+        "hubSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "machines": {
+          "items": {
+            "$ref": "#/$defs/MachineState"
+          },
+          "type": "array"
+        },
+        "projects": {
+          "items": {
+            "$ref": "#/$defs/Project"
+          },
+          "type": "array"
+        },
+        "sessions": {
+          "items": {
+            "$ref": "#/$defs/CodingSession"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "epochId",
+        "hubSeq",
+        "hub",
+        "machines",
+        "projects",
+        "generatedAt"
+      ],
+      "type": "object"
+    },
+    "HubEnrollIssueMachineParams": {
+      "$id": "#/$defs/HubEnrollIssueMachineParams",
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/$defs/EnrollRole"
+        },
+        "ttlSeconds": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "HubEnrollIssueMachineResult": {
+      "$id": "#/$defs/HubEnrollIssueMachineResult",
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "enrollUri": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "hubUrl": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "label": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/$defs/EnrollRole"
+        },
+        "ttlSeconds": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "code",
+        "role",
+        "enrollUri",
+        "hubUrl",
+        "expiresAt",
+        "ttlSeconds"
+      ],
+      "type": "object"
+    },
+    "HubEnrollRequest": {
+      "$id": "#/$defs/HubEnrollRequest",
+      "additionalProperties": false,
+      "properties": {
+        "arch": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "code": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "deviceId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "deviceName": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "platform": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/$defs/EnrollRole"
+        }
+      },
+      "required": [
+        "code",
+        "role",
+        "deviceName"
+      ],
+      "type": "object"
+    },
+    "HubEnrollResponse": {
+      "$id": "#/$defs/HubEnrollResponse",
+      "additionalProperties": false,
+      "properties": {
+        "credential": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "deviceId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "enrolledAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "hubId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "hubUrl": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/$defs/EnrollRole"
+        },
+        "wsUrl": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "deviceId",
+        "role",
+        "credential",
+        "hubId",
+        "epochId",
+        "hubUrl",
+        "wsUrl",
+        "enrolledAt"
+      ],
+      "type": "object"
+    },
+    "HubEventType": {
+      "$id": "#/$defs/HubEventType",
+      "enum": [
+        "hub.status_changed",
+        "device.enrolled",
+        "device.revoked",
+        "machine.connected",
+        "machine.disconnected",
+        "machine.status_changed",
+        "project.registered",
+        "project.updated",
+        "project.removed",
+        "session.created",
+        "session.updated",
+        "session.deleted",
+        "sync.resync_required"
+      ],
+      "type": "string"
+    },
+    "HubEventsSubscribeParams": {
+      "$id": "#/$defs/HubEventsSubscribeParams",
+      "additionalProperties": false,
+      "properties": {
+        "afterSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "excludeMachineIds": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "HubHealthStatus": {
+      "$id": "#/$defs/HubHealthStatus",
+      "enum": [
+        "ok",
+        "degraded"
+      ],
+      "type": "string"
+    },
+    "HubResyncRequiredPayload": {
+      "$id": "#/$defs/HubResyncRequiredPayload",
+      "additionalProperties": false,
+      "properties": {
+        "expectedEpochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "latestHubSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "$ref": "#/$defs/ResyncReason"
+        },
+        "requestedEpochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/HubDirectorySnapshot"
+        }
+      },
+      "required": [
+        "reason",
+        "expectedEpochId",
+        "latestHubSeq",
+        "snapshot"
+      ],
+      "type": "object"
+    },
+    "HubState": {
+      "$id": "#/$defs/HubState",
+      "additionalProperties": false,
+      "properties": {
+        "connectedClientCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "connectedMachineCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "hubId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "hubSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "protocolVersion": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "startedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/HubStatus"
+        },
+        "version": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "hubId",
+        "status",
+        "epochId",
+        "hubSeq",
+        "protocolVersion",
+        "connectedMachineCount",
+        "connectedClientCount",
+        "startedAt"
+      ],
+      "type": "object"
+    },
+    "HubStatus": {
+      "$id": "#/$defs/HubStatus",
+      "enum": [
+        "ok",
+        "draining",
+        "degraded",
+        "offline"
+      ],
+      "type": "string"
+    },
+    "HubStatusChangedPayload": {
+      "$id": "#/$defs/HubStatusChangedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "hub": {
+          "$ref": "#/$defs/HubState"
+        }
+      },
+      "required": [
+        "hub"
+      ],
+      "type": "object"
+    },
+    "HubStatusResult": {
+      "$id": "#/$defs/HubStatusResult",
+      "additionalProperties": false,
+      "properties": {
+        "hub": {
+          "$ref": "#/$defs/HubState"
+        }
+      },
+      "required": [
+        "hub"
+      ],
+      "type": "object"
+    },
+    "HubSubscribeAckResult": {
+      "$id": "#/$defs/HubSubscribeAckResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "excludedMachineIds": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "hubSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mode": {
+          "$ref": "#/$defs/HubSubscribeMode"
+        },
+        "replayCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "const": "subscribed",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "mode",
+        "epochId",
+        "hubSeq"
+      ],
+      "type": "object"
+    },
+    "HubSubscribeMode": {
+      "$id": "#/$defs/HubSubscribeMode",
+      "enum": [
+        "up_to_date",
+        "incremental"
+      ],
+      "type": "string"
     },
     "InteractionMode": {
       "$id": "#/$defs/InteractionMode",

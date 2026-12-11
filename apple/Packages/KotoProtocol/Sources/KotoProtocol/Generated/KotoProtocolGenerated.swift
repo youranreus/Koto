@@ -261,6 +261,37 @@ public enum KotoCodingSessionStatus: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoDeviceStatus: Codable, Sendable, Equatable {
+    case active
+    case revoked
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "active":
+            self = .active
+        case "revoked":
+            self = .revoked
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .active:
+            try container.encode("active")
+        case .revoked:
+            try container.encode("revoked")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoDiffFileStatus: Codable, Sendable, Equatable {
     case added
     case modified
@@ -548,6 +579,195 @@ public enum KotoHarnessProbeStatus: Codable, Sendable, Equatable {
             try container.encode("not_authenticated")
         case .error:
             try container.encode("error")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoHubEventType: Codable, Sendable, Equatable {
+    case hubStatusChanged
+    case deviceEnrolled
+    case deviceRevoked
+    case machineConnected
+    case machineDisconnected
+    case machineStatusChanged
+    case projectRegistered
+    case projectUpdated
+    case projectRemoved
+    case sessionCreated
+    case sessionUpdated
+    case sessionDeleted
+    case syncResyncRequired
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "hub.status_changed":
+            self = .hubStatusChanged
+        case "device.enrolled":
+            self = .deviceEnrolled
+        case "device.revoked":
+            self = .deviceRevoked
+        case "machine.connected":
+            self = .machineConnected
+        case "machine.disconnected":
+            self = .machineDisconnected
+        case "machine.status_changed":
+            self = .machineStatusChanged
+        case "project.registered":
+            self = .projectRegistered
+        case "project.updated":
+            self = .projectUpdated
+        case "project.removed":
+            self = .projectRemoved
+        case "session.created":
+            self = .sessionCreated
+        case "session.updated":
+            self = .sessionUpdated
+        case "session.deleted":
+            self = .sessionDeleted
+        case "sync.resync_required":
+            self = .syncResyncRequired
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .hubStatusChanged:
+            try container.encode("hub.status_changed")
+        case .deviceEnrolled:
+            try container.encode("device.enrolled")
+        case .deviceRevoked:
+            try container.encode("device.revoked")
+        case .machineConnected:
+            try container.encode("machine.connected")
+        case .machineDisconnected:
+            try container.encode("machine.disconnected")
+        case .machineStatusChanged:
+            try container.encode("machine.status_changed")
+        case .projectRegistered:
+            try container.encode("project.registered")
+        case .projectUpdated:
+            try container.encode("project.updated")
+        case .projectRemoved:
+            try container.encode("project.removed")
+        case .sessionCreated:
+            try container.encode("session.created")
+        case .sessionUpdated:
+            try container.encode("session.updated")
+        case .sessionDeleted:
+            try container.encode("session.deleted")
+        case .syncResyncRequired:
+            try container.encode("sync.resync_required")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoHubHealthStatus: Codable, Sendable, Equatable {
+    case ok
+    case degraded
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "ok":
+            self = .ok
+        case "degraded":
+            self = .degraded
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .ok:
+            try container.encode("ok")
+        case .degraded:
+            try container.encode("degraded")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoHubStatus: Codable, Sendable, Equatable {
+    case ok
+    case draining
+    case degraded
+    case offline
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "ok":
+            self = .ok
+        case "draining":
+            self = .draining
+        case "degraded":
+            self = .degraded
+        case "offline":
+            self = .offline
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .ok:
+            try container.encode("ok")
+        case .draining:
+            try container.encode("draining")
+        case .degraded:
+            try container.encode("degraded")
+        case .offline:
+            try container.encode("offline")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoHubSubscribeMode: Codable, Sendable, Equatable {
+    case upToDate
+    case incremental
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "up_to_date":
+            self = .upToDate
+        case "incremental":
+            self = .incremental
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .upToDate:
+            try container.encode("up_to_date")
+        case .incremental:
+            try container.encode("incremental")
         case .unknown(let rawValue):
             try container.encode(rawValue)
         }
@@ -2271,6 +2491,298 @@ public struct KotoHelloFrame: Codable, Sendable, Equatable {
         self.capabilities = capabilities
         self.deviceId = deviceId
         self.epochId = epochId
+    }
+}
+
+public struct KotoHubDeviceEnrolledPayload: Codable, Sendable, Equatable {
+    public let device: KotoHubDeviceSummary
+
+    public init(
+        device: KotoHubDeviceSummary
+    ) {
+        self.device = device
+    }
+}
+
+public struct KotoHubDeviceSummary: Codable, Sendable, Equatable {
+    public let deviceId: String
+    public let role: KotoEnrollRole
+    public let name: String
+    public let platform: String?
+    public let arch: String?
+    public let status: KotoDeviceStatus
+    public let createdAt: String
+    public let lastSeenAt: String?
+    public let revokedAt: String?
+
+    public init(
+        deviceId: String,
+        role: KotoEnrollRole,
+        name: String,
+        platform: String? = nil,
+        arch: String? = nil,
+        status: KotoDeviceStatus,
+        createdAt: String,
+        lastSeenAt: String? = nil,
+        revokedAt: String? = nil
+    ) {
+        self.deviceId = deviceId
+        self.role = role
+        self.name = name
+        self.platform = platform
+        self.arch = arch
+        self.status = status
+        self.createdAt = createdAt
+        self.lastSeenAt = lastSeenAt
+        self.revokedAt = revokedAt
+    }
+}
+
+public struct KotoHubDirectorySnapshot: Codable, Sendable, Equatable {
+    public let epochId: String
+    public let hubSeq: Int
+    public let hub: KotoHubState
+    public let machines: [KotoMachineState]
+    public let projects: [KotoProject]
+    public let sessions: [KotoCodingSession]?
+    public let excludedMachineIds: [String]?
+    public let generatedAt: String
+
+    public init(
+        epochId: String,
+        hubSeq: Int,
+        hub: KotoHubState,
+        machines: [KotoMachineState],
+        projects: [KotoProject],
+        sessions: [KotoCodingSession]? = nil,
+        excludedMachineIds: [String]? = nil,
+        generatedAt: String
+    ) {
+        self.epochId = epochId
+        self.hubSeq = hubSeq
+        self.hub = hub
+        self.machines = machines
+        self.projects = projects
+        self.sessions = sessions
+        self.excludedMachineIds = excludedMachineIds
+        self.generatedAt = generatedAt
+    }
+}
+
+public struct KotoHubEnrollIssueMachineParams: Codable, Sendable, Equatable {
+    public let role: KotoEnrollRole?
+    public let label: String?
+    public let ttlSeconds: Int?
+
+    public init(
+        role: KotoEnrollRole? = nil,
+        label: String? = nil,
+        ttlSeconds: Int? = nil
+    ) {
+        self.role = role
+        self.label = label
+        self.ttlSeconds = ttlSeconds
+    }
+}
+
+public struct KotoHubEnrollIssueMachineResult: Codable, Sendable, Equatable {
+    public let code: String
+    public let role: KotoEnrollRole
+    public let enrollUri: String
+    public let hubUrl: String
+    public let expiresAt: String
+    public let ttlSeconds: Int
+    public let label: String?
+
+    public init(
+        code: String,
+        role: KotoEnrollRole,
+        enrollUri: String,
+        hubUrl: String,
+        expiresAt: String,
+        ttlSeconds: Int,
+        label: String? = nil
+    ) {
+        self.code = code
+        self.role = role
+        self.enrollUri = enrollUri
+        self.hubUrl = hubUrl
+        self.expiresAt = expiresAt
+        self.ttlSeconds = ttlSeconds
+        self.label = label
+    }
+}
+
+public struct KotoHubEnrollRequest: Codable, Sendable, Equatable {
+    public let code: String
+    public let role: KotoEnrollRole
+    public let deviceName: String
+    public let deviceId: String?
+    public let platform: String?
+    public let arch: String?
+
+    public init(
+        code: String,
+        role: KotoEnrollRole,
+        deviceName: String,
+        deviceId: String? = nil,
+        platform: String? = nil,
+        arch: String? = nil
+    ) {
+        self.code = code
+        self.role = role
+        self.deviceName = deviceName
+        self.deviceId = deviceId
+        self.platform = platform
+        self.arch = arch
+    }
+}
+
+public struct KotoHubEnrollResponse: Codable, Sendable, Equatable {
+    public let deviceId: String
+    public let role: KotoEnrollRole
+    public let credential: String
+    public let hubId: String
+    public let epochId: String
+    public let hubUrl: String
+    public let wsUrl: String
+    public let enrolledAt: String
+
+    public init(
+        deviceId: String,
+        role: KotoEnrollRole,
+        credential: String,
+        hubId: String,
+        epochId: String,
+        hubUrl: String,
+        wsUrl: String,
+        enrolledAt: String
+    ) {
+        self.deviceId = deviceId
+        self.role = role
+        self.credential = credential
+        self.hubId = hubId
+        self.epochId = epochId
+        self.hubUrl = hubUrl
+        self.wsUrl = wsUrl
+        self.enrolledAt = enrolledAt
+    }
+}
+
+public struct KotoHubEventsSubscribeParams: Codable, Sendable, Equatable {
+    public let afterSeq: Int?
+    public let epochId: String?
+    public let excludeMachineIds: [String]?
+
+    public init(
+        afterSeq: Int? = nil,
+        epochId: String? = nil,
+        excludeMachineIds: [String]? = nil
+    ) {
+        self.afterSeq = afterSeq
+        self.epochId = epochId
+        self.excludeMachineIds = excludeMachineIds
+    }
+}
+
+public struct KotoHubResyncRequiredPayload: Codable, Sendable, Equatable {
+    public let reason: KotoResyncReason
+    public let expectedEpochId: String
+    public let requestedEpochId: String?
+    public let latestHubSeq: Int
+    public let snapshot: KotoHubDirectorySnapshot
+
+    public init(
+        reason: KotoResyncReason,
+        expectedEpochId: String,
+        requestedEpochId: String? = nil,
+        latestHubSeq: Int,
+        snapshot: KotoHubDirectorySnapshot
+    ) {
+        self.reason = reason
+        self.expectedEpochId = expectedEpochId
+        self.requestedEpochId = requestedEpochId
+        self.latestHubSeq = latestHubSeq
+        self.snapshot = snapshot
+    }
+}
+
+public struct KotoHubState: Codable, Sendable, Equatable {
+    public let hubId: String
+    public let status: KotoHubStatus
+    public let epochId: String
+    public let hubSeq: Int
+    public let protocolVersion: Int
+    public let connectedMachineCount: Int
+    public let connectedClientCount: Int
+    public let startedAt: String
+    public let version: String?
+
+    public init(
+        hubId: String,
+        status: KotoHubStatus,
+        epochId: String,
+        hubSeq: Int,
+        protocolVersion: Int = KotoProtocolMetadata.protocolVersion,
+        connectedMachineCount: Int,
+        connectedClientCount: Int,
+        startedAt: String,
+        version: String? = nil
+    ) {
+        self.hubId = hubId
+        self.status = status
+        self.epochId = epochId
+        self.hubSeq = hubSeq
+        self.protocolVersion = protocolVersion
+        self.connectedMachineCount = connectedMachineCount
+        self.connectedClientCount = connectedClientCount
+        self.startedAt = startedAt
+        self.version = version
+    }
+}
+
+public struct KotoHubStatusChangedPayload: Codable, Sendable, Equatable {
+    public let hub: KotoHubState
+
+    public init(
+        hub: KotoHubState
+    ) {
+        self.hub = hub
+    }
+}
+
+public struct KotoHubStatusResult: Codable, Sendable, Equatable {
+    public let hub: KotoHubState
+
+    public init(
+        hub: KotoHubState
+    ) {
+        self.hub = hub
+    }
+}
+
+public struct KotoHubSubscribeAckResult: Codable, Sendable, Equatable {
+    public let status: String
+    public let mode: KotoHubSubscribeMode
+    public let epochId: String
+    public let hubSeq: Int
+    public let replayCount: Int?
+    public let excludedMachineIds: [String]?
+
+    public init(
+        status: String = "subscribed",
+        mode: KotoHubSubscribeMode,
+        epochId: String,
+        hubSeq: Int,
+        replayCount: Int? = nil,
+        excludedMachineIds: [String]? = nil
+    ) {
+        self.status = status
+        self.mode = mode
+        self.epochId = epochId
+        self.hubSeq = hubSeq
+        self.replayCount = replayCount
+        self.excludedMachineIds = excludedMachineIds
     }
 }
 

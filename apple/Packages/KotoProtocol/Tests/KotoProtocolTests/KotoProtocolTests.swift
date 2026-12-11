@@ -608,3 +608,102 @@ private func reencodeAsJSONValue<T: Encodable>(_ value: T) throws -> KotoJSONVal
     )
     #expect(try decoder.decode(KotoSessionStrategyUpdateParams.self, from: try encoder.encode(strategyUpdate)) == strategyUpdate)
 }
+
+@Test func hubProtocolModelsRoundTripAndOpenEnumsDegradeSafely() throws {
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
+
+    let hubState = KotoHubState(
+        hubId: "hub-1",
+        status: .ok,
+        epochId: "hub-epoch-1",
+        hubSeq: 15,
+        connectedMachineCount: 2,
+        connectedClientCount: 1,
+        startedAt: "2026-12-11T10:00:00.000Z",
+        version: "0.1.0"
+    )
+    #expect(try decoder.decode(KotoHubState.self, from: try encoder.encode(hubState)) == hubState)
+
+    let statusResult = KotoHubStatusResult(hub: hubState)
+    #expect(try decoder.decode(KotoHubStatusResult.self, from: try encoder.encode(statusResult)) == statusResult)
+
+    let subParams = KotoHubEventsSubscribeParams(
+        afterSeq: 10,
+        epochId: "hub-epoch-1",
+        excludeMachineIds: ["machine-local"]
+    )
+    #expect(try decoder.decode(KotoHubEventsSubscribeParams.self, from: try encoder.encode(subParams)) == subParams)
+
+    let ack = KotoHubSubscribeAckResult(
+        mode: .incremental,
+        epochId: "hub-epoch-1",
+        hubSeq: 15,
+        replayCount: 5,
+        excludedMachineIds: ["machine-local"]
+    )
+    #expect(try decoder.decode(KotoHubSubscribeAckResult.self, from: try encoder.encode(ack)) == ack)
+
+    let snapshot = KotoHubDirectorySnapshot(
+        epochId: "hub-epoch-1",
+        hubSeq: 15,
+        hub: hubState,
+        machines: [],
+        projects: [],
+        excludedMachineIds: ["machine-local"],
+        generatedAt: "2026-12-11T10:00:05.000Z"
+    )
+    let resync = KotoHubResyncRequiredPayload(
+        reason: .lagExceeded,
+        expectedEpochId: "hub-epoch-1",
+        requestedEpochId: "hub-epoch-0",
+        latestHubSeq: 15,
+        snapshot: snapshot
+    )
+    #expect(try decoder.decode(KotoHubResyncRequiredPayload.self, from: try encoder.encode(resync)) == resync)
+
+    let enrollReq = KotoHubEnrollRequest(
+        code: "one-time-code",
+        role: .client,
+        deviceName: "MacBook Pro",
+        platform: "darwin",
+        arch: "arm64"
+    )
+    #expect(try decoder.decode(KotoHubEnrollRequest.self, from: try encoder.encode(enrollReq)) == enrollReq)
+
+    let enrollRes = KotoHubEnrollResponse(
+        deviceId: "dev-1",
+        role: .client,
+        credential: "koto_c_token_secret",
+        hubId: "hub-1",
+        epochId: "hub-epoch-1",
+        hubUrl: "https://hub.example.com",
+        wsUrl: "wss://hub.example.com/ws",
+        enrolledAt: "2026-12-11T10:01:00.000Z"
+    )
+    #expect(try decoder.decode(KotoHubEnrollResponse.self, from: try encoder.encode(enrollRes)) == enrollRes)
+
+    let issueParams = KotoHubEnrollIssueMachineParams(
+        role: .machine,
+        label: "Office Linux",
+        ttlSeconds: 300
+    )
+    #expect(try decoder.decode(KotoHubEnrollIssueMachineParams.self, from: try encoder.encode(issueParams)) == issueParams)
+
+    let issueResult = KotoHubEnrollIssueMachineResult(
+        code: "machine-code",
+        role: .machine,
+        enrollUri: "koto://enroll?hub=https%3A%2F%2Fhub.example.com&code=machine-code&role=machine",
+        hubUrl: "https://hub.example.com",
+        expiresAt: "2026-12-11T10:11:00.000Z",
+        ttlSeconds: 600,
+        label: "Office Linux"
+    )
+    #expect(try decoder.decode(KotoHubEnrollIssueMachineResult.self, from: try encoder.encode(issueResult)) == issueResult)
+
+    let unknownStatus = try decoder.decode(KotoHubStatus.self, from: Data("\"maintenance\"".utf8))
+    #expect(unknownStatus == .unknown("maintenance"))
+
+    let unknownEvent = try decoder.decode(KotoHubEventType.self, from: Data("\"mind.task.created\"".utf8))
+    #expect(unknownEvent == .unknown("mind.task.created"))
+}
