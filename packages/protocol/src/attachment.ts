@@ -10,6 +10,8 @@ export const ATTACHMENT_MAX_PER_MESSAGE = 5; // 5 attachments per message
 export const ATTACHMENT_MAX_REQUEST_BODY_BYTES = 12 * 1024 * 1024; // 12 MiB reverse-proxy & HTTP body cap
 export const ATTACHMENT_PASTE_TEXT_THRESHOLD_BYTES = 32 * 1024; // 32 KiB auto-convert threshold
 export const ATTACHMENT_MACHINE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days local retention on Machine
+export const ATTACHMENT_HUB_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days retention on Hub
+export const ATTACHMENT_HUB_MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024; // 2 GiB LRU capacity on Hub
 
 export const ATTACHMENT_KINDS = ["image", "text", "file"] as const;
 export const attachmentKindSchema = z.enum(ATTACHMENT_KINDS);
@@ -36,6 +38,7 @@ export const attachmentMetadataSchema = z.object({
   createdAt: isoTimestamp,
   expiresAt: isoTimestamp,
   expiredAt: isoTimestamp.optional(),
+  lastAccessedAt: isoTimestamp.optional(),
 });
 export type AttachmentMetadata = z.infer<typeof attachmentMetadataSchema>;
 

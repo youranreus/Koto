@@ -1239,7 +1239,7 @@ export class SessionManager {
           createKotoError("invalid_request", "Attachments are not enabled on this machine", false),
         );
       }
-      const resolved = this.attachments.resolveForTurn(attachmentIds);
+      const resolved = await this.attachments.resolveForTurn(attachmentIds);
       resolvedAttachmentsMeta = resolved.map((r) => r.metadata);
     }
 
@@ -2539,7 +2539,7 @@ export class SessionManager {
         turn.attachments.length > 0 &&
         this.attachments !== undefined
       ) {
-        const resolved = this.attachments.resolveForTurn(
+        const resolved = await this.attachments.resolveForTurn(
           turn.attachments.map((a) => a.attachmentId),
         );
         harnessAttachments = resolved.map((r) => ({

@@ -116,6 +116,7 @@ import {
   type ClaudeHarnessAdapterOptions,
 } from "./harness/claude-adapter.ts";
 import { CodexHarnessAdapter, type CodexHarnessAdapterOptions } from "./harness/codex-adapter.ts";
+import { MachineHubAttachmentBridge } from "./hub-attachment-bridge.ts";
 import { loadHubCredentials } from "./hub-credentials.ts";
 import { MachineHubSyncClient } from "./hub-sync-client.ts";
 import { SingleInstanceLock } from "./instance-lock.ts";
@@ -176,8 +177,12 @@ export interface MachineDaemonOptions {
   readonly harnessProbeTimeoutMs?: number;
   readonly ptyBackend?: PtyBackend;
   readonly attachmentTtlMs?: number;
+  readonly attachmentMaxFileBytes?: number;
   readonly attachmentCleanupIntervalMs?: number;
   readonly attachmentNow?: () => number;
+  readonly hubAttachmentFetchFn?: typeof fetch;
+  readonly hubAttachmentBackupYieldMs?: number;
+  readonly hubAttachmentBackupRetryDelayMs?: number;
   readonly metricsIntervalMs?: number;
   readonly metricsAllowUnclampedInterval?: boolean;
   readonly metricsSampler?: () => MachineMetricsSnapshot;
@@ -240,6 +245,7 @@ export class MachineDaemon {
   private sessions: SessionManager | null = null;
   private ptyManager: PtyManager | null = null;
   private attachmentManager: AttachmentManager | null = null;
+  private hubAttachmentBridge: MachineHubAttachmentBridge | null = null;
   private projectReader: ProjectReadManager | null = null;
   private scriptRunner: ProjectScriptRunner | null = null;
   private metricsMonitor: MachineMetricsMonitor | null = null;
@@ -345,6 +351,10 @@ export class MachineDaemon {
 
   getHubSyncClient(): MachineHubSyncClient | null {
     return this.hubSyncClient;
+  }
+
+  getHubAttachmentBridge(): MachineHubAttachmentBridge | null {
+    return this.hubAttachmentBridge;
   }
 
   async waitForHubSynced(timeoutMs = 10_000): Promise<void> {
@@ -588,6 +598,9 @@ export class MachineDaemon {
       this.attachmentManager = new AttachmentManager({
         store: this.store,
         storageDir: this.paths.tmpAttachmentsDir,
+        ...(this.options.attachmentMaxFileBytes !== undefined
+          ? { maxFileBytes: this.options.attachmentMaxFileBytes }
+          : {}),
         ...(this.options.attachmentTtlMs !== undefined
           ? { ttlMs: this.options.attachmentTtlMs }
           : {}),
@@ -717,12 +730,42 @@ export class MachineDaemon {
         try {
           const hubCreds = loadHubCredentials(this.paths.hubCredentialsPath);
           if (hubCreds !== null && this.store !== null) {
+            this.hubAttachmentBridge = new MachineHubAttachmentBridge({
+              credentials: hubCreds,
+              store: this.store,
+              storageDir: this.paths.tmpAttachmentsDir,
+              isHubConnected: () => this.hubSyncClient?.isSynced ?? false,
+              ...(this.options.attachmentMaxFileBytes !== undefined
+                ? { maxFileBytes: this.options.attachmentMaxFileBytes }
+                : {}),
+              ...(this.options.attachmentTtlMs !== undefined
+                ? { ttlMs: this.options.attachmentTtlMs }
+                : {}),
+              ...(this.options.hubAttachmentBackupYieldMs !== undefined
+                ? { backupYieldMs: this.options.hubAttachmentBackupYieldMs }
+                : {}),
+              ...(this.options.hubAttachmentBackupRetryDelayMs !== undefined
+                ? { backupRetryDelayMs: this.options.hubAttachmentBackupRetryDelayMs }
+                : {}),
+              ...(this.options.attachmentNow !== undefined
+                ? { now: this.options.attachmentNow }
+                : {}),
+              ...(this.options.hubAttachmentFetchFn !== undefined
+                ? { fetchFn: this.options.hubAttachmentFetchFn }
+                : {}),
+              diskSpaceCheck,
+            });
+            this.attachmentManager?.setHubBridge(this.hubAttachmentBridge);
+
             this.hubSyncClient = new MachineHubSyncClient({
               credentials: hubCreds,
               store: this.store,
               capabilities: [...MACHINE_DAEMON_CAPABILITIES],
               getMachineState: () => this.getMachineState(),
               attachRemoteConnection: (conn) => this.attachConnection(conn),
+              onSynced: () => {
+                this.hubAttachmentBridge?.notifyHubConnected();
+              },
               ...(this.options.hubBackoff !== undefined
                 ? { backoff: this.options.hubBackoff }
                 : {}),
@@ -873,7 +916,13 @@ export class MachineDaemon {
 
     this.projectReader = null;
 
+    if (this.hubAttachmentBridge !== null) {
+      this.hubAttachmentBridge.stop();
+      this.hubAttachmentBridge = null;
+    }
+
     if (this.attachmentManager !== null) {
+      this.attachmentManager.setHubBridge(null);
       this.attachmentManager.stopCleanupLoop();
       this.attachmentManager = null;
     }

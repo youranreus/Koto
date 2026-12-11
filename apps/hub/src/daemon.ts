@@ -6,6 +6,7 @@ import {
 } from "node:http";
 import type { AddressInfo } from "node:net";
 import {
+  attachmentErrorResponseSchema,
   type EnrollRole,
   type EventFrame,
   formatKotoUri,
@@ -58,6 +59,7 @@ import {
   validateSubCursor,
   WssServerAdapter,
 } from "@koto/transport";
+import { HubAttachmentManager } from "./attachment-manager.ts";
 import { type HubConfigInput, type ResolvedHubConfig, resolveHubConfig } from "./config.ts";
 import {
   isForbiddenRemoteRpcMethod,
@@ -75,6 +77,7 @@ export const HUB_DAEMON_CAPABILITIES = [
   "machine-sync",
   "fts5-search",
   "cross-machine-proxy",
+  "attachments",
 ] as const;
 
 const ENROLL_MAX_BODY_BYTES = 16 * 1024; // 16 KiB cap for enroll JSON payloads
@@ -132,6 +135,11 @@ export interface HubDaemonOptions extends HubConfigInput {
   readonly maxCatchupLag?: number;
   readonly proxyDefaultTimeoutMs?: number;
   readonly proxyWorktreeTimeoutMs?: number;
+  readonly attachmentTtlMs?: number;
+  readonly attachmentMaxTotalBytes?: number;
+  readonly attachmentMaxFileBytes?: number;
+  readonly attachmentMaxRequestBodyBytes?: number;
+  readonly attachmentCleanupIntervalMs?: number;
   readonly allowedOrigins?: readonly string[];
   readonly now?: () => number;
   readonly customRpcHandler?: (
@@ -243,6 +251,7 @@ export class HubDaemon {
   private readonly issuedMachineEnrollCache = new Map<string, CachedIssuedMachineEnroll>();
 
   private store: HubStore | null = null;
+  private attachmentManager: HubAttachmentManager | null = null;
   private httpServer: HttpServer | null = null;
   private wssAdapter: WssServerAdapter | null = null;
   private listenResult: HubListenResult | null = null;
@@ -281,6 +290,15 @@ export class HubDaemon {
       );
     }
     return this.store;
+  }
+
+  getAttachmentManager(): HubAttachmentManager {
+    if (this.attachmentManager === null) {
+      throw new KotoTransportError(
+        createKotoError("internal_error", "HubDaemon is not started", false),
+      );
+    }
+    return this.attachmentManager;
   }
 
   getHubId(): string {
@@ -395,6 +413,28 @@ export class HubDaemon {
           : {}),
       });
       this.store.markAllMachinesOfflineOnBoot(this.now());
+
+      this.attachmentManager = new HubAttachmentManager({
+        store: this.store,
+        storageDir: this.config.attachmentsDir,
+        ...(this.options.attachmentTtlMs !== undefined
+          ? { ttlMs: this.options.attachmentTtlMs }
+          : {}),
+        ...(this.options.attachmentMaxTotalBytes !== undefined
+          ? { maxTotalBytes: this.options.attachmentMaxTotalBytes }
+          : {}),
+        ...(this.options.attachmentMaxFileBytes !== undefined
+          ? { maxFileBytes: this.options.attachmentMaxFileBytes }
+          : {}),
+        ...(this.options.attachmentMaxRequestBodyBytes !== undefined
+          ? { maxRequestBodyBytes: this.options.attachmentMaxRequestBodyBytes }
+          : {}),
+        ...(this.options.attachmentCleanupIntervalMs !== undefined
+          ? { cleanupIntervalMs: this.options.attachmentCleanupIntervalMs }
+          : {}),
+        now: this.now,
+      });
+      this.attachmentManager.startCleanupLoop();
 
       this.wssAdapter = new WssServerAdapter({
         host: this.config.host,
@@ -645,6 +685,11 @@ export class HubDaemon {
       });
     }
 
+    if (this.attachmentManager !== null) {
+      this.attachmentManager.stopCleanupLoop();
+      this.attachmentManager = null;
+    }
+
     if (this.store !== null) {
       const store = this.store;
       this.store = null;
@@ -732,8 +777,69 @@ export class HubDaemon {
       return;
     }
 
+    if (pathname === "/api/v1/attachments" || pathname.startsWith("/api/v1/attachments/")) {
+      await this.handleAttachmentsHttp(req, res);
+      return;
+    }
+
     res.writeHead(404, { "Cache-Control": "no-store" });
     res.end();
+  }
+
+  private async handleAttachmentsHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (
+      this.store === null ||
+      this.attachmentManager === null ||
+      this.status === "draining" ||
+      this.status === "offline"
+    ) {
+      this.sendJson(
+        res,
+        503,
+        attachmentErrorResponseSchema.parse({
+          error: createKotoError(
+            "internal_error",
+            "Hub is not accepting attachment requests",
+            true,
+            {
+              reason: "hub_unavailable",
+            },
+          ),
+        }),
+      );
+      return;
+    }
+
+    const authHeader = req.headers.authorization;
+    const rawAuth = Array.isArray(authHeader) ? authHeader[0] : authHeader;
+    const bearerMatch =
+      typeof rawAuth === "string" ? /^Bearer\s+(.+)$/i.exec(rawAuth.trim()) : null;
+    const token = bearerMatch?.[1]?.trim();
+
+    if (token === undefined || token.length === 0) {
+      this.sendJson(
+        res,
+        401,
+        attachmentErrorResponseSchema.parse({
+          error: createKotoError("unauthorized", "Missing Bearer device credential", false),
+        }),
+      );
+      return;
+    }
+
+    const device = this.store.verifyDeviceCredential(token);
+    if (device === null) {
+      this.sendJson(
+        res,
+        401,
+        attachmentErrorResponseSchema.parse({
+          error: createKotoError("unauthorized", "Invalid or revoked device credential", false),
+        }),
+      );
+      return;
+    }
+
+    await this.attachmentManager.handleHttpRequest(req, res, device);
   }
 
   private handleHealthz(req: IncomingMessage, res: ServerResponse): void {

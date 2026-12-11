@@ -139,6 +139,7 @@ export interface MachineHubSyncClientOptions {
   readonly maxSyncRetriesBeforeReconnect?: number;
   readonly maxLivePushRetries?: number;
   readonly maxPendingLiveEvents?: number;
+  readonly onSynced?: () => void;
   readonly onSyncError?: (err: unknown) => void;
 }
 
@@ -176,6 +177,7 @@ export class MachineHubSyncClient {
   private readonly maxSyncRetriesBeforeReconnect: number;
   private readonly maxLivePushRetries: number;
   private readonly maxPendingLiveEvents: number;
+  private readonly onSynced: (() => void) | undefined;
   private readonly onSyncError: ((err: unknown) => void) | undefined;
 
   private activeConnection: TransportConnection | null = null;
@@ -233,6 +235,7 @@ export class MachineHubSyncClient {
       1,
       options.maxPendingLiveEvents ?? DEFAULT_MAX_PENDING_LIVE_EVENTS,
     );
+    this.onSynced = options.onSynced;
     this.onSyncError = options.onSyncError;
 
     this.adapter = new WssOutboundAdapter({
@@ -662,6 +665,11 @@ export class MachineHubSyncClient {
         const waiters = this.syncWaiters.splice(0);
         for (const waiter of waiters) {
           waiter.resolve();
+        }
+        try {
+          this.onSynced?.();
+        } catch {
+          // Non-fatal post-sync hook failure
         }
       }
     } catch (err) {

@@ -19,8 +19,13 @@ import { type DiskSpaceCheckOptions, writeFileAtomic } from "./fs-atomic.ts";
 import type { MachineStore, StoredAttachmentRecord } from "./store.ts";
 
 export const DEFAULT_ATTACHMENT_CLEANUP_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
-const ATTACHMENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+export const ATTACHMENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const MAX_TEXT_PREVIEW_CHARS = 240;
+
+export interface AttachmentHubBridgeContract {
+  notifyLocalAttachmentStored(attachmentId: string): void;
+  fetchAttachmentFromHub(attachmentId: string, nowMs?: number): Promise<StoredAttachmentRecord>;
+}
 
 export interface AttachmentManagerOptions {
   readonly store: MachineStore;
@@ -32,6 +37,7 @@ export interface AttachmentManagerOptions {
   readonly cleanupIntervalMs?: number;
   readonly now?: () => number;
   readonly diskSpaceCheck?: DiskSpaceCheckOptions;
+  readonly hubBridge?: AttachmentHubBridgeContract;
 }
 
 export interface ResolvedTurnAttachment {
@@ -53,7 +59,7 @@ class PayloadTooLargeError extends Error {
   }
 }
 
-function sanitizeFilename(raw: string | undefined, mimeType: string): string {
+export function sanitizeFilename(raw: string | undefined, mimeType: string): string {
   const trimmed = (raw ?? "").trim();
   const base = trimmed.length > 0 ? basename(trimmed.replaceAll("\\", "/")) : "";
   const cleaned = base.replaceAll(/[\r\n\0]/g, "").trim();
@@ -71,7 +77,7 @@ function sanitizeFilename(raw: string | undefined, mimeType: string): string {
   return "attachment.bin";
 }
 
-function normalizeMimeType(raw: string | undefined): string {
+export function normalizeMimeType(raw: string | undefined): string {
   if (raw === undefined) {
     return "application/octet-stream";
   }
@@ -109,7 +115,7 @@ export function inferAttachmentKind(mimeType: string, filename: string): Attachm
   return "file";
 }
 
-function extractTextPreview(buffer: Buffer): string | undefined {
+export function extractTextPreview(buffer: Buffer): string | undefined {
   if (buffer.length === 0) {
     return undefined;
   }
@@ -125,7 +131,9 @@ function extractTextPreview(buffer: Buffer): string | undefined {
   return `${text.slice(0, MAX_TEXT_PREVIEW_CHARS)}…`;
 }
 
-function parseFilenameFromContentDisposition(header: string | undefined): string | undefined {
+export function parseFilenameFromContentDisposition(
+  header: string | undefined,
+): string | undefined {
   if (!header) {
     return undefined;
   }
@@ -314,6 +322,7 @@ export class AttachmentManager {
   private readonly now: () => number;
   private readonly diskSpaceCheck: DiskSpaceCheckOptions | undefined;
 
+  private hubBridge: AttachmentHubBridgeContract | null;
   private cleanupTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(options: AttachmentManagerOptions) {
@@ -326,6 +335,11 @@ export class AttachmentManager {
     this.cleanupIntervalMs = options.cleanupIntervalMs ?? DEFAULT_ATTACHMENT_CLEANUP_INTERVAL_MS;
     this.now = options.now ?? (() => Date.now());
     this.diskSpaceCheck = options.diskSpaceCheck;
+    this.hubBridge = options.hubBridge ?? null;
+  }
+
+  setHubBridge(bridge: AttachmentHubBridgeContract | null): void {
+    this.hubBridge = bridge;
   }
 
   startCleanupLoop(): void {
@@ -421,15 +435,20 @@ export class AttachmentManager {
       ...(textPreview !== undefined ? { textPreview } : {}),
       createdAtMs: nowMs,
       expiresAtMs: nowMs + this.ttlMs,
+      origin: "local",
+      hubBackupStatus: "pending",
     });
+
+    // Fire-and-forget low-priority background backup to Hub (never blocks local upload or turn)
+    this.hubBridge?.notifyLocalAttachmentStored(record.metadata.attachmentId);
 
     return record.metadata;
   }
 
-  resolveForTurn(
+  async resolveForTurn(
     attachmentIds: readonly string[],
     nowMs: number = this.now(),
-  ): ResolvedTurnAttachment[] {
+  ): Promise<ResolvedTurnAttachment[]> {
     if (attachmentIds.length === 0) {
       return [];
     }
@@ -451,7 +470,52 @@ export class AttachmentManager {
 
     const resolved: ResolvedTurnAttachment[] = [];
     for (const id of attachmentIds) {
+      if (!ATTACHMENT_ID_PATTERN.test(id)) {
+        throw new KotoTransportError(
+          createKotoError("invalid_request", `Invalid attachment ID format: "${id}"`, false, {
+            reason: "invalid_attachment_id",
+            attachmentId: id,
+          }),
+        );
+      }
+
       const record = this.store.getAttachment(id);
+      if (record !== undefined && !this.isRecordExpiredOrMissing(record, nowMs)) {
+        resolved.push({
+          metadata: record.metadata,
+          filePath: record.storagePath as string,
+        });
+        continue;
+      }
+
+      // If missing locally (or locally expired/cleaned up) and paired with Hub,
+      // automatically fetch the attachment from Hub into ~/.koto/tmp/attachments/ for the Harness.
+      if (this.hubBridge !== null) {
+        try {
+          const fetched = await this.hubBridge.fetchAttachmentFromHub(id, nowMs);
+          resolved.push({
+            metadata: fetched.metadata,
+            filePath: fetched.storagePath as string,
+          });
+          continue;
+        } catch (err) {
+          if (
+            record !== undefined &&
+            err instanceof KotoTransportError &&
+            err.kotoError.code === "not_found"
+          ) {
+            this.expireRecord(record, nowMs);
+            throw new KotoTransportError(
+              createKotoError("invalid_request", `Attachment "${id}" has expired`, false, {
+                reason: "attachment_expired",
+                attachmentId: id,
+              }),
+            );
+          }
+          throw err;
+        }
+      }
+
       if (record === undefined) {
         throw new KotoTransportError(
           createKotoError("not_found", `Attachment "${id}" not found`, false, {
@@ -461,20 +525,13 @@ export class AttachmentManager {
         );
       }
 
-      if (this.isRecordExpiredOrMissing(record, nowMs)) {
-        this.expireRecord(record, nowMs);
-        throw new KotoTransportError(
-          createKotoError("invalid_request", `Attachment "${id}" has expired`, false, {
-            reason: "attachment_expired",
-            attachmentId: id,
-          }),
-        );
-      }
-
-      resolved.push({
-        metadata: record.metadata,
-        filePath: record.storagePath as string,
-      });
+      this.expireRecord(record, nowMs);
+      throw new KotoTransportError(
+        createKotoError("invalid_request", `Attachment "${id}" has expired`, false, {
+          reason: "attachment_expired",
+          attachmentId: id,
+        }),
+      );
     }
 
     return resolved;

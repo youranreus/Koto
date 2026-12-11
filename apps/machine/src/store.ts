@@ -54,7 +54,7 @@ import {
 } from "@koto/transport";
 import { createDiskSpaceGuard, type DiskSpaceCheckOptions } from "./fs-atomic.ts";
 
-export const MACHINE_DB_SCHEMA_VERSION = 8;
+export const MACHINE_DB_SCHEMA_VERSION = 9;
 export const CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 export interface MachineStoreOptions {
@@ -161,6 +161,9 @@ interface SessionTurnRow {
   queue_order: number;
 }
 
+export type AttachmentOrigin = "local" | "hub";
+export type AttachmentHubBackupStatus = "pending" | "synced" | "not_needed";
+
 interface AttachmentRow {
   attachment_id: string;
   filename: string;
@@ -177,6 +180,9 @@ interface AttachmentRow {
   expired_at: string | null;
   created_at_ms: number;
   expires_at_ms: number;
+  origin: string;
+  hub_backup_status: string;
+  hub_backed_up_at: string | null;
 }
 
 export interface StoredAttachmentRecord {
@@ -184,6 +190,9 @@ export interface StoredAttachmentRecord {
   readonly storagePath: string | null;
   readonly createdAtMs: number;
   readonly expiresAtMs: number;
+  readonly origin: AttachmentOrigin;
+  readonly hubBackupStatus: AttachmentHubBackupStatus;
+  readonly hubBackedUpAt?: string;
 }
 
 export interface CreateAttachmentRecordInput {
@@ -198,6 +207,9 @@ export interface CreateAttachmentRecordInput {
   readonly textPreview?: string;
   readonly createdAtMs: number;
   readonly expiresAtMs: number;
+  readonly origin?: AttachmentOrigin;
+  readonly hubBackupStatus?: AttachmentHubBackupStatus;
+  readonly hubBackedUpAt?: string;
 }
 
 interface RuntimeRequestRow {
@@ -786,6 +798,29 @@ export class MachineStore {
               this.db.exec("ALTER TABLE session_turns ADD COLUMN thinking_level TEXT;");
             }
           }
+        }
+
+        if (currentVersion < 9) {
+          const attCols = this.db.prepare("PRAGMA table_info(attachments)").all() as Array<{
+            name: string;
+          }>;
+          if (!attCols.some((c) => c.name === "origin")) {
+            this.db.exec(
+              "ALTER TABLE attachments ADD COLUMN origin TEXT NOT NULL DEFAULT 'local';",
+            );
+          }
+          if (!attCols.some((c) => c.name === "hub_backup_status")) {
+            this.db.exec(
+              "ALTER TABLE attachments ADD COLUMN hub_backup_status TEXT NOT NULL DEFAULT 'pending';",
+            );
+          }
+          if (!attCols.some((c) => c.name === "hub_backed_up_at")) {
+            this.db.exec("ALTER TABLE attachments ADD COLUMN hub_backed_up_at TEXT;");
+          }
+          this.db.exec(`
+            CREATE INDEX IF NOT EXISTS idx_attachments_hub_backup
+              ON attachments (hub_backup_status, status, created_at_ms);
+          `);
         }
 
         this.db.exec(`PRAGMA user_version = ${MACHINE_DB_SCHEMA_VERSION};`);
@@ -3276,14 +3311,82 @@ export class MachineStore {
       expiresAt,
     });
 
+    const origin: AttachmentOrigin = input.origin ?? "local";
+    const hubBackupStatus: AttachmentHubBackupStatus =
+      input.hubBackupStatus ?? (origin === "hub" ? "not_needed" : "pending");
+
     this.withTransaction(() => {
       this.db
         .prepare(
           `INSERT INTO attachments (
             attachment_id, filename, mime_type, kind, source, size_bytes, sha256,
             storage_path, status, text_preview, created_at, expires_at, expired_at,
-            created_at_ms, expires_at_ms
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            created_at_ms, expires_at_ms, origin, hub_backup_status, hub_backed_up_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          metadata.attachmentId,
+          metadata.filename,
+          metadata.mimeType,
+          metadata.kind,
+          metadata.source ?? null,
+          metadata.sizeBytes,
+          metadata.sha256,
+          input.storagePath,
+          metadata.status,
+          metadata.textPreview ?? null,
+          metadata.createdAt,
+          metadata.expiresAt,
+          null,
+          input.createdAtMs,
+          input.expiresAtMs,
+          origin,
+          hubBackupStatus,
+          input.hubBackedUpAt ?? null,
+        );
+    });
+
+    return {
+      metadata,
+      storagePath: input.storagePath,
+      createdAtMs: input.createdAtMs,
+      expiresAtMs: input.expiresAtMs,
+      origin,
+      hubBackupStatus,
+      ...(input.hubBackedUpAt !== undefined ? { hubBackedUpAt: input.hubBackedUpAt } : {}),
+    };
+  }
+
+  upsertDownloadedHubAttachment(
+    input: CreateAttachmentRecordInput & { readonly attachmentId: string },
+  ): StoredAttachmentRecord {
+    this.assertOpen();
+    this.checkDiskSpace(this.dbDir);
+
+    const createdAt = new Date(input.createdAtMs).toISOString();
+    const expiresAt = new Date(input.expiresAtMs).toISOString();
+    const metadata = attachmentMetadataSchema.parse({
+      attachmentId: input.attachmentId,
+      filename: input.filename,
+      mimeType: input.mimeType,
+      kind: input.kind,
+      ...(input.source !== undefined ? { source: input.source } : {}),
+      sizeBytes: input.sizeBytes,
+      sha256: input.sha256,
+      status: "available",
+      ...(input.textPreview !== undefined ? { textPreview: input.textPreview } : {}),
+      createdAt,
+      expiresAt,
+    });
+
+    this.withTransaction(() => {
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO attachments (
+            attachment_id, filename, mime_type, kind, source, size_bytes, sha256,
+            storage_path, status, text_preview, created_at, expires_at, expired_at,
+            created_at_ms, expires_at_ms, origin, hub_backup_status, hub_backed_up_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'hub', 'not_needed', NULL)`,
         )
         .run(
           metadata.attachmentId,
@@ -3309,7 +3412,103 @@ export class MachineStore {
       storagePath: input.storagePath,
       createdAtMs: input.createdAtMs,
       expiresAtMs: input.expiresAtMs,
+      origin: "hub",
+      hubBackupStatus: "not_needed",
     };
+  }
+
+  upsertExpiredAttachmentPlaceholder(
+    metadata: AttachmentMetadata,
+    nowMs: number = Date.now(),
+  ): StoredAttachmentRecord {
+    this.assertOpen();
+    this.checkDiskSpace(this.dbDir);
+
+    const parsed = attachmentMetadataSchema.parse({
+      ...metadata,
+      status: "expired",
+      expiredAt: metadata.expiredAt ?? new Date(nowMs).toISOString(),
+    });
+    const createdAtMs = Date.parse(parsed.createdAt) || nowMs;
+    const expiresAtMs = Date.parse(parsed.expiresAt) || nowMs;
+
+    this.withTransaction(() => {
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO attachments (
+            attachment_id, filename, mime_type, kind, source, size_bytes, sha256,
+            storage_path, status, text_preview, created_at, expires_at, expired_at,
+            created_at_ms, expires_at_ms, origin, hub_backup_status, hub_backed_up_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'expired', ?, ?, ?, ?, ?, ?, 'hub', 'not_needed', NULL)`,
+        )
+        .run(
+          parsed.attachmentId,
+          parsed.filename,
+          parsed.mimeType,
+          parsed.kind,
+          parsed.source ?? null,
+          parsed.sizeBytes,
+          parsed.sha256,
+          parsed.textPreview ?? null,
+          parsed.createdAt,
+          parsed.expiresAt,
+          parsed.expiredAt ?? new Date(nowMs).toISOString(),
+          createdAtMs,
+          expiresAtMs,
+        );
+    });
+
+    return {
+      metadata: parsed,
+      storagePath: null,
+      createdAtMs,
+      expiresAtMs,
+      origin: "hub",
+      hubBackupStatus: "not_needed",
+    };
+  }
+
+  listPendingHubBackupAttachments(nowMs: number = Date.now()): StoredAttachmentRecord[] {
+    this.assertOpen();
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM attachments
+         WHERE hub_backup_status = 'pending' AND status = 'available' AND expires_at_ms > ?
+         ORDER BY created_at_ms ASC, attachment_id ASC`,
+      )
+      .all(nowMs) as unknown as AttachmentRow[];
+    return rows.map((row) => this.rowToStoredAttachment(row));
+  }
+
+  markAttachmentHubBackedUp(
+    attachmentId: string,
+    backedUpAtIso: string = new Date().toISOString(),
+  ): StoredAttachmentRecord | undefined {
+    this.assertOpen();
+    this.withTransaction(() => {
+      this.db
+        .prepare(
+          `UPDATE attachments
+           SET hub_backup_status = 'synced',
+               hub_backed_up_at = ?
+           WHERE attachment_id = ?`,
+        )
+        .run(backedUpAtIso, attachmentId);
+    });
+    return this.getAttachment(attachmentId);
+  }
+
+  markAttachmentHubBackupNotNeeded(attachmentId: string): void {
+    this.assertOpen();
+    this.withTransaction(() => {
+      this.db
+        .prepare(
+          `UPDATE attachments
+           SET hub_backup_status = 'not_needed'
+           WHERE attachment_id = ?`,
+        )
+        .run(attachmentId);
+    });
   }
 
   getAttachment(attachmentId: string): StoredAttachmentRecord | undefined {
@@ -3423,6 +3622,14 @@ export class MachineStore {
       storagePath: row.storage_path,
       createdAtMs: row.created_at_ms,
       expiresAtMs: row.expires_at_ms,
+      origin: row.origin === "hub" ? "hub" : "local",
+      hubBackupStatus:
+        row.hub_backup_status === "synced"
+          ? "synced"
+          : row.hub_backup_status === "not_needed"
+            ? "not_needed"
+            : "pending",
+      ...(row.hub_backed_up_at !== null ? { hubBackedUpAt: row.hub_backed_up_at } : {}),
     };
   }
 

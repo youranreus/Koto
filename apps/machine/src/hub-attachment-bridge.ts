@@ -1,0 +1,667 @@
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  ATTACHMENT_MACHINE_TTL_MS,
+  ATTACHMENT_MAX_FILE_BYTES,
+  type AttachmentMetadata,
+  attachmentErrorResponseSchema,
+  attachmentSourceSchema,
+  attachmentUploadResponseSchema,
+  type JsonObject,
+} from "@koto/protocol";
+import { createKotoError, KotoTransportError } from "@koto/transport";
+import {
+  ATTACHMENT_ID_PATTERN,
+  extractTextPreview,
+  inferAttachmentKind,
+  normalizeMimeType,
+  parseFilenameFromContentDisposition,
+  sanitizeFilename,
+} from "./attachment-manager.ts";
+import { type DiskSpaceCheckOptions, writeFileAtomic } from "./fs-atomic.ts";
+import type { MachineHubCredentials } from "./hub-credentials.ts";
+import type { MachineStore, StoredAttachmentRecord } from "./store.ts";
+
+export const DEFAULT_HUB_ATTACHMENT_BACKUP_YIELD_MS = 25;
+export const DEFAULT_HUB_ATTACHMENT_BACKUP_RETRY_DELAY_MS = 1_000;
+export const DEFAULT_HUB_ATTACHMENT_MAX_BACKUP_RETRY_DELAY_MS = 30_000;
+export const DEFAULT_HUB_ATTACHMENT_FETCH_TIMEOUT_MS = 30_000;
+
+export interface MachineHubAttachmentBridgeOptions {
+  readonly credentials: MachineHubCredentials;
+  readonly store: MachineStore;
+  readonly storageDir: string;
+  readonly isHubConnected: () => boolean;
+  readonly maxFileBytes?: number;
+  readonly ttlMs?: number;
+  readonly backupYieldMs?: number;
+  readonly backupRetryDelayMs?: number;
+  readonly maxBackupRetryDelayMs?: number;
+  readonly fetchTimeoutMs?: number;
+  readonly now?: () => number;
+  readonly fetchFn?: typeof fetch;
+  readonly diskSpaceCheck?: DiskSpaceCheckOptions;
+  readonly onBackupError?: (attachmentId: string, err: unknown) => void;
+}
+
+export interface HubAttachmentBridgeStats {
+  readonly backedUpCount: number;
+  readonly backupAttempts: number;
+  readonly backupFailures: number;
+  readonly fetchedFromHubCount: number;
+  readonly inFlightBackup: boolean;
+}
+
+function buildHubAttachmentEndpointUrl(hubBaseUrl: string, pathSuffix: string): string {
+  const normalizedBase = hubBaseUrl.replace(/\/+$/, "");
+  return `${normalizedBase}${pathSuffix}`;
+}
+
+function delay(ms: number): Promise<void> {
+  if (ms <= 0) {
+    return new Promise((resolve) => setImmediate(resolve));
+  }
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    timer.unref();
+  });
+}
+
+async function readResponseBytesBounded(
+  response: Response,
+  maxBytes: number,
+  attachmentId: string,
+): Promise<Buffer> {
+  const contentLengthHeader = response.headers.get("content-length");
+  if (contentLengthHeader !== null) {
+    const declared = Number.parseInt(contentLengthHeader, 10);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      try {
+        await response.body?.cancel();
+      } catch {
+        // ignore cancel error
+      }
+      throw new KotoTransportError(
+        createKotoError(
+          "invalid_request",
+          `Hub attachment "${attachmentId}" exceeds maximum size of ${maxBytes} bytes`,
+          false,
+          {
+            reason: "file_too_large",
+            attachmentId,
+            maxBytes,
+            actualBytes: declared,
+          },
+        ),
+      );
+    }
+  }
+
+  if (response.body === null) {
+    const arr = await response.arrayBuffer();
+    if (arr.byteLength > maxBytes) {
+      throw new KotoTransportError(
+        createKotoError(
+          "invalid_request",
+          `Hub attachment "${attachmentId}" exceeds maximum size of ${maxBytes} bytes`,
+          false,
+          {
+            reason: "file_too_large",
+            attachmentId,
+            maxBytes,
+            actualBytes: arr.byteLength,
+          },
+        ),
+      );
+    }
+    return Buffer.from(arr);
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      if (value === undefined) {
+        continue;
+      }
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new KotoTransportError(
+          createKotoError(
+            "invalid_request",
+            `Hub attachment "${attachmentId}" exceeds maximum size of ${maxBytes} bytes`,
+            false,
+            {
+              reason: "file_too_large",
+              attachmentId,
+              maxBytes,
+              actualBytes: total,
+            },
+          ),
+        );
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  return Buffer.concat(chunks, total);
+}
+
+/**
+ * Coordinates low-priority background backup of locally uploaded attachments to Hub
+ * and on-demand authenticated outbound fetch of Hub attachments for cross-machine turns.
+ */
+export class MachineHubAttachmentBridge {
+  readonly credentials: MachineHubCredentials;
+
+  private readonly store: MachineStore;
+  private readonly storageDir: string;
+  private readonly isHubConnected: () => boolean;
+  private readonly maxFileBytes: number;
+  private readonly ttlMs: number;
+  private readonly backupYieldMs: number;
+  private readonly backupRetryDelayMs: number;
+  private readonly maxBackupRetryDelayMs: number;
+  private readonly fetchTimeoutMs: number;
+  private readonly now: () => number;
+  private readonly fetchFn: typeof fetch;
+  private readonly diskSpaceCheck: DiskSpaceCheckOptions | undefined;
+  private readonly onBackupError: ((attachmentId: string, err: unknown) => void) | undefined;
+
+  private readonly stopController = new AbortController();
+  private readonly inFlightFetches = new Map<string, Promise<StoredAttachmentRecord>>();
+
+  private stopped = false;
+  private flushingBackups = false;
+  private rerunRequested = false;
+  private consecutiveBackupFailures = 0;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private immediateScheduled = false;
+
+  private backedUpCount = 0;
+  private backupAttempts = 0;
+  private backupFailures = 0;
+  private fetchedFromHubCount = 0;
+
+  constructor(options: MachineHubAttachmentBridgeOptions) {
+    this.credentials = options.credentials;
+    this.store = options.store;
+    this.storageDir = options.storageDir;
+    this.isHubConnected = options.isHubConnected;
+    this.maxFileBytes = options.maxFileBytes ?? ATTACHMENT_MAX_FILE_BYTES;
+    this.ttlMs = options.ttlMs ?? ATTACHMENT_MACHINE_TTL_MS;
+    this.backupYieldMs = Math.max(
+      0,
+      options.backupYieldMs ?? DEFAULT_HUB_ATTACHMENT_BACKUP_YIELD_MS,
+    );
+    this.backupRetryDelayMs = Math.max(
+      10,
+      options.backupRetryDelayMs ?? DEFAULT_HUB_ATTACHMENT_BACKUP_RETRY_DELAY_MS,
+    );
+    this.maxBackupRetryDelayMs = Math.max(
+      this.backupRetryDelayMs,
+      options.maxBackupRetryDelayMs ?? DEFAULT_HUB_ATTACHMENT_MAX_BACKUP_RETRY_DELAY_MS,
+    );
+    this.fetchTimeoutMs = Math.max(
+      1_000,
+      options.fetchTimeoutMs ?? DEFAULT_HUB_ATTACHMENT_FETCH_TIMEOUT_MS,
+    );
+    this.now = options.now ?? (() => Date.now());
+    this.fetchFn = options.fetchFn ?? globalThis.fetch;
+    this.diskSpaceCheck = options.diskSpaceCheck;
+    this.onBackupError = options.onBackupError;
+  }
+
+  getStats(): HubAttachmentBridgeStats {
+    return {
+      backedUpCount: this.backedUpCount,
+      backupAttempts: this.backupAttempts,
+      backupFailures: this.backupFailures,
+      fetchedFromHubCount: this.fetchedFromHubCount,
+      inFlightBackup: this.flushingBackups,
+    };
+  }
+
+  /**
+   * Called when Machine finishes syncing with Hub (initial connect or reconnect).
+   * Resets retry backoff and kicks off background backup for all pending local attachments.
+   */
+  notifyHubConnected(): void {
+    if (this.stopped) {
+      return;
+    }
+    this.consecutiveBackupFailures = 0;
+    this.clearRetryTimer();
+    this.scheduleBackupFlush();
+  }
+
+  /**
+   * Called immediately after a local attachment is persisted via loopback upload.
+   * Never blocks the caller — queues a low-priority background upload if Hub is connected.
+   */
+  notifyLocalAttachmentStored(_attachmentId: string): void {
+    if (this.stopped) {
+      return;
+    }
+    this.scheduleBackupFlush();
+  }
+
+  /**
+   * Fetches an attachment from Hub over outbound HTTP(S) with Machine's Bearer credential,
+   * validates path safety & <= 10 MiB size & SHA-256 integrity, and persists it into
+   * `~/.koto/tmp/attachments/` with 7-day local TTL protection.
+   */
+  fetchAttachmentFromHub(
+    attachmentId: string,
+    nowMs: number = this.now(),
+  ): Promise<StoredAttachmentRecord> {
+    if (!ATTACHMENT_ID_PATTERN.test(attachmentId)) {
+      return Promise.reject(
+        new KotoTransportError(
+          createKotoError("invalid_request", "Invalid attachment ID format", false, {
+            reason: "invalid_attachment_id",
+            attachmentId,
+          }),
+        ),
+      );
+    }
+
+    const existingFetch = this.inFlightFetches.get(attachmentId);
+    if (existingFetch !== undefined) {
+      return existingFetch;
+    }
+
+    const promise = this.performHubFetch(attachmentId, nowMs).finally(() => {
+      if (this.inFlightFetches.get(attachmentId) === promise) {
+        this.inFlightFetches.delete(attachmentId);
+      }
+    });
+    this.inFlightFetches.set(attachmentId, promise);
+    return promise;
+  }
+
+  stop(): void {
+    if (this.stopped) {
+      return;
+    }
+    this.stopped = true;
+    this.clearRetryTimer();
+    this.stopController.abort();
+  }
+
+  private clearRetryTimer(): void {
+    if (this.retryTimer !== null) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+  }
+
+  private scheduleBackupFlush(): void {
+    if (this.stopped) {
+      return;
+    }
+    if (this.flushingBackups) {
+      this.rerunRequested = true;
+      return;
+    }
+    if (this.immediateScheduled) {
+      return;
+    }
+    this.immediateScheduled = true;
+    setImmediate(() => {
+      this.immediateScheduled = false;
+      if (!this.stopped) {
+        void this.flushPendingBackups();
+      }
+    });
+  }
+
+  private scheduleBackupRetry(): void {
+    if (this.stopped || !this.isHubConnected()) {
+      return;
+    }
+    this.clearRetryTimer();
+    const delayMs = Math.min(
+      this.backupRetryDelayMs * 2 ** Math.max(0, this.consecutiveBackupFailures - 1),
+      this.maxBackupRetryDelayMs,
+    );
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      if (!this.stopped && this.isHubConnected()) {
+        void this.flushPendingBackups();
+      }
+    }, delayMs);
+    this.retryTimer.unref();
+  }
+
+  private async flushPendingBackups(): Promise<void> {
+    if (this.flushingBackups || this.stopped) {
+      return;
+    }
+    if (!this.isHubConnected()) {
+      return;
+    }
+
+    this.flushingBackups = true;
+    try {
+      do {
+        this.rerunRequested = false;
+        const nowMs = this.now();
+        let pending: StoredAttachmentRecord[];
+        try {
+          pending = this.store.listPendingHubBackupAttachments(nowMs);
+        } catch {
+          return;
+        }
+
+        for (let i = 0; i < pending.length; i += 1) {
+          if (this.stopped || !this.isHubConnected()) {
+            return;
+          }
+          const record = pending[i];
+          if (record === undefined) {
+            continue;
+          }
+
+          // Re-check blob file exists on disk; if already vanished, expire locally and move on
+          if (record.storagePath === null || !existsSync(record.storagePath)) {
+            try {
+              this.store.markAttachmentExpired(
+                record.metadata.attachmentId,
+                new Date(this.now()).toISOString(),
+              );
+            } catch {
+              // ignore if store closed during shutdown
+            }
+            continue;
+          }
+
+          const outcome = await this.uploadSingleBackup(record);
+          if (outcome === "retry") {
+            this.consecutiveBackupFailures += 1;
+            this.scheduleBackupRetry();
+            return;
+          }
+          if (outcome === "synced") {
+            this.consecutiveBackupFailures = 0;
+          }
+
+          if (i + 1 < pending.length && !this.stopped) {
+            await delay(this.backupYieldMs);
+          }
+        }
+      } while (this.rerunRequested && !this.stopped && this.isHubConnected());
+    } finally {
+      this.flushingBackups = false;
+    }
+  }
+
+  private async uploadSingleBackup(
+    record: StoredAttachmentRecord,
+  ): Promise<"synced" | "permanent_skip" | "retry"> {
+    const attachmentId = record.metadata.attachmentId;
+    this.backupAttempts += 1;
+
+    let bytes: Buffer;
+    try {
+      bytes = readFileSync(record.storagePath as string);
+    } catch {
+      return "permanent_skip";
+    }
+
+    const url = buildHubAttachmentEndpointUrl(this.credentials.hubUrl, "/api/v1/attachments");
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${this.credentials.credential}`,
+      "Content-Type": record.metadata.mimeType,
+      "X-Koto-Filename": encodeURIComponent(record.metadata.filename),
+      "X-Koto-Attachment-Id": attachmentId,
+    };
+    if (record.metadata.source !== undefined) {
+      headers["X-Koto-Attachment-Source"] = record.metadata.source;
+    }
+
+    const timeoutController = new AbortController();
+    const timer = setTimeout(() => timeoutController.abort(), this.fetchTimeoutMs);
+    timer.unref();
+    const signal = AbortSignal.any([this.stopController.signal, timeoutController.signal]);
+
+    try {
+      const response = await this.fetchFn(url, {
+        method: "POST",
+        headers,
+        body: new Uint8Array(bytes),
+        signal,
+      });
+
+      if (response.status >= 200 && response.status < 300) {
+        const rawJson = (await response.json()) as unknown;
+        const parsed = attachmentUploadResponseSchema.safeParse(rawJson);
+        if (!parsed.success || parsed.data.attachment.attachmentId !== attachmentId) {
+          this.backupFailures += 1;
+          this.onBackupError?.(
+            attachmentId,
+            new Error("Hub returned unexpected attachment upload response"),
+          );
+          return "retry";
+        }
+        try {
+          this.store.markAttachmentHubBackedUp(attachmentId, new Date(this.now()).toISOString());
+        } catch {
+          // ignore if store closed during shutdown
+        }
+        this.backedUpCount += 1;
+        return "synced";
+      }
+
+      // Permanent client-side errors (conflict, payload too large, invalid request) -> do not spin forever
+      if (response.status === 400 || response.status === 409 || response.status === 413) {
+        this.backupFailures += 1;
+        this.onBackupError?.(
+          attachmentId,
+          new Error(`Hub rejected backup: HTTP ${response.status}`),
+        );
+        try {
+          this.store.markAttachmentHubBackupNotNeeded(attachmentId);
+        } catch {
+          // ignore
+        }
+        return "permanent_skip";
+      }
+
+      // Transient failures (401/408/429/5xx) -> retry with backoff / on reconnect
+      this.backupFailures += 1;
+      this.onBackupError?.(attachmentId, new Error(`Hub backup failed: HTTP ${response.status}`));
+      return "retry";
+    } catch (err) {
+      if (this.stopped) {
+        return "retry";
+      }
+      this.backupFailures += 1;
+      this.onBackupError?.(attachmentId, err);
+      return "retry";
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async performHubFetch(
+    attachmentId: string,
+    nowMs: number,
+  ): Promise<StoredAttachmentRecord> {
+    const url = buildHubAttachmentEndpointUrl(
+      this.credentials.hubUrl,
+      `/api/v1/attachments/${encodeURIComponent(attachmentId)}`,
+    );
+
+    const timeoutController = new AbortController();
+    const timer = setTimeout(() => timeoutController.abort(), this.fetchTimeoutMs);
+    timer.unref();
+    const signal = AbortSignal.any([this.stopController.signal, timeoutController.signal]);
+
+    let response: Response;
+    try {
+      response = await this.fetchFn(url, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${this.credentials.credential}`,
+        },
+        signal,
+      });
+    } catch (err) {
+      clearTimeout(timer);
+      throw new KotoTransportError(
+        createKotoError(
+          "internal_error",
+          `Failed to fetch attachment "${attachmentId}" from Hub: ${err instanceof Error ? err.message : String(err)}`,
+          true,
+          {
+            reason: "hub_attachment_fetch_failed",
+            attachmentId,
+          },
+        ),
+        { cause: err },
+      );
+    }
+
+    try {
+      if (response.status === 410) {
+        let expiredMetadata: AttachmentMetadata | undefined;
+        try {
+          const parsed = attachmentErrorResponseSchema.safeParse(await response.json());
+          if (parsed.success && parsed.data.attachment !== undefined) {
+            expiredMetadata = parsed.data.attachment;
+            this.store.upsertExpiredAttachmentPlaceholder(expiredMetadata, nowMs);
+          }
+        } catch {
+          // Non-JSON 410 body still surfaces structured attachment_expired error
+        }
+
+        const details: JsonObject = {
+          reason: "attachment_expired",
+          attachmentId,
+          source: "hub",
+          ...(expiredMetadata !== undefined
+            ? { attachment: expiredMetadata as unknown as JsonObject }
+            : {}),
+        };
+        throw new KotoTransportError(
+          createKotoError(
+            "invalid_request",
+            `Attachment "${attachmentId}" has expired on Hub`,
+            false,
+            details,
+          ),
+        );
+      }
+
+      if (response.status === 404) {
+        throw new KotoTransportError(
+          createKotoError("not_found", `Attachment "${attachmentId}" not found on Hub`, false, {
+            reason: "attachment_not_found",
+            attachmentId,
+            source: "hub",
+          }),
+        );
+      }
+
+      if (response.status !== 200) {
+        throw new KotoTransportError(
+          createKotoError(
+            response.status === 401 ? "unauthorized" : "internal_error",
+            `Hub returned HTTP ${response.status} fetching attachment "${attachmentId}"`,
+            response.status >= 500 || response.status === 429,
+            {
+              reason: "hub_attachment_fetch_failed",
+              attachmentId,
+              statusCode: response.status,
+            },
+          ),
+        );
+      }
+
+      const bytes = await readResponseBytesBounded(response, this.maxFileBytes, attachmentId);
+      if (bytes.length === 0) {
+        throw new KotoTransportError(
+          createKotoError("invalid_request", `Hub attachment "${attachmentId}" is empty`, false, {
+            reason: "empty_attachment",
+            attachmentId,
+          }),
+        );
+      }
+
+      const sha256 = createHash("sha256").update(bytes).digest("hex");
+      const declaredSha = response.headers.get("x-koto-attachment-sha256")?.trim().toLowerCase();
+      if (declaredSha !== undefined && declaredSha.length > 0 && declaredSha !== sha256) {
+        throw new KotoTransportError(
+          createKotoError(
+            "internal_error",
+            `Integrity check failed for Hub attachment "${attachmentId}" (SHA-256 mismatch)`,
+            true,
+            {
+              reason: "attachment_integrity_mismatch",
+              attachmentId,
+            },
+          ),
+        );
+      }
+
+      const mimeType = normalizeMimeType(response.headers.get("content-type") ?? undefined);
+      const rawFilenameHeader = response.headers.get("x-koto-filename");
+      let rawFilename: string | undefined;
+      if (rawFilenameHeader !== null && rawFilenameHeader.length > 0) {
+        try {
+          rawFilename = decodeURIComponent(rawFilenameHeader);
+        } catch {
+          rawFilename = rawFilenameHeader;
+        }
+      } else {
+        rawFilename = parseFilenameFromContentDisposition(
+          response.headers.get("content-disposition") ?? undefined,
+        );
+      }
+      const filename = sanitizeFilename(rawFilename, mimeType);
+      const kind = inferAttachmentKind(mimeType, filename);
+      const textPreview = kind === "text" ? extractTextPreview(bytes) : undefined;
+      const sourceHeader = response.headers.get("x-koto-attachment-source");
+      const parsedSource = sourceHeader
+        ? attachmentSourceSchema.safeParse(sourceHeader)
+        : undefined;
+      const source = parsedSource?.success ? parsedSource.data : undefined;
+
+      const storagePath = join(this.storageDir, `${attachmentId}.blob`);
+      writeFileAtomic(storagePath, bytes, {
+        mode: 0o600,
+        ...(this.diskSpaceCheck !== undefined ? { diskSpaceCheck: this.diskSpaceCheck } : {}),
+      });
+
+      const record = this.store.upsertDownloadedHubAttachment({
+        attachmentId,
+        filename,
+        mimeType,
+        kind,
+        ...(source !== undefined ? { source } : {}),
+        sizeBytes: bytes.length,
+        sha256,
+        storagePath,
+        ...(textPreview !== undefined ? { textPreview } : {}),
+        createdAtMs: nowMs,
+        expiresAtMs: nowMs + this.ttlMs,
+      });
+
+      this.fetchedFromHubCount += 1;
+      return record;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}

@@ -6,6 +6,9 @@ public enum KotoAttachmentLimits: Sendable {
     public static let maxPerMessage = 5
     public static let maxRequestBodyBytes = 12 * 1024 * 1024 // 12 MiB
     public static let pasteTextThresholdBytes = 32 * 1024 // 32 KiB
+    public static let machineTTLSeconds = 7 * 24 * 60 * 60 // 7 days on Machine
+    public static let hubTTLSeconds = 30 * 24 * 60 * 60 // 30 days on Hub
+    public static let hubMaxTotalBytes = 2 * 1024 * 1024 * 1024 // 2 GiB LRU on Hub
 }
 
 public protocol KotoAttachmentHTTPTransport: Sendable {
@@ -28,28 +31,150 @@ public struct URLSessionAttachmentHTTPTransport: KotoAttachmentHTTPTransport, Se
     }
 }
 
+/// Connection configuration for same-origin Hub HTTP(S) Blob attachment requests.
+public struct KotoHubAttachmentEndpoint: Sendable, Equatable {
+    public let baseURL: URL
+    public let bearerToken: String
+
+    public init(baseURL: URL, bearerToken: String) {
+        self.baseURL = baseURL
+        self.bearerToken = bearerToken
+    }
+}
+
+public protocol KotoHubAttachmentEndpointProvider: Sendable {
+    func readHubEndpoint() throws -> KotoHubAttachmentEndpoint?
+}
+
+public struct StaticHubAttachmentEndpointProvider: KotoHubAttachmentEndpointProvider, Sendable {
+    private let endpoint: KotoHubAttachmentEndpoint?
+
+    public init(endpoint: KotoHubAttachmentEndpoint?) {
+        self.endpoint = endpoint
+    }
+
+    public func readHubEndpoint() throws -> KotoHubAttachmentEndpoint? {
+        endpoint
+    }
+}
+
+public enum KotoAttachmentRoute: Sendable, Equatable, Hashable {
+    case localLoopback
+    case hub
+}
+
+/// Declares ownership of an attachment operation so `KotoAttachmentClient` transparently routes
+/// between the local Machine loopback endpoint and Hub without violating ADR-0001 isolation.
+public enum KotoAttachmentTarget: Sendable, Equatable {
+    /// Explicitly target the local Machine over loopback HTTP (`127.0.0.1`).
+    case localMachine
+    /// Explicitly target Hub over same-origin HTTP(S).
+    case hub
+    /// Target a Mind Session (always owned by Hub).
+    case mindSession
+    /// Target a Coding Session owned by `machineId` (local loopback if local Machine, Hub otherwise).
+    case codingSession(machineId: String)
+}
+
+/// Structured placeholder representation for expired / evicted attachments so UI can render
+/// historical transcript entries clearly without losing metadata.
+public struct ExpiredAttachmentPlaceholder: Sendable, Equatable {
+    public let attachmentId: String
+    public let filename: String
+    public let mimeType: String
+    public let kind: KotoAttachmentKind
+    public let sizeBytes: Int
+    public let sha256: String
+    public let textPreview: String?
+    public let createdAt: String
+    public let expiresAt: String
+    public let expiredAt: String?
+    public let lastAccessedAt: String?
+
+    public init(metadata: KotoAttachmentMetadata) {
+        self.attachmentId = metadata.attachmentId
+        self.filename = metadata.filename
+        self.mimeType = metadata.mimeType
+        self.kind = metadata.kind
+        self.sizeBytes = metadata.sizeBytes
+        self.sha256 = metadata.sha256
+        self.textPreview = metadata.textPreview
+        self.createdAt = metadata.createdAt
+        self.expiresAt = metadata.expiresAt
+        self.expiredAt = metadata.expiredAt
+        self.lastAccessedAt = metadata.lastAccessedAt
+    }
+
+    public var displayReason: String {
+        if let expiredAt, !expiredAt.isEmpty {
+            return "附件已过期并回收（\(expiredAt)）"
+        }
+        return "附件已过期并回收"
+    }
+}
+
+public extension KotoAttachmentMetadata {
+    var isExpired: Bool {
+        status == .expired
+    }
+
+    var expiredPlaceholder: ExpiredAttachmentPlaceholder? {
+        guard status == .expired else { return nil }
+        return ExpiredAttachmentPlaceholder(metadata: self)
+    }
+}
+
 public enum AttachmentDownloadResult: Sendable, Equatable {
     case available(data: Data, contentType: String?)
     case expired(metadata: KotoAttachmentMetadata?)
     case notFound
+
+    public var isExpired: Bool {
+        if case .expired = self {
+            return true
+        }
+        return false
+    }
+
+    public var expiredPlaceholder: ExpiredAttachmentPlaceholder? {
+        guard case .expired(let metadata) = self, let metadata else {
+            return nil
+        }
+        return ExpiredAttachmentPlaceholder(metadata: metadata)
+    }
 }
 
-/// Same-origin loopback HTTP Blob client for uploading and fetching attachments from `koto-machine`,
-/// backed by an in-memory + optional on-disk cache.
+/// Dual-route HTTP(S) Blob client for uploading and fetching attachments across both:
+/// - Local Machine loopback (`http://127.0.0.1:<port>/api/v1/attachments`, loopback Bearer token)
+/// - Self-hosted Hub (`https://<hub>/api/v1/attachments`, per-device Hub Bearer token)
+///
+/// Architectural invariants enforced:
+/// - Enforces `<= 10 MiB` per file BEFORE sending on both routes.
+/// - Local targets strictly use loopback discovery and NEVER silently fall back to Hub (ADR-0001).
+/// - Surfaces HTTP `410 Gone` as `.expired(metadata:)` with `ExpiredAttachmentPlaceholder` so
+///   historical transcripts remain readable.
 public actor KotoAttachmentClient {
     private let discoveryReader: any DaemonDiscoveryReader
+    private let hubEndpointProvider: (any KotoHubAttachmentEndpointProvider)?
     private let transport: any KotoAttachmentHTTPTransport
     private let cacheDirectory: URL?
+    private var configuredHubEndpoint: KotoHubAttachmentEndpoint?
+    private var hasExplicitHubEndpointOverride = false
+    private var configuredLocalMachineId: String?
     private var memoryCache: [String: Data] = [:]
     private let maxMemoryEntries: Int
 
     public init(
         discoveryReader: any DaemonDiscoveryReader = FileDaemonDiscoveryReader(),
+        hubEndpointProvider: (any KotoHubAttachmentEndpointProvider)? = nil,
+        localMachineId: String? = nil,
         transport: any KotoAttachmentHTTPTransport = URLSessionAttachmentHTTPTransport(),
         cacheDirectory: URL? = KotoAttachmentClient.defaultCacheDirectory(),
         maxMemoryEntries: Int = 64
     ) {
         self.discoveryReader = discoveryReader
+        self.hubEndpointProvider = hubEndpointProvider
+        self.configuredLocalMachineId = localMachineId
         self.transport = transport
         self.cacheDirectory = cacheDirectory
         self.maxMemoryEntries = max(1, maxMemoryEntries)
@@ -62,6 +187,36 @@ public actor KotoAttachmentClient {
         return cachesDir
             .appendingPathComponent("Koto", isDirectory: true)
             .appendingPathComponent("Attachments", isDirectory: true)
+    }
+
+    public func setHubEndpoint(_ endpoint: KotoHubAttachmentEndpoint?) {
+        self.configuredHubEndpoint = endpoint
+        self.hasExplicitHubEndpointOverride = true
+    }
+
+    public func setLocalMachineId(_ machineId: String?) {
+        self.configuredLocalMachineId = machineId
+    }
+
+    public func resolveRoute(
+        for target: KotoAttachmentTarget,
+        localMachineId overrideLocalMachineId: String? = nil
+    ) -> KotoAttachmentRoute {
+        switch target {
+        case .localMachine:
+            return .localLoopback
+        case .hub, .mindSession:
+            return .hub
+        case .codingSession(let machineId):
+            let effectiveLocalId =
+                overrideLocalMachineId
+                ?? configuredLocalMachineId
+                ?? (try? discoveryReader.readEndpoint().discovery.machineId)
+            if let effectiveLocalId, effectiveLocalId == machineId {
+                return .localLoopback
+            }
+            return .hub
+        }
     }
 
     public func cachedData(for attachmentId: String) -> Data? {
@@ -81,7 +236,9 @@ public actor KotoAttachmentClient {
         data: Data,
         filename: String,
         mimeType: String,
-        source: KotoAttachmentSource? = nil
+        source: KotoAttachmentSource? = nil,
+        target: KotoAttachmentTarget = .localMachine,
+        attachmentId: String? = nil
     ) async throws -> KotoAttachmentMetadata {
         guard !data.isEmpty else {
             throw KotoCoreError.wire(
@@ -107,19 +264,26 @@ public actor KotoAttachmentClient {
             )
         }
 
-        let endpoint = try discoveryReader.readEndpoint()
-        let url = try loopbackHTTPURL(endpoint: endpoint, path: "/api/v1/attachments")
+        if let attachmentId {
+            try Self.validateAttachmentId(attachmentId)
+        }
+
+        let route = resolveRoute(for: target)
+        let (url, bearerToken) = try resolveEndpointAndToken(route: route, path: "/api/v1/attachments")
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.httpBody = data
-        request.setValue("Bearer \(endpoint.discovery.loopbackToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
         request.setValue(mimeType, forHTTPHeaderField: "Content-Type")
         if let encodedFilename = filename.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) {
             request.setValue(encodedFilename, forHTTPHeaderField: "X-Koto-Filename")
         }
         if let source {
             request.setValue(Self.sourceRawValue(source), forHTTPHeaderField: "X-Koto-Attachment-Source")
+        }
+        if let attachmentId {
+            request.setValue(attachmentId, forHTTPHeaderField: "X-Koto-Attachment-Id")
         }
 
         let (responseData, httpResponse) = try await transport.send(request)
@@ -136,22 +300,31 @@ public actor KotoAttachmentClient {
         )
     }
 
-    public func download(attachmentId: String) async throws -> AttachmentDownloadResult {
+    public func download(
+        attachmentId: String,
+        target: KotoAttachmentTarget = .localMachine
+    ) async throws -> AttachmentDownloadResult {
+        try Self.validateAttachmentId(attachmentId)
+
         if let cached = cachedData(for: attachmentId) {
             return .available(data: cached, contentType: nil)
         }
 
-        let endpoint = try discoveryReader.readEndpoint()
         guard let encodedId = attachmentId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
             throw KotoCoreError.wire(
                 KotoError(code: .invalidRequest, message: "无效的附件 ID", retryable: false)
             )
         }
-        let url = try loopbackHTTPURL(endpoint: endpoint, path: "/api/v1/attachments/\(encodedId)")
+
+        let route = resolveRoute(for: target)
+        let (url, bearerToken) = try resolveEndpointAndToken(
+            route: route,
+            path: "/api/v1/attachments/\(encodedId)"
+        )
 
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
-        request.setValue("Bearer \(endpoint.discovery.loopbackToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
 
         let (responseData, httpResponse) = try await transport.send(request)
         switch httpResponse.statusCode {
@@ -184,6 +357,63 @@ public actor KotoAttachmentClient {
     }
 
     // MARK: - Private
+
+    private func resolveEndpointAndToken(
+        route: KotoAttachmentRoute,
+        path: String
+    ) throws -> (url: URL, bearerToken: String) {
+        switch route {
+        case .localLoopback:
+            let endpoint = try discoveryReader.readEndpoint()
+            let url = try loopbackHTTPURL(endpoint: endpoint, path: path)
+            return (url, endpoint.discovery.loopbackToken)
+        case .hub:
+            let hubEndpoint = try currentHubEndpoint()
+            let url = try hubHTTPURL(endpoint: hubEndpoint, path: path)
+            return (url, hubEndpoint.bearerToken)
+        }
+    }
+
+    private func currentHubEndpoint() throws -> KotoHubAttachmentEndpoint {
+        let resolved: KotoHubAttachmentEndpoint?
+        if hasExplicitHubEndpointOverride {
+            resolved = configuredHubEndpoint
+        } else {
+            resolved = try hubEndpointProvider?.readHubEndpoint()
+        }
+        guard let endpoint = resolved else {
+            throw KotoCoreError.hubNotConfigured("No Hub attachment endpoint or credential is available")
+        }
+        guard !endpoint.bearerToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw KotoCoreError.invalidHubEndpoint("Hub attachment Bearer token must not be empty")
+        }
+        return endpoint
+    }
+
+    private func hubHTTPURL(endpoint: KotoHubAttachmentEndpoint, path: String) throws -> URL {
+        guard var components = URLComponents(url: endpoint.baseURL, resolvingAgainstBaseURL: false) else {
+            throw KotoCoreError.invalidHubEndpoint("Malformed Hub base URL: \(endpoint.baseURL.absoluteString)")
+        }
+        let scheme = components.scheme?.lowercased()
+        guard scheme == "http" || scheme == "https" else {
+            throw KotoCoreError.invalidHubEndpoint("Hub URL scheme must be http or https")
+        }
+        guard let host = components.host, !host.isEmpty else {
+            throw KotoCoreError.invalidHubEndpoint("Hub URL must include a host")
+        }
+        let trimmedBasePath = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if trimmedBasePath.isEmpty {
+            components.path = path
+        } else {
+            components.path = "/\(trimmedBasePath)\(path)"
+        }
+        components.query = nil
+        components.fragment = nil
+        guard let url = components.url else {
+            throw KotoCoreError.invalidHubEndpoint("Failed to construct Hub URL for \(path)")
+        }
+        return url
+    }
 
     private func decodeError(
         from data: Data,
@@ -238,6 +468,21 @@ public actor KotoAttachmentClient {
         guard let cacheDirectory else { return nil }
         let safeName = attachmentId.replacingOccurrences(of: "/", with: "_")
         return cacheDirectory.appendingPathComponent("\(safeName).blob", isDirectory: false)
+    }
+
+    private static func validateAttachmentId(_ attachmentId: String) throws {
+        guard !attachmentId.isEmpty,
+              attachmentId.count <= 128,
+              attachmentId.range(of: #"^[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil else {
+            throw KotoCoreError.wire(
+                KotoError(
+                    code: .invalidRequest,
+                    message: "无效的附件 ID",
+                    retryable: false,
+                    details: ["reason": .string("invalid_attachment_id")]
+                )
+            )
+        }
     }
 
     private static func sourceRawValue(_ source: KotoAttachmentSource) -> String {

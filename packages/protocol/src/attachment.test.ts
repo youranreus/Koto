@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  ATTACHMENT_HUB_MAX_TOTAL_BYTES,
+  ATTACHMENT_HUB_TTL_MS,
   ATTACHMENT_KINDS,
   ATTACHMENT_MACHINE_TTL_MS,
   ATTACHMENT_MAX_FILE_BYTES,
@@ -27,6 +29,8 @@ describe("@koto/protocol attachment schemas", () => {
     expect(ATTACHMENT_MAX_REQUEST_BODY_BYTES).toBe(12 * 1024 * 1024);
     expect(ATTACHMENT_PASTE_TEXT_THRESHOLD_BYTES).toBe(32 * 1024);
     expect(ATTACHMENT_MACHINE_TTL_MS).toBe(7 * 24 * 60 * 60 * 1000);
+    expect(ATTACHMENT_HUB_TTL_MS).toBe(30 * 24 * 60 * 60 * 1000);
+    expect(ATTACHMENT_HUB_MAX_TOTAL_BYTES).toBe(2 * 1024 * 1024 * 1024);
     expect(ATTACHMENT_KINDS).toEqual(["image", "text", "file"]);
     expect(ATTACHMENT_STATUSES).toEqual(["available", "expired"]);
     expect(ATTACHMENT_SOURCES).toEqual(["upload", "paste_image", "paste_text"]);
@@ -48,8 +52,10 @@ describe("@koto/protocol attachment schemas", () => {
       status: "available",
       createdAt: "2026-12-10T10:00:00.000Z",
       expiresAt: "2026-12-17T10:00:00.000Z",
+      lastAccessedAt: "2026-12-10T10:05:00.000Z",
     });
     expect(available.status).toBe("available");
+    expect(available.lastAccessedAt).toBe("2026-12-10T10:05:00.000Z");
 
     const uploadResp = attachmentUploadResponseSchema.parse({ attachment: available });
     expect(uploadResp.attachment.attachmentId).toBe("att-1");

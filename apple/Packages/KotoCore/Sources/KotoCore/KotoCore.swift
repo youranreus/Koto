@@ -18,6 +18,8 @@ public enum KotoCoreError: Error, Sendable, Equatable, LocalizedError {
     case readOnlyDisconnected
     case invalidLoopbackDiscovery(String)
     case discoveryNotFound(String)
+    case hubNotConfigured(String)
+    case invalidHubEndpoint(String)
     case transportClosed(String)
     case decodingFailed(String)
     case encodingFailed(String)
@@ -35,6 +37,10 @@ public enum KotoCoreError: Error, Sendable, Equatable, LocalizedError {
             return "Invalid local daemon discovery: \(detail)"
         case .discoveryNotFound(let path):
             return "Local daemon discovery file not found at \(path)"
+        case .hubNotConfigured(let detail):
+            return "Hub endpoint is not configured: \(detail)"
+        case .invalidHubEndpoint(let detail):
+            return "Invalid Hub endpoint: \(detail)"
         case .transportClosed(let detail):
             return "Loopback transport closed: \(detail)"
         case .decodingFailed(let detail):

@@ -1,0 +1,617 @@
+import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  ATTACHMENT_HUB_TTL_MS,
+  ATTACHMENT_MAX_FILE_BYTES,
+  ATTACHMENT_MAX_REQUEST_BODY_BYTES,
+  attachmentErrorResponseSchema,
+  attachmentUploadResponseSchema,
+  hubEnrollResponseSchema,
+  hubSessionTranscriptResultSchema,
+  type JsonObject,
+} from "@koto/protocol";
+import { type StreamMux, WssOutboundAdapter } from "@koto/transport";
+import { afterEach, describe, expect, it } from "vitest";
+import { HubDaemon, type HubDaemonOptions } from "./daemon.ts";
+
+const tempDirs: string[] = [];
+const cleanups: Array<() => Promise<void> | void> = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+async function startHub(options?: Partial<HubDaemonOptions>): Promise<{
+  daemon: HubDaemon;
+  baseUrl: string;
+  wsUrl: string;
+  dataDir: string;
+}> {
+  const dataDir = makeTempDir("koto-hub-att-");
+  const daemon = new HubDaemon({
+    dataDir,
+    dbPath: join(dataDir, "hub.db"),
+    host: "127.0.0.1",
+    port: 0,
+    publicUrl: "https://hub.koto.test",
+    attachmentCleanupIntervalMs: 0,
+    ...options,
+  });
+  const listen = await daemon.start();
+  cleanups.push(async () => {
+    await daemon.shutdown({ drainTimeoutMs: 1_000 });
+  });
+  return {
+    daemon,
+    baseUrl: listen.httpUrl,
+    wsUrl: listen.wsUrl,
+    dataDir,
+  };
+}
+
+async function enrollDevice(
+  daemon: HubDaemon,
+  baseUrl: string,
+  role: "client" | "machine",
+  deviceName: string,
+  deviceId?: string,
+) {
+  const issued = daemon.issueLocalEnrollCode({ role, label: deviceName });
+  const res = await fetch(`${baseUrl}/api/v1/enroll`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      code: issued.code,
+      role,
+      deviceName,
+      ...(deviceId !== undefined ? { deviceId } : {}),
+    }),
+  });
+  expect(res.status).toBe(200);
+  return hubEnrollResponseSchema.parse(await res.json());
+}
+
+async function connectPeer(options: {
+  wsUrl: string;
+  role: "client" | "machine";
+  token: string;
+  deviceId?: string;
+}): Promise<{ adapter: WssOutboundAdapter; mux: StreamMux }> {
+  const adapter = new WssOutboundAdapter({
+    url: options.wsUrl,
+    allowInsecureLoopbackWs: true,
+    role: options.role,
+    token: options.token,
+    ...(options.deviceId !== undefined ? { deviceId: options.deviceId } : {}),
+    capabilities: ["stream-mux", "hub-events", "machine-sync", "attachments"],
+  });
+  cleanups.push(() => adapter.close());
+  const conn = await adapter.connect();
+  const mux = conn.createStreamMux({ heartbeat: { enabled: false } });
+  cleanups.push(() => mux.close());
+  return { adapter, mux };
+}
+
+afterEach(async () => {
+  while (cleanups.length > 0) {
+    const fn = cleanups.pop();
+    if (fn !== undefined) {
+      await fn();
+    }
+  }
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir !== undefined) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe("koto-hub HTTP(S) Blob attachment store, auth, idempotency, 30-day TTL & 2 GiB LRU eviction", () => {
+  it("enforces per-device Bearer auth (client & machine), 10 MiB file cap, 12 MiB body cap, path safety, and 0700/0600 permissions", async () => {
+    const { daemon, baseUrl, dataDir } = await startHub();
+    const client = await enrollDevice(daemon, baseUrl, "client", "iPhone Client");
+    const machine = await enrollDevice(daemon, baseUrl, "machine", "Studio Mac", "mach-studio");
+
+    // 1. Reject unauthenticated and invalid Bearer requests
+    const unauthPost = await fetch(`${baseUrl}/api/v1/attachments`, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain" },
+      body: "hello",
+    });
+    expect(unauthPost.status).toBe(401);
+
+    const badTokenPost = await fetch(`${baseUrl}/api/v1/attachments`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer koto_c_0000000000000000_invalidinvalidinvalidinvalidinvalid",
+        "Content-Type": "text/plain",
+      },
+      body: "hello",
+    });
+    expect(badTokenPost.status).toBe(401);
+
+    // 2. Client uploads raw binary payload -> stored under <dataDir>/attachments/ with 0700/0600
+    const content = "hub attachment content\nsecond line";
+    const expectedSha = createHash("sha256").update(content, "utf8").digest("hex");
+    const uploadRes = await fetch(`${baseUrl}/api/v1/attachments`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${client.credential}`,
+        "Content-Type": "text/plain",
+        "X-Koto-Filename": encodeURIComponent("debug.log"),
+        "X-Koto-Attachment-Source": "paste_text",
+      },
+      body: content,
+    });
+    expect(uploadRes.status).toBe(201);
+    const uploaded = attachmentUploadResponseSchema.parse(await uploadRes.json());
+    expect(uploaded.attachment.filename).toBe("debug.log");
+    expect(uploaded.attachment.mimeType).toBe("text/plain");
+    expect(uploaded.attachment.kind).toBe("text");
+    expect(uploaded.attachment.source).toBe("paste_text");
+    expect(uploaded.attachment.sha256).toBe(expectedSha);
+    expect(uploaded.attachment.sizeBytes).toBe(Buffer.byteLength(content, "utf8"));
+    expect(uploaded.attachment.status).toBe("available");
+    expect(uploaded.attachment.textPreview).toContain("hub attachment content");
+    expect(uploaded.attachment.lastAccessedAt).toBeDefined();
+
+    const attachmentsDir = join(dataDir, "attachments");
+    expect(statSync(attachmentsDir).mode & 0o777).toBe(0o700);
+    const blobPath = join(attachmentsDir, `${uploaded.attachment.attachmentId}.blob`);
+    expect(existsSync(blobPath)).toBe(true);
+    expect(statSync(blobPath).mode & 0o777).toBe(0o600);
+
+    // 3. Machine device can fetch the Client-uploaded attachment via GET / HEAD / metadata
+    const unauthGet = await fetch(
+      `${baseUrl}/api/v1/attachments/${uploaded.attachment.attachmentId}`,
+    );
+    expect(unauthGet.status).toBe(401);
+
+    const headRes = await fetch(
+      `${baseUrl}/api/v1/attachments/${uploaded.attachment.attachmentId}`,
+      {
+        method: "HEAD",
+        headers: { Authorization: `Bearer ${machine.credential}` },
+      },
+    );
+    expect(headRes.status).toBe(200);
+    expect(headRes.headers.get("x-koto-attachment-status")).toBe("available");
+    expect(headRes.headers.get("x-koto-attachment-sha256")).toBe(expectedSha);
+
+    const getRes = await fetch(
+      `${baseUrl}/api/v1/attachments/${uploaded.attachment.attachmentId}`,
+      {
+        headers: { Authorization: `Bearer ${machine.credential}` },
+      },
+    );
+    expect(getRes.status).toBe(200);
+    expect(getRes.headers.get("content-type")).toBe("text/plain");
+    expect(getRes.headers.get("etag")).toBe(`"${expectedSha}"`);
+    expect(await getRes.text()).toBe(content);
+
+    const metaRes = await fetch(
+      `${baseUrl}/api/v1/attachments/${uploaded.attachment.attachmentId}/metadata`,
+      {
+        headers: { Authorization: `Bearer ${machine.credential}` },
+      },
+    );
+    expect(metaRes.status).toBe(200);
+    const metaParsed = attachmentUploadResponseSchema.parse(await metaRes.json());
+    expect(metaParsed.attachment.attachmentId).toBe(uploaded.attachment.attachmentId);
+
+    // 4. Multipart upload works too
+    const form = new FormData();
+    form.append("file", new Blob(["multipart-hub-data"], { type: "text/markdown" }), "plan.md");
+    form.append("source", "upload");
+    const mpRes = await fetch(`${baseUrl}/api/v1/attachments`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${machine.credential}` },
+      body: form,
+    });
+    expect(mpRes.status).toBe(201);
+    const mpParsed = attachmentUploadResponseSchema.parse(await mpRes.json());
+    expect(mpParsed.attachment.filename).toBe("plan.md");
+    expect(mpParsed.attachment.mimeType).toBe("text/markdown");
+
+    // 5. Reject path traversal IDs
+    const traversalGet = await fetch(
+      `${baseUrl}/api/v1/attachments/${encodeURIComponent("../etc/passwd")}`,
+      {
+        headers: { Authorization: `Bearer ${client.credential}` },
+      },
+    );
+    expect(traversalGet.status).toBe(400);
+
+    // 6. Reject empty payload (400), > 10 MiB file (413), > 12 MiB body (413)
+    const emptyRes = await fetch(`${baseUrl}/api/v1/attachments`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${client.credential}`,
+        "Content-Type": "text/plain",
+      },
+      body: "",
+    });
+    expect(emptyRes.status).toBe(400);
+
+    const overFileRes = await fetch(`${baseUrl}/api/v1/attachments`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${client.credential}`,
+        "Content-Type": "application/octet-stream",
+        "X-Koto-Filename": "over-10m.bin",
+      },
+      body: Buffer.alloc(ATTACHMENT_MAX_FILE_BYTES + 1, 0x41),
+    });
+    expect(overFileRes.status).toBe(413);
+    const overFileErr = attachmentErrorResponseSchema.parse(await overFileRes.json());
+    expect(overFileErr.error.details?.reason).toBe("file_too_large");
+
+    const overBodyRes = await fetch(`${baseUrl}/api/v1/attachments`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${client.credential}`,
+        "Content-Type": "application/octet-stream",
+        "X-Koto-Filename": "over-12m.bin",
+      },
+      body: Buffer.alloc(ATTACHMENT_MAX_REQUEST_BODY_BYTES + 1024, 0x42),
+    });
+    expect(overBodyRes.status).toBe(413);
+    const overBodyErr = attachmentErrorResponseSchema.parse(await overBodyRes.json());
+    expect(overBodyErr.error.details?.reason).toBe("request_body_too_large");
+
+    // 7. Revoked device credential is rejected with 401
+    daemon.getStore().revokeDevice(client.deviceId);
+    const revokedGet = await fetch(
+      `${baseUrl}/api/v1/attachments/${uploaded.attachment.attachmentId}`,
+      {
+        headers: { Authorization: `Bearer ${client.credential}` },
+      },
+    );
+    expect(revokedGet.status).toBe(401);
+  });
+
+  it("supports idempotent upload by caller-supplied attachmentId and guards against conflicting overwrites", async () => {
+    const { daemon, baseUrl } = await startHub();
+    const machine = await enrollDevice(daemon, baseUrl, "machine", "MacBook Pro", "mach-mbp");
+
+    const attachmentId = "att_idempotent_123";
+    const bodyBytes = Buffer.from("exact backup bytes for transcript");
+
+    const firstRes = await fetch(`${baseUrl}/api/v1/attachments`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${machine.credential}`,
+        "Content-Type": "text/plain",
+        "X-Koto-Attachment-Id": attachmentId,
+        "X-Koto-Filename": "snippet.txt",
+      },
+      body: bodyBytes,
+    });
+    expect(firstRes.status).toBe(201);
+    const first = attachmentUploadResponseSchema.parse(await firstRes.json());
+    expect(first.attachment.attachmentId).toBe(attachmentId);
+
+    // Retry with identical attachmentId + identical bytes -> idempotent success (200)
+    const retryRes = await fetch(`${baseUrl}/api/v1/attachments`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${machine.credential}`,
+        "Content-Type": "text/plain",
+        "X-Koto-Attachment-Id": attachmentId,
+        "X-Koto-Filename": "snippet.txt",
+      },
+      body: bodyBytes,
+    });
+    expect(retryRes.status).toBe(200);
+    const retry = attachmentUploadResponseSchema.parse(await retryRes.json());
+    expect(retry.attachment.attachmentId).toBe(attachmentId);
+    expect(retry.attachment.sha256).toBe(first.attachment.sha256);
+
+    // Attempt to overwrite same attachmentId with different content -> 409 Conflict
+    const conflictRes = await fetch(`${baseUrl}/api/v1/attachments`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${machine.credential}`,
+        "Content-Type": "text/plain",
+        "X-Koto-Attachment-Id": attachmentId,
+        "X-Koto-Filename": "snippet.txt",
+      },
+      body: Buffer.from("tampered different bytes"),
+    });
+    expect(conflictRes.status).toBe(409);
+    const conflictErr = attachmentErrorResponseSchema.parse(await conflictRes.json());
+    expect(conflictErr.error.code).toBe("conflict");
+    expect(conflictErr.error.details?.reason).toBe("attachment_id_conflict");
+
+    // Reject invalid attachmentId format (path traversal)
+    const badIdRes = await fetch(`${baseUrl}/api/v1/attachments`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${machine.credential}`,
+        "Content-Type": "text/plain",
+        "X-Koto-Attachment-Id": "../evil",
+      },
+      body: bodyBytes,
+    });
+    expect(badIdRes.status).toBe(400);
+  });
+
+  it("enforces 30-day TTL eviction, returns 410 Gone with metadata placeholder, and hydrates Hub session transcripts", async () => {
+    let fakeNowMs = Date.parse("2026-12-01T10:00:00.000Z");
+    const { daemon, baseUrl, wsUrl, dataDir } = await startHub({
+      now: () => fakeNowMs,
+    });
+    const client = await enrollDevice(daemon, baseUrl, "client", "macOS Client");
+    const machine = await enrollDevice(daemon, baseUrl, "machine", "Work Mac", "mach-work");
+
+    const uploadRes = await fetch(`${baseUrl}/api/v1/attachments`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${machine.credential}`,
+        "Content-Type": "text/plain",
+        "X-Koto-Attachment-Id": "att-ttl-1",
+        "X-Koto-Filename": "stacktrace.txt",
+        "X-Koto-Attachment-Source": "paste_text",
+      },
+      body: "Error: boom at line 42",
+    });
+    expect(uploadRes.status).toBe(201);
+    const uploaded = attachmentUploadResponseSchema.parse(await uploadRes.json());
+    const blobPath = join(dataDir, "attachments", "att-ttl-1.blob");
+    expect(existsSync(blobPath)).toBe(true);
+
+    // Sync a session + user_message referencing att-ttl-1 into Hub's transcript index
+    const { mux: machineMux } = await connectPeer({
+      wsUrl,
+      role: "machine",
+      token: machine.credential,
+      deviceId: machine.deviceId,
+    });
+    const { mux: clientMux } = await connectPeer({
+      wsUrl,
+      role: "client",
+      token: client.credential,
+      deviceId: client.deviceId,
+    });
+
+    const createdAt = new Date(fakeNowMs).toISOString();
+    await machineMux.request("hub.machine.sync.hello", {
+      machine: {
+        machineId: machine.deviceId,
+        name: "Work Mac",
+        platform: "darwin",
+        arch: "arm64",
+        status: "online",
+        epochId: "m-epoch-1",
+        machineSeq: 1,
+        localCeiling: "read-only",
+        maxRuntimeMode: "auto-accept-edits",
+        mindMaxRuntimeMode: "approval-required",
+        allowRemoteTerminal: false,
+        startedAt: createdAt,
+      },
+      epochId: "m-epoch-1",
+      machineSeq: 1,
+      projects: [
+        {
+          projectId: "proj-1",
+          machineId: machine.deviceId,
+          name: "Koto",
+          rootPath: "/Users/dev/Koto",
+          createdAt,
+          updatedAt: createdAt,
+        },
+      ],
+      sessions: [
+        {
+          sessionId: "sess-1",
+          machineId: machine.deviceId,
+          projectId: "proj-1",
+          harnessId: "antigravity",
+          title: "Debug Crash",
+          cwd: "/Users/dev/Koto",
+          status: "idle",
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          origin: "user",
+          sessionSeq: 1,
+          queuedTurnCount: 0,
+          pendingRuntimeRequestCount: 0,
+          harnessLoaded: false,
+          capabilities: {
+            resumeSession: true,
+            loadSession: true,
+            listSessions: true,
+            cancelTurn: true,
+            steerTurn: false,
+            requestPermission: true,
+            thinkingStream: true,
+            planStream: true,
+            diffStream: true,
+            imageInput: true,
+            embeddedContext: true,
+            rewindCheckpoint: false,
+          },
+          createdAt,
+          updatedAt: createdAt,
+          lastActivityAt: createdAt,
+        },
+      ],
+    });
+
+    await machineMux.request("hub.machine.sync.push", {
+      machineId: machine.deviceId,
+      epochId: "m-epoch-1",
+      priority: "live",
+      batchId: "batch-att-1",
+      events: [
+        {
+          type: "event",
+          channel: "session:sess-1",
+          event: "session.user_message",
+          seq: 1,
+          epochId: "m-epoch-1",
+          timestamp: createdAt,
+          payload: {
+            sessionId: "sess-1",
+            turnId: "turn-1",
+            text: "Please check this trace",
+            attachments: [uploaded.attachment as unknown as JsonObject],
+          },
+        },
+      ],
+    });
+
+    // Advance clock past 30-day TTL and run Hub retention sweep
+    fakeNowMs += ATTACHMENT_HUB_TTL_MS + 60_000;
+    const sweepResult = daemon.getAttachmentManager().enforceRetention(fakeNowMs);
+    expect(sweepResult.ttlExpiredCount).toBe(1);
+    expect(sweepResult.lruEvictedCount).toBe(0);
+    expect(existsSync(blobPath)).toBe(false);
+
+    // GET returns 410 Gone with full expired metadata placeholder
+    const expiredGet = await fetch(`${baseUrl}/api/v1/attachments/att-ttl-1`, {
+      headers: { Authorization: `Bearer ${client.credential}` },
+    });
+    expect(expiredGet.status).toBe(410);
+    const expiredBody = attachmentErrorResponseSchema.parse(await expiredGet.json());
+    expect(expiredBody.error.details?.reason).toBe("attachment_expired");
+    expect(expiredBody.attachment).toMatchObject({
+      attachmentId: "att-ttl-1",
+      filename: "stacktrace.txt",
+      mimeType: "text/plain",
+      status: "expired",
+      textPreview: "Error: boom at line 42",
+    });
+    expect(expiredBody.attachment?.expiredAt).toBeDefined();
+
+    // HEAD returns 410 Gone
+    const expiredHead = await fetch(`${baseUrl}/api/v1/attachments/att-ttl-1`, {
+      method: "HEAD",
+      headers: { Authorization: `Bearer ${client.credential}` },
+    });
+    expect(expiredHead.status).toBe(410);
+    expect(expiredHead.headers.get("x-koto-attachment-status")).toBe("expired");
+
+    // Metadata endpoint still returns 200 with expired placeholder metadata
+    const expiredMetaRes = await fetch(`${baseUrl}/api/v1/attachments/att-ttl-1/metadata`, {
+      headers: { Authorization: `Bearer ${client.credential}` },
+    });
+    expect(expiredMetaRes.status).toBe(200);
+    const expiredMeta = attachmentUploadResponseSchema.parse(await expiredMetaRes.json());
+    expect(expiredMeta.attachment.status).toBe("expired");
+    expect(expiredMeta.attachment.expiredAt).toBeDefined();
+
+    // Hub transcript query hydrates the attachment status to expired while keeping metadata readable
+    const transcript = hubSessionTranscriptResultSchema.parse(
+      await clientMux.request("hub.session.transcript", { sessionId: "sess-1" }),
+    );
+    expect(transcript.entries).toHaveLength(1);
+    const payloadAtts = transcript.entries[0]?.payload.attachments as Array<
+      Record<string, unknown>
+    >;
+    expect(payloadAtts).toHaveLength(1);
+    expect(payloadAtts[0]).toMatchObject({
+      attachmentId: "att-ttl-1",
+      filename: "stacktrace.txt",
+      status: "expired",
+      textPreview: "Error: boom at line 42",
+    });
+  });
+
+  it("evicts least-recently-accessed blobs when total Hub attachment size exceeds capacity (LRU) while preserving expired metadata", async () => {
+    let fakeNowMs = Date.parse("2026-12-01T10:00:00.000Z");
+    const { daemon, baseUrl, dataDir } = await startHub({
+      now: () => fakeNowMs,
+      attachmentMaxTotalBytes: 100, // Small deterministic cap for LRU test (production default: 2 GiB)
+    });
+    const client = await enrollDevice(daemon, baseUrl, "client", "iOS Client");
+
+    // Upload A (40 bytes) at t=0
+    const resA = await fetch(`${baseUrl}/api/v1/attachments`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${client.credential}`,
+        "Content-Type": "text/plain",
+        "X-Koto-Attachment-Id": "att-A",
+        "X-Koto-Filename": "a.txt",
+      },
+      body: "A".repeat(40),
+    });
+    expect(resA.status).toBe(201);
+
+    // Upload B (40 bytes) at t=+10s
+    fakeNowMs += 10_000;
+    const resB = await fetch(`${baseUrl}/api/v1/attachments`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${client.credential}`,
+        "Content-Type": "text/plain",
+        "X-Koto-Attachment-Id": "att-B",
+        "X-Koto-Filename": "b.txt",
+      },
+      body: "B".repeat(40),
+    });
+    expect(resB.status).toBe(201);
+
+    // Access A at t=+20s so A becomes MORE recently accessed than B!
+    fakeNowMs += 10_000;
+    const getA1 = await fetch(`${baseUrl}/api/v1/attachments/att-A`, {
+      headers: { Authorization: `Bearer ${client.credential}` },
+    });
+    expect(getA1.status).toBe(200);
+    expect(await getA1.text()).toBe("A".repeat(40));
+
+    // Upload C (40 bytes) at t=+30s -> total 120 > 100 -> B (LRU!) must be evicted, A & C kept!
+    fakeNowMs += 10_000;
+    const resC = await fetch(`${baseUrl}/api/v1/attachments`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${client.credential}`,
+        "Content-Type": "text/plain",
+        "X-Koto-Attachment-Id": "att-C",
+        "X-Koto-Filename": "c.txt",
+      },
+      body: "C".repeat(40),
+    });
+    expect(resC.status).toBe(201);
+
+    // Verify disk state: B deleted, A and C remain
+    expect(existsSync(join(dataDir, "attachments", "att-B.blob"))).toBe(false);
+    expect(existsSync(join(dataDir, "attachments", "att-A.blob"))).toBe(true);
+    expect(existsSync(join(dataDir, "attachments", "att-C.blob"))).toBe(true);
+    expect(daemon.getStore().getAvailableAttachmentsTotalBytes()).toBe(80);
+
+    // GET B returns 410 Gone with full expired metadata placeholder
+    const getB = await fetch(`${baseUrl}/api/v1/attachments/att-B`, {
+      headers: { Authorization: `Bearer ${client.credential}` },
+    });
+    expect(getB.status).toBe(410);
+    const bodyB = attachmentErrorResponseSchema.parse(await getB.json());
+    expect(bodyB.error.details?.reason).toBe("attachment_expired");
+    expect(bodyB.attachment).toMatchObject({
+      attachmentId: "att-B",
+      filename: "b.txt",
+      sizeBytes: 40,
+      status: "expired",
+    });
+
+    // GET A and C still return 200 OK
+    const getA2 = await fetch(`${baseUrl}/api/v1/attachments/att-A`, {
+      headers: { Authorization: `Bearer ${client.credential}` },
+    });
+    expect(getA2.status).toBe(200);
+    expect(await getA2.text()).toBe("A".repeat(40));
+
+    const getC = await fetch(`${baseUrl}/api/v1/attachments/att-C`, {
+      headers: { Authorization: `Bearer ${client.credential}` },
+    });
+    expect(getC.status).toBe(200);
+    expect(await getC.text()).toBe("C".repeat(40));
+  });
+});

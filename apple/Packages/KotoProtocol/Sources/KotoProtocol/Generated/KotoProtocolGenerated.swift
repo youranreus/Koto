@@ -1869,6 +1869,7 @@ public struct KotoAttachmentMetadata: Codable, Sendable, Equatable {
     public let createdAt: String
     public let expiresAt: String
     public let expiredAt: String?
+    public let lastAccessedAt: String?
 
     public init(
         attachmentId: String,
@@ -1882,7 +1883,8 @@ public struct KotoAttachmentMetadata: Codable, Sendable, Equatable {
         textPreview: String? = nil,
         createdAt: String,
         expiresAt: String,
-        expiredAt: String? = nil
+        expiredAt: String? = nil,
+        lastAccessedAt: String? = nil
     ) {
         self.attachmentId = attachmentId
         self.filename = filename
@@ -1896,6 +1898,7 @@ public struct KotoAttachmentMetadata: Codable, Sendable, Equatable {
         self.createdAt = createdAt
         self.expiresAt = expiresAt
         self.expiredAt = expiredAt
+        self.lastAccessedAt = lastAccessedAt
     }
 }
 

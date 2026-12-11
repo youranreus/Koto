@@ -3,6 +3,10 @@ import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+  type AttachmentKind,
+  type AttachmentMetadata,
+  type AttachmentSource,
+  attachmentMetadataSchema,
   type CodingSession,
   codingSessionSchema,
   type DeviceStatus,
@@ -64,7 +68,7 @@ import {
   parseLogicalChannel,
 } from "@koto/transport";
 
-export const HUB_DB_SCHEMA_VERSION = 4;
+export const HUB_DB_SCHEMA_VERSION = 5;
 export const HUB_CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 const SCRYPT_KEYLEN = 32;
@@ -116,6 +120,51 @@ export interface ConsumeEnrollCodeOutcome {
 export interface HubEventRecord {
   readonly frame: EventFrame;
   readonly machineId?: string;
+}
+
+export interface StoredHubAttachmentRecord {
+  readonly metadata: AttachmentMetadata;
+  readonly storagePath: string | null;
+  readonly uploadedByDeviceId: string | null;
+  readonly createdAtMs: number;
+  readonly expiresAtMs: number;
+  readonly lastAccessedAtMs: number;
+}
+
+export interface CreateHubAttachmentInput {
+  readonly attachmentId?: string;
+  readonly filename: string;
+  readonly mimeType: string;
+  readonly kind: AttachmentKind;
+  readonly source?: AttachmentSource;
+  readonly sizeBytes: number;
+  readonly sha256: string;
+  readonly storagePath: string;
+  readonly textPreview?: string;
+  readonly uploadedByDeviceId?: string;
+  readonly createdAtMs: number;
+  readonly expiresAtMs: number;
+}
+
+interface HubAttachmentRow {
+  attachment_id: string;
+  filename: string;
+  mime_type: string;
+  kind: string;
+  source: string | null;
+  size_bytes: number;
+  sha256: string;
+  storage_path: string | null;
+  status: string;
+  text_preview: string | null;
+  uploaded_by_device_id: string | null;
+  created_at: string;
+  expires_at: string;
+  expired_at: string | null;
+  last_accessed_at: string;
+  created_at_ms: number;
+  expires_at_ms: number;
+  last_accessed_at_ms: number;
 }
 
 interface HubEventRow {
@@ -741,6 +790,37 @@ export class HubStore {
           `);
         }
 
+        if (currentVersion < 5) {
+          this.db.exec(`
+            CREATE TABLE IF NOT EXISTS attachments (
+              attachment_id TEXT PRIMARY KEY,
+              filename TEXT NOT NULL,
+              mime_type TEXT NOT NULL,
+              kind TEXT NOT NULL,
+              source TEXT,
+              size_bytes INTEGER NOT NULL,
+              sha256 TEXT NOT NULL,
+              storage_path TEXT,
+              status TEXT NOT NULL,
+              text_preview TEXT,
+              uploaded_by_device_id TEXT,
+              created_at TEXT NOT NULL,
+              expires_at TEXT NOT NULL,
+              expired_at TEXT,
+              last_accessed_at TEXT NOT NULL,
+              created_at_ms INTEGER NOT NULL,
+              expires_at_ms INTEGER NOT NULL,
+              last_accessed_at_ms INTEGER NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_hub_attachments_status_expires
+              ON attachments (status, expires_at_ms);
+
+            CREATE INDEX IF NOT EXISTS idx_hub_attachments_status_lru
+              ON attachments (status, last_accessed_at_ms ASC, created_at_ms ASC, attachment_id ASC);
+          `);
+        }
+
         this.db.exec(`PRAGMA user_version = ${HUB_DB_SCHEMA_VERSION};`);
       });
     }
@@ -1290,6 +1370,15 @@ export class HubStore {
     this.db
       .prepare("UPDATE devices SET last_seen_at = ? WHERE device_id = ?")
       .run(nowIso, deviceId);
+  }
+
+  revokeDevice(deviceId: string, nowMs: number = Date.now()): boolean {
+    this.assertOpen();
+    const nowIso = new Date(nowMs).toISOString();
+    const res = this.db
+      .prepare("UPDATE devices SET status = 'revoked', revoked_at = ? WHERE device_id = ?")
+      .run(nowIso, deviceId);
+    return Number(res.changes) > 0;
   }
 
   listDevices(): HubDeviceSummary[] {
@@ -2095,18 +2184,22 @@ export class HubStore {
       )
       .all(...sqlParams, limit, offset) as unknown as TranscriptEventRow[];
 
-    const entries: HubTranscriptEntry[] = rows.map((row) => ({
-      sessionId: row.session_id,
-      machineId: row.machine_id,
-      sessionSeq: row.session_seq,
-      epochId: row.epoch_id,
-      event: row.event,
-      ...(row.turn_id !== null ? { turnId: row.turn_id } : {}),
-      ...(row.role !== null ? { role: row.role } : {}),
-      ...(row.text_content !== null ? { text: row.text_content } : {}),
-      payload: JSON.parse(row.payload_json) as JsonObject,
-      timestamp: row.timestamp,
-    }));
+    const entries: HubTranscriptEntry[] = rows.map((row) => {
+      const parsedPayload = JSON.parse(row.payload_json) as JsonObject;
+      const hydratedPayload = this.hydrateTranscriptPayload(row.event, parsedPayload);
+      return {
+        sessionId: row.session_id,
+        machineId: row.machine_id,
+        sessionSeq: row.session_seq,
+        epochId: row.epoch_id,
+        event: row.event,
+        ...(row.turn_id !== null ? { turnId: row.turn_id } : {}),
+        ...(row.role !== null ? { role: row.role } : {}),
+        ...(row.text_content !== null ? { text: row.text_content } : {}),
+        payload: hydratedPayload,
+        timestamp: row.timestamp,
+      };
+    });
 
     const lastEntry = entries[entries.length - 1];
     return hubSessionTranscriptResultSchema.parse({
@@ -2769,5 +2862,303 @@ export class HubStore {
     }
 
     this.pruneClientActionsInTx(nowMs);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Hub Attachments (Metadata, 30-Day TTL & 2 GiB LRU Eviction)
+  // ---------------------------------------------------------------------------
+
+  createOrRestoreAttachment(input: CreateHubAttachmentInput): {
+    readonly record: StoredHubAttachmentRecord;
+    readonly created: boolean;
+  } {
+    this.assertOpen();
+    const attachmentId = input.attachmentId ?? randomUUID();
+    const createdAt = new Date(input.createdAtMs).toISOString();
+    const expiresAt = new Date(input.expiresAtMs).toISOString();
+
+    return this.withTransaction(() => {
+      const existingRow = this.db
+        .prepare("SELECT * FROM attachments WHERE attachment_id = ?")
+        .get(attachmentId) as unknown as HubAttachmentRow | undefined;
+
+      if (existingRow !== undefined) {
+        if (existingRow.sha256 !== input.sha256) {
+          throw new KotoTransportError(
+            createKotoError(
+              "conflict",
+              `Attachment "${attachmentId}" already exists with different content hash`,
+              false,
+              {
+                reason: "attachment_id_conflict",
+                attachmentId,
+              },
+            ),
+          );
+        }
+
+        if (existingRow.status === "available") {
+          this.db
+            .prepare(
+              `UPDATE attachments
+               SET last_accessed_at = ?, last_accessed_at_ms = ?
+               WHERE attachment_id = ?`,
+            )
+            .run(createdAt, input.createdAtMs, attachmentId);
+          const refreshed = this.db
+            .prepare("SELECT * FROM attachments WHERE attachment_id = ?")
+            .get(attachmentId) as unknown as HubAttachmentRow;
+          return {
+            record: this.rowToStoredHubAttachment(refreshed),
+            created: false,
+          };
+        }
+
+        // Previously expired blob re-uploaded with matching SHA-256 -> restore availability
+        this.db
+          .prepare(
+            `UPDATE attachments
+             SET storage_path = ?,
+                 status = 'available',
+                 expires_at = ?,
+                 expires_at_ms = ?,
+                 expired_at = NULL,
+                 last_accessed_at = ?,
+                 last_accessed_at_ms = ?
+             WHERE attachment_id = ?`,
+          )
+          .run(
+            input.storagePath,
+            expiresAt,
+            input.expiresAtMs,
+            createdAt,
+            input.createdAtMs,
+            attachmentId,
+          );
+        const restored = this.db
+          .prepare("SELECT * FROM attachments WHERE attachment_id = ?")
+          .get(attachmentId) as unknown as HubAttachmentRow;
+        return {
+          record: this.rowToStoredHubAttachment(restored),
+          created: true,
+        };
+      }
+
+      const metadata = attachmentMetadataSchema.parse({
+        attachmentId,
+        filename: input.filename,
+        mimeType: input.mimeType,
+        kind: input.kind,
+        ...(input.source !== undefined ? { source: input.source } : {}),
+        sizeBytes: input.sizeBytes,
+        sha256: input.sha256,
+        status: "available",
+        ...(input.textPreview !== undefined ? { textPreview: input.textPreview } : {}),
+        createdAt,
+        expiresAt,
+        lastAccessedAt: createdAt,
+      });
+
+      this.db
+        .prepare(
+          `INSERT INTO attachments (
+            attachment_id, filename, mime_type, kind, source, size_bytes, sha256,
+            storage_path, status, text_preview, uploaded_by_device_id,
+            created_at, expires_at, expired_at, last_accessed_at,
+            created_at_ms, expires_at_ms, last_accessed_at_ms
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          metadata.attachmentId,
+          metadata.filename,
+          metadata.mimeType,
+          metadata.kind,
+          metadata.source ?? null,
+          metadata.sizeBytes,
+          metadata.sha256,
+          input.storagePath,
+          metadata.status,
+          metadata.textPreview ?? null,
+          input.uploadedByDeviceId ?? null,
+          metadata.createdAt,
+          metadata.expiresAt,
+          null,
+          createdAt,
+          input.createdAtMs,
+          input.expiresAtMs,
+          input.createdAtMs,
+        );
+
+      return {
+        record: {
+          metadata,
+          storagePath: input.storagePath,
+          uploadedByDeviceId: input.uploadedByDeviceId ?? null,
+          createdAtMs: input.createdAtMs,
+          expiresAtMs: input.expiresAtMs,
+          lastAccessedAtMs: input.createdAtMs,
+        },
+        created: true,
+      };
+    });
+  }
+
+  getAttachment(attachmentId: string): StoredHubAttachmentRecord | undefined {
+    this.assertOpen();
+    const row = this.db
+      .prepare("SELECT * FROM attachments WHERE attachment_id = ?")
+      .get(attachmentId) as unknown as HubAttachmentRow | undefined;
+    return row !== undefined ? this.rowToStoredHubAttachment(row) : undefined;
+  }
+
+  getAttachmentsByIds(ids: readonly string[]): Map<string, StoredHubAttachmentRecord> {
+    this.assertOpen();
+    const map = new Map<string, StoredHubAttachmentRecord>();
+    if (ids.length === 0) {
+      return map;
+    }
+    const uniqueIds = [...new Set(ids)];
+    const placeholders = uniqueIds.map(() => "?").join(", ");
+    const rows = this.db
+      .prepare(`SELECT * FROM attachments WHERE attachment_id IN (${placeholders})`)
+      .all(...uniqueIds) as unknown as HubAttachmentRow[];
+    for (const row of rows) {
+      const record = this.rowToStoredHubAttachment(row);
+      map.set(record.metadata.attachmentId, record);
+    }
+    return map;
+  }
+
+  touchAttachmentAccess(
+    attachmentId: string,
+    nowMs: number = Date.now(),
+  ): StoredHubAttachmentRecord | undefined {
+    this.assertOpen();
+    const accessedAtIso = new Date(nowMs).toISOString();
+    this.withTransaction(() => {
+      this.db
+        .prepare(
+          `UPDATE attachments
+           SET last_accessed_at = ?, last_accessed_at_ms = ?
+           WHERE attachment_id = ? AND status = 'available'`,
+        )
+        .run(accessedAtIso, nowMs, attachmentId);
+    });
+    return this.getAttachment(attachmentId);
+  }
+
+  listExpiredAvailableAttachments(nowMs: number = Date.now()): StoredHubAttachmentRecord[] {
+    this.assertOpen();
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM attachments
+         WHERE status = 'available' AND expires_at_ms <= ?
+         ORDER BY expires_at_ms ASC, attachment_id ASC`,
+      )
+      .all(nowMs) as unknown as HubAttachmentRow[];
+    return rows.map((row) => this.rowToStoredHubAttachment(row));
+  }
+
+  getAvailableAttachmentsTotalBytes(): number {
+    this.assertOpen();
+    const row = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(size_bytes), 0) AS total_bytes
+         FROM attachments
+         WHERE status = 'available'`,
+      )
+      .get() as unknown as { total_bytes: number } | undefined;
+    return row?.total_bytes ?? 0;
+  }
+
+  listAvailableAttachmentsOldestAccessed(limit?: number): StoredHubAttachmentRecord[] {
+    this.assertOpen();
+    const rows =
+      limit !== undefined
+        ? (this.db
+            .prepare(
+              `SELECT * FROM attachments
+               WHERE status = 'available'
+               ORDER BY last_accessed_at_ms ASC, created_at_ms ASC, attachment_id ASC
+               LIMIT ?`,
+            )
+            .all(limit) as unknown as HubAttachmentRow[])
+        : (this.db
+            .prepare(
+              `SELECT * FROM attachments
+               WHERE status = 'available'
+               ORDER BY last_accessed_at_ms ASC, created_at_ms ASC, attachment_id ASC`,
+            )
+            .all() as unknown as HubAttachmentRow[]);
+    return rows.map((row) => this.rowToStoredHubAttachment(row));
+  }
+
+  markAttachmentExpired(
+    attachmentId: string,
+    expiredAtIso: string = new Date().toISOString(),
+  ): StoredHubAttachmentRecord | undefined {
+    this.assertOpen();
+    this.withTransaction(() => {
+      this.db
+        .prepare(
+          `UPDATE attachments
+           SET status = 'expired',
+               storage_path = NULL,
+               expired_at = COALESCE(expired_at, ?)
+           WHERE attachment_id = ?`,
+        )
+        .run(expiredAtIso, attachmentId);
+    });
+    return this.getAttachment(attachmentId);
+  }
+
+  private hydrateTranscriptPayload(event: string, payload: JsonObject): JsonObject {
+    if (event !== "session.user_message" || !Array.isArray(payload.attachments)) {
+      return payload;
+    }
+    const parsed: AttachmentMetadata[] = [];
+    for (const item of payload.attachments) {
+      const res = attachmentMetadataSchema.safeParse(item);
+      if (res.success) {
+        parsed.push(res.data);
+      }
+    }
+    if (parsed.length === 0) {
+      return payload;
+    }
+    const latestMap = this.getAttachmentsByIds(parsed.map((a) => a.attachmentId));
+    const hydrated = parsed.map((item) => {
+      const latest = latestMap.get(item.attachmentId);
+      return latest !== undefined ? latest.metadata : item;
+    });
+    return {
+      ...payload,
+      attachments: hydrated as unknown as JsonObject["attachments"],
+    };
+  }
+
+  private rowToStoredHubAttachment(row: HubAttachmentRow): StoredHubAttachmentRecord {
+    return {
+      metadata: attachmentMetadataSchema.parse({
+        attachmentId: row.attachment_id,
+        filename: row.filename,
+        mimeType: row.mime_type,
+        kind: row.kind,
+        ...(row.source !== null ? { source: row.source } : {}),
+        sizeBytes: row.size_bytes,
+        sha256: row.sha256,
+        status: row.status,
+        ...(row.text_preview !== null ? { textPreview: row.text_preview } : {}),
+        createdAt: row.created_at,
+        expiresAt: row.expires_at,
+        ...(row.expired_at !== null ? { expiredAt: row.expired_at } : {}),
+        lastAccessedAt: row.last_accessed_at,
+      }),
+      storagePath: row.storage_path,
+      uploadedByDeviceId: row.uploaded_by_device_id,
+      createdAtMs: row.created_at_ms,
+      expiresAtMs: row.expires_at_ms,
+      lastAccessedAtMs: row.last_accessed_at_ms,
+    };
   }
 }

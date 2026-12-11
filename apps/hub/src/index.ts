@@ -5,6 +5,12 @@ export function createHubHandshake(capabilities: readonly string[] = []): HelloF
   return createHelloFrame("hub", capabilities);
 }
 
+export {
+  DEFAULT_HUB_ATTACHMENT_CLEANUP_INTERVAL_MS,
+  HubAttachmentManager,
+  type HubAttachmentManagerOptions,
+  type HubRetentionSweepResult,
+} from "./attachment-manager.ts";
 export { type HubCliIo, runHubCli } from "./cli.ts";
 export {
   DEFAULT_HUB_DATA_DIR,
@@ -63,6 +69,7 @@ export { encodeQrMatrix, type QrMatrix, renderQrTerminal } from "./qr.ts";
 export {
   type ConsumeEnrollCodeInput,
   type ConsumeEnrollCodeOutcome,
+  type CreateHubAttachmentInput,
   HUB_CLIENT_ACTION_TTL_MS,
   HUB_DB_SCHEMA_VERSION,
   type HubEventRecord,
@@ -70,4 +77,5 @@ export {
   type HubStoreOptions,
   type IssuedEnrollCode,
   type IssueEnrollCodeInput,
+  type StoredHubAttachmentRecord,
 } from "./store.ts";

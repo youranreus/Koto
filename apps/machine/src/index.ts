@@ -6,6 +6,8 @@ export function createMachineHandshake(capabilities: readonly string[] = []): He
 }
 
 export {
+  ATTACHMENT_ID_PATTERN,
+  type AttachmentHubBridgeContract,
   AttachmentManager,
   type AttachmentManagerOptions,
   DEFAULT_ATTACHMENT_CLEANUP_INTERVAL_MS,
@@ -131,6 +133,15 @@ export {
 } from "./harness/stream-throttler.ts";
 export { parseUnifiedDiffSummary } from "./harness/unified-diff.ts";
 export {
+  DEFAULT_HUB_ATTACHMENT_BACKUP_RETRY_DELAY_MS,
+  DEFAULT_HUB_ATTACHMENT_BACKUP_YIELD_MS,
+  DEFAULT_HUB_ATTACHMENT_FETCH_TIMEOUT_MS,
+  DEFAULT_HUB_ATTACHMENT_MAX_BACKUP_RETRY_DELAY_MS,
+  type HubAttachmentBridgeStats,
+  MachineHubAttachmentBridge,
+  type MachineHubAttachmentBridgeOptions,
+} from "./hub-attachment-bridge.ts";
+export {
   type EnrollMachineOptions,
   type EnrollMachineResult,
   enrollMachineWithHub,
@@ -233,6 +244,8 @@ export {
   saveShellEnvCache,
 } from "./shell-env.ts";
 export {
+  type AttachmentHubBackupStatus,
+  type AttachmentOrigin,
   CLIENT_ACTION_TTL_MS,
   type CreateCodingSessionInput,
   type CreateCodingSessionOutcome,

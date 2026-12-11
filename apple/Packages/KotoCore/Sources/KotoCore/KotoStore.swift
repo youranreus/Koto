@@ -570,24 +570,49 @@ public final class KotoStore {
         return result
     }
 
+    public func configureHubAttachmentEndpoint(_ endpoint: KotoHubAttachmentEndpoint?) async {
+        await attachmentClient.setHubEndpoint(endpoint)
+    }
+
+    public func attachmentTarget(forSessionId sessionId: String) -> KotoAttachmentTarget {
+        if let machineId = sessionsById[sessionId]?.machineId {
+            return .codingSession(machineId: machineId)
+        }
+        return .localMachine
+    }
+
     @discardableResult
     public func uploadAttachment(
         data: Data,
         filename: String,
         mimeType: String,
-        source: KotoAttachmentSource? = nil
+        source: KotoAttachmentSource? = nil,
+        target: KotoAttachmentTarget = .localMachine,
+        attachmentId: String? = nil
     ) async throws -> KotoAttachmentMetadata {
-        _ = try requireWritableRouter()
+        if let localId = machine?.machineId {
+            await attachmentClient.setLocalMachineId(localId)
+        }
+        let route = await attachmentClient.resolveRoute(
+            for: target,
+            localMachineId: machine?.machineId
+        )
+        if route == .localLoopback {
+            _ = try requireWritableRouter()
+        }
         return try await attachmentClient.upload(
             data: data,
             filename: filename,
             mimeType: mimeType,
-            source: source
+            source: source,
+            target: target,
+            attachmentId: attachmentId
         )
     }
 
     public func fetchAttachmentData(
-        for attachment: KotoAttachmentMetadata
+        for attachment: KotoAttachmentMetadata,
+        target: KotoAttachmentTarget = .localMachine
     ) async throws -> AttachmentDownloadResult {
         if attachment.status == .expired {
             return .expired(metadata: attachment)
@@ -595,10 +620,20 @@ public final class KotoStore {
         if let cached = await attachmentClient.cachedData(for: attachment.attachmentId) {
             return .available(data: cached, contentType: attachment.mimeType)
         }
-        guard !isReadOnly else {
+        if let localId = machine?.machineId {
+            await attachmentClient.setLocalMachineId(localId)
+        }
+        let route = await attachmentClient.resolveRoute(
+            for: target,
+            localMachineId: machine?.machineId
+        )
+        if route == .localLoopback, isReadOnly {
             throw KotoCoreError.readOnlyDisconnected
         }
-        let result = try await attachmentClient.download(attachmentId: attachment.attachmentId)
+        let result = try await attachmentClient.download(
+            attachmentId: attachment.attachmentId,
+            target: target
+        )
         if case .expired(let updatedMetadata) = result {
             markAttachmentExpiredInMemory(
                 attachmentId: attachment.attachmentId,
@@ -639,7 +674,8 @@ public final class KotoStore {
                                 textPreview: old.textPreview,
                                 createdAt: old.createdAt,
                                 expiresAt: old.expiresAt,
-                                expiredAt: old.expiredAt ?? nowIso
+                                expiredAt: old.expiredAt ?? nowIso,
+                                lastAccessedAt: old.lastAccessedAt
                             )
                         }
                         attChanged = true
