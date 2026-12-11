@@ -139,3 +139,25 @@ import Testing
     #expect(catalog.menuEditors == [.finder])
     #expect(catalog.resolveDefaultEditor(preferredId: .vscode) == .finder)
 }
+
+@Test func bundledExternalEditorBrandIconsExistAndLoad() throws {
+    let cases: [(KotoExternalEditorId, String, Bool)] = [
+        (.cursor, "editor-cursor", true),
+        (.vscode, "editor-vscode", false),
+        (.zed, "editor-zed", true),
+    ]
+
+    for (editor, expectedAsset, expectedTemplate) in cases {
+        #expect(editor.brandAssetName == expectedAsset)
+        #expect(editor.usesTemplateRendering == expectedTemplate)
+
+        let url = try #require(KotoExternalEditorId.brandImageURL(for: editor))
+        let data = try Data(contentsOf: url)
+        #expect(data.count > 100)
+        // Verify PNG magic header (\x89PNG)
+        #expect(Array(data.prefix(4)) == [0x89, 0x50, 0x4E, 0x47])
+    }
+
+    #expect(KotoExternalEditorId.brandImageURL(for: .finder) == nil)
+    #expect(KotoExternalEditorId.brandImageURL(for: .xcode) == nil)
+}

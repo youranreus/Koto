@@ -1,4 +1,5 @@
-import { statfsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readFileSync, statfsSync } from "node:fs";
 import { cpus, freemem, loadavg, totalmem } from "node:os";
 import {
   type EphemeralFrame,
@@ -51,6 +52,79 @@ function readCpuTicks(): CpuTickSnapshot {
     total,
     coreCount: Math.max(1, list.length),
   };
+}
+
+export function parseMacOsVmStatUsedBytes(output: string, totalBytes: number): number | null {
+  const pageSizeMatch = /page size of (\d+) bytes/i.exec(output);
+  const pageSize = pageSizeMatch?.[1] ? Number.parseInt(pageSizeMatch[1], 10) : 0;
+  if (!Number.isFinite(pageSize) || pageSize <= 0) {
+    return null;
+  }
+
+  const readPages = (label: string): number | null => {
+    const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const match = new RegExp(`^${escaped}:\\s+(\\d+)\\.?$`, "m").exec(output);
+    if (!match?.[1]) {
+      return null;
+    }
+    const parsed = Number.parseInt(match[1], 10);
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+
+  const wired = readPages("Pages wired down") ?? 0;
+  const compressed = readPages("Pages occupied by compressor") ?? 0;
+  const anonymous = readPages("Anonymous pages");
+  const purgeable = readPages("Pages purgeable") ?? 0;
+
+  let usedPages: number;
+  if (anonymous !== null) {
+    // Matches macOS Activity Monitor "Memory Used": App Memory (Anonymous - Purgeable) + Wired + Compressed
+    const appPages = Math.max(0, anonymous - purgeable);
+    usedPages = appPages + wired + compressed;
+  } else {
+    const active = readPages("Pages active");
+    if (active === null) {
+      return null;
+    }
+    usedPages = active + wired + compressed;
+  }
+
+  const usedBytes = Math.round(usedPages * pageSize);
+  return Math.min(totalBytes, Math.max(0, usedBytes));
+}
+
+function readMemoryUsedBytes(totalBytes: number): number {
+  if (process.platform === "darwin") {
+    try {
+      const output = execFileSync("vm_stat", [], {
+        encoding: "utf8",
+        timeout: 1000,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      const parsed = parseMacOsVmStatUsedBytes(output, totalBytes);
+      if (parsed !== null) {
+        return parsed;
+      }
+    } catch {
+      // Fall through to Node os.freemem() fallback
+    }
+  } else if (process.platform === "linux") {
+    try {
+      const meminfo = readFileSync("/proc/meminfo", "utf8");
+      const availMatch = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo);
+      if (availMatch?.[1]) {
+        const availableBytes = Number.parseInt(availMatch[1], 10) * 1024;
+        if (Number.isFinite(availableBytes)) {
+          return Math.min(totalBytes, Math.max(0, totalBytes - availableBytes));
+        }
+      }
+    } catch {
+      // Fall through to Node os.freemem() fallback
+    }
+  }
+
+  const memoryFreeBytes = Math.max(0, Math.round(freemem()));
+  return Math.max(0, totalBytes - memoryFreeBytes);
 }
 
 function readDiskStats(mountPath: string): {
@@ -144,8 +218,7 @@ export class MachineMetricsMonitor {
     this.previousCpuTicks = currentTicks;
 
     const memoryTotalBytes = Math.max(1, Math.round(totalmem()));
-    const memoryFreeBytes = Math.max(0, Math.round(freemem()));
-    const memoryUsedBytes = Math.max(0, memoryTotalBytes - memoryFreeBytes);
+    const memoryUsedBytes = readMemoryUsedBytes(memoryTotalBytes);
     const memoryUsagePercent = clampPercent((memoryUsedBytes / memoryTotalBytes) * 100);
 
     const disk = readDiskStats(this.diskMountPath);

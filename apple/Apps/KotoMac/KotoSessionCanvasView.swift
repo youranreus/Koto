@@ -33,30 +33,16 @@ struct KotoSessionCanvasView: View {
             KotoDesignTokens.Colors.canvasBackground
                 .ignoresSafeArea()
 
-            HStack(alignment: .top, spacing: 0) {
-                Group {
-                    if let session = model.selectedSession {
-                        sessionStream(for: session)
-                    } else {
-                        KotoNewSessionSurfaceView(model: model)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                if model.isProjectInfoPopoverOpen && currentInfoMode == .inline {
-                    KotoProjectInfoPopoverView(
-                        model: model,
-                        mode: .inline,
-                        maxHeight: currentInfoMaxHeight
-                    )
-                    .padding(.top, KotoProjectInfoLayoutPolicy.topHeaderClearance)
-                    .padding(.trailing, 16)
-                    .padding(.bottom, KotoProjectInfoLayoutPolicy.bottomClearancePadding)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            Group {
+                if let session = model.selectedSession {
+                    sessionStream(for: session)
+                } else {
+                    KotoNewSessionSurfaceView(model: model)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            if model.isProjectInfoPopoverOpen && currentInfoMode == .popover {
+            if model.isProjectInfoPopoverOpen {
                 Color.clear
                     .contentShape(Rectangle())
                     .ignoresSafeArea()
@@ -70,12 +56,12 @@ struct KotoSessionCanvasView: View {
                 .padding(.leading, 16)
                 .padding(.trailing, 16)
 
-            if model.isProjectInfoPopoverOpen && currentInfoMode == .popover {
-                HStack {
+            if model.isProjectInfoPopoverOpen {
+                HStack(alignment: .top) {
                     Spacer(minLength: 0)
                     KotoProjectInfoPopoverView(
                         model: model,
-                        mode: .popover,
+                        mode: currentInfoMode,
                         maxHeight: currentInfoMaxHeight
                     )
                 }
@@ -87,7 +73,6 @@ struct KotoSessionCanvasView: View {
         .modifier(
             KotoPopoverEscapeDismissModifier(
                 isActive: model.isProjectInfoPopoverOpen
-                    && currentInfoMode == .popover
                     && !model.isRenamingTopbarTitle
                     && !model.isHandoffSheetPresented
                     && model.pendingSessionDeletion == nil

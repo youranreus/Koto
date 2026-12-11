@@ -18,16 +18,27 @@ struct KotoProjectInfoPopoverView: View {
     @State private var isBranchPanelExpanded: Bool = false
     @State private var isCommitFormExpanded: Bool = false
     @State private var newBranchName: String = ""
+    @State private var measuredContentHeight: CGFloat = 0
 
     var body: some View {
-        ViewThatFits(in: .vertical) {
+        let clampedHeight = measuredContentHeight > 0
+            ? min(measuredContentHeight, maxHeight)
+            : nil
+
+        ScrollView(.vertical, showsIndicators: false) {
             panelContent
-            ScrollView(.vertical, showsIndicators: false) {
-                panelContent
-            }
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.height
+                } action: { newHeight in
+                    if newHeight > 0 && abs(newHeight - measuredContentHeight) > 0.5 {
+                        measuredContentHeight = newHeight
+                    }
+                }
         }
+        .scrollDisabled(measuredContentHeight > 0 && measuredContentHeight <= maxHeight)
         .frame(width: KotoProjectInfoLayoutPolicy.panelWidth)
-        .frame(maxHeight: maxHeight)
+        .frame(height: clampedHeight, alignment: .top)
+        .frame(maxHeight: maxHeight, alignment: .top)
         .modifier(PanelSurfaceModifier(mode: mode))
         .onChange(of: model.selectedSession?.sessionId) { _, _ in
             isBranchPanelExpanded = false
@@ -136,11 +147,10 @@ struct KotoProjectInfoPopoverView: View {
                 model.openInDefaultExternalEditor()
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: editor.systemImage)
-                        .font(.system(size: 12, weight: .medium))
+                    KotoExternalEditorIcon(editor: editor, size: 14)
                         .foregroundStyle(
                             hasPath
-                                ? KotoDesignTokens.Colors.textSecondary
+                                ? KotoDesignTokens.Colors.textPrimary
                                 : KotoDesignTokens.Colors.textTertiary.opacity(0.5)
                         )
                         .frame(width: 16, alignment: .center)
@@ -666,17 +676,20 @@ struct KotoProjectInfoPopoverView: View {
                         compactPerformanceRow(
                             label: "CPU",
                             percent: metrics.cpuUsagePercent,
+                            valueText: String(format: "%.0f%%", min(100, max(0, metrics.cpuUsagePercent))),
                             detail: "\(metrics.cpuCoreCount) 核 · \(String(format: "%.1f%%", metrics.cpuUsagePercent))"
                         )
                         compactPerformanceRow(
                             label: "内存",
                             percent: metrics.memoryUsagePercent,
-                            detail: "\(KotoMetricsByteFormatter.format(bytes: metrics.memoryUsedBytes)) / \(KotoMetricsByteFormatter.format(bytes: metrics.memoryTotalBytes))"
+                            valueText: "\(KotoMetricsByteFormatter.format(bytes: metrics.memoryUsedBytes)) / \(KotoMetricsByteFormatter.format(bytes: metrics.memoryTotalBytes))",
+                            detail: String(format: "%.1f%%", metrics.memoryUsagePercent)
                         )
                         compactPerformanceRow(
                             label: "磁盘",
                             percent: metrics.diskUsagePercent,
-                            detail: "\(metrics.diskMountPath) · \(KotoMetricsByteFormatter.format(bytes: metrics.diskUsedBytes)) / \(KotoMetricsByteFormatter.format(bytes: metrics.diskTotalBytes))"
+                            valueText: "\(formatDiskSize(bytes: metrics.diskUsedBytes)) / \(formatDiskSize(bytes: metrics.diskTotalBytes))",
+                            detail: "\(metrics.diskMountPath) · \(String(format: "%.1f%%", metrics.diskUsagePercent))"
                         )
                     }
                 } else if model.store.isReadOnly {
@@ -711,27 +724,39 @@ struct KotoProjectInfoPopoverView: View {
         }
     }
 
-    private func compactPerformanceRow(label: String, percent: Double, detail: String) -> some View {
+    private func compactPerformanceRow(label: String, percent: Double, valueText: String, detail: String) -> some View {
         let clamped = min(100, max(0, percent))
         return HStack(spacing: 8) {
             Text(label)
                 .font(.system(size: 11.5, weight: .regular))
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                .frame(width: 34, alignment: .leading)
+                .frame(width: 30, alignment: .leading)
 
             CompactMetricBar(
                 fraction: clamped / 100.0,
-                tint: clamped > 85 ? KotoDesignTokens.Colors.statusAttention : KotoDesignTokens.accentColor
+                tint: clamped > 85
+                    ? KotoDesignTokens.Colors.statusAttention
+                    : KotoDesignTokens.Colors.textSecondary.opacity(0.7)
             )
+            .frame(minWidth: 52, maxWidth: .infinity)
 
-            Text(String(format: "%.0f%%", clamped))
-                .font(KotoDesignTokens.Typography.monoCaption)
+            Text(valueText)
+                .font(.system(size: 11, weight: .regular, design: .monospaced))
                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                .frame(width: 36, alignment: .trailing)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
         }
         .padding(.horizontal, 8)
         .frame(height: 22)
         .help("\(label)：\(detail)")
+    }
+
+    private func formatDiskSize(bytes: Int) -> String {
+        let gb = Double(max(0, bytes)) / 1_073_741_824.0
+        if gb >= 100.0 {
+            return String(format: "%.0f GB", gb)
+        }
+        return KotoMetricsByteFormatter.format(bytes: bytes)
     }
 
     private func inlineFeedbackText(_ text: String, isError: Bool) -> some View {

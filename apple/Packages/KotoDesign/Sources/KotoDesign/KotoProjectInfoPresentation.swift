@@ -1,5 +1,11 @@
 import CoreGraphics
 import Foundation
+import SwiftUI
+#if canImport(AppKit)
+import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
 
 /// Presentation mode for the adaptive Project & Session Info panel (docs/spec/koto-v1.md §5.1, §5.3).
 public enum KotoProjectInfoPresentationMode: String, Sendable, Equatable {
@@ -94,6 +100,68 @@ public enum KotoExternalEditorId: String, CaseIterable, Identifiable, Sendable, 
         case .xcode: return "com.apple.dt.Xcode"
         case .finder: return nil
         }
+    }
+
+    public var brandAssetName: String? {
+        switch self {
+        case .cursor: return "editor-cursor"
+        case .vscode: return "editor-vscode"
+        case .zed: return "editor-zed"
+        case .xcode, .finder: return nil
+        }
+    }
+
+    public var usesTemplateRendering: Bool {
+        switch self {
+        case .cursor, .zed: return true
+        case .vscode, .xcode, .finder: return false
+        }
+    }
+
+    public static func brandImageURL(for editor: KotoExternalEditorId) -> URL? {
+        guard let assetName = editor.brandAssetName else { return nil }
+        return Bundle.module.url(forResource: assetName, withExtension: "png")
+    }
+}
+
+/// Renders the bundled brand icon for an external editor (Cursor, VS Code, Zed) with
+/// automatic light/dark template adaptation, falling back cleanly to SF Symbols.
+public struct KotoExternalEditorIcon: View {
+    public let editor: KotoExternalEditorId
+    public var size: CGFloat
+
+    public init(editor: KotoExternalEditorId, size: CGFloat = 14) {
+        self.editor = editor
+        self.size = size
+    }
+
+    public var body: some View {
+        if let image = Self.loadBrandImage(for: editor) {
+            image
+                .resizable()
+                .renderingMode(editor.usesTemplateRendering ? .template : .original)
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .frame(width: size, height: size)
+        } else {
+            Image(systemName: editor.systemImage)
+                .font(.system(size: max(10, size - 2), weight: .medium))
+                .frame(width: size, height: size, alignment: .center)
+        }
+    }
+
+    private static func loadBrandImage(for editor: KotoExternalEditorId) -> Image? {
+        guard let url = KotoExternalEditorId.brandImageURL(for: editor) else { return nil }
+        #if canImport(AppKit)
+        guard let nsImage = NSImage(contentsOf: url) else { return nil }
+        nsImage.isTemplate = editor.usesTemplateRendering
+        return Image(nsImage: nsImage)
+        #elseif canImport(UIKit)
+        guard let uiImage = UIImage(contentsOfFile: url.path) else { return nil }
+        return Image(uiImage: uiImage)
+        #else
+        return nil
+        #endif
     }
 }
 
