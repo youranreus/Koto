@@ -721,7 +721,7 @@ struct KotoComposerContextStripView: View {
                 action: { isWorkspacePopoverPresented.toggle() }
             ) {
                 HStack(spacing: 4) {
-                    Image(systemName: draftWorkspaceIcon)
+                    Image(systemName: model.draftWorktreeMode.iconName)
                         .font(.system(size: 10.5, weight: .medium))
                     Text(model.draftWorktreeMode.label)
                         .font(.system(size: 11.5, weight: .medium))
@@ -769,14 +769,6 @@ struct KotoComposerContextStripView: View {
         }
     }
 
-    private var draftWorkspaceIcon: String {
-        switch model.draftWorktreeMode {
-        case .mainWorkspace: return "folder"
-        case .createNew: return "plus.square.on.square"
-        case .reuseExisting: return "square.stack.3d.up"
-        }
-    }
-
     private var draftBranchSummaryLabel: String {
         switch model.draftWorktreeMode {
         case .mainWorkspace:
@@ -821,7 +813,7 @@ struct KotoComposerContextStripView: View {
                     isWorkspacePopoverPresented = false
                 } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: iconForMode(mode))
+                        Image(systemName: mode.iconName)
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(isSelected ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textSecondary)
                             .frame(width: 16)
@@ -1201,14 +1193,6 @@ struct KotoComposerContextStripView: View {
         }
         .padding(8)
         .frame(width: 248)
-    }
-
-    private func iconForMode(_ mode: DraftWorktreeMode) -> String {
-        switch mode {
-        case .mainWorkspace: return "folder"
-        case .createNew: return "plus.square.on.square"
-        case .reuseExisting: return "square.stack.3d.up"
-        }
     }
 
     private func popoverToggleChip(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {

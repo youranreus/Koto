@@ -23,6 +23,17 @@ enum DraftWorktreeMode: String, CaseIterable, Identifiable, Sendable {
             return "复用 Worktree"
         }
     }
+
+    var iconName: String {
+        switch self {
+        case .mainWorkspace:
+            return "folder"
+        case .createNew:
+            return "plus.square.on.square"
+        case .reuseExisting:
+            return "square.stack.3d.up"
+        }
+    }
 }
 
 struct SettledUndoToast: Identifiable, Equatable, Sendable {
@@ -679,14 +690,10 @@ final class KotoMacWorkbenchModel {
                         attachments: attachments
                     )
 
-                    persistDraftPreferences(
-                        projectId: projectId,
-                        harnessId: draftHarnessId,
-                        model: targetModel,
-                        thinkingLevel: targetThinking,
-                        runtimeMode: clampedRuntimeMode,
-                        interactionMode: draftInteractionMode
-                    )
+                    draftModel = targetModel
+                    draftThinkingLevel = targetThinking
+                    draftRuntimeMode = clampedRuntimeMode
+                    persistDraftPreferences()
 
                     store.setComposerDraft("", for: draftKey)
                     pendingAttachmentsByDraftKey[draftKey] = []
@@ -1059,9 +1066,14 @@ final class KotoMacWorkbenchModel {
             } else if draftModel == nil {
                 draftModel = KotoHarnessModelSelectionPolicy.effectiveModelId(for: activeEntry)
             }
-            let picker = composerModelPicker
-            if picker.showsThinkingPicker {
-                if let resolved = picker.activeThinkingLevel {
+            let draftPicker = KotoComposerModelPickerPresentation.buildForNewSession(
+                catalogEntries: entries,
+                selectedHarnessId: draftHarnessId,
+                selectedModelId: draftModel,
+                selectedThinkingLevel: draftThinkingLevel
+            )
+            if draftPicker.showsThinkingPicker {
+                if let resolved = draftPicker.activeThinkingLevel {
                     draftThinkingLevel = resolved
                 }
             } else {
@@ -1071,28 +1083,21 @@ final class KotoMacWorkbenchModel {
     }
 
     func selectComposerModel(_ modelId: String, harnessId: KotoHarnessId? = nil) {
+        let entries = store.harnessCatalog?.harnesses ?? []
         if let session = selectedSession {
             // Existing session is locked to its own Harness (ADR-0004)
-            let entries = store.harnessCatalog?.harnesses ?? []
             let activeEntry = entries.first(where: { $0.harnessId == session.harnessId })
             let targetModel = activeEntry?.models.first(where: { $0.id == modelId })
-            let nextThinking: String?
-            if let targetModel, !targetModel.supportedThinkingLevels.isEmpty {
-                let valid = Set(targetModel.supportedThinkingLevels.map(\.value))
-                if let cur = session.thinkingLevel, valid.contains(cur) {
-                    nextThinking = cur
-                } else {
-                    nextThinking = targetModel.defaultThinkingLevel ?? targetModel.supportedThinkingLevels.first?.value
-                }
-            } else {
-                nextThinking = nil
-            }
+            let nextThinking = KotoComposerModelPickerPresentation.resolveThinkingLevel(
+                preferred: session.thinkingLevel,
+                options: targetModel?.supportedThinkingLevels ?? [],
+                fallback: targetModel?.defaultThinkingLevel
+            )
             updateStrategy(model: modelId, thinkingLevel: nextThinking)
             return
         }
 
         let targetHarness = harnessId ?? draftHarnessId
-        let entries = store.harnessCatalog?.harnesses ?? []
         let targetEntry = entries.first(where: { $0.harnessId == targetHarness })
         if let targetEntry, !(targetEntry.enabled && targetEntry.status == .ready) {
             return
@@ -1100,26 +1105,13 @@ final class KotoMacWorkbenchModel {
 
         draftHarnessId = targetHarness
         draftModel = modelId
-        if let targetModel = targetEntry?.models.first(where: { $0.id == modelId }),
-           !targetModel.supportedThinkingLevels.isEmpty {
-            let valid = Set(targetModel.supportedThinkingLevels.map(\.value))
-            if let cur = draftThinkingLevel, valid.contains(cur) {
-                draftThinkingLevel = cur
-            } else {
-                draftThinkingLevel = targetModel.defaultThinkingLevel ?? targetModel.supportedThinkingLevels.first?.value
-            }
-        } else {
-            draftThinkingLevel = nil
-        }
-
-        persistDraftPreferences(
-            projectId: effectiveDraftProjectId,
-            harnessId: draftHarnessId,
-            model: draftModel,
-            thinkingLevel: draftThinkingLevel,
-            runtimeMode: draftRuntimeMode,
-            interactionMode: draftInteractionMode
+        let targetModel = targetEntry?.models.first(where: { $0.id == modelId })
+        draftThinkingLevel = KotoComposerModelPickerPresentation.resolveThinkingLevel(
+            preferred: draftThinkingLevel,
+            options: targetModel?.supportedThinkingLevels ?? [],
+            fallback: targetModel?.defaultThinkingLevel
         )
+        persistDraftPreferences()
     }
 
     func selectComposerHarnessDefault(_ harnessId: KotoHarnessId) {
@@ -1132,14 +1124,7 @@ final class KotoMacWorkbenchModel {
         draftHarnessId = harnessId
         draftModel = KotoHarnessModelSelectionPolicy.effectiveModelId(for: entry)
         draftThinkingLevel = KotoHarnessModelSelectionPolicy.effectiveThinkingLevel(for: entry)
-        persistDraftPreferences(
-            projectId: effectiveDraftProjectId,
-            harnessId: draftHarnessId,
-            model: draftModel,
-            thinkingLevel: draftThinkingLevel,
-            runtimeMode: draftRuntimeMode,
-            interactionMode: draftInteractionMode
-        )
+        persistDraftPreferences()
     }
 
     func selectComposerThinkingLevel(_ level: String) {
@@ -1151,34 +1136,27 @@ final class KotoMacWorkbenchModel {
         }
     }
 
-    private func persistDraftPreferences(
-        projectId: String?,
-        harnessId: KotoHarnessId,
-        model: String?,
-        thinkingLevel: String?,
-        runtimeMode: KotoRuntimeMode,
-        interactionMode: KotoInteractionMode
-    ) {
-        if let projectId, !projectId.isEmpty {
+    private func persistDraftPreferences() {
+        if let projectId = effectiveDraftProjectId, !projectId.isEmpty {
             UserDefaults.standard.set(projectId, forKey: Self.lastDraftProjectIdKey)
         }
-        if let encodedHarness = Self.encodeEnum(harnessId) {
+        if let encodedHarness = Self.encodeEnum(draftHarnessId) {
             UserDefaults.standard.set(encodedHarness, forKey: Self.lastDraftHarnessIdKey)
         }
-        if let model, !model.isEmpty {
+        if let model = draftModel, !model.isEmpty {
             UserDefaults.standard.set(model, forKey: Self.lastDraftModelKey)
         } else {
             UserDefaults.standard.removeObject(forKey: Self.lastDraftModelKey)
         }
-        if let thinkingLevel, !thinkingLevel.isEmpty {
+        if let thinkingLevel = draftThinkingLevel, !thinkingLevel.isEmpty {
             UserDefaults.standard.set(thinkingLevel, forKey: Self.lastDraftThinkingLevelKey)
         } else {
             UserDefaults.standard.removeObject(forKey: Self.lastDraftThinkingLevelKey)
         }
-        if let encodedRuntime = Self.encodeEnum(runtimeMode) {
+        if let encodedRuntime = Self.encodeEnum(draftRuntimeMode) {
             UserDefaults.standard.set(encodedRuntime, forKey: Self.lastDraftRuntimeModeKey)
         }
-        if let encodedInteraction = Self.encodeEnum(interactionMode) {
+        if let encodedInteraction = Self.encodeEnum(draftInteractionMode) {
             UserDefaults.standard.set(encodedInteraction, forKey: Self.lastDraftInteractionModeKey)
         }
     }

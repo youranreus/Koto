@@ -523,6 +523,29 @@ export class SessionManager {
     );
   }
 
+  private async rollbackCreatedWorktree(
+    worktreeId: string | undefined,
+    deleteBranch: boolean,
+    excludeSessionId: string,
+  ): Promise<void> {
+    if (worktreeId === undefined || this.worktrees === undefined) {
+      return;
+    }
+    try {
+      await this.worktrees.removeWorktree(
+        {
+          worktreeId,
+          force: true,
+          deleteBranch,
+        },
+        undefined,
+        { excludeSessionId },
+      );
+    } catch {
+      // Best-effort rollback of newly created worktree
+    }
+  }
+
   private getAdapterOrThrow(harnessId: HarnessId): HarnessAdapter {
     const adapter = this.adapters.get(harnessId);
     if (adapter === undefined) {
@@ -818,21 +841,11 @@ export class SessionManager {
       if (failedUpdate.machineEvent !== undefined) {
         this.onMachineEvent(failedUpdate.machineEvent);
       }
-      if (createdWorktreeId !== undefined && this.worktrees !== undefined) {
-        try {
-          await this.worktrees.removeWorktree(
-            {
-              worktreeId: createdWorktreeId,
-              force: true,
-              deleteBranch: createdWorktreeBranchWasNew === true,
-            },
-            undefined,
-            { excludeSessionId: session.sessionId },
-          );
-        } catch {
-          // Best-effort rollback of newly created worktree
-        }
-      }
+      await this.rollbackCreatedWorktree(
+        createdWorktreeId,
+        createdWorktreeBranchWasNew === true,
+        session.sessionId,
+      );
       throw new KotoTransportError(
         createKotoError(
           "internal_error",
@@ -1083,21 +1096,11 @@ export class SessionManager {
       if (failedUpdate.machineEvent !== undefined) {
         this.onMachineEvent(failedUpdate.machineEvent);
       }
-      if (createdWorktreeId !== undefined && this.worktrees !== undefined) {
-        try {
-          await this.worktrees.removeWorktree(
-            {
-              worktreeId: createdWorktreeId,
-              force: true,
-              deleteBranch: createdWorktreeBranchWasNew === true,
-            },
-            undefined,
-            { excludeSessionId: session.sessionId },
-          );
-        } catch {
-          // Best-effort rollback of newly created worktree
-        }
-      }
+      await this.rollbackCreatedWorktree(
+        createdWorktreeId,
+        createdWorktreeBranchWasNew === true,
+        session.sessionId,
+      );
       throw new KotoTransportError(
         createKotoError(
           "internal_error",

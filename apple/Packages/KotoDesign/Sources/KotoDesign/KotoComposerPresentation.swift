@@ -229,7 +229,7 @@ public struct KotoComposerModelPickerPresentation: Sendable, Equatable {
         return KotoHarnessModelSelectionPolicy.effectiveModelId(for: entry)
     }
 
-    private static func resolveThinkingLevel(
+    public static func resolveThinkingLevel(
         preferred: String?,
         options: [KotoHarnessThinkingOption],
         fallback: String?

@@ -42,7 +42,6 @@ struct KotoSessionCanvasView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(.spring(response: 0.34, dampingFraction: 0.88), value: model.selectedSession != nil)
 
             if model.isProjectInfoPopoverOpen && currentInfoMode == .popover {
                 Color.clear
@@ -141,6 +140,7 @@ struct KotoSessionCanvasView: View {
                 }
             }
         }
+        .animation(.spring(response: 0.34, dampingFraction: 0.88), value: model.selectedSession != nil)
         .onGeometryChange(for: CGSize.self) { proxy in
             proxy.size
         } action: { newSize in
