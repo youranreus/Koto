@@ -130,7 +130,12 @@ final class KotoMacWorkbenchModel {
 
     // MARK: - Floating Project & Session Info Popover State
 
+    private static let defaultExternalEditorKey = "koto.mac.defaultExternalEditor"
+    private static let machineMetricsMonitoringKey = "koto.mac.machineMetricsMonitoringEnabled"
+
     var isProjectInfoPopoverOpen: Bool = false
+    var preferredExternalEditorId: KotoExternalEditorId?
+    var isMachineMetricsMonitoringEnabled: Bool = true
     var commitMessageDraft: String = ""
     var commitStageAll: Bool = true
     var commitShouldPush: Bool = true
@@ -139,15 +144,22 @@ final class KotoMacWorkbenchModel {
     var commitErrorMessage: String?
     var isSwitchingBranch: Bool = false
     var branchSwitchErrorMessage: String?
-    var isUpdatingQuickScripts: Bool = false
-    var runningScriptIds: Set<String> = []
-    var lastScriptRunResultByScriptId: [String: KotoProjectScriptRunResult] = [:]
-    var scriptErrorMessage: String?
     var isTogglingMachineMetrics: Bool = false
     var metricsErrorMessage: String?
 
+    @ObservationIgnored private let externalEditorCatalog = KotoCachedExternalEditorCatalog { editor in
+        guard let bundleIdentifier = editor.bundleIdentifier else { return nil }
+        return NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier)
+    }
+
     init(store: KotoStore) {
         self.store = store
+        if let rawEditor = UserDefaults.standard.string(forKey: Self.defaultExternalEditorKey) {
+            self.preferredExternalEditorId = KotoExternalEditorId(rawValue: rawEditor)
+        }
+        if UserDefaults.standard.object(forKey: Self.machineMetricsMonitoringKey) != nil {
+            self.isMachineMetricsMonitoringEnabled = UserDefaults.standard.bool(forKey: Self.machineMetricsMonitoringKey)
+        }
         self.draftProjectId = store.projects.first?.projectId
         if let firstSession = store.sessions.first {
             self.selectedSessionId = firstSession.sessionId
@@ -330,6 +342,7 @@ final class KotoMacWorkbenchModel {
     }
 
     func refreshWorkbench() {
+        externalEditorCatalog.refresh()
         store.refreshDirectory(includingSessionId: selectedSession?.sessionId)
         if isDiffSidebarOpen || isProjectInfoPopoverOpen {
             Task {
@@ -1392,6 +1405,16 @@ final class KotoMacWorkbenchModel {
         }
     }
 
+    func openDiffSidebar() {
+        guard selectedSession != nil else { return }
+        if !isDiffSidebarOpen {
+            isDiffSidebarOpen = true
+        }
+        Task {
+            await refreshDiffSummary()
+        }
+    }
+
     func setDiffViewMode(_ mode: KotoDiffViewMode) {
         diffViewMode = mode
     }
@@ -1529,13 +1552,27 @@ final class KotoMacWorkbenchModel {
         selectedSession?.cwd ?? selectedProject?.rootPath
     }
 
-    var availableExternalEditors: [ExternalEditorApp] {
-        ExternalEditorApp.detectInstalled()
+    var defaultExternalEditor: KotoExternalEditorId {
+        externalEditorCatalog.resolveDefaultEditor(preferredId: preferredExternalEditorId)
+    }
+
+    var availableExternalEditors: [KotoExternalEditorId] {
+        externalEditorCatalog.menuEditors
     }
 
     func toggleProjectInfoPopover() {
-        isProjectInfoPopoverOpen.toggle()
-        guard isProjectInfoPopoverOpen else { return }
+        setProjectInfoPopoverOpen(!isProjectInfoPopoverOpen)
+    }
+
+    func closeProjectInfoPopover() {
+        setProjectInfoPopoverOpen(false)
+    }
+
+    func setProjectInfoPopoverOpen(_ isOpen: Bool) {
+        guard isProjectInfoPopoverOpen != isOpen else { return }
+        isProjectInfoPopoverOpen = isOpen
+        syncMachineMetricsSubscription()
+        guard isOpen else { return }
 
         if let projectId = selectedProject?.projectId, !store.isReadOnly {
             refreshBranches(forProjectId: projectId)
@@ -1547,14 +1584,30 @@ final class KotoMacWorkbenchModel {
         }
     }
 
-    func openInExternalEditor(_ editor: ExternalEditorApp) {
+    func openInFinder() {
+        openInExternalEditor(.finder)
+    }
+
+    func openInDefaultExternalEditor() {
+        openInExternalEditor(defaultExternalEditor)
+    }
+
+    func selectAndOpenExternalEditor(_ editor: KotoExternalEditorId) {
+        if editor != .finder {
+            preferredExternalEditorId = editor
+            UserDefaults.standard.set(editor.rawValue, forKey: Self.defaultExternalEditorKey)
+        }
+        openInExternalEditor(editor)
+    }
+
+    func openInExternalEditor(_ editor: KotoExternalEditorId) {
         guard let path = activeWorkingDirectoryPath else { return }
         let targetURL = URL(fileURLWithPath: path)
         if editor == .finder {
             NSWorkspace.shared.activateFileViewerSelecting([targetURL])
             return
         }
-        if let appURL = editor.installedApplicationURL {
+        if let appURL = externalEditorCatalog.applicationURL(for: editor) {
             let config = NSWorkspace.OpenConfiguration()
             NSWorkspace.shared.open([targetURL], withApplicationAt: appURL, configuration: config)
         } else {
@@ -1610,7 +1663,7 @@ final class KotoMacWorkbenchModel {
         beginNewSession()
         draftWorktreeMode = .reuseExisting
         draftSelectedWorktreeId = worktree.worktreeId
-        isProjectInfoPopoverOpen = false
+        closeProjectInfoPopover()
     }
 
     func submitCommitAndPush() {
@@ -1651,135 +1704,39 @@ final class KotoMacWorkbenchModel {
         }
     }
 
-    func addQuickScript(name: String, command: String, workingDirectory: String?) {
-        guard let project = selectedProject, !store.isReadOnly else { return }
-        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedCmd = command.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedDir = workingDirectory?.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty, !trimmedCmd.isEmpty, !isUpdatingQuickScripts else { return }
+    func setMachineMetricsMonitoringEnabled(_ enabled: Bool) {
+        isMachineMetricsMonitoringEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.machineMetricsMonitoringKey)
+        syncMachineMetricsSubscription()
+    }
 
-        var scripts = project.quickScripts ?? []
-        scripts.append(
-            KotoProjectQuickScript(
-                scriptId: UUID().uuidString.lowercased(),
-                name: trimmedName,
-                command: trimmedCmd,
-                workingDirectory: (trimmedDir?.isEmpty == false) ? trimmedDir : nil,
-                timeoutMs: nil
-            )
+    func syncMachineMetricsSubscription() {
+        let desired = KotoProjectInfoLayoutPolicy.shouldSubscribeMachineMetrics(
+            isPanelOpen: isProjectInfoPopoverOpen,
+            isMonitoringEnabled: isMachineMetricsMonitoringEnabled,
+            isReadOnly: store.isReadOnly
         )
-        saveProjectQuickScripts(scripts, projectId: project.projectId)
-    }
-
-    func removeQuickScript(scriptId: String) {
-        guard let project = selectedProject, !store.isReadOnly, !isUpdatingQuickScripts else { return }
-        let updated = (project.quickScripts ?? []).filter { $0.scriptId != scriptId }
-        lastScriptRunResultByScriptId.removeValue(forKey: scriptId)
-        saveProjectQuickScripts(updated, projectId: project.projectId)
-    }
-
-    private func saveProjectQuickScripts(_ scripts: [KotoProjectQuickScript], projectId: String) {
-        isUpdatingQuickScripts = true
-        scriptErrorMessage = nil
-        Task {
-            defer { isUpdatingQuickScripts = false }
-            do {
-                _ = try await store.updateProjectScripts(projectId: projectId, scripts: scripts)
-            } catch {
-                scriptErrorMessage = "保存快捷脚本失败：\(error.localizedDescription)"
-            }
-        }
-    }
-
-    func runQuickScript(_ script: KotoProjectQuickScript) {
-        guard let project = selectedProject, !store.isReadOnly else { return }
-        guard !runningScriptIds.contains(script.scriptId) else { return }
-
-        runningScriptIds.insert(script.scriptId)
-        scriptErrorMessage = nil
-        let sessionId = selectedSession?.projectId == project.projectId ? selectedSession?.sessionId : nil
-
-        Task {
-            defer { runningScriptIds.remove(script.scriptId) }
-            do {
-                let result = try await store.runProjectScript(
-                    projectId: project.projectId,
-                    scriptId: script.scriptId,
-                    sessionId: sessionId
-                )
-                lastScriptRunResultByScriptId[script.scriptId] = result
-            } catch {
-                scriptErrorMessage = "执行脚本失败：\(error.localizedDescription)"
-            }
-        }
-    }
-
-    func setMachineMetricsEnabled(_ enabled: Bool) {
+        guard desired != store.wantsMachineMetricsSubscribed else { return }
         guard !isTogglingMachineMetrics else { return }
         isTogglingMachineMetrics = true
         metricsErrorMessage = nil
         Task {
-            defer { isTogglingMachineMetrics = false }
+            defer {
+                isTogglingMachineMetrics = false
+                let latestDesired = KotoProjectInfoLayoutPolicy.shouldSubscribeMachineMetrics(
+                    isPanelOpen: isProjectInfoPopoverOpen,
+                    isMonitoringEnabled: isMachineMetricsMonitoringEnabled,
+                    isReadOnly: store.isReadOnly
+                )
+                if latestDesired != store.wantsMachineMetricsSubscribed {
+                    syncMachineMetricsSubscription()
+                }
+            }
             do {
-                try await store.setMachineMetricsEnabled(enabled)
+                try await store.setMachineMetricsEnabled(desired)
             } catch {
                 metricsErrorMessage = "切换性能监控失败：\(error.localizedDescription)"
             }
         }
-    }
-}
-
-enum ExternalEditorApp: String, CaseIterable, Identifiable, Sendable {
-    case cursor
-    case vscode
-    case zed
-    case xcode
-    case finder
-
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .cursor: return "Cursor"
-        case .vscode: return "VS Code"
-        case .zed: return "Zed"
-        case .xcode: return "Xcode"
-        case .finder: return "Finder"
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .cursor, .vscode, .zed: return "chevron.left.forwardslash.chevron.right"
-        case .xcode: return "hammer"
-        case .finder: return "folder"
-        }
-    }
-
-    var bundleIdentifier: String? {
-        switch self {
-        case .cursor: return "com.todesktop.230313mzl4w4u92"
-        case .vscode: return "com.microsoft.VSCode"
-        case .zed: return "dev.zed.Zed"
-        case .xcode: return "com.apple.dt.Xcode"
-        case .finder: return nil
-        }
-    }
-
-    @MainActor
-    var installedApplicationURL: URL? {
-        guard let bundleIdentifier else { return nil }
-        return NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier)
-    }
-
-    @MainActor
-    static func detectInstalled() -> [ExternalEditorApp] {
-        var result: [ExternalEditorApp] = []
-        for app in allCases {
-            if app == .finder || app.installedApplicationURL != nil {
-                result.append(app)
-            }
-        }
-        return result
     }
 }

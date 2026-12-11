@@ -8,16 +8,61 @@ import SwiftUI
 /// Liquid Glass is strictly reserved for the top-left floating header capsule and bottom floating composer.
 struct KotoSessionCanvasView: View {
     @Bindable var model: KotoMacWorkbenchModel
+    @State private var canvasSize: CGSize = .zero
+    @State private var bottomInsetHeight: CGFloat = 136
+
+    private var infoPanelMode: KotoProjectInfoPresentationMode {
+        KotoProjectInfoLayoutPolicy.presentationMode(
+            canvasWidth: canvasSize.width,
+            isDiffSidebarOpen: model.isDiffSidebarOpen
+        )
+    }
+
+    private var infoPanelMaxHeight: CGFloat {
+        KotoProjectInfoLayoutPolicy.maxPanelHeight(
+            canvasHeight: canvasSize.height > 0 ? canvasSize.height : 640,
+            composerReservedHeight: bottomInsetHeight
+        )
+    }
 
     var body: some View {
+        let currentInfoMode = infoPanelMode
+        let currentInfoMaxHeight = infoPanelMaxHeight
+
         ZStack(alignment: .topLeading) {
             KotoDesignTokens.Colors.canvasBackground
                 .ignoresSafeArea()
 
-            if let session = model.selectedSession {
-                sessionStream(for: session)
-            } else {
-                KotoNewSessionSurfaceView(model: model)
+            HStack(alignment: .top, spacing: 0) {
+                Group {
+                    if let session = model.selectedSession {
+                        sessionStream(for: session)
+                    } else {
+                        KotoNewSessionSurfaceView(model: model)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if model.isProjectInfoPopoverOpen && currentInfoMode == .inline {
+                    KotoProjectInfoPopoverView(
+                        model: model,
+                        mode: .inline,
+                        maxHeight: currentInfoMaxHeight
+                    )
+                    .padding(.top, KotoProjectInfoLayoutPolicy.topHeaderClearance)
+                    .padding(.trailing, 16)
+                    .padding(.bottom, KotoProjectInfoLayoutPolicy.bottomClearancePadding)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
+            }
+
+            if model.isProjectInfoPopoverOpen && currentInfoMode == .popover {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        model.closeProjectInfoPopover()
+                    }
             }
 
             topLeftFloatingHeader
@@ -25,36 +70,55 @@ struct KotoSessionCanvasView: View {
                 .padding(.leading, 16)
                 .padding(.trailing, 16)
 
-            if model.isProjectInfoPopoverOpen {
+            if model.isProjectInfoPopoverOpen && currentInfoMode == .popover {
                 HStack {
                     Spacer(minLength: 0)
-                    KotoProjectInfoPopoverView(model: model)
+                    KotoProjectInfoPopoverView(
+                        model: model,
+                        mode: .popover,
+                        maxHeight: currentInfoMaxHeight
+                    )
                 }
-                .padding(.top, 52)
-                .padding(.trailing, 16)
-                .transition(.move(edge: .trailing).combined(with: .opacity))
-            }
-
-            if let notice = model.store.lastNotice {
-                HStack {
-                    Spacer(minLength: 0)
-                    transientNoticeToast(notice)
-                }
-                .padding(.top, model.isProjectInfoPopoverOpen ? 14 : 52)
+                .padding(.top, KotoProjectInfoLayoutPolicy.topHeaderClearance)
                 .padding(.trailing, 16)
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
+        .onGeometryChange(for: CGSize.self) { proxy in
+            proxy.size
+        } action: { newSize in
+            canvasSize = newSize
+        }
+        .modifier(
+            KotoPopoverEscapeDismissModifier(
+                isActive: model.isProjectInfoPopoverOpen
+                    && currentInfoMode == .popover
+                    && !model.isRenamingTopbarTitle
+                    && !model.isHandoffSheetPresented
+                    && model.pendingSessionDeletion == nil
+                    && model.previewingAttachment == nil,
+                onEscape: {
+                    model.closeProjectInfoPopover()
+                }
+            )
+        )
         .animation(.easeInOut(duration: 0.2), value: model.store.lastNotice)
         .animation(.easeInOut(duration: 0.2), value: model.settledUndoToast)
         .animation(.spring(response: 0.26, dampingFraction: 0.86), value: model.isProjectInfoPopoverOpen)
+        .animation(.easeInOut(duration: 0.2), value: currentInfoMode)
         .onChange(of: model.store.connectionState.isConnected) { wasConnected, isConnected in
             if !wasConnected && isConnected {
                 model.clearAttachmentLoadFailures()
             }
+            model.syncMachineMetricsSubscription()
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: KotoDesignTokens.Spacing.sm) {
+                if let notice = model.store.lastNotice {
+                    transientNoticeToast(notice)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+
                 if let toast = model.settledUndoToast {
                     settledUndoToastView(toast)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -69,6 +133,13 @@ struct KotoSessionCanvasView: View {
             .padding(.horizontal, KotoDesignTokens.Spacing.xl)
             .padding(.bottom, KotoDesignTokens.Spacing.lg)
             .padding(.top, KotoDesignTokens.Spacing.xs)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.height
+            } action: { newHeight in
+                if newHeight > 0 {
+                    bottomInsetHeight = newHeight
+                }
+            }
         }
         .sheet(isPresented: $model.isHandoffSheetPresented, onDismiss: {
             model.handoffSourceSessionId = nil
@@ -1143,5 +1214,50 @@ private struct KotoAttachmentPreviewSheet: View {
                 .padding(.horizontal, KotoDesignTokens.Spacing.lg)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct KotoPopoverEscapeDismissModifier: ViewModifier {
+    let isActive: Bool
+    let onEscape: @MainActor () -> Void
+
+    @State private var monitorToken: Any?
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                updateMonitor(active: isActive)
+            }
+            .onChange(of: isActive) { _, active in
+                updateMonitor(active: active)
+            }
+            .onDisappear {
+                removeMonitor()
+            }
+    }
+
+    @MainActor
+    private func updateMonitor(active: Bool) {
+        if active {
+            guard monitorToken == nil else { return }
+            let handler = onEscape
+            monitorToken = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                guard event.keyCode == 53 else { return event }
+                MainActor.assumeIsolated {
+                    handler()
+                }
+                return nil
+            }
+        } else {
+            removeMonitor()
+        }
+    }
+
+    @MainActor
+    private func removeMonitor() {
+        if let token = monitorToken {
+            NSEvent.removeMonitor(token)
+            monitorToken = nil
+        }
     }
 }

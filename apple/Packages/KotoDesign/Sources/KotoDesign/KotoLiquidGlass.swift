@@ -26,10 +26,28 @@ public extension View {
             .glassEffect(interactive ? .regular.interactive() : .regular, in: Capsule())
     }
 
-    /// Applies native Liquid Glass to a floating popover shell (e.g. Project & Session Info Popover).
-    func kotoFloatingPopoverGlass(cornerRadius: CGFloat = KotoDesignTokens.Radius.pill) -> some View {
-        self
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    /// Applies macOS 26 HIG-calibrated restrained system material (`.regularMaterial` + 0.5pt semantic border)
+    /// for multi-row floating info popovers. Explicitly avoids high-refraction `.glassEffect`.
+    func kotoInfoPopoverSurface(cornerRadius: CGFloat = KotoDesignTokens.Radius.xl) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        return self
+            .background(.regularMaterial, in: shape)
+            .overlay(
+                shape.strokeBorder(KotoDesignTokens.Colors.borderSubtle.opacity(0.85), lineWidth: 0.5)
+            )
+            .shadow(color: Color.black.opacity(0.14), radius: 18, x: 0, y: 8)
+    }
+
+    /// Applies macOS 26 HIG-calibrated quiet solid floating card styling (solid surface + 0.5pt semantic border
+    /// + subtle shadow) for wide-screen inline docked info panels that sit beside the conversation stream.
+    func kotoInfoInlineCardSurface(cornerRadius: CGFloat = KotoDesignTokens.Radius.xl) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        return self
+            .background(KotoDesignTokens.Colors.cardSelected, in: shape)
+            .overlay(
+                shape.strokeBorder(KotoDesignTokens.Colors.borderSubtle.opacity(0.9), lineWidth: 0.5)
+            )
+            .shadow(color: Color.black.opacity(0.06), radius: 10, x: 0, y: 4)
     }
 }
 

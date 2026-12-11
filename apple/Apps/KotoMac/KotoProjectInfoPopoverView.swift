@@ -3,157 +3,218 @@ import KotoDesign
 import KotoProtocol
 import SwiftUI
 
-/// Floating Liquid Glass Project & Session Info Popover (docs/spec/koto-v1.md §5.1, §5.3).
+/// Compact, adaptive Project & Session Info panel aligned with T3 Code's `ThreadDetailsCard`
+/// and macOS 26 HIG material layering (docs/spec/koto-v1.md §5.1, §5.3 & ADR-0006).
 ///
-/// Sits strictly on the floating functional layer (`kotoFloatingPopoverGlass`) above the
-/// solid session canvas, with rounded surface cards and generous whitespace instead of
-/// harsh horizontal dividers.
+/// - Narrow `284pt` single-layer container with `32pt` transparent flat rows (hover-only fill).
+/// - Strictly 4 focused groups: Environment & Actions, Git & Changes, Capability-Gated Context, Machine Performance.
+/// - Wide screen (no Diff sidebar): quiet solid inline floating card (`kotoInfoInlineCardSurface`).
+/// - Narrow screen or Diff sidebar open: restrained `.regularMaterial` popover (`kotoInfoPopoverSurface`).
 struct KotoProjectInfoPopoverView: View {
     @Bindable var model: KotoMacWorkbenchModel
+    let mode: KotoProjectInfoPresentationMode
+    let maxHeight: CGFloat
 
-    @State private var isAddingScript: Bool = false
-    @State private var newScriptName: String = ""
-    @State private var newScriptCommand: String = ""
-    @State private var newScriptWorkingDirectory: String = ""
-    @State private var isCreatingBranch: Bool = false
+    @State private var isBranchPanelExpanded: Bool = false
+    @State private var isCommitFormExpanded: Bool = false
     @State private var newBranchName: String = ""
-    @State private var expandedScriptResultId: String?
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.md) {
-                machineAndProjectCard
-
-                if model.selectedSession != nil {
-                    branchAndWorktreeCard
-                    commitAndPushCard
-                } else if model.selectedProject != nil {
-                    worktreesOnlyCard
-                }
-
-                if let project = model.selectedProject {
-                    quickScriptsCard(for: project)
-                }
-
-                let telemetry = model.activeSessionTelemetryPresentation
-                if telemetry.showsTodoSection {
-                    sessionTodoCard(telemetry)
-                }
-                if telemetry.showsContextOrQuotaSection {
-                    sessionContextQuotaCard(telemetry)
-                }
-
-                machineMetricsCard
+        ViewThatFits(in: .vertical) {
+            panelContent
+            ScrollView(.vertical, showsIndicators: false) {
+                panelContent
             }
-            .padding(KotoDesignTokens.Spacing.md)
+            .frame(maxHeight: maxHeight)
         }
-        .frame(width: 356)
-        .frame(maxHeight: 680)
-        .kotoFloatingPopoverGlass(cornerRadius: KotoDesignTokens.Radius.pill)
-        .shadow(color: Color.black.opacity(0.14), radius: 22, x: 0, y: 10)
+        .frame(width: KotoProjectInfoLayoutPolicy.panelWidth)
+        .modifier(PanelSurfaceModifier(mode: mode))
+        .onChange(of: model.selectedSession?.sessionId) { _, _ in
+            isBranchPanelExpanded = false
+            isCommitFormExpanded = false
+            newBranchName = ""
+        }
     }
 
-    // MARK: - 1. Machine Status, External Editor & Handoff
+    private var panelContent: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            environmentGroup
 
-    private var machineAndProjectCard: some View {
-        popoverCard {
-            VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
-                HStack(spacing: KotoDesignTokens.Spacing.sm) {
-                    Circle()
-                        .fill(machineStatusColor)
-                        .frame(width: 8, height: 8)
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(model.store.machine?.name ?? "本机 Machine")
-                            .font(KotoDesignTokens.Typography.headerCapsuleTitle)
-                            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                            .lineLimit(1)
-
-                        Text(machineSubtitle)
-                            .font(KotoDesignTokens.Typography.caption)
-                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                            .lineLimit(1)
-                    }
-
-                    Spacer(minLength: 0)
-
-                    Text(machineStatusLabel)
-                        .font(KotoDesignTokens.Typography.caption)
-                        .foregroundStyle(machineStatusColor)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(
-                            Capsule().fill(machineStatusColor.opacity(0.12))
-                        )
-                }
-
-                if let path = model.activeWorkingDirectoryPath {
-                    Text(path)
-                        .font(KotoDesignTokens.Typography.monoCaption)
-                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-
-                HStack(spacing: KotoDesignTokens.Spacing.xs) {
-                    Menu {
-                        ForEach(model.availableExternalEditors) { editor in
-                            Button {
-                                model.openInExternalEditor(editor)
-                            } label: {
-                                Label(editor.displayName, systemImage: editor.systemImage)
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "arrow.up.forward.app")
-                                .font(.system(size: 11, weight: .semibold))
-                            Text("外部编辑器打开")
-                                .font(KotoDesignTokens.Typography.caption)
-                        }
-                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(
-                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                                .fill(KotoDesignTokens.Colors.surfaceElevated)
-                        )
-                    }
-                    .menuStyle(.borderlessButton)
-                    .disabled(model.activeWorkingDirectoryPath == nil)
-                    .kotoPointerCursor(model.activeWorkingDirectoryPath != nil)
-
-                    if model.selectedSession != nil {
-                        Button {
-                            model.isProjectInfoPopoverOpen = false
-                            model.presentHandoffSheet()
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "arrow.triangle.swap")
-                                    .font(.system(size: 11, weight: .semibold))
-                                Text("跨 Harness Handoff")
-                                    .font(KotoDesignTokens.Typography.caption)
-                            }
-                            .foregroundStyle(
-                                model.store.isReadOnly
-                                    ? KotoDesignTokens.Colors.textTertiary
-                                    : KotoDesignTokens.Colors.textPrimary
-                            )
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(
-                                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                                    .fill(KotoDesignTokens.Colors.surfaceElevated)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(model.store.isReadOnly)
-                        .kotoPointerCursor(!model.store.isReadOnly)
-                    }
-
-                    Spacer(minLength: 0)
-                }
+            if model.selectedSession != nil {
+                groupDivider
+                gitAndChangesGroup
             }
+
+            if model.selectedSession != nil,
+               let contextUsage = model.activeSessionTelemetryPresentation.contextUsage {
+                groupDivider
+                contextUsageGroup(contextUsage)
+            }
+
+            groupDivider
+            machinePerformanceGroup
+        }
+        .padding(.vertical, 8)
+        .padding(.horizontal, 8)
+    }
+
+    private var groupDivider: some View {
+        Rectangle()
+            .fill(KotoDesignTokens.Colors.borderSubtle.opacity(0.65))
+            .frame(height: 0.5)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 6)
+    }
+
+    // MARK: - 1. Environment & Actions
+
+    private var environmentGroup: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            machineAndFinderRow
+            defaultEditorSplitRow
+
+            if model.selectedSession != nil {
+                handoffRow
+            }
+        }
+    }
+
+    private var machineAndFinderRow: some View {
+        let hasPath = model.activeWorkingDirectoryPath != nil
+        return HStack(spacing: 8) {
+            Circle()
+                .fill(machineStatusColor)
+                .frame(width: 7, height: 7)
+                .padding(.leading, 4)
+
+            Text(model.store.machine?.name ?? "本机 Machine")
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                .lineLimit(1)
+
+            Text(machineStatusLabel)
+                .font(.system(size: 11, weight: .regular))
+                .foregroundStyle(
+                    model.store.isReadOnly
+                        ? KotoDesignTokens.Colors.statusAttention
+                        : KotoDesignTokens.Colors.textTertiary
+                )
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            Button {
+                model.openInFinder()
+            } label: {
+                Image(systemName: "folder")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(
+                        hasPath
+                            ? KotoDesignTokens.Colors.textSecondary
+                            : KotoDesignTokens.Colors.textTertiary.opacity(0.5)
+                    )
+                    .frame(width: 24, height: 24)
+                    .contentShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous))
+            }
+            .buttonStyle(HoverIconButtonStyle())
+            .disabled(!hasPath)
+            .kotoPointerCursor(hasPath)
+            .help(model.activeWorkingDirectoryPath.map { "在 Finder 中打开：\($0)" } ?? "在 Finder 中打开目录")
+        }
+        .padding(.horizontal, 6)
+        .frame(height: KotoProjectInfoLayoutPolicy.rowHeight)
+    }
+
+    private var defaultEditorSplitRow: some View {
+        let hasPath = model.activeWorkingDirectoryPath != nil
+        let editor = model.defaultExternalEditor
+
+        return HStack(spacing: 0) {
+            Button {
+                model.openInDefaultExternalEditor()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: editor.systemImage)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(
+                            hasPath
+                                ? KotoDesignTokens.Colors.textSecondary
+                                : KotoDesignTokens.Colors.textTertiary.opacity(0.5)
+                        )
+                        .frame(width: 16, alignment: .center)
+
+                    Text("在 \(editor.displayName) 中打开")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(
+                            hasPath
+                                ? KotoDesignTokens.Colors.textPrimary
+                                : KotoDesignTokens.Colors.textTertiary
+                        )
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+                }
+                .padding(.leading, 8)
+                .padding(.trailing, 6)
+                .frame(maxWidth: .infinity, minHeight: KotoProjectInfoLayoutPolicy.rowHeight, maxHeight: KotoProjectInfoLayoutPolicy.rowHeight)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(FlatSplitSegmentButtonStyle(isEnabled: hasPath, roundedLeading: true))
+            .disabled(!hasPath)
+            .kotoPointerCursor(hasPath)
+
+            Rectangle()
+                .fill(KotoDesignTokens.Colors.borderSubtle.opacity(0.75))
+                .frame(width: 0.5, height: 14)
+
+            Menu {
+                ForEach(model.availableExternalEditors) { item in
+                    Button {
+                        model.selectAndOpenExternalEditor(item)
+                    } label: {
+                        if item == editor {
+                            Label(item.displayName, systemImage: "checkmark")
+                        } else {
+                            Text(item.displayName)
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(
+                        hasPath
+                            ? KotoDesignTokens.Colors.textSecondary
+                            : KotoDesignTokens.Colors.textTertiary.opacity(0.5)
+                    )
+                    .frame(width: 28, height: KotoProjectInfoLayoutPolicy.rowHeight)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .disabled(!hasPath)
+            .kotoPointerCursor(hasPath)
+            .help("切换默认外部编辑器")
+        }
+        .frame(height: KotoProjectInfoLayoutPolicy.rowHeight)
+    }
+
+    private var handoffRow: some View {
+        let isEnabled = !model.store.isReadOnly
+        return FlatInfoActionRow(
+            icon: "arrow.triangle.swap",
+            title: "跨 Harness Handoff",
+            isEnabled: isEnabled
+        ) {
+            Image(systemName: "chevron.right")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+        } action: {
+            if mode == .popover {
+                model.closeProjectInfoPopover()
+            }
+            model.presentHandoffSheet()
         }
     }
 
@@ -184,305 +245,324 @@ struct KotoProjectInfoPopoverView: View {
         }
     }
 
-    private var machineSubtitle: String {
-        guard let machine = model.store.machine else {
-            return "等待回环连接"
-        }
-        let ceiling: String
-        switch machine.localCeiling {
-        case .contextOnly: ceiling = "context-only"
-        case .readOnly: ceiling = "read-only"
-        case .approveRequired: ceiling = "approve-required"
-        case .autoDispatch: ceiling = "auto-dispatch"
-        case .unknown(let raw): ceiling = raw
-        }
-        return "\(machine.platform) · \(machine.arch) · 上限 \(ceiling)"
-    }
+    // MARK: - 2. Git & Changes (Existing Session Only)
 
-    // MARK: - 2. Branch & Managed Worktree Switching
-
-    private var branchAndWorktreeCard: some View {
-        popoverCard {
-            VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
-                HStack {
-                    sectionHeader("分支与受管 Worktree", icon: "arrow.triangle.branch")
-                    Spacer(minLength: 0)
-                    if model.isSwitchingBranch {
-                        ProgressView()
-                            .controlSize(.mini)
-                    } else if let session = model.selectedSession, let branch = session.branch {
-                        Text(branch)
-                            .font(KotoDesignTokens.Typography.monoCaption)
-                            .foregroundStyle(KotoDesignTokens.accentColor)
-                            .lineLimit(1)
-                    }
-                }
-
-                if let branchesResult = model.selectedProjectBranches, branchesResult.isGitRepository {
-                    let localBranches = branchesResult.branches.filter { !$0.isRemote }
-                    HStack(spacing: KotoDesignTokens.Spacing.xs) {
-                        Menu {
-                            ForEach(localBranches, id: \.name) { branch in
-                                Button {
-                                    model.checkoutBranch(branch.name, createBranch: false)
-                                } label: {
-                                    HStack {
-                                        Text(branch.name)
-                                        if branch.name == model.selectedSession?.branch {
-                                            Image(systemName: "checkmark")
-                                        }
-                                    }
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "arrow.triangle.branch")
-                                    .font(.system(size: 10, weight: .semibold))
-                                Text("切换分支")
-                                    .font(KotoDesignTokens.Typography.caption)
-                            }
-                            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .background(
-                                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
-                                    .fill(KotoDesignTokens.Colors.surfaceElevated)
-                            )
-                        }
-                        .menuStyle(.borderlessButton)
-                        .disabled(model.store.isReadOnly || model.isSwitchingBranch || localBranches.isEmpty)
-                        .kotoPointerCursor(!(model.store.isReadOnly || model.isSwitchingBranch || localBranches.isEmpty))
-
-                        Button {
-                            isCreatingBranch.toggle()
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: isCreatingBranch ? "xmark" : "plus")
-                                    .font(.system(size: 10, weight: .semibold))
-                                Text(isCreatingBranch ? "取消" : "新建分支")
-                                    .font(KotoDesignTokens.Typography.caption)
-                            }
-                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .background(
-                                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
-                                    .fill(KotoDesignTokens.Colors.surfaceElevated)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(model.store.isReadOnly || model.isSwitchingBranch)
-                        .kotoPointerCursor(!(model.store.isReadOnly || model.isSwitchingBranch))
-
-                        Spacer(minLength: 0)
-                    }
-
-                    if isCreatingBranch {
-                        HStack(spacing: KotoDesignTokens.Spacing.xs) {
-                            TextField("新分支名称，例如 feat/ui-polish", text: $newBranchName)
-                                .textFieldStyle(.plain)
-                                .font(KotoDesignTokens.Typography.monoCaption)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .background(
-                                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
-                                        .fill(KotoDesignTokens.Colors.canvasBackground.opacity(0.85))
-                                )
-
-                            Button("创建") {
-                                let name = newBranchName.trimmingCharacters(in: .whitespacesAndNewlines)
-                                guard !name.isEmpty else { return }
-                                model.checkoutBranch(name, createBranch: true)
-                                newBranchName = ""
-                                isCreatingBranch = false
-                            }
-                            .buttonStyle(.plain)
-                            .font(KotoDesignTokens.Typography.caption)
-                            .foregroundStyle(Color.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(
-                                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
-                                    .fill(KotoDesignTokens.accentColor)
-                            )
-                            .disabled(newBranchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            .kotoPointerCursor(!newBranchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        }
-                    }
-                }
-
-                if let branchErr = model.branchSwitchErrorMessage {
-                    inlineStatusBanner(branchErr, isError: true)
-                }
-
-                worktreeListSection
-            }
-        }
-    }
-
-    private var worktreesOnlyCard: some View {
-        popoverCard {
-            VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
-                sectionHeader("受管 Worktree", icon: "square.stack.3d.up")
-                worktreeListSection
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var worktreeListSection: some View {
-        let worktrees = model.selectedProjectWorktrees
-        if worktrees.isEmpty {
-            Text("当前 Project 暂无受管 Worktree")
-                .font(KotoDesignTokens.Typography.caption)
-                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-        } else {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(worktrees, id: \.worktreeId) { wt in
-                    let isCurrent = model.selectedSession?.worktreeId == wt.worktreeId
-                    HStack(spacing: KotoDesignTokens.Spacing.xs) {
-                        Image(systemName: isCurrent ? "square.stack.3d.up.fill" : "square.stack.3d.up")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(isCurrent ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textSecondary)
-
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(wt.branch)
-                                .font(KotoDesignTokens.Typography.monoCaption)
-                                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                                .lineLimit(1)
-                            Text(wt.slug)
-                                .font(.system(size: 10))
-                                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                                .lineLimit(1)
-                        }
-
-                        Spacer(minLength: 0)
-
-                        if isCurrent {
-                            Text("当前")
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(KotoDesignTokens.accentColor)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(KotoDesignTokens.accentColor.opacity(0.12)))
-                        } else {
-                            Button("切换") {
-                                model.openOrCreateSession(in: wt)
-                            }
-                            .buttonStyle(.plain)
-                            .font(KotoDesignTokens.Typography.caption)
-                            .foregroundStyle(KotoDesignTokens.accentColor)
-                            .kotoPointerCursor()
-                        }
-
-                        Button {
-                            model.requestRemoveWorktree(wt.worktreeId, force: false)
-                        } label: {
-                            Image(systemName: "trash")
-                                .font(.system(size: 10))
-                                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(model.store.isReadOnly || model.isRemovingWorktree)
-                        .kotoPointerCursor(!(model.store.isReadOnly || model.isRemovingWorktree))
-                        .help("回收受管 Worktree")
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(
-                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                            .fill(KotoDesignTokens.Colors.surfaceElevated.opacity(isCurrent ? 0.95 : 0.6))
-                    )
-                }
-            }
-        }
-    }
-
-    // MARK: - 3. Change Stats & One-Click Commit & Push
-
-    private var commitAndPushCard: some View {
+    private var gitAndChangesGroup: some View {
         let summary = model.activeDiffSummary
         let fileCount = summary?.files.count ?? model.activeSessionDetail?.latestDiff?.files.count ?? 0
         let additions = summary?.totalAdditions ?? model.activeSessionDetail?.latestDiff?.totalAdditions ?? 0
         let deletions = summary?.totalDeletions ?? model.activeSessionDetail?.latestDiff?.totalDeletions ?? 0
+        let canCommitRowExpand = KotoProjectInfoLayoutPolicy.canExpandCommitForm(
+            changedFileCount: fileCount,
+            additions: additions,
+            deletions: deletions,
+            isReadOnly: model.store.isReadOnly
+        )
 
-        return popoverCard {
-            VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
-                HStack {
-                    sectionHeader("改动统计与一键提交", icon: "arrow.up.circle")
-                    Spacer(minLength: 0)
-                    HStack(spacing: 6) {
-                        Text("\(fileCount) 文件")
-                            .font(KotoDesignTokens.Typography.caption)
-                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                        Text("+\(additions)")
-                            .font(KotoDesignTokens.Typography.monoCaption)
-                            .foregroundStyle(KotoDesignTokens.Colors.statusOnline)
-                        Text("-\(deletions)")
-                            .font(KotoDesignTokens.Typography.monoCaption)
-                            .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
-                    }
+        return VStack(alignment: .leading, spacing: 2) {
+            branchWorktreeRow
+            if isBranchPanelExpanded {
+                branchWorktreeInlinePanel
+            }
+
+            commitRow(canExpand: canCommitRowExpand)
+            if isCommitFormExpanded && canCommitRowExpand {
+                compactCommitForm
+            } else if let statusMsg = model.commitStatusMessage {
+                inlineFeedbackText(statusMsg, isError: false)
+            }
+
+            changesStatsRow(fileCount: fileCount, additions: additions, deletions: deletions)
+        }
+    }
+
+    private var branchWorktreeRow: some View {
+        let isWorktree = model.selectedSessionWorktree != nil
+        let branchTitle = model.selectedSession?.branch ?? "无 Git 分支"
+        return FlatInfoActionRow(
+            icon: isWorktree ? "square.stack.3d.up" : "arrow.triangle.branch",
+            title: branchTitle,
+            isMonospacedTitle: model.selectedSession?.branch != nil,
+            isEnabled: true
+        ) {
+            HStack(spacing: 6) {
+                if isWorktree {
+                    Text("Worktree")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(KotoDesignTokens.accentColor)
                 }
-
-                TextField("提交说明，例如 feat: refine popover actions", text: $model.commitMessageDraft)
-                    .textFieldStyle(.plain)
-                    .font(KotoDesignTokens.Typography.caption)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 7)
-                    .background(
-                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                            .fill(KotoDesignTokens.Colors.canvasBackground.opacity(0.85))
-                    )
-                    .disabled(model.store.isReadOnly || model.isCommittingAndPushing)
-
-                HStack(spacing: KotoDesignTokens.Spacing.md) {
-                    Toggle("暂存全部", isOn: $model.commitStageAll)
-                        .toggleStyle(.checkbox)
-                        .font(KotoDesignTokens.Typography.caption)
-                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-
-                    Toggle("自动 Push", isOn: $model.commitShouldPush)
-                        .toggleStyle(.checkbox)
-                        .font(KotoDesignTokens.Typography.caption)
-                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-
-                    Spacer(minLength: 0)
-
-                    Button {
-                        model.submitCommitAndPush()
-                    } label: {
-                        HStack(spacing: 5) {
-                            if model.isCommittingAndPushing {
-                                ProgressView()
-                                    .controlSize(.mini)
-                            } else {
-                                Image(systemName: model.commitShouldPush ? "arrow.up.circle.fill" : "checkmark.circle.fill")
-                                    .font(.system(size: 11, weight: .semibold))
-                            }
-                            Text(model.commitShouldPush ? "Commit & Push" : "Commit")
-                                .font(KotoDesignTokens.Typography.caption)
-                        }
-                        .foregroundStyle(Color.white)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .background(
-                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                                .fill(canCommitAndPush ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textTertiary.opacity(0.4))
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!canCommitAndPush)
-                    .kotoPointerCursor(canCommitAndPush)
-                }
-
-                if let statusMsg = model.commitStatusMessage {
-                    inlineStatusBanner(statusMsg, isError: false)
-                }
-                if let errMsg = model.commitErrorMessage {
-                    inlineStatusBanner(errMsg, isError: true)
+                if model.isSwitchingBranch {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else {
+                    Image(systemName: isBranchPanelExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                 }
             }
+        } action: {
+            withAnimation(.easeInOut(duration: 0.16)) {
+                isBranchPanelExpanded.toggle()
+            }
         }
+    }
+
+    private var branchWorktreeInlinePanel: some View {
+        let localBranches = (model.selectedProjectBranches?.branches ?? []).filter { !$0.isRemote }
+        let worktrees = model.selectedProjectWorktrees
+
+        return VStack(alignment: .leading, spacing: 6) {
+            if let branchesResult = model.selectedProjectBranches, branchesResult.isGitRepository {
+                if !localBranches.isEmpty {
+                    VStack(alignment: .leading, spacing: 1) {
+                        ForEach(localBranches.prefix(8), id: \.name) { branch in
+                            let isCurrent = branch.name == model.selectedSession?.branch
+                            Button {
+                                guard !isCurrent else { return }
+                                model.checkoutBranch(branch.name, createBranch: false)
+                                withAnimation(.easeInOut(duration: 0.16)) {
+                                    isBranchPanelExpanded = false
+                                }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: isCurrent ? "checkmark" : "arrow.triangle.branch")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(
+                                            isCurrent
+                                                ? KotoDesignTokens.accentColor
+                                                : KotoDesignTokens.Colors.textTertiary
+                                        )
+                                        .frame(width: 12)
+                                    Text(branch.name)
+                                        .font(KotoDesignTokens.Typography.monoCaption)
+                                        .foregroundStyle(
+                                            isCurrent
+                                                ? KotoDesignTokens.Colors.textPrimary
+                                                : KotoDesignTokens.Colors.textSecondary
+                                        )
+                                        .lineLimit(1)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 6)
+                                .frame(height: 24)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(FlatRowButtonStyle(isEnabled: !model.store.isReadOnly && !model.isSwitchingBranch))
+                            .disabled(model.store.isReadOnly || model.isSwitchingBranch)
+                            .kotoPointerCursor(!model.store.isReadOnly && !model.isSwitchingBranch && !isCurrent)
+                        }
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    TextField("新建分支名…", text: $newBranchName)
+                        .textFieldStyle(.plain)
+                        .font(KotoDesignTokens.Typography.monoCaption)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                                .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
+                        )
+                        .disabled(model.store.isReadOnly || model.isSwitchingBranch)
+                        .onSubmit {
+                            createNewBranchIfValid()
+                        }
+
+                    Button("新建") {
+                        createNewBranchIfValid()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                            .fill(canCreateNewBranch ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textTertiary.opacity(0.35))
+                    )
+                    .disabled(!canCreateNewBranch)
+                    .kotoPointerCursor(canCreateNewBranch)
+                }
+            } else {
+                Text("当前目录不是 Git 仓库")
+                    .font(.system(size: 11))
+                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    .padding(.horizontal, 6)
+            }
+
+            if !worktrees.isEmpty {
+                Rectangle()
+                    .fill(KotoDesignTokens.Colors.borderSubtle.opacity(0.55))
+                    .frame(height: 0.5)
+                    .padding(.vertical, 2)
+
+                Text("受管 Worktree")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    .padding(.horizontal, 6)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(worktrees, id: \.worktreeId) { wt in
+                        let isCurrent = model.selectedSession?.worktreeId == wt.worktreeId
+                        HStack(spacing: 6) {
+                            Image(systemName: isCurrent ? "square.stack.3d.up.fill" : "square.stack.3d.up")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(isCurrent ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textTertiary)
+                                .frame(width: 12)
+
+                            Text(wt.branch)
+                                .font(KotoDesignTokens.Typography.monoCaption)
+                                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                                .lineLimit(1)
+
+                            Spacer(minLength: 0)
+
+                            if isCurrent {
+                                Text("当前")
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(KotoDesignTokens.accentColor)
+                            } else {
+                                Button("切换") {
+                                    model.openOrCreateSession(in: wt)
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(KotoDesignTokens.accentColor)
+                                .kotoPointerCursor()
+                            }
+
+                            Button {
+                                model.requestRemoveWorktree(wt.worktreeId, force: false)
+                            } label: {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                                    .frame(width: 18, height: 18)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(model.store.isReadOnly || model.isRemovingWorktree)
+                            .kotoPointerCursor(!(model.store.isReadOnly || model.isRemovingWorktree))
+                            .help("回收受管 Worktree")
+                        }
+                        .padding(.horizontal, 6)
+                        .frame(height: 24)
+                    }
+                }
+            }
+
+            if let branchErr = model.branchSwitchErrorMessage {
+                inlineFeedbackText(branchErr, isError: true)
+            }
+        }
+        .padding(.leading, 18)
+        .padding(.trailing, 6)
+        .padding(.vertical, 6)
+    }
+
+    private var canCreateNewBranch: Bool {
+        !model.store.isReadOnly
+            && !model.isSwitchingBranch
+            && !newBranchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func createNewBranchIfValid() {
+        let name = newBranchName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !model.store.isReadOnly, !model.isSwitchingBranch else { return }
+        model.checkoutBranch(name, createBranch: true)
+        newBranchName = ""
+        withAnimation(.easeInOut(duration: 0.16)) {
+            isBranchPanelExpanded = false
+        }
+    }
+
+    private func commitRow(canExpand: Bool) -> some View {
+        FlatInfoActionRow(
+            icon: "arrow.up.circle",
+            title: "提交",
+            isEnabled: canExpand
+        ) {
+            if !canExpand {
+                Text(model.store.isReadOnly ? "离线只读" : "无改动")
+                    .font(.system(size: 11))
+                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+            } else {
+                Image(systemName: isCommitFormExpanded ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+            }
+        } action: {
+            withAnimation(.easeInOut(duration: 0.16)) {
+                isCommitFormExpanded.toggle()
+            }
+        }
+    }
+
+    private var compactCommitForm: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            TextField("提交说明…", text: $model.commitMessageDraft)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                        .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
+                )
+                .disabled(model.store.isReadOnly || model.isCommittingAndPushing)
+                .onSubmit {
+                    if canCommitAndPush {
+                        model.submitCommitAndPush()
+                    }
+                }
+
+            HStack(spacing: 8) {
+                Toggle("全部", isOn: $model.commitStageAll)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 11))
+                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+
+                Toggle("Push", isOn: $model.commitShouldPush)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 11))
+                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+
+                Spacer(minLength: 0)
+
+                Button {
+                    model.submitCommitAndPush()
+                } label: {
+                    HStack(spacing: 4) {
+                        if model.isCommittingAndPushing {
+                            ProgressView()
+                                .controlSize(.mini)
+                        }
+                        Text(model.commitShouldPush ? "提交并推送" : "提交")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                            .fill(canCommitAndPush ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textTertiary.opacity(0.35))
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(!canCommitAndPush)
+                .kotoPointerCursor(canCommitAndPush)
+            }
+
+            if let statusMsg = model.commitStatusMessage {
+                inlineFeedbackText(statusMsg, isError: false)
+            }
+            if let errMsg = model.commitErrorMessage {
+                inlineFeedbackText(errMsg, isError: true)
+            }
+        }
+        .padding(.leading, 18)
+        .padding(.trailing, 6)
+        .padding(.vertical, 6)
     }
 
     private var canCommitAndPush: Bool {
@@ -491,446 +571,323 @@ struct KotoProjectInfoPopoverView: View {
             && !model.commitMessageDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    // MARK: - 4. Project Custom Quick Scripts
-
-    private func quickScriptsCard(for project: KotoProject) -> some View {
-        let scripts = project.quickScripts ?? []
-        return popoverCard {
-            VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
-                HStack {
-                    sectionHeader("项目快捷脚本", icon: "bolt.horizontal")
-                    Spacer(minLength: 0)
-                    Button {
-                        isAddingScript.toggle()
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: isAddingScript ? "xmark" : "plus")
-                                .font(.system(size: 10, weight: .semibold))
-                            Text(isAddingScript ? "收起" : "添加")
-                                .font(KotoDesignTokens.Typography.caption)
-                        }
-                        .foregroundStyle(KotoDesignTokens.accentColor)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(model.store.isReadOnly)
-                    .kotoPointerCursor(!model.store.isReadOnly)
-                }
-
-                if isAddingScript {
-                    VStack(alignment: .leading, spacing: 6) {
-                        TextField("名称，例如 运行测试", text: $newScriptName)
-                            .textFieldStyle(.plain)
-                            .font(KotoDesignTokens.Typography.caption)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(
-                                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
-                                    .fill(KotoDesignTokens.Colors.canvasBackground.opacity(0.85))
-                            )
-
-                        TextField("命令，例如 pnpm test", text: $newScriptCommand)
-                            .textFieldStyle(.plain)
-                            .font(KotoDesignTokens.Typography.monoCaption)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(
-                                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
-                                    .fill(KotoDesignTokens.Colors.canvasBackground.opacity(0.85))
-                            )
-
-                        TextField("可选相对子目录，例如 packages/protocol", text: $newScriptWorkingDirectory)
-                            .textFieldStyle(.plain)
-                            .font(KotoDesignTokens.Typography.monoCaption)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(
-                                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
-                                    .fill(KotoDesignTokens.Colors.canvasBackground.opacity(0.85))
-                            )
-
-                        HStack {
-                            Spacer(minLength: 0)
-                            Button("保存脚本") {
-                                model.addQuickScript(
-                                    name: newScriptName,
-                                    command: newScriptCommand,
-                                    workingDirectory: newScriptWorkingDirectory
-                                )
-                                newScriptName = ""
-                                newScriptCommand = ""
-                                newScriptWorkingDirectory = ""
-                                isAddingScript = false
-                            }
-                            .buttonStyle(.plain)
-                            .font(KotoDesignTokens.Typography.caption)
-                            .foregroundStyle(Color.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(
-                                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
-                                    .fill(KotoDesignTokens.accentColor)
-                            )
-                            .disabled(
-                                newScriptName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                    || newScriptCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                    || model.isUpdatingQuickScripts
-                            )
-                            .kotoPointerCursor(
-                                !(newScriptName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                    || newScriptCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                    || model.isUpdatingQuickScripts)
-                            )
-                        }
-                    }
-                    .padding(8)
-                    .background(
-                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                            .fill(KotoDesignTokens.Colors.surfaceElevated.opacity(0.75))
-                    )
-                }
-
-                if scripts.isEmpty {
-                    Text("尚未配置快捷脚本，可添加常用构建/测试命令一键执行")
-                        .font(KotoDesignTokens.Typography.caption)
-                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+    private func changesStatsRow(fileCount: Int, additions: Int, deletions: Int) -> some View {
+        let hasChanges = fileCount > 0 || additions > 0 || deletions > 0
+        return FlatInfoActionRow(
+            icon: "plusminus",
+            title: fileCount > 0 ? "改动 · \(fileCount)" : "改动",
+            isEnabled: true
+        ) {
+            HStack(spacing: 5) {
+                if hasChanges {
+                    Text("+\(additions)")
+                        .font(KotoDesignTokens.Typography.monoCaption)
+                        .foregroundStyle(KotoDesignTokens.Colors.statusOnline)
+                    Text("-\(deletions)")
+                        .font(KotoDesignTokens.Typography.monoCaption)
+                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
                 } else {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(scripts, id: \.scriptId) { script in
-                            quickScriptRow(script)
-                        }
-                    }
+                    Text("+0 -0")
+                        .font(KotoDesignTokens.Typography.monoCaption)
+                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                 }
-
-                if let err = model.scriptErrorMessage {
-                    inlineStatusBanner(err, isError: true)
-                }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
             }
+        } action: {
+            model.openDiffSidebar()
         }
+        .help("打开右侧 Diff 审阅岛")
     }
 
-    private func quickScriptRow(_ script: KotoProjectQuickScript) -> some View {
-        let isRunning = model.runningScriptIds.contains(script.scriptId)
-        let lastResult = model.lastScriptRunResultByScriptId[script.scriptId]
-        let isExpanded = expandedScriptResultId == script.scriptId
+    // MARK: - 3. Capability-Gated Context Bar
 
-        return VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: KotoDesignTokens.Spacing.xs) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(script.name)
-                        .font(KotoDesignTokens.Typography.caption)
-                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                        .lineLimit(1)
-                    Text(script.command)
-                        .font(KotoDesignTokens.Typography.monoCaption)
-                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                        .lineLimit(1)
-                }
+    private func contextUsageGroup(_ usage: KotoContextUsagePresentation) -> some View {
+        let fraction = usage.usedFraction ?? 0
+        let valueLabel: String
+        if let pct = usage.usedFraction {
+            valueLabel = "\(Int((pct * 100).rounded()))%"
+        } else {
+            valueLabel = KotoSessionTelemetryPresentation.formatTokenCount(usage.totalTokens)
+        }
 
-                Spacer(minLength: 0)
+        return HStack(spacing: 8) {
+            Text("上下文")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                .frame(width: 42, alignment: .leading)
 
-                if let lastResult {
-                    Button {
-                        expandedScriptResultId = isExpanded ? nil : script.scriptId
-                    } label: {
-                        let ok = lastResult.exitCode == 0 && !lastResult.timedOut
-                        Text(lastResult.timedOut ? "超时" : (ok ? "0 · \(lastResult.durationMs)ms" : "退出 \(lastResult.exitCode ?? -1)"))
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(ok ? KotoDesignTokens.Colors.statusOnline : KotoDesignTokens.Colors.statusDanger)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(
-                                Capsule().fill((ok ? KotoDesignTokens.Colors.statusOnline : KotoDesignTokens.Colors.statusDanger).opacity(0.12))
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .kotoPointerCursor()
-                }
+            CompactMetricBar(
+                fraction: fraction,
+                tint: fraction > 0.85 ? KotoDesignTokens.Colors.statusAttention : KotoDesignTokens.accentColor
+            )
 
-                Button {
-                    expandedScriptResultId = script.scriptId
-                    model.runQuickScript(script)
-                } label: {
-                    if isRunning {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .frame(width: 18, height: 18)
-                    } else {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(KotoDesignTokens.accentColor)
-                            .frame(width: 22, height: 22)
-                            .background(Circle().fill(KotoDesignTokens.accentColor.opacity(0.14)))
-                    }
-                }
-                .buttonStyle(.plain)
-                .disabled(model.store.isReadOnly || isRunning)
-                .kotoPointerCursor(!(model.store.isReadOnly || isRunning))
-                .help("执行脚本 \(script.name)")
-
-                Button {
-                    model.removeQuickScript(scriptId: script.scriptId)
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 10))
-                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                }
-                .buttonStyle(.plain)
-                .disabled(model.store.isReadOnly || model.isUpdatingQuickScripts)
-                .kotoPointerCursor(!(model.store.isReadOnly || model.isUpdatingQuickScripts))
-            }
-
-            if isExpanded, let lastResult {
-                let output = [lastResult.stdout, lastResult.stderr]
-                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty }
-                    .joined(separator: "\n")
-                if !output.isEmpty {
-                    Text(output)
-                        .font(KotoDesignTokens.Typography.monoCaption)
-                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                        .lineLimit(8)
-                        .textSelection(.enabled)
-                        .padding(7)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
-                                .fill(KotoDesignTokens.Colors.codeBlockBackground)
-                        )
-                }
-            }
+            Text(valueLabel)
+                .font(KotoDesignTokens.Typography.monoCaption)
+                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                .frame(minWidth: 38, alignment: .trailing)
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                .fill(KotoDesignTokens.Colors.surfaceElevated.opacity(0.65))
-        )
+        .frame(height: KotoProjectInfoLayoutPolicy.rowHeight)
+        .help(usage.summaryText)
     }
 
-    // MARK: - 5. Capability-Gated Session Todo & Context/Quota
+    // MARK: - 4. Compact Machine Performance Bars
 
-    private func sessionTodoCard(_ telemetry: KotoSessionTelemetryPresentation) -> some View {
-        popoverCard {
-            VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
-                HStack {
-                    sectionHeader("会话 Todo", icon: "checklist")
-                    Spacer(minLength: 0)
-                    Text("\(telemetry.completedTodoCount) / \(telemetry.todoSteps.count)")
-                        .font(KotoDesignTokens.Typography.monoCaption)
-                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                }
-
-                if let explanation = telemetry.todoExplanation, !explanation.isEmpty {
-                    Text(explanation)
-                        .font(KotoDesignTokens.Typography.caption)
-                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                }
-
-                VStack(alignment: .leading, spacing: 5) {
-                    ForEach(Array(telemetry.todoSteps.enumerated()), id: \.offset) { _, step in
-                        HStack(alignment: .top, spacing: 7) {
-                            Image(systemName: planStepIcon(step.status))
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(planStepColor(step.status))
-                                .padding(.top, 1)
-
-                            Text(step.step)
-                                .font(KotoDesignTokens.Typography.caption)
-                                .foregroundStyle(
-                                    step.status == .completed
-                                        ? KotoDesignTokens.Colors.textTertiary
-                                        : KotoDesignTokens.Colors.textPrimary
-                                )
-                                .strikethrough(step.status == .completed)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func planStepIcon(_ status: KotoPlanStepStatus) -> String {
-        switch status {
-        case .completed: return "checkmark.circle.fill"
-        case .inProgress: return "circle.inset.filled"
-        case .pending, .unknown: return "circle"
-        }
-    }
-
-    private func planStepColor(_ status: KotoPlanStepStatus) -> Color {
-        switch status {
-        case .completed: return KotoDesignTokens.Colors.statusOnline
-        case .inProgress: return KotoDesignTokens.accentColor
-        case .pending, .unknown: return KotoDesignTokens.Colors.textTertiary
-        }
-    }
-
-    private func sessionContextQuotaCard(_ telemetry: KotoSessionTelemetryPresentation) -> some View {
-        popoverCard {
-            VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
-                sectionHeader("上下文与配额", icon: "gauge.with.dots.needle.33percent")
-
-                if let usage = telemetry.contextUsage {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text("上下文窗口")
-                                .font(KotoDesignTokens.Typography.caption)
-                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                            Spacer(minLength: 0)
-                            Text(usage.summaryText)
-                                .font(KotoDesignTokens.Typography.monoCaption)
-                                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                        }
-                        if let fraction = usage.usedFraction {
-                            ProgressView(value: fraction)
-                                .tint(fraction > 0.85 ? KotoDesignTokens.Colors.statusAttention : KotoDesignTokens.accentColor)
-                        }
-                    }
-                }
-
-                if let quota = telemetry.quota {
-                    if let primary = quota.primary {
-                        quotaProgressRow(
-                            title: quota.limitName ?? "主窗口配额",
-                            percent: primary.usedPercent
-                        )
-                    }
-                    if let secondary = quota.secondary {
-                        quotaProgressRow(
-                            title: "次窗口配额",
-                            percent: secondary.usedPercent
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    private func quotaProgressRow(title: String, percent: Double) -> some View {
-        let clamped = min(100, max(0, percent))
-        return percentProgressRow(
-            title: title,
-            detail: String(format: "%.0f%%", clamped),
-            percent: clamped
-        )
-    }
-
-    // MARK: - 6. Toggleable Machine CPU / Memory / Disk Live Monitor
-
-    private var machineMetricsCard: some View {
+    private var machinePerformanceGroup: some View {
         let isEnabled = Binding(
-            get: { model.store.wantsMachineMetricsSubscribed },
-            set: { model.setMachineMetricsEnabled($0) }
+            get: { model.isMachineMetricsMonitoringEnabled },
+            set: { model.setMachineMetricsMonitoringEnabled($0) }
         )
 
-        return popoverCard {
-            VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
-                HStack {
-                    sectionHeader("本机性能监控", icon: "cpu")
-                    Spacer(minLength: 0)
-                    Toggle("", isOn: isEnabled)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.mini)
-                        .disabled(model.store.isReadOnly || model.isTogglingMachineMetrics)
-                }
-
-                if model.store.wantsMachineMetricsSubscribed {
-                    if let metrics = model.store.machineMetrics {
-                        VStack(alignment: .leading, spacing: 8) {
-                            metricBarRow(
-                                label: "CPU (\(metrics.cpuCoreCount) 核)",
-                                detail: String(format: "%.1f%%", metrics.cpuUsagePercent),
-                                percent: metrics.cpuUsagePercent
-                            )
-                            metricBarRow(
-                                label: "内存",
-                                detail: "\(KotoMetricsByteFormatter.format(bytes: metrics.memoryUsedBytes)) / \(KotoMetricsByteFormatter.format(bytes: metrics.memoryTotalBytes))",
-                                percent: metrics.memoryUsagePercent
-                            )
-                            metricBarRow(
-                                label: "磁盘 (\(metrics.diskMountPath))",
-                                detail: "\(KotoMetricsByteFormatter.format(bytes: metrics.diskUsedBytes)) / \(KotoMetricsByteFormatter.format(bytes: metrics.diskTotalBytes))",
-                                percent: metrics.diskUsagePercent
-                            )
-                        }
-                    } else {
-                        HStack(spacing: 6) {
-                            ProgressView()
-                                .controlSize(.mini)
-                            Text("正在订阅 2.5s 实时性能流…")
-                                .font(KotoDesignTokens.Typography.caption)
-                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                        }
-                    }
-                } else {
-                    Text("已关闭，无订阅时本机 Machine 零采样开销")
-                        .font(KotoDesignTokens.Typography.caption)
-                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                }
-
-                if let err = model.metricsErrorMessage {
-                    inlineStatusBanner(err, isError: true)
-                }
-            }
-        }
-    }
-
-    private func metricBarRow(label: String, detail: String, percent: Double) -> some View {
-        percentProgressRow(title: label, detail: detail, percent: percent)
-    }
-
-    private func percentProgressRow(title: String, detail: String, percent: Double) -> some View {
-        let clamped = min(100, max(0, percent))
         return VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(title)
-                    .font(KotoDesignTokens.Typography.caption)
+            HStack(spacing: 6) {
+                Text("本机性能")
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+
                 Spacer(minLength: 0)
-                Text(detail)
-                    .font(KotoDesignTokens.Typography.monoCaption)
-                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+
+                Toggle("", isOn: isEnabled)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .disabled(model.isTogglingMachineMetrics)
             }
-            ProgressView(value: clamped / 100.0)
-                .tint(clamped > 85 ? KotoDesignTokens.Colors.statusAttention : KotoDesignTokens.accentColor)
-        }
-    }
-
-    // MARK: - Shared Card & Banner Chrome
-
-    private func popoverCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        content()
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                    .fill(KotoDesignTokens.Colors.surfaceSubtle.opacity(0.62))
-            )
-    }
-
-    private func sectionHeader(_ title: String, icon: String) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: icon)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-            Text(title)
-                .font(KotoDesignTokens.Typography.sectionLabel)
-                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-        }
-    }
-
-    private func inlineStatusBanner(_ text: String, isError: Bool) -> some View {
-        let color = isError ? KotoDesignTokens.Colors.statusDanger : KotoDesignTokens.Colors.statusOnline
-        return Text(text)
-            .font(KotoDesignTokens.Typography.caption)
-            .foregroundStyle(color)
             .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: 24)
+
+            if model.isMachineMetricsMonitoringEnabled {
+                if let metrics = model.store.machineMetrics {
+                    VStack(alignment: .leading, spacing: 2) {
+                        compactPerformanceRow(
+                            label: "CPU",
+                            percent: metrics.cpuUsagePercent,
+                            detail: "\(metrics.cpuCoreCount) 核 · \(String(format: "%.1f%%", metrics.cpuUsagePercent))"
+                        )
+                        compactPerformanceRow(
+                            label: "内存",
+                            percent: metrics.memoryUsagePercent,
+                            detail: "\(KotoMetricsByteFormatter.format(bytes: metrics.memoryUsedBytes)) / \(KotoMetricsByteFormatter.format(bytes: metrics.memoryTotalBytes))"
+                        )
+                        compactPerformanceRow(
+                            label: "磁盘",
+                            percent: metrics.diskUsagePercent,
+                            detail: "\(metrics.diskMountPath) · \(KotoMetricsByteFormatter.format(bytes: metrics.diskUsedBytes)) / \(KotoMetricsByteFormatter.format(bytes: metrics.diskTotalBytes))"
+                        )
+                    }
+                } else if model.store.isReadOnly {
+                    Text("离线只读，暂不可采样")
+                        .font(.system(size: 11))
+                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                        .padding(.horizontal, 8)
+                        .frame(height: 22, alignment: .leading)
+                } else {
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text("正在采样…")
+                            .font(.system(size: 11))
+                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 22, alignment: .leading)
+                }
+            } else {
+                Text("已关闭（零采样开销）")
+                    .font(.system(size: 11))
+                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    .padding(.horizontal, 8)
+                    .frame(height: 22, alignment: .leading)
+            }
+
+            if let err = model.metricsErrorMessage {
+                inlineFeedbackText(err, isError: true)
+                    .padding(.horizontal, 8)
+            }
+        }
+    }
+
+    private func compactPerformanceRow(label: String, percent: Double, detail: String) -> some View {
+        let clamped = min(100, max(0, percent))
+        return HStack(spacing: 8) {
+            Text(label)
+                .font(.system(size: 11.5, weight: .regular))
+                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                .frame(width: 34, alignment: .leading)
+
+            CompactMetricBar(
+                fraction: clamped / 100.0,
+                tint: clamped > 85 ? KotoDesignTokens.Colors.statusAttention : KotoDesignTokens.accentColor
+            )
+
+            Text(String(format: "%.0f%%", clamped))
+                .font(KotoDesignTokens.Typography.monoCaption)
+                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                .frame(width: 36, alignment: .trailing)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 22)
+        .help("\(label)：\(detail)")
+    }
+
+    private func inlineFeedbackText(_ text: String, isError: Bool) -> some View {
+        Text(text)
+            .font(.system(size: 11))
+            .foregroundStyle(isError ? KotoDesignTokens.Colors.statusDanger : KotoDesignTokens.Colors.statusOnline)
+            .lineLimit(2)
+            .padding(.top, 2)
+    }
+}
+
+// MARK: - Surface & Compact Row Primitives
+
+private struct PanelSurfaceModifier: ViewModifier {
+    let mode: KotoProjectInfoPresentationMode
+
+    func body(content: Content) -> some View {
+        switch mode {
+        case .inline:
+            content.kotoInfoInlineCardSurface(cornerRadius: KotoDesignTokens.Radius.xl)
+        case .popover:
+            content.kotoInfoPopoverSurface(cornerRadius: KotoDesignTokens.Radius.xl)
+        }
+    }
+}
+
+private struct FlatInfoActionRow<Trailing: View>: View {
+    let icon: String
+    let title: String
+    var isMonospacedTitle: Bool = false
+    var isEnabled: Bool = true
+    @ViewBuilder let trailing: () -> Trailing
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(
+                        isEnabled
+                            ? KotoDesignTokens.Colors.textSecondary
+                            : KotoDesignTokens.Colors.textTertiary.opacity(0.5)
+                    )
+                    .frame(width: 16, alignment: .center)
+
+                Text(title)
+                    .font(isMonospacedTitle ? KotoDesignTokens.Typography.monoCaption : .system(size: 12.5, weight: .medium))
+                    .foregroundStyle(
+                        isEnabled
+                            ? KotoDesignTokens.Colors.textPrimary
+                            : KotoDesignTokens.Colors.textTertiary
+                    )
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                trailing()
+            }
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, minHeight: KotoProjectInfoLayoutPolicy.rowHeight, maxHeight: KotoProjectInfoLayoutPolicy.rowHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(FlatRowButtonStyle(isEnabled: isEnabled))
+        .disabled(!isEnabled)
+        .kotoPointerCursor(isEnabled)
+    }
+}
+
+private struct FlatRowButtonStyle: ButtonStyle {
+    let isEnabled: Bool
+    @State private var isHovered: Bool = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(backgroundColor(isPressed: configuration.isPressed))
+            )
+            .onHover { hovering in
+                isHovered = hovering
+            }
+    }
+
+    private func backgroundColor(isPressed: Bool) -> Color {
+        guard isEnabled else { return .clear }
+        if isPressed {
+            return KotoDesignTokens.Colors.surfaceSelected.opacity(0.85)
+        }
+        if isHovered {
+            return KotoDesignTokens.Colors.surfaceHover.opacity(0.75)
+        }
+        return .clear
+    }
+}
+
+private struct FlatSplitSegmentButtonStyle: ButtonStyle {
+    let isEnabled: Bool
+    let roundedLeading: Bool
+    @State private var isHovered: Bool = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(backgroundColor(isPressed: configuration.isPressed))
+            )
+            .onHover { hovering in
+                isHovered = hovering
+            }
+    }
+
+    private func backgroundColor(isPressed: Bool) -> Color {
+        guard isEnabled else { return .clear }
+        if isPressed {
+            return KotoDesignTokens.Colors.surfaceSelected.opacity(0.85)
+        }
+        if isHovered {
+            return KotoDesignTokens.Colors.surfaceHover.opacity(0.75)
+        }
+        return .clear
+    }
+}
+
+private struct HoverIconButtonStyle: ButtonStyle {
+    @State private var isHovered: Bool = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
             .background(
                 RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
-                    .fill(color.opacity(0.12))
+                    .fill(
+                        configuration.isPressed
+                            ? KotoDesignTokens.Colors.surfaceSelected.opacity(0.85)
+                            : (isHovered ? KotoDesignTokens.Colors.surfaceHover.opacity(0.8) : .clear)
+                    )
             )
+            .onHover { hovering in
+                isHovered = hovering
+            }
+    }
+}
+
+private struct CompactMetricBar: View {
+    let fraction: Double
+    let tint: Color
+
+    var body: some View {
+        GeometryReader { proxy in
+            let clamped = min(1.0, max(0.0, fraction))
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(KotoDesignTokens.Colors.borderSubtle.opacity(0.65))
+                Capsule()
+                    .fill(tint)
+                    .frame(width: max(clamped > 0 ? 3 : 0, proxy.size.width * clamped))
+            }
+        }
+        .frame(height: 4)
     }
 }
