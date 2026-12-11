@@ -6,10 +6,12 @@
 #   1. GET /healthz returns strictly zero-fingerprint HTTP 200 "ok".
 #   2. All external IM channels and non-loopback Hermes ports are closed/blocked (only Hub's port
 #      listens on non-loopback if configured; Hermes listens strictly on 127.0.0.1 + /run/koto/gateway.sock).
-#   3. `koto-hub doctor --json` passes inside the container.
-#   4. Real Hermes Sidecar is healthy, `koto-context` pre_llm_call and read-only Hub MCP server
+#   3. `hermes plugins validate` passes for `koto-context` and `HERMES_MANAGED_DIR/config.yaml`
+#      enforces `mcp_servers.koto_hub`, `security.allow_lazy_installs: false`, and IM channel lockdown.
+#   4. `koto-hub doctor --json` passes inside the container.
+#   5. Real Hermes Sidecar is healthy, `koto-context` pre_llm_call and read-only Hub MCP server
 #      accurately reflect an enrolled & synced Machine + Project + Coding Session.
-#   5. Live hot `koto-hub backup` + offline `koto-hub restore` (with mandatory epochId rotation)
+#   6. Live hot `koto-hub backup` + offline `koto-hub restore` (with mandatory epochId rotation)
 #      round-trip cleanly inside the container.
 
 set -euo pipefail
@@ -18,19 +20,14 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 IMAGE_TAG="${KOTO_HUB_IMAGE:-koto-hub:verify-local}"
 BUILD_IMAGE="${KOTO_HUB_BUILD:-1}"
 CONTAINER_NAME="koto-hub-verify-$$"
-WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/koto-hub-verify.XXXXXX")"
-DATA_DIR="${WORK_DIR}/data"
-BACKUP_DIR="${WORK_DIR}/backups"
+DATA_VOLUME="koto-hub-verify-data-$$"
+BACKUP_VOLUME="koto-hub-verify-backups-$$"
 
 cleanup() {
   docker rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true
-  rm -rf "${WORK_DIR}" >/dev/null 2>&1 || true
+  docker volume rm -f "${DATA_VOLUME}" "${BACKUP_VOLUME}" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
-
-mkdir -p "${DATA_DIR}/hub" "${DATA_DIR}/hermes" "${BACKUP_DIR}"
-# Make temp host bind directories writable by container non-root UID 10001 in CI runners
-chmod 0777 "${WORK_DIR}" "${DATA_DIR}" "${DATA_DIR}/hub" "${DATA_DIR}/hermes" "${BACKUP_DIR}"
 
 if [ "${BUILD_IMAGE}" = "1" ]; then
   echo "=== 1. Building All-in-One Koto Hub image (${IMAGE_TAG}) ==="
@@ -39,6 +36,18 @@ if [ "${BUILD_IMAGE}" = "1" ]; then
     -t "${IMAGE_TAG}" \
     "${REPO_ROOT}"
 fi
+
+# Use Docker named volumes initialized to non-root UID 10001:10001 (mode 0700) so Linux CI
+# never hits EPERM trying to chmod host-UID-owned bind mounts as UID 10001.
+docker volume create "${DATA_VOLUME}" >/dev/null
+docker volume create "${BACKUP_VOLUME}" >/dev/null
+docker run --rm \
+  --user "0:0" \
+  --entrypoint /bin/sh \
+  -v "${DATA_VOLUME}:/data" \
+  -v "${BACKUP_VOLUME}:/backups" \
+  "${IMAGE_TAG}" \
+  -c "chown -R 10001:10001 /data /backups && chmod 0700 /data /backups"
 
 start_hub_container() {
   docker run -d \
@@ -49,8 +58,8 @@ start_hub_container() {
     --security-opt no-new-privileges:true \
     --tmpfs /run/koto:rw,noexec,nosuid,nodev,mode=0700,uid=10001,gid=10001,size=64m \
     --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=0700,uid=10001,gid=10001,size=256m \
-    -v "${DATA_DIR}:/data" \
-    -v "${BACKUP_DIR}:/backups" \
+    -v "${DATA_VOLUME}:/data" \
+    -v "${BACKUP_VOLUME}:/backups" \
     -e KOTO_PUBLIC_URL=https://hub.verify.local \
     -e KOTO_TRUSTED_PROXIES=127.0.0.1,::1 \
     -e KOTO_HUB_HOST=127.0.0.1 \
@@ -88,12 +97,16 @@ start_hub_container
 wait_for_healthz
 echo "PASS: GET /healthz returned strictly zero-fingerprint HTTP 200 'ok'"
 
-echo "=== 3. Verifying 3-layer isolation, non-loopback port lockdown & IM channel disablement ==="
-docker exec "${CONTAINER_NAME}" /opt/koto/hermes-venv/bin/python - <<'PY'
-import os, pathlib, stat, sys
+echo "=== 3. Verifying 3-layer isolation, Hermes managed config, koto-context plugin & loopback lockdown ==="
+docker exec "${CONTAINER_NAME}" hermes plugins validate /opt/koto/hermes-plugins/koto-context
+docker exec "${CONTAINER_NAME}" hermes plugins validate /data/hermes/plugins/koto-context
+
+docker exec -i "${CONTAINER_NAME}" /opt/koto/hermes-venv/bin/python - <<'PY'
+import os, pathlib, stat, yaml
 
 # Verify non-root UID 10001
 assert os.getuid() == 10001, f"Expected UID 10001, got {os.getuid()}"
+assert os.getgid() == 10001, f"Expected GID 10001, got {os.getgid()}"
 
 # Verify /opt/koto is strictly read-only
 try:
@@ -102,20 +115,50 @@ try:
 except OSError:
     pass
 
-# Verify HERMES_MANAGED_DIR enforces allow_lazy_installs: false & disables external IM platforms
-managed_cfg = pathlib.Path("/opt/koto/hermes-managed/config.yaml").read_text(encoding="utf-8")
-assert "allow_lazy_installs: false" in managed_cfg, "allow_lazy_installs must be false"
-for platform in ("telegram:", "slack:", "discord:", "whatsapp:", "api_server:"):
-    assert platform in managed_cfg, f"Missing managed disable block for {platform}"
+# Verify /data ownership & 0700 permissions
+for d in ("/data", "/data/hub", "/data/hermes"):
+    st = pathlib.Path(d).stat()
+    assert st.st_uid == 10001, f"{d} must be owned by UID 10001, got {st.st_uid}"
+    assert (st.st_mode & 0o777) == 0o700, f"{d} must be 0700, got {oct(st.st_mode & 0o777)}"
 
-# Verify /run/koto/gateway.sock exists on tmpfs with 0700 parent
-sock_path = pathlib.Path("/run/koto/gateway.sock")
+# Verify HERMES_MANAGED_DIR enforces mcp_servers.koto_hub, allow_lazy_installs: false & disables IM channels
+managed_cfg = yaml.safe_load(
+    pathlib.Path("/opt/koto/hermes-managed/config.yaml").read_text(encoding="utf-8")
+)
+assert isinstance(managed_cfg, dict), "Managed config must parse to a YAML mapping"
+assert managed_cfg.get("security", {}).get("allow_lazy_installs") is False, (
+    "security.allow_lazy_installs must be false"
+)
+assert managed_cfg.get("webapp", {}).get("enabled") is False, "webapp.enabled must be false"
+
+mcp_koto_hub = managed_cfg.get("mcp_servers", {}).get("koto_hub")
+assert isinstance(mcp_koto_hub, dict), "Missing mcp_servers.koto_hub in managed config"
+assert mcp_koto_hub.get("url") == "${KOTO_HUB_MCP_URL}", f"Unexpected MCP URL: {mcp_koto_hub}"
+assert mcp_koto_hub.get("transport") == "streamable_http", (
+    f"Unexpected MCP transport: {mcp_koto_hub}"
+)
+
+platforms = managed_cfg.get("platforms", {})
+assert isinstance(platforms, dict) and platforms, "Missing platforms lockdown mapping"
+for required_platform in ("telegram", "slack", "discord", "whatsapp", "api_server"):
+    assert required_platform in platforms, f"Missing managed disable block for {required_platform}"
+for name, pcfg in platforms.items():
+    assert isinstance(pcfg, dict) and pcfg.get("enabled") is False, (
+        f"Platform {name} must have enabled: false in managed config"
+    )
+
+# Verify /run/koto/gateway.sock lives strictly under /run/koto tmpfs with 0700 parent
+run_dir = pathlib.Path("/run/koto")
+assert (run_dir.stat().st_mode & 0o777) == 0o700, "/run/koto must be 0700"
+sock_path = run_dir / "gateway.sock"
 if not sock_path.exists():
     pointer = pathlib.Path("/data/hermes/gateway.sock.path")
     assert pointer.is_file(), "Missing /run/koto/gateway.sock and gateway.sock.path"
     sock_path = pathlib.Path(pointer.read_text(encoding="utf-8").strip())
+assert str(sock_path.resolve()).startswith("/run/koto/"), (
+    f"Expected gateway socket under /run/koto/, got {sock_path}"
+)
 assert sock_path.exists() and stat.S_ISSOCK(sock_path.stat().st_mode), f"Not a socket: {sock_path}"
-assert (pathlib.Path("/run/koto").stat().st_mode & 0o777) == 0o700, "/run/koto must be 0700"
 
 # Verify ZERO non-loopback TCP listeners exist inside the container
 def check_proc_net(path: str, is_v6: bool) -> list[str]:
@@ -141,19 +184,19 @@ def check_proc_net(path: str, is_v6: bool) -> list[str]:
 
 exposed = check_proc_net("/proc/net/tcp", False) + check_proc_net("/proc/net/tcp6", True)
 assert not exposed, f"Unexpected non-loopback listening sockets inside container: {exposed}"
-print("PASS: 3-layer isolation, gateway.sock, IM disablement & loopback-only sockets verified")
+print("PASS: 3-layer isolation, managed config, /run/koto gateway.sock, IM lockdown & loopback sockets verified")
 PY
 
 echo "=== 4. Running koto-hub doctor inside container ==="
 docker exec "${CONTAINER_NAME}" koto-hub doctor --json
 
 echo "=== 5. Verifying real Hermes Sidecar, koto-context pre_llm_call, and Hub MCP read-only tools ==="
-docker exec "${CONTAINER_NAME}" node - <<'NODE'
+docker exec -i "${CONTAINER_NAME}" node --input-type=module - <<'NODE'
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { HubStore } from "/opt/koto/app/apps/hub/src/store.ts";
 
-// 1. Issue machine + client enroll codes and enroll via real HTTP /api/v1/enroll
+// 1. Issue client enroll code and enroll via real HTTP /api/v1/enroll
 const clientOut = JSON.parse(
   execFileSync("koto-hub", ["enroll", "issue", "--role", "client", "--json"], { encoding: "utf8" }),
 );
@@ -183,9 +226,9 @@ try {
     machineSeq: 1,
     localCeiling: "read-only",
     maxRuntimeMode: "approval-required",
+    mindMaxRuntimeMode: "approval-required",
     allowRemoteTerminal: false,
-    lastSeenAt: nowIso,
-    version: "0.1.0",
+    startedAt: nowIso,
   });
   store.upsertProject({
     projectId,
@@ -203,20 +246,40 @@ try {
     projectId,
     harnessId: "antigravity",
     title: "Container Hermes Verification Session",
+    cwd: "/Users/dev/Koto",
+    branch: "master",
     status: "running",
-    origin: "human",
+    origin: "user",
     runtimeMode: "approval-required",
     interactionMode: "default",
-    workspaceMode: "primary",
+    capabilities: {
+      resumeSession: true,
+      loadSession: true,
+      listSessions: true,
+      cancelTurn: true,
+      steerTurn: false,
+      requestPermission: true,
+      thinkingStream: true,
+      planStream: true,
+      diffStream: true,
+      imageInput: true,
+      embeddedContext: true,
+      rewindCheckpoint: false,
+    },
+    sessionSeq: 1,
+    queuedTurnCount: 0,
+    pendingRuntimeRequestCount: 0,
+    harnessLoaded: false,
     createdAt: nowIso,
     updatedAt: nowIso,
+    lastActivityAt: nowIso,
   });
 } finally {
   store.close();
 }
 
 // 3. Verify Hermes sidecar process env contains loopback KOTO_HUB_CONTEXT_URL & KOTO_HUB_MCP_URL
-//    and exercise BOTH koto-context pre_llm_call AND Hub MCP koto_list_machines / koto_list_sessions!
+//    and exercise BOTH koto-context pre_llm_call AND Hub MCP koto_list_machines!
 const probeResult = execFileSync(
   "/opt/koto/hermes-venv/bin/python",
   [
@@ -259,6 +322,7 @@ assert "Container Hermes Verification Session" in hook_out["context"], f"Session
 # Exercise live Hub read-only MCP endpoint (initialize -> tools/call koto_list_machines)
 mcp_url = hermes_env["KOTO_HUB_MCP_URL"]
 token = hermes_env["KOTO_HUB_INTERNAL_TOKEN"]
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 def mcp_call(body, session_id=None):
     headers = {
         "Authorization": f"Bearer {token}",
@@ -268,7 +332,7 @@ def mcp_call(body, session_id=None):
     if session_id:
         headers["Mcp-Session-Id"] = session_id
     req = urllib.request.Request(mcp_url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=5) as resp:
+    with opener.open(req, timeout=5) as resp:
         return json.loads(resp.read().decode("utf-8")), resp.headers.get("Mcp-Session-Id")
 
 init_res, mcp_sid = mcp_call({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "verify", "version": "1.0"}}})
@@ -300,8 +364,8 @@ RESTORE_JSON="$(docker run --rm \
   --security-opt no-new-privileges:true \
   --tmpfs /run/koto:rw,noexec,nosuid,nodev,mode=0700,uid=10001,gid=10001,size=64m \
   --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=0700,uid=10001,gid=10001,size=256m \
-  -v "${DATA_DIR}:/data" \
-  -v "${BACKUP_DIR}:/backups" \
+  -v "${DATA_VOLUME}:/data" \
+  -v "${BACKUP_VOLUME}:/backups" \
   "${IMAGE_TAG}" restore /backups/verify.tar.zst --json)"
 echo "${RESTORE_JSON}"
 

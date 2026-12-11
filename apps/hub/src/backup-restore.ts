@@ -17,7 +17,6 @@ import {
   unlinkSync,
   writeSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createTarZstBuffer, parseTarZstBuffer, type TarEntryInput } from "./archive-tar-zst.ts";
@@ -33,6 +32,41 @@ export const HUB_BACKUP_FORMAT = "koto-hub-backup" as const;
 export const HUB_BACKUP_SCHEMA_VERSION = 1 as const;
 
 const SQLITE_MAGIC_HEADER = Buffer.from("SQLite format 3\0", "ascii");
+const WORK_DIR_PREFIX = ".koto-work-";
+
+function isWorkDirName(name: string): boolean {
+  return name.startsWith(WORK_DIR_PREFIX);
+}
+
+/**
+ * Creates a mode-0700 work directory on the SAME filesystem as `dataDir` (preferring a sibling
+ * directory in `dirname(dataDir)`, e.g. `/data/.koto-work-*`, and falling back inside `dataDir`
+ * if the parent directory is not writable). This keeps staging & rollback off `/tmp` tmpfs so
+ * `renameSync` swaps `/data/hub` and `/data/hermes` atomically without EXDEV or 256m tmpfs ENOSPC.
+ */
+function createSameFsWorkDir(dataDir: string, purpose: string): string {
+  const resolvedDataDir = resolve(dataDir);
+  const parentDir = dirname(resolvedDataDir);
+  const prefix = `${WORK_DIR_PREFIX}${purpose}-`;
+
+  if (parentDir !== resolvedDataDir && existsSync(parentDir)) {
+    try {
+      const dir = mkdtempSync(join(parentDir, prefix));
+      chmodSync(dir, 0o700);
+      return dir;
+    } catch (err) {
+      const code = (err as { code?: string }).code;
+      if (code !== "EACCES" && code !== "EPERM" && code !== "EROFS") {
+        throw err;
+      }
+    }
+  }
+
+  mkdirSync(resolvedDataDir, { recursive: true, mode: 0o700 });
+  const dir = mkdtempSync(join(resolvedDataDir, prefix));
+  chmodSync(dir, 0o700);
+  return dir;
+}
 
 const EXCLUDED_DIR_NAMES = new Set([
   "cache",
@@ -411,7 +445,7 @@ function walkAndCollectFiles(options: {
         continue;
       }
       if (st.isDirectory()) {
-        if (EXCLUDED_DIR_NAMES.has(name)) {
+        if (EXCLUDED_DIR_NAMES.has(name) || isWorkDirName(name)) {
           continue;
         }
         if (depth === 0 && options.excludeTopLevelDirs?.has(name)) {
@@ -423,7 +457,7 @@ function walkAndCollectFiles(options: {
       if (!st.isFile()) {
         continue;
       }
-      if (isExcludedTransientFilename(name)) {
+      if (isExcludedTransientFilename(name) || isWorkDirName(name)) {
         continue;
       }
 
@@ -493,10 +527,8 @@ export function runHubBackup(options: HubBackupOptions = {}): HubBackupResult {
     throw new Error(`Hub SQLite database not found at "${resolved.dbPath}"`);
   }
 
-  const stagingDir = mkdtempSync(join(tmpdir(), "koto-hub-backup-"));
+  const stagingDir = createSameFsWorkDir(resolved.dataDir, "backup");
   try {
-    chmodSync(stagingDir, 0o700);
-
     // 1. Hot-export hub.db via VACUUM INTO and inspect transactional metadata from the snapshot.
     const stagedHubDb = join(stagingDir, "hub.db");
     exportSqliteHotSnapshot(resolved.dbPath, stagedHubDb);
@@ -643,6 +675,7 @@ function parseAndValidateManifest(raw: Buffer): HubBackupManifest {
   }
 
   const files: HubBackupManifestFile[] = [];
+  const seenPaths = new Set<string>();
   for (const item of obj.files) {
     if (typeof item !== "object" || item === null || Array.isArray(item)) {
       throw new Error("Backup manifest.json contains invalid file descriptor");
@@ -660,9 +693,38 @@ function parseAndValidateManifest(raw: Buffer): HubBackupManifest {
     ) {
       throw new Error(`Invalid manifest entry for "${String(f.path ?? "")}"`);
     }
+    if (f.path.includes("\\") || f.path.includes("\0")) {
+      throw new Error(`Backup manifest.json contains invalid path characters in "${f.path}"`);
+    }
     if (!f.path.startsWith("hub/") && !f.path.startsWith("hermes/")) {
       throw new Error(`Archive file "${f.path}" is outside allowed hub/ and hermes/ namespaces`);
     }
+    const segments = f.path.split("/");
+    if (segments.length < 2 || segments.some((seg) => seg === "" || seg === "." || seg === "..")) {
+      throw new Error(`Backup manifest.json contains unsafe path "${f.path}"`);
+    }
+    if (segments.some((seg) => isWorkDirName(seg))) {
+      throw new Error(`Backup manifest.json contains reserved work directory path "${f.path}"`);
+    }
+    const fileName = segments[segments.length - 1] ?? "";
+    if (
+      fileName === HUB_WRITER_LOCK_FILENAME ||
+      fileName.startsWith(`${HUB_WRITER_LOCK_FILENAME}-`)
+    ) {
+      throw new Error(`Backup manifest.json contains reserved writer lock path "${f.path}"`);
+    }
+    if (
+      !obj.includesAttachments &&
+      (f.path === "hub/attachments" || f.path.startsWith("hub/attachments/"))
+    ) {
+      throw new Error(
+        `Backup manifest.json declares attachment entry "${f.path}" while includesAttachments is false`,
+      );
+    }
+    if (seenPaths.has(f.path)) {
+      throw new Error(`Backup manifest.json contains duplicate file path "${f.path}"`);
+    }
+    seenPaths.add(f.path);
     files.push({
       path: f.path,
       sizeBytes: f.sizeBytes,
@@ -743,6 +805,14 @@ function rotateStagedHubEpoch(stagedHubDbPath: string): {
   for (const suffix of ["-wal", "-shm", "-journal"]) {
     rmSync(`${stagedHubDbPath}${suffix}`, { force: true });
   }
+  // Remove any pre-migration backup created by HubStore if the archive held an older schema DB.
+  const stagedDir = dirname(stagedHubDbPath);
+  const dbName = basename(stagedHubDbPath);
+  for (const entryName of readdirSync(stagedDir)) {
+    if (entryName.startsWith(`${dbName}.pre-v`) && entryName.endsWith(".bak")) {
+      rmSync(join(stagedDir, entryName), { force: true });
+    }
+  }
   chmodSync(stagedHubDbPath, 0o600);
 
   return { hubId, previousEpochId, newEpochId };
@@ -808,11 +878,11 @@ export function runHubRestore(options: HubRestoreOptions): HubRestoreResult {
     "koto-hub-restore",
   );
 
-  const stagingDir = mkdtempSync(join(tmpdir(), "koto-hub-restore-stage-"));
-  const rollbackDir = mkdtempSync(join(tmpdir(), "koto-hub-restore-rollback-"));
+  let stagingDir: string | null = null;
+  let rollbackDir: string | null = null;
   try {
-    chmodSync(stagingDir, 0o700);
-    chmodSync(rollbackDir, 0o700);
+    stagingDir = createSameFsWorkDir(resolved.dataDir, "restore-stage");
+    rollbackDir = createSameFsWorkDir(resolved.dataDir, "restore-rollback");
 
     // 2. Decompress, validate tar safety, and verify manifest + EVERY file SHA-256 BEFORE mutation.
     const rawArchive = readFileSync(archivePath);
@@ -912,7 +982,7 @@ export function runHubRestore(options: HubRestoreOptions): HubRestoreResult {
     const swapJournal: SwapJournalEntry[] = [];
     let rollbackIdx = 0;
     const stashAndRemove = (livePath: string): void => {
-      if (!existsSync(livePath)) {
+      if (!existsSync(livePath) || rollbackDir === null) {
         return;
       }
       const backupPath = join(rollbackDir, `bak-${rollbackIdx++}`);
@@ -921,7 +991,7 @@ export function runHubRestore(options: HubRestoreOptions): HubRestoreResult {
     };
     const replaceLive = (stagedPath: string, livePath: string): void => {
       let backupPath: string | null = null;
-      if (existsSync(livePath)) {
+      if (existsSync(livePath) && rollbackDir !== null) {
         backupPath = join(rollbackDir, `bak-${rollbackIdx++}`);
         movePath(livePath, backupPath);
       }
@@ -947,6 +1017,7 @@ export function runHubRestore(options: HubRestoreOptions): HubRestoreResult {
 
       for (const name of liveHubEntries) {
         if (
+          isWorkDirName(name) ||
           name === HUB_WRITER_LOCK_FILENAME ||
           name.startsWith(`${HUB_WRITER_LOCK_FILENAME}-`) ||
           (dbInDataDir && name === dbBase) ||
@@ -982,6 +1053,9 @@ export function runHubRestore(options: HubRestoreOptions): HubRestoreResult {
         const stagedHermesEntries = new Set(readdirSync(stagedHermesDir));
 
         for (const name of liveHermesEntries) {
+          if (isWorkDirName(name)) {
+            continue;
+          }
           if (stagedHermesEntries.has(name)) {
             replaceLive(join(stagedHermesDir, name), join(resolved.hermesHome, name));
           } else {
@@ -1024,8 +1098,12 @@ export function runHubRestore(options: HubRestoreOptions): HubRestoreResult {
       restoredSqliteDatabases,
     };
   } finally {
-    rmSync(stagingDir, { recursive: true, force: true });
-    rmSync(rollbackDir, { recursive: true, force: true });
+    if (stagingDir !== null) {
+      rmSync(stagingDir, { recursive: true, force: true });
+    }
+    if (rollbackDir !== null) {
+      rmSync(rollbackDir, { recursive: true, force: true });
+    }
     writerLock.release();
   }
 }

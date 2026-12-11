@@ -9,7 +9,9 @@
 
 {
 	admin off
-	email {$KOTO_ACME_EMAIL}
+	# Optional: uncomment to register an ACME expiry-notice email with your CA.
+	# Caddy 2 provisions automatic TLS without an email directive so zero-config starts cleanly.
+	# email you@example.com
 }
 
 {$KOTO_DOMAIN} {
@@ -18,7 +20,7 @@
 
 	# Baseline 1: 12 MiB request body ceiling
 	request_body {
-		max_size 12MB
+		max_size 12MiB
 	}
 
 	reverse_proxy koto-hub:8787 {

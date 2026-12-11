@@ -9,7 +9,7 @@ hub.example.com {
 
 	# Baseline 1: 12 MiB request body ceiling
 	request_body {
-		max_size 12MB
+		max_size 12MiB
 	}
 
 	reverse_proxy 127.0.0.1:8787 {

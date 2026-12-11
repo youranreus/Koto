@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -440,5 +441,231 @@ describe("koto-hub backup & restore (hot VACUUM INTO + SHA-256 manifest + forced
     } finally {
       restoredKanbanDb.close();
     }
+  });
+
+  it("stages backup and restore work directories on the dataDir filesystem (never os.tmpdir()) and cleans up cleanly", async () => {
+    const root = makeTempDir("koto-hub-samefs-");
+    const dataRoot = join(root, "data");
+    const hubDir = join(dataRoot, "hub");
+    const hermesHome = join(dataRoot, "hermes");
+    const isolatedTmp = join(root, "isolated-tmpdir");
+    mkdirSync(hubDir, { recursive: true, mode: 0o700 });
+    mkdirSync(hermesHome, { recursive: true, mode: 0o700 });
+    mkdirSync(isolatedTmp, { recursive: true, mode: 0o700 });
+
+    const store = new HubStore({ dbPath: join(hubDir, "hub.db") });
+    store.close();
+    writeFileSync(join(hermesHome, "SOUL.md"), "# Same-FS Soul\n", { mode: 0o600 });
+
+    // Plant a stray leftover work directory inside hubDir to confirm backup ignores it
+    mkdirSync(join(hubDir, ".koto-work-stale"), { recursive: true, mode: 0o700 });
+    writeFileSync(join(hubDir, ".koto-work-stale", "ignored.txt"), "ignore-me");
+
+    const archivePath = join(root, "samefs.tar.zst");
+    const previousTmpdir = process.env.TMPDIR;
+    // Point os.tmpdir() to an isolated empty directory and assert backup/restore never create work dirs in it
+    process.env.TMPDIR = isolatedTmp;
+    // Make isolatedTmp read-only so any attempt to mkdtempSync(tmpdir(), ...) fails hard!
+    chmodSync(isolatedTmp, 0o500);
+    try {
+      const backupRes = runHubBackup({
+        dataDir: hubDir,
+        hermesHome,
+        outputPath: archivePath,
+      });
+      expect(backupRes.fileCount).toBeGreaterThanOrEqual(2);
+      const entries = parseTarZstBuffer(readFileSync(archivePath));
+      expect(entries.some((e) => e.path.includes(".koto-work-"))).toBe(false);
+      expect(readdirSync(isolatedTmp)).toEqual([]);
+
+      const restoreRes = runHubRestore({
+        archivePath,
+        dataDir: hubDir,
+        hermesHome,
+      });
+      expect(restoreRes.newEpochId).not.toBe(restoreRes.previousEpochId);
+      expect(readdirSync(isolatedTmp)).toEqual([]);
+    } finally {
+      chmodSync(isolatedTmp, 0o700);
+      if (previousTmpdir === undefined) {
+        delete process.env.TMPDIR;
+      } else {
+        process.env.TMPDIR = previousTmpdir;
+      }
+    }
+
+    // No leftover .koto-work-* directories remain in dataRoot or hubDir
+    expect(readdirSync(dataRoot).filter((n) => n.startsWith(".koto-work-"))).toEqual([]);
+    expect(
+      readdirSync(hubDir).filter((n) => n.startsWith(".koto-work-") && n !== ".koto-work-stale"),
+    ).toEqual([]);
+
+    // Also verify fallback inside dataDir when dirname(dataDir) is read-only
+    const roParent = join(root, "ro-parent");
+    const roHubDir = join(roParent, "hub");
+    const roHermesDir = join(root, "ro-hermes");
+    mkdirSync(roHubDir, { recursive: true, mode: 0o700 });
+    mkdirSync(roHermesDir, { recursive: true, mode: 0o700 });
+    const roStore = new HubStore({ dbPath: join(roHubDir, "hub.db") });
+    roStore.close();
+
+    const roArchive = join(root, "ro-parent-backup.tar.zst");
+    chmodSync(roParent, 0o500);
+    try {
+      const roBackup = runHubBackup({
+        dataDir: roHubDir,
+        hermesHome: roHermesDir,
+        outputPath: roArchive,
+      });
+      expect(roBackup.fileCount).toBeGreaterThanOrEqual(1);
+      const roRestore = runHubRestore({
+        archivePath: roArchive,
+        dataDir: roHubDir,
+        hermesHome: roHermesDir,
+      });
+      expect(roRestore.newEpochId).not.toBe(roRestore.previousEpochId);
+      expect(readdirSync(roHubDir).filter((n) => n.startsWith(".koto-work-"))).toEqual([]);
+    } finally {
+      chmodSync(roParent, 0o700);
+    }
+  });
+
+  it("hardens manifest validation against duplicate paths, reserved writer lock files, and unexpected attachments", () => {
+    const root = makeTempDir("koto-hub-manifest-hardening-");
+    const hubDir = join(root, "hub");
+    const hermesHome = join(root, "hermes");
+    mkdirSync(hubDir, { recursive: true, mode: 0o700 });
+    mkdirSync(hermesHome, { recursive: true, mode: 0o700 });
+
+    const store = new HubStore({ dbPath: join(hubDir, "hub.db") });
+    store.close();
+    writeFileSync(join(hermesHome, "SOUL.md"), "# Original Safe Soul\n", { mode: 0o600 });
+
+    const goodArchive = join(root, "good.tar.zst");
+    runHubBackup({ dataDir: hubDir, hermesHome, outputPath: goodArchive });
+    const baseEntries = parseTarZstBuffer(readFileSync(goodArchive));
+    const baseManifest = JSON.parse(
+      baseEntries.find((e) => e.path === "manifest.json")?.content.toString("utf8") ?? "{}",
+    ) as HubBackupManifest;
+
+    const writeCraftedArchive = (
+      name: string,
+      manifest: HubBackupManifest,
+      extraEntries: Array<{ path: string; content: Buffer; mode?: number }> = [],
+    ): string => {
+      const outPath = join(root, name);
+      const tarEntries = [
+        {
+          path: "manifest.json",
+          content: Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, "utf8"),
+          mode: 0o644,
+        },
+        ...baseEntries.filter((e) => e.path !== "manifest.json"),
+        ...extraEntries.map((e) => ({ ...e, mode: e.mode ?? 0o600 })),
+      ];
+      writeFileSync(outPath, createTarZstBuffer(tarEntries));
+      return outPath;
+    };
+
+    // 1. Duplicate files[].path in manifest.json
+    const firstManifestFile = baseManifest.files[0];
+    expect(firstManifestFile).toBeDefined();
+    if (firstManifestFile === undefined) {
+      throw new Error("Expected at least one file in base manifest");
+    }
+    const dupManifest: HubBackupManifest = {
+      ...baseManifest,
+      files: [...baseManifest.files, firstManifestFile],
+    };
+    const dupArchive = writeCraftedArchive("dup.tar.zst", dupManifest);
+    expect(() => runHubRestore({ archivePath: dupArchive, dataDir: hubDir, hermesHome })).toThrow(
+      /duplicate/i,
+    );
+
+    // 2. Reserved writer lock paths in manifest.json
+    for (const lockRelPath of ["hub/.hub-writer.lock.sqlite", "hub/.hub-writer.lock.sqlite-wal"]) {
+      const lockBytes = Buffer.from("fake-lock");
+      const lockManifest: HubBackupManifest = {
+        ...baseManifest,
+        files: [
+          ...baseManifest.files,
+          {
+            path: lockRelPath,
+            sizeBytes: lockBytes.byteLength,
+            sha256: createHash("sha256").update(lockBytes).digest("hex"),
+            mode: 0o600,
+            kind: "file",
+          },
+        ],
+      };
+      const lockArchive = writeCraftedArchive(
+        `lock-${lockRelPath.replaceAll("/", "_")}.tar.zst`,
+        lockManifest,
+        [{ path: lockRelPath, content: lockBytes }],
+      );
+      expect(() =>
+        runHubRestore({ archivePath: lockArchive, dataDir: hubDir, hermesHome }),
+      ).toThrow(/reserved|lock/i);
+    }
+
+    // 3. hub/attachments/* declared when includesAttachments === false
+    const attBytes = Buffer.from("unexpected-attachment");
+    const attManifest: HubBackupManifest = {
+      ...baseManifest,
+      includesAttachments: false,
+      files: [
+        ...baseManifest.files,
+        {
+          path: "hub/attachments/sneaky.bin",
+          sizeBytes: attBytes.byteLength,
+          sha256: createHash("sha256").update(attBytes).digest("hex"),
+          mode: 0o600,
+          kind: "file",
+        },
+      ],
+    };
+    const attArchive = writeCraftedArchive("unexpected-att.tar.zst", attManifest, [
+      { path: "hub/attachments/sneaky.bin", content: attBytes },
+    ]);
+    expect(() => runHubRestore({ archivePath: attArchive, dataDir: hubDir, hermesHome })).toThrow(
+      /attachments|includesAttachments/i,
+    );
+
+    // Confirm live data stayed untouched across all rejected restores
+    expect(readFileSync(join(hermesHome, "SOUL.md"), "utf8")).toBe("# Original Safe Soul\n");
+  });
+
+  it("does not leave stray .pre-v*.bak migration artifacts behind when rotating epochId on an older-schema hub.db", () => {
+    const root = makeTempDir("koto-hub-restore-no-prebak-");
+    const hubDir = join(root, "hub");
+    const hermesHome = join(root, "hermes");
+    mkdirSync(hubDir, { recursive: true, mode: 0o700 });
+    mkdirSync(hermesHome, { recursive: true, mode: 0o700 });
+
+    const store = new HubStore({ dbPath: join(hubDir, "hub.db") });
+    store.close();
+
+    // Downgrade user_version by 1 so opening HubStore in staging triggers pre-v*.bak creation
+    const rawDb = new DatabaseSync(join(hubDir, "hub.db"));
+    try {
+      const row = rawDb.prepare("PRAGMA user_version").get() as { user_version: number };
+      expect(row.user_version).toBeGreaterThan(1);
+      rawDb.exec(`PRAGMA user_version = ${row.user_version - 1};`);
+    } finally {
+      rawDb.close();
+    }
+
+    const archivePath = join(root, "older-schema.tar.zst");
+    runHubBackup({ dataDir: hubDir, hermesHome, outputPath: archivePath });
+
+    const restoreRes = runHubRestore({
+      archivePath,
+      dataDir: hubDir,
+      hermesHome,
+    });
+    expect(restoreRes.newEpochId).not.toBe(restoreRes.previousEpochId);
+
+    const remainingFiles = readdirSync(hubDir);
+    expect(remainingFiles.filter((name) => /\.pre-v.+\.bak$/.test(name))).toEqual([]);
   });
 });

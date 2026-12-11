@@ -86,7 +86,6 @@ services:
         condition: service_healthy
     environment:
       KOTO_DOMAIN: ${KOTO_DOMAIN:?Set KOTO_DOMAIN in .env}
-      KOTO_ACME_EMAIL: ${KOTO_ACME_EMAIL:-}
     ports:
       - "80:80"
       - "443:443"

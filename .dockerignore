@@ -7,8 +7,10 @@ node_modules
 apple
 docs
 tests
-packages/diff-web
-apps/machine
+packages/diff-web/*
+!packages/diff-web/package.json
+apps/machine/*
+!apps/machine/package.json
 **/*.test.ts
 **/*.bak
 *.tar.zst
