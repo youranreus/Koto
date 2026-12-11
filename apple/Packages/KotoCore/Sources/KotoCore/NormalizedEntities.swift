@@ -141,6 +141,167 @@ public struct SessionDetailState: Codable, Sendable, Equatable {
     }
 }
 
+public struct RepoProjectGroup: Sendable, Equatable, Identifiable {
+    public var id: String { repoIdentity }
+    public let repoIdentity: String
+    public let projects: [KotoProject]
+    public let machineIds: [String]
+
+    public init(
+        repoIdentity: String,
+        projects: [KotoProject],
+        machineIds: [String]
+    ) {
+        self.repoIdentity = repoIdentity
+        self.projects = projects
+        self.machineIds = machineIds
+    }
+}
+
+public enum MindTranscriptEntryKind: Codable, Sendable, Equatable {
+    case userMessage(
+        text: String,
+        references: [KotoMindContextReferenceInput] = [],
+        resolvedReferences: [KotoMindResolvedReference] = [],
+        clientActionId: String? = nil,
+        deliveryState: TranscriptDeliveryState = .confirmed(seq: 0)
+    )
+    case assistantMessage(
+        text: String,
+        reasoning: String? = nil,
+        status: KotoMindTurnStatus? = nil
+    )
+    case systemMessage(text: String)
+    case toolMessage(
+        toolName: String,
+        toolCallId: String? = nil,
+        text: String
+    )
+}
+
+public struct MindTranscriptEntry: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public var messageId: String?
+    public var turnId: String?
+    public var timestamp: String
+    public var kind: MindTranscriptEntryKind
+
+    public init(
+        id: String,
+        messageId: String? = nil,
+        turnId: String? = nil,
+        timestamp: String,
+        kind: MindTranscriptEntryKind
+    ) {
+        self.id = id
+        self.messageId = messageId
+        self.turnId = turnId
+        self.timestamp = timestamp
+        self.kind = kind
+    }
+
+    public init(from message: KotoMindMessage) {
+        self.id = "msg:\(message.messageId)"
+        self.messageId = message.messageId
+        self.turnId = message.turnId
+        self.timestamp = message.createdAt
+        switch message.role {
+        case .user:
+            let inlineUris = KotoURIParser.extractInlineContextReferenceURIs(from: message.text)
+            let refs = inlineUris.map { KotoMindContextReferenceInput(uri: $0) }
+            self.kind = .userMessage(
+                text: message.text,
+                references: refs,
+                resolvedReferences: [],
+                clientActionId: nil,
+                deliveryState: .confirmed(seq: 0)
+            )
+        case .assistant:
+            self.kind = .assistantMessage(
+                text: message.text,
+                reasoning: message.reasoning,
+                status: message.status
+            )
+        case .system:
+            self.kind = .systemMessage(text: message.text)
+        case .tool:
+            self.kind = .toolMessage(
+                toolName: message.toolName ?? "tool",
+                toolCallId: message.toolCallId,
+                text: message.text
+            )
+        case .unknown:
+            self.kind = .assistantMessage(
+                text: message.text,
+                reasoning: message.reasoning,
+                status: message.status
+            )
+        }
+    }
+}
+
+public struct MindActiveTurnDraft: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public var turnId: String?
+    public var text: String
+    public var reasoning: String
+    public var toolProgress: [KotoMindToolProgressPayload]
+    public var statusMessage: String?
+    public var updatedAt: String?
+
+    public init(
+        sessionId: String,
+        turnId: String? = nil,
+        text: String = "",
+        reasoning: String = "",
+        toolProgress: [KotoMindToolProgressPayload] = [],
+        statusMessage: String? = nil,
+        updatedAt: String? = nil
+    ) {
+        self.sessionId = sessionId
+        self.turnId = turnId
+        self.text = text
+        self.reasoning = reasoning
+        self.toolProgress = toolProgress
+        self.statusMessage = statusMessage
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct MindSessionDetailState: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public var messages: [KotoMindMessage]
+    public var transcript: [MindTranscriptEntry]
+    public var pinnedFocus: [KotoMindPinnedFocusItem]
+    public var unknownTurn: KotoMindUnknownTurn?
+    public var activeDraft: MindActiveTurnDraft?
+    public var isSubscribed: Bool
+    public var isStale: Bool
+    public var lastSyncedAt: String?
+
+    public init(
+        sessionId: String,
+        messages: [KotoMindMessage] = [],
+        transcript: [MindTranscriptEntry] = [],
+        pinnedFocus: [KotoMindPinnedFocusItem] = [],
+        unknownTurn: KotoMindUnknownTurn? = nil,
+        activeDraft: MindActiveTurnDraft? = nil,
+        isSubscribed: Bool = false,
+        isStale: Bool = false,
+        lastSyncedAt: String? = nil
+    ) {
+        self.sessionId = sessionId
+        self.messages = messages
+        self.transcript = transcript
+        self.pinnedFocus = pinnedFocus
+        self.unknownTurn = unknownTurn
+        self.activeDraft = activeDraft
+        self.isSubscribed = isSubscribed
+        self.isStale = isStale
+        self.lastSyncedAt = lastSyncedAt
+    }
+}
+
 public struct CachedHydrationState: Sendable, Equatable {
     public let epochId: String?
     public let lastMachineSeq: Int
@@ -151,6 +312,16 @@ public struct CachedHydrationState: Sendable, Equatable {
     public let harnessCatalog: KotoHarnessCatalogSnapshot?
     public let sessionDetails: [String: SessionDetailState]
     public let composerDrafts: [String: String]
+    public let hubEpochId: String?
+    public let lastHubSeq: Int
+    public let hubState: KotoHubState?
+    public let machines: [KotoMachineState]
+    public let harnessCatalogsByMachineId: [String: KotoHarnessCatalogSnapshot]
+    public let mindSessions: [KotoMindSession]
+    public let mindSessionDetails: [String: MindSessionDetailState]
+    public let mindSettings: KotoMindSettings?
+    public let mindSidecar: KotoMindSidecarHealth?
+    public let kanbanBoard: KotoKanbanBoardSnapshot?
 
     public init(
         epochId: String? = nil,
@@ -161,7 +332,17 @@ public struct CachedHydrationState: Sendable, Equatable {
         worktrees: [KotoManagedWorktree] = [],
         harnessCatalog: KotoHarnessCatalogSnapshot? = nil,
         sessionDetails: [String: SessionDetailState] = [:],
-        composerDrafts: [String: String] = [:]
+        composerDrafts: [String: String] = [:],
+        hubEpochId: String? = nil,
+        lastHubSeq: Int = 0,
+        hubState: KotoHubState? = nil,
+        machines: [KotoMachineState] = [],
+        harnessCatalogsByMachineId: [String: KotoHarnessCatalogSnapshot] = [:],
+        mindSessions: [KotoMindSession] = [],
+        mindSessionDetails: [String: MindSessionDetailState] = [:],
+        mindSettings: KotoMindSettings? = nil,
+        mindSidecar: KotoMindSidecarHealth? = nil,
+        kanbanBoard: KotoKanbanBoardSnapshot? = nil
     ) {
         self.epochId = epochId
         self.lastMachineSeq = lastMachineSeq
@@ -172,6 +353,16 @@ public struct CachedHydrationState: Sendable, Equatable {
         self.harnessCatalog = harnessCatalog
         self.sessionDetails = sessionDetails
         self.composerDrafts = composerDrafts
+        self.hubEpochId = hubEpochId
+        self.lastHubSeq = lastHubSeq
+        self.hubState = hubState
+        self.machines = machines
+        self.harnessCatalogsByMachineId = harnessCatalogsByMachineId
+        self.mindSessions = mindSessions
+        self.mindSessionDetails = mindSessionDetails
+        self.mindSettings = mindSettings
+        self.mindSidecar = mindSidecar
+        self.kanbanBoard = kanbanBoard
     }
 }
 
@@ -233,14 +424,23 @@ public enum TransientNotice: Sendable, Equatable {
     case alreadyResolvedOnAnotherDevice(requestId: String)
     case resyncedDirectory(reason: KotoResyncReason)
     case protocolIncompatible(KotoError)
+    case resyncedHubDirectory(reason: KotoResyncReason)
+    case hubProtocolIncompatible(KotoError)
+    case hubUnauthorized(KotoError)
 
     public var message: String {
         switch self {
         case .alreadyResolvedOnAnotherDevice:
             return "已在另一台设备处理"
         case .resyncedDirectory(let reason):
-            return "已从快照重新同步目录（\(reason)）"
+            return "已从快照重新同步本机目录（\(reason)）"
         case .protocolIncompatible(let error):
+            return error.message
+        case .resyncedHubDirectory(let reason):
+            return "已从快照重新同步 Hub 与远端目录（\(reason)）"
+        case .hubProtocolIncompatible(let error):
+            return error.message
+        case .hubUnauthorized(let error):
             return error.message
         }
     }

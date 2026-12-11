@@ -15,11 +15,15 @@ public struct KotoClientBootstrap: Sendable, Equatable {
 public enum KotoCoreError: Error, Sendable, Equatable, LocalizedError {
     case wire(KotoError)
     case protocolIncompatible(KotoError)
+    case hubUnauthorized(KotoError)
     case readOnlyDisconnected
     case invalidLoopbackDiscovery(String)
     case discoveryNotFound(String)
     case hubNotConfigured(String)
     case invalidHubEndpoint(String)
+    case invalidEnrollURI(String)
+    case invalidEnrollRole(expected: KotoEnrollRole, actual: KotoEnrollRole)
+    case credentialStorageFailed(String)
     case transportClosed(String)
     case decodingFailed(String)
     case encodingFailed(String)
@@ -31,6 +35,8 @@ public enum KotoCoreError: Error, Sendable, Equatable, LocalizedError {
             return "\(err.code): \(err.message)"
         case .protocolIncompatible(let err):
             return "Protocol incompatible: \(err.message)"
+        case .hubUnauthorized(let err):
+            return "Hub unauthorized: \(err.message)"
         case .readOnlyDisconnected:
             return "Client is disconnected and in read-only mode"
         case .invalidLoopbackDiscovery(let detail):
@@ -41,8 +47,14 @@ public enum KotoCoreError: Error, Sendable, Equatable, LocalizedError {
             return "Hub endpoint is not configured: \(detail)"
         case .invalidHubEndpoint(let detail):
             return "Invalid Hub endpoint: \(detail)"
+        case .invalidEnrollURI(let detail):
+            return "Invalid koto://enroll URI: \(detail)"
+        case .invalidEnrollRole(let expected, let actual):
+            return "Invalid enroll role: expected \(expected), got \(actual)"
+        case .credentialStorageFailed(let detail):
+            return "Credential storage error: \(detail)"
         case .transportClosed(let detail):
-            return "Loopback transport closed: \(detail)"
+            return "Transport closed: \(detail)"
         case .decodingFailed(let detail):
             return "Failed to decode protocol payload: \(detail)"
         case .encodingFailed(let detail):
@@ -54,7 +66,7 @@ public enum KotoCoreError: Error, Sendable, Equatable, LocalizedError {
 
     public var kotoError: KotoError? {
         switch self {
-        case .wire(let err), .protocolIncompatible(let err):
+        case .wire(let err), .protocolIncompatible(let err), .hubUnauthorized(let err):
             return err
         default:
             return nil

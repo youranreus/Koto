@@ -1,0 +1,1126 @@
+import Foundation
+import KotoProtocol
+
+extension KotoStore {
+    // MARK: - Mind Session RPC Actions
+
+    @discardableResult
+    public func refreshMindSessions(
+        limit: Int? = nil,
+        query: String? = nil,
+        linkedTaskId: String? = nil
+    ) async throws -> [KotoMindSession] {
+        let hub = try requireConnectedHubRouter()
+        let result = try await hub.listMindSessions(
+            KotoMindSessionListParams(limit: limit, query: query, linkedTaskId: linkedTaskId)
+        )
+        let isFiltered = query != nil || linkedTaskId != nil
+        if isFiltered {
+            for session in result.sessions {
+                mindSessionsById[session.sessionId] = session
+                try? cache?.upsertMindSession(session)
+            }
+        } else {
+            applyMindSessionsList(result.sessions)
+        }
+        return result.sessions
+    }
+
+    @discardableResult
+    public func openMindSession(
+        _ sessionId: String,
+        limit: Int? = nil
+    ) async throws -> MindSessionDetailState {
+        activeSubscribedMindSessionIds.insert(sessionId)
+        if mindSessionDetailsById[sessionId] == nil {
+            mindSessionDetailsById[sessionId] = MindSessionDetailState(sessionId: sessionId)
+        }
+
+        guard hubConnectionState.isConnected, let hubRouter else {
+            return mindSessionDetailsById[sessionId] ?? MindSessionDetailState(sessionId: sessionId)
+        }
+
+        let result = try await hubRouter.getMindSession(
+            KotoMindSessionGetParams(sessionId: sessionId, limit: limit)
+        )
+        applyMindSessionDetail(result)
+        try await hubRouter.subscribeMindSession(sessionId: sessionId)
+        if var detail = mindSessionDetailsById[sessionId] {
+            detail.isSubscribed = true
+            mindSessionDetailsById[sessionId] = detail
+            return detail
+        }
+        return mindSessionDetailsById[sessionId] ?? MindSessionDetailState(sessionId: sessionId)
+    }
+
+    public func closeMindSession(_ sessionId: String) async {
+        activeSubscribedMindSessionIds.remove(sessionId)
+        if var detail = mindSessionDetailsById[sessionId] {
+            detail.isSubscribed = false
+            mindSessionDetailsById[sessionId] = detail
+        }
+        if hubConnectionState.isConnected, let hubRouter {
+            try? await hubRouter.unsubscribe(channel: "session:\(sessionId)")
+        }
+    }
+
+    @discardableResult
+    public func createMindSession(
+        title: String? = nil,
+        model: String? = nil,
+        provider: String? = nil,
+        reasoningEffort: String? = nil,
+        initialPrompt: String? = nil,
+        linkedTaskId: String? = nil,
+        references: [KotoMindContextReferenceInput]? = nil,
+        pinnedFocus: [KotoMindContextReferenceInput]? = nil,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoMindSessionCreateResult {
+        let hub = try requireConnectedHubRouter()
+        let result = try await hub.createMindSession(
+            KotoMindSessionCreateParams(
+                title: title,
+                model: model,
+                provider: provider,
+                reasoningEffort: reasoningEffort,
+                initialPrompt: initialPrompt,
+                linkedTaskId: linkedTaskId,
+                references: references,
+                pinnedFocus: pinnedFocus
+            ),
+            clientActionId: clientActionId
+        )
+        mindSessionsById[result.session.sessionId] = result.session
+        try? cache?.upsertMindSession(result.session)
+
+        let detail = MindSessionDetailState(
+            sessionId: result.session.sessionId,
+            messages: result.messages,
+            transcript: result.messages.map(MindTranscriptEntry.init(from:)),
+            pinnedFocus: result.session.pinnedFocus ?? [],
+            unknownTurn: result.session.unknownTurn,
+            activeDraft: nil,
+            isSubscribed: activeSubscribedMindSessionIds.contains(result.session.sessionId),
+            isStale: false,
+            lastSyncedAt: result.session.updatedAt
+        )
+        mindSessionDetailsById[result.session.sessionId] = detail
+        try? cache?.saveMindSessionDetail(detail)
+        return result
+    }
+
+    /// Sends a message to a Mind Session with `clientActionId` pending user bubble in-place promotion
+    /// and `@koto://` reference extraction / attachment.
+    @discardableResult
+    public func sendMindMessage(
+        sessionId: String,
+        text: String,
+        attachmentIds: [String]? = nil,
+        linkedTaskId: String? = nil,
+        references: [KotoMindContextReferenceInput]? = nil,
+        clientActionId: String = UUID().uuidString,
+        clearDraft: Bool = true
+    ) async throws -> KotoMindSessionSendResult {
+        let hub = try requireConnectedHubRouter()
+
+        let mergedRefs = Self.mergeMindReferences(explicit: references, inlineText: text)
+        let now = ISO8601DateFormatter().string(from: Date())
+        let pendingId = Self.actionEntryId(clientActionId)
+
+        var detail = mindSessionDetailsById[sessionId] ?? MindSessionDetailState(sessionId: sessionId)
+        if !detail.transcript.contains(where: { $0.id == pendingId }) {
+            detail.transcript.append(
+                MindTranscriptEntry(
+                    id: pendingId,
+                    messageId: nil,
+                    turnId: nil,
+                    timestamp: now,
+                    kind: .userMessage(
+                        text: text,
+                        references: mergedRefs,
+                        resolvedReferences: [],
+                        clientActionId: clientActionId,
+                        deliveryState: .pending
+                    )
+                )
+            )
+            mindSessionDetailsById[sessionId] = detail
+        }
+
+        if clearDraft {
+            setComposerDraft("", for: "mind:\(sessionId)")
+        }
+
+        do {
+            let result = try await hub.sendMindMessage(
+                KotoMindSessionSendParams(
+                    sessionId: sessionId,
+                    text: text,
+                    attachmentIds: attachmentIds,
+                    linkedTaskId: linkedTaskId,
+                    references: references
+                ),
+                clientActionId: clientActionId
+            )
+            promotePendingMindUserMessage(
+                sessionId: sessionId,
+                clientActionId: clientActionId,
+                turnId: result.turnId,
+                resolvedReferences: result.resolvedReferences ?? []
+            )
+            if result.status == .streaming || result.status == .queued || result.status == .steered {
+                updateMindSessionStatusLocally(sessionId: sessionId, status: .running)
+            }
+            return result
+        } catch {
+            let kotoError: KotoError
+            if let coreErr = error as? KotoCoreError, let wireErr = coreErr.kotoError {
+                kotoError = wireErr
+            } else {
+                kotoError = KotoError(
+                    code: .internalError,
+                    message: error.localizedDescription,
+                    retryable: true
+                )
+            }
+            markPendingMindUserMessageFailed(
+                sessionId: sessionId,
+                clientActionId: clientActionId,
+                error: kotoError
+            )
+            throw error
+        }
+    }
+
+    @discardableResult
+    public func interruptMindSession(
+        sessionId: String,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoMindSessionInterruptResult {
+        let hub = try requireConnectedHubRouter()
+        let result = try await hub.interruptMindSession(
+            KotoMindSessionInterruptParams(sessionId: sessionId),
+            clientActionId: clientActionId
+        )
+        if result.interrupted {
+            updateMindSessionStatusLocally(sessionId: sessionId, status: .idle)
+            if var detail = mindSessionDetailsById[sessionId] {
+                detail.activeDraft = nil
+                mindSessionDetailsById[sessionId] = detail
+            }
+        }
+        return result
+    }
+
+    @discardableResult
+    public func deleteMindSession(
+        sessionId: String,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoMindSessionDeleteResult {
+        let hub = try requireConnectedHubRouter()
+        let result = try await hub.deleteMindSession(
+            KotoMindSessionDeleteParams(sessionId: sessionId),
+            clientActionId: clientActionId
+        )
+        removeMindSessionLocally(sessionId: sessionId)
+        return result
+    }
+
+    @discardableResult
+    public func renameMindSession(
+        sessionId: String,
+        title: String,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoMindSession {
+        let hub = try requireConnectedHubRouter()
+        let result = try await hub.renameMindSession(
+            KotoMindSessionRenameParams(sessionId: sessionId, title: title),
+            clientActionId: clientActionId
+        )
+        mindSessionsById[result.session.sessionId] = result.session
+        try? cache?.upsertMindSession(result.session)
+        return result.session
+    }
+
+    // MARK: - Mind Session Pin Focus RPC Actions
+
+    @discardableResult
+    public func listMindSessionPins(sessionId: String) async throws -> [KotoMindPinnedFocusItem] {
+        let hub = try requireConnectedHubRouter()
+        let result = try await hub.listMindSessionPins(KotoMindSessionPinListParams(sessionId: sessionId))
+        applyMindSessionPins(sessionId: sessionId, pinnedFocus: result.pinnedFocus)
+        return result.pinnedFocus
+    }
+
+    @discardableResult
+    public func addMindSessionPin(
+        sessionId: String,
+        uri: String,
+        label: String? = nil,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoMindSessionPinAddResult {
+        let hub = try requireConnectedHubRouter()
+        let result = try await hub.addMindSessionPin(
+            KotoMindSessionPinAddParams(sessionId: sessionId, uri: uri, label: label),
+            clientActionId: clientActionId
+        )
+        applyMindSessionPins(sessionId: sessionId, pinnedFocus: result.pinnedFocus)
+        return result
+    }
+
+    @discardableResult
+    public func removeMindSessionPin(
+        sessionId: String,
+        uri: String,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoMindSessionPinRemoveResult {
+        let hub = try requireConnectedHubRouter()
+        let result = try await hub.removeMindSessionPin(
+            KotoMindSessionPinRemoveParams(sessionId: sessionId, uri: uri),
+            clientActionId: clientActionId
+        )
+        applyMindSessionPins(sessionId: sessionId, pinnedFocus: result.pinnedFocus)
+        return result
+    }
+
+    @discardableResult
+    public func setMindSessionPins(
+        sessionId: String,
+        items: [KotoMindContextReferenceInput],
+        clientActionId: String = UUID().uuidString
+    ) async throws -> [KotoMindPinnedFocusItem] {
+        let hub = try requireConnectedHubRouter()
+        let result = try await hub.setMindSessionPins(
+            KotoMindSessionPinSetParams(sessionId: sessionId, items: items),
+            clientActionId: clientActionId
+        )
+        applyMindSessionPins(sessionId: sessionId, pinnedFocus: result.pinnedFocus)
+        return result.pinnedFocus
+    }
+
+    /// Explicitly resolves a crashed/unknown Mind turn (`prompt.resolve_unknown`),
+    /// never silently replaying unconfirmed turns (ADR-0003).
+    @discardableResult
+    public func resolveUnknownMindPrompt(
+        sessionId: String,
+        admissionId: String,
+        executionGeneration: Int,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoMindPromptResolveUnknownResult {
+        let hub = try requireConnectedHubRouter()
+        let result = try await hub.resolveUnknownMindPrompt(
+            KotoMindPromptResolveUnknownParams(
+                sessionId: sessionId,
+                admissionId: admissionId,
+                executionGeneration: executionGeneration
+            ),
+            clientActionId: clientActionId
+        )
+        applyMindTurnResolvedUnknown(result)
+        return result
+    }
+
+    // MARK: - Mind Settings & Sidecar RPC Actions
+
+    @discardableResult
+    public func fetchMindSidecarStatus() async throws -> KotoMindSidecarHealth {
+        let hub = try requireConnectedHubRouter()
+        let result = try await hub.fetchMindSidecarStatus()
+        mindSidecar = result.sidecar
+        try? cache?.saveMindSettings(mindSettings, sidecar: result.sidecar)
+        return result.sidecar
+    }
+
+    @discardableResult
+    public func fetchMindSettings(includeProviderKeys: Bool? = nil) async throws -> KotoMindSettingsGetResult {
+        let hub = try requireConnectedHubRouter()
+        let result = try await hub.fetchMindSettings(
+            KotoMindSettingsGetParams(includeProviderKeys: includeProviderKeys)
+        )
+        mindSettings = result.settings
+        mindSidecar = result.sidecar
+        try? cache?.saveMindSettings(result.settings, sidecar: result.sidecar)
+        return result
+    }
+
+    @discardableResult
+    public func updateMindSettings(
+        _ params: KotoMindSettingsUpdateParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoMindSettings {
+        let hub = try requireConnectedHubRouter()
+        let result = try await hub.updateMindSettings(params, clientActionId: clientActionId)
+        mindSettings = result.settings
+        try? cache?.saveMindSettings(result.settings, sidecar: mindSidecar)
+        return result.settings
+    }
+
+    // MARK: - Task Kanban Board RPC Actions
+
+    @discardableResult
+    public func refreshKanbanBoard(
+        includeDone: Bool? = nil,
+        status: KotoKanbanTaskStatus? = nil
+    ) async throws -> KotoKanbanBoardSnapshot {
+        let hub = try requireConnectedHubRouter()
+        let result = try await hub.fetchKanbanBoard(
+            KotoKanbanBoardGetParams(includeDone: includeDone, status: status)
+        )
+        applyKanbanBoardSnapshot(result.board)
+        return result.board
+    }
+
+    @discardableResult
+    public func getKanbanTask(taskId: String) async throws -> KotoKanbanTask {
+        let hub = try requireConnectedHubRouter()
+        let result = try await hub.getKanbanTask(KotoKanbanTaskGetParams(taskId: taskId))
+        upsertKanbanTaskLocally(result.task)
+        return result.task
+    }
+
+    @discardableResult
+    public func createKanbanTask(
+        title: String,
+        description: String? = nil,
+        status: KotoKanbanTaskStatus? = nil,
+        priority: KotoKanbanTaskPriority? = nil,
+        labels: [String]? = nil,
+        parentIds: [String]? = nil,
+        scheduledUntil: String? = nil,
+        scheduleReason: String? = nil,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoKanbanTask {
+        let hub = try requireConnectedHubRouter()
+        let result = try await hub.createKanbanTask(
+            KotoKanbanTaskCreateParams(
+                title: title,
+                description: description,
+                status: status,
+                priority: priority,
+                labels: labels,
+                parentIds: parentIds,
+                scheduledUntil: scheduledUntil,
+                scheduleReason: scheduleReason
+            ),
+            clientActionId: clientActionId
+        )
+        upsertKanbanTaskLocally(result.task)
+        return result.task
+    }
+
+    @discardableResult
+    public func updateKanbanTask(
+        taskId: String,
+        title: String? = nil,
+        description: String? = nil,
+        status: KotoKanbanTaskStatus? = nil,
+        priority: KotoKanbanTaskPriority? = nil,
+        labels: [String]? = nil,
+        scheduledUntil: String? = nil,
+        scheduleReason: String? = nil,
+        clearSchedule: Bool? = nil,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoKanbanTask {
+        let hub = try requireConnectedHubRouter()
+        let result = try await hub.updateKanbanTask(
+            KotoKanbanTaskUpdateParams(
+                taskId: taskId,
+                title: title,
+                description: description,
+                status: status,
+                priority: priority,
+                labels: labels,
+                scheduledUntil: scheduledUntil,
+                scheduleReason: scheduleReason,
+                clearSchedule: clearSchedule
+            ),
+            clientActionId: clientActionId
+        )
+        upsertKanbanTaskLocally(result.task)
+        return result.task
+    }
+
+    @discardableResult
+    public func transitionKanbanTask(
+        taskId: String,
+        status: KotoKanbanTaskStatus,
+        until: String? = nil,
+        reason: String? = nil,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoKanbanTask {
+        let hub = try requireConnectedHubRouter()
+        let result = try await hub.transitionKanbanTask(
+            KotoKanbanTaskTransitionParams(
+                taskId: taskId,
+                status: status,
+                until: until,
+                reason: reason
+            ),
+            clientActionId: clientActionId
+        )
+        upsertKanbanTaskLocally(result.task)
+        return result.task
+    }
+
+    @discardableResult
+    public func scheduleKanbanTask(
+        taskId: String,
+        until: String? = nil,
+        reason: String? = nil,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoKanbanTask {
+        let hub = try requireConnectedHubRouter()
+        let result = try await hub.scheduleKanbanTask(
+            KotoKanbanTaskScheduleParams(
+                taskId: taskId,
+                until: until,
+                reason: reason
+            ),
+            clientActionId: clientActionId
+        )
+        upsertKanbanTaskLocally(result.task)
+        return result.task
+    }
+
+    @discardableResult
+    public func addKanbanTaskComment(
+        taskId: String,
+        body: String,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoKanbanTaskCommentAddResult {
+        let hub = try requireConnectedHubRouter()
+        let result = try await hub.addKanbanTaskComment(
+            KotoKanbanTaskCommentAddParams(taskId: taskId, body: body),
+            clientActionId: clientActionId
+        )
+        upsertKanbanTaskLocally(result.task)
+        return result
+    }
+
+    @discardableResult
+    public func deleteKanbanTask(
+        taskId: String,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoKanbanTaskDeleteResult {
+        let hub = try requireConnectedHubRouter()
+        let result = try await hub.deleteKanbanTask(
+            KotoKanbanTaskDeleteParams(taskId: taskId),
+            clientActionId: clientActionId
+        )
+        removeKanbanTaskLocally(taskId: taskId)
+        return result
+    }
+
+    /// One-click transition from a Task Kanban card into a Mind Session with injected
+    /// `koto://kanban/<taskId>` structured reference and bidirectional link.
+    @discardableResult
+    public func openMindSessionForTask(
+        taskId: String,
+        mindSessionId: String? = nil,
+        createNew: Bool? = nil,
+        initialPrompt: String? = nil,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoKanbanTaskOpenMindSessionResult {
+        let hub = try requireConnectedHubRouter()
+        let result = try await hub.openMindSessionForTask(
+            KotoKanbanTaskOpenMindSessionParams(
+                taskId: taskId,
+                mindSessionId: mindSessionId,
+                createNew: createNew,
+                initialPrompt: initialPrompt
+            ),
+            clientActionId: clientActionId
+        )
+        upsertKanbanTaskLocally(result.task)
+        mindSessionsById[result.session.sessionId] = result.session
+        try? cache?.upsertMindSession(result.session)
+        return result
+    }
+
+    // MARK: - Deterministic Reducers for Mind & Kanban
+
+    public func applyMindSessionsList(_ sessions: [KotoMindSession]) {
+        var next: [String: KotoMindSession] = [:]
+        for session in sessions {
+            next[session.sessionId] = session
+        }
+        mindSessionsById = next
+        try? cache?.saveMindSessions(sessions, replaceAll: true)
+    }
+
+    public func applyMindSessionDetail(_ result: KotoMindSessionGetResult) {
+        let session = result.session
+        let sessionId = session.sessionId
+        mindSessionsById[sessionId] = session
+        try? cache?.upsertMindSession(session)
+
+        let existingPendingOrFailed: [MindTranscriptEntry] = (mindSessionDetailsById[sessionId]?.transcript ?? []).filter { entry in
+            if case .userMessage(_, _, _, _, let state) = entry.kind {
+                if case .confirmed = state { return false }
+                return true
+            }
+            return false
+        }
+
+        var transcript = result.messages.map(MindTranscriptEntry.init(from:))
+        for pending in existingPendingOrFailed {
+            if !transcript.contains(where: { $0.id == pending.id }) {
+                transcript.append(pending)
+            }
+        }
+
+        let detail = MindSessionDetailState(
+            sessionId: sessionId,
+            messages: result.messages,
+            transcript: transcript,
+            pinnedFocus: result.pinnedFocus ?? session.pinnedFocus ?? [],
+            unknownTurn: result.unknownTurn ?? session.unknownTurn,
+            activeDraft: mindSessionDetailsById[sessionId]?.activeDraft,
+            isSubscribed: activeSubscribedMindSessionIds.contains(sessionId),
+            isStale: false,
+            lastSyncedAt: session.updatedAt
+        )
+        mindSessionDetailsById[sessionId] = detail
+        try? cache?.saveMindSessionDetail(detail)
+    }
+
+    public func applyKanbanBoardSnapshot(_ board: KotoKanbanBoardSnapshot) {
+        kanbanBoard = board
+        kanbanUnreadCount = board.unreadCount
+        var nextTasks: [String: KotoKanbanTask] = [:]
+        for task in board.tasks {
+            nextTasks[task.taskId] = task
+        }
+        kanbanTasksById = nextTasks
+        try? cache?.saveKanbanBoard(board)
+    }
+
+    public func markPendingMindUserMessageFailed(
+        sessionId: String,
+        clientActionId: String,
+        error: KotoError
+    ) {
+        guard var detail = mindSessionDetailsById[sessionId] else { return }
+        let targetId = Self.actionEntryId(clientActionId)
+        guard let index = detail.transcript.firstIndex(where: { $0.id == targetId }) else { return }
+        if case .userMessage(let text, let refs, let resolved, let actionId, .pending) = detail.transcript[index].kind {
+            detail.transcript[index].kind = .userMessage(
+                text: text,
+                references: refs,
+                resolvedReferences: resolved,
+                clientActionId: actionId,
+                deliveryState: .failed(error)
+            )
+            mindSessionDetailsById[sessionId] = detail
+        }
+    }
+
+    // MARK: - Internal Mind & Kanban Event Reducers
+
+    internal func reduceMindHubEvent(_ eventType: KotoHubEventType, frame: KotoEventFrame) {
+        switch eventType {
+        case .mindSessionCreated, .mindSessionUpdated:
+            if let payload = try? KotoJSONCodec.decode(KotoMindSessionUpdatedPayload.self, from: frame.payload) {
+                let session = payload.session
+                mindSessionsById[session.sessionId] = session
+                try? cache?.upsertMindSession(session)
+                if var detail = mindSessionDetailsById[session.sessionId] {
+                    if let pins = session.pinnedFocus {
+                        detail.pinnedFocus = pins
+                    }
+                    detail.unknownTurn = session.unknownTurn
+                    mindSessionDetailsById[session.sessionId] = detail
+                    try? cache?.saveMindSessionDetail(detail)
+                }
+            }
+
+        case .mindSessionDeleted:
+            if let payload = try? KotoJSONCodec.decode(KotoMindSessionDeletedPayload.self, from: frame.payload) {
+                removeMindSessionLocally(sessionId: payload.sessionId)
+            }
+
+        case .mindSessionPinsUpdated:
+            if let payload = try? KotoJSONCodec.decode(KotoMindSessionPinsUpdatedPayload.self, from: frame.payload) {
+                applyMindSessionPins(sessionId: payload.sessionId, pinnedFocus: payload.pinnedFocus)
+            }
+
+        case .mindTurnStarted:
+            if case .string(let sessionId) = frame.payload["sessionId"] {
+                let turnId: String?
+                if case .string(let rawTurnId) = frame.payload["turnId"] {
+                    turnId = rawTurnId
+                } else {
+                    turnId = nil
+                }
+                updateMindSessionStatusLocally(sessionId: sessionId, status: .running)
+                var detail = mindSessionDetailsById[sessionId] ?? MindSessionDetailState(sessionId: sessionId)
+                detail.activeDraft = MindActiveTurnDraft(
+                    sessionId: sessionId,
+                    turnId: turnId,
+                    text: "",
+                    reasoning: "",
+                    toolProgress: [],
+                    statusMessage: nil,
+                    updatedAt: frame.timestamp
+                )
+                mindSessionDetailsById[sessionId] = detail
+            }
+
+        case .mindTurnCompleted:
+            if let payload = try? KotoJSONCodec.decode(KotoMindTurnCompletedPayload.self, from: frame.payload) {
+                let sessionId = payload.sessionId
+                var detail = mindSessionDetailsById[sessionId] ?? MindSessionDetailState(sessionId: sessionId)
+                detail.activeDraft = nil
+
+                if let message = payload.message {
+                    if !detail.messages.contains(where: { $0.messageId == message.messageId }) {
+                        detail.messages.append(message)
+                    }
+                    let entry = MindTranscriptEntry(from: message)
+                    if let idx = detail.transcript.firstIndex(where: { $0.id == entry.id }) {
+                        detail.transcript[idx] = entry
+                    } else {
+                        detail.transcript.append(entry)
+                    }
+                } else if !payload.text.isEmpty || !(payload.reasoning ?? "").isEmpty {
+                    let entryId = payload.turnId.map { "turn:\($0)" } ?? "hubseq:\(frame.seq)"
+                    let entry = MindTranscriptEntry(
+                        id: entryId,
+                        messageId: nil,
+                        turnId: payload.turnId,
+                        timestamp: frame.timestamp,
+                        kind: .assistantMessage(
+                            text: payload.text,
+                            reasoning: payload.reasoning,
+                            status: payload.status
+                        )
+                    )
+                    if let idx = detail.transcript.firstIndex(where: { $0.id == entry.id }) {
+                        detail.transcript[idx] = entry
+                    } else {
+                        detail.transcript.append(entry)
+                    }
+                }
+
+                mindSessionDetailsById[sessionId] = detail
+                try? cache?.saveMindSessionDetail(detail)
+                updateMindSessionStatusLocally(
+                    sessionId: sessionId,
+                    status: payload.status == .error ? .error : .idle
+                )
+            }
+
+        case .mindTurnUnknown:
+            if let payload = try? KotoJSONCodec.decode(KotoMindTurnUnknownPayload.self, from: frame.payload) {
+                let unknown = payload.unknownTurn
+                let sessionId = unknown.sessionId
+                if let existing = mindSessionsById[sessionId] {
+                    let updated = KotoMindSession(
+                        sessionId: existing.sessionId,
+                        title: existing.title,
+                        status: .unknownTurn,
+                        messageCount: existing.messageCount,
+                        model: existing.model,
+                        provider: existing.provider,
+                        reasoningEffort: existing.reasoningEffort,
+                        unknownTurn: unknown,
+                        linkedTaskIds: existing.linkedTaskIds,
+                        pinnedFocus: existing.pinnedFocus,
+                        createdAt: existing.createdAt,
+                        updatedAt: frame.timestamp
+                    )
+                    mindSessionsById[sessionId] = updated
+                    try? cache?.upsertMindSession(updated)
+                }
+                var detail = mindSessionDetailsById[sessionId] ?? MindSessionDetailState(sessionId: sessionId)
+                detail.unknownTurn = unknown
+                detail.activeDraft = nil
+                mindSessionDetailsById[sessionId] = detail
+                try? cache?.saveMindSessionDetail(detail)
+            }
+
+        case .mindTurnResolvedUnknown:
+            if let payload = try? KotoJSONCodec.decode(KotoMindPromptResolveUnknownResult.self, from: frame.payload) {
+                applyMindTurnResolvedUnknown(payload)
+            }
+
+        case .mindSettingsUpdated:
+            if let rawSettings = frame.payload["settings"],
+               let settings = try? KotoJSONCodec.decode(KotoMindSettings.self, from: rawSettings) {
+                mindSettings = settings
+                try? cache?.saveMindSettings(settings, sidecar: mindSidecar)
+            }
+
+        case .mindSidecarStatusChanged:
+            if let rawSidecar = frame.payload["sidecar"],
+               let sidecar = try? KotoJSONCodec.decode(KotoMindSidecarHealth.self, from: rawSidecar) {
+                mindSidecar = sidecar
+                try? cache?.saveMindSettings(mindSettings, sidecar: sidecar)
+            }
+
+        default:
+            break
+        }
+    }
+
+    internal func reduceMindEphemeralFrame(
+        _ frame: KotoEphemeralFrame,
+        into modified: inout [String: MindSessionDetailState]
+    ) {
+        let eventType = decodeEnum(KotoMindEphemeralEventType.self, rawValue: frame.event)
+        let sessionIdFromChannel = Self.sessionId(fromChannel: frame.channel)
+
+        switch eventType {
+        case .mindMessageDelta:
+            guard let payload = try? KotoJSONCodec.decode(KotoMindMessageDeltaPayload.self, from: frame.payload) else {
+                return
+            }
+            let sessionId = sessionIdFromChannel ?? payload.sessionId
+            var detail = modified[sessionId]
+                ?? mindSessionDetailsById[sessionId]
+                ?? MindSessionDetailState(sessionId: sessionId)
+            var draft = detail.activeDraft ?? MindActiveTurnDraft(sessionId: sessionId, turnId: payload.turnId)
+            if let turnId = payload.turnId {
+                if draft.turnId != nil && draft.turnId != turnId {
+                    draft = MindActiveTurnDraft(sessionId: sessionId, turnId: turnId)
+                } else {
+                    draft.turnId = turnId
+                }
+            }
+            draft.text += payload.delta
+            draft.updatedAt = frame.timestamp
+            detail.activeDraft = draft
+            modified[sessionId] = detail
+
+        case .mindReasoningDelta:
+            guard let payload = try? KotoJSONCodec.decode(KotoMindReasoningDeltaPayload.self, from: frame.payload) else {
+                return
+            }
+            let sessionId = sessionIdFromChannel ?? payload.sessionId
+            var detail = modified[sessionId]
+                ?? mindSessionDetailsById[sessionId]
+                ?? MindSessionDetailState(sessionId: sessionId)
+            var draft = detail.activeDraft ?? MindActiveTurnDraft(sessionId: sessionId, turnId: payload.turnId)
+            if let turnId = payload.turnId, draft.turnId == nil {
+                draft.turnId = turnId
+            }
+            draft.reasoning += payload.delta
+            draft.updatedAt = frame.timestamp
+            detail.activeDraft = draft
+            modified[sessionId] = detail
+
+        case .mindToolProgress:
+            guard let payload = try? KotoJSONCodec.decode(KotoMindToolProgressPayload.self, from: frame.payload) else {
+                return
+            }
+            let sessionId = sessionIdFromChannel ?? payload.sessionId
+            var detail = modified[sessionId]
+                ?? mindSessionDetailsById[sessionId]
+                ?? MindSessionDetailState(sessionId: sessionId)
+            var draft = detail.activeDraft ?? MindActiveTurnDraft(sessionId: sessionId, turnId: payload.turnId)
+            if let toolCallId = payload.toolCallId,
+               let idx = draft.toolProgress.firstIndex(where: { $0.toolCallId == toolCallId }) {
+                draft.toolProgress[idx] = payload
+            } else {
+                draft.toolProgress.append(payload)
+            }
+            draft.updatedAt = frame.timestamp
+            detail.activeDraft = draft
+            modified[sessionId] = detail
+
+        case .mindStatusUpdate:
+            let sessionId: String?
+            if let fromChannel = sessionIdFromChannel {
+                sessionId = fromChannel
+            } else if case .string(let payloadSid) = frame.payload["sessionId"] {
+                sessionId = payloadSid
+            } else {
+                sessionId = nil
+            }
+            guard let sessionId else { return }
+            var detail = modified[sessionId]
+                ?? mindSessionDetailsById[sessionId]
+                ?? MindSessionDetailState(sessionId: sessionId)
+            var draft = detail.activeDraft ?? MindActiveTurnDraft(sessionId: sessionId)
+            if case .string(let msg) = frame.payload["message"] {
+                draft.statusMessage = msg
+            }
+            draft.updatedAt = frame.timestamp
+            detail.activeDraft = draft
+            modified[sessionId] = detail
+
+        case .unknown:
+            break
+        }
+    }
+
+    internal func reduceKanbanHubEvent(_ eventType: KotoHubEventType, frame: KotoEventFrame) {
+        switch eventType {
+        case .kanbanTaskCreated, .kanbanTaskUpdated, .kanbanTaskCommented, .kanbanTaskUnblocked:
+            if let payload = try? KotoJSONCodec.decode(KotoKanbanTaskEventPayload.self, from: frame.payload) {
+                if let unread = payload.unreadCount {
+                    kanbanUnreadCount = unread
+                }
+                upsertKanbanTaskLocally(
+                    payload.task,
+                    latestEventId: payload.kanbanEventId,
+                    updatedAt: frame.timestamp
+                )
+            }
+
+        case .kanbanTaskDeleted:
+            if let payload = try? KotoJSONCodec.decode(KotoKanbanTaskDeletedPayload.self, from: frame.payload) {
+                if let unread = payload.unreadCount {
+                    kanbanUnreadCount = unread
+                }
+                removeKanbanTaskLocally(
+                    taskId: payload.taskId,
+                    latestEventId: payload.kanbanEventId,
+                    updatedAt: frame.timestamp
+                )
+            }
+
+        case .kanbanBoardSynced:
+            if let rawBoard = frame.payload["board"],
+               let board = try? KotoJSONCodec.decode(KotoKanbanBoardSnapshot.self, from: rawBoard) {
+                applyKanbanBoardSnapshot(board)
+            } else {
+                if case .int(let unread) = frame.payload["unreadCount"] {
+                    kanbanUnreadCount = unread
+                }
+                if hubConnectionState.isConnected {
+                    Task { @MainActor [weak self] in
+                        _ = try? await self?.refreshKanbanBoard()
+                    }
+                }
+            }
+
+        default:
+            break
+        }
+    }
+
+    // MARK: - Internal Helpers
+
+    internal func markAllMindSessionDetailsStaleLocally() {
+        for (sessionId, var detail) in mindSessionDetailsById {
+            detail.isStale = true
+            mindSessionDetailsById[sessionId] = detail
+            try? cache?.saveMindSessionDetail(detail)
+        }
+        try? cache?.markAllMindSessionDetailsStale()
+    }
+
+    internal func markAllMindSubscriptionsInactive() {
+        for (sessionId, var detail) in mindSessionDetailsById {
+            detail.isSubscribed = false
+            mindSessionDetailsById[sessionId] = detail
+        }
+    }
+
+    private func promotePendingMindUserMessage(
+        sessionId: String,
+        clientActionId: String,
+        turnId: String?,
+        resolvedReferences: [KotoMindResolvedReference]
+    ) {
+        guard var detail = mindSessionDetailsById[sessionId] else { return }
+        let targetId = Self.actionEntryId(clientActionId)
+        guard let idx = detail.transcript.firstIndex(where: { $0.id == targetId }) else { return }
+        if case .userMessage(let text, let refs, _, let actionId, _) = detail.transcript[idx].kind {
+            detail.transcript[idx].turnId = turnId
+            detail.transcript[idx].kind = .userMessage(
+                text: text,
+                references: refs,
+                resolvedReferences: resolvedReferences,
+                clientActionId: actionId,
+                deliveryState: .confirmed(seq: lastHubSeq)
+            )
+            mindSessionDetailsById[sessionId] = detail
+            try? cache?.saveMindSessionDetail(detail)
+        }
+    }
+
+    private func applyMindSessionPins(
+        sessionId: String,
+        pinnedFocus: [KotoMindPinnedFocusItem]
+    ) {
+        if let existing = mindSessionsById[sessionId] {
+            let updated = KotoMindSession(
+                sessionId: existing.sessionId,
+                title: existing.title,
+                status: existing.status,
+                messageCount: existing.messageCount,
+                model: existing.model,
+                provider: existing.provider,
+                reasoningEffort: existing.reasoningEffort,
+                unknownTurn: existing.unknownTurn,
+                linkedTaskIds: existing.linkedTaskIds,
+                pinnedFocus: pinnedFocus,
+                createdAt: existing.createdAt,
+                updatedAt: existing.updatedAt
+            )
+            mindSessionsById[sessionId] = updated
+            try? cache?.upsertMindSession(updated)
+        }
+        var detail = mindSessionDetailsById[sessionId] ?? MindSessionDetailState(sessionId: sessionId)
+        detail.pinnedFocus = pinnedFocus
+        mindSessionDetailsById[sessionId] = detail
+        try? cache?.saveMindSessionDetail(detail)
+    }
+
+    private func applyMindTurnResolvedUnknown(_ result: KotoMindPromptResolveUnknownResult) {
+        let sessionId = result.sessionId
+        let stillUnknown = result.status == .unknownOutcome
+        if let existing = mindSessionsById[sessionId] {
+            let updated = KotoMindSession(
+                sessionId: existing.sessionId,
+                title: existing.title,
+                status: stillUnknown ? .unknownTurn : .idle,
+                messageCount: existing.messageCount,
+                model: existing.model,
+                provider: existing.provider,
+                reasoningEffort: existing.reasoningEffort,
+                unknownTurn: stillUnknown ? existing.unknownTurn : nil,
+                linkedTaskIds: existing.linkedTaskIds,
+                pinnedFocus: existing.pinnedFocus,
+                createdAt: existing.createdAt,
+                updatedAt: existing.updatedAt
+            )
+            mindSessionsById[sessionId] = updated
+            try? cache?.upsertMindSession(updated)
+        }
+        if var detail = mindSessionDetailsById[sessionId] {
+            if !stillUnknown {
+                detail.unknownTurn = nil
+            }
+            mindSessionDetailsById[sessionId] = detail
+            try? cache?.saveMindSessionDetail(detail)
+        }
+    }
+
+    private func updateMindSessionStatusLocally(
+        sessionId: String,
+        status: KotoMindSessionStatus
+    ) {
+        guard let existing = mindSessionsById[sessionId], existing.status != status else { return }
+        let updated = KotoMindSession(
+            sessionId: existing.sessionId,
+            title: existing.title,
+            status: status,
+            messageCount: existing.messageCount,
+            model: existing.model,
+            provider: existing.provider,
+            reasoningEffort: existing.reasoningEffort,
+            unknownTurn: status == .unknownTurn ? existing.unknownTurn : nil,
+            linkedTaskIds: existing.linkedTaskIds,
+            pinnedFocus: existing.pinnedFocus,
+            createdAt: existing.createdAt,
+            updatedAt: existing.updatedAt
+        )
+        mindSessionsById[sessionId] = updated
+        try? cache?.upsertMindSession(updated)
+    }
+
+    private func removeMindSessionLocally(sessionId: String) {
+        activeSubscribedMindSessionIds.remove(sessionId)
+        mindSessionsById.removeValue(forKey: sessionId)
+        mindSessionDetailsById.removeValue(forKey: sessionId)
+        composerDrafts.removeValue(forKey: "mind:\(sessionId)")
+        try? cache?.deleteMindSession(sessionId: sessionId)
+    }
+
+    private func upsertKanbanTaskLocally(
+        _ task: KotoKanbanTask,
+        latestEventId: Int? = nil,
+        updatedAt: String? = nil
+    ) {
+        kanbanTasksById[task.taskId] = task
+        rebuildAndPersistKanbanBoardSnapshot(
+            latestEventId: latestEventId,
+            updatedAt: updatedAt ?? task.updatedAt
+        )
+    }
+
+    private func removeKanbanTaskLocally(
+        taskId: String,
+        latestEventId: Int? = nil,
+        updatedAt: String? = nil
+    ) {
+        kanbanTasksById.removeValue(forKey: taskId)
+        rebuildAndPersistKanbanBoardSnapshot(
+            latestEventId: latestEventId,
+            updatedAt: updatedAt ?? ISO8601DateFormatter().string(from: Date())
+        )
+    }
+
+    private func rebuildAndPersistKanbanBoardSnapshot(
+        latestEventId: Int?,
+        updatedAt: String
+    ) {
+        let allTasks = kanbanTasks
+        var countsByStatus: [String: Int] = [:]
+        for task in allTasks {
+            let key = String(describing: task.status)
+            countsByStatus[key, default: 0] += 1
+        }
+        let columns: [KotoKanbanBoardColumn]
+        if let existingColumns = kanbanBoard?.columns, !existingColumns.isEmpty {
+            columns = existingColumns.map { col in
+                let count = allTasks.filter { $0.status == col.status }.count
+                return KotoKanbanBoardColumn(status: col.status, title: col.title, taskCount: count)
+            }
+        } else {
+            let defaultStatuses: [(KotoKanbanTaskStatus, String)] = [
+                (.triage, "Triage"),
+                (.todo, "Todo"),
+                (.ready, "Ready"),
+                (.inProgress, "In Progress"),
+                (.review, "Review"),
+                (.scheduled, "Scheduled"),
+                (.blocked, "Blocked"),
+                (.done, "Done"),
+                (.cancelled, "Cancelled"),
+            ]
+            columns = defaultStatuses.map { status, title in
+                KotoKanbanBoardColumn(
+                    status: status,
+                    title: title,
+                    taskCount: allTasks.filter { $0.status == status }.count
+                )
+            }
+        }
+        let snapshot = KotoKanbanBoardSnapshot(
+            boardId: kanbanBoard?.boardId ?? "primary",
+            columns: columns,
+            tasks: allTasks,
+            latestKanbanEventId: max(kanbanBoard?.latestKanbanEventId ?? 0, latestEventId ?? 0),
+            unreadCount: kanbanUnreadCount,
+            epochId: hubEpochId ?? kanbanBoard?.epochId ?? "hub-unknown",
+            hubSeq: max(kanbanBoard?.hubSeq ?? 0, lastHubSeq),
+            updatedAt: updatedAt
+        )
+        kanbanBoard = snapshot
+        try? cache?.saveKanbanBoard(snapshot)
+    }
+
+    private static func mergeMindReferences(
+        explicit: [KotoMindContextReferenceInput]?,
+        inlineText: String
+    ) -> [KotoMindContextReferenceInput] {
+        var seen = Set<String>()
+        var result: [KotoMindContextReferenceInput] = []
+        for item in explicit ?? [] {
+            let canonical = KotoURIParser.canonicalizeContextReferenceURI(item.uri) ?? item.uri
+            if seen.insert(canonical).inserted {
+                result.append(KotoMindContextReferenceInput(uri: canonical, label: item.label))
+            }
+        }
+        for uri in KotoURIParser.extractInlineContextReferenceURIs(from: inlineText) {
+            if seen.insert(uri).inserted {
+                result.append(KotoMindContextReferenceInput(uri: uri))
+            }
+        }
+        return result
+    }
+}

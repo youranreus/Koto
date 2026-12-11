@@ -1,0 +1,742 @@
+import Foundation
+import KotoProtocol
+
+extension KotoStore {
+    // MARK: - Hub Pairing, Unpair & Machine Enroll Issuance
+
+    /// Pairs this Client device with a self-hosted Hub via `koto://enroll?hub=...&code=...&role=client`,
+    /// persists the per-device credential in local non-iCloud Keychain, updates attachment routing,
+    /// and connects the Hub WSS channel.
+    @discardableResult
+    public func enrollHub(
+        uriString: String,
+        deviceName: String,
+        deviceId: String? = nil
+    ) async throws -> HubCredential {
+        guard let client = enrollmentClient else {
+            throw KotoCoreError.hubNotConfigured("HubEnrollmentClient is not configured on KotoStore")
+        }
+        let credential = try await client.enroll(
+            uriString: uriString,
+            deviceName: deviceName,
+            deviceId: deviceId
+        )
+        hubCredential = credential
+        hubIncompatibleError = nil
+        await attachmentClient.setHubEndpoint(credential.attachmentEndpoint)
+        if let hubRouter {
+            startHubEventConsumerIfNeeded()
+            await hubRouter.restart(initialEpochId: hubEpochId)
+        } else {
+            hubConnectionState = .disconnected
+        }
+        return credential
+    }
+
+    /// Unpairs this Client from Hub: disconnects Hub WSS, deletes Keychain credential,
+    /// clears ALL Hub-only state (remote Machines, Mind Sessions, Mind Settings, Task Kanban)
+    /// from both memory and GRDB cache, while leaving the local Machine 100% untouched.
+    public func unpairHub() async {
+        hubEventsTask?.cancel()
+        hubEventsTask = nil
+        if let hubRouter {
+            await hubRouter.stop(preserveTerminalError: false)
+        }
+        try? enrollmentClient?.unpair()
+        try? credentialStore?.clearCredential()
+
+        hubCredential = nil
+        hubConnectionState = .unconfigured
+        hubIncompatibleError = nil
+        hubEpochId = nil
+        lastHubSeq = 0
+        hubState = nil
+        await attachmentClient.setHubEndpoint(nil)
+
+        clearHubOnlyStatePreservingLocal()
+    }
+
+    /// Issues a one-time `machine` enroll code over authenticated Hub RPC (paired Client only).
+    @discardableResult
+    public func issueMachineEnrollCode(
+        label: String? = nil,
+        ttlSeconds: Int? = nil,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoHubEnrollIssueMachineResult {
+        let hub = try requireConnectedHubRouter()
+        return try await hub.issueMachineEnrollCode(
+            KotoHubEnrollIssueMachineParams(
+                role: .machine,
+                label: label,
+                ttlSeconds: ttlSeconds
+            ),
+            clientActionId: clientActionId
+        )
+    }
+
+    // MARK: - Hub Cross-Machine Read-Only & Deep-Read RPCs
+
+    public func searchHubContext(
+        query: String,
+        machineId: String? = nil,
+        projectId: String? = nil,
+        repoIdentity: String? = nil,
+        sessionId: String? = nil,
+        status: KotoCodingSessionStatus? = nil,
+        scope: KotoHubSearchScope? = nil,
+        limit: Int? = nil,
+        offset: Int? = nil
+    ) async throws -> KotoHubSearchResult {
+        let hub = try requireConnectedHubRouter()
+        return try await hub.searchContext(
+            KotoHubSearchParams(
+                query: query,
+                machineId: machineId,
+                projectId: projectId,
+                repoIdentity: repoIdentity,
+                sessionId: sessionId,
+                status: status,
+                scope: scope,
+                limit: limit,
+                offset: offset
+            )
+        )
+    }
+
+    public func fetchRemoteSessionTranscript(
+        sessionId: String,
+        machineId: String? = nil,
+        afterSeq: Int? = nil,
+        beforeSeq: Int? = nil,
+        limit: Int? = nil,
+        offset: Int? = nil
+    ) async throws -> KotoHubSessionTranscriptResult {
+        let hub = try requireConnectedHubRouter()
+        return try await hub.fetchSessionTranscript(
+            KotoHubSessionTranscriptParams(
+                sessionId: sessionId,
+                machineId: machineId ?? sessionsById[sessionId]?.machineId,
+                afterSeq: afterSeq,
+                beforeSeq: beforeSeq,
+                limit: limit,
+                offset: offset
+            )
+        )
+    }
+
+    public func fetchRemoteSessionDiffSummary(
+        sessionId: String,
+        machineId: String? = nil
+    ) async throws -> KotoHubSessionDiffSummaryResult {
+        let hub = try requireConnectedHubRouter()
+        return try await hub.fetchSessionDiffSummary(
+            KotoHubSessionDiffSummaryParams(
+                sessionId: sessionId,
+                machineId: machineId ?? sessionsById[sessionId]?.machineId
+            )
+        )
+    }
+
+    public func readProjectFile(
+        projectId: String,
+        path: String,
+        sessionId: String? = nil,
+        startLine: Int? = nil,
+        endLine: Int? = nil,
+        maxBytes: Int? = nil
+    ) async throws -> KotoProjectFileReadResult {
+        try await sendRoutedMachineRequest(
+            targetMachineId: projectsById[projectId]?.machineId,
+            method: "project.file.read",
+            params: KotoProjectFileReadParams(
+                projectId: projectId,
+                path: path,
+                sessionId: sessionId,
+                startLine: startLine,
+                endLine: endLine,
+                maxBytes: maxBytes
+            )
+        )
+    }
+
+    public func fetchProjectGitStatus(
+        projectId: String,
+        sessionId: String? = nil
+    ) async throws -> KotoProjectGitStatusResult {
+        try await sendRoutedMachineRequest(
+            targetMachineId: projectsById[projectId]?.machineId,
+            method: "project.git.status",
+            params: KotoProjectGitStatusParams(
+                projectId: projectId,
+                sessionId: sessionId
+            )
+        )
+    }
+
+    // MARK: - Hub Deterministic Reducers (Strictly Isolated from Local Loopback!)
+
+    /// Applies a Hub directory snapshot (`hub.directory.snapshot` or `resync_required`).
+    ///
+    /// Architectural invariants (ADR-0001 / ADR-0008):
+    /// - NEVER modifies `epochId`, `lastMachineSeq`, `machine`, or any entity owned by `localMachineId`.
+    /// - When `markRemoteSessionDetailsStale == true`, marks ONLY remote Coding Session details
+    ///   and Mind Session details stale; local Coding Session streams remain completely undisturbed.
+    public func applyHubDirectorySnapshot(
+        _ snapshot: KotoHubDirectorySnapshot,
+        markRemoteSessionDetailsStale: Bool
+    ) {
+        let localId = effectiveLocalMachineId
+
+        hubEpochId = snapshot.epochId
+        lastHubSeq = snapshot.hubSeq
+        hubState = snapshot.hub
+
+        // Replace ONLY remote (non-local) machines
+        for machineId in Array(machinesById.keys) where machineId != localId {
+            machinesById.removeValue(forKey: machineId)
+        }
+        let remoteMachines = snapshot.machines.filter { $0.machineId != localId }
+        for remoteMachine in remoteMachines {
+            machinesById[remoteMachine.machineId] = remoteMachine
+        }
+
+        // Replace ONLY remote (non-local) projects
+        for (projectId, project) in projectsById where project.machineId != localId {
+            projectsById.removeValue(forKey: projectId)
+        }
+        let remoteProjects = snapshot.projects.filter { $0.machineId != localId }
+        for project in remoteProjects {
+            projectsById[project.projectId] = project
+        }
+
+        // Replace ONLY remote (non-local) sessions
+        let incomingRemoteSessions = (snapshot.sessions ?? []).filter { $0.machineId != localId }
+        for (sessionId, session) in sessionsById where session.machineId != localId {
+            sessionsById.removeValue(forKey: sessionId)
+        }
+        for session in incomingRemoteSessions {
+            sessionsById[session.sessionId] = session
+        }
+
+        if markRemoteSessionDetailsStale {
+            let validRemoteSessionIds = Set(incomingRemoteSessions.map(\.sessionId))
+            let localSessionIds = Set(
+                sessionsById.values
+                    .filter { localId != nil && $0.machineId == localId }
+                    .map(\.sessionId)
+            )
+            for sessionId in Array(sessionDetailsById.keys) {
+                if localSessionIds.contains(sessionId) {
+                    // NEVER touch local Coding Session detail on Hub resync!
+                    continue
+                }
+                if !validRemoteSessionIds.contains(sessionId) {
+                    sessionDetailsById.removeValue(forKey: sessionId)
+                }
+            }
+            try? cache?.pruneRemoteSessionDetails(
+                keeping: validRemoteSessionIds,
+                excludingLocalMachineId: localId
+            )
+            self.markRemoteSessionDetailsStale(excludingLocalMachineId: localId)
+            markAllMindSessionDetailsStaleLocally()
+        }
+
+        try? cache?.saveHubDirectoryState(
+            hubEpochId: snapshot.epochId,
+            lastHubSeq: snapshot.hubSeq,
+            hubState: snapshot.hub,
+            machines: remoteMachines,
+            projects: remoteProjects,
+            sessions: incomingRemoteSessions,
+            excludingLocalMachineId: localId,
+            replaceRemote: true
+        )
+    }
+
+    /// Reduces a single Hub global `events` channel frame (`hubSeq`).
+    ///
+    /// Strictly maintains independent `hubEpochId` and `lastHubSeq` without affecting local `epochId`/`lastMachineSeq`.
+    public func applyHubEvent(_ frame: KotoEventFrame) {
+        ephemeralBatcher?.flushNow()
+
+        let eventType = decodeEnum(KotoHubEventType.self, rawValue: frame.event)
+
+        if eventType == .syncResyncRequired {
+            if let payload = try? KotoJSONCodec.decode(KotoHubResyncRequiredPayload.self, from: frame.payload) {
+                applyHubDirectorySnapshot(payload.snapshot, markRemoteSessionDetailsStale: true)
+                lastNotice = .resyncedHubDirectory(reason: payload.reason)
+                refreshHubMindAndKanbanSnapshotsIfConnected()
+            }
+            return
+        }
+
+        // Hub epoch rotation -> refresh ONLY remote Machines, Mind, and Task Kanban (NEVER local!)
+        if let currentHubEpoch = hubEpochId, currentHubEpoch != frame.epochId {
+            markRemoteSessionDetailsStale(excludingLocalMachineId: effectiveLocalMachineId)
+            markAllMindSessionDetailsStaleLocally()
+            triggerHubResyncIfConnected()
+            return
+        }
+
+        // Deduplicate within same Hub epoch
+        if hubEpochId == frame.epochId && frame.seq <= lastHubSeq {
+            return
+        }
+
+        hubEpochId = frame.epochId
+        lastHubSeq = frame.seq
+
+        let localId = effectiveLocalMachineId
+
+        switch eventType {
+        case .hubStatusChanged:
+            if let payload = try? KotoJSONCodec.decode(KotoHubStatusChangedPayload.self, from: frame.payload) {
+                hubState = payload.hub
+            }
+
+        case .machineConnected, .machineDisconnected, .machineStatusChanged:
+            if let payload = try? KotoJSONCodec.decode(KotoMachineStatusChangedPayload.self, from: frame.payload) {
+                if payload.machine.machineId != localId {
+                    machinesById[payload.machine.machineId] = payload.machine
+                    try? cache?.upsertMachine(payload.machine, isLocal: false)
+                }
+            }
+
+        case .projectRegistered:
+            if let payload = try? KotoJSONCodec.decode(KotoProjectRegisteredPayload.self, from: frame.payload),
+               payload.project.machineId != localId {
+                projectsById[payload.project.projectId] = payload.project
+                try? cache?.upsertProject(payload.project)
+            }
+
+        case .projectUpdated:
+            if let payload = try? KotoJSONCodec.decode(KotoProjectUpdatedPayload.self, from: frame.payload),
+               payload.project.machineId != localId {
+                projectsById[payload.project.projectId] = payload.project
+                try? cache?.upsertProject(payload.project)
+            }
+
+        case .projectRemoved:
+            if let payload = try? KotoJSONCodec.decode(KotoProjectRemovedPayload.self, from: frame.payload) {
+                if let existing = projectsById[payload.projectId], existing.machineId == localId {
+                    break
+                }
+                projectsById.removeValue(forKey: payload.projectId)
+                try? cache?.deleteProject(projectId: payload.projectId)
+            }
+
+        case .sessionCreated:
+            if let payload = try? KotoJSONCodec.decode(KotoSessionCreatedPayload.self, from: frame.payload),
+               payload.session.machineId != localId {
+                sessionsById[payload.session.sessionId] = payload.session
+                try? cache?.upsertSession(payload.session)
+            }
+
+        case .sessionUpdated:
+            if let payload = try? KotoJSONCodec.decode(KotoSessionUpdatedPayload.self, from: frame.payload),
+               payload.session.machineId != localId {
+                sessionsById[payload.session.sessionId] = payload.session
+                try? cache?.upsertSession(payload.session)
+            }
+
+        case .sessionDeleted:
+            if let payload = try? KotoJSONCodec.decode(KotoSessionDeletedPayload.self, from: frame.payload) {
+                if let existing = sessionsById[payload.sessionId], existing.machineId == localId {
+                    break
+                }
+                removeSessionLocally(sessionId: payload.sessionId)
+            }
+
+        case .mindSessionCreated,
+             .mindSessionUpdated,
+             .mindSessionDeleted,
+             .mindSessionPinsUpdated,
+             .mindTurnStarted,
+             .mindTurnCompleted,
+             .mindTurnUnknown,
+             .mindTurnResolvedUnknown,
+             .mindSettingsUpdated,
+             .mindSidecarStatusChanged:
+            reduceMindHubEvent(eventType, frame: frame)
+
+        case .kanbanTaskCreated,
+             .kanbanTaskUpdated,
+             .kanbanTaskDeleted,
+             .kanbanTaskCommented,
+             .kanbanTaskUnblocked,
+             .kanbanBoardSynced:
+            reduceKanbanHubEvent(eventType, frame: frame)
+
+        case .deviceEnrolled, .deviceRevoked, .syncResyncRequired, .unknown:
+            break
+        }
+
+        try? cache?.updateHubSyncMetadata(
+            hubEpochId: hubEpochId,
+            lastHubSeq: lastHubSeq,
+            hubState: hubState
+        )
+    }
+
+    // MARK: - Internal Hub Lifecycle & Remote Session Hydration
+
+    internal func startHubIfConfigured() {
+        guard let hubRouter else { return }
+        startHubEventConsumerIfNeeded()
+        let initialHubEpoch = hubEpochId
+        Task { @MainActor [weak self] in
+            guard self != nil else { return }
+            await hubRouter.start(initialEpochId: initialHubEpoch)
+        }
+    }
+
+    internal func startHubEventConsumerIfNeeded() {
+        guard let hubRouter, hubEventsTask == nil else { return }
+        hubEventsTask = Task { @MainActor [weak self] in
+            let stream = await hubRouter.events()
+            for await incoming in stream {
+                guard let self, !Task.isCancelled else { break }
+                await self.handleHubRouterIncoming(incoming)
+            }
+        }
+    }
+
+    internal func handleHubRouterIncoming(_ incoming: HubRouterIncomingEvent) async {
+        switch incoming {
+        case .stateChanged(let newState):
+            hubConnectionState = newState
+            switch newState {
+            case .connected(let info):
+                hubIncompatibleError = nil
+                await handleHubConnected(info)
+            case .incompatible(let err):
+                hubIncompatibleError = err
+                lastNotice = .hubProtocolIncompatible(err)
+                markAllMindSubscriptionsInactive()
+            case .unauthorized(let err):
+                lastNotice = .hubUnauthorized(err)
+                markAllMindSubscriptionsInactive()
+            case .unconfigured, .disconnected, .reconnecting:
+                markAllMindSubscriptionsInactive()
+            case .connecting:
+                break
+            }
+
+        case .event(let eventFrame):
+            if eventFrame.channel == "events" {
+                applyHubEvent(eventFrame)
+            }
+
+        case .ephemeral(let ephemeralFrame):
+            enqueueEphemeral(ephemeralFrame)
+        }
+    }
+
+    internal func handleHubConnected(_ info: HubConnectedInfo) async {
+        guard let hubRouter else { return }
+
+        if let existingEpoch = hubEpochId, existingEpoch != info.epochId {
+            markRemoteSessionDetailsStale(excludingLocalMachineId: effectiveLocalMachineId)
+            markAllMindSessionDetailsStaleLocally()
+        }
+
+        let excludes = await resolvedHubExcludeMachineIds()
+
+        do {
+            let outcome = try await hubRouter.subscribeEvents(
+                afterSeq: lastHubSeq,
+                epochId: hubEpochId,
+                excludeMachineIds: excludes.isEmpty ? nil : excludes
+            )
+
+            switch outcome {
+            case .subscribed(let ack):
+                let epochChanged = hubEpochId != nil && hubEpochId != ack.epochId
+                hubEpochId = ack.epochId
+                if epochChanged {
+                    lastHubSeq = ack.hubSeq
+                    markRemoteSessionDetailsStale(excludingLocalMachineId: effectiveLocalMachineId)
+                    markAllMindSessionDetailsStaleLocally()
+                }
+                if hubState == nil || epochChanged {
+                    let snapshot = try await hubRouter.fetchHubDirectorySnapshot(
+                        excludeMachineIds: excludes.isEmpty ? nil : excludes
+                    )
+                    applyHubDirectorySnapshot(snapshot, markRemoteSessionDetailsStale: epochChanged)
+                } else {
+                    if ack.mode == .upToDate {
+                        lastHubSeq = max(lastHubSeq, ack.hubSeq)
+                    }
+                    try? cache?.updateHubSyncMetadata(
+                        hubEpochId: hubEpochId,
+                        lastHubSeq: lastHubSeq,
+                        hubState: hubState
+                    )
+                }
+
+            case .resyncRequired(let payload):
+                applyHubDirectorySnapshot(payload.snapshot, markRemoteSessionDetailsStale: true)
+                lastNotice = .resyncedHubDirectory(reason: payload.reason)
+            }
+
+            // Re-subscribe all open Mind sessions for live ephemeral streaming
+            for mindSessionId in activeSubscribedMindSessionIds {
+                try? await hubRouter.subscribeMindSession(sessionId: mindSessionId)
+                if var detail = mindSessionDetailsById[mindSessionId] {
+                    detail.isSubscribed = true
+                    mindSessionDetailsById[mindSessionId] = detail
+                }
+            }
+
+            // Refresh Mind Sessions & Task Kanban snapshots asynchronously on connect/resync
+            refreshHubMindAndKanbanSnapshotsIfConnected()
+        } catch {
+            // Connection dropped mid-sync; HubConnectionRouter reconnect loop will retry
+        }
+    }
+
+    internal func triggerHubResyncIfConnected() {
+        guard !hubResyncInFlight, hubConnectionState.isConnected, let hubRouter else { return }
+        hubResyncInFlight = true
+        Task { @MainActor [weak self] in
+            defer { self?.hubResyncInFlight = false }
+            guard let self else { return }
+            let excludes = await self.resolvedHubExcludeMachineIds()
+            if let snapshot = try? await hubRouter.fetchHubDirectorySnapshot(
+                excludeMachineIds: excludes.isEmpty ? nil : excludes
+            ) {
+                self.applyHubDirectorySnapshot(snapshot, markRemoteSessionDetailsStale: true)
+            }
+            self.refreshHubMindAndKanbanSnapshotsIfConnected()
+        }
+    }
+
+    internal func triggerHubResubscribeWithUpdatedExclusions() {
+        guard hubConnectionState.isConnected, let hubRouter else { return }
+        let localId = effectiveLocalMachineId
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let excludes = await self.resolvedHubExcludeMachineIds()
+            _ = try? await hubRouter.subscribeEvents(
+                afterSeq: self.lastHubSeq,
+                epochId: self.hubEpochId,
+                excludeMachineIds: excludes.isEmpty ? nil : excludes
+            )
+            // Ensure local Machine entities remain owned by local loopback
+            if let localId {
+                try? self.cache?.updateHubSyncMetadata(
+                    hubEpochId: self.hubEpochId,
+                    lastHubSeq: self.lastHubSeq,
+                    hubState: self.hubState
+                )
+                _ = localId
+            }
+        }
+    }
+
+    internal func resolvedHubExcludeMachineIds() async -> [String] {
+        var result: [String] = []
+        if let localId = effectiveLocalMachineId {
+            result.append(localId)
+        }
+        if let dualRouter {
+            let dualExcludes = await dualRouter.effectiveHubExcludeMachineIds(extra: result)
+            return dualExcludes
+        }
+        return result
+    }
+
+    internal func refreshHubMindAndKanbanSnapshotsIfConnected() {
+        guard hubConnectionState.isConnected, let hubRouter else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if let mindList = try? await hubRouter.listMindSessions() {
+                self.applyMindSessionsList(mindList.sessions)
+            }
+            if let boardResult = try? await hubRouter.fetchKanbanBoard() {
+                self.applyKanbanBoardSnapshot(boardResult.board)
+            }
+            if let settingsResult = try? await hubRouter.fetchMindSettings() {
+                self.mindSettings = settingsResult.settings
+                self.mindSidecar = settingsResult.sidecar
+                try? self.cache?.saveMindSettings(settingsResult.settings, sidecar: settingsResult.sidecar)
+            }
+        }
+    }
+
+    internal func openRemoteSession(_ sessionId: String, machineId: String) async throws {
+        guard hubConnectionState.isConnected, let hubRouter else {
+            // Hub offline: keep cached read-only SessionDetailState
+            return
+        }
+
+        let isOnline = machinesById[machineId]?.status != .offline
+        if isOnline {
+            do {
+                let snapshot: KotoSessionSnapshot = try await hubRouter.proxyMachineRequest(
+                    machineId: machineId,
+                    method: "session.snapshot",
+                    params: KotoSessionSnapshotParams(sessionId: sessionId)
+                )
+                applySessionSnapshot(snapshot)
+                return
+            } catch let error as KotoCoreError {
+                // If target Machine went offline mid-flight, gracefully fall back to Hub indexed read-only history
+                if error.kotoError?.code != .machineDisconnected {
+                    throw error
+                }
+            }
+        }
+
+        // Remote Machine is offline -> read-only historical transcript & diff summary from Hub index
+        let transcriptResult = try await hubRouter.fetchSessionTranscript(
+            KotoHubSessionTranscriptParams(sessionId: sessionId, machineId: machineId)
+        )
+        applyRemoteIndexedTranscript(transcriptResult)
+    }
+
+    internal func applyRemoteIndexedTranscript(_ result: KotoHubSessionTranscriptResult) {
+        let sessionId = result.sessionId
+        var detail = sessionDetailsById[sessionId] ?? SessionDetailState(sessionId: sessionId)
+        detail.events = []
+        detail.transcript = []
+        detail.activeTurn = nil
+        detail.activeDraft = nil
+        detail.isSubscribed = false
+        detail.isStale = false
+
+        let sorted = result.entries.sorted { $0.sessionSeq < $1.sessionSeq }
+        for entry in sorted {
+            let frame = KotoEventFrame(
+                channel: "session:\(sessionId)",
+                event: entry.event,
+                seq: entry.sessionSeq,
+                epochId: entry.epochId,
+                timestamp: entry.timestamp,
+                payload: entry.payload
+            )
+            applyIndexedRemoteSessionFrame(frame, into: &detail)
+        }
+        if let last = sorted.last {
+            detail.epochId = last.epochId
+            detail.lastSessionSeq = max(detail.lastSessionSeq, last.sessionSeq)
+        }
+
+        sessionDetailsById[sessionId] = detail
+        rebuildPendingRuntimeRequestsIndex()
+        try? cache?.saveSessionDetail(detail, machineId: result.machineId)
+    }
+
+    private func applyIndexedRemoteSessionFrame(
+        _ frame: KotoEventFrame,
+        into detail: inout SessionDetailState
+    ) {
+        detail.epochId = frame.epochId
+        detail.lastSessionSeq = max(detail.lastSessionSeq, frame.seq)
+        detail.events.append(frame)
+
+        let eventType = decodeEnum(KotoSessionEventType.self, rawValue: frame.event)
+        switch eventType {
+        case .sessionUserMessage:
+            if let payload = try? KotoJSONCodec.decode(KotoSessionUserMessagePayload.self, from: frame.payload) {
+                let actionId = payload.clientActionId ?? frame.clientActionId
+                let entryId = actionId.map(Self.actionEntryId) ?? "seq:\(frame.seq)"
+                detail.transcript.append(
+                    TranscriptEntry(
+                        id: entryId,
+                        seq: frame.seq,
+                        turnId: payload.turnId,
+                        timestamp: frame.timestamp,
+                        kind: .userMessage(
+                            text: payload.text,
+                            attachments: payload.attachments ?? [],
+                            clientActionId: actionId,
+                            deliveryState: .confirmed(seq: frame.seq)
+                        )
+                    )
+                )
+            }
+        case .sessionAssistantMessage:
+            if let payload = try? KotoJSONCodec.decode(KotoSessionAssistantMessagePayload.self, from: frame.payload) {
+                detail.transcript.append(
+                    TranscriptEntry(
+                        id: "seq:\(frame.seq)",
+                        seq: frame.seq,
+                        turnId: payload.turnId,
+                        timestamp: frame.timestamp,
+                        kind: .assistantMessage(text: payload.text)
+                    )
+                )
+            }
+        case .sessionThinking:
+            if let payload = try? KotoJSONCodec.decode(KotoSessionThinkingPayload.self, from: frame.payload) {
+                detail.transcript.append(
+                    TranscriptEntry(
+                        id: "seq:\(frame.seq)",
+                        seq: frame.seq,
+                        turnId: payload.turnId,
+                        timestamp: frame.timestamp,
+                        kind: .thinking(text: payload.text)
+                    )
+                )
+            }
+        case .sessionToolCall, .sessionToolCallUpdated:
+            if let payload = try? KotoJSONCodec.decode(KotoSessionToolCallPayload.self, from: frame.payload) {
+                let entry = TranscriptEntry(
+                    id: "tool:\(payload.toolCall.toolCallId)",
+                    seq: frame.seq,
+                    turnId: payload.turnId,
+                    timestamp: frame.timestamp,
+                    kind: .toolCall(payload.toolCall)
+                )
+                if let idx = detail.transcript.firstIndex(where: { $0.id == entry.id }) {
+                    detail.transcript[idx] = entry
+                } else {
+                    detail.transcript.append(entry)
+                }
+            }
+        default:
+            break
+        }
+    }
+
+    private func clearHubOnlyStatePreservingLocal() {
+        let localId = effectiveLocalMachineId
+
+        for machineId in Array(machinesById.keys) where machineId != localId {
+            machinesById.removeValue(forKey: machineId)
+            harnessCatalogsByMachineId.removeValue(forKey: machineId)
+        }
+        for (projectId, project) in projectsById where project.machineId != localId {
+            projectsById.removeValue(forKey: projectId)
+        }
+        let remoteSessionIds = Set(
+            sessionsById.values
+                .filter { $0.machineId != localId }
+                .map(\.sessionId)
+        )
+        for sessionId in remoteSessionIds {
+            activeSubscribedSessionIds.remove(sessionId)
+            sessionsById.removeValue(forKey: sessionId)
+            sessionDetailsById.removeValue(forKey: sessionId)
+            diffSummariesBySessionId.removeValue(forKey: sessionId)
+        }
+        for (worktreeId, worktree) in worktreesById where worktree.machineId != localId {
+            worktreesById.removeValue(forKey: worktreeId)
+        }
+
+        activeSubscribedMindSessionIds.removeAll()
+        mindSessionsById.removeAll()
+        mindSessionDetailsById.removeAll()
+        mindSettings = nil
+        mindSidecar = nil
+
+        kanbanBoard = nil
+        kanbanTasksById.removeAll()
+        kanbanUnreadCount = 0
+
+        rebuildPendingRuntimeRequestsIndex()
+        try? cache?.clearHubCachedState(preservingLocalMachineId: localId)
+    }
+}

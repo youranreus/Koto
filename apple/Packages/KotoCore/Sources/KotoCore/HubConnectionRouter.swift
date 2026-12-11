@@ -1,0 +1,1183 @@
+import Foundation
+import KotoProtocol
+
+public struct HubConnectedInfo: Sendable, Equatable {
+    public let hubId: String
+    public let deviceId: String
+    public let epochId: String
+    public let protocolVersion: Int
+    public let peerRole: KotoProtocolRole
+    public let negotiatedCapabilities: [String]
+    public let heartbeatIntervalMs: Int?
+    public let hubUrl: String
+    public let wsUrl: String
+
+    public init(
+        hubId: String,
+        deviceId: String,
+        epochId: String,
+        protocolVersion: Int,
+        peerRole: KotoProtocolRole,
+        negotiatedCapabilities: [String],
+        heartbeatIntervalMs: Int? = nil,
+        hubUrl: String,
+        wsUrl: String
+    ) {
+        self.hubId = hubId
+        self.deviceId = deviceId
+        self.epochId = epochId
+        self.protocolVersion = protocolVersion
+        self.peerRole = peerRole
+        self.negotiatedCapabilities = negotiatedCapabilities
+        self.heartbeatIntervalMs = heartbeatIntervalMs
+        self.hubUrl = hubUrl
+        self.wsUrl = wsUrl
+    }
+}
+
+public enum HubConnectionState: Sendable, Equatable {
+    case unconfigured
+    case disconnected
+    case connecting(attempt: Int)
+    case connected(HubConnectedInfo)
+    case reconnecting(attempt: Int, nextRetryIn: Duration, lastError: String?)
+    case incompatible(KotoError)
+    case unauthorized(KotoError)
+
+    public var isConnected: Bool {
+        if case .connected = self {
+            return true
+        }
+        return false
+    }
+
+    public var connectedInfo: HubConnectedInfo? {
+        if case .connected(let info) = self {
+            return info
+        }
+        return nil
+    }
+
+    public var incompatibleError: KotoError? {
+        if case .incompatible(let err) = self {
+            return err
+        }
+        return nil
+    }
+}
+
+public enum HubRouterIncomingEvent: Sendable, Equatable {
+    case stateChanged(HubConnectionState)
+    case event(KotoEventFrame)
+    case ephemeral(KotoEphemeralFrame)
+}
+
+public enum HubSubscribeEventsOutcome: Sendable, Equatable {
+    case subscribed(KotoHubSubscribeAckResult)
+    case resyncRequired(KotoHubResyncRequiredPayload)
+}
+
+public struct HubConnectionRouterConfiguration: Sendable, Equatable {
+    public let protocolVersion: Int
+    public let capabilities: [String]
+    public let handshakeTimeout: Duration
+    public let defaultRPCTimeout: Duration
+    public let worktreeRPCTimeout: Duration
+    public let backoffPolicy: ReconnectBackoffPolicy
+
+    public init(
+        protocolVersion: Int = KotoProtocolMetadata.protocolVersion,
+        capabilities: [String] = [
+            "stream-mux",
+            "hub-events",
+            "hub-enroll",
+            "exclude-machine-ids",
+            "fts5-search",
+            "cross-machine-proxy",
+            "attachments",
+            "mind-sessions",
+            "mind-settings",
+            "mind-context-focus",
+            "kanban-board",
+        ],
+        handshakeTimeout: Duration = .seconds(10),
+        defaultRPCTimeout: Duration = .seconds(15),
+        worktreeRPCTimeout: Duration = .seconds(60),
+        backoffPolicy: ReconnectBackoffPolicy = ReconnectBackoffPolicy()
+    ) {
+        self.protocolVersion = protocolVersion
+        self.capabilities = capabilities
+        self.handshakeTimeout = handshakeTimeout
+        self.defaultRPCTimeout = defaultRPCTimeout
+        self.worktreeRPCTimeout = worktreeRPCTimeout
+        self.backoffPolicy = backoffPolicy
+    }
+}
+
+/// Outbound WSS `HubConnectionRouter` for connecting macOS / iOS Clients to self-hosted `koto-hub`.
+///
+/// Architectural invariants enforced:
+/// - Reads per-device `HubCredential` from `HubCredentialStore` (Keychain, non-iCloud-synced) on each connect attempt.
+/// - Authenticates via `Authorization: Bearer <credential>` and sends `hello(role: .client, deviceId:)`.
+/// - Enforces protocol major-version check: on mismatch or `protocol_incompatible`, stops reconnecting permanently.
+/// - Stops reconnecting cleanly if unpaired (`.unconfigured`) or device credential is revoked (`.unauthorized`).
+public actor HubConnectionRouter {
+    public private(set) var state: HubConnectionState = .unconfigured
+
+    private let credentialStore: any HubCredentialStore
+    private let dialer: any LoopbackWebSocketDialer
+    private let configuration: HubConnectionRouterConfiguration
+    private let randomUnit: @Sendable () -> Double
+
+    private var activeConnection: (any LoopbackWebSocketConnection)?
+    private var lastKnownEpochId: String?
+    private var isStopped: Bool = true
+    private var loopTask: Task<Void, Never>?
+    private var heartbeatTask: Task<Void, Never>?
+    private var nextFrameId: UInt64 = 0
+
+    private var pendingResponses: [String: CheckedContinuation<KotoResFrame, Error>] = [:]
+    private var eventSubscribers: [UUID: AsyncStream<HubRouterIncomingEvent>.Continuation] = [:]
+
+    public init(
+        credentialStore: any HubCredentialStore = KotoKeychainStore(),
+        dialer: any LoopbackWebSocketDialer = URLSessionHubWebSocketDialer(),
+        configuration: HubConnectionRouterConfiguration = HubConnectionRouterConfiguration(),
+        randomUnit: @escaping @Sendable () -> Double = { Double.random(in: 0.0...1.0) }
+    ) {
+        self.credentialStore = credentialStore
+        self.dialer = dialer
+        self.configuration = configuration
+        self.randomUnit = randomUnit
+    }
+
+    public func events() -> AsyncStream<HubRouterIncomingEvent> {
+        let id = UUID()
+        return AsyncStream { continuation in
+            self.eventSubscribers[id] = continuation
+            continuation.yield(.stateChanged(self.state))
+            continuation.onTermination = { [weak self] _ in
+                Task { await self?.removeEventSubscriber(id) }
+            }
+        }
+    }
+
+    public func start(initialEpochId: String? = nil) {
+        if let initialEpochId {
+            self.lastKnownEpochId = initialEpochId
+        }
+        guard isStopped else { return }
+        isStopped = false
+        loopTask = Task { [weak self] in
+            await self?.runConnectionLoop()
+        }
+    }
+
+    public func stop(preserveTerminalError: Bool = true) async {
+        isStopped = true
+        loopTask?.cancel()
+        loopTask = nil
+        heartbeatTask?.cancel()
+        heartbeatTask = nil
+
+        if let connection = activeConnection {
+            activeConnection = nil
+            await connection.close(code: 1000, reason: "client_stopped")
+        }
+        failAllPendingResponses(with: KotoCoreError.transportClosed("HubConnectionRouter stopped"))
+
+        if preserveTerminalError {
+            if case .incompatible = state {
+                return
+            }
+            if case .unauthorized = state {
+                return
+            }
+        }
+
+        let hasCredential = (try? credentialStore.loadCredential()) != nil
+        transitionState(hasCredential ? .disconnected : .unconfigured)
+    }
+
+    /// Re-reads credentials (e.g. after fresh `enroll`) and restarts the Hub connection loop.
+    public func restart(initialEpochId: String? = nil) async {
+        await stop(preserveTerminalError: false)
+        start(initialEpochId: initialEpochId)
+    }
+
+    // MARK: - StreamMux Subscriptions
+
+    public func subscribeEvents(
+        afterSeq: Int? = nil,
+        epochId: String? = nil,
+        excludeMachineIds: [String]? = nil,
+        timeout: Duration? = nil
+    ) async throws -> HubSubscribeEventsOutcome {
+        let id = makeFrameId(prefix: "hsub")
+        let normalizedExcludes = Self.normalizeMachineIdList(excludeMachineIds)
+        let subFrame = KotoSubFrame(
+            id: id,
+            channel: "events",
+            afterSeq: afterSeq,
+            epochId: epochId,
+            excludeMachineIds: normalizedExcludes
+        )
+        let response = try await sendFrameAndAwaitResponse(
+            id: id,
+            wireFrame: .sub(subFrame),
+            timeout: timeout ?? configuration.defaultRPCTimeout
+        )
+        if response.ok {
+            guard let result = response.result else {
+                throw KotoCoreError.decodingFailed("Missing result in Hub events subscribe ack")
+            }
+            let ack = try KotoJSONCodec.decode(KotoHubSubscribeAckResult.self, from: result)
+            return .subscribed(ack)
+        }
+        guard let error = response.error else {
+            throw KotoCoreError.decodingFailed("Missing error in failed Hub events subscribe response")
+        }
+        if error.code == .resyncRequired, let details = error.details {
+            let payload = try KotoJSONCodec.decode(KotoHubResyncRequiredPayload.self, from: details)
+            return .resyncRequired(payload)
+        }
+        throw KotoCoreError.wire(error)
+    }
+
+    /// Subscribes to live ephemeral stream frames for a Mind Session (`session:<sessionId>`).
+    public func subscribeMindSession(
+        sessionId: String,
+        timeout: Duration? = nil
+    ) async throws {
+        let id = makeFrameId(prefix: "hsub")
+        let subFrame = KotoSubFrame(
+            id: id,
+            channel: "session:\(sessionId)"
+        )
+        let response = try await sendFrameAndAwaitResponse(
+            id: id,
+            wireFrame: .sub(subFrame),
+            timeout: timeout ?? configuration.defaultRPCTimeout
+        )
+        if response.ok {
+            return
+        }
+        if let error = response.error {
+            throw KotoCoreError.wire(error)
+        }
+        throw KotoCoreError.decodingFailed("Missing error in failed Mind session subscribe response")
+    }
+
+    public func unsubscribe(channel: String) async throws {
+        guard let connection = activeConnection else {
+            throw KotoCoreError.readOnlyDisconnected
+        }
+        let unsub = KotoUnsubFrame(id: makeFrameId(prefix: "hunsub"), channel: channel)
+        try await sendWireFrame(.unsub(unsub), over: connection)
+    }
+
+    // MARK: - StreamMux Control RPCs
+
+    public func sendRawRequest<Result: Decodable & Sendable>(
+        method: String,
+        params: [String: KotoJSONValue]? = nil,
+        clientActionId: String? = nil,
+        channel: String = "control",
+        timeout: Duration? = nil
+    ) async throws -> Result {
+        let id = makeFrameId(prefix: "hreq")
+        let reqFrame = KotoReqFrame(
+            id: id,
+            method: method,
+            params: params,
+            clientActionId: clientActionId,
+            channel: channel
+        )
+        let response = try await sendFrameAndAwaitResponse(
+            id: id,
+            wireFrame: .req(reqFrame),
+            timeout: timeout ?? configuration.defaultRPCTimeout
+        )
+        if response.ok {
+            guard let result = response.result else {
+                throw KotoCoreError.decodingFailed("Missing result for Hub RPC \(method)")
+            }
+            return try KotoJSONCodec.decode(Result.self, from: result)
+        }
+        if let error = response.error {
+            throw KotoCoreError.wire(error)
+        }
+        throw KotoCoreError.decodingFailed("Missing error for failed Hub RPC \(method)")
+    }
+
+    public func sendRequest<Result: Decodable & Sendable>(
+        method: String,
+        clientActionId: String? = nil,
+        channel: String = "control",
+        timeout: Duration? = nil
+    ) async throws -> Result {
+        try await sendRawRequest(
+            method: method,
+            params: nil,
+            clientActionId: clientActionId,
+            channel: channel,
+            timeout: timeout
+        )
+    }
+
+    public func sendRequest<Params: Encodable, Result: Decodable & Sendable>(
+        method: String,
+        params: Params,
+        clientActionId: String? = nil,
+        channel: String = "control",
+        timeout: Duration? = nil
+    ) async throws -> Result {
+        let encodedParams = try KotoJSONCodec.encodeToObject(params)
+        return try await sendRawRequest(
+            method: method,
+            params: encodedParams,
+            clientActionId: clientActionId,
+            channel: channel,
+            timeout: timeout
+        )
+    }
+
+    // MARK: - Hub Directory, Index & Enrollment RPCs
+
+    public func fetchHubStatus() async throws -> KotoHubStatusResult {
+        try await sendRequest(method: "hub.status")
+    }
+
+    public func fetchHubDirectorySnapshot(
+        excludeMachineIds: [String]? = nil
+    ) async throws -> KotoHubDirectorySnapshot {
+        let params = KotoHubEventsSubscribeParams(
+            excludeMachineIds: Self.normalizeMachineIdList(excludeMachineIds)
+        )
+        return try await sendRequest(method: "hub.directory.snapshot", params: params)
+    }
+
+    public func issueMachineEnrollCode(
+        _ params: KotoHubEnrollIssueMachineParams = KotoHubEnrollIssueMachineParams(role: .machine),
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoHubEnrollIssueMachineResult {
+        try await sendRequest(
+            method: "hub.enroll.issue_machine",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
+    public func listMachines(
+        _ params: KotoHubMachinesListParams = KotoHubMachinesListParams()
+    ) async throws -> KotoHubMachinesListResult {
+        try await sendRequest(method: "hub.machines.list", params: params)
+    }
+
+    public func listProjects(
+        _ params: KotoHubProjectsListParams = KotoHubProjectsListParams()
+    ) async throws -> KotoHubProjectsListResult {
+        try await sendRequest(method: "hub.projects.list", params: params)
+    }
+
+    public func listSessions(
+        _ params: KotoHubSessionsListParams = KotoHubSessionsListParams()
+    ) async throws -> KotoHubSessionsListResult {
+        try await sendRequest(method: "hub.sessions.list", params: params)
+    }
+
+    public func searchContext(_ params: KotoHubSearchParams) async throws -> KotoHubSearchResult {
+        try await sendRequest(method: "hub.search", params: params)
+    }
+
+    public func fetchSessionTranscript(
+        _ params: KotoHubSessionTranscriptParams
+    ) async throws -> KotoHubSessionTranscriptResult {
+        try await sendRequest(method: "hub.session.transcript", params: params)
+    }
+
+    public func fetchSessionDiffSummary(
+        _ params: KotoHubSessionDiffSummaryParams
+    ) async throws -> KotoHubSessionDiffSummaryResult {
+        try await sendRequest(method: "hub.session.diff_summary", params: params)
+    }
+
+    // MARK: - Cross-Machine Proxy RPC
+
+    public func proxyMachineRequest<Params: Encodable, Result: Decodable & Sendable>(
+        machineId: String,
+        method: String,
+        params: Params,
+        clientActionId: String? = nil,
+        timeout: Duration? = nil
+    ) async throws -> Result {
+        let encodedParams = try KotoJSONCodec.encodeToObject(params)
+        return try await proxyMachineRawRequest(
+            machineId: machineId,
+            method: method,
+            params: encodedParams,
+            clientActionId: clientActionId,
+            timeout: timeout
+        )
+    }
+
+    public func proxyMachineRawRequest<Result: Decodable & Sendable>(
+        machineId: String,
+        method: String,
+        params: [String: KotoJSONValue]? = nil,
+        clientActionId: String? = nil,
+        timeout: Duration? = nil
+    ) async throws -> Result {
+        let effectiveTimeout = timeout ?? Self.defaultProxyTimeout(
+            method: method,
+            params: params,
+            configuration: configuration
+        )
+        let proxyParams = KotoHubMachineProxyParams(
+            machineId: machineId,
+            method: method,
+            params: params
+        )
+        return try await sendRequest(
+            method: "hub.machine.proxy",
+            params: proxyParams,
+            clientActionId: clientActionId,
+            timeout: effectiveTimeout
+        )
+    }
+
+    // MARK: - Mind Sidecar, Sessions, Pins & Settings RPCs
+
+    public func fetchMindSidecarStatus() async throws -> KotoMindSidecarStatusResult {
+        try await sendRequest(method: "mind.sidecar.status")
+    }
+
+    public func fetchMindSettings(
+        _ params: KotoMindSettingsGetParams = KotoMindSettingsGetParams()
+    ) async throws -> KotoMindSettingsGetResult {
+        try await sendRequest(method: "mind.settings.get", params: params)
+    }
+
+    public func updateMindSettings(
+        _ params: KotoMindSettingsUpdateParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoMindSettingsUpdateResult {
+        try await sendRequest(
+            method: "mind.settings.update",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
+    public func listMindSessions(
+        _ params: KotoMindSessionListParams = KotoMindSessionListParams()
+    ) async throws -> KotoMindSessionListResult {
+        try await sendRequest(method: "mind.session.list", params: params)
+    }
+
+    public func getMindSession(
+        _ params: KotoMindSessionGetParams
+    ) async throws -> KotoMindSessionGetResult {
+        try await sendRequest(method: "mind.session.get", params: params)
+    }
+
+    public func createMindSession(
+        _ params: KotoMindSessionCreateParams = KotoMindSessionCreateParams(),
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoMindSessionCreateResult {
+        try await sendRequest(
+            method: "mind.session.create",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
+    public func sendMindMessage(
+        _ params: KotoMindSessionSendParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoMindSessionSendResult {
+        try await sendRequest(
+            method: "mind.session.send",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
+    public func interruptMindSession(
+        _ params: KotoMindSessionInterruptParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoMindSessionInterruptResult {
+        try await sendRequest(
+            method: "mind.session.interrupt",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
+    public func deleteMindSession(
+        _ params: KotoMindSessionDeleteParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoMindSessionDeleteResult {
+        try await sendRequest(
+            method: "mind.session.delete",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
+    public func renameMindSession(
+        _ params: KotoMindSessionRenameParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoMindSessionRenameResult {
+        try await sendRequest(
+            method: "mind.session.rename",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
+    public func listMindSessionPins(
+        _ params: KotoMindSessionPinListParams
+    ) async throws -> KotoMindSessionPinListResult {
+        try await sendRequest(method: "mind.session.pin.list", params: params)
+    }
+
+    public func addMindSessionPin(
+        _ params: KotoMindSessionPinAddParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoMindSessionPinAddResult {
+        try await sendRequest(
+            method: "mind.session.pin.add",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
+    public func removeMindSessionPin(
+        _ params: KotoMindSessionPinRemoveParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoMindSessionPinRemoveResult {
+        try await sendRequest(
+            method: "mind.session.pin.remove",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
+    public func setMindSessionPins(
+        _ params: KotoMindSessionPinSetParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoMindSessionPinSetResult {
+        try await sendRequest(
+            method: "mind.session.pin.set",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
+    public func resolveUnknownMindPrompt(
+        _ params: KotoMindPromptResolveUnknownParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoMindPromptResolveUnknownResult {
+        try await sendRequest(
+            method: "mind.prompt.resolve_unknown",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
+    // MARK: - Task Kanban Board RPCs
+
+    public func fetchKanbanBoard(
+        _ params: KotoKanbanBoardGetParams = KotoKanbanBoardGetParams()
+    ) async throws -> KotoKanbanBoardGetResult {
+        try await sendRequest(method: "kanban.board.get", params: params)
+    }
+
+    public func getKanbanTask(
+        _ params: KotoKanbanTaskGetParams
+    ) async throws -> KotoKanbanTaskGetResult {
+        try await sendRequest(method: "kanban.task.get", params: params)
+    }
+
+    public func createKanbanTask(
+        _ params: KotoKanbanTaskCreateParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoKanbanTaskCreateResult {
+        try await sendRequest(
+            method: "kanban.task.create",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
+    public func updateKanbanTask(
+        _ params: KotoKanbanTaskUpdateParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoKanbanTaskUpdateResult {
+        try await sendRequest(
+            method: "kanban.task.update",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
+    public func transitionKanbanTask(
+        _ params: KotoKanbanTaskTransitionParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoKanbanTaskTransitionResult {
+        try await sendRequest(
+            method: "kanban.task.transition",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
+    public func scheduleKanbanTask(
+        _ params: KotoKanbanTaskScheduleParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoKanbanTaskScheduleResult {
+        try await sendRequest(
+            method: "kanban.task.schedule",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
+    public func addKanbanTaskComment(
+        _ params: KotoKanbanTaskCommentAddParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoKanbanTaskCommentAddResult {
+        try await sendRequest(
+            method: "kanban.task.comment.add",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
+    public func deleteKanbanTask(
+        _ params: KotoKanbanTaskDeleteParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoKanbanTaskDeleteResult {
+        try await sendRequest(
+            method: "kanban.task.delete",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
+    public func openMindSessionForTask(
+        _ params: KotoKanbanTaskOpenMindSessionParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoKanbanTaskOpenMindSessionResult {
+        try await sendRequest(
+            method: "kanban.task.open_mind_session",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
+    // MARK: - Internal Connection Loop
+
+    private func runConnectionLoop() async {
+        var attempt = 0
+
+        while !isStopped && !Task.isCancelled {
+            let credential: HubCredential
+            do {
+                guard let loaded = try credentialStore.loadCredential() else {
+                    isStopped = true
+                    transitionState(.unconfigured)
+                    return
+                }
+                credential = loaded
+            } catch {
+                attempt += 1
+                let delay = configuration.backoffPolicy.delay(forAttempt: attempt, randomUnit: randomUnit)
+                transitionState(.reconnecting(attempt: attempt, nextRetryIn: delay, lastError: error.localizedDescription))
+                do {
+                    try await Task.sleep(for: delay)
+                } catch {
+                    break
+                }
+                continue
+            }
+
+            guard let wsURL = credential.wsEndpointURL else {
+                isStopped = true
+                transitionState(
+                    .disconnected
+                )
+                return
+            }
+
+            attempt += 1
+            transitionState(.connecting(attempt: attempt))
+
+            var lastErrorDescription: String?
+
+            do {
+                let headers = [
+                    "Authorization": "Bearer \(credential.credential)",
+                ]
+                let connection = try await dialer.dial(url: wsURL, headers: headers)
+
+                do {
+                    try await Self.driveConnection(
+                        connection: connection,
+                        credential: credential,
+                        configuration: configuration,
+                        lastKnownEpochId: lastKnownEpochId,
+                        onConnected: { [weak self] info in
+                            await self?.handleConnectionEstablished(info: info, connection: connection)
+                        },
+                        onMessage: { [weak self] message in
+                            await self?.handleIncomingMessage(message)
+                        }
+                    )
+                } catch let error as KotoCoreError {
+                    heartbeatTask?.cancel()
+                    heartbeatTask = nil
+                    activeConnection = nil
+                    failAllPendingResponses(with: error)
+
+                    switch error {
+                    case .protocolIncompatible(let kotoErr):
+                        await connection.close(code: 1008, reason: "protocol_incompatible")
+                        isStopped = true
+                        transitionState(.incompatible(kotoErr))
+                        return
+                    case .hubUnauthorized(let kotoErr):
+                        await connection.close(code: 4001, reason: "unauthorized")
+                        isStopped = true
+                        transitionState(.unauthorized(kotoErr))
+                        return
+                    default:
+                        await connection.close(code: 1001, reason: "reconnecting")
+                        lastErrorDescription = error.errorDescription
+                    }
+                } catch {
+                    heartbeatTask?.cancel()
+                    heartbeatTask = nil
+                    activeConnection = nil
+                    let closedError = KotoCoreError.transportClosed(error.localizedDescription)
+                    failAllPendingResponses(with: closedError)
+                    await connection.close(code: 1001, reason: "reconnecting")
+                    lastErrorDescription = error.localizedDescription
+                }
+
+                if state.isConnected {
+                    attempt = 0
+                }
+            } catch let error as KotoCoreError {
+                switch error {
+                case .protocolIncompatible(let kotoErr):
+                    isStopped = true
+                    transitionState(.incompatible(kotoErr))
+                    return
+                case .hubUnauthorized(let kotoErr):
+                    isStopped = true
+                    transitionState(.unauthorized(kotoErr))
+                    return
+                default:
+                    lastErrorDescription = error.errorDescription
+                }
+            } catch {
+                lastErrorDescription = error.localizedDescription
+            }
+
+            if isStopped || Task.isCancelled {
+                break
+            }
+
+            let delay = configuration.backoffPolicy.delay(
+                forAttempt: max(1, attempt),
+                randomUnit: randomUnit
+            )
+            transitionState(.reconnecting(attempt: max(1, attempt), nextRetryIn: delay, lastError: lastErrorDescription))
+
+            do {
+                try await Task.sleep(for: delay)
+            } catch {
+                break
+            }
+        }
+
+        if case .incompatible = state {
+            return
+        }
+        if case .unauthorized = state {
+            return
+        }
+        if case .unconfigured = state {
+            return
+        }
+        transitionState(.disconnected)
+    }
+
+    private func handleConnectionEstablished(
+        info: HubConnectedInfo,
+        connection: any LoopbackWebSocketConnection
+    ) {
+        activeConnection = connection
+        lastKnownEpochId = info.epochId
+        transitionState(.connected(info))
+        startHeartbeatIfNeeded(intervalMs: info.heartbeatIntervalMs, connection: connection)
+    }
+
+    private func handleIncomingMessage(_ message: LoopbackTransportMessage) {
+        switch message {
+        case .text(let jsonString):
+            guard let data = jsonString.data(using: .utf8) else { return }
+            guard let frame = try? JSONDecoder().decode(KotoWireFrame.self, from: data) else {
+                return
+            }
+            handleIncomingWireFrame(frame)
+        case .binary:
+            // Hub Client connections do not multiplex remote PTY binary streams when allowRemoteTerminal=false
+            break
+        }
+    }
+
+    private nonisolated static func driveConnection(
+        connection: any LoopbackWebSocketConnection,
+        credential: HubCredential,
+        configuration: HubConnectionRouterConfiguration,
+        lastKnownEpochId: String?,
+        onConnected: @Sendable (HubConnectedInfo) async -> Void,
+        onMessage: @Sendable (LoopbackTransportMessage) async -> Void
+    ) async throws {
+        let dedupedCapabilities = dedupeCapabilities(configuration.capabilities)
+        let helloFrame = KotoHelloFrame(
+            protocolVersion: configuration.protocolVersion,
+            role: .client,
+            capabilities: dedupedCapabilities,
+            deviceId: credential.deviceId,
+            epochId: lastKnownEpochId
+        )
+
+        try await sendWireFrameStatic(.hello(helloFrame), over: connection)
+
+        let handshakeTimeoutTask = Task {
+            try await Task.sleep(for: configuration.handshakeTimeout)
+            await connection.close(code: 4000, reason: "handshake_timeout")
+        }
+        defer { handshakeTimeoutTask.cancel() }
+
+        var handshakeComplete = false
+
+        for try await message in connection.incomingMessages {
+            if !handshakeComplete {
+                handshakeTimeoutTask.cancel()
+                let info = try parseHelloAck(
+                    message: message,
+                    credential: credential,
+                    expectedProtocolVersion: configuration.protocolVersion,
+                    dedupedLocalCapabilities: dedupedCapabilities
+                )
+                handshakeComplete = true
+                await onConnected(info)
+            } else {
+                await onMessage(message)
+            }
+        }
+
+        if !handshakeComplete {
+            throw KotoCoreError.transportClosed("Hub connection closed before hello_ack")
+        }
+        throw KotoCoreError.transportClosed("Hub closed connection")
+    }
+
+    private nonisolated static func parseHelloAck(
+        message: LoopbackTransportMessage,
+        credential: HubCredential,
+        expectedProtocolVersion: Int,
+        dedupedLocalCapabilities: [String]
+    ) throws -> HubConnectedInfo {
+        guard case .text(let jsonString) = message, let data = jsonString.data(using: .utf8) else {
+            throw KotoCoreError.wire(
+                KotoError(code: .protocolError, message: "Expected JSON text hello_ack frame from Hub", retryable: false)
+            )
+        }
+
+        let wireFrame: KotoWireFrame
+        do {
+            wireFrame = try JSONDecoder().decode(KotoWireFrame.self, from: data)
+        } catch {
+            throw KotoCoreError.wire(
+                KotoError(code: .protocolError, message: "Malformed Hub hello_ack frame: \(error)", retryable: false)
+            )
+        }
+
+        guard case .helloAck(let ack) = wireFrame else {
+            throw KotoCoreError.wire(
+                KotoError(code: .protocolError, message: "First frame from Hub was not hello_ack", retryable: false)
+            )
+        }
+
+        if let ackError = ack.error {
+            if ackError.code == .protocolIncompatible {
+                throw KotoCoreError.protocolIncompatible(ackError)
+            }
+            if ackError.code == .unauthorized || ackError.code == .forbidden {
+                throw KotoCoreError.hubUnauthorized(ackError)
+            }
+            throw KotoCoreError.wire(ackError)
+        }
+
+        if ack.protocolVersion != expectedProtocolVersion {
+            let mismatch = KotoError(
+                code: .protocolIncompatible,
+                message: "Hub protocol major version mismatch: local=\(expectedProtocolVersion), hub=\(ack.protocolVersion)",
+                retryable: false,
+                details: [
+                    "localProtocolVersion": .int(expectedProtocolVersion),
+                    "peerProtocolVersion": .int(ack.protocolVersion),
+                ]
+            )
+            throw KotoCoreError.protocolIncompatible(mismatch)
+        }
+
+        guard ack.role == .hub else {
+            throw KotoCoreError.wire(
+                KotoError(
+                    code: .protocolError,
+                    message: "Expected peer role hub in hello_ack, got \(ack.role)",
+                    retryable: false
+                )
+            )
+        }
+
+        let negotiated = negotiateCapabilities(
+            preferredOrder: dedupedLocalCapabilities,
+            peerSupported: ack.capabilities
+        )
+
+        return HubConnectedInfo(
+            hubId: credential.hubId,
+            deviceId: credential.deviceId,
+            epochId: ack.epochId,
+            protocolVersion: ack.protocolVersion,
+            peerRole: ack.role,
+            negotiatedCapabilities: negotiated,
+            heartbeatIntervalMs: ack.heartbeatIntervalMs,
+            hubUrl: credential.hubUrl,
+            wsUrl: credential.wsUrl
+        )
+    }
+
+    private func handleIncomingWireFrame(_ frame: KotoWireFrame) {
+        switch frame {
+        case .res(let resFrame):
+            if let continuation = pendingResponses.removeValue(forKey: resFrame.id) {
+                continuation.resume(returning: resFrame)
+            }
+        case .event(let eventFrame):
+            broadcast(.event(eventFrame))
+        case .ephemeral(let ephemeralFrame):
+            broadcast(.ephemeral(ephemeralFrame))
+        case .req(let reqFrame):
+            if reqFrame.method == "$koto.ping", let connection = activeConnection {
+                let pong = KotoWireFrame.res(
+                    KotoResFrame(
+                        id: reqFrame.id,
+                        ok: true,
+                        result: .object([
+                            "pong": .bool(true),
+                            "ts": .double(Date().timeIntervalSince1970 * 1000),
+                        ])
+                    )
+                )
+                Task { [weak self] in
+                    try? await self?.sendWireFrame(pong, over: connection)
+                }
+            }
+        case .hello, .helloAck, .sub, .unsub:
+            break
+        }
+    }
+
+    private func startHeartbeatIfNeeded(
+        intervalMs: Int?,
+        connection: any LoopbackWebSocketConnection
+    ) {
+        heartbeatTask?.cancel()
+        heartbeatTask = nil
+        guard let intervalMs, intervalMs > 0 else { return }
+
+        heartbeatTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .milliseconds(intervalMs))
+                    try await connection.sendPing()
+                } catch {
+                    await self?.handleHeartbeatFailure(connection: connection)
+                    return
+                }
+            }
+        }
+    }
+
+    private func handleHeartbeatFailure(connection: any LoopbackWebSocketConnection) async {
+        await connection.close(code: 1001, reason: "heartbeat_timeout")
+    }
+
+    // MARK: - Helpers
+
+    private func sendFrameAndAwaitResponse(
+        id: String,
+        wireFrame: KotoWireFrame,
+        timeout: Duration
+    ) async throws -> KotoResFrame {
+        guard let connection = activeConnection else {
+            throw KotoCoreError.readOnlyDisconnected
+        }
+
+        return try await withCheckedThrowingContinuation { continuation in
+            pendingResponses[id] = continuation
+
+            Task { [weak self] in
+                do {
+                    try await self?.sendWireFrame(wireFrame, over: connection)
+                } catch {
+                    await self?.failPendingResponse(id: id, error: error)
+                }
+            }
+
+            Task { [weak self] in
+                do {
+                    try await Task.sleep(for: timeout)
+                    await self?.failPendingResponse(
+                        id: id,
+                        error: KotoCoreError.timeout("Hub request \(id) timed out after \(timeout)")
+                    )
+                } catch {
+                    // Sleep cancelled
+                }
+            }
+        }
+    }
+
+    private func failPendingResponse(id: String, error: Error) {
+        if let continuation = pendingResponses.removeValue(forKey: id) {
+            continuation.resume(throwing: error)
+        }
+    }
+
+    private func failAllPendingResponses(with error: Error) {
+        let pending = pendingResponses
+        pendingResponses.removeAll()
+        for (_, continuation) in pending {
+            continuation.resume(throwing: error)
+        }
+    }
+
+    private func sendWireFrame(
+        _ frame: KotoWireFrame,
+        over connection: any LoopbackWebSocketConnection
+    ) async throws {
+        try await Self.sendWireFrameStatic(frame, over: connection)
+    }
+
+    private nonisolated static func sendWireFrameStatic(
+        _ frame: KotoWireFrame,
+        over connection: any LoopbackWebSocketConnection
+    ) async throws {
+        let data: Data
+        do {
+            data = try JSONEncoder().encode(frame)
+        } catch {
+            throw KotoCoreError.encodingFailed("Failed to encode Hub wire frame: \(error)")
+        }
+        guard let text = String(data: data, encoding: .utf8) else {
+            throw KotoCoreError.encodingFailed("Hub wire frame UTF-8 encoding failed")
+        }
+        try await connection.send(.text(text))
+    }
+
+    private func makeFrameId(prefix: String) -> String {
+        nextFrameId += 1
+        return "\(prefix)-\(nextFrameId)-\(UUID().uuidString.prefix(8))"
+    }
+
+    private func transitionState(_ newState: HubConnectionState) {
+        guard state != newState else { return }
+        state = newState
+        broadcast(.stateChanged(newState))
+    }
+
+    private func broadcast(_ event: HubRouterIncomingEvent) {
+        for (_, continuation) in eventSubscribers {
+            continuation.yield(event)
+        }
+    }
+
+    private func removeEventSubscriber(_ id: UUID) {
+        eventSubscribers.removeValue(forKey: id)
+    }
+
+    private static func defaultProxyTimeout(
+        method: String,
+        params: [String: KotoJSONValue]?,
+        configuration: HubConnectionRouterConfiguration
+    ) -> Duration {
+        if method == "worktree.create" {
+            return configuration.worktreeRPCTimeout
+        }
+        if method == "session.create" || method == "session.handoff" {
+            if let createWt = params?["createWorktree"], createWt != .null {
+                return configuration.worktreeRPCTimeout
+            }
+        }
+        if method == "session.delete" {
+            if case .bool(true) = params?["removeWorktree"] {
+                return configuration.worktreeRPCTimeout
+            }
+        }
+        if method == "session.git.commit_push" {
+            return configuration.worktreeRPCTimeout
+        }
+        if method == "project.scripts.run" {
+            return .seconds(130)
+        }
+        if method == "harness.catalog.refresh" {
+            return .seconds(30)
+        }
+        return configuration.defaultRPCTimeout
+    }
+
+    private static func normalizeMachineIdList(_ ids: [String]?) -> [String]? {
+        guard let ids else { return nil }
+        var seen = Set<String>()
+        var result: [String] = []
+        for raw in ids {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty && seen.insert(trimmed).inserted {
+                result.append(trimmed)
+            }
+        }
+        return result.isEmpty ? nil : result
+    }
+
+    private static func dedupeCapabilities(_ capabilities: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for cap in capabilities where seen.insert(cap).inserted {
+            result.append(cap)
+        }
+        return result
+    }
+
+    private static func negotiateCapabilities(
+        preferredOrder: [String],
+        peerSupported: [String]
+    ) -> [String] {
+        let peerSet = Set(peerSupported)
+        var seen = Set<String>()
+        var result: [String] = []
+        for cap in preferredOrder where peerSet.contains(cap) && seen.insert(cap).inserted {
+            result.append(cap)
+        }
+        return result
+    }
+}

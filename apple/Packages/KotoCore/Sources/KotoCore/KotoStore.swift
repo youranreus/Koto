@@ -14,28 +14,126 @@ import Observation
 @MainActor
 @Observable
 public final class KotoStore {
-    public private(set) var connectionState: ConnectionRouterState = .disconnected
-    public private(set) var epochId: String?
-    public private(set) var lastMachineSeq: Int = 0
-    public private(set) var machine: KotoMachineState?
-    public private(set) var machineConfig: KotoMachineConfigView?
-    public private(set) var harnessCatalog: KotoHarnessCatalogSnapshot?
-    public private(set) var isRefreshingHarnessCatalog: Bool = false
-    public private(set) var projectsById: [String: KotoProject] = [:]
-    public private(set) var sessionsById: [String: KotoCodingSession] = [:]
-    public private(set) var worktreesById: [String: KotoManagedWorktree] = [:]
-    public private(set) var sessionDetailsById: [String: SessionDetailState] = [:]
-    public private(set) var diffSummariesBySessionId: [String: KotoSessionDiffSummaryResult] = [:]
-    public private(set) var pendingRuntimeRequestsById: [String: KotoRuntimeRequest] = [:]
-    public private(set) var composerDrafts: [String: String] = [:]
-    public private(set) var lastNotice: TransientNotice?
-    public private(set) var machineMetrics: KotoMachineMetricsSnapshot?
-    public private(set) var isMachineMetricsSubscribed: Bool = false
-    public private(set) var wantsMachineMetricsSubscribed: Bool = false
-    public private(set) var incompatibleError: KotoError?
+    public internal(set) var connectionState: ConnectionRouterState = .disconnected
+    public internal(set) var epochId: String?
+    public internal(set) var lastMachineSeq: Int = 0
+    public internal(set) var machine: KotoMachineState?
+    public internal(set) var machineConfig: KotoMachineConfigView?
+    public internal(set) var harnessCatalog: KotoHarnessCatalogSnapshot?
+    public internal(set) var isRefreshingHarnessCatalog: Bool = false
+    public internal(set) var projectsById: [String: KotoProject] = [:]
+    public internal(set) var sessionsById: [String: KotoCodingSession] = [:]
+    public internal(set) var worktreesById: [String: KotoManagedWorktree] = [:]
+    public internal(set) var sessionDetailsById: [String: SessionDetailState] = [:]
+    public internal(set) var diffSummariesBySessionId: [String: KotoSessionDiffSummaryResult] = [:]
+    public internal(set) var pendingRuntimeRequestsById: [String: KotoRuntimeRequest] = [:]
+    public internal(set) var composerDrafts: [String: String] = [:]
+    public internal(set) var lastNotice: TransientNotice?
+    public internal(set) var machineMetrics: KotoMachineMetricsSnapshot?
+    public internal(set) var isMachineMetricsSubscribed: Bool = false
+    public internal(set) var wantsMachineMetricsSubscribed: Bool = false
+    public internal(set) var incompatibleError: KotoError?
+
+    // MARK: - Multi-Machine, Hub, Mind & Task Kanban State
+
+    public internal(set) var hubConnectionState: HubConnectionState = .unconfigured
+    public internal(set) var hubIncompatibleError: KotoError?
+    public internal(set) var hubEpochId: String?
+    public internal(set) var lastHubSeq: Int = 0
+    public internal(set) var hubState: KotoHubState?
+    public internal(set) var hubCredential: HubCredential?
+    public internal(set) var localMachineId: String?
+    public internal(set) var machinesById: [String: KotoMachineState] = [:]
+    public internal(set) var harnessCatalogsByMachineId: [String: KotoHarnessCatalogSnapshot] = [:]
+
+    public internal(set) var mindSessionsById: [String: KotoMindSession] = [:]
+    public internal(set) var mindSessionDetailsById: [String: MindSessionDetailState] = [:]
+    public internal(set) var mindSettings: KotoMindSettings?
+    public internal(set) var mindSidecar: KotoMindSidecarHealth?
+
+    public internal(set) var kanbanBoard: KotoKanbanBoardSnapshot?
+    public internal(set) var kanbanTasksById: [String: KotoKanbanTask] = [:]
+    public internal(set) var kanbanUnreadCount: Int = 0
 
     public var isReadOnly: Bool {
         !connectionState.isConnected
+    }
+
+    public var isLocalMachineConnected: Bool {
+        connectionState.isConnected
+    }
+
+    public var isHubConnected: Bool {
+        hubConnectionState.isConnected
+    }
+
+    public var isHubConfigured: Bool {
+        hubCredential != nil
+    }
+
+    public var machines: [KotoMachineState] {
+        let localId = effectiveLocalMachineId
+        return machinesById.values.sorted { lhs, rhs in
+            let lhsLocal = lhs.machineId == localId
+            let rhsLocal = rhs.machineId == localId
+            if lhsLocal != rhsLocal {
+                return lhsLocal
+            }
+            let lhsOnline = lhs.status == .online
+            let rhsOnline = rhs.status == .online
+            if lhsOnline != rhsOnline {
+                return lhsOnline
+            }
+            if lhs.name != rhs.name {
+                return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+            }
+            return lhs.machineId < rhs.machineId
+        }
+    }
+
+    public var remoteMachines: [KotoMachineState] {
+        let localId = effectiveLocalMachineId
+        return machines.filter { $0.machineId != localId }
+    }
+
+    public func isLocalMachine(_ machineId: String) -> Bool {
+        guard let localId = effectiveLocalMachineId else { return false }
+        return localId == machineId
+    }
+
+    public func isMachineWritable(_ machineId: String) -> Bool {
+        if isLocalMachine(machineId) {
+            return connectionState.isConnected
+        }
+        guard hubConnectionState.isConnected else { return false }
+        if let state = machinesById[machineId], state.status == .offline {
+            return false
+        }
+        return true
+    }
+
+    public func isSessionWritable(_ sessionId: String) -> Bool {
+        guard let machineId = sessionsById[sessionId]?.machineId else {
+            return connectionState.isConnected
+        }
+        return isMachineWritable(machineId)
+    }
+
+    public func isProjectWritable(_ projectId: String) -> Bool {
+        guard let machineId = projectsById[projectId]?.machineId else {
+            return connectionState.isConnected
+        }
+        return isMachineWritable(machineId)
+    }
+
+    public func machine(forSessionId sessionId: String) -> KotoMachineState? {
+        guard let machineId = sessionsById[sessionId]?.machineId else { return nil }
+        return machinesById[machineId]
+    }
+
+    public func machine(forProjectId projectId: String) -> KotoMachineState? {
+        guard let machineId = projectsById[projectId]?.machineId else { return nil }
+        return machinesById[machineId]
     }
 
     public var projects: [KotoProject] {
@@ -44,6 +142,35 @@ public final class KotoStore {
                 return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
             }
             return lhs.projectId < rhs.projectId
+        }
+    }
+
+    public func projects(forMachineId machineId: String) -> [KotoProject] {
+        projects.filter { $0.machineId == machineId }
+    }
+
+    /// Cross-machine soft aggregation of Projects sharing a canonical `repoIdentity` (ADR-0002).
+    public var repoProjectGroups: [RepoProjectGroup] {
+        var grouped: [String: [KotoProject]] = [:]
+        for project in projects {
+            guard let identity = project.repoIdentity?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !identity.isEmpty else {
+                continue
+            }
+            grouped[identity, default: []].append(project)
+        }
+        return grouped.keys.sorted().map { identity in
+            let items = grouped[identity] ?? []
+            var seen = Set<String>()
+            var machineIds: [String] = []
+            for item in items where seen.insert(item.machineId).inserted {
+                machineIds.append(item.machineId)
+            }
+            return RepoProjectGroup(
+                repoIdentity: identity,
+                projects: items,
+                machineIds: machineIds
+            )
         }
     }
 
@@ -56,6 +183,10 @@ public final class KotoStore {
         }
     }
 
+    public func sessions(forMachineId machineId: String) -> [KotoCodingSession] {
+        sessions.filter { $0.machineId == machineId }
+    }
+
     public var worktrees: [KotoManagedWorktree] {
         worktreesById.values.sorted { lhs, rhs in
             if lhs.createdAt != rhs.createdAt {
@@ -63,6 +194,10 @@ public final class KotoStore {
             }
             return lhs.worktreeId < rhs.worktreeId
         }
+    }
+
+    public func worktrees(forMachineId machineId: String) -> [KotoManagedWorktree] {
+        worktrees.filter { $0.machineId == machineId }
     }
 
     public func worktrees(forProjectId projectId: String) -> [KotoManagedWorktree] {
@@ -73,8 +208,21 @@ public final class KotoStore {
         harnessCatalog?.harnesses ?? []
     }
 
-    public func harnessEntry(for harnessId: KotoHarnessId) -> KotoHarnessCatalogEntry? {
-        harnesses.first { $0.harnessId == harnessId }
+    public func harnessCatalog(forMachineId machineId: String) -> KotoHarnessCatalogSnapshot? {
+        if let catalog = harnessCatalogsByMachineId[machineId] {
+            return catalog
+        }
+        if isLocalMachine(machineId) {
+            return harnessCatalog
+        }
+        return nil
+    }
+
+    public func harnessEntry(for harnessId: KotoHarnessId, machineId: String? = nil) -> KotoHarnessCatalogEntry? {
+        if let machineId, let catalog = harnessCatalog(forMachineId: machineId) {
+            return catalog.harnesses.first { $0.harnessId == harnessId }
+        }
+        return harnesses.first { $0.harnessId == harnessId }
     }
 
     public func availableThinkingLevels(for sessionId: String) -> [KotoHarnessThinkingOption] {
@@ -84,7 +232,7 @@ public final class KotoStore {
         if let explicit = session.availableThinkingLevels {
             return explicit
         }
-        guard let entry = harnessEntry(for: session.harnessId) else {
+        guard let entry = harnessEntry(for: session.harnessId, machineId: session.machineId) else {
             return []
         }
         let targetModelId = session.model ?? entry.defaultModel ?? entry.detectedDefaultModel
@@ -128,38 +276,116 @@ public final class KotoStore {
         }
     }
 
-    @ObservationIgnored private let router: ConnectionRouter?
-    @ObservationIgnored private let cache: KotoCacheDatabase?
-    @ObservationIgnored private let attachmentClient: KotoAttachmentClient
-    @ObservationIgnored private var lastKnownLocalMachineId: String?
-    @ObservationIgnored private var ephemeralBatcher: EphemeralStreamBatcher?
-    @ObservationIgnored private var routerEventsTask: Task<Void, Never>?
-    @ObservationIgnored private var machineConfigTask: Task<Void, Never>?
-    @ObservationIgnored private var activeSubscribedSessionIds: Set<String> = []
-    @ObservationIgnored private var resyncInFlight: Bool = false
-    @ObservationIgnored private var sessionResyncInFlight: Set<String> = []
-    @ObservationIgnored private var localRuntimeRequestActionIds: Set<String> = []
-    @ObservationIgnored private var diffPatchCache = DiffPatchCache()
+    public var mindSessions: [KotoMindSession] {
+        mindSessionsById.values.sorted { lhs, rhs in
+            if lhs.updatedAt != rhs.updatedAt {
+                return lhs.updatedAt > rhs.updatedAt
+            }
+            return lhs.sessionId < rhs.sessionId
+        }
+    }
+
+    public var kanbanTasks: [KotoKanbanTask] {
+        kanbanTasksById.values.sorted { lhs, rhs in
+            if lhs.updatedAt != rhs.updatedAt {
+                return lhs.updatedAt > rhs.updatedAt
+            }
+            return lhs.taskId < rhs.taskId
+        }
+    }
+
+    public func kanbanTasks(forStatus status: KotoKanbanTaskStatus) -> [KotoKanbanTask] {
+        kanbanTasks.filter { $0.status == status }
+    }
+
+    @ObservationIgnored internal let router: ConnectionRouter?
+    @ObservationIgnored internal let hubRouter: HubConnectionRouter?
+    @ObservationIgnored internal let dualRouter: DualConnectionRouter?
+    @ObservationIgnored internal let credentialStore: (any HubCredentialStore)?
+    @ObservationIgnored internal let enrollmentClient: HubEnrollmentClient?
+    @ObservationIgnored internal let cache: KotoCacheDatabase?
+    @ObservationIgnored internal let attachmentClient: KotoAttachmentClient
+    @ObservationIgnored internal var lastKnownLocalMachineId: String?
+    @ObservationIgnored internal var ephemeralBatcher: EphemeralStreamBatcher?
+    @ObservationIgnored internal var routerEventsTask: Task<Void, Never>?
+    @ObservationIgnored internal var hubEventsTask: Task<Void, Never>?
+    @ObservationIgnored internal var machineConfigTask: Task<Void, Never>?
+    @ObservationIgnored internal var activeSubscribedSessionIds: Set<String> = []
+    @ObservationIgnored internal var activeSubscribedMindSessionIds: Set<String> = []
+    @ObservationIgnored internal var resyncInFlight: Bool = false
+    @ObservationIgnored internal var hubResyncInFlight: Bool = false
+    @ObservationIgnored internal var sessionResyncInFlight: Set<String> = []
+    @ObservationIgnored internal var localRuntimeRequestActionIds: Set<String> = []
+    @ObservationIgnored internal var diffPatchCache = DiffPatchCache()
+
+    internal var effectiveLocalMachineId: String? {
+        localMachineId ?? machine?.machineId ?? lastKnownLocalMachineId
+    }
 
     public init(
         router: ConnectionRouter? = nil,
+        hubRouter: HubConnectionRouter? = nil,
+        dualRouter: DualConnectionRouter? = nil,
+        credentialStore: (any HubCredentialStore)? = nil,
+        enrollmentClient: HubEnrollmentClient? = nil,
         cache: KotoCacheDatabase? = nil,
         attachmentClient: KotoAttachmentClient? = nil,
         ephemeralFlushInterval: Duration = .milliseconds(16)
     ) {
-        self.router = router
+        let resolvedLocalRouter = dualRouter?.localRouter ?? router
+        let resolvedHubRouter = dualRouter?.hubRouter ?? hubRouter
+        let resolvedCredentialStore = credentialStore ?? enrollmentClient?.credentialStore
+
+        self.router = resolvedLocalRouter
+        self.hubRouter = resolvedHubRouter
+        self.credentialStore = resolvedCredentialStore
+        self.enrollmentClient = enrollmentClient ?? resolvedCredentialStore.map { HubEnrollmentClient(credentialStore: $0) }
         self.cache = cache
 
         // Hydrate immediately from GRDB cache for zero-latency cold start
         let hydrated = try? cache?.loadHydrationState()
         let hydratedLocalMachineId = hydrated?.machine?.machineId
         self.lastKnownLocalMachineId = hydratedLocalMachineId
-        self.attachmentClient = attachmentClient ?? KotoAttachmentClient(localMachineId: hydratedLocalMachineId)
+        self.localMachineId = hydratedLocalMachineId
+
+        if let dualRouter {
+            self.dualRouter = dualRouter
+        } else if resolvedLocalRouter != nil || resolvedHubRouter != nil {
+            self.dualRouter = DualConnectionRouter(
+                localRouter: resolvedLocalRouter,
+                hubRouter: resolvedHubRouter,
+                initialLocalMachineId: hydratedLocalMachineId
+            )
+        } else {
+            self.dualRouter = nil
+        }
+
+        if let attachmentClient {
+            self.attachmentClient = attachmentClient
+        } else if let resolvedCredentialStore {
+            self.attachmentClient = KotoAttachmentClient(
+                hubEndpointProvider: HubCredentialAttachmentEndpointProvider(credentialStore: resolvedCredentialStore),
+                localMachineId: hydratedLocalMachineId
+            )
+        } else {
+            self.attachmentClient = KotoAttachmentClient(localMachineId: hydratedLocalMachineId)
+        }
+
+        if let loadedCredential = try? resolvedCredentialStore?.loadCredential() {
+            self.hubCredential = loadedCredential
+            self.hubConnectionState = .disconnected
+        }
 
         if let hydrated {
             self.epochId = hydrated.epochId
             self.lastMachineSeq = hydrated.lastMachineSeq
             self.machine = hydrated.machine
+            if let localMachine = hydrated.machine {
+                self.machinesById[localMachine.machineId] = localMachine
+            }
+            for cachedMachine in hydrated.machines {
+                self.machinesById[cachedMachine.machineId] = cachedMachine
+            }
             for project in hydrated.projects {
                 self.projectsById[project.projectId] = project
             }
@@ -170,8 +396,31 @@ public final class KotoStore {
                 self.worktreesById[worktree.worktreeId] = worktree
             }
             self.harnessCatalog = hydrated.harnessCatalog
+            self.harnessCatalogsByMachineId = hydrated.harnessCatalogsByMachineId
+            if let localId = hydratedLocalMachineId,
+               let localCatalog = hydrated.harnessCatalog,
+               self.harnessCatalogsByMachineId[localId] == nil {
+                self.harnessCatalogsByMachineId[localId] = localCatalog
+            }
             self.sessionDetailsById = hydrated.sessionDetails
             self.composerDrafts = hydrated.composerDrafts
+
+            self.hubEpochId = hydrated.hubEpochId
+            self.lastHubSeq = hydrated.lastHubSeq
+            self.hubState = hydrated.hubState
+            for mindSession in hydrated.mindSessions {
+                self.mindSessionsById[mindSession.sessionId] = mindSession
+            }
+            self.mindSessionDetailsById = hydrated.mindSessionDetails
+            self.mindSettings = hydrated.mindSettings
+            self.mindSidecar = hydrated.mindSidecar
+            if let board = hydrated.kanbanBoard {
+                self.kanbanBoard = board
+                self.kanbanUnreadCount = board.unreadCount
+                for task in board.tasks {
+                    self.kanbanTasksById[task.taskId] = task
+                }
+            }
             rebuildPendingRuntimeRequestsIndex()
         }
 
@@ -187,37 +436,49 @@ public final class KotoStore {
     // MARK: - Lifecycle
 
     public func start() {
-        guard let router, routerEventsTask == nil else { return }
-        let initialEpoch = self.epochId
-
-        routerEventsTask = Task { @MainActor [weak self] in
-            let stream = await router.events()
-            await router.start(initialEpochId: initialEpoch)
-            for await incoming in stream {
-                guard let self, !Task.isCancelled else { break }
-                await self.handleRouterIncoming(incoming)
+        if let router, routerEventsTask == nil {
+            let initialEpoch = self.epochId
+            routerEventsTask = Task { @MainActor [weak self] in
+                let stream = await router.events()
+                await router.start(initialEpochId: initialEpoch)
+                for await incoming in stream {
+                    guard let self, !Task.isCancelled else { break }
+                    await self.handleRouterIncoming(incoming)
+                }
             }
         }
+        startHubIfConfigured()
     }
 
     public func stop() async {
         routerEventsTask?.cancel()
         routerEventsTask = nil
+        hubEventsTask?.cancel()
+        hubEventsTask = nil
         machineConfigTask?.cancel()
         machineConfigTask = nil
         ephemeralBatcher?.cancel()
         if let router {
             await router.stop()
         }
+        if let hubRouter {
+            await hubRouter.stop()
+        }
         markAllSubscriptionsInactive()
+        markAllMindSubscriptionsInactive()
     }
 
     public func refreshDirectory(includingSessionId: String? = nil) {
         if isReadOnly {
             start()
-            return
+        } else {
+            triggerDirectoryResyncIfConnected(includingSessionId: includingSessionId)
         }
-        triggerDirectoryResyncIfConnected(includingSessionId: includingSessionId)
+        if isHubConnected {
+            triggerHubResyncIfConnected()
+        } else if hubRouter != nil {
+            startHubIfConfigured()
+        }
     }
 
     public func flushPendingEphemerals() {
@@ -250,6 +511,10 @@ public final class KotoStore {
         if sessionDetailsById[sessionId] == nil {
             sessionDetailsById[sessionId] = SessionDetailState(sessionId: sessionId)
         }
+        if let targetMachineId = sessionsById[sessionId]?.machineId, !isLocalMachine(targetMachineId) {
+            try await openRemoteSession(sessionId, machineId: targetMachineId)
+            return
+        }
         guard !isReadOnly, let router else {
             // Offline read-only browsing: caller can still read cached SessionDetailState
             return
@@ -263,6 +528,9 @@ public final class KotoStore {
             detail.isSubscribed = false
             sessionDetailsById[sessionId] = detail
         }
+        if let targetMachineId = sessionsById[sessionId]?.machineId, !isLocalMachine(targetMachineId) {
+            return
+        }
         if !isReadOnly, let router {
             try? await router.unsubscribe(channel: "session:\(sessionId)")
         }
@@ -275,16 +543,19 @@ public final class KotoStore {
         name: String? = nil,
         maxRuntimeMode: KotoRuntimeMode? = nil,
         worktreeSetupCommand: String? = nil,
+        machineId: String? = nil,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoProject {
-        let router = try requireWritableRouter()
-        let result = try await router.registerProject(
-            KotoProjectRegisterParams(
-                rootPath: rootPath,
-                name: name,
-                maxRuntimeMode: maxRuntimeMode,
-                worktreeSetupCommand: worktreeSetupCommand
-            ),
+        let params = KotoProjectRegisterParams(
+            rootPath: rootPath,
+            name: name,
+            maxRuntimeMode: maxRuntimeMode,
+            worktreeSetupCommand: worktreeSetupCommand
+        )
+        let result: KotoProjectRegisterResult = try await sendRoutedMachineRequest(
+            targetMachineId: machineId,
+            method: "project.register",
+            params: params,
             clientActionId: clientActionId
         )
         // Machine confirmed; update entity (idempotent with authoritative event)
@@ -300,14 +571,16 @@ public final class KotoStore {
         worktreeSetupCommand: String? = nil,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoProject {
-        let router = try requireWritableRouter()
-        let result = try await router.updateProject(
-            KotoProjectUpdateParams(
-                projectId: projectId,
-                name: name,
-                maxRuntimeMode: maxRuntimeMode,
-                worktreeSetupCommand: worktreeSetupCommand
-            ),
+        let params = KotoProjectUpdateParams(
+            projectId: projectId,
+            name: name,
+            maxRuntimeMode: maxRuntimeMode,
+            worktreeSetupCommand: worktreeSetupCommand
+        )
+        let result: KotoProjectUpdateResult = try await sendRoutedMachineRequest(
+            targetMachineId: projectsById[projectId]?.machineId,
+            method: "project.update",
+            params: params,
             clientActionId: clientActionId
         )
         projectsById[result.project.projectId] = result.project
@@ -319,9 +592,10 @@ public final class KotoStore {
         projectId: String,
         clientActionId: String = UUID().uuidString
     ) async throws {
-        let router = try requireWritableRouter()
-        _ = try await router.removeProject(
-            KotoProjectRemoveParams(projectId: projectId),
+        let _: KotoProjectRemoveResult = try await sendRoutedMachineRequest(
+            targetMachineId: projectsById[projectId]?.machineId,
+            method: "project.remove",
+            params: KotoProjectRemoveParams(projectId: projectId),
             clientActionId: clientActionId
         )
         projectsById.removeValue(forKey: projectId)
@@ -349,9 +623,10 @@ public final class KotoStore {
 
     @discardableResult
     public func refreshSessionDiffSummary(sessionId: String) async throws -> KotoSessionDiffSummaryResult {
-        let router = try requireWritableRouter()
-        let summary = try await router.fetchSessionDiffSummary(
-            KotoSessionDiffSummaryParams(sessionId: sessionId)
+        let summary: KotoSessionDiffSummaryResult = try await sendRoutedMachineRequest(
+            targetMachineId: sessionsById[sessionId]?.machineId,
+            method: "session.diff.summary",
+            params: KotoSessionDiffSummaryParams(sessionId: sessionId)
         )
         diffSummariesBySessionId[sessionId] = summary
         return summary
@@ -375,9 +650,10 @@ public final class KotoStore {
             }
         }
 
-        let router = try requireWritableRouter()
-        let result = try await router.fetchSessionDiffPatch(
-            KotoSessionDiffPatchParams(
+        let result: KotoSessionDiffPatchResult = try await sendRoutedMachineRequest(
+            targetMachineId: sessionsById[sessionId]?.machineId,
+            method: "session.diff.patch",
+            params: KotoSessionDiffPatchParams(
                 sessionId: sessionId,
                 diffHash: diffHash,
                 path: path,
@@ -412,9 +688,10 @@ public final class KotoStore {
         confirmDiscard: Bool = false,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoSessionGitFileActionResult {
-        let router = try requireWritableRouter()
-        let result = try await router.performGitFileAction(
-            KotoSessionGitFileActionParams(
+        let result: KotoSessionGitFileActionResult = try await sendRoutedMachineRequest(
+            targetMachineId: sessionsById[sessionId]?.machineId,
+            method: "session.git.file_action",
+            params: KotoSessionGitFileActionParams(
                 sessionId: sessionId,
                 path: path,
                 action: action,
@@ -427,21 +704,28 @@ public final class KotoStore {
     }
 
     public func listProjectBranches(projectId: String) async throws -> KotoProjectBranchesListResult {
-        let router = try requireWritableRouter()
-        return try await router.listProjectBranches(KotoProjectBranchesListParams(projectId: projectId))
+        try await sendRoutedMachineRequest(
+            targetMachineId: projectsById[projectId]?.machineId,
+            method: "project.branches.list",
+            params: KotoProjectBranchesListParams(projectId: projectId)
+        )
     }
 
     @discardableResult
     public func refreshWorktrees(
         projectId: String? = nil,
+        machineId: String? = nil,
         includeDirtyStatus: Bool = true
     ) async throws -> [KotoManagedWorktree] {
-        let router = try requireWritableRouter()
-        let result = try await router.listWorktrees(
-            KotoWorktreeListParams(projectId: projectId, includeDirtyStatus: includeDirtyStatus)
+        let targetMachineId = machineId ?? projectId.flatMap { projectsById[$0]?.machineId }
+        let result: KotoWorktreeListResult = try await sendRoutedMachineRequest(
+            targetMachineId: targetMachineId,
+            method: "worktree.list",
+            params: KotoWorktreeListParams(projectId: projectId, includeDirtyStatus: includeDirtyStatus)
         )
+        let scopeMachineId = targetMachineId ?? effectiveLocalMachineId
         let incomingIds = Set(result.worktrees.map(\.worktreeId))
-        for existing in worktreesById.values where (projectId == nil || existing.projectId == projectId) && !incomingIds.contains(existing.worktreeId) {
+        for existing in worktreesById.values where (projectId == nil || existing.projectId == projectId) && (scopeMachineId == nil || existing.machineId == scopeMachineId) && !incomingIds.contains(existing.worktreeId) {
             worktreesById.removeValue(forKey: existing.worktreeId)
             try? cache?.deleteWorktree(worktreeId: existing.worktreeId)
         }
@@ -461,9 +745,10 @@ public final class KotoStore {
         runSetupCommand: Bool? = nil,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoManagedWorktree {
-        let router = try requireWritableRouter()
-        let result = try await router.createWorktree(
-            KotoWorktreeCreateParams(
+        let result: KotoWorktreeCreateResult = try await sendRoutedMachineRequest(
+            targetMachineId: projectsById[projectId]?.machineId,
+            method: "worktree.create",
+            params: KotoWorktreeCreateParams(
                 projectId: projectId,
                 branch: branch,
                 createBranch: createBranch,
@@ -471,7 +756,8 @@ public final class KotoStore {
                 slug: slug,
                 runSetupCommand: runSetupCommand
             ),
-            clientActionId: clientActionId
+            clientActionId: clientActionId,
+            timeout: .seconds(60)
         )
         worktreesById[result.worktree.worktreeId] = result.worktree
         try? cache?.upsertWorktree(result.worktree)
@@ -485,9 +771,10 @@ public final class KotoStore {
         deleteBranch: Bool = false,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoWorktreeRemoveResult {
-        let router = try requireWritableRouter()
-        let result = try await router.removeWorktree(
-            KotoWorktreeRemoveParams(
+        let result: KotoWorktreeRemoveResult = try await sendRoutedMachineRequest(
+            targetMachineId: worktreesById[worktreeId]?.machineId,
+            method: "worktree.remove",
+            params: KotoWorktreeRemoveParams(
                 worktreeId: worktreeId,
                 force: force,
                 deleteBranch: deleteBranch
@@ -513,10 +800,11 @@ public final class KotoStore {
         attachments: [KotoAttachmentMetadata] = [],
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoCodingSession {
-        let router = try requireWritableRouter()
         let attachmentIds = attachments.isEmpty ? nil : attachments.map(\.attachmentId)
-        let result = try await router.createSession(
-            KotoSessionCreateParams(
+        let result: KotoSessionCreateResult = try await sendRoutedMachineRequest(
+            targetMachineId: projectsById[projectId]?.machineId,
+            method: "session.create",
+            params: KotoSessionCreateParams(
                 projectId: projectId,
                 harnessId: harnessId,
                 title: title,
@@ -529,7 +817,8 @@ public final class KotoStore {
                 prompt: prompt,
                 attachmentIds: attachmentIds
             ),
-            clientActionId: clientActionId
+            clientActionId: clientActionId,
+            timeout: createWorktree != nil ? .seconds(60) : nil
         )
         sessionsById[result.session.sessionId] = result.session
         try? cache?.upsertSession(result.session)
@@ -554,9 +843,12 @@ public final class KotoStore {
         autoStartTurn: Bool? = nil,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoSessionHandoffResult {
-        let router = try requireWritableRouter()
-        let result = try await router.handoffSession(
-            KotoSessionHandoffParams(
+        let targetMachineId = targetProjectId.flatMap { projectsById[$0]?.machineId }
+            ?? sessionsById[sourceSessionId]?.machineId
+        let result: KotoSessionHandoffResult = try await sendRoutedMachineRequest(
+            targetMachineId: targetMachineId,
+            method: "session.handoff",
+            params: KotoSessionHandoffParams(
                 sourceSessionId: sourceSessionId,
                 targetHarnessId: targetHarnessId,
                 targetProjectId: targetProjectId,
@@ -572,7 +864,8 @@ public final class KotoStore {
                 note: note,
                 autoStartTurn: autoStartTurn
             ),
-            clientActionId: clientActionId
+            clientActionId: clientActionId,
+            timeout: createWorktree != nil ? .seconds(60) : nil
         )
         sessionsById[result.session.sessionId] = result.session
         try? cache?.upsertSession(result.session)
@@ -660,14 +953,21 @@ public final class KotoStore {
         await attachmentClient.cachedData(for: attachmentId)
     }
 
-    private func observeLocalMachineId(_ machineId: String?) {
+    internal func observeLocalMachineId(_ machineId: String?) {
         guard let trimmed = machineId?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
             return
         }
+        let changed = localMachineId != trimmed
+        localMachineId = trimmed
         lastKnownLocalMachineId = trimmed
         let client = attachmentClient
+        let dual = dualRouter
         Task {
             await client.setLocalMachineId(trimmed)
+            await dual?.setKnownLocalMachineId(trimmed)
+        }
+        if changed && isHubConnected {
+            triggerHubResubscribeWithUpdatedExclusions()
         }
     }
 
@@ -738,7 +1038,8 @@ public final class KotoStore {
         clientActionId: String = UUID().uuidString,
         clearDraft: Bool = true
     ) async throws -> KotoSessionPromptResult {
-        let router = try requireWritableRouter()
+        let targetMachineId = sessionsById[sessionId]?.machineId
+        _ = try resolveExecutionRoute(forMachineId: targetMachineId)
 
         let now = ISO8601DateFormatter().string(from: Date())
         let pendingId = Self.actionEntryId(clientActionId)
@@ -768,8 +1069,10 @@ public final class KotoStore {
         let attachmentIds = attachments.isEmpty ? nil : attachments.map(\.attachmentId)
 
         do {
-            let result = try await router.promptSession(
-                KotoSessionPromptParams(
+            let result: KotoSessionPromptResult = try await sendRoutedMachineRequest(
+                targetMachineId: targetMachineId,
+                method: "session.prompt",
+                params: KotoSessionPromptParams(
                     sessionId: sessionId,
                     prompt: prompt,
                     attachmentIds: attachmentIds,
@@ -819,7 +1122,7 @@ public final class KotoStore {
         entryId: String,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoSessionPromptResult {
-        _ = try requireWritableRouter()
+        _ = try resolveExecutionRoute(forMachineId: sessionsById[sessionId]?.machineId)
 
         guard var detail = sessionDetailsById[sessionId],
               let index = detail.transcript.firstIndex(where: { $0.id == entryId }),
@@ -846,9 +1149,10 @@ public final class KotoStore {
         turnId: String? = nil,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoSessionCancelResult {
-        let router = try requireWritableRouter()
-        return try await router.cancelSession(
-            KotoSessionCancelParams(sessionId: sessionId, turnId: turnId),
+        try await sendRoutedMachineRequest(
+            targetMachineId: sessionsById[sessionId]?.machineId,
+            method: "session.cancel",
+            params: KotoSessionCancelParams(sessionId: sessionId, turnId: turnId),
             clientActionId: clientActionId
         )
     }
@@ -894,9 +1198,10 @@ public final class KotoStore {
         branch: String? = nil,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoSessionGitCommitPushResult {
-        let router = try requireWritableRouter()
-        let result = try await router.commitAndPushSession(
-            KotoSessionGitCommitPushParams(
+        let result: KotoSessionGitCommitPushResult = try await sendRoutedMachineRequest(
+            targetMachineId: sessionsById[sessionId]?.machineId,
+            method: "session.git.commit_push",
+            params: KotoSessionGitCommitPushParams(
                 sessionId: sessionId,
                 message: message,
                 stageAll: stageAll,
@@ -904,7 +1209,8 @@ public final class KotoStore {
                 remote: remote,
                 branch: branch
             ),
-            clientActionId: clientActionId
+            clientActionId: clientActionId,
+            timeout: .seconds(60)
         )
         diffSummariesBySessionId[sessionId] = result.summary
         return result
@@ -916,9 +1222,10 @@ public final class KotoStore {
         createBranch: Bool = false,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoSessionGitCheckoutResult {
-        let router = try requireWritableRouter()
-        let result = try await router.checkoutSessionBranch(
-            KotoSessionGitCheckoutParams(
+        let result: KotoSessionGitCheckoutResult = try await sendRoutedMachineRequest(
+            targetMachineId: sessionsById[sessionId]?.machineId,
+            method: "session.git.checkout",
+            params: KotoSessionGitCheckoutParams(
                 sessionId: sessionId,
                 branch: branch,
                 createBranch: createBranch
@@ -934,9 +1241,10 @@ public final class KotoStore {
         scripts: [KotoProjectQuickScript],
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoProject {
-        let router = try requireWritableRouter()
-        let result = try await router.updateProjectScripts(
-            KotoProjectScriptsUpdateParams(projectId: projectId, scripts: scripts),
+        let result: KotoProjectScriptsUpdateResult = try await sendRoutedMachineRequest(
+            targetMachineId: projectsById[projectId]?.machineId,
+            method: "project.scripts.update",
+            params: KotoProjectScriptsUpdateParams(projectId: projectId, scripts: scripts),
             clientActionId: clientActionId
         )
         projectsById[result.project.projectId] = result.project
@@ -951,15 +1259,17 @@ public final class KotoStore {
         timeoutMs: Int? = nil,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoProjectScriptRunResult {
-        let router = try requireWritableRouter()
-        return try await router.runProjectScript(
-            KotoProjectScriptRunParams(
+        try await sendRoutedMachineRequest(
+            targetMachineId: projectsById[projectId]?.machineId,
+            method: "project.scripts.run",
+            params: KotoProjectScriptRunParams(
                 projectId: projectId,
                 scriptId: scriptId,
                 sessionId: sessionId,
                 timeoutMs: timeoutMs
             ),
-            clientActionId: clientActionId
+            clientActionId: clientActionId,
+            timeout: .seconds(130)
         )
     }
 
@@ -994,27 +1304,55 @@ public final class KotoStore {
 
     @discardableResult
     public func fetchHarnessCatalog(
-        harnessIds: [KotoHarnessId]? = nil
+        harnessIds: [KotoHarnessId]? = nil,
+        machineId: String? = nil
     ) async throws -> KotoHarnessCatalogSnapshot {
-        let router = try requireWritableRouter()
-        let result = try await router.fetchHarnessCatalog(
-            KotoHarnessCatalogGetParams(harnessIds: harnessIds)
+        let result: KotoHarnessCatalogGetResult = try await sendRoutedMachineRequest(
+            targetMachineId: machineId,
+            method: "harness.catalog.get",
+            params: KotoHarnessCatalogGetParams(harnessIds: harnessIds)
         )
-        applyHarnessCatalog(result.catalog, isPartial: harnessIds != nil && !(harnessIds?.isEmpty ?? true))
+        let resolvedMachineId = machineId ?? effectiveLocalMachineId
+        applyHarnessCatalog(
+            result.catalog,
+            forMachineId: resolvedMachineId,
+            isPartial: harnessIds != nil && !(harnessIds?.isEmpty ?? true)
+        )
+        if let resolvedMachineId, let stored = harnessCatalogsByMachineId[resolvedMachineId] {
+            return stored
+        }
         return harnessCatalog ?? result.catalog
     }
 
     @discardableResult
     public func refreshHarnessCatalog(
-        harnessIds: [KotoHarnessId]? = nil
+        harnessIds: [KotoHarnessId]? = nil,
+        machineId: String? = nil
     ) async throws -> KotoHarnessCatalogSnapshot {
-        let router = try requireWritableRouter()
-        isRefreshingHarnessCatalog = true
-        defer { isRefreshingHarnessCatalog = false }
-        let result = try await router.refreshHarnessCatalog(
-            KotoHarnessCatalogRefreshParams(harnessIds: harnessIds)
+        let isLocalTarget = machineId == nil || (effectiveLocalMachineId != nil && machineId == effectiveLocalMachineId)
+        if isLocalTarget {
+            isRefreshingHarnessCatalog = true
+        }
+        defer {
+            if isLocalTarget {
+                isRefreshingHarnessCatalog = false
+            }
+        }
+        let result: KotoHarnessCatalogRefreshResult = try await sendRoutedMachineRequest(
+            targetMachineId: machineId,
+            method: "harness.catalog.refresh",
+            params: KotoHarnessCatalogRefreshParams(harnessIds: harnessIds),
+            timeout: .seconds(30)
         )
-        applyHarnessCatalog(result.catalog, isPartial: harnessIds != nil && !(harnessIds?.isEmpty ?? true))
+        let resolvedMachineId = machineId ?? effectiveLocalMachineId
+        applyHarnessCatalog(
+            result.catalog,
+            forMachineId: resolvedMachineId,
+            isPartial: harnessIds != nil && !(harnessIds?.isEmpty ?? true)
+        )
+        if let resolvedMachineId, let stored = harnessCatalogsByMachineId[resolvedMachineId] {
+            return stored
+        }
         return harnessCatalog ?? result.catalog
     }
 
@@ -1024,6 +1362,7 @@ public final class KotoStore {
         harnesses: [KotoHarnessConfigPatch]? = nil,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoMachineConfigView {
+        // Strictly local loopback ONLY (ADR-0005 / ADR-0009)
         let router = try requireWritableRouter()
         let result = try await router.updateMachineConfig(
             KotoMachineConfigUpdateParams(name: name, harnesses: harnesses),
@@ -1041,9 +1380,10 @@ public final class KotoStore {
         thinkingLevel: String? = nil,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoCodingSession {
-        let router = try requireWritableRouter()
-        let result = try await router.updateSessionStrategy(
-            KotoSessionStrategyUpdateParams(
+        let result: KotoSessionStrategyUpdateResult = try await sendRoutedMachineRequest(
+            targetMachineId: sessionsById[sessionId]?.machineId,
+            method: "session.strategy.update",
+            params: KotoSessionStrategyUpdateParams(
                 sessionId: sessionId,
                 runtimeMode: runtimeMode,
                 interactionMode: interactionMode,
@@ -1062,9 +1402,10 @@ public final class KotoStore {
         sessionId: String,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoCodingSession {
-        let router = try requireWritableRouter()
-        let result = try await router.settleSession(
-            KotoSessionSettleParams(sessionId: sessionId),
+        let result: KotoSessionSettleResult = try await sendRoutedMachineRequest(
+            targetMachineId: sessionsById[sessionId]?.machineId,
+            method: "session.settle",
+            params: KotoSessionSettleParams(sessionId: sessionId),
             clientActionId: clientActionId
         )
         sessionsById[result.session.sessionId] = result.session
@@ -1077,9 +1418,10 @@ public final class KotoStore {
         sessionId: String,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoCodingSession {
-        let router = try requireWritableRouter()
-        let result = try await router.reopenSession(
-            KotoSessionReopenParams(sessionId: sessionId),
+        let result: KotoSessionReopenResult = try await sendRoutedMachineRequest(
+            targetMachineId: sessionsById[sessionId]?.machineId,
+            method: "session.reopen",
+            params: KotoSessionReopenParams(sessionId: sessionId),
             clientActionId: clientActionId
         )
         sessionsById[result.session.sessionId] = result.session
@@ -1093,9 +1435,10 @@ public final class KotoStore {
         title: String,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoCodingSession {
-        let router = try requireWritableRouter()
-        let result = try await router.renameSession(
-            KotoSessionRenameParams(sessionId: sessionId, title: title),
+        let result: KotoSessionRenameResult = try await sendRoutedMachineRequest(
+            targetMachineId: sessionsById[sessionId]?.machineId,
+            method: "session.rename",
+            params: KotoSessionRenameParams(sessionId: sessionId, title: title),
             clientActionId: clientActionId
         )
         sessionsById[result.session.sessionId] = result.session
@@ -1110,14 +1453,16 @@ public final class KotoStore {
         forceRemoveWorktree: Bool = false,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoSessionDeleteResult {
-        let router = try requireWritableRouter()
-        let result = try await router.deleteSession(
-            KotoSessionDeleteParams(
+        let result: KotoSessionDeleteResult = try await sendRoutedMachineRequest(
+            targetMachineId: sessionsById[sessionId]?.machineId,
+            method: "session.delete",
+            params: KotoSessionDeleteParams(
                 sessionId: sessionId,
                 removeWorktree: removeWorktree,
                 forceRemoveWorktree: forceRemoveWorktree
             ),
-            clientActionId: clientActionId
+            clientActionId: clientActionId,
+            timeout: removeWorktree ? .seconds(60) : nil
         )
         removeSessionLocally(sessionId: sessionId)
         if result.worktreeRemoved, let removedWorktreeId = result.removedWorktreeId {
@@ -1140,11 +1485,14 @@ public final class KotoStore {
         responsePayload: [String: KotoJSONValue]? = nil,
         clientActionId: String = UUID().uuidString
     ) async throws {
-        let router = try requireWritableRouter()
+        let targetMachineId = sessionsById[sessionId]?.machineId
+        _ = try resolveExecutionRoute(forMachineId: targetMachineId)
         localRuntimeRequestActionIds.insert(clientActionId)
         do {
-            let result = try await router.respondToRuntimeRequest(
-                KotoSessionRuntimeRequestRespondParams(
+            let result: KotoSessionRuntimeRequestRespondResult = try await sendRoutedMachineRequest(
+                targetMachineId: targetMachineId,
+                method: "session.runtime_request.respond",
+                params: KotoSessionRuntimeRequestRespondParams(
                     sessionId: sessionId,
                     requestId: requestId,
                     decision: decision,
@@ -1174,40 +1522,68 @@ public final class KotoStore {
         _ snapshot: KotoMachineDirectorySnapshot,
         markSessionDetailsStale: Bool
     ) {
+        let previousLocalMachineId = effectiveLocalMachineId
+        let localId = snapshot.machine.machineId
+
         epochId = snapshot.epochId
         lastMachineSeq = snapshot.machineSeq
         machine = snapshot.machine
-        observeLocalMachineId(snapshot.machine.machineId)
+        machinesById[localId] = snapshot.machine
+        observeLocalMachineId(localId)
 
-        var nextProjects: [String: KotoProject] = [:]
+        let replacedMachineIds: Set<String> = Set([localId, previousLocalMachineId].compactMap { $0 })
+
+        // Replace ONLY local Machine projects/sessions/worktrees; preserve all remote Machines untouched!
+        for (id, project) in projectsById where replacedMachineIds.contains(project.machineId) {
+            projectsById.removeValue(forKey: id)
+        }
         for project in snapshot.projects {
-            nextProjects[project.projectId] = project
+            projectsById[project.projectId] = project
         }
-        projectsById = nextProjects
 
-        var nextSessions: [String: KotoCodingSession] = [:]
-        for session in snapshot.sessions ?? [] {
-            nextSessions[session.sessionId] = session
+        let previousLocalSessionIds = Set(
+            sessionsById.values
+                .filter { replacedMachineIds.contains($0.machineId) }
+                .map(\.sessionId)
+        )
+        for id in previousLocalSessionIds {
+            sessionsById.removeValue(forKey: id)
         }
-        sessionsById = nextSessions
+        let incomingLocalSessions = snapshot.sessions ?? []
+        for session in incomingLocalSessions {
+            sessionsById[session.sessionId] = session
+        }
 
-        var nextWorktrees: [String: KotoManagedWorktree] = [:]
+        for (id, worktree) in worktreesById where replacedMachineIds.contains(worktree.machineId) {
+            worktreesById.removeValue(forKey: id)
+        }
         for worktree in snapshot.worktrees ?? [] {
-            nextWorktrees[worktree.worktreeId] = worktree
+            worktreesById[worktree.worktreeId] = worktree
         }
-        worktreesById = nextWorktrees
 
         if let incomingCatalog = snapshot.harnessCatalog {
             harnessCatalog = incomingCatalog
+            harnessCatalogsByMachineId[localId] = incomingCatalog
         }
 
         if markSessionDetailsStale {
-            let validSessionIds = Set(nextSessions.keys)
-            for sessionId in Array(sessionDetailsById.keys) where !validSessionIds.contains(sessionId) {
-                sessionDetailsById.removeValue(forKey: sessionId)
+            let validLocalSessionIds = Set(incomingLocalSessions.map(\.sessionId))
+            let remoteSessionIds = Set(
+                sessionsById.values
+                    .filter { !replacedMachineIds.contains($0.machineId) }
+                    .map(\.sessionId)
+            )
+            for sessionId in Array(sessionDetailsById.keys) {
+                if remoteSessionIds.contains(sessionId) {
+                    // NEVER disrupt remote Machine session details on local epoch/resync!
+                    continue
+                }
+                if !validLocalSessionIds.contains(sessionId) {
+                    sessionDetailsById.removeValue(forKey: sessionId)
+                }
             }
-            try? cache?.pruneSessionDetails(keeping: validSessionIds)
-            markAllSessionDetailsStaleLocally()
+            try? cache?.pruneSessionDetails(keeping: validLocalSessionIds, forMachineId: localId)
+            markLocalSessionDetailsStale(localMachineIds: replacedMachineIds)
         }
 
         try? cache?.saveDirectoryState(
@@ -1215,7 +1591,7 @@ public final class KotoStore {
             lastMachineSeq: snapshot.machineSeq,
             machine: snapshot.machine,
             projects: snapshot.projects,
-            sessions: snapshot.sessions ?? [],
+            sessions: incomingLocalSessions,
             worktrees: snapshot.worktrees ?? [],
             harnessCatalog: harnessCatalog,
             replaceAll: true
@@ -1233,9 +1609,9 @@ public final class KotoStore {
             return
         }
 
-        // Detect epoch change on live machine event
+        // Detect epoch change on live local machine event (isolated strictly to local Machine!)
         if let currentEpoch = epochId, currentEpoch != frame.epochId {
-            markAllSessionDetailsStaleLocally()
+            markLocalSessionDetailsStale()
             triggerDirectoryResyncIfConnected()
             return
         }
@@ -1277,11 +1653,12 @@ public final class KotoStore {
         case .machineStatusChanged:
             if let payload = try? KotoJSONCodec.decode(KotoMachineStatusChangedPayload.self, from: frame.payload) {
                 machine = payload.machine
+                machinesById[payload.machine.machineId] = payload.machine
                 observeLocalMachineId(payload.machine.machineId)
             }
         case .harnessCatalogUpdated:
             if let payload = try? KotoJSONCodec.decode(KotoHarnessCatalogUpdatedPayload.self, from: frame.payload) {
-                applyHarnessCatalog(payload.catalog, isPartial: false)
+                applyHarnessCatalog(payload.catalog, forMachineId: effectiveLocalMachineId, isPartial: false)
             }
         case .sessionCreated:
             if let payload = try? KotoJSONCodec.decode(KotoSessionCreatedPayload.self, from: frame.payload) {
@@ -1360,7 +1737,7 @@ public final class KotoStore {
 
         sessionDetailsById[sessionId] = detail
         rebuildPendingRuntimeRequestsIndex()
-        try? cache?.saveSessionDetail(detail)
+        try? cache?.saveSessionDetail(detail, machineId: snapshot.session.machineId)
     }
 
     public func applySessionEvent(_ frame: KotoEventFrame) {
@@ -1381,9 +1758,9 @@ public final class KotoStore {
             detail.pendingRuntimeRequests = []
             sessionDetailsById[sessionId] = detail
             rebuildPendingRuntimeRequestsIndex()
-            try? cache?.saveSessionDetail(detail)
+            try? cache?.saveSessionDetail(detail, machineId: sessionsById[sessionId]?.machineId ?? effectiveLocalMachineId)
             if storeEpochMismatch {
-                markAllSessionDetailsStaleLocally()
+                markLocalSessionDetailsStale()
                 triggerDirectoryResyncIfConnected(includingSessionId: sessionId)
             } else {
                 triggerSessionResyncIfConnected(sessionId: sessionId)
@@ -1399,7 +1776,7 @@ public final class KotoStore {
         reduceSessionEvent(frame, into: &detail, emitNotices: true)
         sessionDetailsById[sessionId] = detail
         rebuildPendingRuntimeRequestsIndex()
-        try? cache?.saveSessionDetail(detail)
+        try? cache?.saveSessionDetail(detail, machineId: sessionsById[sessionId]?.machineId ?? effectiveLocalMachineId)
     }
 
     public func enqueueEphemeral(_ frame: KotoEphemeralFrame) {
@@ -1408,6 +1785,7 @@ public final class KotoStore {
 
     public func applyEphemeralBatch(_ frames: [KotoEphemeralFrame]) {
         var modifiedSessions: [String: SessionDetailState] = [:]
+        var modifiedMindSessions: [String: MindSessionDetailState] = [:]
 
         for frame in frames {
             if frame.channel == "events" {
@@ -1416,6 +1794,11 @@ public final class KotoStore {
                    let payload = try? KotoJSONCodec.decode(KotoMachineMetricsSnapshot.self, from: frame.payload) {
                     machineMetrics = payload
                 }
+                continue
+            }
+
+            if frame.event.hasPrefix("mind.") {
+                reduceMindEphemeralFrame(frame, into: &modifiedMindSessions)
                 continue
             }
 
@@ -1483,9 +1866,12 @@ public final class KotoStore {
             modifiedSessions[sessionId] = detail
         }
 
-        // Single batched write back to @Observable dictionary
+        // Single batched write back to @Observable dictionaries
         for (sessionId, detail) in modifiedSessions {
             sessionDetailsById[sessionId] = detail
+        }
+        for (sessionId, detail) in modifiedMindSessions {
+            mindSessionDetailsById[sessionId] = detail
         }
     }
 
@@ -1551,12 +1937,11 @@ public final class KotoStore {
 
         let trimmedMachineId = info.machineId.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedMachineId.isEmpty {
-            lastKnownLocalMachineId = trimmedMachineId
-            await attachmentClient.setLocalMachineId(trimmedMachineId)
+            observeLocalMachineId(trimmedMachineId)
         }
 
         if let existingEpoch = epochId, existingEpoch != info.epochId {
-            markAllSessionDetailsStaleLocally()
+            markLocalSessionDetailsStale()
         }
 
         do {
@@ -1571,7 +1956,7 @@ public final class KotoStore {
                 epochId = ack.epochId
                 if epochChanged {
                     lastMachineSeq = ack.machineSeq
-                    markAllSessionDetailsStaleLocally()
+                    markLocalSessionDetailsStale()
                 }
                 if machine == nil || epochChanged {
                     // Cold start with empty cache or new epoch -> fetch full directory snapshot
@@ -1595,8 +1980,11 @@ public final class KotoStore {
                 lastNotice = .resyncedDirectory(reason: payload.reason)
             }
 
-            // Re-subscribe all open sessions seamlessly
+            // Re-subscribe all open LOCAL sessions seamlessly
             for sessionId in activeSubscribedSessionIds {
+                if let machineId = sessionsById[sessionId]?.machineId, !isLocalMachine(machineId) {
+                    continue
+                }
                 try? await syncAndSubscribeSession(sessionId, via: router)
             }
 
@@ -2029,8 +2417,86 @@ public final class KotoStore {
 
     // MARK: - Helpers
 
-    private func applyHarnessCatalog(_ incoming: KotoHarnessCatalogSnapshot, isPartial: Bool) {
-        if isPartial, let existing = harnessCatalog {
+    internal func resolveExecutionRoute(forMachineId targetMachineId: String?) throws -> MachineRoute {
+        let normalizedTarget = targetMachineId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveTarget = (normalizedTarget?.isEmpty == false) ? normalizedTarget : nil
+
+        if effectiveTarget == nil || (effectiveLocalMachineId != nil && effectiveTarget == effectiveLocalMachineId) {
+            // ADR-0001: Local Machine ALWAYS executes via local loopback ONLY — NEVER falls back to Hub!
+            guard !isReadOnly, router != nil else {
+                throw KotoCoreError.readOnlyDisconnected
+            }
+            return .localLoopback
+        }
+
+        guard let remoteMachineId = effectiveTarget else {
+            throw KotoCoreError.readOnlyDisconnected
+        }
+        guard hubConnectionState.isConnected, hubRouter != nil else {
+            throw KotoCoreError.readOnlyDisconnected
+        }
+        if let remoteMachine = machinesById[remoteMachineId], remoteMachine.status == .offline {
+            throw KotoCoreError.wire(
+                KotoError(
+                    code: .machineDisconnected,
+                    message: "Target machine \"\(remoteMachineId)\" is offline",
+                    retryable: true,
+                    details: ["machineId": .string(remoteMachineId)]
+                )
+            )
+        }
+        return .hubProxy(machineId: remoteMachineId)
+    }
+
+    internal func sendRoutedMachineRequest<Params: Encodable & Sendable, Result: Decodable & Sendable>(
+        targetMachineId: String?,
+        method: String,
+        params: Params,
+        clientActionId: String? = nil,
+        timeout: Duration? = nil
+    ) async throws -> Result {
+        let route = try resolveExecutionRoute(forMachineId: targetMachineId)
+        switch route {
+        case .localLoopback:
+            let localRouter = try requireWritableRouter()
+            let encoded = try KotoJSONCodec.encodeToObject(params)
+            return try await localRouter.sendRawRequest(
+                method: method,
+                params: encoded,
+                clientActionId: clientActionId,
+                timeout: timeout
+            )
+        case .hubProxy(let remoteMachineId):
+            let hub = try requireConnectedHubRouter()
+            let encoded = try KotoJSONCodec.encodeToObject(params)
+            return try await hub.proxyMachineRawRequest(
+                machineId: remoteMachineId,
+                method: method,
+                params: encoded,
+                clientActionId: clientActionId,
+                timeout: timeout
+            )
+        }
+    }
+
+    internal func requireConnectedHubRouter() throws -> HubConnectionRouter {
+        guard hubConnectionState.isConnected, let hubRouter else {
+            throw KotoCoreError.readOnlyDisconnected
+        }
+        return hubRouter
+    }
+
+    internal func applyHarnessCatalog(
+        _ incoming: KotoHarnessCatalogSnapshot,
+        forMachineId machineId: String? = nil,
+        isPartial: Bool
+    ) {
+        let targetId = machineId ?? effectiveLocalMachineId
+        let isLocalTarget = targetId == nil || targetId == effectiveLocalMachineId
+        let existingCatalog = targetId.flatMap { harnessCatalogsByMachineId[$0] } ?? (isLocalTarget ? harnessCatalog : nil)
+
+        let nextCatalog: KotoHarnessCatalogSnapshot
+        if isPartial, let existing = existingCatalog {
             var merged = existing.harnesses
             for entry in incoming.harnesses {
                 if let idx = merged.firstIndex(where: { $0.harnessId == entry.harnessId }) {
@@ -2039,48 +2505,55 @@ public final class KotoStore {
                     merged.append(entry)
                 }
             }
-            let next = KotoHarnessCatalogSnapshot(
+            nextCatalog = KotoHarnessCatalogSnapshot(
                 harnesses: merged,
                 updatedAt: incoming.updatedAt,
                 fromCache: incoming.fromCache
             )
-            harnessCatalog = next
-            try? cache?.saveHarnessCatalog(next)
         } else {
-            harnessCatalog = incoming
-            try? cache?.saveHarnessCatalog(incoming)
+            nextCatalog = incoming
+        }
+
+        if let targetId {
+            harnessCatalogsByMachineId[targetId] = nextCatalog
+            try? cache?.saveHarnessCatalog(nextCatalog, forMachineId: targetId, isLocal: isLocalTarget)
+        } else if isLocalTarget {
+            try? cache?.saveHarnessCatalog(nextCatalog)
+        }
+        if isLocalTarget {
+            harnessCatalog = nextCatalog
         }
     }
 
-    private func requireWritableRouter() throws -> ConnectionRouter {
+    internal func requireWritableRouter() throws -> ConnectionRouter {
         guard !isReadOnly, let router else {
             throw KotoCoreError.readOnlyDisconnected
         }
         return router
     }
 
-    private func resolveRuntimeRequestLocally(_ request: KotoRuntimeRequest) {
+    internal func resolveRuntimeRequestLocally(_ request: KotoRuntimeRequest) {
         removePendingRuntimeRequest(sessionId: request.sessionId, requestId: request.requestId)
         if var detail = sessionDetailsById[request.sessionId] {
             let entryId = "req:\(request.requestId)"
             if let idx = detail.transcript.firstIndex(where: { $0.id == entryId }) {
                 detail.transcript[idx].kind = .runtimeRequest(request)
                 sessionDetailsById[request.sessionId] = detail
-                try? cache?.saveSessionDetail(detail)
+                try? cache?.saveSessionDetail(detail, machineId: sessionsById[request.sessionId]?.machineId)
             }
         }
     }
 
-    private func removePendingRuntimeRequest(sessionId: String, requestId: String) {
+    internal func removePendingRuntimeRequest(sessionId: String, requestId: String) {
         pendingRuntimeRequestsById.removeValue(forKey: requestId)
         if var detail = sessionDetailsById[sessionId] {
             detail.pendingRuntimeRequests.removeAll { $0.requestId == requestId }
             sessionDetailsById[sessionId] = detail
-            try? cache?.saveSessionDetail(detail)
+            try? cache?.saveSessionDetail(detail, machineId: sessionsById[sessionId]?.machineId)
         }
     }
 
-    private func removeSessionLocally(sessionId: String) {
+    internal func removeSessionLocally(sessionId: String) {
         activeSubscribedSessionIds.remove(sessionId)
         sessionResyncInFlight.remove(sessionId)
         sessionsById.removeValue(forKey: sessionId)
@@ -2091,7 +2564,7 @@ public final class KotoStore {
         try? cache?.deleteSession(sessionId: sessionId)
     }
 
-    private func rebuildPendingRuntimeRequestsIndex() {
+    internal func rebuildPendingRuntimeRequestsIndex() {
         var next: [String: KotoRuntimeRequest] = [:]
         for detail in sessionDetailsById.values {
             for request in detail.pendingRuntimeRequests where request.status == .pending {
@@ -2101,15 +2574,41 @@ public final class KotoStore {
         pendingRuntimeRequestsById = next
     }
 
-    private func markAllSessionDetailsStaleLocally() {
-        for (sessionId, var detail) in sessionDetailsById {
+    internal func markLocalSessionDetailsStale(localMachineIds explicitIds: Set<String>? = nil) {
+        let localIds = explicitIds ?? Set([effectiveLocalMachineId].compactMap { $0 })
+        let remoteSessionIds = Set(
+            sessionsById.values
+                .filter { !localIds.isEmpty && !localIds.contains($0.machineId) }
+                .map(\.sessionId)
+        )
+        for (sessionId, var detail) in sessionDetailsById where !remoteSessionIds.contains(sessionId) {
             detail.isStale = true
             detail.pendingRuntimeRequests = []
             sessionDetailsById[sessionId] = detail
-            try? cache?.saveSessionDetail(detail)
+            try? cache?.saveSessionDetail(detail, machineId: sessionsById[sessionId]?.machineId ?? effectiveLocalMachineId)
         }
         rebuildPendingRuntimeRequestsIndex()
-        try? cache?.markAllSessionDetailsStale()
+        if let primaryLocalId = effectiveLocalMachineId {
+            try? cache?.markSessionDetailsStale(forMachineId: primaryLocalId)
+        } else {
+            try? cache?.markAllSessionDetailsStale()
+        }
+    }
+
+    internal func markRemoteSessionDetailsStale(excludingLocalMachineId localId: String?) {
+        let localSessionIds = Set(
+            sessionsById.values
+                .filter { localId != nil && $0.machineId == localId }
+                .map(\.sessionId)
+        )
+        for (sessionId, var detail) in sessionDetailsById where !localSessionIds.contains(sessionId) {
+            detail.isStale = true
+            detail.pendingRuntimeRequests = []
+            sessionDetailsById[sessionId] = detail
+            try? cache?.saveSessionDetail(detail, machineId: sessionsById[sessionId]?.machineId)
+        }
+        rebuildPendingRuntimeRequestsIndex()
+        try? cache?.markRemoteSessionDetailsStale(excludingLocalMachineId: localId)
     }
 
     private func upsertTranscriptEntry(_ entry: TranscriptEntry, into detail: inout SessionDetailState) {
@@ -2138,24 +2637,30 @@ public final class KotoStore {
         detail.activeDraft = draft
     }
 
-    private func markAllSubscriptionsInactive() {
+    internal func markAllSubscriptionsInactive() {
+        let localId = effectiveLocalMachineId
         for (sessionId, var detail) in sessionDetailsById {
+            if let sessionMachineId = sessionsById[sessionId]?.machineId,
+               let localId,
+               sessionMachineId != localId {
+                continue
+            }
             detail.isSubscribed = false
             sessionDetailsById[sessionId] = detail
         }
     }
 
-    private func decodeEnum<T: Decodable>(_ type: T.Type, rawValue: String) -> T {
+    internal func decodeEnum<T: Decodable>(_ type: T.Type, rawValue: String) -> T {
         let quoted = (try? JSONEncoder().encode(rawValue)) ?? Data()
         return (try? JSONDecoder().decode(T.self, from: quoted))
             ?? (try! JSONDecoder().decode(T.self, from: Data("\"__unknown__\"".utf8)))
     }
 
-    private static func actionEntryId(_ clientActionId: String) -> String {
+    internal static func actionEntryId(_ clientActionId: String) -> String {
         "action:\(clientActionId)"
     }
 
-    private static func sessionId(fromChannel channel: String) -> String? {
+    internal static func sessionId(fromChannel channel: String) -> String? {
         let prefix = "session:"
         guard channel.hasPrefix(prefix) else { return nil }
         let id = String(channel.dropFirst(prefix.count))

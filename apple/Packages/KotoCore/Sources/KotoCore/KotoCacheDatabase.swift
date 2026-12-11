@@ -95,6 +95,60 @@ public final class KotoCacheDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v4_multi_machine_hub_mind_kanban") { db in
+            try db.alter(table: "cached_session_details") { t in
+                t.add(column: "machineId", .text)
+            }
+
+            try db.create(table: "hub_sync_metadata") { t in
+                t.primaryKey("id", .text)
+                t.column("hubId", .text)
+                t.column("epochId", .text)
+                t.column("lastHubSeq", .integer).notNull().defaults(to: 0)
+                t.column("hubJson", .blob)
+                t.column("updatedAt", .text).notNull()
+            }
+
+            try db.create(table: "cached_machines") { t in
+                t.primaryKey("machineId", .text)
+                t.column("isLocal", .boolean).notNull().defaults(to: false)
+                t.column("payloadJson", .blob).notNull()
+                t.column("updatedAt", .text).notNull()
+            }
+
+            try db.create(table: "cached_machine_harness_catalogs") { t in
+                t.primaryKey("machineId", .text)
+                t.column("payloadJson", .blob).notNull()
+                t.column("updatedAt", .text).notNull()
+            }
+
+            try db.create(table: "cached_mind_sessions") { t in
+                t.primaryKey("sessionId", .text)
+                t.column("payloadJson", .blob).notNull()
+                t.column("updatedAt", .text).notNull()
+            }
+
+            try db.create(table: "cached_mind_session_details") { t in
+                t.primaryKey("sessionId", .text)
+                t.column("isStale", .boolean).notNull().defaults(to: false)
+                t.column("detailJson", .blob).notNull()
+                t.column("updatedAt", .text).notNull()
+            }
+
+            try db.create(table: "cached_mind_settings") { t in
+                t.primaryKey("id", .text)
+                t.column("settingsJson", .blob)
+                t.column("sidecarJson", .blob)
+                t.column("updatedAt", .text).notNull()
+            }
+
+            try db.create(table: "cached_kanban_board") { t in
+                t.primaryKey("id", .text)
+                t.column("boardJson", .blob).notNull()
+                t.column("updatedAt", .text).notNull()
+            }
+        }
+
         try migrator.migrate(dbQueue)
     }
 
@@ -163,6 +217,82 @@ public final class KotoCacheDatabase: Sendable {
                 }
             }
 
+            // Hub metadata
+            var hubEpochId: String?
+            var lastHubSeq = 0
+            var hubState: KotoHubState?
+            if let hubRow = try Row.fetchOne(db, sql: "SELECT epochId, lastHubSeq, hubJson FROM hub_sync_metadata WHERE id = 'hub'") {
+                hubEpochId = hubRow["epochId"]
+                lastHubSeq = hubRow["lastHubSeq"]
+                if let hubData: Data = hubRow["hubJson"] {
+                    hubState = try? decoder.decode(KotoHubState.self, from: hubData)
+                }
+            }
+
+            // Cached machines (local + remote)
+            let machineRows = try Row.fetchAll(db, sql: "SELECT payloadJson FROM cached_machines ORDER BY isLocal DESC, updatedAt DESC")
+            var machines: [KotoMachineState] = machineRows.compactMap { row in
+                guard let data: Data = row["payloadJson"] else { return nil }
+                return try? decoder.decode(KotoMachineState.self, from: data)
+            }
+            if let localMachine = machine, !machines.contains(where: { $0.machineId == localMachine.machineId }) {
+                machines.insert(localMachine, at: 0)
+            }
+
+            // Per-machine harness catalogs
+            let catalogRows = try Row.fetchAll(db, sql: "SELECT machineId, payloadJson FROM cached_machine_harness_catalogs")
+            var harnessCatalogsByMachineId: [String: KotoHarnessCatalogSnapshot] = [:]
+            for row in catalogRows {
+                if let machineId: String = row["machineId"],
+                   let data: Data = row["payloadJson"],
+                   let cat = try? decoder.decode(KotoHarnessCatalogSnapshot.self, from: data) {
+                    harnessCatalogsByMachineId[machineId] = cat
+                }
+            }
+            if let localMachineId = machine?.machineId, let harnessCatalog, harnessCatalogsByMachineId[localMachineId] == nil {
+                harnessCatalogsByMachineId[localMachineId] = harnessCatalog
+            }
+
+            // Mind sessions & details & settings
+            let mindSessionRows = try Row.fetchAll(db, sql: "SELECT payloadJson FROM cached_mind_sessions ORDER BY updatedAt DESC")
+            let mindSessions: [KotoMindSession] = mindSessionRows.compactMap { row in
+                guard let data: Data = row["payloadJson"] else { return nil }
+                return try? decoder.decode(KotoMindSession.self, from: data)
+            }
+
+            let mindDetailRows = try Row.fetchAll(db, sql: "SELECT sessionId, isStale, detailJson FROM cached_mind_session_details")
+            var mindSessionDetails: [String: MindSessionDetailState] = [:]
+            for row in mindDetailRows {
+                guard let sessionId: String = row["sessionId"],
+                      let data: Data = row["detailJson"],
+                      var detail = try? decoder.decode(MindSessionDetailState.self, from: data) else {
+                    continue
+                }
+                let isStale: Bool = row["isStale"]
+                detail.isStale = isStale
+                detail.isSubscribed = false
+                detail.activeDraft = nil
+                mindSessionDetails[sessionId] = detail
+            }
+
+            var mindSettings: KotoMindSettings?
+            var mindSidecar: KotoMindSidecarHealth?
+            if let settingsRow = try Row.fetchOne(db, sql: "SELECT settingsJson, sidecarJson FROM cached_mind_settings WHERE id = 'mind'") {
+                if let settingsData: Data = settingsRow["settingsJson"] {
+                    mindSettings = try? decoder.decode(KotoMindSettings.self, from: settingsData)
+                }
+                if let sidecarData: Data = settingsRow["sidecarJson"] {
+                    mindSidecar = try? decoder.decode(KotoMindSidecarHealth.self, from: sidecarData)
+                }
+            }
+
+            // Kanban board snapshot
+            var kanbanBoard: KotoKanbanBoardSnapshot?
+            if let boardRow = try Row.fetchOne(db, sql: "SELECT boardJson FROM cached_kanban_board WHERE id = 'primary'"),
+               let data: Data = boardRow["boardJson"] {
+                kanbanBoard = try? decoder.decode(KotoKanbanBoardSnapshot.self, from: data)
+            }
+
             return CachedHydrationState(
                 epochId: epochId,
                 lastMachineSeq: lastMachineSeq,
@@ -172,12 +302,22 @@ public final class KotoCacheDatabase: Sendable {
                 worktrees: worktrees,
                 harnessCatalog: harnessCatalog,
                 sessionDetails: sessionDetails,
-                composerDrafts: composerDrafts
+                composerDrafts: composerDrafts,
+                hubEpochId: hubEpochId,
+                lastHubSeq: lastHubSeq,
+                hubState: hubState,
+                machines: machines,
+                harnessCatalogsByMachineId: harnessCatalogsByMachineId,
+                mindSessions: mindSessions,
+                mindSessionDetails: mindSessionDetails,
+                mindSettings: mindSettings,
+                mindSidecar: mindSidecar,
+                kanbanBoard: kanbanBoard
             )
         }
     }
 
-    // MARK: - Write Operations (Mirroring Authoritative Machine State)
+    // MARK: - Write Operations (Mirroring Authoritative Machine & Hub State)
 
     public func saveDirectoryState(
         epochId: String?,
@@ -207,10 +347,21 @@ public final class KotoCacheDatabase: Sendable {
                 updatedAt: now
             )
 
+            if let machine, let machineData {
+                try Self.upsertMachine(machine, isLocal: true, payloadData: machineData, updatedAt: now, in: db)
+            }
+
             if replaceAll {
-                try db.execute(sql: "DELETE FROM cached_projects")
-                try db.execute(sql: "DELETE FROM cached_sessions")
-                try db.execute(sql: "DELETE FROM cached_worktrees")
+                if let localMachineId = machine?.machineId {
+                    // Scope replacement strictly to local Machine so cached remote Machines are preserved!
+                    try db.execute(sql: "DELETE FROM cached_projects WHERE machineId = ?", arguments: [localMachineId])
+                    try db.execute(sql: "DELETE FROM cached_sessions WHERE machineId = ?", arguments: [localMachineId])
+                    try db.execute(sql: "DELETE FROM cached_worktrees WHERE machineId = ?", arguments: [localMachineId])
+                } else {
+                    try db.execute(sql: "DELETE FROM cached_projects")
+                    try db.execute(sql: "DELETE FROM cached_sessions")
+                    try db.execute(sql: "DELETE FROM cached_worktrees")
+                }
             }
 
             for (project, data) in encodedProjects {
@@ -227,7 +378,98 @@ public final class KotoCacheDatabase: Sendable {
 
             if let encodedCatalog {
                 try Self.upsertHarnessCatalog(payloadData: encodedCatalog, updatedAt: harnessCatalog?.updatedAt ?? now, in: db)
+                if let localMachineId = machine?.machineId {
+                    try Self.upsertMachineHarnessCatalog(
+                        machineId: localMachineId,
+                        payloadData: encodedCatalog,
+                        updatedAt: harnessCatalog?.updatedAt ?? now,
+                        in: db
+                    )
+                }
             }
+        }
+    }
+
+    public func saveHubDirectoryState(
+        hubEpochId: String?,
+        lastHubSeq: Int,
+        hubState: KotoHubState?,
+        machines: [KotoMachineState],
+        projects: [KotoProject],
+        sessions: [KotoCodingSession],
+        excludingLocalMachineId localMachineId: String?,
+        replaceRemote: Bool
+    ) throws {
+        let encoder = JSONEncoder()
+        let now = ISO8601DateFormatter().string(from: Date())
+        let hubData = try hubState.map { try encoder.encode($0) }
+        let remoteMachines = machines.filter { $0.machineId != localMachineId }
+        let remoteProjects = projects.filter { $0.machineId != localMachineId }
+        let remoteSessions = sessions.filter { $0.machineId != localMachineId }
+
+        let encodedMachines = try remoteMachines.map { ($0, try encoder.encode($0)) }
+        let encodedProjects = try remoteProjects.map { ($0, try encoder.encode($0)) }
+        let encodedSessions = try remoteSessions.map { ($0, try encoder.encode($0)) }
+
+        try dbQueue.write { db in
+            try Self.upsertHubSyncMetadata(
+                in: db,
+                hubEpochId: hubEpochId,
+                lastHubSeq: lastHubSeq,
+                hubState: hubState,
+                hubData: hubData,
+                updatedAt: now
+            )
+
+            if replaceRemote {
+                if let localMachineId {
+                    try db.execute(sql: "DELETE FROM cached_machines WHERE machineId != ?", arguments: [localMachineId])
+                    try db.execute(sql: "DELETE FROM cached_projects WHERE machineId != ?", arguments: [localMachineId])
+                    try db.execute(sql: "DELETE FROM cached_sessions WHERE machineId != ?", arguments: [localMachineId])
+                } else {
+                    try db.execute(sql: "DELETE FROM cached_machines WHERE isLocal = 0")
+                    try db.execute(sql: "DELETE FROM cached_projects")
+                    try db.execute(sql: "DELETE FROM cached_sessions")
+                }
+            }
+
+            for (remoteMachine, data) in encodedMachines {
+                try Self.upsertMachine(remoteMachine, isLocal: false, payloadData: data, updatedAt: now, in: db)
+            }
+            for (project, data) in encodedProjects {
+                try Self.upsertProject(project, payloadData: data, in: db)
+            }
+            for (session, data) in encodedSessions {
+                try Self.upsertSession(session, payloadData: data, in: db)
+            }
+        }
+    }
+
+    public func updateHubSyncMetadata(
+        hubEpochId: String?,
+        lastHubSeq: Int,
+        hubState: KotoHubState?
+    ) throws {
+        let encoder = JSONEncoder()
+        let now = ISO8601DateFormatter().string(from: Date())
+        let hubData = try hubState.map { try encoder.encode($0) }
+        try dbQueue.write { db in
+            try Self.upsertHubSyncMetadata(
+                in: db,
+                hubEpochId: hubEpochId,
+                lastHubSeq: lastHubSeq,
+                hubState: hubState,
+                hubData: hubData,
+                updatedAt: now
+            )
+        }
+    }
+
+    public func upsertMachine(_ machine: KotoMachineState, isLocal: Bool) throws {
+        let data = try JSONEncoder().encode(machine)
+        let now = ISO8601DateFormatter().string(from: Date())
+        try dbQueue.write { db in
+            try Self.upsertMachine(machine, isLocal: isLocal, payloadData: data, updatedAt: now, in: db)
         }
     }
 
@@ -235,6 +477,25 @@ public final class KotoCacheDatabase: Sendable {
         let data = try JSONEncoder().encode(catalog)
         try dbQueue.write { db in
             try Self.upsertHarnessCatalog(payloadData: data, updatedAt: catalog.updatedAt, in: db)
+        }
+    }
+
+    public func saveHarnessCatalog(
+        _ catalog: KotoHarnessCatalogSnapshot,
+        forMachineId machineId: String,
+        isLocal: Bool
+    ) throws {
+        let data = try JSONEncoder().encode(catalog)
+        try dbQueue.write { db in
+            try Self.upsertMachineHarnessCatalog(
+                machineId: machineId,
+                payloadData: data,
+                updatedAt: catalog.updatedAt,
+                in: db
+            )
+            if isLocal {
+                try Self.upsertHarnessCatalog(payloadData: data, updatedAt: catalog.updatedAt, in: db)
+            }
         }
     }
 
@@ -256,6 +517,9 @@ public final class KotoCacheDatabase: Sendable {
                 machineData: machineData,
                 updatedAt: now
             )
+            if let machine, let machineData {
+                try Self.upsertMachine(machine, isLocal: true, payloadData: machineData, updatedAt: now, in: db)
+            }
         }
     }
 
@@ -300,7 +564,7 @@ public final class KotoCacheDatabase: Sendable {
         }
     }
 
-    public func saveSessionDetail(_ detail: SessionDetailState) throws {
+    public func saveSessionDetail(_ detail: SessionDetailState, machineId: String? = nil) throws {
         var persistable = detail
         persistable.isSubscribed = false
         persistable.activeDraft = nil
@@ -318,14 +582,15 @@ public final class KotoCacheDatabase: Sendable {
         try dbQueue.write { db in
             try db.execute(
                 sql: """
-                INSERT INTO cached_session_details (sessionId, epochId, lastSessionSeq, isStale, detailJson, updatedAt)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO cached_session_details (sessionId, epochId, lastSessionSeq, isStale, detailJson, updatedAt, machineId)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(sessionId) DO UPDATE SET
                     epochId = excluded.epochId,
                     lastSessionSeq = excluded.lastSessionSeq,
                     isStale = excluded.isStale,
                     detailJson = excluded.detailJson,
-                    updatedAt = excluded.updatedAt
+                    updatedAt = excluded.updatedAt,
+                    machineId = COALESCE(excluded.machineId, cached_session_details.machineId)
                 """,
                 arguments: [
                     detail.sessionId,
@@ -334,6 +599,7 @@ public final class KotoCacheDatabase: Sendable {
                     detail.isStale,
                     data,
                     now,
+                    machineId,
                 ]
             )
         }
@@ -349,6 +615,41 @@ public final class KotoCacheDatabase: Sendable {
         }
     }
 
+    public func markSessionDetailsStale(forMachineId machineId: String) throws {
+        let now = ISO8601DateFormatter().string(from: Date())
+        try dbQueue.write { db in
+            try db.execute(
+                sql: """
+                UPDATE cached_session_details SET isStale = 1, updatedAt = ?
+                WHERE machineId = ?
+                   OR (machineId IS NULL AND sessionId IN (SELECT sessionId FROM cached_sessions WHERE machineId = ?))
+                """,
+                arguments: [now, machineId, machineId]
+            )
+        }
+    }
+
+    public func markRemoteSessionDetailsStale(excludingLocalMachineId localMachineId: String?) throws {
+        let now = ISO8601DateFormatter().string(from: Date())
+        try dbQueue.write { db in
+            if let localMachineId {
+                try db.execute(
+                    sql: """
+                    UPDATE cached_session_details SET isStale = 1, updatedAt = ?
+                    WHERE (machineId IS NOT NULL AND machineId != ?)
+                       OR (machineId IS NULL AND sessionId IN (SELECT sessionId FROM cached_sessions WHERE machineId != ?))
+                    """,
+                    arguments: [now, localMachineId, localMachineId]
+                )
+            } else {
+                try db.execute(
+                    sql: "UPDATE cached_session_details SET isStale = 1, updatedAt = ?",
+                    arguments: [now]
+                )
+            }
+        }
+    }
+
     public func pruneSessionDetails(keeping sessionIds: Set<String>) throws {
         try dbQueue.write { db in
             if sessionIds.isEmpty {
@@ -359,6 +660,203 @@ public final class KotoCacheDatabase: Sendable {
                     sql: "DELETE FROM cached_session_details WHERE sessionId NOT IN (\(placeholders))",
                     arguments: StatementArguments(Array(sessionIds))
                 )
+            }
+        }
+    }
+
+    public func pruneSessionDetails(keeping sessionIds: Set<String>, forMachineId machineId: String) throws {
+        try dbQueue.write { db in
+            if sessionIds.isEmpty {
+                try db.execute(
+                    sql: "DELETE FROM cached_session_details WHERE machineId = ?",
+                    arguments: [machineId]
+                )
+            } else {
+                let placeholders = Array(repeating: "?", count: sessionIds.count).joined(separator: ", ")
+                var args: [any DatabaseValueConvertible] = [machineId]
+                args.append(contentsOf: Array(sessionIds))
+                try db.execute(
+                    sql: "DELETE FROM cached_session_details WHERE machineId = ? AND sessionId NOT IN (\(placeholders))",
+                    arguments: StatementArguments(args)
+                )
+            }
+        }
+    }
+
+    public func pruneRemoteSessionDetails(
+        keeping remoteSessionIds: Set<String>,
+        excludingLocalMachineId localMachineId: String?
+    ) throws {
+        try dbQueue.write { db in
+            guard let localMachineId else {
+                if remoteSessionIds.isEmpty {
+                    try db.execute(sql: "DELETE FROM cached_session_details")
+                } else {
+                    let placeholders = Array(repeating: "?", count: remoteSessionIds.count).joined(separator: ", ")
+                    try db.execute(
+                        sql: "DELETE FROM cached_session_details WHERE sessionId NOT IN (\(placeholders))",
+                        arguments: StatementArguments(Array(remoteSessionIds))
+                    )
+                }
+                return
+            }
+
+            if remoteSessionIds.isEmpty {
+                try db.execute(
+                    sql: "DELETE FROM cached_session_details WHERE machineId IS NOT NULL AND machineId != ?",
+                    arguments: [localMachineId]
+                )
+            } else {
+                let placeholders = Array(repeating: "?", count: remoteSessionIds.count).joined(separator: ", ")
+                var args: [any DatabaseValueConvertible] = [localMachineId]
+                args.append(contentsOf: Array(remoteSessionIds))
+                try db.execute(
+                    sql: "DELETE FROM cached_session_details WHERE machineId IS NOT NULL AND machineId != ? AND sessionId NOT IN (\(placeholders))",
+                    arguments: StatementArguments(args)
+                )
+            }
+        }
+    }
+
+    // MARK: - Mind Sessions, Settings & Task Kanban Persistence
+
+    public func saveMindSessions(_ sessions: [KotoMindSession], replaceAll: Bool) throws {
+        let encoder = JSONEncoder()
+        let encoded = try sessions.map { ($0, try encoder.encode($0)) }
+        try dbQueue.write { db in
+            if replaceAll {
+                try db.execute(sql: "DELETE FROM cached_mind_sessions")
+            }
+            for (session, data) in encoded {
+                try Self.upsertMindSession(session, payloadData: data, in: db)
+            }
+        }
+    }
+
+    public func upsertMindSession(_ session: KotoMindSession) throws {
+        let data = try JSONEncoder().encode(session)
+        try dbQueue.write { db in
+            try Self.upsertMindSession(session, payloadData: data, in: db)
+        }
+    }
+
+    public func deleteMindSession(sessionId: String) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: "DELETE FROM cached_mind_sessions WHERE sessionId = ?", arguments: [sessionId])
+            try db.execute(sql: "DELETE FROM cached_mind_session_details WHERE sessionId = ?", arguments: [sessionId])
+            try db.execute(sql: "DELETE FROM composer_drafts WHERE sessionId = ?", arguments: ["mind:\(sessionId)"])
+        }
+    }
+
+    public func saveMindSessionDetail(_ detail: MindSessionDetailState) throws {
+        var persistable = detail
+        persistable.isSubscribed = false
+        persistable.activeDraft = nil
+        persistable.transcript = detail.transcript.filter { entry in
+            if case .userMessage(_, _, _, _, let state) = entry.kind {
+                if case .confirmed = state { return true }
+                return false
+            }
+            return true
+        }
+        let data = try JSONEncoder().encode(persistable)
+        let now = ISO8601DateFormatter().string(from: Date())
+
+        try dbQueue.write { db in
+            try db.execute(
+                sql: """
+                INSERT INTO cached_mind_session_details (sessionId, isStale, detailJson, updatedAt)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(sessionId) DO UPDATE SET
+                    isStale = excluded.isStale,
+                    detailJson = excluded.detailJson,
+                    updatedAt = excluded.updatedAt
+                """,
+                arguments: [detail.sessionId, detail.isStale, data, now]
+            )
+        }
+    }
+
+    public func markAllMindSessionDetailsStale() throws {
+        let now = ISO8601DateFormatter().string(from: Date())
+        try dbQueue.write { db in
+            try db.execute(
+                sql: "UPDATE cached_mind_session_details SET isStale = 1, updatedAt = ?",
+                arguments: [now]
+            )
+        }
+    }
+
+    public func saveMindSettings(
+        _ settings: KotoMindSettings?,
+        sidecar: KotoMindSidecarHealth?
+    ) throws {
+        let encoder = JSONEncoder()
+        let now = ISO8601DateFormatter().string(from: Date())
+        let settingsData = try settings.map { try encoder.encode($0) }
+        let sidecarData = try sidecar.map { try encoder.encode($0) }
+
+        try dbQueue.write { db in
+            try db.execute(
+                sql: """
+                INSERT INTO cached_mind_settings (id, settingsJson, sidecarJson, updatedAt)
+                VALUES ('mind', ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    settingsJson = COALESCE(excluded.settingsJson, cached_mind_settings.settingsJson),
+                    sidecarJson = COALESCE(excluded.sidecarJson, cached_mind_settings.sidecarJson),
+                    updatedAt = excluded.updatedAt
+                """,
+                arguments: [settingsData, sidecarData, now]
+            )
+        }
+    }
+
+    public func saveKanbanBoard(_ board: KotoKanbanBoardSnapshot) throws {
+        let data = try JSONEncoder().encode(board)
+        try dbQueue.write { db in
+            try db.execute(
+                sql: """
+                INSERT INTO cached_kanban_board (id, boardJson, updatedAt)
+                VALUES ('primary', ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    boardJson = excluded.boardJson,
+                    updatedAt = excluded.updatedAt
+                """,
+                arguments: [data, board.updatedAt]
+            )
+        }
+    }
+
+    /// Clears ALL Hub-sourced cached state (remote Machines, Mind Sessions, Mind Settings, Kanban Board,
+    /// Hub sync metadata) during Hub unpair while leaving local Machine cache 100% untouched.
+    public func clearHubCachedState(preservingLocalMachineId localMachineId: String?) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: "DELETE FROM hub_sync_metadata")
+            try db.execute(sql: "DELETE FROM cached_mind_sessions")
+            try db.execute(sql: "DELETE FROM cached_mind_session_details")
+            try db.execute(sql: "DELETE FROM cached_mind_settings")
+            try db.execute(sql: "DELETE FROM cached_kanban_board")
+
+            if let localMachineId {
+                try db.execute(sql: "DELETE FROM cached_machines WHERE machineId != ?", arguments: [localMachineId])
+                try db.execute(sql: "DELETE FROM cached_projects WHERE machineId != ?", arguments: [localMachineId])
+                try db.execute(sql: "DELETE FROM cached_sessions WHERE machineId != ?", arguments: [localMachineId])
+                try db.execute(sql: "DELETE FROM cached_worktrees WHERE machineId != ?", arguments: [localMachineId])
+                try db.execute(
+                    sql: "DELETE FROM cached_session_details WHERE machineId IS NOT NULL AND machineId != ?",
+                    arguments: [localMachineId]
+                )
+                try db.execute(
+                    sql: "DELETE FROM cached_machine_harness_catalogs WHERE machineId != ?",
+                    arguments: [localMachineId]
+                )
+            } else {
+                try db.execute(sql: "DELETE FROM cached_machines WHERE isLocal = 0")
+                try db.execute(sql: "DELETE FROM cached_projects")
+                try db.execute(sql: "DELETE FROM cached_sessions")
+                try db.execute(sql: "DELETE FROM cached_worktrees")
+                try db.execute(sql: "DELETE FROM cached_session_details")
+                try db.execute(sql: "DELETE FROM cached_machine_harness_catalogs")
             }
         }
     }
@@ -405,6 +903,49 @@ public final class KotoCacheDatabase: Sendable {
                 updatedAt = excluded.updatedAt
             """,
             arguments: [machine?.machineId, epochId, lastMachineSeq, machineData, updatedAt]
+        )
+    }
+
+    private static func upsertHubSyncMetadata(
+        in db: Database,
+        hubEpochId: String?,
+        lastHubSeq: Int,
+        hubState: KotoHubState?,
+        hubData: Data?,
+        updatedAt: String
+    ) throws {
+        try db.execute(
+            sql: """
+            INSERT INTO hub_sync_metadata (id, hubId, epochId, lastHubSeq, hubJson, updatedAt)
+            VALUES ('hub', ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                hubId = excluded.hubId,
+                epochId = excluded.epochId,
+                lastHubSeq = excluded.lastHubSeq,
+                hubJson = excluded.hubJson,
+                updatedAt = excluded.updatedAt
+            """,
+            arguments: [hubState?.hubId, hubEpochId, lastHubSeq, hubData, updatedAt]
+        )
+    }
+
+    private static func upsertMachine(
+        _ machine: KotoMachineState,
+        isLocal: Bool,
+        payloadData: Data,
+        updatedAt: String,
+        in db: Database
+    ) throws {
+        try db.execute(
+            sql: """
+            INSERT INTO cached_machines (machineId, isLocal, payloadJson, updatedAt)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(machineId) DO UPDATE SET
+                isLocal = CASE WHEN cached_machines.isLocal = 1 THEN 1 ELSE excluded.isLocal END,
+                payloadJson = excluded.payloadJson,
+                updatedAt = excluded.updatedAt
+            """,
+            arguments: [machine.machineId, isLocal, payloadData, updatedAt]
         )
     }
 
@@ -492,6 +1033,41 @@ public final class KotoCacheDatabase: Sendable {
                 updatedAt = excluded.updatedAt
             """,
             arguments: [payloadData, updatedAt]
+        )
+    }
+
+    private static func upsertMachineHarnessCatalog(
+        machineId: String,
+        payloadData: Data,
+        updatedAt: String,
+        in db: Database
+    ) throws {
+        try db.execute(
+            sql: """
+            INSERT INTO cached_machine_harness_catalogs (machineId, payloadJson, updatedAt)
+            VALUES (?, ?, ?)
+            ON CONFLICT(machineId) DO UPDATE SET
+                payloadJson = excluded.payloadJson,
+                updatedAt = excluded.updatedAt
+            """,
+            arguments: [machineId, payloadData, updatedAt]
+        )
+    }
+
+    private static func upsertMindSession(
+        _ session: KotoMindSession,
+        payloadData: Data,
+        in db: Database
+    ) throws {
+        try db.execute(
+            sql: """
+            INSERT INTO cached_mind_sessions (sessionId, payloadJson, updatedAt)
+            VALUES (?, ?, ?)
+            ON CONFLICT(sessionId) DO UPDATE SET
+                payloadJson = excluded.payloadJson,
+                updatedAt = excluded.updatedAt
+            """,
+            arguments: [session.sessionId, payloadData, session.updatedAt]
         )
     }
 }
