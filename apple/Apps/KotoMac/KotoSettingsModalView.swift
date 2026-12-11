@@ -694,7 +694,7 @@ struct KotoSettingsModalView: View {
                             Text("初始化引导")
                                 .font(.system(size: 12.5, weight: .medium))
                                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                            Text("重新配置本机智能体提供商或添加本地项目")
+                            Text("重新配置本机智能体提供商或添加项目")
                                 .font(.system(size: 11))
                                 .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                         }
@@ -829,14 +829,14 @@ struct KotoSettingsModalView: View {
                         Image(systemName: "folder.badge.plus")
                             .font(.system(size: 24, weight: .regular))
                             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                        Text("尚未添加任何本地项目")
+                        Text("尚未添加任何项目")
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                        Text("Koto 仅管理你主动添加的本地项目目录，不会自动扫描磁盘或外部 CLI 历史。")
+                        Text("Koto 仅管理你主动添加的项目，不会自动扫描磁盘或外部 CLI 历史。")
                             .font(.system(size: 11.5))
                             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                             .multilineTextAlignment(.center)
-                        Button("选择本地目录添加…") {
+                        Button("添加项目…") {
                             model.presentRegisterProjectPicker(allowsMultipleSelection: true)
                         }
                         .buttonStyle(.plain)

@@ -56,6 +56,29 @@ struct PendingDirtyWorktreeSessionDelete: Equatable, Sendable {
     let conflict: WorktreeDirtyConflict
 }
 
+struct PendingNewSessionLaunch: Equatable, Sendable {
+    enum Phase: Equatable, Sendable {
+        case starting
+        case failed(String)
+    }
+
+    let id: UUID
+    let projectId: String
+    let harnessId: KotoHarnessId
+    let title: String
+    let prompt: String
+    let attachments: [KotoAttachmentMetadata]
+    let runtimeMode: KotoRuntimeMode
+    let interactionMode: KotoInteractionMode
+    let modelId: String?
+    let thinkingLevel: String?
+    let worktreeMode: DraftWorktreeMode
+    let worktreeId: String?
+    let createWorktree: KotoSessionCreateWorktreeSpec?
+    let branchLabel: String?
+    var phase: Phase
+}
+
 @MainActor
 @Observable
 final class KotoMacWorkbenchModel {
@@ -63,6 +86,7 @@ final class KotoMacWorkbenchModel {
 
     var selectedSessionId: String?
     var isComposingNewSession: Bool = false
+    var pendingNewSessionLaunch: PendingNewSessionLaunch?
     var searchQuery: String = ""
     var isCompletedSectionExpanded: Bool = false
 
@@ -248,9 +272,16 @@ final class KotoMacWorkbenchModel {
         return store.sessionsById[selectedSessionId]
     }
 
+    var isShowingConversationCanvas: Bool {
+        selectedSession != nil || pendingNewSessionLaunch != nil
+    }
+
     var selectedProject: KotoProject? {
         if let session = selectedSession {
             return store.projectsById[session.projectId]
+        }
+        if let pending = pendingNewSessionLaunch {
+            return store.projectsById[pending.projectId]
         }
         if let draftProjectId {
             return store.projectsById[draftProjectId]
@@ -361,12 +392,12 @@ final class KotoMacWorkbenchModel {
     }
 
     var activeRuntimeMode: KotoRuntimeMode {
-        let raw = selectedSession?.runtimeMode ?? draftRuntimeMode
+        let raw = selectedSession?.runtimeMode ?? pendingNewSessionLaunch?.runtimeMode ?? draftRuntimeMode
         return KotoStrategyPolicy.clamped(raw, ceiling: effectiveMaxRuntimeMode)
     }
 
     var activeInteractionMode: KotoInteractionMode {
-        selectedSession?.interactionMode ?? draftInteractionMode
+        selectedSession?.interactionMode ?? pendingNewSessionLaunch?.interactionMode ?? draftInteractionMode
     }
 
     var queuedTurns: [KotoSessionTurn] {
@@ -387,6 +418,14 @@ final class KotoMacWorkbenchModel {
             return KotoComposerModelPickerPresentation.buildForExistingSession(
                 session: session,
                 catalogEntries: entries
+            )
+        }
+        if let pending = pendingNewSessionLaunch {
+            return KotoComposerModelPickerPresentation.buildForNewSession(
+                catalogEntries: entries,
+                selectedHarnessId: pending.harnessId,
+                selectedModelId: pending.modelId,
+                selectedThinkingLevel: pending.thinkingLevel
             )
         }
         return KotoComposerModelPickerPresentation.buildForNewSession(
@@ -421,6 +460,22 @@ final class KotoMacWorkbenchModel {
     }
 
     var composerGate: KotoComposerGateState {
+        if let pending = pendingNewSessionLaunch {
+            let harnessName = KotoHarnessDescriptor.descriptor(for: pending.harnessId).displayName
+            let placeholder: String
+            switch pending.phase {
+            case .starting:
+                placeholder = "正在启动 \(harnessName)…"
+            case .failed:
+                placeholder = "启动失败，可重试或返回编辑草稿…"
+            }
+            return KotoComposerGateState(
+                canSend: false,
+                isReadOnly: store.isReadOnly,
+                offlineNotice: nil,
+                placeholder: placeholder
+            )
+        }
         let workspaceError = draftWorkspaceValidationError
         return KotoComposerGateState.evaluate(
             connectionState: store.connectionState,
@@ -477,6 +532,7 @@ final class KotoMacWorkbenchModel {
         }
         selectedSessionId = sessionId
         isComposingNewSession = false
+        pendingNewSessionLaunch = nil
         inlineErrorMessage = nil
         selectedDiffFilePath = nil
         activeDiffPatch = nil
@@ -540,6 +596,7 @@ final class KotoMacWorkbenchModel {
     func beginNewSession() {
         let previousId = selectedSessionId
         isComposingNewSession = true
+        pendingNewSessionLaunch = nil
         inlineErrorMessage = nil
         if draftProjectId == nil || store.projectsById[draftProjectId ?? ""] == nil {
             draftProjectId = store.projects.first?.projectId
@@ -555,14 +612,14 @@ final class KotoMacWorkbenchModel {
 
     func presentRegisterProjectPicker(allowsMultipleSelection: Bool = false) {
         guard !store.isReadOnly else {
-            let msg = "本机 koto-machine 离线，无法登记 Project"
+            let msg = "本机 koto-machine 离线，无法添加 Project"
             inlineErrorMessage = msg
             settingsErrorMessage = msg
             return
         }
 
         let panel = NSOpenPanel()
-        panel.title = "选择本地项目目录"
+        panel.title = "选择项目目录"
         panel.prompt = "添加项目"
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
@@ -606,111 +663,202 @@ final class KotoMacWorkbenchModel {
         guard composerGate.canSend, (!prompt.isEmpty || !attachments.isEmpty) else { return }
 
         inlineErrorMessage = nil
-        isSubmitting = true
 
-        Task {
-            defer { isSubmitting = false }
-            do {
-                switch composerTarget {
-                case .existingSession(let sessionId):
-                    pendingAttachmentsByDraftKey[draftKey] = []
-                    do {
-                        _ = try await store.sendPrompt(
-                            sessionId: sessionId,
-                            prompt: prompt,
-                            attachments: attachments
-                        )
-                    } catch {
-                        if (pendingAttachmentsByDraftKey[draftKey] ?? []).isEmpty {
-                            pendingAttachmentsByDraftKey[draftKey] = attachments
-                        }
-                        throw error
-                    }
-
-                case .newSession(let projectId):
-                    guard let projectId else {
-                        inlineErrorMessage = "请先登记并选择本机 Project"
-                        return
-                    }
-                    let clampedRuntimeMode = KotoStrategyPolicy.clamped(
-                        draftRuntimeMode,
-                        ceiling: effectiveMaxRuntimeMode
-                    )
-                    var targetWorktreeId: String?
-                    var targetCreateWorktree: KotoSessionCreateWorktreeSpec?
-
-                    switch draftWorktreeMode {
-                    case .mainWorkspace:
-                        break
-                    case .reuseExisting:
-                        guard let selectedWtId = draftSelectedWorktreeId,
-                              let selectedWt = store.worktreesById[selectedWtId],
-                              selectedWt.projectId == projectId else {
-                            inlineErrorMessage = "请选择要复用的受管 Worktree"
-                            return
-                        }
-                        targetWorktreeId = selectedWtId
-                    case .createNew:
-                        let trimmedBranch = draftWorktreeBranch.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let trimmedBase = draftWorktreeBaseBranch.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if draftWorktreeCreateNewBranch {
-                            targetCreateWorktree = KotoSessionCreateWorktreeSpec(
-                                branch: trimmedBranch.isEmpty ? nil : trimmedBranch,
-                                createBranch: true,
-                                baseBranch: trimmedBase.isEmpty ? nil : trimmedBase
-                            )
-                        } else {
-                            guard !trimmedBranch.isEmpty else {
-                                inlineErrorMessage = "请选择要检出的已有分支"
-                                return
-                            }
-                            targetCreateWorktree = KotoSessionCreateWorktreeSpec(
-                                branch: trimmedBranch,
-                                createBranch: false,
-                                baseBranch: nil
-                            )
-                        }
-                    }
-
-                    let pickerState = composerModelPicker
-                    let targetModel = pickerState.activeModelId
-                    let targetThinking = pickerState.showsThinkingPicker ? pickerState.activeThinkingLevel : nil
-
-                    let session = try await store.createSession(
-                        projectId: projectId,
-                        harnessId: draftHarnessId,
-                        title: nil,
-                        runtimeMode: clampedRuntimeMode,
-                        interactionMode: draftInteractionMode,
-                        model: targetModel,
-                        thinkingLevel: targetThinking,
-                        worktreeId: targetWorktreeId,
-                        createWorktree: targetCreateWorktree,
+        switch composerTarget {
+        case .existingSession(let sessionId):
+            isSubmitting = true
+            pendingAttachmentsByDraftKey[draftKey] = []
+            Task {
+                defer { isSubmitting = false }
+                do {
+                    _ = try await store.sendPrompt(
+                        sessionId: sessionId,
                         prompt: prompt,
                         attachments: attachments
                     )
-
-                    draftModel = targetModel
-                    draftThinkingLevel = targetThinking
-                    draftRuntimeMode = clampedRuntimeMode
-                    persistDraftPreferences()
-
-                    store.setComposerDraft("", for: draftKey)
-                    pendingAttachmentsByDraftKey[draftKey] = []
-                    draftWorktreeBranch = ""
-                    selectedSessionId = session.sessionId
-                    isComposingNewSession = false
-
-                    do {
-                        try await store.openSession(session.sessionId)
-                    } catch {
-                        inlineErrorMessage = error.localizedDescription
+                } catch {
+                    if (pendingAttachmentsByDraftKey[draftKey] ?? []).isEmpty {
+                        pendingAttachmentsByDraftKey[draftKey] = attachments
                     }
+                    inlineErrorMessage = error.localizedDescription
+                }
+            }
+
+        case .newSession(let projectId):
+            guard let projectId else {
+                inlineErrorMessage = "请先添加并选择 Project"
+                return
+            }
+            let clampedRuntimeMode = KotoStrategyPolicy.clamped(
+                draftRuntimeMode,
+                ceiling: effectiveMaxRuntimeMode
+            )
+            var targetWorktreeId: String?
+            var targetCreateWorktree: KotoSessionCreateWorktreeSpec?
+            var resolvedBranchLabel: String?
+
+            switch draftWorktreeMode {
+            case .mainWorkspace:
+                resolvedBranchLabel = draftProjectBranches?.currentBranch ?? selectedProject?.defaultBranch
+            case .reuseExisting:
+                guard let selectedWtId = draftSelectedWorktreeId,
+                      let selectedWt = store.worktreesById[selectedWtId],
+                      selectedWt.projectId == projectId else {
+                    inlineErrorMessage = "请选择要复用的受管 Worktree"
+                    return
+                }
+                targetWorktreeId = selectedWtId
+                resolvedBranchLabel = selectedWt.branch
+            case .createNew:
+                let trimmedBranch = draftWorktreeBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+                let trimmedBase = draftWorktreeBaseBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+                if draftWorktreeCreateNewBranch {
+                    targetCreateWorktree = KotoSessionCreateWorktreeSpec(
+                        branch: trimmedBranch.isEmpty ? nil : trimmedBranch,
+                        createBranch: true,
+                        baseBranch: trimmedBase.isEmpty ? nil : trimmedBase
+                    )
+                    resolvedBranchLabel = trimmedBranch.isEmpty ? "自动分支 (koto/…)" : trimmedBranch
+                } else {
+                    guard !trimmedBranch.isEmpty else {
+                        inlineErrorMessage = "请选择要检出的已有分支"
+                        return
+                    }
+                    targetCreateWorktree = KotoSessionCreateWorktreeSpec(
+                        branch: trimmedBranch,
+                        createBranch: false,
+                        baseBranch: nil
+                    )
+                    resolvedBranchLabel = trimmedBranch
+                }
+            }
+
+            let pickerState = composerModelPicker
+            let targetModel = pickerState.activeModelId
+            let targetThinking = pickerState.showsThinkingPicker ? pickerState.activeThinkingLevel : nil
+            let previewTitle = Self.deriveOptimisticSessionTitle(prompt: prompt, attachments: attachments)
+
+            draftModel = targetModel
+            draftThinkingLevel = targetThinking
+            draftRuntimeMode = clampedRuntimeMode
+            persistDraftPreferences()
+
+            store.setComposerDraft("", for: draftKey)
+            pendingAttachmentsByDraftKey[draftKey] = []
+            draftWorktreeBranch = ""
+
+            let launch = PendingNewSessionLaunch(
+                id: UUID(),
+                projectId: projectId,
+                harnessId: draftHarnessId,
+                title: previewTitle,
+                prompt: prompt,
+                attachments: attachments,
+                runtimeMode: clampedRuntimeMode,
+                interactionMode: draftInteractionMode,
+                modelId: targetModel,
+                thinkingLevel: targetThinking,
+                worktreeMode: draftWorktreeMode,
+                worktreeId: targetWorktreeId,
+                createWorktree: targetCreateWorktree,
+                branchLabel: resolvedBranchLabel,
+                phase: .starting
+            )
+
+            // Transition immediately into the conversation canvas while Harness starts asynchronously.
+            pendingNewSessionLaunch = launch
+            selectedSessionId = nil
+            isComposingNewSession = false
+
+            executePendingNewSessionLaunch(launch)
+        }
+    }
+
+    func retryPendingNewSessionLaunch() {
+        guard var pending = pendingNewSessionLaunch else { return }
+        pending.phase = .starting
+        pendingNewSessionLaunch = pending
+        inlineErrorMessage = nil
+        executePendingNewSessionLaunch(pending)
+    }
+
+    func restorePendingLaunchToDraft() {
+        guard let pending = pendingNewSessionLaunch else { return }
+        let draftKey = KotoComposerTarget.newSession(projectId: pending.projectId).draftKey
+        draftProjectId = pending.projectId
+        draftHarnessId = pending.harnessId
+        draftModel = pending.modelId
+        draftThinkingLevel = pending.thinkingLevel
+        draftRuntimeMode = pending.runtimeMode
+        draftInteractionMode = pending.interactionMode
+        store.setComposerDraft(pending.prompt, for: draftKey)
+        pendingAttachmentsByDraftKey[draftKey] = pending.attachments
+        pendingNewSessionLaunch = nil
+        selectedSessionId = nil
+        isComposingNewSession = true
+        inlineErrorMessage = nil
+    }
+
+    private func executePendingNewSessionLaunch(_ launch: PendingNewSessionLaunch) {
+        Task {
+            do {
+                let session = try await store.createSession(
+                    projectId: launch.projectId,
+                    harnessId: launch.harnessId,
+                    title: nil,
+                    runtimeMode: launch.runtimeMode,
+                    interactionMode: launch.interactionMode,
+                    model: launch.modelId,
+                    thinkingLevel: launch.thinkingLevel,
+                    worktreeId: launch.worktreeId,
+                    createWorktree: launch.createWorktree,
+                    prompt: launch.prompt,
+                    attachments: launch.attachments
+                )
+
+                // Preload initial snapshot so swapping from optimistic launch to live stream has zero flash.
+                var openError: Error?
+                do {
+                    try await store.openSession(session.sessionId)
+                } catch {
+                    openError = error
+                }
+
+                guard pendingNewSessionLaunch?.id == launch.id else {
+                    return
+                }
+                selectedSessionId = session.sessionId
+                pendingNewSessionLaunch = nil
+                if let openError {
+                    inlineErrorMessage = openError.localizedDescription
                 }
             } catch {
-                inlineErrorMessage = error.localizedDescription
+                guard pendingNewSessionLaunch?.id == launch.id else {
+                    return
+                }
+                pendingNewSessionLaunch?.phase = .failed(error.localizedDescription)
             }
         }
+    }
+
+    private static func deriveOptimisticSessionTitle(
+        prompt: String,
+        attachments: [KotoAttachmentMetadata]
+    ) -> String {
+        let firstLine = prompt
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first(where: { !$0.isEmpty }) ?? ""
+        if !firstLine.isEmpty {
+            if firstLine.count > 36 {
+                return String(firstLine.prefix(36)) + "…"
+            }
+            return firstLine
+        }
+        if let filename = attachments.first?.filename, !filename.isEmpty {
+            return filename
+        }
+        return "新会话"
     }
 
     // MARK: - Composer Attachments (File Picker, Paste Screenshot, >32 KiB Text Auto-Convert)

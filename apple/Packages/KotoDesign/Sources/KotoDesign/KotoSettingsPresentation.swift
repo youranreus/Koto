@@ -23,7 +23,7 @@ public enum KotoSettingsTab: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .harness: return "配置本机智能体提供商、启用开关与默认模型"
         case .general: return "默认外部编辑器、安全上限与初始化引导"
-        case .project: return "管理已添加的本地项目及 Worktree 初始化脚本"
+        case .project: return "管理已添加的项目及 Worktree 初始化脚本"
         }
     }
 

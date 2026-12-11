@@ -15,6 +15,8 @@ struct KotoFloatingComposerView: View {
     @State private var editorHeight: CGFloat = 40
     @State private var isDropTargeted: Bool = false
     @State private var isModelPickerPresented: Bool = false
+    @State private var hasUncommittedEditorInput: Bool = false
+    @State private var focusRequestToken: Int = 0
 
     var body: some View {
         let gate = model.composerGate
@@ -37,7 +39,7 @@ struct KotoFloatingComposerView: View {
                     }
 
                     ZStack(alignment: .topLeading) {
-                        if model.currentDraftText.isEmpty {
+                        if model.currentDraftText.isEmpty && !hasUncommittedEditorInput {
                             Text(gate.placeholder)
                                 .font(.system(size: 13.5))
                                 .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
@@ -49,6 +51,8 @@ struct KotoFloatingComposerView: View {
                         KotoComposerTextView(
                             text: draftBinding,
                             measuredHeight: $editorHeight,
+                            hasUncommittedInput: $hasUncommittedEditorInput,
+                            focusRequestToken: focusRequestToken,
                             canSubmit: gate.canSend,
                             autoFocus: autoFocusOnAppear,
                             onSubmit: {
@@ -66,6 +70,13 @@ struct KotoFloatingComposerView: View {
                 .padding(.horizontal, 14)
                 .padding(.top, 12)
                 .padding(.bottom, 6)
+                .background(
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            focusRequestToken += 1
+                        }
+                )
 
                 // Lower layer: compact borderless light footer bar (hover/open reveals subtle fill)
                 composerFooterBar(gate: gate)
@@ -100,58 +111,24 @@ struct KotoFloatingComposerView: View {
     private func composerFooterBar(gate: KotoComposerGateState) -> some View {
         let picker = model.composerModelPicker
         let ceiling = model.effectiveMaxRuntimeMode
-        let disableStrategyChanges = (model.selectedSession != nil && gate.isReadOnly) || model.isUpdatingStrategy
+        let isLaunching = model.pendingNewSessionLaunch != nil
+        let disableStrategyChanges = (model.selectedSession != nil && gate.isReadOnly) || model.isUpdatingStrategy || isLaunching
 
         return HStack(spacing: 4) {
             // + Attachment button
             KotoComposerLightActionButton(
-                isDisabled: !canAddMoreAttachments(gate: gate),
+                isDisabled: !canAddMoreAttachments(gate: gate) || isLaunching,
                 helpText: attachButtonHelp(gate: gate),
                 action: { model.chooseAttachmentsFromPanel() }
             ) {
                 Image(systemName: "plus")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(
-                        canAddMoreAttachments(gate: gate)
+                        (canAddMoreAttachments(gate: gate) && !isLaunching)
                             ? KotoDesignTokens.Colors.textSecondary
                             : KotoDesignTokens.Colors.textTertiary
                     )
                     .frame(width: 26, height: 26)
-            }
-
-            // Merged [Harness icon] Model · Thinking ▾ selector
-            KotoComposerLightActionButton(
-                isActive: isModelPickerPresented,
-                isDisabled: disableStrategyChanges,
-                helpText: picker.isHarnessLocked
-                    ? "切换当前 Harness 的模型与思考深度"
-                    : "选择执行 Harness、模型与思考深度",
-                action: { isModelPickerPresented.toggle() }
-            ) {
-                HStack(spacing: 5) {
-                    KotoHarnessBadge(
-                        harnessId: picker.activeHarnessId,
-                        showsLabel: false,
-                        iconSize: 13
-                    )
-                    Text(picker.compactTriggerTitle)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 4)
-            }
-            .popover(isPresented: $isModelPickerPresented, arrowEdge: .bottom) {
-                KotoComposerModelPickerPopover(
-                    model: model,
-                    presentation: picker,
-                    isPresented: $isModelPickerPresented
-                )
             }
 
             // RuntimeMode lightweight menu
@@ -226,8 +203,42 @@ struct KotoFloatingComposerView: View {
 
             Spacer(minLength: 8)
 
-            // Right: Stop + Primary Send / Steer / Queue circular buttons
+            // Right: Merged [Harness icon] Model · Thinking ▾ selector + Stop + Primary Send circular button
             HStack(spacing: 6) {
+                KotoComposerLightActionButton(
+                    isActive: isModelPickerPresented,
+                    isDisabled: disableStrategyChanges,
+                    helpText: picker.isHarnessLocked
+                        ? "切换当前 Harness 的模型与思考深度"
+                        : "选择执行 Harness、模型与思考深度",
+                    action: { isModelPickerPresented.toggle() }
+                ) {
+                    HStack(spacing: 5) {
+                        KotoHarnessBadge(
+                            harnessId: picker.activeHarnessId,
+                            showsLabel: false,
+                            iconSize: 13
+                        )
+                        Text(picker.compactTriggerTitle)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                }
+                .popover(isPresented: $isModelPickerPresented, arrowEdge: .top) {
+                    KotoComposerModelPickerPopover(
+                        model: model,
+                        presentation: picker,
+                        isPresented: $isModelPickerPresented
+                    )
+                }
+
                 if model.isActiveSessionRunning && !gate.isReadOnly {
                     Button {
                         model.cancelActiveTurn()
@@ -250,7 +261,7 @@ struct KotoFloatingComposerView: View {
                     model.submitComposer()
                 } label: {
                     Group {
-                        if model.isSubmitting {
+                        if model.isSubmitting || model.pendingNewSessionLaunch?.phase == .starting {
                             ProgressView()
                                 .controlSize(.small)
                         } else {
@@ -500,128 +511,157 @@ private struct KotoComposerModelPickerPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(presentation.groups) { group in
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
-                                KotoHarnessBadge(
-                                    harnessId: group.harnessId,
-                                    showsLabel: false,
-                                    iconSize: 13
-                                )
-                                Text(group.displayName)
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                    .foregroundStyle(
-                                        group.isSelectable
-                                            ? KotoDesignTokens.Colors.textSecondary
-                                            : KotoDesignTokens.Colors.textTertiary
-                                    )
-                                Spacer(minLength: 0)
-                                if presentation.isHarnessLocked {
-                                    Text("当前会话")
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                                } else if let reason = group.disabledReason {
-                                    Text(reason)
-                                        .font(.system(size: 10.5, weight: .medium))
-                                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 1.5)
-                                        .background(
-                                            Capsule(style: .continuous)
-                                                .fill(Color.primary.opacity(0.06))
-                                        )
-                                }
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.top, 2)
+            if presentation.groups.isEmpty {
+                Text("暂无可用的智能体提供商，请在「设置」中启用并完成检测。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                    .padding(14)
+            } else if presentation.groups.count == 1, let singleGroup = presentation.groups.first {
+                // Single-harness (existing session): permanently pin the Harness header above the scroll area.
+                harnessHeaderRow(for: singleGroup)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
 
-                            if group.isSelectable {
-                                if group.models.isEmpty {
-                                    let isActive = presentation.activeHarnessId == group.harnessId
-                                    modelOptionRow(
-                                        title: "默认模型",
-                                        subtitle: nil,
-                                        isSelected: isActive
-                                    ) {
-                                        if !presentation.isHarnessLocked {
-                                            model.selectComposerHarnessDefault(group.harnessId)
-                                        }
-                                        isPresented = false
-                                    }
-                                } else {
-                                    ForEach(group.models, id: \.id) { info in
-                                        let isActive = presentation.activeHarnessId == group.harnessId
-                                            && presentation.activeModelId == info.id
-                                        modelOptionRow(
-                                            title: info.name,
-                                            subtitle: info.id != info.name ? info.id : nil,
-                                            isSelected: isActive
-                                        ) {
-                                            model.selectComposerModel(
-                                                info.id,
-                                                harnessId: presentation.isHarnessLocked ? nil : group.harnessId
-                                            )
-                                            if info.supportedThinkingLevels.isEmpty {
-                                                isPresented = false
-                                            }
-                                        }
-                                    }
+                Divider()
+                    .opacity(0.45)
+
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        groupModelsContent(for: singleGroup)
+                    }
+                    .padding(8)
+                }
+                .frame(maxHeight: 264)
+            } else {
+                // Multi-harness (new session): pin each Harness section header to the top while scrolling.
+                ScrollView(.vertical) {
+                    LazyVStack(alignment: .leading, spacing: 2, pinnedViews: [.sectionHeaders]) {
+                        ForEach(presentation.groups) { group in
+                            Section {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    groupModelsContent(for: group)
                                 }
+                                .padding(.horizontal, 8)
+                                .padding(.bottom, 8)
+                                .opacity(group.isSelectable ? 1.0 : 0.62)
+                            } header: {
+                                harnessHeaderRow(for: group)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(.regularMaterial)
+                                    .opacity(group.isSelectable ? 1.0 : 0.72)
                             }
                         }
-                        .opacity(group.isSelectable ? 1.0 : 0.62)
                     }
                 }
-                .padding(8)
+                .frame(maxHeight: 280)
             }
-            .frame(maxHeight: 280)
 
             if presentation.showsThinkingPicker {
                 Divider()
                     .opacity(0.5)
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("思考深度")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-
-                    HStack(spacing: 5) {
-                        ForEach(presentation.availableThinkingLevels, id: \.value) { option in
-                            let isSelected = presentation.activeThinkingLevel == option.value
-                            Button {
-                                model.selectComposerThinkingLevel(option.value)
-                                isPresented = false
-                            } label: {
-                                Text(option.label)
-                                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-                                    .foregroundStyle(
-                                        isSelected
-                                            ? KotoDesignTokens.Colors.textPrimary
-                                            : KotoDesignTokens.Colors.textSecondary
-                                    )
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 4)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
-                                            .fill(
-                                                isSelected
-                                                    ? KotoDesignTokens.Colors.surfaceSelected
-                                                    : Color.primary.opacity(0.05)
-                                            )
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                            .kotoPointerCursor()
+                HStack(spacing: 5) {
+                    ForEach(presentation.availableThinkingLevels, id: \.value) { option in
+                        let isSelected = presentation.activeThinkingLevel == option.value
+                        Button {
+                            model.selectComposerThinkingLevel(option.value)
+                            isPresented = false
+                        } label: {
+                            Text(option.label)
+                                .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                                .foregroundStyle(
+                                    isSelected
+                                        ? KotoDesignTokens.Colors.textPrimary
+                                        : KotoDesignTokens.Colors.textSecondary
+                                )
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(
+                                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                                        .fill(
+                                            isSelected
+                                                ? KotoDesignTokens.Colors.surfaceSelected
+                                                : Color.primary.opacity(0.05)
+                                        )
+                                )
                         }
+                        .buttonStyle(.plain)
+                        .kotoPointerCursor()
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
             }
         }
         .frame(width: 288)
+    }
+
+    private func harnessHeaderRow(for group: KotoComposerHarnessGroup) -> some View {
+        HStack(spacing: 6) {
+            KotoHarnessBadge(
+                harnessId: group.harnessId,
+                showsLabel: false,
+                iconSize: 13
+            )
+            Text(group.displayName)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(
+                    group.isSelectable
+                        ? KotoDesignTokens.Colors.textSecondary
+                        : KotoDesignTokens.Colors.textTertiary
+                )
+            Spacer(minLength: 0)
+            if !presentation.isHarnessLocked, let reason = group.disabledReason {
+                Text(reason)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(Color.primary.opacity(0.06))
+                    )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func groupModelsContent(for group: KotoComposerHarnessGroup) -> some View {
+        if group.isSelectable {
+            if group.models.isEmpty {
+                let isActive = presentation.activeHarnessId == group.harnessId
+                modelOptionRow(
+                    title: "默认模型",
+                    subtitle: nil,
+                    isSelected: isActive
+                ) {
+                    if !presentation.isHarnessLocked {
+                        model.selectComposerHarnessDefault(group.harnessId)
+                    }
+                    isPresented = false
+                }
+            } else {
+                ForEach(group.models, id: \.id) { info in
+                    let isActive = presentation.activeHarnessId == group.harnessId
+                        && presentation.activeModelId == info.id
+                    modelOptionRow(
+                        title: info.name,
+                        subtitle: info.id != info.name ? info.id : nil,
+                        isSelected: isActive
+                    ) {
+                        model.selectComposerModel(
+                            info.id,
+                            harnessId: presentation.isHarnessLocked ? nil : group.harnessId
+                        )
+                        if info.supportedThinkingLevels.isEmpty {
+                            isPresented = false
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private func modelOptionRow(
@@ -670,6 +710,8 @@ struct KotoComposerContextStripView: View {
         HStack(spacing: 10) {
             if let session = model.selectedSession {
                 existingSessionStrip(session: session)
+            } else if let pending = model.pendingNewSessionLaunch {
+                pendingLaunchStrip(pending: pending)
             } else if model.effectiveDraftProjectId != nil {
                 draftSessionStrip
             }
@@ -685,6 +727,15 @@ struct KotoComposerContextStripView: View {
                         .lineLimit(1)
                 }
                 .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+            } else if let pending = model.pendingNewSessionLaunch, pending.phase == .starting {
+                let harnessName = KotoHarnessDescriptor.descriptor(for: pending.harnessId).displayName
+                HStack(spacing: 4) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text("正在启动 \(harnessName)…")
+                        .font(.system(size: 11))
+                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                }
             } else if model.isActiveSessionRunning {
                 HStack(spacing: 4) {
                     ProgressView()
@@ -1048,6 +1099,36 @@ struct KotoComposerContextStripView: View {
         .frame(width: 296)
     }
 
+    // MARK: Pending Launch ContextStrip
+
+    @ViewBuilder
+    private func pendingLaunchStrip(pending: PendingNewSessionLaunch) -> some View {
+        let isWorktree = pending.worktreeMode != .mainWorkspace
+        HStack(spacing: 4) {
+            Image(systemName: isWorktree ? "square.stack.3d.up" : "folder")
+                .font(.system(size: 10.5, weight: .medium))
+            Text(isWorktree ? "受管 Worktree" : "主工作区")
+                .font(.system(size: 11.5, weight: .medium))
+        }
+        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+
+        if let branchLabel = pending.branchLabel, !branchLabel.isEmpty {
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.triangle.branch")
+                    .font(.system(size: 10.5, weight: .medium))
+                Text(branchLabel)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+        }
+    }
+
     // MARK: Existing Session ContextStrip
 
     @ViewBuilder
@@ -1310,6 +1391,8 @@ private struct KotoHoverListRowButton<Label: View>: View {
 private struct KotoComposerTextView: NSViewRepresentable {
     @Binding var text: String
     @Binding var measuredHeight: CGFloat
+    @Binding var hasUncommittedInput: Bool
+    var focusRequestToken: Int
     var canSubmit: Bool
     var autoFocus: Bool
     var onSubmit: () -> Void
@@ -1320,14 +1403,15 @@ private struct KotoComposerTextView: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSScrollView()
+        let scrollView = KotoComposerScrollView()
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.hasHorizontalScroller = false
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
 
-        let textView = KotoComposerNSTextView()
+        let initialFrame = NSRect(x: 0, y: 0, width: 420, height: 38)
+        let textView = KotoComposerNSTextView(frame: initialFrame)
         textView.isRichText = false
         textView.importsGraphics = false
         textView.drawsBackground = false
@@ -1337,15 +1421,20 @@ private struct KotoComposerTextView: NSViewRepresentable {
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
-        textView.font = NSFont.systemFont(ofSize: 13.5)
+        textView.font = KotoComposerNSTextView.composerFont
         textView.textColor = NSColor.labelColor
         textView.insertionPointColor = NSColor.labelColor
+        textView.typingAttributes = KotoComposerNSTextView.composerTypingAttributes
         textView.textContainerInset = NSSize(width: 0, height: 2)
+        textView.minSize = NSSize(width: 0, height: 38)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
+        textView.textContainer?.containerSize = NSSize(width: initialFrame.width, height: CGFloat.greatestFiniteMagnitude)
         textView.textContainer?.widthTracksTextView = true
         textView.textContainer?.lineFragmentPadding = 4
+        textView.shouldAutoFocus = autoFocus
 
         textView.delegate = context.coordinator
         textView.string = text
@@ -1355,14 +1444,18 @@ private struct KotoComposerTextView: NSViewRepresentable {
         textView.onInterceptPaste = { [weak coordinator = context.coordinator] in
             coordinator?.parent.onInterceptPaste() ?? false
         }
+        textView.onCompositionChange = { [weak coordinator = context.coordinator] hasInput in
+            coordinator?.updateUncommittedInputState(hasInput)
+        }
 
         scrollView.documentView = textView
         context.coordinator.textView = textView
+        context.coordinator.lastFocusRequestToken = focusRequestToken
         context.coordinator.recalculateHeight()
 
         if autoFocus {
             DispatchQueue.main.async {
-                textView.window?.makeFirstResponder(textView)
+                textView.focusAndShowCaret()
             }
         }
 
@@ -1373,11 +1466,20 @@ private struct KotoComposerTextView: NSViewRepresentable {
         context.coordinator.parent = self
         guard let textView = scrollView.documentView as? KotoComposerNSTextView else { return }
         textView.canSubmit = canSubmit
+        textView.shouldAutoFocus = autoFocus
+
+        if context.coordinator.lastFocusRequestToken != focusRequestToken {
+            context.coordinator.lastFocusRequestToken = focusRequestToken
+            DispatchQueue.main.async {
+                textView.focusAndShowCaret()
+            }
+        }
 
         // Never overwrite text while IME composition is active (marked text)
         if !textView.hasMarkedText(), textView.string != text {
             let selectedRanges = textView.selectedRanges
             textView.string = text
+            textView.typingAttributes = KotoComposerNSTextView.composerTypingAttributes
             let maxLen = (text as NSString).length
             let clampedRanges = selectedRanges.compactMap { value -> NSValue? in
                 let range = value.rangeValue
@@ -1388,6 +1490,12 @@ private struct KotoComposerTextView: NSViewRepresentable {
             if !clampedRanges.isEmpty {
                 textView.selectedRanges = clampedRanges
             }
+            let nextHasInput = !text.isEmpty
+            if hasUncommittedInput != nextHasInput {
+                DispatchQueue.main.async {
+                    self.hasUncommittedInput = nextHasInput
+                }
+            }
             context.coordinator.recalculateHeight()
         }
     }
@@ -1396,13 +1504,25 @@ private struct KotoComposerTextView: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: KotoComposerTextView
         weak var textView: KotoComposerNSTextView?
+        var lastFocusRequestToken: Int = 0
 
         init(_ parent: KotoComposerTextView) {
             self.parent = parent
         }
 
+        func updateUncommittedInputState(_ hasInput: Bool) {
+            if parent.hasUncommittedInput != hasInput {
+                parent.hasUncommittedInput = hasInput
+            }
+            recalculateHeight()
+        }
+
         func textDidChange(_ notification: Notification) {
             guard let textView else { return }
+            let hasInput = textView.hasMarkedText() || !textView.string.isEmpty
+            if parent.hasUncommittedInput != hasInput {
+                parent.hasUncommittedInput = hasInput
+            }
             let updated = textView.string
             if parent.text != updated {
                 parent.text = updated
@@ -1428,10 +1548,117 @@ private struct KotoComposerTextView: NSViewRepresentable {
     }
 }
 
+private final class KotoComposerScrollView: NSScrollView {
+    override func layout() {
+        super.layout()
+        guard let textView = documentView as? KotoComposerNSTextView else { return }
+        let targetWidth = contentSize.width
+        let minHeight = max(38, contentSize.height)
+        if textView.minSize.height != minHeight {
+            textView.minSize = NSSize(width: 0, height: minHeight)
+        }
+        if targetWidth > 0 && abs(textView.frame.width - targetWidth) > 0.5 {
+            textView.setFrameSize(NSSize(width: targetWidth, height: max(textView.frame.height, minHeight)))
+            textView.textContainer?.containerSize = NSSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
+        } else if textView.frame.height < minHeight {
+            textView.setFrameSize(NSSize(width: max(targetWidth, textView.frame.width), height: minHeight))
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if let textView = documentView as? KotoComposerNSTextView {
+            textView.focusAndShowCaret()
+            textView.mouseDown(with: event)
+            return
+        }
+        super.mouseDown(with: event)
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        addCursorRect(bounds, cursor: .iBeam)
+    }
+}
+
 private final class KotoComposerNSTextView: NSTextView {
+    static let composerFont = NSFont.systemFont(ofSize: 13.5)
+    static let composerTypingAttributes: [NSAttributedString.Key: Any] = [
+        .font: composerFont,
+        .foregroundColor: NSColor.labelColor,
+    ]
+
     var canSubmit: Bool = false
+    var shouldAutoFocus: Bool = false
+    private var didAutoFocus: Bool = false
     var onSubmit: (() -> Void)?
     var onInterceptPaste: (() -> Bool)?
+    var onCompositionChange: ((Bool) -> Void)?
+
+    private var hasVisibleInput: Bool {
+        hasMarkedText() || !string.isEmpty
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard shouldAutoFocus, !didAutoFocus, window != nil else { return }
+        didAutoFocus = true
+        DispatchQueue.main.async { [weak self] in
+            self?.focusAndShowCaret()
+        }
+    }
+
+    func focusAndShowCaret() {
+        guard let window else { return }
+        if window.firstResponder !== self {
+            window.makeFirstResponder(self)
+        }
+        typingAttributes = Self.composerTypingAttributes
+        insertionPointColor = NSColor.labelColor
+        updateInsertionPointStateAndRestartTimer(true)
+        needsDisplay = true
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted {
+            typingAttributes = Self.composerTypingAttributes
+            insertionPointColor = NSColor.labelColor
+            updateInsertionPointStateAndRestartTimer(true)
+            needsDisplay = true
+        }
+        return accepted
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if window?.firstResponder !== self {
+            window?.makeFirstResponder(self)
+        }
+        super.mouseDown(with: event)
+        typingAttributes = Self.composerTypingAttributes
+        insertionPointColor = NSColor.labelColor
+        updateInsertionPointStateAndRestartTimer(true)
+        needsDisplay = true
+    }
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        onCompositionChange?(hasVisibleInput)
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        onCompositionChange?(hasVisibleInput)
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        super.insertText(string, replacementRange: replacementRange)
+        onCompositionChange?(hasVisibleInput)
+    }
+
+    override func deleteBackward(_ sender: Any?) {
+        super.deleteBackward(sender)
+        onCompositionChange?(hasVisibleInput)
+    }
 
     override func keyDown(with event: NSEvent) {
         let isReturn = event.keyCode == 36 || event.keyCode == 76

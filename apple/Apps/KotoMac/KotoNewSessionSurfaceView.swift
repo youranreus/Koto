@@ -11,6 +11,7 @@ struct KotoNewSessionSurfaceView: View {
     let composerNamespace: Namespace.ID
 
     @State private var isProjectPickerHovered: Bool = false
+    @State private var isProjectPickerPresented: Bool = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -41,52 +42,53 @@ struct KotoNewSessionSurfaceView: View {
 
     @ViewBuilder
     private var heroHeader: some View {
-        if model.store.projects.isEmpty {
-            VStack(spacing: 12) {
-                Text("登记一个本地项目目录以开始")
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+        HStack(spacing: 8) {
+            Text("在")
+                .font(.system(size: 23, weight: .medium))
+                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
 
-                Text("选择本机代码仓库或工作目录后，即可直接输入指令开启 Coding Session。")
-                    .font(KotoDesignTokens.Typography.bodyCompact)
-                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-
-                Button {
-                    model.presentRegisterProjectPicker()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "folder.badge.plus")
-                            .font(.system(size: 13, weight: .semibold))
-                        Text("登记本地目录")
-                            .font(.system(size: 13.5, weight: .semibold))
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(
-                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                            .fill(KotoDesignTokens.accentColor)
-                    )
-                }
-                .buttonStyle(.plain)
-                .disabled(model.store.isReadOnly)
-                .opacity(model.store.isReadOnly ? 0.5 : 1.0)
-                .kotoPointerCursor(!model.store.isReadOnly)
-                .padding(.top, 2)
-            }
-        } else {
-            HStack(spacing: 8) {
-                Text("在")
-                    .font(.system(size: 23, weight: .medium))
-                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-
+            if model.store.projects.isEmpty {
+                emptyProjectHeroButton
+            } else {
                 projectSelectorMenu
-
-                Text("中开始")
-                    .font(.system(size: 23, weight: .medium))
-                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
             }
+
+            Text("中开始")
+                .font(.system(size: 23, weight: .medium))
+                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
         }
+    }
+
+    private var emptyProjectHeroButton: some View {
+        Button {
+            model.presentRegisterProjectPicker()
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "folder.badge.plus")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(KotoDesignTokens.accentColor)
+                Text("新项目")
+                    .font(.system(size: 23, weight: .semibold))
+                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
+                    .fill(isProjectPickerHovered ? Color.primary.opacity(0.06) : Color.clear)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .disabled(model.store.isReadOnly)
+        .opacity(model.store.isReadOnly ? 0.5 : 1.0)
+        .onHover { hovering in
+            isProjectPickerHovered = hovering
+        }
+        .kotoPointerCursor(!model.store.isReadOnly)
+        .help("添加新项目")
     }
 
     private var projectSelectorMenu: some View {
@@ -94,35 +96,15 @@ struct KotoNewSessionSurfaceView: View {
         let projectName = activeProject?.name ?? "选择 Project"
         let projectKey = activeProject?.projectId ?? projectName
 
-        return Menu {
-            ForEach(model.store.projects, id: \.projectId) { project in
-                Button {
-                    model.selectDraftProject(project.projectId)
-                } label: {
-                    HStack {
-                        Text(project.name)
-                        if model.effectiveDraftProjectId == project.projectId {
-                            Image(systemName: "checkmark")
-                        }
-                    }
-                }
-            }
-
-            Divider()
-
-            Button {
-                model.presentRegisterProjectPicker()
-            } label: {
-                Label("登记新 Project…", systemImage: "plus")
-            }
-            .disabled(model.store.isReadOnly)
+        return Button {
+            isProjectPickerPresented.toggle()
         } label: {
-            HStack(spacing: 7) {
+            HStack(spacing: 8) {
                 if activeProject != nil {
                     KotoProjectMonogram(
                         projectKey: projectKey,
                         projectName: projectName,
-                        size: 20
+                        size: 24
                     )
                 }
                 Text(projectName)
@@ -137,16 +119,139 @@ struct KotoNewSessionSurfaceView: View {
             .padding(.vertical, 4)
             .background(
                 RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                    .fill(isProjectPickerHovered ? Color.primary.opacity(0.06) : Color.clear)
+                    .fill((isProjectPickerHovered || isProjectPickerPresented) ? Color.primary.opacity(0.06) : Color.clear)
             )
+            .contentShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous))
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
         .fixedSize()
         .onHover { hovering in
             isProjectPickerHovered = hovering
         }
         .kotoPointerCursor()
-        .help("切换或登记本机 Project")
+        .help("切换或添加 Project")
+        .popover(isPresented: $isProjectPickerPresented, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 2) {
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(model.store.projects, id: \.projectId) { project in
+                            let isSelected = model.effectiveDraftProjectId == project.projectId
+                            KotoProjectPickerRow(
+                                project: project,
+                                isSelected: isSelected
+                            ) {
+                                model.selectDraftProject(project.projectId)
+                                isProjectPickerPresented = false
+                            }
+                        }
+                    }
+                }
+                .frame(maxHeight: 240)
+
+                Divider()
+                    .opacity(0.5)
+                    .padding(.vertical, 4)
+
+                KotoProjectPickerActionRow(
+                    title: "添加新 Project…",
+                    systemImage: "plus",
+                    isDisabled: model.store.isReadOnly
+                ) {
+                    isProjectPickerPresented = false
+                    model.presentRegisterProjectPicker()
+                }
+            }
+            .padding(8)
+            .frame(width: 268)
+        }
+    }
+}
+
+private struct KotoProjectPickerRow: View {
+    let project: KotoProject
+    let isSelected: Bool
+    let action: () -> Void
+
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                KotoProjectMonogram(
+                    projectKey: project.projectId,
+                    projectName: project.name,
+                    size: 18
+                )
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(project.name)
+                        .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                        .lineLimit(1)
+                    Text(project.rootPath)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 4)
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(KotoDesignTokens.accentColor)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                    .fill(isHovered ? Color.primary.opacity(0.055) : Color.clear)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .kotoPointerCursor()
+    }
+}
+
+private struct KotoProjectPickerActionRow: View {
+    let title: String
+    let systemImage: String
+    let isDisabled: Bool
+    let action: () -> Void
+
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(isDisabled ? KotoDesignTokens.Colors.textTertiary : KotoDesignTokens.accentColor)
+                    .frame(width: 18)
+                Text(title)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(isDisabled ? KotoDesignTokens.Colors.textTertiary : KotoDesignTokens.Colors.textPrimary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                    .fill(isHovered && !isDisabled ? Color.primary.opacity(0.055) : Color.clear)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .opacity(isDisabled ? 0.5 : 1.0)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .kotoPointerCursor(!isDisabled)
     }
 }

@@ -95,7 +95,9 @@ public struct KotoComposerModelPickerPresentation: Sendable, Equatable {
         selectedThinkingLevel: String?
     ) -> KotoComposerModelPickerPresentation {
         let ordered = KotoHarnessSettingsPresentation.orderedEntries(from: catalogEntries)
-        let groups = ordered.map { makeGroup(from: $0) }
+        let groups = ordered
+            .filter { $0.enabled && $0.status != .notInstalled }
+            .map { makeGroup(from: $0) }
         let activeEntry = ordered.first(where: { $0.harnessId == selectedHarnessId })
             ?? KotoHarnessSettingsPresentation.fallbackEntry(for: selectedHarnessId)
 

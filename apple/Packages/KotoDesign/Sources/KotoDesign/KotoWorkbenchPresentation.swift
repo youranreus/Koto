@@ -304,7 +304,7 @@ public struct KotoComposerGateState: Sendable, Equatable {
             willQueueNextTurn = false
             willSteerActiveTurn = false
             if projectId == nil {
-                placeholder = "请先登记并选择本机 Project…"
+                placeholder = "请先添加并选择 Project…"
             } else {
                 placeholder = isReadOnly ? "本机 Machine 离线，首轮草稿将保留…" : "输入首条指令，Enter 发送…"
             }

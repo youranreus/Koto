@@ -229,6 +229,13 @@ private func makeSession(
             status: .ready,
             models: []
         ),
+        makeCatalogEntry(
+            harnessId: .acp,
+            displayName: "Custom ACP",
+            enabled: true,
+            status: .notInstalled,
+            models: []
+        ),
     ]
 
     let withThinking = KotoComposerModelPickerPresentation.buildForNewSession(
@@ -244,12 +251,14 @@ private func makeSession(
     let antigravityGroup = withThinking.groups.first(where: { $0.harnessId == KotoHarnessId.antigravity })
     let codexGroup = withThinking.groups.first(where: { $0.harnessId == KotoHarnessId.codex })
     let claudeGroup = withThinking.groups.first(where: { $0.harnessId == KotoHarnessId.claude })
+    let acpGroup = withThinking.groups.first(where: { $0.harnessId == KotoHarnessId.acp })
     #expect(antigravityGroup?.isSelectable == true)
     #expect(antigravityGroup?.disabledReason == nil)
     #expect(codexGroup?.isSelectable == false)
     #expect(codexGroup?.disabledReason == "未登录")
-    #expect(claudeGroup?.isSelectable == false)
-    #expect(claudeGroup?.disabledReason == "已停用")
+    // Disabled and undetected/not-installed harnesses are hidden from the model picker
+    #expect(claudeGroup == nil)
+    #expect(acpGroup == nil)
 
     // Model without thinking levels hides thinking selector
     let withoutThinking = KotoComposerModelPickerPresentation.buildForNewSession(

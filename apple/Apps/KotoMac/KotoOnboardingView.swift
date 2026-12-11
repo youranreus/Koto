@@ -259,7 +259,7 @@ struct KotoOnboardingView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("添加本地项目目录（可选）")
+                    Text("添加项目（可选）")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                     Text("可一次选择 1 个或多个目录，后续也可在「设置 → 项目」中管理。")

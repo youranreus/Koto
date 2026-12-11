@@ -145,7 +145,7 @@ struct KotoSidebarView: View {
             KotoSidebarIconButton(
                 systemImage: "square.and.pencil",
                 isActive: model.isComposingNewSession,
-                helpText: "新建 Coding Session"
+                helpText: "新建对话"
             ) {
                 model.beginNewSession()
             }
@@ -279,7 +279,7 @@ struct KotoSidebarView: View {
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
             Text(
                 model.searchQuery.isEmpty
-                    ? "点击左下角登记一个本机 Project，或点右上角新建按钮开启对话。"
+                    ? "点击左下角添加一个 Project，或点右上角新建按钮开启对话。"
                     : "尝试更换关键词或清空搜索。"
             )
             .font(KotoDesignTokens.Typography.rowMeta)
@@ -341,8 +341,8 @@ struct KotoSidebarView: View {
                 systemImage: "folder.badge.plus",
                 isDisabled: model.store.isReadOnly,
                 helpText: model.store.isReadOnly
-                    ? "本机 Machine 离线，暂不可登记 Project"
-                    : "选择本机目录登记为 Project"
+                    ? "本机 Machine 离线，暂不可添加 Project"
+                    : "添加 Project"
             ) {
                 model.presentRegisterProjectPicker()
             }

@@ -37,6 +37,8 @@ struct KotoSessionCanvasView: View {
             Group {
                 if let session = model.selectedSession {
                     sessionStream(for: session)
+                } else if let pending = model.pendingNewSessionLaunch {
+                    pendingSessionStream(for: pending)
                 } else {
                     KotoNewSessionSurfaceView(model: model, composerNamespace: composerNamespace)
                 }
@@ -106,7 +108,7 @@ struct KotoSessionCanvasView: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
-                if model.selectedSession != nil {
+                if model.isShowingConversationCanvas {
                     HStack {
                         Spacer(minLength: 0)
                         KotoFloatingComposerView(model: model, showsContextStrip: true)
@@ -116,10 +118,10 @@ struct KotoSessionCanvasView: View {
                 }
             }
             .padding(.horizontal, KotoDesignTokens.Spacing.xl)
-            .padding(.bottom, model.selectedSession != nil ? KotoDesignTokens.Spacing.md : KotoDesignTokens.Spacing.lg)
-            .padding(.top, model.selectedSession != nil ? KotoDesignTokens.Spacing.md : KotoDesignTokens.Spacing.xs)
+            .padding(.bottom, model.isShowingConversationCanvas ? KotoDesignTokens.Spacing.md : KotoDesignTokens.Spacing.lg)
+            .padding(.top, model.isShowingConversationCanvas ? KotoDesignTokens.Spacing.md : KotoDesignTokens.Spacing.xs)
             .background {
-                if model.selectedSession != nil {
+                if model.isShowingConversationCanvas {
                     LinearGradient(
                         stops: [
                             .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0), location: 0.0),
@@ -140,7 +142,7 @@ struct KotoSessionCanvasView: View {
                 }
             }
         }
-        .animation(.spring(response: 0.34, dampingFraction: 0.88), value: model.selectedSession != nil)
+        .animation(.spring(response: 0.34, dampingFraction: 0.88), value: model.isShowingConversationCanvas)
         .onGeometryChange(for: CGSize.self) { proxy in
             proxy.size
         } action: { newSize in
@@ -393,7 +395,10 @@ struct KotoSessionCanvasView: View {
         if let session = model.selectedSession {
             return session.title.isEmpty ? "未命名会话" : session.title
         }
-        return "新建 Coding Session"
+        if let pending = model.pendingNewSessionLaunch {
+            return pending.title
+        }
+        return "新建对话"
     }
 
     private func handoffSourceBadge(
@@ -555,6 +560,98 @@ struct KotoSessionCanvasView: View {
             if !Task.isCancelled && model.store.lastNotice == notice {
                 model.dismissTransientNotice()
             }
+        }
+    }
+
+    // MARK: - Optimistic Launching Session Stream
+
+    private func pendingSessionStream(for pending: PendingNewSessionLaunch) -> some View {
+        let harnessName = KotoHarnessDescriptor.descriptor(for: pending.harnessId).displayName
+
+        return ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.lg) {
+                userMessageBubble(
+                    text: pending.prompt,
+                    attachments: pending.attachments,
+                    deliveryState: .confirmed(seq: 0)
+                )
+
+                switch pending.phase {
+                case .starting:
+                    KotoHarnessLaunchingIndicator(
+                        harnessId: pending.harnessId,
+                        message: pending.worktreeMode == .createNew
+                            ? "正在创建 Worktree 并启动 \(harnessName)…"
+                            : "正在启动 \(harnessName)…"
+                    )
+
+                case .failed(let errorMessage):
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "xmark.octagon.fill")
+                                .font(.system(size: 13))
+                                .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                                .padding(.top, 1)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("启动 \(harnessName) 失败")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                                Text(errorMessage)
+                                    .font(KotoDesignTokens.Typography.bodyCompact)
+                                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                                    .textSelection(.enabled)
+                            }
+                        }
+
+                        HStack(spacing: 8) {
+                            Button {
+                                model.retryPendingNewSessionLaunch()
+                            } label: {
+                                Label("重试", systemImage: "arrow.clockwise")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 5)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                                            .fill(KotoDesignTokens.accentColor)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .kotoPointerCursor()
+
+                            Button {
+                                model.restorePendingLaunchToDraft()
+                            } label: {
+                                Text("返回编辑草稿")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                                            .fill(Color.primary.opacity(0.06))
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .kotoPointerCursor()
+                        }
+                    }
+                    .padding(12)
+                    .background(
+                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
+                            .fill(KotoDesignTokens.Colors.statusDanger.opacity(0.08))
+                    )
+                }
+
+                Color.clear
+                    .frame(height: 12)
+            }
+            .frame(maxWidth: 760, alignment: .leading)
+            .padding(.horizontal, KotoDesignTokens.Spacing.xl)
+            .padding(.top, 76)
+            .padding(.bottom, KotoDesignTokens.Spacing.xl)
+            .frame(maxWidth: .infinity)
         }
     }
 
@@ -1265,6 +1362,38 @@ private struct KotoPopoverEscapeDismissModifier: ViewModifier {
         if let token = monitorToken {
             NSEvent.removeMonitor(token)
             monitorToken = nil
+        }
+    }
+}
+
+private struct KotoHarnessLaunchingIndicator: View {
+    let harnessId: KotoHarnessId
+    let message: String
+
+    @State private var isPulsing: Bool = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            KotoHarnessBadge(
+                harnessId: harnessId,
+                showsLabel: false,
+                iconSize: 15
+            )
+            .opacity(isPulsing ? 0.55 : 1.0)
+
+            ProgressView()
+                .controlSize(.small)
+                .scaleEffect(0.8)
+
+            Text(message)
+                .font(KotoDesignTokens.Typography.bodyCompact)
+                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+        }
+        .padding(.vertical, 4)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
+                isPulsing = true
+            }
         }
     }
 }
