@@ -105,9 +105,14 @@ Koto 是一个面向**单人多机**场景的一体化个人智能体与开发�
 ## 5. 双端交互基线与「UI 原型非像素定稿」演进契约
 
 ### 5.1 macOS Client 交互骨架（[探索 macOS 桌面端 ADE 与 Mind 融合布局及核心交互](https://github.com/youranreus/Koto/issues/12)）
-- **左侧实色导航栏**：顶部单一显眼 **Mind** 大卡片锚点（带待批 **Dispatch Proposal** 角标）；其下为搜索框、新建 **Coding Session** 入口与按状态分组（`需要关注` / `进行中` + 底端可折叠 `已完成`）的扁平跨机会话列表（展示 **Project**、时间、标题、**Machine** 在线态、单图标 **Harness** 标识与 `Mind` 派发徽章）。
+- **左侧实色导航栏**：顶部单一显眼 **Mind** 大卡片锚点（带待批 **Dispatch Proposal** 角标）；其下为搜索框（支持标题、路径、**Project**、**Harness** 与分支名）、新建 **Coding Session** 入口与按状态分组（`需要关注` / `进行中` + 底端可折叠 `已完成`（**Settled**））的扁平跨机会话列表（展示 **Project**、时间、标题、**Machine** 在线态、单图标 **Harness** 标识与 `Mind` 派发徽章；行内 hover 提供快捷「设为完成 / 重新打开」，右键菜单支持重命名、Handoff、复制路径/分支与带二次确认的永久删除，Settle 提供 5 秒 Undo Toast）；底栏收口登记 **Project**、刷新与齿轮「设置（`⌘,`）」入口。
 - **Mind 对话页与右侧抽屉**：高留白实色画布，顶部仅居中一枚 Liquid Glass **Mind** 名称胶囊（点击滑出右侧 **Mind** 信息/设置/**Machine** 状态与 **Panic Stop** 抽屉，**Task** 看板收口于抽屉分页并可展开全屏三栏看板），底部为悬浮 Liquid Glass 极简输入框（`+` 附件 / `@koto://` 引用 + 发送）。
-- **ADE 工作台与悬浮项目信息浮层**：左上圆角 Liquid Glass `Project / 会话标题` 块，右上 Liquid Glass 3 键控制条（`信息浮层` / `底栏终端` / `右侧栏`）；右侧悬浮 Liquid Glass **项目与会话信息浮层**（v1.0 包含 **Machine** 状态、外部编辑器打开、项目自定义快捷脚本、`我来接管 / 交回 Mind 续写`、分支/受管 Worktree 切换、一键提交并推送 Commit & Push、改动统计、按 **Harness** 能力驱动的会话 Todo 与上下文/配额指示，以及可开关的机器 CPU/内存/磁盘实时监控）；右侧工具侧栏承载 `@pierre/diffs` Diff 审阅岛（Split/Unified + 行级引用追问 + 文件级 Stage/Unstage/Discard）与本机 `SwiftTerm` 交互式 PTY 终端。
+- **ADE 工作台、Draft-First 创建、信息浮层与设置浮窗**：
+  - **Draft-First 新建画布**：新建 **Coding Session** 直接进入本地草稿，主画布垂直居中展示 `在 [Project 选择器 ▾] 中开始` + Composer 两层卡片 + 紧贴卡片下方的无边框单行 `ContextStrip`（工作区模式 / 受管 Worktree / 分支 Popover，新建 Worktree 支持分支名留空自动生成）；切 **Project** 保留草稿文本，发首条消息无缝切入对话流并本地提取首句自动标题；
+  - **ADE 对话画布与 Composer**：左上圆角 Liquid Glass `Project / 会话标题` 胶囊（双击可就地重命名），右上统一高度的 Liquid Glass 3 键控制条（`信息浮层` / `底栏终端` / `右侧栏`）；正文采用透明底轻单行（`24–28pt`）展示思考与工具调用、展开限高防刷屏，支持仅贴底跟随的智能滚动与回底按钮；底部悬浮 Liquid Glass Composer 为上下两层编辑器卡片（上：多行编辑区与附件条；下：无灰底轻底栏含 `+`、合并的 `[Harness/模型 · Thinking ▾]` 选择器与双轴策略控制、右侧停止/发送圆形主按钮，`Enter` 发送 / `Shift+Enter` 换行），卡片正下方常驻 `ContextStrip`；
+  - **精简自适应项目与会话信息浮层（参考 T3 Code `ThreadDetailsCard`）**：`~280–288pt` 窄栏、去嵌套 32pt 平铺行与单行紧凑横条，聚焦 4 组（① 环境、Finder 打开目录、默认编辑器 Split Row 与跨 Harness Handoff；② 分支/Worktree 切换、按需展开的提交表单、可直跳 Diff 的改动统计；③ 能力驱动的上下文进度条；④ 本机 CPU/内存/磁盘单行性能条）；宽屏自动右侧让位不遮正文（安静实色轻浮卡），窄屏或右侧 Diff 栏打开时退化为点外即关的系统克制磨砂 Popover；
+  - **Grok Bot 风格浮窗设置与初始化引导**：`⌘,` 或侧栏齿轮在主窗口内唤起居中大圆角浮窗（半透明暗色遮罩、左侧分栏导航 + 右侧分组细边白卡，涵盖「Harness 与模型 / 通用 / Project」3 栏）；首次启动自动进入 2 步极简初始化引导（自动探测并开关启用本机 Harness + 可选登记首个 Project）。
+  - 右侧工具侧栏承载 `@pierre/diffs` Diff 审阅岛（Split/Unified + 行级引用追问 + 文件级 Stage/Unstage/Discard）与本机 `SwiftTerm` 交互式 PTY 终端。
 
 ### 5.2 iOS Client 交互骨架（[探索 iOS 移动端 Liquid Glass 下的 Mind、Task 看板与远程监看交互](https://github.com/youranreus/Koto/issues/13)）
 - **全局导航**：居左 Liquid Glass 顶栏标题胶囊（右侧配 **Panic Stop** 等轻量入口）+ 底部 iOS 26 悬浮 Liquid Glass 三标签胶囊（`Mind` / `Task` / `会话`）+ 右侧常驻独立圆形 Liquid Glass **审批球**（汇总待决 **Dispatch Proposal** 与 **Runtime Request** 角标，点击直呼审批堆叠 Sheet）。
@@ -116,7 +121,7 @@ Koto 是一个面向**单人多机**场景的一体化个人智能体与开发�
 
 ### 5.3 UI 原型定位与原生实现期视觉精修契约（强制研发准则）
 - **原型仅锁定骨架与契约，绝非像素级视觉定稿**：归档在 `prototype/macos-layout` 与 `prototype/ios-liquid-glass` 分支中的 HTML 原型属于一次性结构验证草图（Throwaway Prototypes）。
-- **必须坚守的红线不变量**：① 上述空间导航拓扑与跨界流转闭环；② 材质分层纪律——**Liquid Glass 严格仅用于悬浮控制组、顶栏胶囊、底栏/输入框与浮层外壳等功能层控件，消息流、Diff、代码与侧栏列表等内容层一律保持实色**；③ 视觉克制硬约束——**严控切割上下内容的横向分割线**（用留白、圆角卡片与轻表面色阶替代），**严禁在同一视图重复摆放相同高频动作按钮**。
+- **必须坚守的红线不变量**：① 上述空间导航拓扑与跨界流转闭环；② 材质分层纪律（遵循 macOS 26 HIG）——**强折射 Liquid Glass 严格收敛于顶栏胶囊、紧凑控制组与底部悬浮 Composer 外壳等紧凑功能控件；大面积多行信息浮层采用克制系统标准磨砂（弹出态）或安静实色轻浮卡（宽屏常驻让位态），居中设置浮窗采用实色大圆角卡片，消息流、Diff、代码与侧栏列表等内容层一律保持实色**；③ 视觉克制硬约束——**消除多层半透明卡片套娃，分组间仅用留白或极轻 0.5pt 分隔线，严禁在同一视图重复摆放相同高频动作按钮**。
 - **开放并鼓励在原生 SwiftUI 实现期持续细化打磨的范围**：在 `KotoDesign` 及双端视图开发与自举过程中，具体字号与行距比例、Grok 实色表面在深/浅色模式下的精细对比度、macOS 26 / iOS 26 原生系统玻璃折射参数与过渡弹性动画、气泡/折叠工具条/信息浮层内部微观排版、图标选型与键盘快捷键/手势阻尼，均应在真实 macOS 窗口与 iOS 真机上迭代精修，**严禁实现工单机械照搬原型 HTML 的临时 CSS 数值**。
 
 ---
@@ -127,7 +132,7 @@ Koto 是一个面向**单人多机**场景的一体化个人智能体与开发�
 |---|---|---|---|
 | **目标端与分发** | Linux **Hub**（单容器 Compose + Caddy 2）、macOS/Linux **Machine**（`~/.koto/` 用户态服务）、macOS 26 **Client**（Developer ID 签名公证归档包）、iOS 26 **Client**（TestFlight/真机签名 + 可选 `.p8` APNs 闭环） | macOS **Client** Sparkle appcast 自动更新发布管线 | Windows / Android 客户端；独立公网 Web 客户端；Mac App Store 沙盒上架 |
 | **Harness 适配矩阵** | **三大核心全覆盖**：① `AcpHarnessAdapter`（**M1 首发一等适配一号主力 Antigravity `agy acp`**）；② `Codex` 原生（`codex app-server`）；③ `Claude Code` 原生（Agent SDK）；支持同机/跨机跨 **Harness** **Handoff** | Cursor ACP（`cursor-agent acp`）、OpenCode（`opencode acp`）及自定义第三方 ACP CLI 的专项兼容矩阵、终端登录引导与边缘适配；Pi / OpenCode HTTP 等深度原生适配器按需评估 | 自研底层编码 Agent 循环；单条 **Coding Session** 内逐轮热切 **Harness**；本机外部终端 CLI 历史会话自动扫描导入或只读镜像 |
-| **ADE 工作台与桌面端能力** | **Project** 登记（`repoIdentity` 软聚合）；受管 Git Worktree 与 `worktreeSetupCommand`；流式对话、双轴策略、**Runtime Request** 先到先得审批、`steer`/排队降级、附件上传（含 `>32 KiB` 文本转附件）；`@pierre/diffs` Split/Unified + 行级引用追问 + 文件级 Stage/Unstage/Discard；本机回环 `SwiftTerm` PTY 终端；外部编辑器打开；左侧栏状态分组与搜索；**项目信息浮层完整动作与监控（一键 Commit & Push、项目自定义快捷脚本、按能力优雅展示的会话 Todo/上下文配额进度、可开关的 2–3s 机器 CPU/内存/磁盘 `ephemeral` 监控流）** | 左侧栏底端扩展读取栏（`PR 列表`、`Issue 列表`、`用量跟踪`）及左侧栏分组/展示字段自定义 UI；只读文件树与未改动代码预览面板；跨 **Hub** 远端交互式 PTY 终端（`allowRemoteTerminal: true`）；轮次级文件检查点回滚（`rewindCheckpoint`） | 完整代码编辑器（不替代 VS Code / Cursor）；多 Agent 编排画布 / Swarm 调度器；iOS 端重型工作区写操作与移动端交互式终端 |
+| **ADE 工作台与桌面端能力** | **Project** 登记（`repoIdentity` 软聚合）；受管 Git Worktree 与 `worktreeSetupCommand`；Draft-First 居中极简新建画布与 `ContextStrip`；流式对话（轻单行思考/工具流、智能滚动跟随）、双轴策略、动态探测三轨 **Harness** 目录与模型/Thinking 档位切换、**Runtime Request** 先到先得审批、`steer`/排队降级、附件上传（含 `>32 KiB` 文本转附件）；会话 **Settled**（可逆已完成 + 5s Undo）/重命名/永久删除流转；`@pierre/diffs` Split/Unified + 行级引用追问 + 文件级 Stage/Unstage/Discard；本机回环 `SwiftTerm` PTY 终端；精简 4 组自适应项目信息浮层（外部编辑器 Split Row、分支/Worktree、按需 Commit & Push、改动统计、上下文与本机 CPU/内存/磁盘单行监控）；Grok Bot 风格居中浮窗设置（Harness 探测/开关/默认模型、通用、Project）与 2 步初始化引导 | 左侧栏底端扩展读取栏（`PR 列表`、`Issue 列表`、`用量跟踪`）、项目快捷脚本 UI 与左侧栏分组/展示字段自定义；只读文件树与未改动代码预览面板；跨 **Hub** 远端交互式 PTY 终端（`allowRemoteTerminal: true`）；轮次级文件检查点回滚（`rewindCheckpoint`） | 完整代码编辑器（不替代 VS Code / Cursor）；多 Agent 编排画布 / Swarm 调度器；iOS 端重型工作区写操作与移动端交互式终端 |
 | **Mind、Task 看板与跨机上下文** | 受管 Hermes Sidecar（**Mind Session**、`unknown` 回合恢复、单一主 **Task** 看板及 `koto://kanban/<taskId>` 转入追问）；**Hub** SQLite + FTS5 实时增量索引；`koto-context` `pre_llm_call` 态势快照；**Hub** MCP 分层只读深读原语；`@koto://` 引用与会话 Pin 聚焦；Hermes 原生长期记忆 | 看板筛选与快捷流转细节体验打磨 | 外部 KiokuNet 长期记忆插件集成（v1 仅保留单向提炼边界与 `koto://` URI）；**Stream** 主动订阅信息流与 `koto-channel` 插件；对外暴露 Telegram 等外部 IM 通道或 Hermes 原生端口；多 Profile Agent 团队 |
 | **跨机安全授权与运维灾备** | **完整四档授权策略（含 `auto-dispatch` 及 4 条护栏）**；本机 `localCeiling` 硬上限校验；4 项写原语与 15m TTL **Dispatch Proposal**（批前微调 + 一步定档）；双侧 append-only 审计；两级 **Panic Stop**（含断网 `koto-machine panic`）；分级一次性配对码 `enroll`；`60s` 优雅排空；SQLite 迁移前自动 `.bak` 快照；**`koto-hub backup / restore`（含强制轮换 `epochId`）**；零指纹 `/healthz` 与双端基础 **`doctor` 自检** | CLI 自动化 `koto-machine rollback` 一键回退命令；全量掩码脱敏 `bug-report` 诊断压缩包导出器；可插拔 SSH 隧道 / Noise NK 安全装饰器扩展实现 | 公网静态管理员口令；经 **Hub** 远程触发 **Machine** 自升级；多用户注册、团队权限体系与商业化计费 |
 
@@ -136,7 +141,7 @@ Koto 是一个面向**单人多机**场景的一体化个人智能体与开发�
 ## 7. 纵向切片（Vertical Slices）里程碑路线图与拆单指引
 
 ### 7.1 `/to-tickets` 分阶段消费约定
-Koto v1.0 横跨协议生成、双守护进程、Hermes Sidecar 与双端原生 SwiftUI，完整体量约对应 **25–35 张纵向切片工单**。为避免一次性倾倒全量工单造成上下文稀释与前置假设漂移，**后续执行 `/to-tickets` 时推荐按以下 M0 → M4 五个里程碑分批拆解与推进**（每一批工单均需切穿「协议 schema → 守护进程逻辑 → 客户端归约/UI → 自动化测试」形成独立可演示闭环）。
+Koto v1.0 横跨协议生成、双守护进程、Hermes Sidecar 与双端原生 SwiftUI，完整体量约对应 **30–40 张纵向切片工单**。为避免一次性倾倒全量工单造成上下文稀释与前置假设漂移，**后续执行 `/to-tickets` 时推荐按以下 M0 → M2 → M2.5 → M3 → M4 六个里程碑分批拆解与推进**（每一批工单均需切穿「协议 schema → 守护进程逻辑 → 客户端归约/UI → 自动化测试」形成独立可演示闭环）。
 
 ---
 
@@ -180,6 +185,32 @@ Koto v1.0 横跨协议生成、双守护进程、Hermes Sidecar 与双端原生 
   - `HarnessAdapter` 跨适配器契约一致性测试套件（同一组标准场景跑过 Fake ACP / Fake Codex app-server / Fake Claude SDK，验证状态转换、`Runtime Request` CAS 与 `steer` 排队降级行为一致）；
   - 受管 Worktree 生命周期与 Git 文件级 Stage/Unstage/Discard / Commit & Push 在临时真实 Git 仓库上的集成测试；
   - 同机从 Antigravity 会话一键 **Handoff** 至 Codex / Claude Code 会话的端到端血缘与上下文注入测试。
+
+---
+
+### M2.5 — 本地 ADE 基础体验精修、会话生命周期、动态模型配置与设置引导（Local ADE Polish, Lifecycle & Settings）
+- **里程碑目标**：在进入跨机 **Hub** 与 **Mind**（M3）之前，以 T3 Code 交互体验、Apple macOS 26 HIG 材质纪律与 Grok Bot 设置浮窗美学为基准，全面补齐本地 ADE 的基础短板——打通会话 **Settled** / 重命名 / 永久删除闭环，重构 Draft-First 会话创建与动态 Model/Thinking 能力，落位设置浮窗与初始化引导，并彻底精修信息浮层、Composer 与对话流视觉细节及现网 Bug。
+- **核心切片范围**：
+  1. **会话生命周期闭环（Settled / Delete / Rename / 自动标题）**：
+     - `@koto/protocol` 增量新增 `CodingSessionStatus` 枚举值 `"settled"`（保留 `"archived"` 向前兼容映射），新增幂等 RPC `session.settle`、`session.reopen`、`session.delete`、`session.rename` 及 `session.deleted` 事件，同步生成 Swift 6 `KotoProtocol`；
+     - `koto-machine` 实现 Settle（运行中或含待审批 `Runtime Request` 时拒绝；卸载空闲 **Harness** 与关联终端；发新消息自动恢复活跃）、Delete（支持中止运行中会话、硬删 SQLite 关联记录并广播 `session.deleted`；独占受管 Worktree 支持可选勾选回收并复用 dirty 保护）与本地确定性首句自动标题（`≤ 40` 字符）；
+     - `KotoMac` 左侧栏行内 hover 快捷「设为完成 / 重新打开」+ 5 秒 Undo Toast + 右键上下文菜单（设为完成/重开、重命名、跨 **Harness** **Handoff**、复制路径/分支、永久删除），顶栏标题支持双击就地重命名；修复搜索支持匹配 `branch` 及 `KotoStore` 切策略丢失 `branch`/`worktree` 字段的 Bug。
+  2. **动态 Harness 探测、Model / Thinking 能力矩阵与设置浮窗 / 初始化引导**：
+     - `koto-machine` 新增本机 **Harness** 探测与目录缓存（随快照下发 + 支持刷新，返回各轨启用开关、安装/登录就绪态、自定义 CLI 路径、默认模型、可用模型列表及各模型离散 Thinking/Effort 档位）；三轨适配器补齐模型与思考档位接口（`AcpHarnessAdapter` 优先 `configOptions` + `session/set_config_option` 兼容 `session/set_model`，`CodexHarnessAdapter` 对接 `model/list` + `thread/start`/`turn/start` `model`/`effort`，`ClaudeHarnessAdapter` 对接 `supportedModels()` + `model`/`thinking`/`effort` + `setModel()`/`applyFlagSettings({ effortLevel })`）；扩展 `session.strategy.update` 支持已有会话内同 **Harness** 切换模型与 Thinking 档位（遵守 ADR-0004 `1 Coding Session ↔ 1 Harness`）；
+     - `KotoMac` 新增 **Grok Bot 风格居中大圆角浮窗设置**（侧栏齿轮 + `⌘,`，半透明遮罩 + 左侧分栏导航 + 右侧细边分组白卡，含「Harness 与模型 / 通用（默认编辑器、只读安全上限与打开 `config.json`、重进引导）/ Project」3 栏）；首次启动或无就绪 **Harness** 时展示 **2 步极简初始化引导**（自动探测并启用 **Harness**，缺失项提供一键复制命令或打开终端 + 可选登记首个 **Project**，支持跳过）。
+  3. **Draft-First 居中极简新建画布与受管 Worktree 零阻塞创建**：
+     - 废弃顶部大表单 `KotoNewSessionSurfaceView`，重构为垂直居中极简 Hero（`在 [Project 选择器 ▾] 中开始`，0 Project 时内联「登记本地目录」CTA，下拉底端常驻「+ 登记新 Project…」）+ Composer 本体 + 下方单行 `ContextStrip`（`[主工作区 / 新建 Worktree / 复用 Worktree ▾]` + `[分支 ▾]` Popover）；
+     - 切换 **Project** 保留草稿文本与待传附件；新建 Worktree 分支名可留空由 **Machine** 自动生成安全分支名（如 `koto/<slug>`），且 **Harness** 启动失败时自动回滚刚创建的 Worktree；修复 `KotoComposerGateState` 校验与 Draft 提交平滑过渡。
+  4. **精简自适应项目信息浮层（对齐 T3 Code 截图 & macOS 26 HIG）**：
+     - 重构 `KotoProjectInfoPopoverView` 为 `~280–288pt` 窄栏、去除三层嵌套灰卡片，改为单层容器内 32pt 透明底平铺行与单行细横条，精简聚焦 4 组（环境 + Finder + 编辑器 Split Row + Handoff / 分支 Worktree + 按需 Commit & Push + 改动统计直跳 Diff / 能力驱动上下文进度条 / 本机 CPU·内存·磁盘单行性能条；UI 移出项目脚本、智能体列表与用量，后端 `quickScripts` 保持兼容不拆）；
+     - 按 macOS 26 HIG 收敛材质：宽屏自动右侧让位不遮正文（安静实色轻浮卡 + 0.5pt 细边），窄屏或 Diff 栏打开时退化为点外及 `Esc` 自动关闭的系统克制磨砂（`.regularMaterial`）Popover；同步修复 Toast 与右上角 3 键重叠、小窗高度越界压盖 Composer、`ScrollView` 空尾巴及 `NSWorkspace` 同步重绘扫描 Bug。
+  5. **ADE Composer 两层卡片与对话流（Timeline）视觉交互精修**：
+     - Composer 重构为上下两层 Liquid Glass 编辑器卡片（上：多行编辑区 + 附件条；下：无灰底轻底栏含 `+`、合并的 `[Harness/模型 · Thinking ▾]` 选择器与双轴策略控制、右侧停止/发送圆形按钮；浅色模式补 0.5pt 极细描边防发虚），卡片正下方常驻 `ContextStrip`；统一 `Enter` 发送 / `Shift+Enter` 换行（带 IME 防误发，兼容 `⌘+Enter`）并增加底部渐变淡出遮罩；
+     - 对话流中 `KotoThinkingDisclosure` / `KotoToolCallGroupDisclosure` / `KotoToolCallDisclosure` 重构为透明底 `24–28pt` 轻单行（展开详情 `maxHeight: 260pt` 内部滚动 + 复制按钮，移除折叠态同步 JSON 格式化）；修复流式滚动强制回底劫持，改为贴底自动跟随 + 上滚解锁并浮现「回到底部」轻按钮；补齐用户/助手消息 hover 复制、失败消息重试、顶栏胶囊高度圆角统一与 `KotoRuntimeRequestCardView` 窄宽选项自动换行。
+- **验证接缝（Verification Seams）**：
+  - 协议与 Daemon 集成测试：验证 `session.settle` / `session.reopen`（含运行中/待审批保护、发新消息自动恢复活跃）、`session.delete`（含 SQLite 级联硬删、`session.deleted` 广播与可选 Worktree 回收）、`session.rename` 及新建 Worktree 启动失败自动回滚；
+  - 三轨适配器模型/Thinking 契约测试：验证 Fake ACP（含切模型联动刷新 `thought_level`）、Fake Codex app-server（`model/list` + `turn/start` `model`/`effort`）与 Fake Claude SDK（`supportedModels()` + `setModel()`/`applyFlagSettings`）的目录探测、缓存降级与会话内切换；
+  - `KotoCore` / `KotoDesign` 单元测试与真窗口 UI 验收：验证切策略保留 `branch`/`worktree`、切 **Project** 保留草稿、窄/宽窗信息浮层切换与点外/`Esc` 关闭无重叠、流式输出时上滚不被拽回底部、以及 Grok Bot 风格设置浮窗与初始化引导完整走通。
 
 ---
 

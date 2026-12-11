@@ -32,6 +32,10 @@ _Avoid_: Workspace, Repo
 一次持续的对话与执行上下文；分为绑定特定 **Project** 与 **Harness** 的 **Coding Session**，以及与 **Mind** 对话的 **Mind Session**。
 _Avoid_: Thread, Chat, Conversation
 
+**Settled**:
+某条 **Coding Session** 暂告一段落后的可逆完成状态；移入侧栏底部折叠区并释放空闲 **Harness** 与终端资源，用户随时可重新打开或发送新消息自动恢复活跃。
+_Avoid_: Archived, Closed, Done
+
 **Task**:
 由 **Mind** 在内嵌看板中维护的自主研究条目或个人待办/复查项，独立于运行在各 **Machine** 上的 **Coding Session**。
 _Avoid_: Card, Ticket, Todo
