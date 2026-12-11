@@ -943,7 +943,23 @@ public actor ConnectionRouter {
                 yieldPtyEvent(.exited(payload), for: ptyId)
             }
             broadcast(.ephemeral(ephemeralFrame))
-        case .hello, .helloAck, .req, .sub, .unsub:
+        case .req(let reqFrame):
+            if reqFrame.method == "$koto.ping", let connection = activeConnection {
+                let pong = KotoWireFrame.res(
+                    KotoResFrame(
+                        id: reqFrame.id,
+                        ok: true,
+                        result: .object([
+                            "pong": .bool(true),
+                            "ts": .double(Date().timeIntervalSince1970 * 1000)
+                        ])
+                    )
+                )
+                Task { [weak self] in
+                    try? await self?.sendWireFrame(pong, over: connection)
+                }
+            }
+        case .hello, .helloAck, .sub, .unsub:
             break
         }
     }

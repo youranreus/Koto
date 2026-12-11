@@ -40,23 +40,31 @@ public enum KotoDesignTokens: Sendable {
     /// rather than Liquid Glass.
     public enum Colors: Sendable {
         public static var canvasBackground: Color {
-            adaptive(light: 0xFFFFFF, dark: 0x121316)
+            adaptive(light: 0xFFFFFF, dark: 0x111317)
         }
 
         public static var sidebarBackground: Color {
-            adaptive(light: 0xF7F7F8, dark: 0x17191D)
+            adaptive(light: 0xF7F8FA, dark: 0x16181E)
         }
 
         public static var surfaceElevated: Color {
-            adaptive(light: 0xF3F4F6, dark: 0x1E2127)
+            adaptive(light: 0xF2F3F5, dark: 0x1D2129)
         }
 
         public static var surfaceSubtle: Color {
-            adaptive(light: 0xEFEFF1, dark: 0x1A1C21)
+            adaptive(light: 0xEFEFF1, dark: 0x1C1F26)
+        }
+
+        public static var surfaceHover: Color {
+            adaptive(light: 0xECEEF1, dark: 0x222630)
         }
 
         public static var surfaceSelected: Color {
-            adaptive(light: 0xE7ECF3, dark: 0x232934)
+            adaptive(light: 0xE7EBF1, dark: 0x282D3A)
+        }
+
+        public static var cardSelected: Color {
+            adaptive(light: 0xFFFFFF, dark: 0x1D2129)
         }
 
         public static var codeBlockBackground: Color {

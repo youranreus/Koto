@@ -21,17 +21,17 @@ struct KotoSessionCanvasView: View {
             }
 
             topLeftFloatingHeader
-                .padding(.top, KotoDesignTokens.Spacing.md)
-                .padding(.leading, KotoDesignTokens.Spacing.lg)
-                .padding(.trailing, KotoDesignTokens.Spacing.lg)
+                .padding(.top, 10)
+                .padding(.leading, 16)
+                .padding(.trailing, 16)
 
             if model.isProjectInfoPopoverOpen {
                 HStack {
                     Spacer(minLength: 0)
                     KotoProjectInfoPopoverView(model: model)
                 }
-                .padding(.top, 58)
-                .padding(.trailing, KotoDesignTokens.Spacing.lg)
+                .padding(.top, 52)
+                .padding(.trailing, 16)
                 .transition(.move(edge: .trailing).combined(with: .opacity))
             }
 
@@ -40,8 +40,8 @@ struct KotoSessionCanvasView: View {
                     Spacer(minLength: 0)
                     transientNoticeToast(notice)
                 }
-                .padding(.top, model.isProjectInfoPopoverOpen ? 16 : 58)
-                .padding(.trailing, KotoDesignTokens.Spacing.lg)
+                .padding(.top, model.isProjectInfoPopoverOpen ? 14 : 52)
+                .padding(.trailing, 16)
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
@@ -105,35 +105,7 @@ struct KotoSessionCanvasView: View {
     private var topLeftFloatingHeader: some View {
         KotoFloatingGlassGroup(spacing: KotoDesignTokens.Spacing.sm) {
             HStack(spacing: KotoDesignTokens.Spacing.sm) {
-                HStack(spacing: KotoDesignTokens.Spacing.sm) {
-                    Text(model.selectedProject?.name ?? "未选择 Project")
-                        .font(KotoDesignTokens.Typography.headerCapsuleSubtitle)
-                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                        .lineLimit(1)
-
-                    Text("/")
-                        .font(KotoDesignTokens.Typography.headerCapsuleSubtitle)
-                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-
-                    Text(headerSessionTitle)
-                        .font(KotoDesignTokens.Typography.headerCapsuleTitle)
-                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                        .lineLimit(1)
-
-                    if let session = model.selectedSession {
-                        KotoHarnessBadge(harnessId: session.harnessId, showsLabel: false)
-                    } else {
-                        KotoHarnessBadge(harnessId: model.draftHarnessId, showsLabel: false)
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .kotoFloatingHeaderGlass(cornerRadius: KotoDesignTokens.Radius.xl)
-
-                if let session = model.selectedSession,
-                   (session.branch != nil || session.worktreeId != nil) {
-                    sessionWorktreeBadge(for: session)
-                }
+                unifiedHeaderTitlePill
 
                 if let session = model.selectedSession,
                    let sourceSessionId = session.handoffFromSessionId {
@@ -144,25 +116,119 @@ struct KotoSessionCanvasView: View {
                     derivedHandoffsBadge(model.selectedSessionDerivedHandoffs)
                 }
 
-                if model.store.isReadOnly {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(KotoDesignTokens.Colors.statusAttention)
-                            .frame(width: 6, height: 6)
-                        Text("只读缓存")
-                            .font(KotoDesignTokens.Typography.caption)
-                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .kotoFloatingControlGlass(interactive: false)
-                }
-
                 Spacer(minLength: 0)
 
                 topRightThreeButtonControlGroup
             }
         }
+    }
+
+    private var unifiedHeaderTitlePill: some View {
+        let projectName = model.selectedProject?.name ?? "未选择 Project"
+        let projectKey = model.selectedProject?.projectId ?? projectName
+
+        return HStack(spacing: 7) {
+            if model.selectedProject != nil {
+                KotoProjectMonogram(
+                    projectKey: projectKey,
+                    projectName: projectName,
+                    size: 16
+                )
+            }
+
+            Text(projectName)
+                .font(KotoDesignTokens.Typography.headerCapsuleSubtitle)
+                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                .lineLimit(1)
+
+            Text("/")
+                .font(KotoDesignTokens.Typography.headerCapsuleSubtitle)
+                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+
+            Text(headerSessionTitle)
+                .font(KotoDesignTokens.Typography.headerCapsuleTitle)
+                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                .lineLimit(1)
+
+            if let session = model.selectedSession {
+                KotoHarnessBadge(harnessId: session.harnessId, showsLabel: false)
+            } else {
+                KotoHarnessBadge(harnessId: model.draftHarnessId, showsLabel: false)
+            }
+
+            if let session = model.selectedSession,
+               (session.branch != nil || session.worktreeId != nil) {
+                inlineBranchIndicator(for: session)
+            }
+
+            if model.store.isReadOnly {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(KotoDesignTokens.Colors.statusAttention)
+                        .frame(width: 5.5, height: 5.5)
+                    Text("只读")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(
+                    Capsule()
+                        .fill(KotoDesignTokens.Colors.statusAttention.opacity(0.12))
+                )
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .kotoFloatingHeaderGlass(cornerRadius: KotoDesignTokens.Radius.xl)
+    }
+
+    private func inlineBranchIndicator(for session: KotoCodingSession) -> some View {
+        let activeWorktree = session.worktreeId.flatMap { model.store.worktreesById[$0] }
+        return HStack(spacing: 4) {
+            Image(systemName: session.worktreeId != nil ? "square.stack.3d.up.fill" : "arrow.triangle.branch")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(
+                    activeWorktree != nil
+                        ? KotoDesignTokens.accentColor
+                        : KotoDesignTokens.Colors.textTertiary
+                )
+
+            if let branch = session.branch, !branch.isEmpty {
+                Text(branch)
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                    .lineLimit(1)
+            } else if session.worktreeId != nil {
+                Text(activeWorktree != nil ? "Worktree" : "已回收")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(
+                        activeWorktree != nil
+                            ? KotoDesignTokens.accentColor
+                            : KotoDesignTokens.Colors.textTertiary
+                    )
+            }
+
+            if let wt = activeWorktree, !model.store.isReadOnly {
+                Button {
+                    model.requestRemoveWorktree(wt.worktreeId)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                }
+                .buttonStyle(.plain)
+                .disabled(model.isRemovingWorktree)
+                .help("显式安全回收受管 Worktree：\(wt.path)")
+            }
+        }
+        .padding(.horizontal, 6.5)
+        .padding(.vertical, 2.5)
+        .background(
+            Capsule()
+                .fill(KotoDesignTokens.Colors.surfaceSubtle.opacity(0.85))
+        )
+        .help(session.worktreePath ?? session.cwd)
     }
 
     /// Top-right Liquid Glass 3-button control bar (`信息浮层` / `底栏终端` / `右侧栏`).
@@ -203,8 +269,8 @@ struct KotoSessionCanvasView: View {
                 model.toggleDiffSidebar()
             }
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 4)
+        .padding(.horizontal, 3)
+        .padding(.vertical, 3)
         .kotoFloatingControlGlass(interactive: true)
     }
 
@@ -218,28 +284,29 @@ struct KotoSessionCanvasView: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 5) {
+            HStack(spacing: 4.5) {
                 Image(systemName: systemImage)
                     .font(.system(size: 11, weight: .semibold))
                 Text(title)
-                    .font(KotoDesignTokens.Typography.caption)
+                    .font(.system(size: 11.5, weight: .medium))
                 if let badgeCount {
                     Text("\(badgeCount)")
-                        .font(KotoDesignTokens.Typography.monoCaption)
-                        .foregroundStyle(isActive ? Color.white : KotoDesignTokens.accentColor)
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(KotoDesignTokens.accentColor)
                 }
             }
             .foregroundStyle(
                 isDisabled
                     ? KotoDesignTokens.Colors.textTertiary
-                    : (isActive ? Color.white : KotoDesignTokens.Colors.textPrimary)
+                    : (isActive ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textSecondary)
             )
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
+            .padding(.horizontal, 8.5)
+            .padding(.vertical, 4.5)
             .background(
                 Capsule()
-                    .fill(isActive ? KotoDesignTokens.accentColor : Color.clear)
+                    .fill(isActive ? KotoDesignTokens.accentColor.opacity(0.13) : Color.clear)
             )
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .disabled(isDisabled)
@@ -251,55 +318,6 @@ struct KotoSessionCanvasView: View {
             return session.title.isEmpty ? "未命名会话" : session.title
         }
         return "新建 Coding Session"
-    }
-
-    private func sessionWorktreeBadge(for session: KotoCodingSession) -> some View {
-        let activeWorktree = session.worktreeId.flatMap { model.store.worktreesById[$0] }
-        return HStack(spacing: 6) {
-            if session.worktreeId != nil {
-                Image(systemName: "square.stack.3d.up.fill")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(activeWorktree != nil ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textTertiary)
-            } else {
-                Image(systemName: "arrow.triangle.branch")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-            }
-
-            if let branch = session.branch {
-                Text(branch)
-                    .font(KotoDesignTokens.Typography.monoCaption)
-                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                    .lineLimit(1)
-            }
-
-            if let wt = activeWorktree {
-                Text("Worktree")
-                    .font(KotoDesignTokens.Typography.caption)
-                    .foregroundStyle(KotoDesignTokens.accentColor)
-
-                if !model.store.isReadOnly {
-                    Button {
-                        model.requestRemoveWorktree(wt.worktreeId)
-                    } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(model.isRemovingWorktree)
-                    .help("显式安全回收受管 Worktree：\(wt.path)")
-                }
-            } else if session.worktreeId != nil {
-                Text("已回收")
-                    .font(KotoDesignTokens.Typography.caption)
-                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .kotoFloatingControlGlass(interactive: activeWorktree != nil && !model.store.isReadOnly)
-        .help(session.worktreePath ?? session.cwd)
     }
 
     private func handoffSourceBadge(

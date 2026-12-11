@@ -321,6 +321,76 @@ struct ConnectionRouterTests {
 
         await router.stop()
     }
+
+    @Test func repliesToIncomingKotoPingHeartbeatRequest() async throws {
+        let discovery = TestFixtures.makeDiscovery(port: 50040, loopbackToken: "tok-ping", epochId: "epoch-ping")
+        let reader = try MutableDiscoveryReader(discovery: discovery)
+
+        let capturedConn = LockedBox<MockLoopbackConnection?>(nil)
+        let receivedPong = LockedBox<KotoResFrame?>(nil)
+
+        let dialer = MockLoopbackDialer { _, _, _ in
+            let conn = MockLoopbackConnection { frame, c in
+                switch frame {
+                case .hello:
+                    let ack = KotoHelloAckFrame(
+                        protocolVersion: KotoProtocolMetadata.protocolVersion,
+                        role: .machine,
+                        capabilities: ["stream-mux", "local-loopback"],
+                        epochId: "epoch-ping",
+                        heartbeatIntervalMs: 15_000
+                    )
+                    c.pushServerFrame(.helloAck(ack))
+                case .res(let res):
+                    if res.id == "hb-ping-42" {
+                        receivedPong.set(res)
+                    }
+                default:
+                    break
+                }
+            }
+            capturedConn.set(conn)
+            return conn
+        }
+
+        let router = ConnectionRouter(
+            discoveryReader: reader,
+            dialer: dialer,
+            configuration: ConnectionRouterConfiguration(
+                backoffPolicy: ReconnectBackoffPolicy(initialDelay: .milliseconds(20), maxDelay: .milliseconds(50))
+            )
+        )
+
+        await router.start()
+        defer { Task { await router.stop() } }
+
+        #expect(await waitUntil { await router.state.isConnected })
+
+        capturedConn.get()?.pushServerFrame(
+            .req(KotoReqFrame(id: "hb-ping-42", method: "$koto.ping", params: ["ts": .double(12345)]))
+        )
+
+        let gotPong = await waitUntil {
+            receivedPong.get() != nil
+        }
+        #expect(gotPong)
+
+        let pong = try #require(receivedPong.get())
+        #expect(pong.id == "hb-ping-42")
+        #expect(pong.ok == true)
+        if case .object(let obj) = pong.result {
+            #expect(obj["pong"] == .bool(true))
+            if case .double(let ts) = obj["ts"] {
+                #expect(ts > 0)
+            } else {
+                Issue.record("Expected numeric ts in pong result")
+            }
+        } else {
+            Issue.record("Expected object result in pong response")
+        }
+
+        await router.stop()
+    }
 }
 
 private final class LockedBox<T>: @unchecked Sendable {

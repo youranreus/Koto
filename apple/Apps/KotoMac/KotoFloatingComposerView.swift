@@ -19,148 +19,163 @@ struct KotoFloatingComposerView: View {
             set: { model.handleDraftTextChange($0) }
         )
 
-        VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
-            if let offlineNotice = gate.offlineNotice {
-                HStack(spacing: 6) {
-                    Image(systemName: "wifi.slash")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
-                    Text(offlineNotice)
-                        .font(KotoDesignTokens.Typography.caption)
-                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
+        VStack(alignment: .center, spacing: 6) {
+            if gate.offlineNotice != nil || model.inlineErrorMessage != nil || model.queuedTurnCount > 0 {
+                floatingStatusPillsAboveComposer(gate: gate)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                if !model.currentPendingAttachments.isEmpty || model.isUploadingAttachments {
+                    pendingAttachmentsStrip
                 }
-                .padding(.horizontal, 4)
-            }
 
-            if model.queuedTurnCount > 0 {
-                queuedTurnsStrip
-            }
-
-            if let errorMessage = model.inlineErrorMessage {
-                HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
-                    Text(errorMessage)
-                        .font(KotoDesignTokens.Typography.caption)
-                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
-                        .lineLimit(2)
-                    Spacer(minLength: 0)
+                HStack(alignment: .bottom, spacing: 8) {
                     Button {
-                        model.inlineErrorMessage = nil
+                        model.chooseAttachmentsFromPanel()
                     } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                        Image(systemName: "plus")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(
+                                canAddMoreAttachments(gate: gate)
+                                    ? KotoDesignTokens.Colors.textSecondary
+                                    : KotoDesignTokens.Colors.textTertiary
+                            )
+                            .frame(width: 30, height: 30)
+                            .background(
+                                Circle()
+                                    .fill(Color.primary.opacity(0.07))
+                            )
                     }
                     .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 4)
-            }
+                    .disabled(!canAddMoreAttachments(gate: gate))
+                    .help(attachButtonHelp(gate: gate))
 
-            if !model.currentPendingAttachments.isEmpty || model.isUploadingAttachments {
-                pendingAttachmentsStrip
-            }
-
-            HStack(alignment: .bottom, spacing: KotoDesignTokens.Spacing.sm) {
-                Button {
-                    model.chooseAttachmentsFromPanel()
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(
-                            canAddMoreAttachments(gate: gate)
-                                ? KotoDesignTokens.Colors.textSecondary
-                                : KotoDesignTokens.Colors.textTertiary
-                        )
-                        .frame(width: 28, height: 28)
-                        .background(
-                            Circle()
-                                .fill(KotoDesignTokens.Colors.surfaceSubtle)
-                        )
-                }
-                .buttonStyle(.plain)
-                .disabled(!canAddMoreAttachments(gate: gate))
-                .help(attachButtonHelp(gate: gate))
-
-                TextField(gate.placeholder, text: draftBinding, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(KotoDesignTokens.Typography.body)
-                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                    .lineLimit(1...6)
-                    .focused($isFocused)
-                    .onSubmit {
-                        if gate.canSend {
-                            model.submitComposer()
-                        }
-                    }
-
-                HStack(spacing: 6) {
-                    if model.isActiveSessionRunning && !gate.isReadOnly {
-                        Button {
-                            model.cancelActiveTurn()
-                        } label: {
-                            Image(systemName: "stop.fill")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .frame(width: 30, height: 30)
-                                .background(
-                                    Circle()
-                                        .fill(KotoDesignTokens.Colors.statusDanger)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .help("中断当前回合")
-                    }
-
-                    Button {
-                        model.submitComposer()
-                    } label: {
-                        Group {
-                            if model.isSubmitting {
-                                ProgressView()
-                                    .controlSize(.small)
-                            } else {
-                                Image(
-                                    systemName: gate.willSteerActiveTurn
-                                        ? "arrow.turn.up.right"
-                                        : (gate.willQueueNextTurn ? "text.append" : "arrow.up")
-                                )
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                    .foregroundStyle(gate.canSend ? .white : KotoDesignTokens.Colors.textTertiary)
+                    TextField(gate.placeholder, text: draftBinding, axis: .vertical)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                        .lineLimit(1...6)
+                        .padding(.vertical, 5)
+                        .focused($isFocused)
+                        .onSubmit {
+                            if gate.canSend {
+                                model.submitComposer()
                             }
                         }
-                        .frame(width: 30, height: 30)
-                        .background(
-                            Circle()
-                                .fill(
-                                    gate.canSend
-                                        ? KotoDesignTokens.accentColor
-                                        : KotoDesignTokens.Colors.surfaceSubtle
-                                )
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!gate.canSend)
-                    .keyboardShortcut(.return, modifiers: [.command])
-                    .help(sendButtonHelp(gate: gate))
-                }
-            }
 
-            strategyControlRow(isReadOnly: gate.isReadOnly)
+                    HStack(spacing: 6) {
+                        if model.isActiveSessionRunning && !gate.isReadOnly {
+                            Button {
+                                model.cancelActiveTurn()
+                            } label: {
+                                Image(systemName: "stop.fill")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 30, height: 30)
+                                    .background(
+                                        Circle()
+                                            .fill(KotoDesignTokens.Colors.statusDanger)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .help("中断当前回合")
+                        }
+
+                        Button {
+                            model.submitComposer()
+                        } label: {
+                            Group {
+                                if model.isSubmitting {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                } else {
+                                    Image(
+                                        systemName: gate.willSteerActiveTurn
+                                            ? "arrow.turn.up.right"
+                                            : (gate.willQueueNextTurn ? "text.append" : "arrow.up")
+                                    )
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(gate.canSend ? .white : KotoDesignTokens.Colors.textTertiary)
+                                }
+                            }
+                            .frame(width: 30, height: 30)
+                            .background(
+                                Circle()
+                                    .fill(
+                                        gate.canSend
+                                            ? KotoDesignTokens.accentColor
+                                            : Color.primary.opacity(0.07)
+                                    )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!gate.canSend)
+                        .keyboardShortcut(.return, modifiers: [.command])
+                        .help(sendButtonHelp(gate: gate))
+                    }
+                }
+
+                strategyControlRow(isReadOnly: gate.isReadOnly)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .kotoFloatingComposerGlass(cornerRadius: KotoDesignTokens.Radius.xxl)
+            .shadow(color: Color.black.opacity(0.07), radius: 14, y: 5)
         }
-        .padding(.horizontal, KotoDesignTokens.Spacing.lg)
-        .padding(.vertical, KotoDesignTokens.Spacing.md)
-        .kotoFloatingComposerGlass(cornerRadius: KotoDesignTokens.Radius.pill)
-        .shadow(color: Color.black.opacity(0.08), radius: 16, y: 6)
-        .frame(maxWidth: 760)
+        .frame(maxWidth: 740)
         .onAppear {
             installPasteMonitorIfNeeded()
         }
         .onDisappear {
             removePasteMonitor()
+        }
+    }
+
+    // MARK: - Floating Notice Pills Above Composer
+
+    private func floatingStatusPillsAboveComposer(gate: KotoComposerGateState) -> some View {
+        VStack(alignment: .center, spacing: 5) {
+            if let offlineNotice = gate.offlineNotice {
+                HStack(spacing: 6) {
+                    Image(systemName: "wifi.slash")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                    Text(offlineNotice)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .kotoFloatingControlGlass(interactive: false)
+            }
+
+            if let errorMessage = model.inlineErrorMessage {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                    Text(errorMessage)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                        .lineLimit(2)
+                    Button {
+                        model.inlineErrorMessage = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .kotoFloatingControlGlass(interactive: true)
+            }
+
+            if model.queuedTurnCount > 0 {
+                queuedTurnsStrip
+            }
         }
     }
 
@@ -285,31 +300,27 @@ struct KotoFloatingComposerView: View {
 
         return HStack(spacing: 6) {
             Image(systemName: "clock.arrow.circlepath")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(KotoDesignTokens.accentColor)
             Text("待发队列（\(count)）")
-                .font(KotoDesignTokens.Typography.caption)
+                .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
             if let nextPrompt, !nextPrompt.isEmpty {
                 Text("下一轮：\(nextPrompt)")
-                    .font(KotoDesignTokens.Typography.rowMeta)
+                    .font(.system(size: 11))
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
             } else {
                 Text("前序回合结束后自动执行")
-                    .font(KotoDesignTokens.Typography.rowMeta)
+                    .font(.system(size: 11))
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     .lineLimit(1)
             }
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                .fill(KotoDesignTokens.accentColor.opacity(0.08))
-        )
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .kotoFloatingControlGlass(interactive: false)
     }
 
     // MARK: - Dual-Axis Strategy Controls (RuntimeMode × InteractionMode)

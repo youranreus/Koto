@@ -204,3 +204,62 @@ public struct KotoSessionOriginBadge: View {
             )
     }
 }
+
+/// Deterministic 2-letter colored rounded-square project monogram matching the macOS prototype.
+public struct KotoProjectMonogram: View {
+    private let projectKey: String
+    private let projectName: String
+    private let size: CGFloat
+
+    private static let palette: [UInt32] = [
+        0x1680F3, // Blue
+        0x16A34A, // Green
+        0x7C3AED, // Purple
+        0xD97706, // Amber
+        0x0891B2, // Cyan
+        0xE11D48, // Rose
+        0x4F46E5, // Indigo
+        0x0D9488  // Teal
+    ]
+
+    public init(projectKey: String, projectName: String, size: CGFloat = 18) {
+        self.projectKey = projectKey
+        self.projectName = projectName
+        self.size = size
+    }
+
+    public var body: some View {
+        let tint = Self.color(for: projectKey.isEmpty ? projectName : projectKey)
+        let abbr = Self.abbreviation(for: projectName)
+
+        Text(abbr)
+            .font(.system(size: max(8.5, size * 0.5), weight: .bold, design: .rounded))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(
+                RoundedRectangle(cornerRadius: max(4, size * 0.24), style: .continuous)
+                    .fill(tint)
+            )
+    }
+
+    public static func color(for key: String) -> Color {
+        var hash: UInt64 = 5381
+        for byte in key.utf8 {
+            hash = ((hash &<< 5) &+ hash) &+ UInt64(byte)
+        }
+        let hex = palette[Int(hash % UInt64(palette.count))]
+        return KotoDesignTokens.Colors.hex(hex)
+    }
+
+    public static func abbreviation(for name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "PR" }
+
+        let separators = CharacterSet.alphanumerics.inverted
+        let parts = trimmed.components(separatedBy: separators).filter { !$0.isEmpty }
+        if parts.count >= 2, let first = parts[0].first, let second = parts[1].first {
+            return String([first, second]).uppercased()
+        }
+        return String(trimmed.prefix(2)).uppercased()
+    }
+}

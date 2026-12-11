@@ -159,6 +159,14 @@ public final class KotoStore {
         markAllSubscriptionsInactive()
     }
 
+    public func refreshDirectory(includingSessionId: String? = nil) {
+        if isReadOnly {
+            start()
+            return
+        }
+        triggerDirectoryResyncIfConnected(includingSessionId: includingSessionId)
+    }
+
     public func flushPendingEphemerals() {
         ephemeralBatcher?.flushNow()
     }

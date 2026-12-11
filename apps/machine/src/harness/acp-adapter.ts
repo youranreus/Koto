@@ -56,6 +56,33 @@ interface ActiveAcpProcess {
 export const DEFAULT_AGY_ACP_COMMAND = "agy";
 export const DEFAULT_AGY_ACP_ARGS = ["acp", "--disable-telemetry"] as const;
 
+const STRIPPED_ACP_ENV_KEYS = new Set([
+  "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
+  "AGY_ACP_FORCE_FILE_STORAGE",
+  "GEMINI_HOME",
+]);
+
+const SYNTHETIC_LOOPBACK_SSH_CONNECTION = "127.0.0.1 0 127.0.0.1 0";
+
+/**
+ * Strips nested host-harness environment variables that leak when koto-machine
+ * is launched from inside T3 Code / Antigravity / another IDE harness and would
+ * otherwise cause `agy acp` to ignore macOS Keychain OAuth tokens.
+ */
+export function sanitizeAcpSpawnEnv(rawEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const sanitized: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(rawEnv)) {
+    if (STRIPPED_ACP_ENV_KEYS.has(key) || key.startsWith("ANTIGRAVITY_")) {
+      continue;
+    }
+    if (key === "SSH_CONNECTION" && value === SYNTHETIC_LOOPBACK_SSH_CONNECTION) {
+      continue;
+    }
+    sanitized[key] = value;
+  }
+  return sanitized;
+}
+
 export function createDefaultAcpCapabilities(): HarnessCapabilities {
   return harnessCapabilitiesSchema.parse({
     resumeSession: true,
@@ -362,7 +389,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
           command: this.command,
           args: this.args,
           cwd: cwd ?? process.cwd(),
-          env: this.getEnv(),
+          env: sanitizeAcpSpawnEnv(this.getEnv()),
           requestTimeoutMs: this.initTimeoutMs,
         });
         await tempClient.request("initialize", this.buildInitializePayload(), this.initTimeoutMs);
@@ -561,7 +588,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
       command: this.command,
       args: this.args,
       cwd: params.cwd,
-      env: this.getEnv(),
+      env: sanitizeAcpSpawnEnv(this.getEnv()),
       requestTimeoutMs: this.initTimeoutMs,
       onNotification: (method, notifParams) => {
         if (procRef !== null) {

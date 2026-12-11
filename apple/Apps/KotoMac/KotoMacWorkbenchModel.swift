@@ -289,6 +289,18 @@ final class KotoMacWorkbenchModel {
         }
     }
 
+    func refreshWorkbench() {
+        store.refreshDirectory(includingSessionId: selectedSession?.sessionId)
+        if isDiffSidebarOpen || isProjectInfoPopoverOpen {
+            Task {
+                await refreshDiffSummary()
+            }
+        }
+        if let projectId = selectedProject?.projectId, !store.isReadOnly {
+            refreshBranches(forProjectId: projectId)
+        }
+    }
+
     func selectSession(_ sessionId: String) {
         let previousId = selectedSessionId
         selectedSessionId = sessionId

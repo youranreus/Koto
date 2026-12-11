@@ -26,6 +26,7 @@ import {
 import { afterEach, describe, expect, it } from "vitest";
 import { saveMachineConfig } from "../config.ts";
 import { MachineDaemon } from "../daemon.ts";
+import { sanitizeAcpSpawnEnv } from "./acp-adapter.ts";
 import type { HarnessAdapter } from "./adapter.ts";
 import {
   ClaudeHarnessAdapter,
@@ -1240,6 +1241,37 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
 
       expect(thinkingChunks).toEqual(["Step 1. ", "Step 2."]);
       expect(textChunks).toEqual(["Part A. ", "Part B."]);
+    });
+  });
+
+  describe("sanitizeAcpSpawnEnv", () => {
+    it("strips nested host-harness env vars while preserving normal vars and real SSH_CONNECTION", () => {
+      const sanitized = sanitizeAcpSpawnEnv({
+        PATH: "/usr/local/bin:/usr/bin",
+        HOME: "/Users/alice",
+        HTTP_PROXY: "http://127.0.0.1:7890",
+        AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+        AGY_ACP_FORCE_FILE_STORAGE: "true",
+        GEMINI_HOME: "/tmp/nested-gemini",
+        ANTIGRAVITY_API_URL: "http://127.0.0.1:9999",
+        ANTIGRAVITY_SESSION_ID: "sess-nested",
+        SSH_CONNECTION: "127.0.0.1 0 127.0.0.1 0",
+      });
+
+      expect(sanitized).toEqual({
+        PATH: "/usr/local/bin:/usr/bin",
+        HOME: "/Users/alice",
+        HTTP_PROXY: "http://127.0.0.1:7890",
+      });
+
+      const withRealSsh = sanitizeAcpSpawnEnv({
+        PATH: "/usr/bin",
+        SSH_CONNECTION: "192.168.1.20 51234 192.168.1.10 22",
+      });
+      expect(withRealSsh).toEqual({
+        PATH: "/usr/bin",
+        SSH_CONNECTION: "192.168.1.20 51234 192.168.1.10 22",
+      });
     });
   });
 });

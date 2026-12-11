@@ -10,7 +10,7 @@ struct KotoMacWorkbenchView: View {
     var body: some View {
         HStack(spacing: 0) {
             KotoSidebarView(model: model)
-                .frame(width: 276)
+                .frame(width: 268)
 
             VStack(spacing: 0) {
                 KotoSessionCanvasView(model: model)
