@@ -12,6 +12,7 @@ import {
   harnessCapabilitiesSchema,
   harnessIdSchema,
   interactionModeSchema,
+  machineEventTypeSchema,
   planStepStatusSchema,
   runtimeRequestDecisionSchema,
   runtimeRequestKindSchema,
@@ -21,6 +22,9 @@ import {
   sessionCancelResultSchema,
   sessionCreateParamsSchema,
   sessionCreateResultSchema,
+  sessionDeletedPayloadSchema,
+  sessionDeleteParamsSchema,
+  sessionDeleteResultSchema,
   sessionDiffUpdatedPayloadSchema,
   sessionEphemeralEventTypeSchema,
   sessionEventTypeSchema,
@@ -31,9 +35,15 @@ import {
   sessionPlanUpdatedPayloadSchema,
   sessionPromptParamsSchema,
   sessionPromptResultSchema,
+  sessionRenameParamsSchema,
+  sessionRenameResultSchema,
+  sessionReopenParamsSchema,
+  sessionReopenResultSchema,
   sessionResyncRequiredPayloadSchema,
   sessionRuntimeRequestRespondParamsSchema,
   sessionRuntimeRequestRespondResultSchema,
+  sessionSettleParamsSchema,
+  sessionSettleResultSchema,
   sessionSnapshotSchema,
   sessionStrategyUpdateParamsSchema,
   sessionSubscribeAckResultSchema,
@@ -413,5 +423,117 @@ describe("@koto/protocol Coding Session, strategy, and streaming schemas", () =>
     });
     expect(result.session.handoffFromSessionId).toBe("sess-src-1");
     expect(result.session.handoffSource?.harnessId).toBe("antigravity");
+  });
+
+  it("validates settled status, session.deleted event, and settle/reopen/delete/rename RPC schemas", () => {
+    expect(codingSessionStatusSchema.parse("settled")).toBe("settled");
+    expect(codingSessionStatusSchema.parse("archived")).toBe("archived");
+    expect(machineEventTypeSchema.parse("session.deleted")).toBe("session.deleted");
+
+    const settledSession = codingSessionSchema.parse({
+      sessionId: "sess-life-1",
+      projectId: "proj-1",
+      machineId: "mach-1",
+      harnessId: "antigravity",
+      title: "Fix sidebar settle flow",
+      cwd: "/tmp/repo",
+      branch: "feat/session-lifecycle",
+      status: "settled",
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      origin: "user",
+      capabilities: {
+        resumeSession: true,
+        loadSession: true,
+        listSessions: true,
+        cancelTurn: true,
+        steerTurn: false,
+        requestPermission: true,
+        thinkingStream: true,
+        planStream: false,
+        diffStream: false,
+        imageInput: true,
+        embeddedContext: true,
+        rewindCheckpoint: false,
+      },
+      sessionSeq: 4,
+      queuedTurnCount: 0,
+      pendingRuntimeRequestCount: 0,
+      harnessLoaded: false,
+      createdAt: "2026-12-11T10:00:00.000Z",
+      updatedAt: "2026-12-11T10:05:00.000Z",
+      lastActivityAt: "2026-12-11T10:04:00.000Z",
+    });
+
+    expect(sessionSettleParamsSchema.parse({ sessionId: "sess-life-1" }).sessionId).toBe(
+      "sess-life-1",
+    );
+    expect(
+      sessionSettleResultSchema.parse({
+        session: settledSession,
+        epochId: "epoch-1",
+        machineSeq: 20,
+        sessionSeq: 4,
+      }).session.status,
+    ).toBe("settled");
+
+    expect(sessionReopenParamsSchema.parse({ sessionId: "sess-life-1" }).sessionId).toBe(
+      "sess-life-1",
+    );
+    expect(
+      sessionReopenResultSchema.parse({
+        session: { ...settledSession, status: "idle" },
+        epochId: "epoch-1",
+        machineSeq: 21,
+        sessionSeq: 4,
+      }).session.status,
+    ).toBe("idle");
+
+    expect(
+      sessionRenameParamsSchema.parse({
+        sessionId: "sess-life-1",
+        title: "Updated session title",
+      }).title,
+    ).toBe("Updated session title");
+    expect(
+      sessionRenameResultSchema.parse({
+        session: { ...settledSession, title: "Updated session title" },
+        epochId: "epoch-1",
+        machineSeq: 22,
+        sessionSeq: 4,
+      }).session.title,
+    ).toBe("Updated session title");
+
+    expect(
+      sessionDeleteParamsSchema.parse({
+        sessionId: "sess-life-1",
+        removeWorktree: true,
+        forceRemoveWorktree: false,
+      }),
+    ).toEqual({
+      sessionId: "sess-life-1",
+      removeWorktree: true,
+      forceRemoveWorktree: false,
+    });
+    expect(
+      sessionDeleteResultSchema.parse({
+        sessionId: "sess-life-1",
+        deleted: true,
+        worktreeRemoved: true,
+        removedWorktreeId: "wt-1",
+        epochId: "epoch-1",
+        machineSeq: 23,
+      }).worktreeRemoved,
+    ).toBe(true);
+
+    expect(
+      sessionDeletedPayloadSchema.parse({
+        sessionId: "sess-life-1",
+        projectId: "proj-1",
+        machineId: "mach-1",
+        worktreeId: "wt-1",
+        removedWorktree: true,
+      }).removedWorktree,
+    ).toBe(true);
   });
 });

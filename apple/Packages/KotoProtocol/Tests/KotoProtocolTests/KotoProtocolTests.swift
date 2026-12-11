@@ -487,3 +487,43 @@ private func reencodeAsJSONValue<T: Encodable>(_ value: T) throws -> KotoJSONVal
     #expect(try decoder.decode(KotoAttachmentStatus.self, from: Data("\"archived\"".utf8)) == .unknown("archived"))
     #expect(try decoder.decode(KotoAttachmentSource.self, from: Data("\"drag_drop\"".utf8)) == .unknown("drag_drop"))
 }
+
+@Test func sessionLifecycleSchemasRoundTripAndSupportSettledAndArchived() throws {
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
+
+    #expect(try decoder.decode(KotoCodingSessionStatus.self, from: Data("\"settled\"".utf8)) == .settled)
+    #expect(try decoder.decode(KotoCodingSessionStatus.self, from: Data("\"archived\"".utf8)) == .archived)
+    #expect(try decoder.decode(KotoMachineEventType.self, from: Data("\"session.deleted\"".utf8)) == .sessionDeleted)
+
+    let settleParams = KotoSessionSettleParams(sessionId: "sess-1")
+    #expect(try decoder.decode(KotoSessionSettleParams.self, from: try encoder.encode(settleParams)) == settleParams)
+
+    let reopenParams = KotoSessionReopenParams(sessionId: "sess-1")
+    #expect(try decoder.decode(KotoSessionReopenParams.self, from: try encoder.encode(reopenParams)) == reopenParams)
+
+    let renameParams = KotoSessionRenameParams(sessionId: "sess-1", title: "Renamed session")
+    #expect(try decoder.decode(KotoSessionRenameParams.self, from: try encoder.encode(renameParams)) == renameParams)
+
+    let deleteParams = KotoSessionDeleteParams(sessionId: "sess-1", removeWorktree: true, forceRemoveWorktree: false)
+    #expect(try decoder.decode(KotoSessionDeleteParams.self, from: try encoder.encode(deleteParams)) == deleteParams)
+
+    let deleteResult = KotoSessionDeleteResult(
+        sessionId: "sess-1",
+        deleted: true,
+        worktreeRemoved: true,
+        removedWorktreeId: "wt-1",
+        epochId: "epoch-1",
+        machineSeq: 42
+    )
+    #expect(try decoder.decode(KotoSessionDeleteResult.self, from: try encoder.encode(deleteResult)) == deleteResult)
+
+    let deletedPayload = KotoSessionDeletedPayload(
+        sessionId: "sess-1",
+        projectId: "proj-1",
+        machineId: "mach-1",
+        worktreeId: "wt-1",
+        removedWorktree: true
+    )
+    #expect(try decoder.decode(KotoSessionDeletedPayload.self, from: try encoder.encode(deletedPayload)) == deletedPayload)
+}

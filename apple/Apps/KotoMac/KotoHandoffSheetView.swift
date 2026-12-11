@@ -11,7 +11,7 @@ struct KotoHandoffSheetView: View {
         VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.lg) {
             headerSection
 
-            if let sourceSession = model.selectedSession {
+            if let sourceSession = model.handoffSourceSession {
                 sourceSummaryCard(sourceSession)
                 targetHarnessSection
                 worktreeSection(for: sourceSession)

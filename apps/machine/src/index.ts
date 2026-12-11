@@ -149,6 +149,11 @@ export {
   type SessionManagerOptions,
 } from "./session-manager.ts";
 export {
+  AUTO_SESSION_TITLE_MAX_CHARS,
+  extractAutoSessionTitle,
+  formatDefaultSessionTitle,
+} from "./session-title.ts";
+export {
   buildShellCaptureCommand,
   CAPTURED_ENV_KEYS,
   captureLoginShellEnv,

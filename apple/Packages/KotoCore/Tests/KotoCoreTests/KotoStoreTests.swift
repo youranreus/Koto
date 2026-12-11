@@ -1278,4 +1278,248 @@ struct KotoStoreTests {
         #expect(detail.latestTelemetry?.tokenUsage?.totalTokens == 165)
         #expect(detail.latestTelemetry?.quota == nil)
     }
+
+    @Test func sessionStrategyUpdatedPreservesBranchWorktreeAndHandoffMetadata() throws {
+        let store = KotoStore()
+        let handoffSource = KotoHandoffSourceSummary(
+            sessionId: "sess-parent",
+            harnessId: .antigravity,
+            title: "Parent session",
+            projectId: "proj-1",
+            branch: "feat/parent",
+            worktreeId: "wt-parent"
+        )
+        let session = KotoCodingSession(
+            sessionId: "sess-meta",
+            projectId: "proj-1",
+            machineId: "machine-local",
+            harnessId: .codex,
+            harnessSessionId: "codex-1",
+            title: "Child Handoff",
+            cwd: "/tmp/wt/child",
+            worktreeId: "wt-child",
+            worktreePath: "/tmp/wt/child",
+            branch: "feat/child-worktree",
+            status: .idle,
+            runtimeMode: .approvalRequired,
+            interactionMode: .default,
+            origin: .handoff,
+            handoffFromSessionId: "sess-parent",
+            handoffSource: handoffSource,
+            capabilities: TestFixtures.makeCapabilities(),
+            sessionSeq: 1,
+            activeTurnId: nil,
+            queuedTurnCount: 0,
+            pendingRuntimeRequestCount: 0,
+            harnessLoaded: true,
+            createdAt: "2026-12-11T10:00:00Z",
+            updatedAt: "2026-12-11T10:00:00Z",
+            lastActivityAt: "2026-12-11T10:00:00Z"
+        )
+
+        store.applyMachineEvent(KotoEventFrame(
+            channel: "events",
+            event: "session.created",
+            seq: 1,
+            epochId: "epoch-1",
+            timestamp: "2026-12-11T10:00:00Z",
+            payload: try KotoJSONCodec.encodeToObject(KotoSessionCreatedPayload(session: session))
+        ))
+
+        let strategyPayload = KotoSessionStrategyUpdatedPayload(
+            sessionId: "sess-meta",
+            runtimeMode: .autoAcceptEdits,
+            interactionMode: .plan
+        )
+        store.applySessionEvent(KotoEventFrame(
+            channel: "session:sess-meta",
+            event: "session.strategy.updated",
+            seq: 2,
+            epochId: "epoch-1",
+            timestamp: "2026-12-11T10:01:00Z",
+            payload: try KotoJSONCodec.encodeToObject(strategyPayload)
+        ))
+
+        let updated = try #require(store.sessionsById["sess-meta"])
+        #expect(updated.runtimeMode == .autoAcceptEdits)
+        #expect(updated.interactionMode == .plan)
+        #expect(updated.branch == "feat/child-worktree")
+        #expect(updated.worktreeId == "wt-child")
+        #expect(updated.worktreePath == "/tmp/wt/child")
+        #expect(updated.handoffFromSessionId == "sess-parent")
+        #expect(updated.handoffSource == handoffSource)
+    }
+
+    @Test func sessionDeletedEventPurgesStoreCacheDraftsAndPendingRuntimeRequests() throws {
+        let cache = try KotoCacheDatabase(inMemory: true)
+        let store = KotoStore(cache: cache)
+        let session = TestFixtures.makeSession(sessionId: "sess-del", status: .awaitingApproval)
+        let req = TestFixtures.makeRuntimeRequest(requestId: "rr-del", sessionId: "sess-del")
+
+        store.applyDirectorySnapshot(
+            KotoMachineDirectorySnapshot(
+                epochId: "epoch-1",
+                machineSeq: 2,
+                machine: TestFixtures.makeMachineState(epochId: "epoch-1", machineSeq: 2),
+                projects: [TestFixtures.makeProject()],
+                sessions: [session],
+                generatedAt: "2026-12-11T10:00:00Z"
+            ),
+            markSessionDetailsStale: false
+        )
+        store.applySessionSnapshot(
+            KotoSessionSnapshot(
+                epochId: "epoch-1",
+                sessionSeq: 1,
+                session: session,
+                activeTurn: nil,
+                queuedTurns: [],
+                pendingRuntimeRequests: [req],
+                recentEvents: [],
+                draftSnapshot: nil,
+                generatedAt: "2026-12-11T10:00:00Z"
+            )
+        )
+        store.setComposerDraft("unsent draft", for: "sess-del")
+        #expect(store.pendingRuntimeRequestsById["rr-del"] != nil)
+
+        store.applyMachineEvent(KotoEventFrame(
+            channel: "events",
+            event: "session.deleted",
+            seq: 3,
+            epochId: "epoch-1",
+            timestamp: "2026-12-11T10:05:00Z",
+            payload: try KotoJSONCodec.encodeToObject(
+                KotoSessionDeletedPayload(
+                    sessionId: "sess-del",
+                    projectId: "proj-1",
+                    machineId: "machine-local",
+                    removedWorktree: false
+                )
+            )
+        ))
+
+        #expect(store.sessionsById["sess-del"] == nil)
+        #expect(store.sessionDetailsById["sess-del"] == nil)
+        #expect(store.pendingRuntimeRequestsById["rr-del"] == nil)
+        #expect(store.composerDraft(for: "sess-del").isEmpty)
+
+        // Verify persisted GRDB cache also purged session, detail, and draft
+        let rehydrated = KotoStore(cache: cache)
+        #expect(rehydrated.sessionsById["sess-del"] == nil)
+        #expect(rehydrated.sessionDetailsById["sess-del"] == nil)
+        #expect(rehydrated.composerDraft(for: "sess-del").isEmpty)
+    }
+
+    @Test func exclusiveWorktreeOwnershipHelperDistinguishesExclusiveAndSharedSessions() {
+        let store = KotoStore()
+        let wtExclusive = KotoManagedWorktree(
+            worktreeId: "wt-only",
+            projectId: "proj-1",
+            machineId: "machine-local",
+            slug: "feat-only",
+            path: "/tmp/wt/only",
+            branch: "feat/only",
+            status: .active,
+            createdAt: "2026-12-11T10:00:00Z",
+            updatedAt: "2026-12-11T10:00:00Z"
+        )
+        let wtShared = KotoManagedWorktree(
+            worktreeId: "wt-shared",
+            projectId: "proj-1",
+            machineId: "machine-local",
+            slug: "feat-shared",
+            path: "/tmp/wt/shared",
+            branch: "feat/shared",
+            status: .active,
+            createdAt: "2026-12-11T10:00:00Z",
+            updatedAt: "2026-12-11T10:00:00Z"
+        )
+        let s1 = KotoCodingSession(
+            sessionId: "s-only",
+            projectId: "proj-1",
+            machineId: "machine-local",
+            harnessId: .antigravity,
+            title: "Only",
+            cwd: wtExclusive.path,
+            worktreeId: wtExclusive.worktreeId,
+            worktreePath: wtExclusive.path,
+            branch: wtExclusive.branch,
+            status: .idle,
+            runtimeMode: .approvalRequired,
+            interactionMode: .default,
+            origin: .user,
+            capabilities: TestFixtures.makeCapabilities(),
+            sessionSeq: 0,
+            queuedTurnCount: 0,
+            pendingRuntimeRequestCount: 0,
+            harnessLoaded: false,
+            createdAt: "2026-12-11T10:00:00Z",
+            updatedAt: "2026-12-11T10:00:00Z",
+            lastActivityAt: "2026-12-11T10:00:00Z"
+        )
+        let s2 = KotoCodingSession(
+            sessionId: "s-sh-1",
+            projectId: "proj-1",
+            machineId: "machine-local",
+            harnessId: .antigravity,
+            title: "Shared 1",
+            cwd: wtShared.path,
+            worktreeId: wtShared.worktreeId,
+            worktreePath: wtShared.path,
+            branch: wtShared.branch,
+            status: .idle,
+            runtimeMode: .approvalRequired,
+            interactionMode: .default,
+            origin: .user,
+            capabilities: TestFixtures.makeCapabilities(),
+            sessionSeq: 0,
+            queuedTurnCount: 0,
+            pendingRuntimeRequestCount: 0,
+            harnessLoaded: false,
+            createdAt: "2026-12-11T10:00:00Z",
+            updatedAt: "2026-12-11T10:00:00Z",
+            lastActivityAt: "2026-12-11T10:00:00Z"
+        )
+        let s3 = KotoCodingSession(
+            sessionId: "s-sh-2",
+            projectId: "proj-1",
+            machineId: "machine-local",
+            harnessId: .codex,
+            title: "Shared 2",
+            cwd: wtShared.path,
+            worktreeId: wtShared.worktreeId,
+            worktreePath: wtShared.path,
+            branch: wtShared.branch,
+            status: .idle,
+            runtimeMode: .approvalRequired,
+            interactionMode: .default,
+            origin: .user,
+            capabilities: TestFixtures.makeCapabilities(),
+            sessionSeq: 0,
+            queuedTurnCount: 0,
+            pendingRuntimeRequestCount: 0,
+            harnessLoaded: false,
+            createdAt: "2026-12-11T10:00:00Z",
+            updatedAt: "2026-12-11T10:00:00Z",
+            lastActivityAt: "2026-12-11T10:00:00Z"
+        )
+
+        store.applyDirectorySnapshot(
+            KotoMachineDirectorySnapshot(
+                epochId: "epoch-1",
+                machineSeq: 1,
+                machine: TestFixtures.makeMachineState(epochId: "epoch-1", machineSeq: 1),
+                projects: [TestFixtures.makeProject()],
+                sessions: [s1, s2, s3],
+                worktrees: [wtExclusive, wtShared],
+                generatedAt: "2026-12-11T10:00:00Z"
+            ),
+            markSessionDetailsStale: false
+        )
+
+        #expect(store.exclusiveWorktree(forSessionId: "s-only")?.worktreeId == "wt-only")
+        #expect(store.exclusiveWorktree(forSessionId: "s-sh-1") == nil)
+        #expect(store.exclusiveWorktree(forSessionId: "s-sh-2") == nil)
+    }
 }

@@ -24,6 +24,7 @@ private func makeTestSession(
     projectId: String = "proj-1",
     harnessId: KotoHarnessId = .antigravity,
     title: String = "Implement workbench",
+    branch: String? = nil,
     status: KotoCodingSessionStatus = .idle,
     pendingRuntimeRequestCount: Int = 0,
     lastActivityAt: String = "2026-04-10T10:00:00Z"
@@ -35,6 +36,7 @@ private func makeTestSession(
         harnessId: harnessId,
         title: title,
         cwd: "/Users/dev/Koto",
+        branch: branch,
         status: status,
         runtimeMode: .approvalRequired,
         interactionMode: .default,
@@ -106,6 +108,7 @@ private func makeTestSession(
     #expect(KotoHarnessDescriptor.brandImageURL(for: .unknown("custom")) == nil)
 }
 
+@MainActor
 @Test func sidebarGrouperPartitionsAndSortsSessions() {
     let project = makeTestProject(id: "proj-1", name: "Koto")
     let s1 = makeTestSession(
@@ -134,6 +137,12 @@ private func makeTestSession(
         lastActivityAt: "2026-04-10T10:01:00Z"
     )
     let s5 = makeTestSession(
+        id: "s-settled",
+        title: "Settled task",
+        status: .settled,
+        lastActivityAt: "2026-04-10T09:45:00Z"
+    )
+    let s6 = makeTestSession(
         id: "s-archived",
         title: "Done task",
         status: .archived,
@@ -141,7 +150,7 @@ private func makeTestSession(
     )
 
     let sections = KotoSessionSidebarGrouper.sections(
-        sessions: [s4, s5, s2, s3, s1],
+        sessions: [s4, s6, s5, s2, s3, s1],
         projectsById: [project.projectId: project],
         searchQuery: ""
     )
@@ -149,16 +158,17 @@ private func makeTestSession(
     #expect(sections.map(\.group) == [.needsAttention, .inProgress, .completed])
     #expect(sections[0].sessions.map(\.sessionId) == ["s-approval", "s-failed"])
     #expect(sections[1].sessions.map(\.sessionId) == ["s-running", "s-idle"])
-    #expect(sections[2].sessions.map(\.sessionId) == ["s-archived"])
+    #expect(sections[2].sessions.map(\.sessionId) == ["s-settled", "s-archived"])
     #expect(KotoSessionSidebarGroup.completed.isCollapsibleByDefault == true)
     #expect(KotoSessionSidebarGroup.needsAttention.isCollapsibleByDefault == false)
+    #expect(KotoSessionStatusBadge.presentation(for: .settled, pendingRuntimeRequestCount: 0).label == "已完成")
 }
 
-@Test func sidebarGrouperFiltersByTitleProjectAndHarness() {
+@Test func sidebarGrouperFiltersByTitleProjectHarnessAndBranch() {
     let projectA = makeTestProject(id: "p-a", name: "AlphaRepo", rootPath: "/code/alpha")
     let projectB = makeTestProject(id: "p-b", name: "BetaRepo", rootPath: "/code/beta")
-    let sA = makeTestSession(id: "s-a", projectId: "p-a", harnessId: .antigravity, title: "Fix parser")
-    let sB = makeTestSession(id: "s-b", projectId: "p-b", harnessId: .codex, title: "Refactor UI")
+    let sA = makeTestSession(id: "s-a", projectId: "p-a", harnessId: .antigravity, title: "Fix parser", branch: "feat/auth-retry")
+    let sB = makeTestSession(id: "s-b", projectId: "p-b", harnessId: .codex, title: "Refactor UI", branch: "fix/sidebar-scroll")
 
     let byProject = KotoSessionSidebarGrouper.sections(
         sessions: [sA, sB],
@@ -173,6 +183,13 @@ private func makeTestSession(
         searchQuery: "codex"
     )
     #expect(byHarness.flatMap(\.sessions).map(\.sessionId) == ["s-b"])
+
+    let byBranch = KotoSessionSidebarGrouper.sections(
+        sessions: [sA, sB],
+        projectsById: ["p-a": projectA, "p-b": projectB],
+        searchQuery: "auth-retry"
+    )
+    #expect(byBranch.flatMap(\.sessions).map(\.sessionId) == ["s-a"])
 }
 
 @Test func composerGateDisablesWriteWhenOfflineAndRequiresProjectForNewSession() {

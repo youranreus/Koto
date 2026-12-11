@@ -76,6 +76,21 @@ public final class KotoStore {
         sessions.filter { $0.handoffFromSessionId == sessionId }
     }
 
+    /// Returns the active managed Git Worktree exclusively bound to `sessionId`,
+    /// or `nil` if the session is not in a managed worktree or shares it with another session.
+    public func exclusiveWorktree(forSessionId sessionId: String) -> KotoManagedWorktree? {
+        guard let session = sessionsById[sessionId],
+              let worktreeId = session.worktreeId,
+              let worktree = worktreesById[worktreeId],
+              worktree.status == .active else {
+            return nil
+        }
+        let sharedWithAnother = sessionsById.values.contains {
+            $0.sessionId != sessionId && $0.worktreeId == worktreeId
+        }
+        return sharedWithAnother ? nil : worktree
+    }
+
     public var pendingRuntimeRequests: [KotoRuntimeRequest] {
         pendingRuntimeRequestsById.values.sorted { lhs, rhs in
             if lhs.createdAt != rhs.createdAt {
@@ -864,6 +879,76 @@ public final class KotoStore {
         return result.session
     }
 
+    @discardableResult
+    public func settleSession(
+        sessionId: String,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoCodingSession {
+        let router = try requireWritableRouter()
+        let result = try await router.settleSession(
+            KotoSessionSettleParams(sessionId: sessionId),
+            clientActionId: clientActionId
+        )
+        sessionsById[result.session.sessionId] = result.session
+        try? cache?.upsertSession(result.session)
+        return result.session
+    }
+
+    @discardableResult
+    public func reopenSession(
+        sessionId: String,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoCodingSession {
+        let router = try requireWritableRouter()
+        let result = try await router.reopenSession(
+            KotoSessionReopenParams(sessionId: sessionId),
+            clientActionId: clientActionId
+        )
+        sessionsById[result.session.sessionId] = result.session
+        try? cache?.upsertSession(result.session)
+        return result.session
+    }
+
+    @discardableResult
+    public func renameSession(
+        sessionId: String,
+        title: String,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoCodingSession {
+        let router = try requireWritableRouter()
+        let result = try await router.renameSession(
+            KotoSessionRenameParams(sessionId: sessionId, title: title),
+            clientActionId: clientActionId
+        )
+        sessionsById[result.session.sessionId] = result.session
+        try? cache?.upsertSession(result.session)
+        return result.session
+    }
+
+    @discardableResult
+    public func deleteSession(
+        sessionId: String,
+        removeWorktree: Bool = false,
+        forceRemoveWorktree: Bool = false,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoSessionDeleteResult {
+        let router = try requireWritableRouter()
+        let result = try await router.deleteSession(
+            KotoSessionDeleteParams(
+                sessionId: sessionId,
+                removeWorktree: removeWorktree,
+                forceRemoveWorktree: forceRemoveWorktree
+            ),
+            clientActionId: clientActionId
+        )
+        removeSessionLocally(sessionId: sessionId)
+        if result.worktreeRemoved, let removedWorktreeId = result.removedWorktreeId {
+            worktreesById.removeValue(forKey: removedWorktreeId)
+            try? cache?.deleteWorktree(worktreeId: removedWorktreeId)
+        }
+        return result
+    }
+
     /// Responds to a pending RuntimeRequest via Machine atomic CAS (First-Response-Wins).
     ///
     /// - Does NOT optimistically remove the card before the Machine responds.
@@ -1018,6 +1103,14 @@ public final class KotoStore {
             if let payload = try? KotoJSONCodec.decode(KotoSessionUpdatedPayload.self, from: frame.payload) {
                 sessionsById[payload.session.sessionId] = payload.session
                 try? cache?.upsertSession(payload.session)
+            }
+        case .sessionDeleted:
+            if let payload = try? KotoJSONCodec.decode(KotoSessionDeletedPayload.self, from: frame.payload) {
+                removeSessionLocally(sessionId: payload.sessionId)
+                if payload.removedWorktree == true, let worktreeId = payload.worktreeId {
+                    worktreesById.removeValue(forKey: worktreeId)
+                    try? cache?.deleteWorktree(worktreeId: worktreeId)
+                }
             }
         case .syncResyncRequired, .unknown:
             break
@@ -1669,10 +1762,15 @@ public final class KotoStore {
                     harnessSessionId: existing.harnessSessionId,
                     title: existing.title,
                     cwd: existing.cwd,
+                    worktreeId: existing.worktreeId,
+                    worktreePath: existing.worktreePath,
+                    branch: existing.branch,
                     status: existing.status,
                     runtimeMode: payload.runtimeMode,
                     interactionMode: payload.interactionMode,
                     origin: existing.origin,
+                    handoffFromSessionId: existing.handoffFromSessionId,
+                    handoffSource: existing.handoffSource,
                     capabilities: existing.capabilities,
                     sessionSeq: max(existing.sessionSeq, frame.seq),
                     activeTurnId: existing.activeTurnId,
@@ -1750,6 +1848,17 @@ public final class KotoStore {
             sessionDetailsById[sessionId] = detail
             try? cache?.saveSessionDetail(detail)
         }
+    }
+
+    private func removeSessionLocally(sessionId: String) {
+        activeSubscribedSessionIds.remove(sessionId)
+        sessionResyncInFlight.remove(sessionId)
+        sessionsById.removeValue(forKey: sessionId)
+        sessionDetailsById.removeValue(forKey: sessionId)
+        diffSummariesBySessionId.removeValue(forKey: sessionId)
+        composerDrafts.removeValue(forKey: sessionId)
+        rebuildPendingRuntimeRequestsIndex()
+        try? cache?.deleteSession(sessionId: sessionId)
     }
 
     private func rebuildPendingRuntimeRequestsIndex() {

@@ -495,6 +495,40 @@ public actor ConnectionRouter {
         try await sendRequest(method: "session.strategy.update", params: params, clientActionId: clientActionId)
     }
 
+    public func settleSession(
+        _ params: KotoSessionSettleParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoSessionSettleResult {
+        try await sendRequest(method: "session.settle", params: params, clientActionId: clientActionId)
+    }
+
+    public func reopenSession(
+        _ params: KotoSessionReopenParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoSessionReopenResult {
+        try await sendRequest(method: "session.reopen", params: params, clientActionId: clientActionId)
+    }
+
+    public func renameSession(
+        _ params: KotoSessionRenameParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoSessionRenameResult {
+        try await sendRequest(method: "session.rename", params: params, clientActionId: clientActionId)
+    }
+
+    public func deleteSession(
+        _ params: KotoSessionDeleteParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoSessionDeleteResult {
+        let timeout: Duration? = params.removeWorktree == true ? configuration.worktreeRPCTimeout : nil
+        return try await sendRequest(
+            method: "session.delete",
+            params: params,
+            clientActionId: clientActionId,
+            timeout: timeout
+        )
+    }
+
     public func listRuntimeRequests(
         _ params: KotoSessionRuntimeRequestListParams = KotoSessionRuntimeRequestListParams()
     ) async throws -> KotoSessionRuntimeRequestListResult {

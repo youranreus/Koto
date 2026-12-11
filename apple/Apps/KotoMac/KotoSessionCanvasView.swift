@@ -8,6 +8,7 @@ import SwiftUI
 /// Liquid Glass is strictly reserved for the top-left floating header capsule and bottom floating composer.
 struct KotoSessionCanvasView: View {
     @Bindable var model: KotoMacWorkbenchModel
+    @FocusState private var isTopbarTitleFocused: Bool
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -46,6 +47,7 @@ struct KotoSessionCanvasView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: model.store.lastNotice)
+        .animation(.easeInOut(duration: 0.2), value: model.settledUndoToast)
         .animation(.spring(response: 0.26, dampingFraction: 0.86), value: model.isProjectInfoPopoverOpen)
         .onChange(of: model.store.connectionState.isConnected) { wasConnected, isConnected in
             if !wasConnected && isConnected {
@@ -53,17 +55,57 @@ struct KotoSessionCanvasView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            HStack {
-                Spacer(minLength: 0)
-                KotoFloatingComposerView(model: model)
-                Spacer(minLength: 0)
+            VStack(spacing: KotoDesignTokens.Spacing.sm) {
+                if let toast = model.settledUndoToast {
+                    settledUndoToastView(toast)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+
+                HStack {
+                    Spacer(minLength: 0)
+                    KotoFloatingComposerView(model: model)
+                    Spacer(minLength: 0)
+                }
             }
             .padding(.horizontal, KotoDesignTokens.Spacing.xl)
             .padding(.bottom, KotoDesignTokens.Spacing.lg)
             .padding(.top, KotoDesignTokens.Spacing.xs)
         }
-        .sheet(isPresented: $model.isHandoffSheetPresented) {
+        .sheet(isPresented: $model.isHandoffSheetPresented, onDismiss: {
+            model.handoffSourceSessionId = nil
+        }) {
             KotoHandoffSheetView(model: model)
+        }
+        .sheet(item: $model.pendingSessionDeletion) { pending in
+            KotoDeleteSessionConfirmationSheet(
+                pending: pending,
+                shouldRemoveWorktree: $model.deleteShouldRemoveWorktree,
+                isDeleting: model.isDeletingSession,
+                onCancel: {
+                    model.cancelDeleteSession()
+                },
+                onConfirm: {
+                    model.confirmDeleteSession()
+                }
+            )
+        }
+        .alert(
+            "受管 Worktree 存在未提交改动",
+            isPresented: Binding(
+                get: { model.pendingDirtyWorktreeSessionDelete != nil },
+                set: { if !$0 { model.pendingDirtyWorktreeSessionDelete = nil } }
+            ),
+            presenting: model.pendingDirtyWorktreeSessionDelete
+        ) { _ in
+            Button("取消", role: .cancel) {
+                model.pendingDirtyWorktreeSessionDelete = nil
+            }
+            Button("强制删除并回收 Worktree", role: .destructive) {
+                model.confirmForceDeleteWithDirtyWorktree()
+            }
+        } message: { dirty in
+            let summary = dirty.conflict.dirtySummary.isEmpty ? "" : "\n\n\(dirty.conflict.dirtySummary)"
+            Text("分支 \(dirty.conflict.branch) 上有 \(dirty.conflict.changedFilesCount) 处未提交变更，继续操作将永久删除该会话并丢弃未提交工作区内容。\(summary)")
         }
         .sheet(
             item: Binding(
@@ -145,10 +187,51 @@ struct KotoSessionCanvasView: View {
                 .font(KotoDesignTokens.Typography.headerCapsuleSubtitle)
                 .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
 
-            Text(headerSessionTitle)
-                .font(KotoDesignTokens.Typography.headerCapsuleTitle)
-                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                .lineLimit(1)
+            if let session = model.selectedSession, model.isRenamingTopbarTitle {
+                TextField("输入会话标题", text: $model.renameDraftTitle)
+                    .textFieldStyle(.plain)
+                    .font(KotoDesignTokens.Typography.headerCapsuleTitle)
+                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                    .focused($isTopbarTitleFocused)
+                    .frame(minWidth: 140, idealWidth: 220, maxWidth: 320)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
+                            .fill(KotoDesignTokens.Colors.canvasBackground)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
+                            .strokeBorder(KotoDesignTokens.accentColor.opacity(0.75), lineWidth: 1)
+                    )
+                    .onSubmit {
+                        model.commitRename(forSessionId: session.sessionId)
+                    }
+                    .onExitCommand {
+                        model.cancelRename()
+                    }
+                    .onAppear {
+                        isTopbarTitleFocused = true
+                    }
+                    .onChange(of: isTopbarTitleFocused) { wasFocused, isFocused in
+                        if wasFocused && !isFocused && model.isRenamingTopbarTitle {
+                            model.commitRename(forSessionId: session.sessionId)
+                        }
+                    }
+            } else {
+                Text(headerSessionTitle)
+                    .font(KotoDesignTokens.Typography.headerCapsuleTitle)
+                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                    .lineLimit(1)
+                    .onTapGesture(count: 2) {
+                        model.beginTopbarRename()
+                    }
+                    .help(
+                        model.selectedSession != nil && !model.store.isReadOnly
+                            ? "双击重命名会话"
+                            : headerSessionTitle
+                    )
+            }
 
             if model.store.isReadOnly {
                 HStack(spacing: 4) {
@@ -341,6 +424,50 @@ struct KotoSessionCanvasView: View {
             .kotoPointerCursor()
             .help("查看并跳转到从此会话衍生的下游 Handoff 会话")
         }
+    }
+
+    private func settledUndoToastView(_ toast: SettledUndoToast) -> some View {
+        HStack(spacing: KotoDesignTokens.Spacing.sm) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(KotoDesignTokens.Colors.statusOnline)
+
+            Text("已将「\(toast.sessionTitle)」设为完成")
+                .font(KotoDesignTokens.Typography.caption)
+                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                .lineLimit(1)
+
+            Button {
+                model.undoLastSettle()
+            } label: {
+                Text("撤销")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(KotoDesignTokens.accentColor)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(
+                        Capsule()
+                            .fill(KotoDesignTokens.accentColor.opacity(0.12))
+                    )
+            }
+            .buttonStyle(.plain)
+            .kotoPointerCursor()
+            .help("重新打开该会话")
+
+            Button {
+                model.dismissSettledUndoToast()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+            }
+            .buttonStyle(.plain)
+            .kotoPointerCursor()
+            .help("关闭提示")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .kotoFloatingControlGlass(interactive: true)
     }
 
     private func transientNoticeToast(_ notice: TransientNotice) -> some View {
@@ -792,6 +919,108 @@ struct KotoSessionCanvasView: View {
 private struct AttachmentPreviewSheetItem: Identifiable {
     let attachment: KotoAttachmentMetadata
     var id: String { attachment.attachmentId }
+}
+
+private struct KotoDeleteSessionConfirmationSheet: View {
+    let pending: PendingSessionDeletion
+    @Binding var shouldRemoveWorktree: Bool
+    let isDeleting: Bool
+    let onCancel: () -> Void
+    let onConfirm: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.lg) {
+            HStack(alignment: .top, spacing: KotoDesignTokens.Spacing.md) {
+                Image(systemName: "trash.circle.fill")
+                    .font(.system(size: 28, weight: .medium))
+                    .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+
+                VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.xs) {
+                    Text("永久删除会话")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+
+                    Text("确定要永久删除「\(pending.title)」吗？该会话的消息转录、回合与审批记录将被彻底删除且无法恢复。")
+                        .font(KotoDesignTokens.Typography.bodyCompact)
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if pending.isRunningOrPendingApproval {
+                HStack(alignment: .top, spacing: KotoDesignTokens.Spacing.sm) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                        .padding(.top, 1)
+                    Text("该会话正在运行中或存在待审批请求，确认删除后将强制中止当前回合与关联进程。")
+                        .font(KotoDesignTokens.Typography.caption)
+                        .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(KotoDesignTokens.Spacing.md)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                        .fill(KotoDesignTokens.Colors.statusAttention.opacity(0.12))
+                )
+            }
+
+            if let worktree = pending.exclusiveWorktree {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(isOn: $shouldRemoveWorktree) {
+                        Text("同时回收受管 Worktree（\(worktree.branch)）")
+                            .font(KotoDesignTokens.Typography.bodyCompact)
+                            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                    }
+                    .toggleStyle(.checkbox)
+
+                    Text(worktree.path)
+                        .font(KotoDesignTokens.Typography.monoCaption)
+                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .padding(.leading, 20)
+                }
+                .padding(KotoDesignTokens.Spacing.md)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                        .fill(KotoDesignTokens.Colors.surfaceSubtle)
+                )
+            }
+
+            HStack {
+                Spacer(minLength: 0)
+                Button("取消", role: .cancel) {
+                    onCancel()
+                }
+                .keyboardShortcut(.cancelAction)
+                .disabled(isDeleting)
+
+                Button(role: .destructive) {
+                    onConfirm()
+                } label: {
+                    if isDeleting {
+                        HStack(spacing: 6) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("正在删除…")
+                        }
+                    } else {
+                        Text("永久删除")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(KotoDesignTokens.Colors.statusDanger)
+                .keyboardShortcut(.defaultAction)
+                .disabled(isDeleting)
+            }
+        }
+        .padding(KotoDesignTokens.Spacing.xl)
+        .frame(width: 440)
+        .background(KotoDesignTokens.Colors.canvasBackground)
+    }
 }
 
 private struct KotoAttachmentPreviewSheet: View {

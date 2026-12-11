@@ -234,6 +234,17 @@ export class AcpJsonRpcClient {
   }
 
   private writeLine(payload: unknown, onError?: (err: Error) => void): void {
+    if (
+      this.closing ||
+      this.exited ||
+      this.child.stdin.destroyed ||
+      this.child.stdin.writableEnded
+    ) {
+      if (onError) {
+        onError(new Error("ACP process stdin is closed"));
+      }
+      return;
+    }
     const serialized = `${JSON.stringify(payload)}\n`;
     try {
       this.child.stdin.write(serialized, "utf8", (err) => {

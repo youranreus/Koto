@@ -18,24 +18,36 @@ import {
   type SessionCancelResult,
   type SessionCreateParams,
   type SessionCreateResult,
+  type SessionDeleteParams,
+  type SessionDeleteResult,
   type SessionEventType,
   type SessionHandoffParams,
   type SessionHandoffResult,
   type SessionOrigin,
   type SessionPromptParams,
   type SessionPromptResult,
+  type SessionRenameParams,
+  type SessionRenameResult,
+  type SessionReopenParams,
+  type SessionReopenResult,
   type SessionRuntimeRequestRespondParams,
   type SessionRuntimeRequestRespondResult,
+  type SessionSettleParams,
+  type SessionSettleResult,
   type SessionSnapshot,
   type SessionStrategyUpdateParams,
   type SessionStrategyUpdateResult,
   type SessionTurn,
   sessionCancelResultSchema,
   sessionCreateResultSchema,
+  sessionDeleteResultSchema,
   sessionDiffUpdatedPayloadSchema,
   sessionHandoffResultSchema,
   sessionPlanUpdatedPayloadSchema,
   sessionPromptResultSchema,
+  sessionRenameResultSchema,
+  sessionReopenResultSchema,
+  sessionSettleResultSchema,
   sessionSnapshotSchema,
   sessionStrategyUpdateResultSchema,
   sessionTelemetryUpdatedPayloadSchema,
@@ -61,6 +73,7 @@ import {
   DEFAULT_STREAM_THROTTLE_MAX_BYTES,
   StreamChunkThrottler,
 } from "./harness/stream-throttler.ts";
+import { extractAutoSessionTitle, formatDefaultSessionTitle } from "./session-title.ts";
 import type { MachineStore } from "./store.ts";
 import type { WorktreeManager } from "./worktree-manager.ts";
 
@@ -81,6 +94,8 @@ export interface SessionManagerOptions {
   readonly onMachineEvent: (event: EventFrame) => void;
   readonly onSessionEvent: (sessionId: string, event: EventFrame) => void;
   readonly onSessionEphemeral: (sessionId: string, frame: EphemeralFrame) => void;
+  readonly closeSessionPtys?: (sessionId: string) => Promise<void>;
+  readonly onSessionDeleted?: (sessionId: string) => void;
   readonly onPermissionRequest?: (
     sessionId: string,
     turnId: string,
@@ -237,6 +252,8 @@ export class SessionManager {
   private readonly onMachineEvent: (event: EventFrame) => void;
   private readonly onSessionEvent: (sessionId: string, event: EventFrame) => void;
   private readonly onSessionEphemeral: (sessionId: string, frame: EphemeralFrame) => void;
+  private readonly closeSessionPtys: SessionManagerOptions["closeSessionPtys"];
+  private readonly onSessionDeleted: SessionManagerOptions["onSessionDeleted"];
   private readonly onPermissionRequest?: SessionManagerOptions["onPermissionRequest"];
 
   private readonly activeDrafts = new Map<string, ActiveTurnDraft>();
@@ -263,6 +280,8 @@ export class SessionManager {
     this.onMachineEvent = options.onMachineEvent;
     this.onSessionEvent = options.onSessionEvent;
     this.onSessionEphemeral = options.onSessionEphemeral;
+    this.closeSessionPtys = options.closeSessionPtys;
+    this.onSessionDeleted = options.onSessionDeleted;
     this.onPermissionRequest = options.onPermissionRequest;
   }
 
@@ -324,7 +343,11 @@ export class SessionManager {
       | "session.handoff"
       | "session.prompt"
       | "session.cancel"
-      | "session.strategy.update",
+      | "session.strategy.update"
+      | "session.settle"
+      | "session.reopen"
+      | "session.delete"
+      | "session.rename",
     clientActionId: string | undefined,
     parseCached: (cached: unknown) => T,
     execute: () => Promise<T>,
@@ -551,7 +574,17 @@ export class SessionManager {
       ...(params.createWorktree !== undefined ? { createWorktree: params.createWorktree } : {}),
     });
 
-    const title = params.title?.trim() || `${project.name} (${harnessId})`;
+    const explicitTitle = params.title?.trim();
+    const autoTitle =
+      explicitTitle === undefined || explicitTitle.length === 0
+        ? params.prompt !== undefined
+          ? extractAutoSessionTitle(params.prompt)
+          : undefined
+        : undefined;
+    const title =
+      explicitTitle !== undefined && explicitTitle.length > 0
+        ? explicitTitle
+        : (autoTitle ?? formatDefaultSessionTitle(project.name, harnessId));
     const initialCapabilities = adapter.getDefaultCapabilities();
 
     const created = this.store.createSession({
@@ -1045,6 +1078,20 @@ export class SessionManager {
       this.activeDrafts.has(session.sessionId) ||
       latestSessionAfterWait?.activeTurnId !== undefined;
 
+    // Deterministically auto-title a newly created session on its first message if it still has the default title
+    let autoTitle: string | undefined;
+    const currentSessionForTitle = latestSessionAfterWait ?? session;
+    if (this.store.countTurnsForSession(session.sessionId) === 0) {
+      const project = this.store.getProject(currentSessionForTitle.projectId);
+      const defaultTitle =
+        project !== undefined
+          ? formatDefaultSessionTitle(project.name, currentSessionForTitle.harnessId)
+          : undefined;
+      if (defaultTitle !== undefined && currentSessionForTitle.title === defaultTitle) {
+        autoTitle = extractAutoSessionTitle(params.prompt);
+      }
+    }
+
     const outcome = this.store.enqueueSessionTurn({
       sessionId: session.sessionId,
       prompt: params.prompt,
@@ -1052,6 +1099,7 @@ export class SessionManager {
       runtimeMode,
       interactionMode,
       queued: shouldQueue,
+      ...(autoTitle !== undefined ? { autoTitle } : {}),
       ...(clientActionId !== undefined ? { clientActionId } : {}),
     });
 
@@ -1263,6 +1311,343 @@ export class SessionManager {
         return result;
       },
     );
+  }
+
+  async settleSession(
+    params: SessionSettleParams,
+    clientActionId?: string,
+  ): Promise<SessionSettleResult> {
+    return this.runWithClientActionIdempotency(
+      "session.settle",
+      clientActionId,
+      (cached) => sessionSettleResultSchema.parse(cached),
+      () => this.executeSettleSession(params, clientActionId),
+    );
+  }
+
+  private async executeSettleSession(
+    params: SessionSettleParams,
+    clientActionId?: string,
+  ): Promise<SessionSettleResult> {
+    const session = this.store.getSession(params.sessionId);
+    if (session === undefined) {
+      throw new KotoTransportError(
+        createKotoError("not_found", `Coding Session "${params.sessionId}" not found`, false, {
+          sessionId: params.sessionId,
+        }),
+      );
+    }
+
+    const pendingRequests = this.store.listRuntimeRequests({
+      sessionId: session.sessionId,
+      status: "pending",
+    });
+    if (
+      session.status === "awaiting_approval" ||
+      session.pendingRuntimeRequestCount > 0 ||
+      pendingRequests.length > 0
+    ) {
+      throw new KotoTransportError(
+        createKotoError(
+          "conflict",
+          "Cannot settle a Coding Session with pending Runtime Requests; resolve approvals first",
+          false,
+          {
+            reason: "pending_runtime_request",
+            sessionId: session.sessionId,
+            pendingRuntimeRequestCount: Math.max(
+              session.pendingRuntimeRequestCount,
+              pendingRequests.length,
+            ),
+          },
+        ),
+      );
+    }
+
+    const queuedTurns = this.store.listQueuedTurns(session.sessionId);
+    if (
+      session.status === "running" ||
+      this.activeDrafts.has(session.sessionId) ||
+      session.activeTurnId !== undefined ||
+      session.queuedTurnCount > 0 ||
+      queuedTurns.length > 0
+    ) {
+      throw new KotoTransportError(
+        createKotoError(
+          "conflict",
+          "Cannot settle a running Coding Session; cancel or wait for active turns to finish first",
+          false,
+          {
+            reason: "session_running",
+            sessionId: session.sessionId,
+            status: session.status,
+          },
+        ),
+      );
+    }
+
+    // Unload idle harness subprocess and close any local PTYs bound to this session
+    await this.unloadIdleSession(session.sessionId, "session_settled");
+    await this.closeSessionPtys?.(session.sessionId);
+
+    let current = this.store.getSession(session.sessionId) ?? session;
+    if (current.status !== "settled" || current.harnessLoaded) {
+      const updated = this.store.updateSession(
+        session.sessionId,
+        {
+          status: "settled",
+          harnessLoaded: false,
+        },
+        { emitMachineEvent: true },
+      );
+      current = updated.session;
+      if (updated.machineEvent !== undefined) {
+        this.onMachineEvent(updated.machineEvent);
+      }
+    }
+
+    const result = sessionSettleResultSchema.parse({
+      session: current,
+      epochId: this.store.getEpochId(),
+      machineSeq: this.store.getLatestSeq(),
+      sessionSeq: current.sessionSeq,
+    });
+    if (clientActionId !== undefined) {
+      this.store.saveClientAction(clientActionId, "session.settle", result);
+    }
+    return result;
+  }
+
+  async reopenSession(
+    params: SessionReopenParams,
+    clientActionId?: string,
+  ): Promise<SessionReopenResult> {
+    return this.runWithClientActionIdempotency(
+      "session.reopen",
+      clientActionId,
+      (cached) => sessionReopenResultSchema.parse(cached),
+      async () => {
+        const session = this.store.getSession(params.sessionId);
+        if (session === undefined) {
+          throw new KotoTransportError(
+            createKotoError("not_found", `Coding Session "${params.sessionId}" not found`, false, {
+              sessionId: params.sessionId,
+            }),
+          );
+        }
+
+        let current = session;
+        if (session.status === "settled" || session.status === "archived") {
+          const updated = this.store.updateSession(
+            session.sessionId,
+            { status: "idle" },
+            { emitMachineEvent: true },
+          );
+          current = updated.session;
+          if (updated.machineEvent !== undefined) {
+            this.onMachineEvent(updated.machineEvent);
+          }
+        }
+
+        const result = sessionReopenResultSchema.parse({
+          session: current,
+          epochId: this.store.getEpochId(),
+          machineSeq: this.store.getLatestSeq(),
+          sessionSeq: current.sessionSeq,
+        });
+        if (clientActionId !== undefined) {
+          this.store.saveClientAction(clientActionId, "session.reopen", result);
+        }
+        return result;
+      },
+    );
+  }
+
+  async renameSession(
+    params: SessionRenameParams,
+    clientActionId?: string,
+  ): Promise<SessionRenameResult> {
+    return this.runWithClientActionIdempotency(
+      "session.rename",
+      clientActionId,
+      (cached) => sessionRenameResultSchema.parse(cached),
+      async () => {
+        const trimmedTitle = params.title.trim();
+        if (trimmedTitle.length === 0) {
+          throw new KotoTransportError(
+            createKotoError("invalid_request", "Session title must not be empty", false, {
+              sessionId: params.sessionId,
+            }),
+          );
+        }
+
+        const existing = this.store.getSession(params.sessionId);
+        if (existing === undefined) {
+          throw new KotoTransportError(
+            createKotoError("not_found", `Coding Session "${params.sessionId}" not found`, false, {
+              sessionId: params.sessionId,
+            }),
+          );
+        }
+
+        const updated = this.store.updateSession(
+          existing.sessionId,
+          { title: trimmedTitle },
+          { emitMachineEvent: true },
+        );
+        if (updated.machineEvent !== undefined) {
+          this.onMachineEvent(updated.machineEvent);
+        }
+
+        const result = sessionRenameResultSchema.parse({
+          session: updated.session,
+          epochId: this.store.getEpochId(),
+          machineSeq: this.store.getLatestSeq(),
+          sessionSeq: updated.session.sessionSeq,
+        });
+        if (clientActionId !== undefined) {
+          this.store.saveClientAction(clientActionId, "session.rename", result);
+        }
+        return result;
+      },
+    );
+  }
+
+  async deleteSession(
+    params: SessionDeleteParams,
+    clientActionId?: string,
+  ): Promise<SessionDeleteResult> {
+    return this.runWithClientActionIdempotency(
+      "session.delete",
+      clientActionId,
+      (cached) => sessionDeleteResultSchema.parse(cached),
+      () => this.executeDeleteSession(params, clientActionId),
+    );
+  }
+
+  private async executeDeleteSession(
+    params: SessionDeleteParams,
+    clientActionId?: string,
+  ): Promise<SessionDeleteResult> {
+    const session = this.store.getSession(params.sessionId);
+    if (session === undefined) {
+      throw new KotoTransportError(
+        createKotoError("not_found", `Coding Session "${params.sessionId}" not found`, false, {
+          sessionId: params.sessionId,
+        }),
+      );
+    }
+
+    // Check if the session exclusively owns an active managed Git Worktree
+    let exclusiveWorktreeId: string | undefined;
+    if (
+      params.removeWorktree === true &&
+      session.worktreeId !== undefined &&
+      this.worktrees !== undefined
+    ) {
+      const worktree = this.store.getWorktree(session.worktreeId);
+      if (worktree !== undefined && worktree.status === "active") {
+        const boundSessions = this.store.listSessionsByWorktree(worktree.worktreeId);
+        const otherSessions = boundSessions.filter((s) => s.sessionId !== session.sessionId);
+        if (otherSessions.length === 0) {
+          exclusiveWorktreeId = worktree.worktreeId;
+          // Fast dirty pre-check before aborting a running session or deleting anything
+          if (params.forceRemoveWorktree !== true) {
+            const dirtyCheck = await this.worktrees.inspectWorktreeDirty(worktree.path);
+            if (dirtyCheck.isDirty) {
+              throw new KotoTransportError(
+                createKotoError(
+                  "conflict",
+                  `Managed Worktree "${worktree.slug}" has ${dirtyCheck.changedFilesCount} uncommitted change(s); confirm force removal to proceed`,
+                  false,
+                  {
+                    reason: "worktree_dirty",
+                    worktreeId: worktree.worktreeId,
+                    path: worktree.path,
+                    branch: worktree.branch,
+                    changedFilesCount: dirtyCheck.changedFilesCount,
+                    dirtySummary: dirtyCheck.dirtySummary,
+                  },
+                ),
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // Force-abort any running turn, pending runtime requests, harness subprocess, and bound PTYs
+    this.clearIdleTimer(session.sessionId);
+
+    for (const [reqId, waiter] of [...this.pendingRuntimeRequests.entries()]) {
+      if (waiter.sessionId === session.sessionId) {
+        this.pendingRuntimeRequests.delete(reqId);
+        waiter.resolve({ outcome: "cancelled" });
+      }
+    }
+
+    const rulePrefix = `${session.sessionId}:`;
+    for (const key of [...this.sessionApprovedRules]) {
+      if (key.startsWith(rulePrefix)) {
+        this.sessionApprovedRules.delete(key);
+      }
+    }
+
+    const activeDraft = this.activeDrafts.get(session.sessionId);
+    if (activeDraft !== undefined) {
+      activeDraft.cancelled = true;
+      activeDraft.throttler.dispose();
+      this.activeDrafts.delete(session.sessionId);
+      activeDraft.resolveDispatchReady();
+    }
+
+    const adapter = this.adapters.get(session.harnessId);
+    if (adapter !== undefined) {
+      if (activeDraft !== undefined && session.harnessSessionId !== undefined) {
+        await adapter.cancel(session.sessionId, session.harnessSessionId).catch(() => {});
+      }
+      if (adapter.isSessionLoaded(session.sessionId)) {
+        await adapter.unloadSession(session.sessionId).catch(() => {});
+      }
+    }
+
+    await this.closeSessionPtys?.(session.sessionId);
+
+    // Reclaim exclusive managed worktree (reusing WorktreeManager dirty check & prune logic) BEFORE deleting DB rows
+    let removedWorktreeId: string | undefined;
+    if (exclusiveWorktreeId !== undefined && this.worktrees !== undefined) {
+      await this.worktrees.removeWorktree(
+        {
+          worktreeId: exclusiveWorktreeId,
+          force: params.forceRemoveWorktree === true,
+        },
+        undefined,
+        { excludeSessionId: session.sessionId },
+      );
+      removedWorktreeId = exclusiveWorktreeId;
+    }
+
+    const outcome = this.store.deleteSession({
+      sessionId: session.sessionId,
+      ...(removedWorktreeId !== undefined ? { removedWorktreeId } : {}),
+      ...(clientActionId !== undefined ? { clientActionId } : {}),
+    });
+
+    this.onSessionDeleted?.(session.sessionId);
+    if (!outcome.deduplicated && outcome.event !== undefined) {
+      this.onMachineEvent(outcome.event);
+    }
+
+    return sessionDeleteResultSchema.parse({
+      sessionId: outcome.sessionId,
+      deleted: true,
+      worktreeRemoved: outcome.worktreeRemoved,
+      ...(outcome.removedWorktreeId !== undefined
+        ? { removedWorktreeId: outcome.removedWorktreeId }
+        : {}),
+      epochId: outcome.epochId,
+      machineSeq: outcome.machineSeq,
+    });
   }
 
   respondRuntimeRequest(
@@ -1817,6 +2202,10 @@ export class SessionManager {
       }
 
       session = await this.ensureHarnessLoaded(session);
+      if (this.activeDrafts.get(session.sessionId) !== draft) {
+        draft.resolveDispatchReady();
+        return;
+      }
       if (session.harnessSessionId === undefined) {
         throw new Error("Harness session ID is missing after load/resume");
       }
@@ -1852,18 +2241,23 @@ export class SessionManager {
         },
         {
           onTextDelta: (delta) => {
+            if (this.activeDrafts.get(session.sessionId) !== draft) return;
             draft.throttler.push("text", delta);
           },
           onThinkingDelta: (delta) => {
+            if (this.activeDrafts.get(session.sessionId) !== draft) return;
             draft.throttler.push("thinking", delta);
           },
           onToolCall: (toolCall) => {
+            if (this.activeDrafts.get(session.sessionId) !== draft) return;
             this.handleToolCallEvent(draft, toolCall, false);
           },
           onToolCallUpdate: (toolCall) => {
+            if (this.activeDrafts.get(session.sessionId) !== draft) return;
             this.handleToolCallEvent(draft, toolCall, true);
           },
           onPlanUpdate: (update) => {
+            if (this.activeDrafts.get(session.sessionId) !== draft) return;
             this.emitValidatedSessionEvent(
               session.sessionId,
               "session.plan.updated",
@@ -1878,6 +2272,7 @@ export class SessionManager {
             );
           },
           onDiffUpdate: (update) => {
+            if (this.activeDrafts.get(session.sessionId) !== draft) return;
             this.emitValidatedSessionEvent(
               session.sessionId,
               "session.diff.updated",
@@ -1894,6 +2289,7 @@ export class SessionManager {
             );
           },
           onTelemetryUpdate: (update) => {
+            if (this.activeDrafts.get(session.sessionId) !== draft) return;
             this.emitValidatedSessionEvent(
               session.sessionId,
               "session.telemetry.updated",
@@ -1907,10 +2303,14 @@ export class SessionManager {
               },
             );
           },
-          onPermissionRequest: (req) =>
-            permissionHandler !== undefined
+          onPermissionRequest: (req) => {
+            if (this.activeDrafts.get(session.sessionId) !== draft) {
+              return Promise.resolve({ outcome: "cancelled" });
+            }
+            return permissionHandler !== undefined
               ? permissionHandler(session.sessionId, turn.turnId, req)
-              : this.handleHarnessRuntimeRequest(session.sessionId, turn.turnId, req),
+              : this.handleHarnessRuntimeRequest(session.sessionId, turn.turnId, req);
+          },
         },
       );
       draft.resolveDispatchReady();

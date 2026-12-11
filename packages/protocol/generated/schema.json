@@ -264,6 +264,7 @@
         "awaiting_approval",
         "interrupted",
         "failed",
+        "settled",
         "archived"
       ],
       "type": "string"
@@ -1122,6 +1123,7 @@
         "machine.status_changed",
         "session.created",
         "session.updated",
+        "session.deleted",
         "sync.resync_required"
       ],
       "type": "string"
@@ -2735,6 +2737,94 @@
       ],
       "type": "object"
     },
+    "SessionDeleteParams": {
+      "$id": "#/$defs/SessionDeleteParams",
+      "additionalProperties": false,
+      "properties": {
+        "forceRemoveWorktree": {
+          "type": "boolean"
+        },
+        "removeWorktree": {
+          "type": "boolean"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "SessionDeleteResult": {
+      "$id": "#/$defs/SessionDeleteResult",
+      "additionalProperties": false,
+      "properties": {
+        "deleted": {
+          "type": "boolean"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "removedWorktreeId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "worktreeRemoved": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "sessionId",
+        "deleted",
+        "worktreeRemoved",
+        "epochId",
+        "machineSeq"
+      ],
+      "type": "object"
+    },
+    "SessionDeletedPayload": {
+      "$id": "#/$defs/SessionDeletedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "removedWorktree": {
+          "type": "boolean"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "worktreeId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "projectId",
+        "machineId"
+      ],
+      "type": "object"
+    },
     "SessionDiffFileSummary": {
       "$id": "#/$defs/SessionDiffFileSummary",
       "additionalProperties": false,
@@ -3650,6 +3740,99 @@
       ],
       "type": "object"
     },
+    "SessionRenameParams": {
+      "$id": "#/$defs/SessionRenameParams",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "title"
+      ],
+      "type": "object"
+    },
+    "SessionRenameResult": {
+      "$id": "#/$defs/SessionRenameResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/$defs/CodingSession"
+        },
+        "sessionSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "session",
+        "epochId",
+        "machineSeq",
+        "sessionSeq"
+      ],
+      "type": "object"
+    },
+    "SessionReopenParams": {
+      "$id": "#/$defs/SessionReopenParams",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "SessionReopenResult": {
+      "$id": "#/$defs/SessionReopenResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/$defs/CodingSession"
+        },
+        "sessionSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "session",
+        "epochId",
+        "machineSeq",
+        "sessionSeq"
+      ],
+      "type": "object"
+    },
     "SessionResyncRequiredPayload": {
       "$id": "#/$defs/SessionResyncRequiredPayload",
       "additionalProperties": false,
@@ -3829,6 +4012,50 @@
         "sessionId",
         "request",
         "epochId",
+        "sessionSeq"
+      ],
+      "type": "object"
+    },
+    "SessionSettleParams": {
+      "$id": "#/$defs/SessionSettleParams",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "SessionSettleResult": {
+      "$id": "#/$defs/SessionSettleResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/$defs/CodingSession"
+        },
+        "sessionSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "session",
+        "epochId",
+        "machineSeq",
         "sessionSeq"
       ],
       "type": "object"

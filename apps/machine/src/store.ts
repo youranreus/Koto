@@ -306,7 +306,19 @@ export interface EnqueueSessionTurnInput {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: InteractionMode;
   readonly queued: boolean;
+  readonly autoTitle?: string;
   readonly clientActionId?: string;
+}
+
+export interface DeleteCodingSessionOutcome {
+  readonly sessionId: string;
+  readonly projectId: string;
+  readonly worktreeRemoved: boolean;
+  readonly removedWorktreeId?: string;
+  readonly epochId: string;
+  readonly machineSeq: number;
+  readonly event?: EventFrame;
+  readonly deduplicated: boolean;
 }
 
 export interface EnqueueSessionTurnOutcome {
@@ -1596,11 +1608,16 @@ export class MachineStore {
       const nextStatus: CodingSessionStatus = input.queued
         ? (existingRow.status as CodingSessionStatus)
         : "running";
+      const nextTitle =
+        input.autoTitle !== undefined && input.autoTitle.trim().length > 0
+          ? input.autoTitle.trim()
+          : existingRow.title;
 
       this.db
         .prepare(
           `UPDATE coding_sessions
-           SET status = ?,
+           SET title = ?,
+               status = ?,
                runtime_mode = ?,
                interaction_mode = ?,
                active_turn_id = ?,
@@ -1610,6 +1627,7 @@ export class MachineStore {
            WHERE session_id = ?`,
         )
         .run(
+          nextTitle,
           nextStatus,
           input.runtimeMode,
           input.interactionMode,
@@ -1666,6 +1684,117 @@ export class MachineStore {
       this.latestSeq = outcome.machineEvent.seq;
     }
     return outcome;
+  }
+
+  countTurnsForSession(sessionId: string): number {
+    this.assertOpen();
+    const row = this.db
+      .prepare("SELECT COUNT(*) AS cnt FROM session_turns WHERE session_id = ?")
+      .get(sessionId) as { cnt: number };
+    return row?.cnt ?? 0;
+  }
+
+  deleteSession(
+    input: {
+      readonly sessionId: string;
+      readonly removedWorktreeId?: string;
+      readonly clientActionId?: string;
+    },
+    nowMs: number = Date.now(),
+  ): DeleteCodingSessionOutcome {
+    this.assertOpen();
+
+    if (input.clientActionId !== undefined) {
+      const cached = this.lookupClientAction(input.clientActionId, "session.delete", nowMs);
+      if (cached !== null) {
+        const parsed = cached as {
+          sessionId: string;
+          projectId?: string;
+          worktreeRemoved?: boolean;
+          removedWorktreeId?: string;
+          epochId: string;
+          machineSeq: number;
+        };
+        return {
+          sessionId: parsed.sessionId,
+          projectId: parsed.projectId ?? "",
+          worktreeRemoved: parsed.worktreeRemoved ?? false,
+          ...(parsed.removedWorktreeId !== undefined
+            ? { removedWorktreeId: parsed.removedWorktreeId }
+            : {}),
+          epochId: parsed.epochId,
+          machineSeq: parsed.machineSeq,
+          deduplicated: true,
+        };
+      }
+    }
+
+    const existing = this.getSession(input.sessionId);
+    if (existing === undefined) {
+      throw new KotoTransportError(
+        createKotoError("not_found", `Coding Session "${input.sessionId}" not found`, false, {
+          sessionId: input.sessionId,
+        }),
+      );
+    }
+
+    const worktreeRemoved = input.removedWorktreeId !== undefined;
+    const payloadWorktreeId = input.removedWorktreeId ?? existing.worktreeId;
+
+    const event = this.withTransaction(() => {
+      this.db.prepare("DELETE FROM runtime_requests WHERE session_id = ?").run(input.sessionId);
+      this.db.prepare("DELETE FROM session_events WHERE session_id = ?").run(input.sessionId);
+      this.db.prepare("DELETE FROM session_turns WHERE session_id = ?").run(input.sessionId);
+      this.db.prepare("DELETE FROM coding_sessions WHERE session_id = ?").run(input.sessionId);
+
+      const inserted = this.insertEventInTx(
+        "session.deleted",
+        {
+          sessionId: existing.sessionId,
+          projectId: existing.projectId,
+          machineId: existing.machineId,
+          ...(payloadWorktreeId !== undefined ? { worktreeId: payloadWorktreeId } : {}),
+          removedWorktree: worktreeRemoved,
+        },
+        nowMs,
+        input.clientActionId,
+      );
+
+      if (input.clientActionId !== undefined) {
+        this.recordClientActionInTx(
+          input.clientActionId,
+          "session.delete",
+          {
+            sessionId: existing.sessionId,
+            deleted: true,
+            worktreeRemoved,
+            ...(input.removedWorktreeId !== undefined
+              ? { removedWorktreeId: input.removedWorktreeId }
+              : {}),
+            epochId: this.epochId,
+            machineSeq: inserted.seq,
+          },
+          nowMs,
+        );
+      }
+
+      this.pruneInTx(nowMs);
+      return inserted;
+    });
+
+    this.latestSeq = event.seq;
+    return {
+      sessionId: existing.sessionId,
+      projectId: existing.projectId,
+      worktreeRemoved,
+      ...(input.removedWorktreeId !== undefined
+        ? { removedWorktreeId: input.removedWorktreeId }
+        : {}),
+      epochId: this.epochId,
+      machineSeq: event.seq,
+      event,
+      deduplicated: false,
+    };
   }
 
   getTurn(turnId: string): SessionTurn | undefined {

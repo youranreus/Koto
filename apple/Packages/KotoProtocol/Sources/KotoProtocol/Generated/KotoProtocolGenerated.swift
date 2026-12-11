@@ -211,6 +211,7 @@ public enum KotoCodingSessionStatus: Codable, Sendable, Equatable {
     case awaitingApproval
     case interrupted
     case failed
+    case settled
     case archived
     case unknown(String)
 
@@ -228,6 +229,8 @@ public enum KotoCodingSessionStatus: Codable, Sendable, Equatable {
             self = .interrupted
         case "failed":
             self = .failed
+        case "settled":
+            self = .settled
         case "archived":
             self = .archived
         default:
@@ -248,6 +251,8 @@ public enum KotoCodingSessionStatus: Codable, Sendable, Equatable {
             try container.encode("interrupted")
         case .failed:
             try container.encode("failed")
+        case .settled:
+            try container.encode("settled")
         case .archived:
             try container.encode("archived")
         case .unknown(let rawValue):
@@ -665,6 +670,7 @@ public enum KotoMachineEventType: Codable, Sendable, Equatable {
     case machineStatusChanged
     case sessionCreated
     case sessionUpdated
+    case sessionDeleted
     case syncResyncRequired
     case unknown(String)
 
@@ -688,6 +694,8 @@ public enum KotoMachineEventType: Codable, Sendable, Equatable {
             self = .sessionCreated
         case "session.updated":
             self = .sessionUpdated
+        case "session.deleted":
+            self = .sessionDeleted
         case "sync.resync_required":
             self = .syncResyncRequired
         default:
@@ -714,6 +722,8 @@ public enum KotoMachineEventType: Codable, Sendable, Equatable {
             try container.encode("session.created")
         case .sessionUpdated:
             try container.encode("session.updated")
+        case .sessionDeleted:
+            try container.encode("session.deleted")
         case .syncResyncRequired:
             try container.encode("sync.resync_required")
         case .unknown(let rawValue):
@@ -3084,6 +3094,69 @@ public struct KotoSessionCreatedPayload: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoSessionDeleteParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let removeWorktree: Bool?
+    public let forceRemoveWorktree: Bool?
+
+    public init(
+        sessionId: String,
+        removeWorktree: Bool? = nil,
+        forceRemoveWorktree: Bool? = nil
+    ) {
+        self.sessionId = sessionId
+        self.removeWorktree = removeWorktree
+        self.forceRemoveWorktree = forceRemoveWorktree
+    }
+}
+
+public struct KotoSessionDeleteResult: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let deleted: Bool
+    public let worktreeRemoved: Bool
+    public let removedWorktreeId: String?
+    public let epochId: String
+    public let machineSeq: Int
+
+    public init(
+        sessionId: String,
+        deleted: Bool,
+        worktreeRemoved: Bool,
+        removedWorktreeId: String? = nil,
+        epochId: String,
+        machineSeq: Int
+    ) {
+        self.sessionId = sessionId
+        self.deleted = deleted
+        self.worktreeRemoved = worktreeRemoved
+        self.removedWorktreeId = removedWorktreeId
+        self.epochId = epochId
+        self.machineSeq = machineSeq
+    }
+}
+
+public struct KotoSessionDeletedPayload: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let projectId: String
+    public let machineId: String
+    public let worktreeId: String?
+    public let removedWorktree: Bool?
+
+    public init(
+        sessionId: String,
+        projectId: String,
+        machineId: String,
+        worktreeId: String? = nil,
+        removedWorktree: Bool? = nil
+    ) {
+        self.sessionId = sessionId
+        self.projectId = projectId
+        self.machineId = machineId
+        self.worktreeId = worktreeId
+        self.removedWorktree = removedWorktree
+    }
+}
+
 public struct KotoSessionDiffFileSummary: Codable, Sendable, Equatable {
     public let path: String
     public let previousPath: String?
@@ -3677,6 +3750,67 @@ public struct KotoSessionRateLimitWindow: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoSessionRenameParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let title: String
+
+    public init(
+        sessionId: String,
+        title: String
+    ) {
+        self.sessionId = sessionId
+        self.title = title
+    }
+}
+
+public struct KotoSessionRenameResult: Codable, Sendable, Equatable {
+    public let session: KotoCodingSession
+    public let epochId: String
+    public let machineSeq: Int
+    public let sessionSeq: Int
+
+    public init(
+        session: KotoCodingSession,
+        epochId: String,
+        machineSeq: Int,
+        sessionSeq: Int
+    ) {
+        self.session = session
+        self.epochId = epochId
+        self.machineSeq = machineSeq
+        self.sessionSeq = sessionSeq
+    }
+}
+
+public struct KotoSessionReopenParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+
+    public init(
+        sessionId: String
+    ) {
+        self.sessionId = sessionId
+    }
+}
+
+public struct KotoSessionReopenResult: Codable, Sendable, Equatable {
+    public let session: KotoCodingSession
+    public let epochId: String
+    public let machineSeq: Int
+    public let sessionSeq: Int
+
+    public init(
+        session: KotoCodingSession,
+        epochId: String,
+        machineSeq: Int,
+        sessionSeq: Int
+    ) {
+        self.session = session
+        self.epochId = epochId
+        self.machineSeq = machineSeq
+        self.sessionSeq = sessionSeq
+    }
+}
+
 public struct KotoSessionResyncRequiredPayload: Codable, Sendable, Equatable {
     public let reason: KotoResyncReason
     public let expectedEpochId: String
@@ -3797,6 +3931,35 @@ public struct KotoSessionRuntimeRequestRespondResult: Codable, Sendable, Equatab
         self.sessionId = sessionId
         self.request = request
         self.epochId = epochId
+        self.sessionSeq = sessionSeq
+    }
+}
+
+public struct KotoSessionSettleParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+
+    public init(
+        sessionId: String
+    ) {
+        self.sessionId = sessionId
+    }
+}
+
+public struct KotoSessionSettleResult: Codable, Sendable, Equatable {
+    public let session: KotoCodingSession
+    public let epochId: String
+    public let machineSeq: Int
+    public let sessionSeq: Int
+
+    public init(
+        session: KotoCodingSession,
+        epochId: String,
+        machineSeq: Int,
+        sessionSeq: Int
+    ) {
+        self.session = session
+        self.epochId = epochId
+        self.machineSeq = machineSeq
         self.sessionSeq = sessionSeq
     }
 }

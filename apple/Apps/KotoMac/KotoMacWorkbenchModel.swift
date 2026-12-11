@@ -25,6 +25,26 @@ enum DraftWorktreeMode: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+struct SettledUndoToast: Identifiable, Equatable, Sendable {
+    let id: UUID
+    let sessionId: String
+    let sessionTitle: String
+}
+
+struct PendingSessionDeletion: Identifiable, Equatable, Sendable {
+    let sessionId: String
+    let title: String
+    let isRunningOrPendingApproval: Bool
+    let exclusiveWorktree: KotoManagedWorktree?
+
+    var id: String { sessionId }
+}
+
+struct PendingDirtyWorktreeSessionDelete: Equatable, Sendable {
+    let sessionId: String
+    let conflict: WorktreeDirtyConflict
+}
+
 @MainActor
 @Observable
 final class KotoMacWorkbenchModel {
@@ -49,6 +69,7 @@ final class KotoMacWorkbenchModel {
     var isRemovingWorktree: Bool = false
     var pendingDirtyWorktreeConflict: WorktreeDirtyConflict?
     var isHandoffSheetPresented: Bool = false
+    var handoffSourceSessionId: String?
     var handoffTargetHarnessId: KotoHarnessId = .codex
     var handoffWorktreeMode: DraftWorktreeMode = .mainWorkspace
     var handoffWorktreeBranch: String = ""
@@ -62,6 +83,20 @@ final class KotoMacWorkbenchModel {
     var isUpdatingStrategy: Bool = false
     var inFlightRuntimeRequestIds: Set<String> = []
     var inlineErrorMessage: String?
+
+    // MARK: - Session Lifecycle (Settled / Undo / Rename / Delete) State
+
+    var settledUndoToast: SettledUndoToast?
+    @ObservationIgnored private var settledUndoDismissTask: Task<Void, Never>?
+    var inFlightLifecycleSessionIds: Set<String> = []
+    var renamingSidebarSessionId: String?
+    var isRenamingTopbarTitle: Bool = false
+    var renameDraftTitle: String = ""
+    var isSubmittingRename: Bool = false
+    var pendingSessionDeletion: PendingSessionDeletion?
+    var deleteShouldRemoveWorktree: Bool = false
+    var isDeletingSession: Bool = false
+    var pendingDirtyWorktreeSessionDelete: PendingDirtyWorktreeSessionDelete?
 
     // MARK: - Right-Side Diff Review Island State
 
@@ -201,13 +236,18 @@ final class KotoMacWorkbenchModel {
         return store.handoffDerivedSessions(for: session.sessionId)
     }
 
+    var handoffSourceSession: KotoCodingSession? {
+        guard let sessionId = handoffSourceSessionId ?? selectedSession?.sessionId else { return nil }
+        return store.sessionsById[sessionId]
+    }
+
     var handoffProjectBranches: KotoProjectBranchesListResult? {
-        guard let projectId = selectedSession?.projectId else { return nil }
+        guard let projectId = handoffSourceSession?.projectId else { return nil }
         return branchesByProjectId[projectId]
     }
 
     var handoffProjectWorktrees: [KotoManagedWorktree] {
-        guard let projectId = selectedSession?.projectId else { return [] }
+        guard let projectId = handoffSourceSession?.projectId else { return [] }
         return store.worktrees(forProjectId: projectId)
     }
 
@@ -303,6 +343,9 @@ final class KotoMacWorkbenchModel {
 
     func selectSession(_ sessionId: String) {
         let previousId = selectedSessionId
+        if previousId != sessionId {
+            isRenamingTopbarTitle = false
+        }
         selectedSessionId = sessionId
         isComposingNewSession = false
         inlineErrorMessage = nil
@@ -416,20 +459,6 @@ final class KotoMacWorkbenchModel {
 
     // MARK: - Prompt & Turn Lifecycle
 
-    private func makeInitialSessionTitle(prompt: String, projectId: String) -> String? {
-        let firstLine = prompt
-            .split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .first(where: { !$0.isEmpty })
-        if let firstLine, !firstLine.isEmpty {
-            if firstLine.count > 48 {
-                return String(firstLine.prefix(48)) + "…"
-            }
-            return firstLine
-        }
-        return store.projectsById[projectId]?.name
-    }
-
     func submitComposer() {
         let prompt = currentDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
         let draftKey = composerTarget.draftKey
@@ -499,7 +528,7 @@ final class KotoMacWorkbenchModel {
                     let session = try await store.createSession(
                         projectId: projectId,
                         harnessId: draftHarnessId,
-                        title: makeInitialSessionTitle(prompt: prompt, projectId: projectId),
+                        title: nil,
                         runtimeMode: clampedRuntimeMode,
                         interactionMode: draftInteractionMode,
                         worktreeId: targetWorktreeId,
@@ -876,6 +905,232 @@ final class KotoMacWorkbenchModel {
         store.clearNotice()
     }
 
+    // MARK: - Coding Session Lifecycle (Settled, Reopen, Rename, Delete, Clipboard)
+
+    func canSettle(_ session: KotoCodingSession) -> Bool {
+        guard !store.isReadOnly else { return false }
+        guard !KotoSessionSidebarGrouper.isSettled(session.status) else { return false }
+        if session.status == .running || session.status == .awaitingApproval {
+            return false
+        }
+        if session.activeTurnId != nil || session.queuedTurnCount > 0 || session.pendingRuntimeRequestCount > 0 {
+            return false
+        }
+        return true
+    }
+
+    func settleSession(_ session: KotoCodingSession) {
+        guard !store.isReadOnly, !inFlightLifecycleSessionIds.contains(session.sessionId) else { return }
+        inlineErrorMessage = nil
+        inFlightLifecycleSessionIds.insert(session.sessionId)
+        let sessionId = session.sessionId
+        let displayTitle = session.title.isEmpty ? "未命名会话" : session.title
+
+        Task {
+            defer { inFlightLifecycleSessionIds.remove(sessionId) }
+            do {
+                _ = try await store.settleSession(sessionId: sessionId)
+                if let controller = terminalControllersBySessionId.removeValue(forKey: sessionId) {
+                    await controller.close(store: store, clearError: true)
+                }
+                showSettledUndoToast(sessionId: sessionId, title: displayTitle)
+            } catch {
+                inlineErrorMessage = "设为完成失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func reopenSession(_ sessionId: String) {
+        guard !store.isReadOnly, !inFlightLifecycleSessionIds.contains(sessionId) else { return }
+        inlineErrorMessage = nil
+        inFlightLifecycleSessionIds.insert(sessionId)
+
+        Task {
+            defer { inFlightLifecycleSessionIds.remove(sessionId) }
+            do {
+                _ = try await store.reopenSession(sessionId: sessionId)
+                if settledUndoToast?.sessionId == sessionId {
+                    dismissSettledUndoToast()
+                }
+            } catch {
+                inlineErrorMessage = "重新打开会话失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func undoLastSettle() {
+        guard let toast = settledUndoToast else { return }
+        dismissSettledUndoToast()
+        reopenSession(toast.sessionId)
+    }
+
+    func dismissSettledUndoToast() {
+        settledUndoDismissTask?.cancel()
+        settledUndoDismissTask = nil
+        settledUndoToast = nil
+    }
+
+    private func showSettledUndoToast(sessionId: String, title: String) {
+        settledUndoDismissTask?.cancel()
+        let toast = SettledUndoToast(id: UUID(), sessionId: sessionId, sessionTitle: title)
+        settledUndoToast = toast
+        settledUndoDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard let self, !Task.isCancelled else { return }
+            if self.settledUndoToast?.id == toast.id {
+                self.settledUndoToast = nil
+                self.settledUndoDismissTask = nil
+            }
+        }
+    }
+
+    func beginSidebarRename(for session: KotoCodingSession) {
+        guard !store.isReadOnly else { return }
+        isRenamingTopbarTitle = false
+        renamingSidebarSessionId = session.sessionId
+        renameDraftTitle = session.title
+    }
+
+    func beginTopbarRename() {
+        guard let session = selectedSession, !store.isReadOnly else { return }
+        renamingSidebarSessionId = nil
+        isRenamingTopbarTitle = true
+        renameDraftTitle = session.title
+    }
+
+    func cancelRename() {
+        renamingSidebarSessionId = nil
+        isRenamingTopbarTitle = false
+        renameDraftTitle = ""
+    }
+
+    func commitRename(forSessionId sessionId: String) {
+        let trimmed = renameDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let currentTitle = store.sessionsById[sessionId]?.title
+        cancelRename()
+
+        guard !store.isReadOnly, !trimmed.isEmpty, trimmed != currentTitle, !isSubmittingRename else {
+            return
+        }
+
+        inlineErrorMessage = nil
+        isSubmittingRename = true
+        Task {
+            defer { isSubmittingRename = false }
+            do {
+                _ = try await store.renameSession(sessionId: sessionId, title: trimmed)
+            } catch {
+                inlineErrorMessage = "重命名会话失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func requestDeleteSession(_ session: KotoCodingSession) {
+        guard !store.isReadOnly else { return }
+        let detail = store.sessionDetailsById[session.sessionId]
+        let isRunningOrPending = session.status == .running
+            || session.status == .awaitingApproval
+            || session.activeTurnId != nil
+            || session.pendingRuntimeRequestCount > 0
+            || detail?.activeTurn != nil
+            || !(detail?.pendingRuntimeRequests.isEmpty ?? true)
+        let exclusiveWt = store.exclusiveWorktree(forSessionId: session.sessionId)
+
+        deleteShouldRemoveWorktree = false
+        pendingSessionDeletion = PendingSessionDeletion(
+            sessionId: session.sessionId,
+            title: session.title.isEmpty ? "未命名会话" : session.title,
+            isRunningOrPendingApproval: isRunningOrPending,
+            exclusiveWorktree: exclusiveWt
+        )
+    }
+
+    func cancelDeleteSession() {
+        pendingSessionDeletion = nil
+        deleteShouldRemoveWorktree = false
+    }
+
+    func confirmDeleteSession() {
+        guard let pending = pendingSessionDeletion else { return }
+        let shouldRemoveWt = pending.exclusiveWorktree != nil && deleteShouldRemoveWorktree
+        executeDeleteSession(
+            sessionId: pending.sessionId,
+            removeWorktree: shouldRemoveWt,
+            forceRemoveWorktree: false
+        )
+    }
+
+    func confirmForceDeleteWithDirtyWorktree() {
+        guard let dirty = pendingDirtyWorktreeSessionDelete else { return }
+        executeDeleteSession(
+            sessionId: dirty.sessionId,
+            removeWorktree: true,
+            forceRemoveWorktree: true
+        )
+    }
+
+    private func executeDeleteSession(
+        sessionId: String,
+        removeWorktree: Bool,
+        forceRemoveWorktree: Bool
+    ) {
+        guard !store.isReadOnly, !isDeletingSession else { return }
+        inlineErrorMessage = nil
+        isDeletingSession = true
+
+        Task {
+            defer { isDeletingSession = false }
+            do {
+                _ = try await store.deleteSession(
+                    sessionId: sessionId,
+                    removeWorktree: removeWorktree,
+                    forceRemoveWorktree: forceRemoveWorktree
+                )
+                pendingSessionDeletion = nil
+                pendingDirtyWorktreeSessionDelete = nil
+                deleteShouldRemoveWorktree = false
+                pendingAttachmentsByDraftKey.removeValue(forKey: sessionId)
+                if renamingSidebarSessionId == sessionId {
+                    cancelRename()
+                }
+                if settledUndoToast?.sessionId == sessionId {
+                    dismissSettledUndoToast()
+                }
+                if let controller = terminalControllersBySessionId.removeValue(forKey: sessionId) {
+                    await controller.close(store: store, clearError: true)
+                }
+                if selectedSessionId == sessionId {
+                    isRenamingTopbarTitle = false
+                    if let nextActive = store.sessions.first(where: { !KotoSessionSidebarGrouper.isSettled($0.status) })
+                        ?? store.sessions.first {
+                        selectSession(nextActive.sessionId)
+                    } else {
+                        selectedSessionId = nil
+                        isComposingNewSession = true
+                    }
+                }
+            } catch {
+                if !forceRemoveWorktree, let dirtyConflict = WorktreeDirtyConflict.extract(from: error) {
+                    pendingSessionDeletion = nil
+                    pendingDirtyWorktreeSessionDelete = PendingDirtyWorktreeSessionDelete(
+                        sessionId: sessionId,
+                        conflict: dirtyConflict
+                    )
+                } else {
+                    pendingSessionDeletion = nil
+                    pendingDirtyWorktreeSessionDelete = nil
+                    inlineErrorMessage = "永久删除会话失败：\(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    func copyToPasteboard(_ value: String) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(value, forType: .string)
+    }
+
     // MARK: - Git Branches & Managed Worktree Lifecycle
 
     func selectDraftProject(_ projectId: String) {
@@ -972,8 +1227,15 @@ final class KotoMacWorkbenchModel {
 
     // MARK: - Same-Machine Cross-Harness Handoff
 
-    func presentHandoffSheet() {
-        guard let session = selectedSession, !store.isReadOnly else { return }
+    func presentHandoffSheet(forSessionId explicitSessionId: String? = nil) {
+        let targetSession: KotoCodingSession?
+        if let explicitSessionId {
+            targetSession = store.sessionsById[explicitSessionId]
+        } else {
+            targetSession = selectedSession
+        }
+        guard let session = targetSession, !store.isReadOnly else { return }
+        handoffSourceSessionId = session.sessionId
         switch session.harnessId {
         case .antigravity:
             handoffTargetHarnessId = .codex
@@ -1007,7 +1269,7 @@ final class KotoMacWorkbenchModel {
 
     func selectHandoffWorktreeMode(_ mode: DraftWorktreeMode) {
         handoffWorktreeMode = mode
-        if mode == .reuseExisting, let projectId = selectedSession?.projectId {
+        if mode == .reuseExisting, let projectId = handoffSourceSession?.projectId {
             let selected = handoffSelectedWorktreeId.flatMap { store.worktreesById[$0] }
             if selected == nil || selected?.projectId != projectId {
                 handoffSelectedWorktreeId = store.worktrees(forProjectId: projectId).first?.worktreeId
@@ -1046,7 +1308,7 @@ final class KotoMacWorkbenchModel {
     }
 
     func submitHandoff() {
-        guard let sourceSession = selectedSession, !store.isReadOnly, !isSubmittingHandoff else { return }
+        guard let sourceSession = handoffSourceSession, !store.isReadOnly, !isSubmittingHandoff else { return }
         handoffErrorMessage = nil
 
         var targetWorktreeId: String?
@@ -1079,9 +1341,16 @@ final class KotoMacWorkbenchModel {
         }
 
         let trimmedNote = handoffNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sourceProjectMax = store.projectsById[sourceSession.projectId]?.maxRuntimeMode
+        let sourceCeiling = KotoStrategyPolicy.effectiveMaxRuntimeMode(
+            machineMax: store.machineConfig?.maxRuntimeMode,
+            projectMax: sourceProjectMax,
+            origin: sourceSession.origin,
+            mindMax: store.machineConfig?.mindMaxRuntimeMode
+        )
         let clampedRuntimeMode = KotoStrategyPolicy.clamped(
             sourceSession.runtimeMode,
-            ceiling: effectiveMaxRuntimeMode
+            ceiling: sourceCeiling
         )
 
         isSubmittingHandoff = true
@@ -1100,6 +1369,7 @@ final class KotoMacWorkbenchModel {
                     autoStartTurn: true
                 )
                 isHandoffSheetPresented = false
+                handoffSourceSessionId = nil
                 selectSession(result.session.sessionId)
             } catch {
                 handoffErrorMessage = "发起 Handoff 失败：\(error.localizedDescription)"

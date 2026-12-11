@@ -251,6 +251,14 @@ public final class KotoCacheDatabase: Sendable {
         }
     }
 
+    public func deleteSession(sessionId: String) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: "DELETE FROM cached_sessions WHERE sessionId = ?", arguments: [sessionId])
+            try db.execute(sql: "DELETE FROM cached_session_details WHERE sessionId = ?", arguments: [sessionId])
+            try db.execute(sql: "DELETE FROM composer_drafts WHERE sessionId = ?", arguments: [sessionId])
+        }
+    }
+
     public func upsertWorktree(_ worktree: KotoManagedWorktree) throws {
         let data = try JSONEncoder().encode(worktree)
         try dbQueue.write { db in

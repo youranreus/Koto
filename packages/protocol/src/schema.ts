@@ -113,6 +113,9 @@ import {
   sessionCreatedPayloadSchema,
   sessionCreateParamsSchema,
   sessionCreateResultSchema,
+  sessionDeletedPayloadSchema,
+  sessionDeleteParamsSchema,
+  sessionDeleteResultSchema,
   sessionDiffFileSummarySchema,
   sessionDiffUpdatedPayloadSchema,
   sessionEphemeralEventTypeSchema,
@@ -132,6 +135,10 @@ import {
   sessionPromptResultSchema,
   sessionQuotaTelemetrySchema,
   sessionRateLimitWindowSchema,
+  sessionRenameParamsSchema,
+  sessionRenameResultSchema,
+  sessionReopenParamsSchema,
+  sessionReopenResultSchema,
   sessionResyncRequiredPayloadSchema,
   sessionRuntimeRequestCreatedPayloadSchema,
   sessionRuntimeRequestListParamsSchema,
@@ -139,6 +146,8 @@ import {
   sessionRuntimeRequestResolvedPayloadSchema,
   sessionRuntimeRequestRespondParamsSchema,
   sessionRuntimeRequestRespondResultSchema,
+  sessionSettleParamsSchema,
+  sessionSettleResultSchema,
   sessionSnapshotParamsSchema,
   sessionSnapshotSchema,
   sessionStrategyUpdatedPayloadSchema,
@@ -261,6 +270,7 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(turnToolCallDeltaPayloadSchema, { id: "TurnToolCallDeltaPayload" });
   registry.add(sessionCreatedPayloadSchema, { id: "SessionCreatedPayload" });
   registry.add(sessionUpdatedPayloadSchema, { id: "SessionUpdatedPayload" });
+  registry.add(sessionDeletedPayloadSchema, { id: "SessionDeletedPayload" });
   registry.add(sessionTurnQueuedPayloadSchema, { id: "SessionTurnQueuedPayload" });
   registry.add(sessionTurnStartedPayloadSchema, { id: "SessionTurnStartedPayload" });
   registry.add(sessionUserMessagePayloadSchema, { id: "SessionUserMessagePayload" });
@@ -318,6 +328,14 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(sessionStrategyUpdateResultSchema, { id: "SessionStrategyUpdateResult" });
   registry.add(sessionHandoffParamsSchema, { id: "SessionHandoffParams" });
   registry.add(sessionHandoffResultSchema, { id: "SessionHandoffResult" });
+  registry.add(sessionSettleParamsSchema, { id: "SessionSettleParams" });
+  registry.add(sessionSettleResultSchema, { id: "SessionSettleResult" });
+  registry.add(sessionReopenParamsSchema, { id: "SessionReopenParams" });
+  registry.add(sessionReopenResultSchema, { id: "SessionReopenResult" });
+  registry.add(sessionDeleteParamsSchema, { id: "SessionDeleteParams" });
+  registry.add(sessionDeleteResultSchema, { id: "SessionDeleteResult" });
+  registry.add(sessionRenameParamsSchema, { id: "SessionRenameParams" });
+  registry.add(sessionRenameResultSchema, { id: "SessionRenameResult" });
   registry.add(worktreeStatusSchema, { id: "WorktreeStatus" });
   registry.add(gitBranchInfoSchema, { id: "GitBranchInfo" });
   registry.add(managedWorktreeSchema, { id: "ManagedWorktree" });

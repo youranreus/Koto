@@ -49,6 +49,7 @@ export const MACHINE_EVENT_TYPES = [
   "machine.status_changed",
   "session.created",
   "session.updated",
+  "session.deleted",
   "sync.resync_required",
 ] as const;
 export const machineEventTypeSchema = z.enum(MACHINE_EVENT_TYPES);

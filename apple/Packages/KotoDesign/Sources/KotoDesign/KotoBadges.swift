@@ -199,7 +199,7 @@ public struct KotoSessionStatusBadge: View {
             return ("已中断", KotoDesignTokens.Colors.statusAttention)
         case .failed:
             return ("失败", KotoDesignTokens.Colors.statusDanger)
-        case .archived:
+        case .settled, .archived:
             return ("已完成", KotoDesignTokens.Colors.statusOffline)
         case .awaitingApproval:
             return ("等待审批", KotoDesignTokens.Colors.statusAttention)

@@ -799,6 +799,28 @@ export class PtyManager {
     this.ptyIdsByConnection.delete(connection);
   }
 
+  async closeAllForSession(sessionId: string, reason: PtyCloseReason = "closed"): Promise<number> {
+    const matching: ManagedPtyEntry[] = [];
+    for (const entry of this.entries.values()) {
+      if (entry.sessionId === sessionId) {
+        matching.push(entry);
+      }
+    }
+    if (matching.length === 0) {
+      return 0;
+    }
+    const exits: Promise<void>[] = [];
+    for (const entry of matching) {
+      if (entry.closeReason === null) {
+        entry.closeReason = reason;
+      }
+      entry.process.kill("SIGHUP");
+      exits.push(entry.process.waitForExit(2_000));
+    }
+    await Promise.allSettled(exits);
+    return matching.length;
+  }
+
   async dispose(): Promise<void> {
     const exits: Promise<void>[] = [];
     for (const entry of [...this.entries.values()]) {

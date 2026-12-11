@@ -38,6 +38,10 @@ public struct KotoSessionSidebarSection: Sendable, Equatable, Identifiable {
 
 /// Pure, deterministic grouper & filter for the flat Coding Session sidebar list.
 public enum KotoSessionSidebarGrouper: Sendable {
+    public static func isSettled(_ status: KotoCodingSessionStatus) -> Bool {
+        status == .settled || status == .archived
+    }
+
     public static func group(for session: KotoCodingSession) -> KotoSessionSidebarGroup {
         if session.pendingRuntimeRequestCount > 0 {
             return .needsAttention
@@ -45,7 +49,7 @@ public enum KotoSessionSidebarGrouper: Sendable {
         switch session.status {
         case .awaitingApproval, .failed, .interrupted:
             return .needsAttention
-        case .archived:
+        case .settled, .archived:
             return .completed
         case .running, .idle, .unknown:
             return .inProgress
@@ -65,6 +69,9 @@ public enum KotoSessionSidebarGrouper: Sendable {
                 return true
             }
             if session.cwd.lowercased().contains(needle) {
+                return true
+            }
+            if let branch = session.branch, branch.lowercased().contains(needle) {
                 return true
             }
             if let project = projectsById[session.projectId],

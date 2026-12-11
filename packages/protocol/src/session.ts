@@ -28,6 +28,7 @@ export const CODING_SESSION_STATUSES = [
   "awaiting_approval",
   "interrupted",
   "failed",
+  "settled",
   "archived",
 ] as const;
 export const codingSessionStatusSchema = z.enum(CODING_SESSION_STATUSES);
@@ -264,6 +265,15 @@ export const sessionUpdatedPayloadSchema = z.object({
   session: codingSessionSchema,
 });
 export type SessionUpdatedPayload = z.infer<typeof sessionUpdatedPayloadSchema>;
+
+export const sessionDeletedPayloadSchema = z.object({
+  sessionId: nonEmptyString,
+  projectId: nonEmptyString,
+  machineId: nonEmptyString,
+  worktreeId: nonEmptyString.optional(),
+  removedWorktree: z.boolean().optional(),
+});
+export type SessionDeletedPayload = z.infer<typeof sessionDeletedPayloadSchema>;
 
 export const sessionTurnQueuedPayloadSchema = z.object({
   sessionId: nonEmptyString,
@@ -663,3 +673,60 @@ export const sessionHandoffResultSchema = z.object({
   sessionSeq: nonNegativeInt,
 });
 export type SessionHandoffResult = z.infer<typeof sessionHandoffResultSchema>;
+
+export const sessionSettleParamsSchema = z.object({
+  sessionId: nonEmptyString,
+});
+export type SessionSettleParams = z.infer<typeof sessionSettleParamsSchema>;
+
+export const sessionSettleResultSchema = z.object({
+  session: codingSessionSchema,
+  epochId: nonEmptyString,
+  machineSeq: nonNegativeInt,
+  sessionSeq: nonNegativeInt,
+});
+export type SessionSettleResult = z.infer<typeof sessionSettleResultSchema>;
+
+export const sessionReopenParamsSchema = z.object({
+  sessionId: nonEmptyString,
+});
+export type SessionReopenParams = z.infer<typeof sessionReopenParamsSchema>;
+
+export const sessionReopenResultSchema = z.object({
+  session: codingSessionSchema,
+  epochId: nonEmptyString,
+  machineSeq: nonNegativeInt,
+  sessionSeq: nonNegativeInt,
+});
+export type SessionReopenResult = z.infer<typeof sessionReopenResultSchema>;
+
+export const sessionDeleteParamsSchema = z.object({
+  sessionId: nonEmptyString,
+  removeWorktree: z.boolean().optional(),
+  forceRemoveWorktree: z.boolean().optional(),
+});
+export type SessionDeleteParams = z.infer<typeof sessionDeleteParamsSchema>;
+
+export const sessionDeleteResultSchema = z.object({
+  sessionId: nonEmptyString,
+  deleted: z.boolean(),
+  worktreeRemoved: z.boolean(),
+  removedWorktreeId: nonEmptyString.optional(),
+  epochId: nonEmptyString,
+  machineSeq: nonNegativeInt,
+});
+export type SessionDeleteResult = z.infer<typeof sessionDeleteResultSchema>;
+
+export const sessionRenameParamsSchema = z.object({
+  sessionId: nonEmptyString,
+  title: nonEmptyString,
+});
+export type SessionRenameParams = z.infer<typeof sessionRenameParamsSchema>;
+
+export const sessionRenameResultSchema = z.object({
+  session: codingSessionSchema,
+  epochId: nonEmptyString,
+  machineSeq: nonNegativeInt,
+  sessionSeq: nonNegativeInt,
+});
+export type SessionRenameResult = z.infer<typeof sessionRenameResultSchema>;

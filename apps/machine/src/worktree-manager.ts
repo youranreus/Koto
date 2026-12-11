@@ -811,6 +811,7 @@ export class WorktreeManager {
   async removeWorktree(
     params: WorktreeRemoveParams,
     clientActionId?: string,
+    options?: { readonly excludeSessionId?: string },
   ): Promise<WorktreeRemoveResult> {
     if (clientActionId !== undefined) {
       const cached = this.store.getCachedClientAction(clientActionId, "worktree.remove");
@@ -845,7 +846,9 @@ export class WorktreeManager {
     // Prevent removing a worktree that has an actively running Coding Session unless forced
     const boundSessions = this.store.listSessionsByWorktree(worktree.worktreeId);
     const activeSessions = boundSessions.filter(
-      (s) => s.status === "running" || s.status === "awaiting_approval",
+      (s) =>
+        s.sessionId !== options?.excludeSessionId &&
+        (s.status === "running" || s.status === "awaiting_approval"),
     );
     if (activeSessions.length > 0 && !force) {
       throw new KotoTransportError(

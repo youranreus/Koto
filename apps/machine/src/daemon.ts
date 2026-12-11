@@ -44,6 +44,7 @@ import {
   type SubFrame,
   sessionCancelParamsSchema,
   sessionCreateParamsSchema,
+  sessionDeleteParamsSchema,
   sessionDiffPatchParamsSchema,
   sessionDiffSummaryParamsSchema,
   sessionGetParamsSchema,
@@ -55,10 +56,13 @@ import {
   sessionListParamsSchema,
   sessionListResultSchema,
   sessionPromptParamsSchema,
+  sessionRenameParamsSchema,
+  sessionReopenParamsSchema,
   sessionResyncRequiredPayloadSchema,
   sessionRuntimeRequestListParamsSchema,
   sessionRuntimeRequestListResultSchema,
   sessionRuntimeRequestRespondParamsSchema,
+  sessionSettleParamsSchema,
   sessionSnapshotParamsSchema,
   sessionStrategyUpdateParamsSchema,
   sessionSubscribeAckResultSchema,
@@ -564,6 +568,12 @@ export class MachineDaemon {
         onMachineEvent: (ev) => this.broadcastEvent(ev),
         onSessionEvent: (sessionId, ev) => this.broadcastSessionEvent(sessionId, ev),
         onSessionEphemeral: (sessionId, frame) => this.broadcastSessionEphemeral(sessionId, frame),
+        closeSessionPtys: async (sessionId) => {
+          await this.ptyManager?.closeAllForSession(sessionId, "closed");
+        },
+        onSessionDeleted: (sessionId) => {
+          this.sessionSubscribers.delete(sessionId);
+        },
         ...(this.options.onPermissionRequest !== undefined
           ? { onPermissionRequest: this.options.onPermissionRequest }
           : {}),
@@ -1247,6 +1257,86 @@ export class MachineDaemon {
             );
           }
           return (await this.sessions.updateSessionStrategy(
+            parsed.data,
+            clientActionId,
+          )) as unknown as JsonObject;
+        }
+
+        case "session.settle": {
+          this.assertAcceptingMutations();
+          const clientActionId = this.requireClientActionId(req);
+          if (this.sessions === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Session manager is not initialized", true),
+            );
+          }
+          const parsed = sessionSettleParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return (await this.sessions.settleSession(
+            parsed.data,
+            clientActionId,
+          )) as unknown as JsonObject;
+        }
+
+        case "session.reopen": {
+          this.assertAcceptingMutations();
+          const clientActionId = this.requireClientActionId(req);
+          if (this.sessions === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Session manager is not initialized", true),
+            );
+          }
+          const parsed = sessionReopenParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return (await this.sessions.reopenSession(
+            parsed.data,
+            clientActionId,
+          )) as unknown as JsonObject;
+        }
+
+        case "session.rename": {
+          this.assertAcceptingMutations();
+          const clientActionId = this.requireClientActionId(req);
+          if (this.sessions === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Session manager is not initialized", true),
+            );
+          }
+          const parsed = sessionRenameParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return (await this.sessions.renameSession(
+            parsed.data,
+            clientActionId,
+          )) as unknown as JsonObject;
+        }
+
+        case "session.delete": {
+          this.assertAcceptingMutations();
+          const clientActionId = this.requireClientActionId(req);
+          if (this.sessions === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Session manager is not initialized", true),
+            );
+          }
+          const parsed = sessionDeleteParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return (await this.sessions.deleteSession(
             parsed.data,
             clientActionId,
           )) as unknown as JsonObject;
