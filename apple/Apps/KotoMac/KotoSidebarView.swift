@@ -355,6 +355,14 @@ struct KotoSidebarView: View {
             ) {
                 model.refreshWorkbench()
             }
+
+            KotoSidebarIconButton(
+                systemImage: "gearshape",
+                isActive: model.isSettingsPresented,
+                helpText: "设置（⌘,）"
+            ) {
+                model.toggleSettings()
+            }
         }
         .padding(.horizontal, 10)
         .padding(.top, 2)

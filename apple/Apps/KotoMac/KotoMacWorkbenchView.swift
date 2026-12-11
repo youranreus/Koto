@@ -8,33 +8,56 @@ struct KotoMacWorkbenchView: View {
     @Bindable var model: KotoMacWorkbenchModel
 
     var body: some View {
-        HStack(spacing: 0) {
-            KotoSidebarView(model: model)
-                .frame(width: 268)
+        ZStack {
+            HStack(spacing: 0) {
+                KotoSidebarView(model: model)
+                    .frame(width: 268)
 
-            VStack(spacing: 0) {
-                KotoSessionCanvasView(model: model)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 0) {
+                    KotoSessionCanvasView(model: model)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                if model.isTerminalDrawerOpen, let session = model.selectedSession {
-                    KotoTerminalDrawerView(model: model, session: session)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    if model.isTerminalDrawerOpen, let session = model.selectedSession {
+                        KotoTerminalDrawerView(model: model, session: session)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .animation(.easeInOut(duration: 0.2), value: model.isTerminalDrawerOpen)
+
+                if model.isDiffSidebarOpen, model.selectedSession != nil {
+                    KotoDiffSidebarView(model: model)
+                        .frame(minWidth: 420, idealWidth: 520, maxWidth: 680)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(.easeInOut(duration: 0.2), value: model.isTerminalDrawerOpen)
+            .animation(.easeInOut(duration: 0.2), value: model.isDiffSidebarOpen)
 
-            if model.isDiffSidebarOpen, model.selectedSession != nil {
-                KotoDiffSidebarView(model: model)
-                    .frame(minWidth: 420, idealWidth: 520, maxWidth: 680)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            if model.isSettingsPresented {
+                KotoSettingsModalView(model: model)
+                    .transition(.opacity)
+                    .zIndex(20)
+            }
+
+            if model.isOnboardingPresented {
+                KotoOnboardingView(model: model)
+                    .transition(.opacity)
+                    .zIndex(30)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: model.isDiffSidebarOpen)
+        .animation(.easeInOut(duration: 0.16), value: model.isSettingsPresented)
+        .animation(.easeInOut(duration: 0.18), value: model.isOnboardingPresented)
         .ignoresSafeArea(.container, edges: .top)
         .background(KotoDesignTokens.Colors.canvasBackground)
         .task {
             model.start()
+            model.evaluateAutoOnboardingIfNeeded()
+        }
+        .onChange(of: model.store.connectionState) { _, _ in
+            model.evaluateAutoOnboardingIfNeeded()
+        }
+        .onChange(of: model.store.harnessCatalog?.updatedAt) { _, _ in
+            model.evaluateAutoOnboardingIfNeeded()
         }
     }
 }

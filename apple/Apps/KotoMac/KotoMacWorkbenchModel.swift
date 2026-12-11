@@ -132,6 +132,26 @@ final class KotoMacWorkbenchModel {
 
     private static let defaultExternalEditorKey = "koto.mac.defaultExternalEditor"
     private static let machineMetricsMonitoringKey = "koto.mac.machineMetricsMonitoringEnabled"
+    private static let onboardingCompletedKey = "koto.mac.onboardingCompleted"
+
+    // MARK: - Settings Modal & 2-Step Onboarding State
+
+    var isSettingsPresented: Bool = false
+    var selectedSettingsTab: KotoSettingsTab = .harness
+    var probingHarnessKeys: Set<String> = []
+    var isRefreshingAllHarnesses: Bool = false
+    var inFlightHarnessConfigKeys: Set<String> = []
+    var inFlightProjectMutationIds: Set<String> = []
+    var settingsErrorMessage: String?
+    var settingsFeedbackMessage: String?
+    @ObservationIgnored private var settingsFeedbackDismissTask: Task<Void, Never>?
+
+    var isOnboardingPresented: Bool = false
+    var onboardingStep: KotoOnboardingStep = .harnesses
+    var hasCompletedOnboarding: Bool = false
+    var hasSkippedOnboardingThisLaunch: Bool = false
+    var hasTriggeredInitialOnboardingProbe: Bool = false
+    var onboardingManuallyToggledHarnesses: [KotoHarnessId] = []
 
     var isProjectInfoPopoverOpen: Bool = false
     var preferredExternalEditorId: KotoExternalEditorId?
@@ -160,6 +180,7 @@ final class KotoMacWorkbenchModel {
         if UserDefaults.standard.object(forKey: Self.machineMetricsMonitoringKey) != nil {
             self.isMachineMetricsMonitoringEnabled = UserDefaults.standard.bool(forKey: Self.machineMetricsMonitoringKey)
         }
+        self.hasCompletedOnboarding = UserDefaults.standard.bool(forKey: Self.onboardingCompletedKey)
         self.draftProjectId = store.projects.first?.projectId
         if let firstSession = store.sessions.first {
             self.selectedSessionId = firstSession.sessionId
@@ -437,9 +458,11 @@ final class KotoMacWorkbenchModel {
 
     // MARK: - Project Registration (macOS NSOpenPanel)
 
-    func presentRegisterProjectPicker() {
+    func presentRegisterProjectPicker(allowsMultipleSelection: Bool = false) {
         guard !store.isReadOnly else {
-            inlineErrorMessage = "本机 koto-machine 离线，无法登记 Project"
+            let msg = "本机 koto-machine 离线，无法登记 Project"
+            inlineErrorMessage = msg
+            settingsErrorMessage = msg
             return
         }
 
@@ -448,25 +471,34 @@ final class KotoMacWorkbenchModel {
         panel.prompt = "登记 Project"
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
+        panel.allowsMultipleSelection = allowsMultipleSelection
         panel.canCreateDirectories = false
 
-        guard panel.runModal() == .OK, let url = panel.url else {
+        guard panel.runModal() == .OK else {
             return
         }
 
+        let urls = allowsMultipleSelection ? panel.urls : panel.url.map { [$0] } ?? []
+        guard !urls.isEmpty else { return }
+
         Task {
-            await registerProject(at: url)
+            for url in urls {
+                await registerProject(at: url)
+            }
         }
     }
 
     func registerProject(at url: URL) async {
         inlineErrorMessage = nil
+        settingsErrorMessage = nil
         do {
             let project = try await store.registerProject(rootPath: url.path)
             selectDraftProject(project.projectId)
+            showSettingsFeedback("已登记 Project：\(project.name)")
         } catch {
-            inlineErrorMessage = "登记 Project 失败：\(error.localizedDescription)"
+            let msg = "登记 Project 失败：\(error.localizedDescription)"
+            inlineErrorMessage = msg
+            settingsErrorMessage = msg
         }
     }
 
@@ -1739,6 +1771,380 @@ final class KotoMacWorkbenchModel {
             } catch {
                 metricsErrorMessage = "切换性能监控失败：\(error.localizedDescription)"
             }
+        }
+    }
+
+    // MARK: - Settings Modal & 2-Step Onboarding Actions
+
+    var orderedHarnessEntries: [KotoHarnessCatalogEntry] {
+        KotoHarnessSettingsPresentation.orderedEntries(from: store.harnesses)
+    }
+
+    var readyEnabledHarnessCount: Int {
+        KotoOnboardingPolicy.readyEnabledCount(in: orderedHarnessEntries)
+    }
+
+    var canCompleteOnboarding: Bool {
+        KotoOnboardingPolicy.canCompleteOnboarding(entries: orderedHarnessEntries)
+    }
+
+    var localConfigFileURL: URL {
+        KotoSecurityCeilingPresentation.configFileURL()
+    }
+
+    var securityCeilingRows: [KotoSecurityCeilingRow] {
+        KotoSecurityCeilingPresentation.rows(for: store.machineConfig)
+    }
+
+    func isProbingHarness(_ harnessId: KotoHarnessId) -> Bool {
+        isRefreshingAllHarnesses
+            || store.isRefreshingHarnessCatalog
+            || probingHarnessKeys.contains(KotoHarnessSettingsPresentation.key(for: harnessId))
+    }
+
+    func isUpdatingHarnessConfig(_ harnessId: KotoHarnessId) -> Bool {
+        inFlightHarnessConfigKeys.contains(KotoHarnessSettingsPresentation.key(for: harnessId))
+    }
+
+    func openSettings(tab: KotoSettingsTab? = nil) {
+        if let tab {
+            selectedSettingsTab = tab
+        }
+        if isProjectInfoPopoverOpen {
+            closeProjectInfoPopover()
+        }
+        settingsErrorMessage = nil
+        isSettingsPresented = true
+
+        if !store.isReadOnly {
+            externalEditorCatalog.refresh()
+            if store.harnessCatalog == nil {
+                Task {
+                    _ = try? await store.fetchHarnessCatalog()
+                }
+            }
+        }
+    }
+
+    func closeSettings() {
+        isSettingsPresented = false
+        settingsErrorMessage = nil
+    }
+
+    func toggleSettings() {
+        if isOnboardingPresented {
+            return
+        }
+        if isSettingsPresented {
+            closeSettings()
+        } else {
+            openSettings()
+        }
+    }
+
+    func setDefaultExternalEditor(_ editor: KotoExternalEditorId) {
+        preferredExternalEditorId = editor
+        UserDefaults.standard.set(editor.rawValue, forKey: Self.defaultExternalEditorKey)
+        showSettingsFeedback("默认外部编辑器已设为 \(editor.displayName)")
+    }
+
+    func openLocalConfigJSON() {
+        let url = localConfigFileURL
+        if FileManager.default.fileExists(atPath: url.path) {
+            let editor = defaultExternalEditor
+            if editor != .finder, let appURL = externalEditorCatalog.applicationURL(for: editor) {
+                let config = NSWorkspace.OpenConfiguration()
+                NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: config)
+            } else {
+                NSWorkspace.shared.open(url)
+            }
+            showSettingsFeedback("已打开 \(url.lastPathComponent)")
+        } else {
+            let parentDir = url.deletingLastPathComponent()
+            if FileManager.default.fileExists(atPath: parentDir.path) {
+                NSWorkspace.shared.open(parentDir)
+                showSettingsFeedback("未找到 config.json，已打开 userdata 目录")
+            } else {
+                settingsErrorMessage = "未找到本机配置文件：\(url.path)"
+            }
+        }
+    }
+
+    func refreshAllHarnesses(autoEnableReady: Bool = false) {
+        guard !store.isReadOnly else {
+            settingsErrorMessage = "本机 koto-machine 离线，暂不可重新探测 Harness"
+            return
+        }
+        guard !isRefreshingAllHarnesses else { return }
+
+        settingsErrorMessage = nil
+        isRefreshingAllHarnesses = true
+        Task {
+            defer { isRefreshingAllHarnesses = false }
+            do {
+                let snapshot = try await store.refreshHarnessCatalog()
+                if autoEnableReady {
+                    await autoEnableReadyHarnessesIfNeeded(from: snapshot.harnesses)
+                }
+                showSettingsFeedback("已完成本机 Harness 探测")
+            } catch {
+                settingsErrorMessage = "探测 Harness 失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func refreshSingleHarness(_ harnessId: KotoHarnessId, autoEnableIfReady: Bool = false) {
+        guard !store.isReadOnly else {
+            settingsErrorMessage = "本机 koto-machine 离线，暂不可探测 Harness"
+            return
+        }
+        let key = KotoHarnessSettingsPresentation.key(for: harnessId)
+        guard !probingHarnessKeys.contains(key) else { return }
+
+        settingsErrorMessage = nil
+        probingHarnessKeys.insert(key)
+        Task {
+            defer { probingHarnessKeys.remove(key) }
+            do {
+                let snapshot = try await store.refreshHarnessCatalog(harnessIds: [harnessId])
+                if autoEnableIfReady {
+                    await autoEnableReadyHarnessesIfNeeded(from: snapshot.harnesses)
+                }
+                let name = KotoHarnessDescriptor.descriptor(for: harnessId).displayName
+                showSettingsFeedback("已完成 \(name) 探测")
+            } catch {
+                settingsErrorMessage = "探测失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func setHarnessEnabled(_ harnessId: KotoHarnessId, enabled: Bool, fromOnboarding: Bool = false) {
+        guard !store.isReadOnly else {
+            settingsErrorMessage = "本机 koto-machine 离线，无法修改 Harness 开关"
+            return
+        }
+        if fromOnboarding && !onboardingManuallyToggledHarnesses.contains(harnessId) {
+            onboardingManuallyToggledHarnesses.append(harnessId)
+        }
+        let patch = KotoHarnessConfigPatch(harnessId: harnessId, enabled: enabled)
+        let name = KotoHarnessDescriptor.descriptor(for: harnessId).displayName
+        applyHarnessConfigPatch(patch, successMessage: "\(name) 已\(enabled ? "启用" : "停用")")
+    }
+
+    func setHarnessDefaultModel(entry: KotoHarnessCatalogEntry, modelId: String) {
+        guard !store.isReadOnly else {
+            settingsErrorMessage = "本机 koto-machine 离线，无法修改默认模型"
+            return
+        }
+        let patch = KotoHarnessModelSelectionPolicy.patchForModelSelection(
+            entry: entry,
+            selectedModelId: modelId
+        )
+        let modelName = entry.models.first(where: { $0.id == modelId })?.name ?? modelId
+        applyHarnessConfigPatch(patch, successMessage: "默认模型已更新为 \(modelName)")
+    }
+
+    func setHarnessDefaultThinkingLevel(_ harnessId: KotoHarnessId, thinkingLevel: String) {
+        guard !store.isReadOnly else {
+            settingsErrorMessage = "本机 koto-machine 离线，无法修改默认 Thinking 档位"
+            return
+        }
+        let patch = KotoHarnessConfigPatch(harnessId: harnessId, defaultThinkingLevel: thinkingLevel)
+        applyHarnessConfigPatch(patch, successMessage: "默认 Thinking 档位已更新")
+    }
+
+    func saveHarnessCliPath(_ harnessId: KotoHarnessId, cliPath: String) {
+        guard !store.isReadOnly else {
+            settingsErrorMessage = "本机 koto-machine 离线，无法保存自定义 CLI 路径"
+            return
+        }
+        let trimmed = cliPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = KotoHarnessSettingsPresentation.key(for: harnessId)
+        guard !inFlightHarnessConfigKeys.contains(key) else { return }
+
+        settingsErrorMessage = nil
+        inFlightHarnessConfigKeys.insert(key)
+        probingHarnessKeys.insert(key)
+
+        Task {
+            defer {
+                inFlightHarnessConfigKeys.remove(key)
+                probingHarnessKeys.remove(key)
+            }
+            do {
+                let patch = KotoHarnessConfigPatch(harnessId: harnessId, cliPath: trimmed)
+                _ = try await store.updateMachineConfig(harnesses: [patch])
+                _ = try await store.refreshHarnessCatalog(harnessIds: [harnessId])
+                let name = KotoHarnessDescriptor.descriptor(for: harnessId).displayName
+                showSettingsFeedback(trimmed.isEmpty ? "已清除 \(name) 自定义路径并完成重测" : "已保存 \(name) CLI 路径并完成重测")
+            } catch {
+                settingsErrorMessage = "保存 CLI 路径失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func applyHarnessConfigPatch(_ patch: KotoHarnessConfigPatch, successMessage: String) {
+        let key = KotoHarnessSettingsPresentation.key(for: patch.harnessId)
+        guard !inFlightHarnessConfigKeys.contains(key) else { return }
+
+        settingsErrorMessage = nil
+        inFlightHarnessConfigKeys.insert(key)
+        Task {
+            defer { inFlightHarnessConfigKeys.remove(key) }
+            do {
+                _ = try await store.updateMachineConfig(harnesses: [patch])
+                // Sync fresh catalog view immediately in case event arrives after RPC return
+                _ = try? await store.fetchHarnessCatalog(harnessIds: [patch.harnessId])
+                showSettingsFeedback(successMessage)
+            } catch {
+                settingsErrorMessage = "保存配置失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func updateProjectWorktreeSetupCommand(projectId: String, command: String) {
+        guard !store.isReadOnly else {
+            settingsErrorMessage = "本机 koto-machine 离线，无法修改 Project 配置"
+            return
+        }
+        guard !inFlightProjectMutationIds.contains(projectId) else { return }
+        let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        settingsErrorMessage = nil
+        inFlightProjectMutationIds.insert(projectId)
+        Task {
+            defer { inFlightProjectMutationIds.remove(projectId) }
+            do {
+                let updated = try await store.updateProject(
+                    projectId: projectId,
+                    worktreeSetupCommand: trimmed
+                )
+                showSettingsFeedback("已保存 \(updated.name) 的 Worktree 初始化脚本")
+            } catch {
+                settingsErrorMessage = "保存初始化脚本失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func removeRegisteredProject(projectId: String) {
+        guard !store.isReadOnly else {
+            settingsErrorMessage = "本机 koto-machine 离线，无法移除 Project"
+            return
+        }
+        guard !inFlightProjectMutationIds.contains(projectId) else { return }
+        let projectName = store.projectsById[projectId]?.name ?? "Project"
+
+        settingsErrorMessage = nil
+        inFlightProjectMutationIds.insert(projectId)
+        Task {
+            defer { inFlightProjectMutationIds.remove(projectId) }
+            do {
+                try await store.removeProject(projectId: projectId)
+                if draftProjectId == projectId {
+                    draftProjectId = store.projects.first?.projectId
+                }
+                showSettingsFeedback("已移除登记：\(projectName)")
+            } catch {
+                settingsErrorMessage = "移除 Project 失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func copyCommandToPasteboard(_ command: String) {
+        copyToPasteboard(command)
+        showSettingsFeedback("已复制命令：\(command)")
+    }
+
+    func openCommandInTerminal(_ command: String) {
+        let escaped = command
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        let scriptSource = """
+        tell application "Terminal"
+            activate
+            do script "\(escaped)"
+        end tell
+        """
+        if let appleScript = NSAppleScript(source: scriptSource) {
+            var errorDict: NSDictionary?
+            appleScript.executeAndReturnError(&errorDict)
+            if errorDict == nil {
+                showSettingsFeedback("已在终端中打开命令")
+                return
+            }
+        }
+        // Fallback: copy command & launch Terminal.app
+        copyToPasteboard(command)
+        if let terminalURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") {
+            let config = NSWorkspace.OpenConfiguration()
+            NSWorkspace.shared.openApplication(at: terminalURL, configuration: config)
+        }
+        showSettingsFeedback("已复制命令并打开终端，请直接粘贴运行")
+    }
+
+    func evaluateAutoOnboardingIfNeeded() {
+        guard !isOnboardingPresented else { return }
+        let shouldPresent = KotoOnboardingPolicy.shouldPresentAutomatically(
+            hasCompletedOnboarding: hasCompletedOnboarding,
+            hasSkippedThisLaunch: hasSkippedOnboardingThisLaunch,
+            isConnected: store.connectionState.isConnected,
+            hasReceivedCatalog: store.harnessCatalog != nil,
+            entries: store.harnesses
+        )
+        guard shouldPresent else { return }
+        presentOnboarding(triggerParallelProbe: !hasTriggeredInitialOnboardingProbe)
+    }
+
+    func reopenOnboardingFromSettings() {
+        closeSettings()
+        hasSkippedOnboardingThisLaunch = false
+        presentOnboarding(triggerParallelProbe: true)
+    }
+
+    private func presentOnboarding(triggerParallelProbe: Bool) {
+        onboardingStep = .harnesses
+        onboardingManuallyToggledHarnesses = []
+        settingsErrorMessage = nil
+        isOnboardingPresented = true
+        if triggerParallelProbe && !store.isReadOnly {
+            hasTriggeredInitialOnboardingProbe = true
+            refreshAllHarnesses(autoEnableReady: true)
+        }
+    }
+
+    func completeOnboarding() {
+        guard canCompleteOnboarding else { return }
+        hasCompletedOnboarding = true
+        UserDefaults.standard.set(true, forKey: Self.onboardingCompletedKey)
+        hasSkippedOnboardingThisLaunch = false
+        isOnboardingPresented = false
+        settingsErrorMessage = nil
+    }
+
+    func skipOnboarding() {
+        hasSkippedOnboardingThisLaunch = true
+        isOnboardingPresented = false
+        settingsErrorMessage = nil
+    }
+
+    private func autoEnableReadyHarnessesIfNeeded(from entries: [KotoHarnessCatalogEntry]) async {
+        let toEnable = KotoOnboardingPolicy.harnessesToAutoEnable(
+            entries: entries,
+            manuallyToggledHarnessIds: onboardingManuallyToggledHarnesses
+        )
+        guard !toEnable.isEmpty, !store.isReadOnly else { return }
+        let patches = toEnable.map { KotoHarnessConfigPatch(harnessId: $0, enabled: true) }
+        _ = try? await store.updateMachineConfig(harnesses: patches)
+        _ = try? await store.fetchHarnessCatalog(harnessIds: toEnable)
+    }
+
+    func showSettingsFeedback(_ message: String) {
+        settingsFeedbackMessage = message
+        settingsFeedbackDismissTask?.cancel()
+        settingsFeedbackDismissTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.4))
+            guard !Task.isCancelled else { return }
+            self?.settingsFeedbackMessage = nil
         }
     }
 }

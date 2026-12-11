@@ -67,6 +67,30 @@ public enum KotoDesignTokens: Sendable {
             adaptive(light: 0xFFFFFF, dark: 0x1D2129)
         }
 
+        public static var modalBackground: Color {
+            adaptive(light: 0xF6F7F9, dark: 0x14171D)
+        }
+
+        public static var modalNavBackground: Color {
+            adaptive(light: 0xF1F2F5, dark: 0x111318)
+        }
+
+        public static var modalCardBackground: Color {
+            adaptive(light: 0xFFFFFF, dark: 0x1A1D24)
+        }
+
+        public static var modalScrim: Color {
+            #if canImport(AppKit)
+            let nsColor = NSColor(name: nil) { appearance in
+                let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                return NSColor(srgbRed: 0.05, green: 0.06, blue: 0.09, alpha: isDark ? 0.62 : 0.42)
+            }
+            return Color(nsColor: nsColor)
+            #else
+            return Color.black.opacity(0.45)
+            #endif
+        }
+
         public static var codeBlockBackground: Color {
             adaptive(light: 0xF5F6F8, dark: 0x16181D)
         }

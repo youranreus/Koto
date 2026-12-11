@@ -22,6 +22,14 @@ struct KotoMacApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1220, height: 780)
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("设置…") {
+                    workbenchModel.toggleSettings()
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
+        }
     }
 
     private static func makeDiscoveryReader() -> FileDaemonDiscoveryReader {
