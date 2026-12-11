@@ -78,6 +78,13 @@ struct KotoSessionCanvasView: View {
                 .transition(.opacity)
             }
         }
+        .overlay(alignment: .bottom) {
+            if model.selectedSession != nil && scrollFollowState.showsScrollToBottomButton {
+                scrollToBottomFloatingButton
+                    .padding(.bottom, bottomInsetHeight + 8)
+                    .transition(.scale(scale: 0.85).combined(with: .opacity))
+            }
+        }
         .modifier(
             KotoPopoverEscapeDismissModifier(
                 isActive: model.isProjectInfoPopoverOpen
@@ -104,11 +111,6 @@ struct KotoSessionCanvasView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: KotoDesignTokens.Spacing.sm) {
-                if model.selectedSession != nil && scrollFollowState.showsScrollToBottomButton {
-                    scrollToBottomFloatingButton
-                        .transition(.scale(scale: 0.85).combined(with: .opacity))
-                }
-
                 if let notice = model.store.lastNotice {
                     transientNoticeToast(notice)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -748,8 +750,8 @@ struct KotoSessionCanvasView: View {
             .onScrollPhaseChange { _, newPhase in
                 isUserScrollDragging = (newPhase == .interacting || newPhase == .tracking)
             }
-            .onScrollGeometryChange(for: StreamScrollGeometrySnapshot.self) { geo in
-                StreamScrollGeometrySnapshot(
+            .onScrollGeometryChange(for: KotoScrollGeometrySnapshot.self) { geo in
+                KotoScrollGeometrySnapshot(
                     contentOffsetY: geo.contentOffset.y,
                     contentHeight: geo.contentSize.height,
                     visibleHeight: geo.containerSize.height,
@@ -758,33 +760,15 @@ struct KotoSessionCanvasView: View {
                 )
             } action: { _, snapshot in
                 scrollFollowState.handleGeometryChange(
-                    contentOffsetY: snapshot.contentOffsetY,
-                    contentHeight: snapshot.contentHeight,
-                    visibleHeight: snapshot.visibleHeight,
-                    topInset: snapshot.topInset,
-                    bottomInset: snapshot.bottomInset,
+                    snapshot,
                     isUserDragging: isUserScrollDragging
                 )
             }
             .onAppear {
-                scrollFollowState.resetForSessionSwitch()
-                proxy.scrollTo("session-bottom", anchor: .bottom)
-                Task { @MainActor in
-                    await Task.yield()
-                    if scrollFollowState.isPinnedToBottom {
-                        proxy.scrollTo("session-bottom", anchor: .bottom)
-                    }
-                }
+                resetScrollForSessionSwitch(proxy: proxy)
             }
             .onChange(of: session.sessionId) { _, _ in
-                scrollFollowState.resetForSessionSwitch()
-                proxy.scrollTo("session-bottom", anchor: .bottom)
-                Task { @MainActor in
-                    await Task.yield()
-                    if scrollFollowState.isPinnedToBottom {
-                        proxy.scrollTo("session-bottom", anchor: .bottom)
-                    }
-                }
+                resetScrollForSessionSwitch(proxy: proxy)
             }
             .onChange(of: latestPendingUserEntryId) { _, newPendingId in
                 guard newPendingId != nil else { return }
@@ -800,6 +784,17 @@ struct KotoSessionCanvasView: View {
             }
             .onChange(of: scrollSignature) { _, _ in
                 guard scrollFollowState.isPinnedToBottom else { return }
+                proxy.scrollTo("session-bottom", anchor: .bottom)
+            }
+        }
+    }
+
+    private func resetScrollForSessionSwitch(proxy: ScrollViewProxy) {
+        scrollFollowState.resetForSessionSwitch()
+        proxy.scrollTo("session-bottom", anchor: .bottom)
+        Task { @MainActor in
+            await Task.yield()
+            if scrollFollowState.isPinnedToBottom {
                 proxy.scrollTo("session-bottom", anchor: .bottom)
             }
         }
@@ -1130,14 +1125,6 @@ struct KotoSessionCanvasView: View {
         }
         .padding(.top, KotoDesignTokens.Spacing.xl)
     }
-}
-
-private struct StreamScrollGeometrySnapshot: Equatable {
-    let contentOffsetY: CGFloat
-    let contentHeight: CGFloat
-    let visibleHeight: CGFloat
-    let topInset: CGFloat
-    let bottomInset: CGFloat
 }
 
 private struct TimelineScrollContentSignature: Equatable {

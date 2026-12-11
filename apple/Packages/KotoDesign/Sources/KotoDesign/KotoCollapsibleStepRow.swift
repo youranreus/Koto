@@ -110,37 +110,18 @@ public struct KotoThinkingDisclosure: View {
             .kotoPointerCursor()
 
             if isExpanded {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: KotoDesignTokens.Spacing.sm) {
-                        Text("思考详情")
-                            .font(KotoDesignTokens.Typography.sectionLabel)
-                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                        Spacer(minLength: 0)
-                        KotoCopyFeedbackButton(
-                            text: text,
-                            label: "复制",
-                            helpText: "复制思考过程"
-                        )
-                    }
-
-                    KotoMaxHeightScrollView(maxHeight: Self.detailMaxHeight) {
-                        Text(text)
-                            .font(KotoDesignTokens.Typography.bodyCompact)
-                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                KotoDisclosureDetailContainer(
+                    title: "思考详情",
+                    copyText: text,
+                    copyHelpText: "复制思考过程",
+                    maxHeight: Self.detailMaxHeight
+                ) {
+                    Text(text)
+                        .font(KotoDesignTokens.Typography.bodyCompact)
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(
-                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                        .fill(KotoDesignTokens.Colors.surfaceSubtle.opacity(0.55))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                        .strokeBorder(KotoDesignTokens.Colors.borderSubtle.opacity(0.75), lineWidth: 0.5)
-                )
                 .padding(.leading, 8)
             }
         }
@@ -348,12 +329,10 @@ public struct KotoToolCallDisclosure: View {
 
     public init(
         toolCall: KotoToolCallSummary,
-        initiallyExpanded: Bool = false,
-        surfaceColor: Color = .clear
+        initiallyExpanded: Bool = false
     ) {
         self.toolCall = toolCall
         self._isExpanded = State(initialValue: initiallyExpanded)
-        _ = surfaceColor
     }
 
     public var body: some View {
@@ -441,42 +420,21 @@ public struct KotoToolCallDisclosure: View {
         let combinedCopyText = Self.combinedDetailCopyText(input: formattedInput, output: formattedOutput)
 
         if formattedInput != nil || formattedOutput != nil {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: KotoDesignTokens.Spacing.sm) {
-                    Text("工具详情")
-                        .font(KotoDesignTokens.Typography.sectionLabel)
-                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                    Spacer(minLength: 0)
-                    if let combinedCopyText {
-                        KotoCopyFeedbackButton(
-                            text: combinedCopyText,
-                            label: "复制",
-                            helpText: "复制工具输入与输出"
-                        )
+            KotoDisclosureDetailContainer(
+                title: "工具详情",
+                copyText: combinedCopyText,
+                copyHelpText: "复制工具输入与输出",
+                maxHeight: Self.detailMaxHeight
+            ) {
+                VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
+                    if let formattedInput {
+                        detailBlock(title: "输入", content: formattedInput)
                     }
-                }
-
-                KotoMaxHeightScrollView(maxHeight: Self.detailMaxHeight) {
-                    VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
-                        if let formattedInput {
-                            detailBlock(title: "输入", content: formattedInput)
-                        }
-                        if let formattedOutput {
-                            detailBlock(title: "输出", content: formattedOutput)
-                        }
+                    if let formattedOutput {
+                        detailBlock(title: "输出", content: formattedOutput)
                     }
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                    .fill(KotoDesignTokens.Colors.surfaceSubtle.opacity(0.55))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                    .strokeBorder(KotoDesignTokens.Colors.borderSubtle.opacity(0.75), lineWidth: 0.5)
-            )
         }
     }
 
@@ -531,5 +489,45 @@ public struct KotoToolCallDisclosure: View {
 
     nonisolated public static func statusColor(for status: KotoToolCallStatus) -> Color {
         KotoToolCallStatusPresentation.descriptor(for: status).color
+    }
+}
+
+private struct KotoDisclosureDetailContainer<Content: View>: View {
+    let title: String
+    let copyText: String?
+    let copyHelpText: String
+    let maxHeight: CGFloat
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: KotoDesignTokens.Spacing.sm) {
+                Text(title)
+                    .font(KotoDesignTokens.Typography.sectionLabel)
+                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                Spacer(minLength: 0)
+                if let copyText {
+                    KotoCopyFeedbackButton(
+                        text: copyText,
+                        label: "复制",
+                        helpText: copyHelpText
+                    )
+                }
+            }
+
+            KotoMaxHeightScrollView(maxHeight: maxHeight) {
+                content
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                .fill(KotoDesignTokens.Colors.surfaceSubtle.opacity(0.55))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                .strokeBorder(KotoDesignTokens.Colors.borderSubtle.opacity(0.75), lineWidth: 0.5)
+        )
     }
 }
