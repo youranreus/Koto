@@ -595,11 +595,17 @@ struct KotoSessionCanvasView: View {
 
         return ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.lg) {
-                userMessageBubble(
+                KotoUserMessageRowView(
                     text: pending.prompt,
-                    attachments: pending.attachments,
-                    deliveryState: .confirmed(seq: 0)
-                )
+                    deliveryState: .confirmed(seq: 0),
+                    isReadOnly: model.store.isReadOnly,
+                    isRetrying: false,
+                    onRetry: {}
+                ) {
+                    if !pending.attachments.isEmpty {
+                        messageAttachmentsGrid(pending.attachments)
+                    }
+                }
 
                 switch pending.phase {
                 case .starting:
