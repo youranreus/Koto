@@ -21,7 +21,7 @@ public enum KotoSettingsTab: String, CaseIterable, Identifiable, Sendable {
 
     public var subtitle: String {
         switch self {
-        case .harness: return "管理本机编码后端探测状态、启用开关与默认模型 / Thinking 档位"
+        case .harness: return "管理本机 Harness 探测状态、启用开关与默认模型 / Thinking 档位"
         case .general: return "外部编辑器偏好、本机只读安全上限与初始化引导"
         case .project: return "管理已登记的本地代码仓库及受管 Worktree 初始化脚本"
         }
@@ -317,11 +317,13 @@ public enum KotoOnboardingPolicy: Sendable {
     public static func shouldPresentAutomatically(
         hasCompletedOnboarding: Bool,
         hasSkippedThisLaunch: Bool,
+        hasEvaluatedStartup: Bool = false,
+        isSettingsPresented: Bool = false,
         isConnected: Bool,
         hasReceivedCatalog: Bool,
         entries: [KotoHarnessCatalogEntry]
     ) -> Bool {
-        guard !hasSkippedThisLaunch, isConnected, hasReceivedCatalog else {
+        guard !hasEvaluatedStartup, !hasSkippedThisLaunch, !isSettingsPresented, isConnected, hasReceivedCatalog else {
             return false
         }
         if !hasCompletedOnboarding {

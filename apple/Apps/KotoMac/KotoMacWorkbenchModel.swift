@@ -150,6 +150,7 @@ final class KotoMacWorkbenchModel {
     var onboardingStep: KotoOnboardingStep = .harnesses
     var hasCompletedOnboarding: Bool = false
     var hasSkippedOnboardingThisLaunch: Bool = false
+    var hasEvaluatedStartupOnboarding: Bool = false
     var hasTriggeredInitialOnboardingProbe: Bool = false
     var onboardingManuallyToggledHarnesses: [KotoHarnessId] = []
 
@@ -1798,7 +1799,6 @@ final class KotoMacWorkbenchModel {
 
     func isProbingHarness(_ harnessId: KotoHarnessId) -> Bool {
         isRefreshingAllHarnesses
-            || store.isRefreshingHarnessCatalog
             || probingHarnessKeys.contains(KotoHarnessSettingsPresentation.key(for: harnessId))
     }
 
@@ -1953,33 +1953,34 @@ final class KotoMacWorkbenchModel {
         applyHarnessConfigPatch(patch, successMessage: "默认 Thinking 档位已更新")
     }
 
-    func saveHarnessCliPath(_ harnessId: KotoHarnessId, cliPath: String) {
+    @discardableResult
+    func saveHarnessCliPath(_ harnessId: KotoHarnessId, cliPath: String) async -> Bool {
         guard !store.isReadOnly else {
             settingsErrorMessage = "本机 koto-machine 离线，无法保存自定义 CLI 路径"
-            return
+            return false
         }
         let trimmed = cliPath.trimmingCharacters(in: .whitespacesAndNewlines)
         let key = KotoHarnessSettingsPresentation.key(for: harnessId)
-        guard !inFlightHarnessConfigKeys.contains(key) else { return }
+        guard !inFlightHarnessConfigKeys.contains(key) else { return false }
 
         settingsErrorMessage = nil
         inFlightHarnessConfigKeys.insert(key)
         probingHarnessKeys.insert(key)
+        defer {
+            inFlightHarnessConfigKeys.remove(key)
+            probingHarnessKeys.remove(key)
+        }
 
-        Task {
-            defer {
-                inFlightHarnessConfigKeys.remove(key)
-                probingHarnessKeys.remove(key)
-            }
-            do {
-                let patch = KotoHarnessConfigPatch(harnessId: harnessId, cliPath: trimmed)
-                _ = try await store.updateMachineConfig(harnesses: [patch])
-                _ = try await store.refreshHarnessCatalog(harnessIds: [harnessId])
-                let name = KotoHarnessDescriptor.descriptor(for: harnessId).displayName
-                showSettingsFeedback(trimmed.isEmpty ? "已清除 \(name) 自定义路径并完成重测" : "已保存 \(name) CLI 路径并完成重测")
-            } catch {
-                settingsErrorMessage = "保存 CLI 路径失败：\(error.localizedDescription)"
-            }
+        do {
+            let patch = KotoHarnessConfigPatch(harnessId: harnessId, cliPath: trimmed)
+            _ = try await store.updateMachineConfig(harnesses: [patch])
+            _ = try await store.refreshHarnessCatalog(harnessIds: [harnessId])
+            let name = KotoHarnessDescriptor.descriptor(for: harnessId).displayName
+            showSettingsFeedback(trimmed.isEmpty ? "已清除 \(name) 自定义路径并完成重测" : "已保存 \(name) CLI 路径并完成重测")
+            return true
+        } catch {
+            settingsErrorMessage = "保存 CLI 路径失败：\(error.localizedDescription)"
+            return false
         }
     }
 
@@ -2002,27 +2003,29 @@ final class KotoMacWorkbenchModel {
         }
     }
 
-    func updateProjectWorktreeSetupCommand(projectId: String, command: String) {
+    @discardableResult
+    func updateProjectWorktreeSetupCommand(projectId: String, command: String) async -> Bool {
         guard !store.isReadOnly else {
             settingsErrorMessage = "本机 koto-machine 离线，无法修改 Project 配置"
-            return
+            return false
         }
-        guard !inFlightProjectMutationIds.contains(projectId) else { return }
+        guard !inFlightProjectMutationIds.contains(projectId) else { return false }
         let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
 
         settingsErrorMessage = nil
         inFlightProjectMutationIds.insert(projectId)
-        Task {
-            defer { inFlightProjectMutationIds.remove(projectId) }
-            do {
-                let updated = try await store.updateProject(
-                    projectId: projectId,
-                    worktreeSetupCommand: trimmed
-                )
-                showSettingsFeedback("已保存 \(updated.name) 的 Worktree 初始化脚本")
-            } catch {
-                settingsErrorMessage = "保存初始化脚本失败：\(error.localizedDescription)"
-            }
+        defer { inFlightProjectMutationIds.remove(projectId) }
+
+        do {
+            let updated = try await store.updateProject(
+                projectId: projectId,
+                worktreeSetupCommand: trimmed
+            )
+            showSettingsFeedback("已保存 \(updated.name) 的 Worktree 初始化脚本")
+            return true
+        } catch {
+            settingsErrorMessage = "保存初始化脚本失败：\(error.localizedDescription)"
+            return false
         }
     }
 
@@ -2056,7 +2059,15 @@ final class KotoMacWorkbenchModel {
     }
 
     func openCommandInTerminal(_ command: String) {
-        let escaped = command
+        let sanitized = command
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\0", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sanitized.isEmpty else { return }
+
+        let escaped = sanitized
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
         let scriptSource = """
@@ -2065,32 +2076,49 @@ final class KotoMacWorkbenchModel {
             do script "\(escaped)"
         end tell
         """
-        if let appleScript = NSAppleScript(source: scriptSource) {
-            var errorDict: NSDictionary?
-            appleScript.executeAndReturnError(&errorDict)
-            if errorDict == nil {
+
+        Task {
+            let succeeded = await Task.detached(priority: .userInitiated) {
+                guard let appleScript = NSAppleScript(source: scriptSource) else {
+                    return false
+                }
+                var errorDict: NSDictionary?
+                appleScript.executeAndReturnError(&errorDict)
+                return errorDict == nil
+            }.value
+
+            if succeeded {
                 showSettingsFeedback("已在终端中打开命令")
                 return
             }
+
+            // Fallback: copy sanitized command & launch Terminal.app
+            copyToPasteboard(sanitized)
+            if let terminalURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") {
+                let config = NSWorkspace.OpenConfiguration()
+                _ = try? await NSWorkspace.shared.openApplication(at: terminalURL, configuration: config)
+            }
+            showSettingsFeedback("已复制命令并打开终端，请直接粘贴运行")
         }
-        // Fallback: copy command & launch Terminal.app
-        copyToPasteboard(command)
-        if let terminalURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") {
-            let config = NSWorkspace.OpenConfiguration()
-            NSWorkspace.shared.openApplication(at: terminalURL, configuration: config)
-        }
-        showSettingsFeedback("已复制命令并打开终端，请直接粘贴运行")
     }
 
     func evaluateAutoOnboardingIfNeeded() {
-        guard !isOnboardingPresented else { return }
+        guard !isOnboardingPresented,
+              !hasEvaluatedStartupOnboarding,
+              store.connectionState.isConnected,
+              store.harnessCatalog != nil else {
+            return
+        }
         let shouldPresent = KotoOnboardingPolicy.shouldPresentAutomatically(
             hasCompletedOnboarding: hasCompletedOnboarding,
             hasSkippedThisLaunch: hasSkippedOnboardingThisLaunch,
+            hasEvaluatedStartup: hasEvaluatedStartupOnboarding,
+            isSettingsPresented: isSettingsPresented,
             isConnected: store.connectionState.isConnected,
             hasReceivedCatalog: store.harnessCatalog != nil,
             entries: store.harnesses
         )
+        hasEvaluatedStartupOnboarding = true
         guard shouldPresent else { return }
         presentOnboarding(triggerParallelProbe: !hasTriggeredInitialOnboardingProbe)
     }
@@ -2102,6 +2130,9 @@ final class KotoMacWorkbenchModel {
     }
 
     private func presentOnboarding(triggerParallelProbe: Bool) {
+        if isSettingsPresented {
+            closeSettings()
+        }
         onboardingStep = .harnesses
         onboardingManuallyToggledHarnesses = []
         settingsErrorMessage = nil

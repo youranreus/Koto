@@ -31,22 +31,8 @@ struct KotoOnboardingView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .bottom) {
                 if let feedback = model.settingsFeedbackMessage {
-                    HStack(spacing: 6) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(KotoDesignTokens.Colors.statusOnline)
-                        Text(feedback)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(Color.white)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(
-                        Capsule()
-                            .fill(Color(red: 0.10, green: 0.11, blue: 0.14).opacity(0.94))
-                    )
-                    .shadow(color: Color.black.opacity(0.22), radius: 14, y: 6)
-                    .padding(.bottom, 18)
+                    KotoFeedbackToastPill(message: feedback)
+                        .padding(.bottom, 18)
                 }
             }
         }
@@ -131,22 +117,9 @@ struct KotoOnboardingView: View {
                 .padding(.bottom, 14)
 
             if let errorMessage = model.settingsErrorMessage {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
-                    Text(errorMessage)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
-                        .lineLimit(2)
-                    Spacer(minLength: 4)
+                KotoInlineErrorBanner(message: errorMessage) {
+                    model.settingsErrorMessage = nil
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(
-                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                        .fill(KotoDesignTokens.Colors.statusDanger.opacity(0.1))
-                )
                 .padding(.horizontal, 22)
                 .padding(.bottom, 10)
             }
@@ -197,7 +170,7 @@ struct KotoOnboardingView: View {
 
                 Text(
                     model.onboardingStep == .harnesses
-                        ? "已自动并行探测本机编码后端；就绪项自动启用并缓存模型目录。"
+                        ? "已自动并行探测本机 Harness；就绪项自动启用并缓存模型目录。"
                         : "选择一个或多个本地代码仓库，即可发起受管 Worktree 与多 Harness 会话。"
                 )
                 .font(.system(size: 12))
@@ -212,7 +185,7 @@ struct KotoOnboardingView: View {
                     model.refreshAllHarnesses(autoEnableReady: true)
                 } label: {
                     HStack(spacing: 5) {
-                        if model.isRefreshingAllHarnesses || model.store.isRefreshingHarnessCatalog {
+                        if model.isRefreshingAllHarnesses {
                             ProgressView()
                                 .controlSize(.mini)
                         } else {
@@ -266,7 +239,7 @@ struct KotoOnboardingView: View {
 
     private var stepOneHarnessesContent: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(model.orderedHarnessEntries, id: \.displayName) { entry in
+            ForEach(model.orderedHarnessEntries, id: \.kotoStableKey) { entry in
                 onboardingHarnessRow(entry)
             }
         }

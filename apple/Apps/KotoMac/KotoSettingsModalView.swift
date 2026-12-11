@@ -56,7 +56,7 @@ struct KotoSettingsModalView: View {
                 }
                 .overlay(alignment: .bottom) {
                     if let feedback = model.settingsFeedbackMessage {
-                        settingsFeedbackToast(feedback)
+                        KotoFeedbackToastPill(message: feedback)
                             .padding(.bottom, 16)
                             .transition(.opacity)
                     }
@@ -144,9 +144,11 @@ struct KotoSettingsModalView: View {
                 .padding(.bottom, 12)
 
             if let errorMessage = model.settingsErrorMessage {
-                settingsErrorBanner(errorMessage)
-                    .padding(.horizontal, 22)
-                    .padding(.bottom, 10)
+                KotoInlineErrorBanner(message: errorMessage) {
+                    model.settingsErrorMessage = nil
+                }
+                .padding(.horizontal, 22)
+                .padding(.bottom, 10)
             }
 
             ScrollView(.vertical, showsIndicators: true) {
@@ -187,7 +189,7 @@ struct KotoSettingsModalView: View {
                     model.refreshAllHarnesses()
                 } label: {
                     HStack(spacing: 5) {
-                        if model.isRefreshingAllHarnesses || model.store.isRefreshingHarnessCatalog {
+                        if model.isRefreshingAllHarnesses {
                             ProgressView()
                                 .controlSize(.mini)
                         } else {
@@ -212,7 +214,7 @@ struct KotoSettingsModalView: View {
                 .buttonStyle(.plain)
                 .disabled(model.store.isReadOnly || model.isRefreshingAllHarnesses)
                 .kotoPointerCursor(!model.store.isReadOnly && !model.isRefreshingAllHarnesses)
-            } else if model.selectedSettingsTab == .project {
+            } else if model.selectedSettingsTab == .project && !model.store.projects.isEmpty {
                 Button {
                     model.presentRegisterProjectPicker(allowsMultipleSelection: true)
                 } label: {
@@ -256,7 +258,7 @@ struct KotoSettingsModalView: View {
 
     private var harnessTabContent: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ForEach(model.orderedHarnessEntries, id: \.displayName) { entry in
+            ForEach(model.orderedHarnessEntries, id: \.kotoStableKey) { entry in
                 harnessCard(entry)
             }
         }
@@ -545,11 +547,15 @@ struct KotoSettingsModalView: View {
                 )
                 .disabled(model.store.isReadOnly || isUpdating)
                 .onSubmit {
-                    model.saveHarnessCliPath(entry.harnessId, cliPath: binding.wrappedValue)
+                    Task {
+                        _ = await model.saveHarnessCliPath(entry.harnessId, cliPath: binding.wrappedValue)
+                    }
                 }
 
                 Button("保存并重测") {
-                    model.saveHarnessCliPath(entry.harnessId, cliPath: binding.wrappedValue)
+                    Task {
+                        _ = await model.saveHarnessCliPath(entry.harnessId, cliPath: binding.wrappedValue)
+                    }
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 11, weight: .medium))
@@ -569,8 +575,12 @@ struct KotoSettingsModalView: View {
 
                 if let existingPath = entry.cliPath, !existingPath.isEmpty {
                     Button("清除") {
-                        cliPathDraftsByHarnessKey[key] = ""
-                        model.saveHarnessCliPath(entry.harnessId, cliPath: "")
+                        Task {
+                            let ok = await model.saveHarnessCliPath(entry.harnessId, cliPath: "")
+                            if ok {
+                                cliPathDraftsByHarnessKey[key] = ""
+                            }
+                        }
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 11, weight: .medium))
@@ -1090,11 +1100,16 @@ struct KotoSettingsModalView: View {
     }
 
     private func saveProjectCommand(projectId: String) {
-        model.updateProjectWorktreeSetupCommand(
-            projectId: projectId,
-            command: projectSetupCommandDraft
-        )
-        editingProjectId = nil
+        let draft = projectSetupCommandDraft
+        Task {
+            let ok = await model.updateProjectWorktreeSetupCommand(
+                projectId: projectId,
+                command: draft
+            )
+            if ok && editingProjectId == projectId {
+                editingProjectId = nil
+            }
+        }
     }
 
     // MARK: - Helpers
@@ -1120,8 +1135,21 @@ struct KotoSettingsModalView: View {
             .fill(KotoDesignTokens.Colors.borderSubtle.opacity(0.75))
             .frame(height: 0.5)
     }
+}
 
-    private func settingsErrorBanner(_ message: String) -> some View {
+// MARK: - Shared Settings & Onboarding UI Components (Real Icons + Fine-Bordered Solid Cards)
+
+extension KotoHarnessCatalogEntry {
+    var kotoStableKey: String {
+        KotoHarnessSettingsPresentation.key(for: harnessId)
+    }
+}
+
+struct KotoInlineErrorBanner: View {
+    let message: String
+    var onDismiss: (() -> Void)? = nil
+
+    var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 12))
@@ -1131,15 +1159,15 @@ struct KotoSettingsModalView: View {
                 .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
                 .lineLimit(2)
             Spacer(minLength: 4)
-            Button {
-                model.settingsErrorMessage = nil
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+            if let onDismiss {
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                }
+                .buttonStyle(.plain)
+                .kotoPointerCursor()
             }
-            .buttonStyle(.plain)
-            .kotoPointerCursor()
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -1152,8 +1180,12 @@ struct KotoSettingsModalView: View {
                 .strokeBorder(KotoDesignTokens.Colors.statusDanger.opacity(0.25), lineWidth: 0.5)
         )
     }
+}
 
-    private func settingsFeedbackToast(_ message: String) -> some View {
+struct KotoFeedbackToastPill: View {
+    let message: String
+
+    var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 12))
@@ -1171,8 +1203,6 @@ struct KotoSettingsModalView: View {
         .shadow(color: Color.black.opacity(0.22), radius: 14, y: 6)
     }
 }
-
-// MARK: - Shared Settings & Onboarding UI Components (Real Icons + Fine-Bordered Solid Cards)
 
 struct KotoSettingsCard<Content: View>: View {
     @ViewBuilder let content: () -> Content
@@ -1426,9 +1456,15 @@ private struct KotoModalEscapeDismissModifier: ViewModifier {
             guard monitorToken == nil else { return }
             let handler = onEscape
             monitorToken = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-                guard event.keyCode == Self.escapeKeyCode else { return event }
-                // Do not steal Escape from modal system panels (e.g. NSOpenPanel)
+                guard event.keyCode == Self.escapeKeyCode,
+                      event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty else {
+                    return event
+                }
+                // Do not steal Escape from modal system panels (e.g. NSOpenPanel) or active text input / IME
                 if event.window is NSPanel {
+                    return event
+                }
+                if let textView = event.window?.firstResponder as? NSTextView, textView.hasMarkedText() {
                     return event
                 }
                 MainActor.assumeIsolated {

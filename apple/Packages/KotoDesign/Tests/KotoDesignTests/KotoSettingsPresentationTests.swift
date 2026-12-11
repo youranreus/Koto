@@ -248,6 +248,32 @@ private func makeCatalogEntry(
         ) == false
     )
 
+    // Already evaluated at startup -> later Settings edits (disabling last ready Harness / changing CLI path) MUST NOT hijack screen
+    #expect(
+        KotoOnboardingPolicy.shouldPresentAutomatically(
+            hasCompletedOnboarding: true,
+            hasSkippedThisLaunch: false,
+            hasEvaluatedStartup: true,
+            isSettingsPresented: false,
+            isConnected: true,
+            hasReceivedCatalog: true,
+            entries: [readyDisabled, notInstalled]
+        ) == false
+    )
+
+    // Settings modal open -> never auto-stack Onboarding on top
+    #expect(
+        KotoOnboardingPolicy.shouldPresentAutomatically(
+            hasCompletedOnboarding: true,
+            hasSkippedThisLaunch: false,
+            hasEvaluatedStartup: false,
+            isSettingsPresented: true,
+            isConnected: true,
+            hasReceivedCatalog: true,
+            entries: [notInstalled]
+        ) == false
+    )
+
     // Completion gate requires >= 1 enabled & ready harness
     #expect(KotoOnboardingPolicy.canCompleteOnboarding(entries: [readyDisabled, notInstalled]) == false)
     #expect(KotoOnboardingPolicy.canCompleteOnboarding(entries: [readyEnabled, notInstalled]) == true)
