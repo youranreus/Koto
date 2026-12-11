@@ -511,7 +511,7 @@ extension KotoStore {
         return result
     }
 
-    /// One-click transition from a Task Kanban card into a Mind Session with injected
+    /// One-click transition from a Kanban Task into a Mind Session with injected
     /// `koto://kanban/<taskId>` structured reference and bidirectional link.
     @discardableResult
     public func openMindSessionForTask(
@@ -906,7 +906,6 @@ extension KotoStore {
         for (sessionId, var detail) in mindSessionDetailsById {
             detail.isStale = true
             mindSessionDetailsById[sessionId] = detail
-            try? cache?.saveMindSessionDetail(detail)
         }
         try? cache?.markAllMindSessionDetailsStale()
     }
@@ -1059,11 +1058,6 @@ extension KotoStore {
         updatedAt: String
     ) {
         let allTasks = kanbanTasks
-        var countsByStatus: [String: Int] = [:]
-        for task in allTasks {
-            let key = String(describing: task.status)
-            countsByStatus[key, default: 0] += 1
-        }
         let columns: [KotoKanbanBoardColumn]
         if let existingColumns = kanbanBoard?.columns, !existingColumns.isEmpty {
             columns = existingColumns.map { col in

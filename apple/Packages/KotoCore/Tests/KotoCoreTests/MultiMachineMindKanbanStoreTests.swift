@@ -949,4 +949,480 @@ struct MultiMachineMindKanbanStoreTests {
         #expect(rehydrated.mindSessionsById.isEmpty)
         #expect(rehydrated.kanbanTasksById.isEmpty)
     }
+
+    @Test @MainActor func remoteSendPromptPromotesPendingBubblePersistsToGRDBAndMergesTranscript() async throws {
+        let credStore = InMemoryHubCredentialStore(initialCredential: makeHubCredential())
+        let db = try KotoCacheDatabase(inMemory: true)
+
+        let remoteMachine = TestFixtures.makeMachineState(machineId: "m-remote", name: "Linux Box", status: .online, epochId: "rem-ep-1", machineSeq: 3)
+        let remoteProject = TestFixtures.makeProject(projectId: "p-remote", machineId: "m-remote", name: "Koto-Linux")
+        let remoteSession = TestFixtures.makeSession(sessionId: "s-remote", projectId: "p-remote", machineId: "m-remote", title: "Remote Feature", sessionSeq: 6)
+
+        final class RemotePromptMockBox: @unchecked Sendable {
+            private let lock = NSLock()
+            var promptCount = 0
+            var snapshotCount = 0
+            var lastPromptActionId: String?
+
+            func recordPrompt(actionId: String?) {
+                lock.withLock {
+                    promptCount += 1
+                    lastPromptActionId = actionId
+                }
+            }
+
+            func recordSnapshot() -> String? {
+                lock.withLock {
+                    snapshotCount += 1
+                    return lastPromptActionId
+                }
+            }
+        }
+        let box = RemotePromptMockBox()
+
+        let hubDialer = MockLoopbackDialer { _, _, _ in
+            MockLoopbackConnection { frame, c in
+                switch frame {
+                case .hello:
+                    c.pushServerFrame(.helloAck(KotoHelloAckFrame(
+                        protocolVersion: KotoProtocolMetadata.protocolVersion,
+                        role: .hub,
+                        capabilities: ["stream-mux", "hub-events", "cross-machine-proxy"],
+                        epochId: "hub-ep-1"
+                    )))
+                case .sub(let sub):
+                    let ack = KotoHubSubscribeAckResult(status: "subscribed", mode: .upToDate, epochId: "hub-ep-1", hubSeq: 1)
+                    c.pushServerFrame(.res(KotoResFrame(id: sub.id, ok: true, result: try! KotoJSONCodec.encodeToValue(ack))))
+                case .req(let req):
+                    switch req.method {
+                    case "hub.directory.snapshot":
+                        let snap = KotoHubDirectorySnapshot(
+                            epochId: "hub-ep-1",
+                            hubSeq: 1,
+                            hub: makeHubState(epochId: "hub-ep-1", hubSeq: 1),
+                            machines: [remoteMachine],
+                            projects: [remoteProject],
+                            sessions: [remoteSession],
+                            generatedAt: "2026-12-11T10:00:00Z"
+                        )
+                        c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(snap))))
+                    case "mind.session.list":
+                        c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(KotoMindSessionListResult(sessions: [], epochId: "hub-ep-1", hubSeq: 1)))))
+                    case "kanban.board.get":
+                        let board = KotoKanbanBoardSnapshot(
+                            boardId: "primary", columns: [], tasks: [],
+                            latestKanbanEventId: 0, unreadCount: 0,
+                            epochId: "hub-ep-1", hubSeq: 1, updatedAt: "2026-12-11T10:00:00Z"
+                        )
+                        c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(KotoKanbanBoardGetResult(board: board)))))
+                    case "hub.machine.proxy":
+                        guard let proxy = try? KotoJSONCodec.decode(KotoHubMachineProxyParams.self, from: req.params ?? [:]) else {
+                            return
+                        }
+                        if proxy.method == "session.prompt" {
+                            box.recordPrompt(actionId: req.clientActionId)
+                            let turn = KotoSessionTurn(
+                                turnId: "turn-rem-7",
+                                sessionId: "s-remote",
+                                status: .running,
+                                prompt: "Run remote tests",
+                                runtimeMode: .approvalRequired,
+                                interactionMode: .default,
+                                clientActionId: req.clientActionId,
+                                createdAt: "2026-12-11T10:05:00Z",
+                                startedAt: "2026-12-11T10:05:00Z"
+                            )
+                            let res = KotoSessionPromptResult(
+                                sessionId: "s-remote",
+                                turn: turn,
+                                queued: false,
+                                epochId: "rem-ep-1",
+                                sessionSeq: 7
+                            )
+                            c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(res))))
+                        } else if proxy.method == "session.snapshot" {
+                            let actionId = box.recordSnapshot()
+                            let userEv = KotoEventFrame(
+                                channel: "session:s-remote",
+                                event: "session.user_message",
+                                seq: 7,
+                                epochId: "rem-ep-1",
+                                timestamp: "2026-12-11T10:05:00Z",
+                                payload: try! KotoJSONCodec.encodeToObject(
+                                    KotoSessionUserMessagePayload(
+                                        sessionId: "s-remote",
+                                        turnId: "turn-rem-7",
+                                        text: "Run remote tests",
+                                        clientActionId: actionId
+                                    )
+                                ),
+                                clientActionId: actionId
+                            )
+                            let assistantEv = KotoEventFrame(
+                                channel: "session:s-remote",
+                                event: "session.assistant_message",
+                                seq: 8,
+                                epochId: "rem-ep-1",
+                                timestamp: "2026-12-11T10:05:02Z",
+                                payload: try! KotoJSONCodec.encodeToObject(
+                                    KotoSessionAssistantMessagePayload(
+                                        sessionId: "s-remote",
+                                        turnId: "turn-rem-7",
+                                        text: "All remote tests passed."
+                                    )
+                                )
+                            )
+                            let snap = KotoSessionSnapshot(
+                                epochId: "rem-ep-1",
+                                sessionSeq: 8,
+                                session: remoteSession,
+                                activeTurn: nil,
+                                queuedTurns: [],
+                                pendingRuntimeRequests: [],
+                                recentEvents: [userEv, assistantEv],
+                                generatedAt: "2026-12-11T10:05:02Z"
+                            )
+                            c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(snap))))
+                        }
+                    default:
+                        break
+                    }
+                default:
+                    break
+                }
+            }
+        }
+
+        // Hub-only Client (simulating iOS Client with no local loopback router)
+        let hubRouter = HubConnectionRouter(credentialStore: credStore, dialer: hubDialer)
+        let store = KotoStore(
+            hubRouter: hubRouter,
+            credentialStore: credStore,
+            cache: db,
+            ephemeralFlushInterval: .zero
+        )
+        #expect(store.isReadOnly == true)
+
+        store.start()
+        defer { Task { await store.stop() } }
+
+        #expect(await waitUntilMain { store.isHubConnected && store.sessionsById["s-remote"] != nil })
+        #expect(store.isReadOnly == false)
+        #expect(store.isLocalMachineReadOnly == true)
+        #expect(store.isMachineReadOnly("m-remote") == false)
+
+        let promptResult = try await store.sendPrompt(
+            sessionId: "s-remote",
+            prompt: "Run remote tests",
+            clientActionId: "act-rem-1"
+        )
+        #expect(promptResult.sessionSeq == 7)
+
+        // Immediately promoted to .confirmed(seq: 7) (NEVER stuck in .pending!)
+        let promoted = try #require(store.sessionDetailsById["s-remote"]?.transcript.first { $0.id == "action:act-rem-1" })
+        if case .userMessage(let text, _, let aid, let deliveryState) = promoted.kind {
+            #expect(text == "Run remote tests")
+            #expect(aid == "act-rem-1")
+            #expect(deliveryState == .confirmed(seq: 7))
+        } else {
+            Issue.record("Expected promoted userMessage entry")
+        }
+
+        // Persisted in GRDB immediately so cold-start reload retains the confirmed message
+        let cachedBeforeSnapshot = try db.loadHydrationState()
+        #expect(cachedBeforeSnapshot.sessionDetails["s-remote"]?.transcript.contains { $0.id == "action:act-rem-1" } == true)
+
+        // Background remote transcript refresh merges assistant reply cleanly with zero duplicate user bubbles
+        #expect(await waitUntilMain(timeout: .seconds(3)) {
+            store.sessionDetailsById["s-remote"]?.transcript.count == 2
+                && store.sessionDetailsById["s-remote"]?.lastSessionSeq == 8
+        })
+        let userBubbles = (store.sessionDetailsById["s-remote"]?.transcript ?? []).filter {
+            if case .userMessage = $0.kind { return true }
+            return false
+        }
+        #expect(userBubbles.count == 1)
+
+        await store.stop()
+    }
+
+    @Test @MainActor func offlineIndexedRemoteTranscriptReducesFullSessionEventTypes() throws {
+        let db = try KotoCacheDatabase(inMemory: true)
+        let store = KotoStore(cache: db, ephemeralFlushInterval: .zero)
+
+        let remoteSession = TestFixtures.makeSession(
+            sessionId: "s-offline-full",
+            projectId: "p-remote",
+            machineId: "m-remote",
+            title: "Offline Full History",
+            sessionSeq: 10
+        )
+        store.sessionsById[remoteSession.sessionId] = remoteSession
+
+        let brief = KotoHandoffBrief(
+            sourceSessionId: "s-local",
+            sourceHarnessId: .claude,
+            sourceTitle: "Origin",
+            sourceProjectId: "p-local",
+            sourceCwd: "/Users/dev/Koto",
+            sourceBranch: "master",
+            workspace: KotoHandoffWorkspaceSummary(
+                cwd: "/Users/dev/Koto",
+                branch: "master",
+                isGitRepository: true,
+                isDirty: false,
+                changedFilesCount: 0
+            ),
+            recentTranscript: [],
+            note: "Continue migrating cache layer",
+            renderedPrompt: "Continue migrating cache layer",
+            generatedAt: "2026-12-11T09:00:00Z"
+        )
+        let pendingReq = TestFixtures.makeRuntimeRequest(
+            requestId: "rr-rem-1",
+            sessionId: "s-offline-full",
+            turnId: "t-1",
+            status: .pending
+        )
+        let resolvedReq = TestFixtures.makeRuntimeRequest(
+            requestId: "rr-rem-1",
+            sessionId: "s-offline-full",
+            turnId: "t-1",
+            status: .resolved,
+            decision: .accept
+        )
+
+        let indexedEntries: [KotoHubTranscriptEntry] = [
+            KotoHubTranscriptEntry(
+                sessionId: "s-offline-full", machineId: "m-remote", sessionSeq: 1, epochId: "rem-ep-1",
+                event: "session.handoff.received",
+                payload: try KotoJSONCodec.encodeToObject(
+                    KotoSessionHandoffReceivedPayload(sessionId: "s-offline-full", brief: brief)
+                ),
+                timestamp: "2026-12-11T09:00:01Z"
+            ),
+            KotoHubTranscriptEntry(
+                sessionId: "s-offline-full", machineId: "m-remote", sessionSeq: 2, epochId: "rem-ep-1",
+                event: "session.strategy.updated",
+                payload: try KotoJSONCodec.encodeToObject(
+                    KotoSessionStrategyUpdatedPayload(
+                        sessionId: "s-offline-full",
+                        runtimeMode: .autoAcceptEdits,
+                        interactionMode: .plan,
+                        model: "claude-opus-4-6",
+                        thinkingLevel: "high"
+                    )
+                ),
+                timestamp: "2026-12-11T09:00:02Z"
+            ),
+            KotoHubTranscriptEntry(
+                sessionId: "s-offline-full", machineId: "m-remote", sessionSeq: 3, epochId: "rem-ep-1",
+                event: "session.user_message", turnId: "t-1", role: "user", text: "Run migration",
+                payload: try KotoJSONCodec.encodeToObject(
+                    KotoSessionUserMessagePayload(sessionId: "s-offline-full", turnId: "t-1", text: "Run migration")
+                ),
+                timestamp: "2026-12-11T09:00:03Z"
+            ),
+            KotoHubTranscriptEntry(
+                sessionId: "s-offline-full", machineId: "m-remote", sessionSeq: 4, epochId: "rem-ep-1",
+                event: "session.turn.started", turnId: "t-1",
+                payload: try KotoJSONCodec.encodeToObject(
+                    KotoSessionTurnStartedPayload(sessionId: "s-offline-full", turnId: "t-1", startedAt: "2026-12-11T09:00:04Z")
+                ),
+                timestamp: "2026-12-11T09:00:04Z"
+            ),
+            KotoHubTranscriptEntry(
+                sessionId: "s-offline-full", machineId: "m-remote", sessionSeq: 5, epochId: "rem-ep-1",
+                event: "session.runtime_request.created", turnId: "t-1",
+                payload: try KotoJSONCodec.encodeToObject(
+                    KotoSessionRuntimeRequestCreatedPayload(sessionId: "s-offline-full", turnId: "t-1", request: pendingReq)
+                ),
+                timestamp: "2026-12-11T09:00:05Z"
+            ),
+            KotoHubTranscriptEntry(
+                sessionId: "s-offline-full", machineId: "m-remote", sessionSeq: 6, epochId: "rem-ep-1",
+                event: "session.runtime_request.resolved", turnId: "t-1",
+                payload: try KotoJSONCodec.encodeToObject(
+                    KotoSessionRuntimeRequestResolvedPayload(sessionId: "s-offline-full", turnId: "t-1", request: resolvedReq)
+                ),
+                timestamp: "2026-12-11T09:00:06Z"
+            ),
+            KotoHubTranscriptEntry(
+                sessionId: "s-offline-full", machineId: "m-remote", sessionSeq: 7, epochId: "rem-ep-1",
+                event: "session.turn.failed", turnId: "t-1",
+                payload: try KotoJSONCodec.encodeToObject(
+                    KotoSessionTurnEndedPayload(
+                        sessionId: "s-offline-full",
+                        turnId: "t-1",
+                        status: .failed,
+                        stopReason: "error",
+                        errorMessage: "Disk full",
+                        completedAt: "2026-12-11T09:00:07Z"
+                    )
+                ),
+                timestamp: "2026-12-11T09:00:07Z"
+            ),
+            KotoHubTranscriptEntry(
+                sessionId: "s-offline-full", machineId: "m-remote", sessionSeq: 8, epochId: "rem-ep-1",
+                event: "session.harness.unloaded",
+                payload: try KotoJSONCodec.encodeToObject(
+                    KotoSessionHarnessLifecyclePayload(
+                        sessionId: "s-offline-full",
+                        harnessId: .antigravity,
+                        reason: "settled"
+                    )
+                ),
+                timestamp: "2026-12-11T09:00:08Z"
+            ),
+        ]
+
+        store.applyRemoteIndexedTranscript(
+            KotoHubSessionTranscriptResult(
+                sessionId: "s-offline-full",
+                machineId: "m-remote",
+                entries: indexedEntries,
+                totalCount: indexedEntries.count,
+                hasMore: false,
+                nextAfterSeq: 8
+            )
+        )
+
+        let detail = try #require(store.sessionDetailsById["s-offline-full"])
+        #expect(detail.lastSessionSeq == 8)
+        #expect(detail.handoffBrief?.sourceSessionId == "s-local")
+        #expect(detail.activeTurn == nil)
+        #expect(detail.pendingRuntimeRequests.isEmpty)
+
+        // Verify ALL reduced transcript entry kinds are present
+        let hasHandoff = detail.transcript.contains { if case .handoffReceived = $0.kind { return true }; return false }
+        let hasStrategy = detail.transcript.contains { if case .strategyUpdated = $0.kind { return true }; return false }
+        let hasUser = detail.transcript.contains { if case .userMessage = $0.kind { return true }; return false }
+        let hasResolvedReq = detail.transcript.contains {
+            if case .runtimeRequest(let r) = $0.kind { return r.status == .resolved && r.decision == .accept }
+            return false
+        }
+        let hasTurnFailed = detail.transcript.contains {
+            if case .turnStatus(let st, _, let msg) = $0.kind { return st == .failed && msg == "Disk full" }
+            return false
+        }
+        let hasHarnessLifecycle = detail.transcript.contains {
+            if case .harnessLifecycle(let ev, _, _) = $0.kind { return ev == .sessionHarnessUnloaded }
+            return false
+        }
+
+        #expect(hasHandoff)
+        #expect(hasStrategy)
+        #expect(hasUser)
+        #expect(hasResolvedReq)
+        #expect(hasTurnFailed)
+        #expect(hasHarnessLifecycle)
+    }
+
+    @Test @MainActor func hubResubscribeWithUpdatedExclusionsHandlesResyncRequired() async throws {
+        let credStore = InMemoryHubCredentialStore(initialCredential: makeHubCredential())
+        let db = try KotoCacheDatabase(inMemory: true)
+
+        final class SubCountBox: @unchecked Sendable {
+            private let lock = NSLock()
+            var count = 0
+            func next() -> Int {
+                lock.withLock {
+                    count += 1
+                    return count
+                }
+            }
+        }
+        let subBox = SubCountBox()
+
+        let remoteV1 = TestFixtures.makeMachineState(machineId: "m-remote", name: "Remote v1", epochId: "rem-ep-1")
+        let remoteV2 = TestFixtures.makeMachineState(machineId: "m-remote", name: "Remote v2 Resynced", epochId: "rem-ep-2")
+
+        let hubDialer = MockLoopbackDialer { _, _, _ in
+            MockLoopbackConnection { frame, c in
+                switch frame {
+                case .hello:
+                    c.pushServerFrame(.helloAck(KotoHelloAckFrame(
+                        protocolVersion: KotoProtocolMetadata.protocolVersion,
+                        role: .hub,
+                        capabilities: ["stream-mux", "hub-events", "exclude-machine-ids"],
+                        epochId: "hub-ep-1"
+                    )))
+                case .sub(let sub) where sub.channel == "events":
+                    let n = subBox.next()
+                    if n == 1 {
+                        let ack = KotoHubSubscribeAckResult(status: "subscribed", mode: .upToDate, epochId: "hub-ep-1", hubSeq: 1)
+                        c.pushServerFrame(.res(KotoResFrame(id: sub.id, ok: true, result: try! KotoJSONCodec.encodeToValue(ack))))
+                    } else {
+                        let resyncPayload = KotoHubResyncRequiredPayload(
+                            reason: .epochMismatch,
+                            expectedEpochId: "hub-ep-2",
+                            requestedEpochId: "hub-ep-1",
+                            latestHubSeq: 1,
+                            snapshot: KotoHubDirectorySnapshot(
+                                epochId: "hub-ep-2",
+                                hubSeq: 1,
+                                hub: makeHubState(epochId: "hub-ep-2", hubSeq: 1),
+                                machines: [remoteV2],
+                                projects: [],
+                                sessions: [],
+                                excludedMachineIds: sub.excludeMachineIds,
+                                generatedAt: "2026-12-11T10:10:00Z"
+                            )
+                        )
+                        let err = KotoError(
+                            code: .resyncRequired,
+                            message: "Hub epoch rotated",
+                            retryable: true,
+                            details: try! KotoJSONCodec.encodeToObject(resyncPayload)
+                        )
+                        c.pushServerFrame(.res(KotoResFrame(id: sub.id, ok: false, error: err)))
+                    }
+                case .req(let req):
+                    switch req.method {
+                    case "hub.directory.snapshot":
+                        let snap = KotoHubDirectorySnapshot(
+                            epochId: "hub-ep-1", hubSeq: 1,
+                            hub: makeHubState(epochId: "hub-ep-1", hubSeq: 1),
+                            machines: [remoteV1], projects: [], sessions: [],
+                            generatedAt: "2026-12-11T10:00:00Z"
+                        )
+                        c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(snap))))
+                    case "mind.session.list":
+                        c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(KotoMindSessionListResult(sessions: [], epochId: "hub-ep-1", hubSeq: 1)))))
+                    case "kanban.board.get":
+                        let board = KotoKanbanBoardSnapshot(
+                            boardId: "primary", columns: [], tasks: [],
+                            latestKanbanEventId: 0, unreadCount: 0,
+                            epochId: "hub-ep-1", hubSeq: 1, updatedAt: "2026-12-11T10:00:00Z"
+                        )
+                        c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(KotoKanbanBoardGetResult(board: board)))))
+                    default:
+                        break
+                    }
+                default:
+                    break
+                }
+            }
+        }
+
+        let hubRouter = HubConnectionRouter(credentialStore: credStore, dialer: hubDialer)
+        let store = KotoStore(hubRouter: hubRouter, credentialStore: credStore, cache: db)
+        store.start()
+        defer { Task { await store.stop() } }
+
+        #expect(await waitUntilMain {
+            store.isHubConnected && store.machinesById["m-remote"]?.name == "Remote v1"
+        })
+
+        // Late localMachineId resolution triggers resubscribe; Hub responds with .resyncRequired -> MUST apply resync!
+        store.observeLocalMachineId("m-local-late")
+
+        #expect(await waitUntilMain(timeout: .seconds(3)) {
+            store.hubEpochId == "hub-ep-2"
+                && store.machinesById["m-remote"]?.name == "Remote v2 Resynced"
+                && store.lastNotice == .resyncedHubDirectory(reason: .epochMismatch)
+        })
+
+        await store.stop()
+    }
 }

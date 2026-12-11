@@ -99,6 +99,16 @@ public final class KotoCacheDatabase: Sendable {
             try db.alter(table: "cached_session_details") { t in
                 t.add(column: "machineId", .text)
             }
+            try db.execute(
+                sql: """
+                UPDATE cached_session_details
+                SET machineId = (
+                    SELECT machineId FROM cached_sessions
+                    WHERE cached_sessions.sessionId = cached_session_details.sessionId
+                )
+                WHERE machineId IS NULL
+                """
+            )
 
             try db.create(table: "hub_sync_metadata") { t in
                 t.primaryKey("id", .text)
@@ -206,6 +216,9 @@ public final class KotoCacheDatabase: Sendable {
                 detail.isStale = isStale
                 detail.isSubscribed = false
                 detail.activeDraft = nil
+                if isStale {
+                    detail.pendingRuntimeRequests = []
+                }
                 sessionDetails[sessionId] = detail
             }
 
@@ -637,7 +650,7 @@ public final class KotoCacheDatabase: Sendable {
                     sql: """
                     UPDATE cached_session_details SET isStale = 1, updatedAt = ?
                     WHERE (machineId IS NOT NULL AND machineId != ?)
-                       OR (machineId IS NULL AND sessionId IN (SELECT sessionId FROM cached_sessions WHERE machineId != ?))
+                       OR (machineId IS NULL AND sessionId NOT IN (SELECT sessionId FROM cached_sessions WHERE machineId = ?))
                     """,
                     arguments: [now, localMachineId, localMachineId]
                 )
@@ -668,15 +681,24 @@ public final class KotoCacheDatabase: Sendable {
         try dbQueue.write { db in
             if sessionIds.isEmpty {
                 try db.execute(
-                    sql: "DELETE FROM cached_session_details WHERE machineId = ?",
-                    arguments: [machineId]
+                    sql: """
+                    DELETE FROM cached_session_details
+                    WHERE machineId = ?
+                       OR (machineId IS NULL AND sessionId IN (SELECT sessionId FROM cached_sessions WHERE machineId = ?))
+                    """,
+                    arguments: [machineId, machineId]
                 )
             } else {
                 let placeholders = Array(repeating: "?", count: sessionIds.count).joined(separator: ", ")
-                var args: [any DatabaseValueConvertible] = [machineId]
+                var args: [any DatabaseValueConvertible] = [machineId, machineId]
                 args.append(contentsOf: Array(sessionIds))
                 try db.execute(
-                    sql: "DELETE FROM cached_session_details WHERE machineId = ? AND sessionId NOT IN (\(placeholders))",
+                    sql: """
+                    DELETE FROM cached_session_details
+                    WHERE (machineId = ?
+                           OR (machineId IS NULL AND sessionId IN (SELECT sessionId FROM cached_sessions WHERE machineId = ?)))
+                      AND sessionId NOT IN (\(placeholders))
+                    """,
                     arguments: StatementArguments(args)
                 )
             }
@@ -703,15 +725,24 @@ public final class KotoCacheDatabase: Sendable {
 
             if remoteSessionIds.isEmpty {
                 try db.execute(
-                    sql: "DELETE FROM cached_session_details WHERE machineId IS NOT NULL AND machineId != ?",
-                    arguments: [localMachineId]
+                    sql: """
+                    DELETE FROM cached_session_details
+                    WHERE (machineId IS NOT NULL AND machineId != ?)
+                       OR (machineId IS NULL AND sessionId NOT IN (SELECT sessionId FROM cached_sessions WHERE machineId = ?))
+                    """,
+                    arguments: [localMachineId, localMachineId]
                 )
             } else {
                 let placeholders = Array(repeating: "?", count: remoteSessionIds.count).joined(separator: ", ")
-                var args: [any DatabaseValueConvertible] = [localMachineId]
+                var args: [any DatabaseValueConvertible] = [localMachineId, localMachineId]
                 args.append(contentsOf: Array(remoteSessionIds))
                 try db.execute(
-                    sql: "DELETE FROM cached_session_details WHERE machineId IS NOT NULL AND machineId != ? AND sessionId NOT IN (\(placeholders))",
+                    sql: """
+                    DELETE FROM cached_session_details
+                    WHERE ((machineId IS NOT NULL AND machineId != ?)
+                           OR (machineId IS NULL AND sessionId NOT IN (SELECT sessionId FROM cached_sessions WHERE machineId = ?)))
+                      AND sessionId NOT IN (\(placeholders))
+                    """,
                     arguments: StatementArguments(args)
                 )
             }
@@ -843,8 +874,12 @@ public final class KotoCacheDatabase: Sendable {
                 try db.execute(sql: "DELETE FROM cached_sessions WHERE machineId != ?", arguments: [localMachineId])
                 try db.execute(sql: "DELETE FROM cached_worktrees WHERE machineId != ?", arguments: [localMachineId])
                 try db.execute(
-                    sql: "DELETE FROM cached_session_details WHERE machineId IS NOT NULL AND machineId != ?",
-                    arguments: [localMachineId]
+                    sql: """
+                    DELETE FROM cached_session_details
+                    WHERE (machineId IS NOT NULL AND machineId != ?)
+                       OR (machineId IS NULL AND sessionId NOT IN (SELECT sessionId FROM cached_sessions WHERE machineId = ?))
+                    """,
+                    arguments: [localMachineId, localMachineId]
                 )
                 try db.execute(
                     sql: "DELETE FROM cached_machine_harness_catalogs WHERE machineId != ?",

@@ -129,14 +129,21 @@ public actor HubConnectionRouter {
     private let configuration: HubConnectionRouterConfiguration
     private let randomUnit: @Sendable () -> Double
 
+    private struct PendingResponseEntry {
+        let continuation: CheckedContinuation<KotoResFrame, Error>
+        let timeoutTask: Task<Void, Never>
+        let sendTask: Task<Void, Never>
+    }
+
     private var activeConnection: (any LoopbackWebSocketConnection)?
     private var lastKnownEpochId: String?
     private var isStopped: Bool = true
+    private var runGeneration: UInt64 = 0
     private var loopTask: Task<Void, Never>?
     private var heartbeatTask: Task<Void, Never>?
     private var nextFrameId: UInt64 = 0
 
-    private var pendingResponses: [String: CheckedContinuation<KotoResFrame, Error>] = [:]
+    private var pendingResponses: [String: PendingResponseEntry] = [:]
     private var eventSubscribers: [UUID: AsyncStream<HubRouterIncomingEvent>.Continuation] = [:]
 
     public init(
@@ -168,15 +175,20 @@ public actor HubConnectionRouter {
         }
         guard isStopped else { return }
         isStopped = false
+        runGeneration &+= 1
+        let generation = runGeneration
         loopTask = Task { [weak self] in
-            await self?.runConnectionLoop()
+            await self?.runConnectionLoop(generation: generation)
         }
     }
 
     public func stop(preserveTerminalError: Bool = true) async {
         isStopped = true
-        loopTask?.cancel()
+        runGeneration &+= 1
+        let previousLoop = loopTask
         loopTask = nil
+        previousLoop?.cancel()
+
         heartbeatTask?.cancel()
         heartbeatTask = nil
 
@@ -185,6 +197,13 @@ public actor HubConnectionRouter {
             await connection.close(code: 1000, reason: "client_stopped")
         }
         failAllPendingResponses(with: KotoCoreError.transportClosed("HubConnectionRouter stopped"))
+
+        if let previousLoop {
+            await previousLoop.value
+        }
+
+        // Guard in case start() was invoked concurrently while awaiting previousLoop
+        guard isStopped else { return }
 
         if preserveTerminalError {
             if case .incompatible = state {
@@ -679,19 +698,26 @@ public actor HubConnectionRouter {
 
     // MARK: - Internal Connection Loop
 
-    private func runConnectionLoop() async {
+    private func isCurrentGeneration(_ generation: UInt64) -> Bool {
+        !isStopped && runGeneration == generation && !Task.isCancelled
+    }
+
+    private func runConnectionLoop(generation: UInt64) async {
         var attempt = 0
 
-        while !isStopped && !Task.isCancelled {
+        while isCurrentGeneration(generation) {
             let credential: HubCredential
             do {
                 guard let loaded = try credentialStore.loadCredential() else {
-                    isStopped = true
-                    transitionState(.unconfigured)
+                    if runGeneration == generation {
+                        isStopped = true
+                        transitionState(.unconfigured)
+                    }
                     return
                 }
                 credential = loaded
             } catch {
+                guard isCurrentGeneration(generation) else { return }
                 attempt += 1
                 let delay = configuration.backoffPolicy.delay(forAttempt: attempt, randomUnit: randomUnit)
                 transitionState(.reconnecting(attempt: attempt, nextRetryIn: delay, lastError: error.localizedDescription))
@@ -704,10 +730,10 @@ public actor HubConnectionRouter {
             }
 
             guard let wsURL = credential.wsEndpointURL else {
-                isStopped = true
-                transitionState(
-                    .disconnected
-                )
+                if runGeneration == generation {
+                    isStopped = true
+                    transitionState(.disconnected)
+                }
                 return
             }
 
@@ -722,6 +748,11 @@ public actor HubConnectionRouter {
                 ]
                 let connection = try await dialer.dial(url: wsURL, headers: headers)
 
+                guard isCurrentGeneration(generation) else {
+                    await connection.close(code: 1000, reason: "stale_generation")
+                    return
+                }
+
                 do {
                     try await Self.driveConnection(
                         connection: connection,
@@ -729,13 +760,21 @@ public actor HubConnectionRouter {
                         configuration: configuration,
                         lastKnownEpochId: lastKnownEpochId,
                         onConnected: { [weak self] info in
-                            await self?.handleConnectionEstablished(info: info, connection: connection)
+                            await self?.handleConnectionEstablished(
+                                info: info,
+                                connection: connection,
+                                generation: generation
+                            )
                         },
                         onMessage: { [weak self] message in
-                            await self?.handleIncomingMessage(message)
+                            await self?.handleIncomingMessage(message, generation: generation)
                         }
                     )
                 } catch let error as KotoCoreError {
+                    guard runGeneration == generation else {
+                        await connection.close(code: 1000, reason: "stale_generation")
+                        return
+                    }
                     heartbeatTask?.cancel()
                     heartbeatTask = nil
                     activeConnection = nil
@@ -752,11 +791,20 @@ public actor HubConnectionRouter {
                         isStopped = true
                         transitionState(.unauthorized(kotoErr))
                         return
+                    case .invalidHubEndpoint:
+                        await connection.close(code: 1008, reason: "invalid_hub_endpoint")
+                        isStopped = true
+                        transitionState(.disconnected)
+                        return
                     default:
                         await connection.close(code: 1001, reason: "reconnecting")
                         lastErrorDescription = error.errorDescription
                     }
                 } catch {
+                    guard runGeneration == generation else {
+                        await connection.close(code: 1000, reason: "stale_generation")
+                        return
+                    }
                     heartbeatTask?.cancel()
                     heartbeatTask = nil
                     activeConnection = nil
@@ -766,10 +814,14 @@ public actor HubConnectionRouter {
                     lastErrorDescription = error.localizedDescription
                 }
 
+                guard isCurrentGeneration(generation) else {
+                    return
+                }
                 if state.isConnected {
                     attempt = 0
                 }
             } catch let error as KotoCoreError {
+                guard runGeneration == generation else { return }
                 switch error {
                 case .protocolIncompatible(let kotoErr):
                     isStopped = true
@@ -779,14 +831,19 @@ public actor HubConnectionRouter {
                     isStopped = true
                     transitionState(.unauthorized(kotoErr))
                     return
+                case .invalidHubEndpoint:
+                    isStopped = true
+                    transitionState(.disconnected)
+                    return
                 default:
                     lastErrorDescription = error.errorDescription
                 }
             } catch {
+                guard runGeneration == generation else { return }
                 lastErrorDescription = error.localizedDescription
             }
 
-            if isStopped || Task.isCancelled {
+            guard isCurrentGeneration(generation) else {
                 break
             }
 
@@ -803,6 +860,9 @@ public actor HubConnectionRouter {
             }
         }
 
+        guard runGeneration == generation else {
+            return
+        }
         if case .incompatible = state {
             return
         }
@@ -817,15 +877,25 @@ public actor HubConnectionRouter {
 
     private func handleConnectionEstablished(
         info: HubConnectedInfo,
-        connection: any LoopbackWebSocketConnection
-    ) {
+        connection: any LoopbackWebSocketConnection,
+        generation: UInt64
+    ) async {
+        guard isCurrentGeneration(generation) else {
+            await connection.close(code: 1000, reason: "stale_generation")
+            return
+        }
         activeConnection = connection
         lastKnownEpochId = info.epochId
         transitionState(.connected(info))
-        startHeartbeatIfNeeded(intervalMs: info.heartbeatIntervalMs, connection: connection)
+        startHeartbeatIfNeeded(
+            intervalMs: info.heartbeatIntervalMs,
+            connection: connection,
+            generation: generation
+        )
     }
 
-    private func handleIncomingMessage(_ message: LoopbackTransportMessage) {
+    private func handleIncomingMessage(_ message: LoopbackTransportMessage, generation: UInt64) {
+        guard isCurrentGeneration(generation) else { return }
         switch message {
         case .text(let jsonString):
             guard let data = jsonString.data(using: .utf8) else { return }
@@ -969,9 +1039,7 @@ public actor HubConnectionRouter {
     private func handleIncomingWireFrame(_ frame: KotoWireFrame) {
         switch frame {
         case .res(let resFrame):
-            if let continuation = pendingResponses.removeValue(forKey: resFrame.id) {
-                continuation.resume(returning: resFrame)
-            }
+            completePendingResponse(id: resFrame.id, returning: resFrame)
         case .event(let eventFrame):
             broadcast(.event(eventFrame))
         case .ephemeral(let ephemeralFrame):
@@ -999,7 +1067,8 @@ public actor HubConnectionRouter {
 
     private func startHeartbeatIfNeeded(
         intervalMs: Int?,
-        connection: any LoopbackWebSocketConnection
+        connection: any LoopbackWebSocketConnection,
+        generation: UInt64
     ) {
         heartbeatTask?.cancel()
         heartbeatTask = nil
@@ -1009,16 +1078,26 @@ public actor HubConnectionRouter {
             while !Task.isCancelled {
                 do {
                     try await Task.sleep(for: .milliseconds(intervalMs))
+                    try Task.checkCancellation()
                     try await connection.sendPing()
+                } catch is CancellationError {
+                    return
                 } catch {
-                    await self?.handleHeartbeatFailure(connection: connection)
+                    if Task.isCancelled {
+                        return
+                    }
+                    await self?.handleHeartbeatFailure(connection: connection, generation: generation)
                     return
                 }
             }
         }
     }
 
-    private func handleHeartbeatFailure(connection: any LoopbackWebSocketConnection) async {
+    private func handleHeartbeatFailure(
+        connection: any LoopbackWebSocketConnection,
+        generation: UInt64
+    ) async {
+        guard isCurrentGeneration(generation) else { return }
         await connection.close(code: 1001, reason: "heartbeat_timeout")
     }
 
@@ -1029,46 +1108,83 @@ public actor HubConnectionRouter {
         wireFrame: KotoWireFrame,
         timeout: Duration
     ) async throws -> KotoResFrame {
+        try Task.checkCancellation()
         guard let connection = activeConnection else {
             throw KotoCoreError.readOnlyDisconnected
         }
 
-        return try await withCheckedThrowingContinuation { continuation in
-            pendingResponses[id] = continuation
-
-            Task { [weak self] in
-                do {
-                    try await self?.sendWireFrame(wireFrame, over: connection)
-                } catch {
-                    await self?.failPendingResponse(id: id, error: error)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
                 }
+                guard activeConnection != nil else {
+                    continuation.resume(throwing: KotoCoreError.readOnlyDisconnected)
+                    return
+                }
+
+                let sendTask = Task { [weak self] in
+                    do {
+                        try await self?.sendWireFrame(wireFrame, over: connection)
+                    } catch {
+                        await self?.failPendingResponse(id: id, error: error)
+                    }
+                }
+
+                let timeoutTask = Task { [weak self] in
+                    do {
+                        try await Task.sleep(for: timeout)
+                        guard !Task.isCancelled else { return }
+                        await self?.failPendingResponse(
+                            id: id,
+                            error: KotoCoreError.timeout("Hub request \(id) timed out after \(timeout)")
+                        )
+                    } catch {
+                        // Sleep cancelled
+                    }
+                }
+
+                pendingResponses[id] = PendingResponseEntry(
+                    continuation: continuation,
+                    timeoutTask: timeoutTask,
+                    sendTask: sendTask
+                )
             }
-
+        } onCancel: {
             Task { [weak self] in
-                do {
-                    try await Task.sleep(for: timeout)
-                    await self?.failPendingResponse(
-                        id: id,
-                        error: KotoCoreError.timeout("Hub request \(id) timed out after \(timeout)")
-                    )
-                } catch {
-                    // Sleep cancelled
-                }
+                await self?.cancelPendingResponse(id: id)
             }
         }
     }
 
+    private func completePendingResponse(id: String, returning response: KotoResFrame) {
+        guard let entry = pendingResponses.removeValue(forKey: id) else { return }
+        entry.timeoutTask.cancel()
+        entry.continuation.resume(returning: response)
+    }
+
+    private func cancelPendingResponse(id: String) {
+        guard let entry = pendingResponses.removeValue(forKey: id) else { return }
+        entry.timeoutTask.cancel()
+        entry.sendTask.cancel()
+        entry.continuation.resume(throwing: CancellationError())
+    }
+
     private func failPendingResponse(id: String, error: Error) {
-        if let continuation = pendingResponses.removeValue(forKey: id) {
-            continuation.resume(throwing: error)
-        }
+        guard let entry = pendingResponses.removeValue(forKey: id) else { return }
+        entry.timeoutTask.cancel()
+        entry.sendTask.cancel()
+        entry.continuation.resume(throwing: error)
     }
 
     private func failAllPendingResponses(with error: Error) {
         let pending = pendingResponses
         pendingResponses.removeAll()
-        for (_, continuation) in pending {
-            continuation.resume(throwing: error)
+        for (_, entry) in pending {
+            entry.timeoutTask.cancel()
+            entry.sendTask.cancel()
+            entry.continuation.resume(throwing: error)
         }
     }
 

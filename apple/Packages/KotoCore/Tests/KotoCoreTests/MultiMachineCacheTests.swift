@@ -163,4 +163,81 @@ struct MultiMachineCacheTests {
         #expect(afterUnpair.mindSessionDetails.isEmpty)
         #expect(afterUnpair.kanbanBoard == nil)
     }
+
+    @Test func handlesLegacyNullMachineIdRowsConsistentlyAcrossStalePruneAndClearHubCache() throws {
+        let db = try KotoCacheDatabase(inMemory: true)
+
+        let localMachine = TestFixtures.makeMachineState(machineId: "m-local", name: "My Mac")
+        let localProject = TestFixtures.makeProject(projectId: "p-local", machineId: "m-local")
+        let localSession = TestFixtures.makeSession(sessionId: "s-local", projectId: "p-local", machineId: "m-local")
+
+        let remoteMachine = TestFixtures.makeMachineState(machineId: "m-remote", name: "Linux Box")
+        let remoteProject = TestFixtures.makeProject(projectId: "p-remote", machineId: "m-remote")
+        let remoteSession = TestFixtures.makeSession(sessionId: "s-remote", projectId: "p-remote", machineId: "m-remote")
+
+        try db.saveDirectoryState(
+            epochId: "local-ep-1",
+            lastMachineSeq: 2,
+            machine: localMachine,
+            projects: [localProject],
+            sessions: [localSession],
+            replaceAll: true
+        )
+        try db.saveHubDirectoryState(
+            hubEpochId: "hub-ep-1",
+            lastHubSeq: 5,
+            hubState: nil,
+            machines: [remoteMachine],
+            projects: [remoteProject],
+            sessions: [remoteSession],
+            excludingLocalMachineId: "m-local",
+            replaceRemote: true
+        )
+
+        // Simulate legacy migrated rows where cached_session_details.machineId IS NULL
+        try db.saveSessionDetail(
+            SessionDetailState(
+                sessionId: "s-local",
+                epochId: "local-ep-1",
+                lastSessionSeq: 3,
+                pendingRuntimeRequests: [TestFixtures.makeRuntimeRequest(requestId: "rr-local", sessionId: "s-local")]
+            ),
+            machineId: nil
+        )
+        try db.saveSessionDetail(
+            SessionDetailState(
+                sessionId: "s-remote",
+                epochId: "rem-ep-1",
+                lastSessionSeq: 4,
+                pendingRuntimeRequests: [TestFixtures.makeRuntimeRequest(requestId: "rr-remote", sessionId: "s-remote")]
+            ),
+            machineId: nil
+        )
+        try db.saveSessionDetail(
+            SessionDetailState(sessionId: "s-orphan", epochId: "rem-ep-0", lastSessionSeq: 1),
+            machineId: nil
+        )
+
+        // 1. markRemoteSessionDetailsStale MUST mark remote + orphan NULL rows stale while leaving local untouched
+        try db.markRemoteSessionDetailsStale(excludingLocalMachineId: "m-local")
+        let afterStale = try db.loadHydrationState()
+        #expect(afterStale.sessionDetails["s-local"]?.isStale == false)
+        #expect(afterStale.sessionDetails["s-local"]?.pendingRuntimeRequests.count == 1)
+        #expect(afterStale.sessionDetails["s-remote"]?.isStale == true)
+        #expect(afterStale.sessionDetails["s-remote"]?.pendingRuntimeRequests.isEmpty == true)
+        #expect(afterStale.sessionDetails["s-orphan"]?.isStale == true)
+
+        // 2. pruneRemoteSessionDetails MUST prune s-orphan (NULL machineId) while preserving s-local & kept s-remote
+        try db.pruneRemoteSessionDetails(keeping: ["s-remote"], excludingLocalMachineId: "m-local")
+        let afterPrune = try db.loadHydrationState()
+        #expect(afterPrune.sessionDetails["s-local"] != nil)
+        #expect(afterPrune.sessionDetails["s-remote"] != nil)
+        #expect(afterPrune.sessionDetails["s-orphan"] == nil)
+
+        // 3. clearHubCachedState MUST delete legacy NULL-machineId s-remote while preserving legacy NULL-machineId s-local
+        try db.clearHubCachedState(preservingLocalMachineId: "m-local")
+        let afterClear = try db.loadHydrationState()
+        #expect(afterClear.sessionDetails["s-local"] != nil)
+        #expect(afterClear.sessionDetails["s-remote"] == nil)
+    }
 }

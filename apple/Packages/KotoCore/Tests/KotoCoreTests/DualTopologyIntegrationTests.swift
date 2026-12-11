@@ -678,4 +678,100 @@ struct DualTopologyIntegrationTests {
 
         await store.stop()
     }
+
+    @Test @MainActor func coldStartEmptyCacheLocalLoopbackOfflineStillExcludesLocalMachineIdAndBlocksLocalWrites() async throws {
+        // Hub server is online and knows BOTH machine-a (local) and machine-b (remote)
+        let hubBackend = TopologyHubBackend()
+        let hubServer = try await RealTestWebSocketServer(label: "koto.test.topo.coldstart.hub") { frame, send in
+            hubBackend.handleFrame(frame, send: send)
+        }
+        defer { hubServer.stop() }
+
+        // Local loopback daemon is OFFLINE (dialer always fails), but daemon.json on disk exposes machineId = "machine-a"
+        let localDiscovery = TestFixtures.makeDiscovery(
+            machineId: "machine-a",
+            port: 59991,
+            wsUrl: "ws://127.0.0.1:59991/ws",
+            loopbackToken: "local-tok-offline",
+            epochId: "local-ep-offline"
+        )
+        let discoveryReader = try MutableDiscoveryReader(discovery: localDiscovery)
+        let failingLocalDialer = MockLoopbackDialer { _, _, _ in
+            throw KotoCoreError.transportClosed("Local machine loopback is down")
+        }
+        let localRouter = ConnectionRouter(
+            discoveryReader: discoveryReader,
+            dialer: failingLocalDialer,
+            configuration: ConnectionRouterConfiguration(
+                backoffPolicy: ReconnectBackoffPolicy(initialDelay: .seconds(10), maxDelay: .seconds(10), jitterRatio: 0)
+            )
+        )
+
+        let credStore = InMemoryHubCredentialStore(
+            initialCredential: HubCredential(
+                hubId: "hub-topo",
+                deviceId: "client-mac-cold",
+                role: .client,
+                credential: "hub-tok-cold",
+                hubUrl: "http://127.0.0.1:\(hubServer.port)",
+                wsUrl: "ws://127.0.0.1:\(hubServer.port)/ws",
+                epochId: "hub-topo-ep-1",
+                enrolledAt: "2026-12-11T10:00:00Z"
+            )
+        )
+        let hubRouter = HubConnectionRouter(
+            credentialStore: credStore,
+            dialer: URLSessionHubWebSocketDialer()
+        )
+
+        // Brand-new EMPTY GRDB cache, passing router + hubRouter directly (without pre-built DualConnectionRouter)
+        let emptyDB = try KotoCacheDatabase(inMemory: true)
+        let store = KotoStore(
+            router: localRouter,
+            hubRouter: hubRouter,
+            credentialStore: credStore,
+            cache: emptyDB,
+            ephemeralFlushInterval: .zero
+        )
+
+        // Before connecting, both links are down -> global isReadOnly == true
+        #expect(store.isReadOnly == true)
+        #expect(store.isLocalMachineReadOnly == true)
+        #expect(store.localMachineId == "machine-a")
+
+        store.start()
+        defer { Task { await store.stop() } }
+
+        // Wait for Hub to connect and hydrate remote Machine B while local Machine A stays offline
+        #expect(await waitUntilMain(timeout: .seconds(5)) {
+            store.isHubConnected && store.machinesById["machine-b"] != nil
+        })
+
+        #expect(store.isLocalMachineConnected == false)
+        #expect(store.isHubConnected == true)
+        // Hub is connected -> Client as a whole is NOT read-only, while local Machine IS read-only!
+        #expect(store.isReadOnly == false)
+        #expect(store.isLocalMachineReadOnly == true)
+        #expect(store.isMachineReadOnly("machine-a") == true)
+        #expect(store.isMachineReadOnly("machine-b") == false)
+
+        // Hub subscribe MUST have excluded "machine-a" even on cold start with empty cache and loopback down!
+        let stats = hubBackend.snapshotStats()
+        #expect(stats.excludes.contains(where: { $0 == ["machine-a"] }))
+        #expect(store.machinesById["machine-a"] == nil)
+
+        // Operations targeting local "machine-a" MUST strictly throw .readOnlyDisconnected and NEVER route to .hubProxy!
+        await #expect(throws: KotoCoreError.readOnlyDisconnected) {
+            _ = try await store.registerProject(rootPath: "/Users/dev/Local", name: "Local", machineId: "machine-a")
+        }
+        let statsAfterLocalAttempt = hubBackend.snapshotStats()
+        #expect(statsAfterLocalAttempt.proxyTargets.contains(where: { $0.machineId == "machine-a" }) == false)
+
+        // Meanwhile remote Machine B over Hub works cleanly!
+        let renamedB = try await store.renameSession(sessionId: "sess-b", title: "Remote Works Cold Start")
+        #expect(renamedB.title == "Remote Works Cold Start")
+        #expect(hubBackend.snapshotStats().proxyTargets.contains(where: { $0.machineId == "machine-b" && $0.method == "session.rename" }))
+
+        await store.stop()
+    }
 }

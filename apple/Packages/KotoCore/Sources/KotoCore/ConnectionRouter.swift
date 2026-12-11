@@ -130,7 +130,7 @@ public struct ConnectionRouterConfiguration: Sendable, Equatable {
 public actor ConnectionRouter {
     public private(set) var state: ConnectionRouterState = .disconnected
 
-    private let discoveryReader: any DaemonDiscoveryReader
+    internal nonisolated let discoveryReader: any DaemonDiscoveryReader
     private let dialer: any LoopbackWebSocketDialer
     private let configuration: ConnectionRouterConfiguration
     private let randomUnit: @Sendable () -> Double

@@ -299,6 +299,11 @@ public struct KotoEnrollURI: Sendable, Equatable {
               let host = hubURL.host, !host.isEmpty else {
             throw KotoCoreError.invalidEnrollURI("Enrollment hub must be a valid http(s) URL")
         }
+        if scheme == "http", !URLSessionHubWebSocketDialer.isLoopbackHost(host) {
+            throw KotoCoreError.invalidEnrollURI(
+                "Refusing insecure http:// Hub URL for non-loopback host \(host); use https://"
+            )
+        }
 
         let role: KotoEnrollRole
         switch roleRaw {
@@ -599,11 +604,14 @@ public struct HubEnrollmentClient: Sendable {
         guard enrollResponse.role == .client else {
             throw KotoCoreError.invalidEnrollRole(expected: .client, actual: enrollResponse.role)
         }
-        guard let wsURL = URL(string: enrollResponse.wsUrl),
-              let wsScheme = wsURL.scheme?.lowercased(),
-              wsScheme == "wss" || wsScheme == "ws" else {
+        guard let returnedHubURL = URL(string: enrollResponse.hubUrl) else {
+            throw KotoCoreError.invalidHubEndpoint("Hub returned invalid hubUrl: \(enrollResponse.hubUrl)")
+        }
+        try Self.validateHubHTTPURL(returnedHubURL)
+        guard let wsURL = URL(string: enrollResponse.wsUrl) else {
             throw KotoCoreError.invalidHubEndpoint("Hub returned invalid wsUrl: \(enrollResponse.wsUrl)")
         }
+        try URLSessionHubWebSocketDialer.validateHubWSURL(wsURL)
 
         let credential = HubCredential(from: enrollResponse)
         try credentialStore.saveCredential(credential)
@@ -614,16 +622,24 @@ public struct HubEnrollmentClient: Sendable {
         try credentialStore.clearCredential()
     }
 
+    public static func validateHubHTTPURL(_ url: URL) throws {
+        guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else {
+            throw KotoCoreError.invalidHubEndpoint("Hub URL scheme must be https (or loopback http)")
+        }
+        guard let host = url.host, !host.isEmpty else {
+            throw KotoCoreError.invalidHubEndpoint("Hub URL must include a host")
+        }
+        if scheme == "http", !URLSessionHubWebSocketDialer.isLoopbackHost(host) {
+            throw KotoCoreError.invalidHubEndpoint(
+                "Refusing insecure http:// Hub URL for non-loopback host \(host); use https://"
+            )
+        }
+    }
+
     private static func buildEnrollEndpointURL(baseURL: URL) throws -> URL {
+        try validateHubHTTPURL(baseURL)
         guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
             throw KotoCoreError.invalidHubEndpoint("Malformed Hub URL: \(baseURL.absoluteString)")
-        }
-        let scheme = components.scheme?.lowercased()
-        guard scheme == "https" || scheme == "http" else {
-            throw KotoCoreError.invalidHubEndpoint("Hub URL scheme must be http or https")
-        }
-        guard let host = components.host, !host.isEmpty else {
-            throw KotoCoreError.invalidHubEndpoint("Hub URL must include a host")
         }
         let trimmedBase = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         components.path = trimmedBase.isEmpty ? "/api/v1/enroll" : "/\(trimmedBase)/api/v1/enroll"

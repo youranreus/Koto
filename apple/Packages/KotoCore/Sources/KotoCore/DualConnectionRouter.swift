@@ -29,7 +29,8 @@ public actor DualConnectionRouter {
     public let localRouter: ConnectionRouter?
     public let hubRouter: HubConnectionRouter?
 
-    private let localDiscoveryReader: (any DaemonDiscoveryReader)?
+    internal nonisolated let localDiscoveryReader: (any DaemonDiscoveryReader)?
+    internal nonisolated let initialResolvedLocalMachineId: String?
     public private(set) var localMachineId: String?
 
     private var eventSubscribers: [UUID: AsyncStream<DualRouterIncomingEvent>.Continuation] = [:]
@@ -44,15 +45,19 @@ public actor DualConnectionRouter {
     ) {
         self.localRouter = localRouter
         self.hubRouter = hubRouter
-        self.localDiscoveryReader = localDiscoveryReader
+        let resolvedDiscoveryReader = localDiscoveryReader ?? localRouter?.discoveryReader
+        self.localDiscoveryReader = resolvedDiscoveryReader
+        let resolvedInitialLocalMachineId: String?
         if let normalized = Self.normalizeMachineId(initialLocalMachineId) {
-            self.localMachineId = normalized
-        } else if let discovered = try? localDiscoveryReader?.readEndpoint().discovery.machineId,
+            resolvedInitialLocalMachineId = normalized
+        } else if let discovered = try? resolvedDiscoveryReader?.readEndpoint().discovery.machineId,
                   let normalized = Self.normalizeMachineId(discovered) {
-            self.localMachineId = normalized
+            resolvedInitialLocalMachineId = normalized
         } else {
-            self.localMachineId = nil
+            resolvedInitialLocalMachineId = nil
         }
+        self.initialResolvedLocalMachineId = resolvedInitialLocalMachineId
+        self.localMachineId = resolvedInitialLocalMachineId
     }
 
     public func localState() async -> ConnectionRouterState {

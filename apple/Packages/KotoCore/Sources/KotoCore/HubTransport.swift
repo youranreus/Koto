@@ -16,8 +16,16 @@ public final class URLSessionHubWebSocketDialer: LoopbackWebSocketDialer, Sendab
         configuration: URLSessionConfiguration = .ephemeral,
         allowInsecureWS: Bool = false
     ) {
-        self.configuration = configuration
+        self.configuration = (configuration.copy() as? URLSessionConfiguration) ?? .default
         self.allowInsecureWS = allowInsecureWS
+    }
+
+    public static func isLoopbackHost(_ host: String) -> Bool {
+        let normalized = host.lowercased()
+        return normalized == "127.0.0.1"
+            || normalized == "localhost"
+            || normalized == "::1"
+            || normalized == "[::1]"
     }
 
     public func dial(url: URL, headers: [String: String]) async throws -> any LoopbackWebSocketConnection {
@@ -47,8 +55,7 @@ public final class URLSessionHubWebSocketDialer: LoopbackWebSocketDialer, Sendab
             return
         }
         if scheme == "ws" {
-            let isLoopbackHost = host == "127.0.0.1" || host == "localhost" || host == "::1"
-            if isLoopbackHost || allowInsecureWS {
+            if Self.isLoopbackHost(host) || allowInsecureWS {
                 return
             }
             throw KotoCoreError.invalidHubEndpoint(
@@ -94,35 +101,13 @@ private final class URLSessionHubWebSocketConnection: LoopbackWebSocketConnectio
                         break
                     }
                 } catch {
-                    let closeCode = task.closeCode
-                    let closeReason = task.closeReason.flatMap { String(data: $0, encoding: .utf8) }
-                    if closeCode == .policyViolation, let closeReason, closeReason.contains("protocol_incompatible") {
-                        continuation.finish(
-                            throwing: KotoCoreError.protocolIncompatible(
-                                KotoError(
-                                    code: .protocolIncompatible,
-                                    message: closeReason,
-                                    retryable: false
-                                )
-                            )
-                        )
-                    } else if closeCode.rawValue == 4001 || closeCode.rawValue == 4003 {
-                        continuation.finish(
-                            throwing: KotoCoreError.hubUnauthorized(
-                                KotoError(
-                                    code: closeCode.rawValue == 4001 ? .unauthorized : .forbidden,
-                                    message: closeReason ?? "Hub rejected client credential",
-                                    retryable: false
-                                )
-                            )
-                        )
-                    } else {
-                        continuation.finish(
-                            throwing: KotoCoreError.transportClosed(
-                                closeReason ?? error.localizedDescription
-                            )
-                        )
-                    }
+                    let mapped = Self.classifyTransportError(
+                        statusCode: (task.response as? HTTPURLResponse)?.statusCode,
+                        closeCode: task.closeCode,
+                        closeReason: task.closeReason.flatMap { String(data: $0, encoding: .utf8) },
+                        underlyingError: error
+                    )
+                    continuation.finish(throwing: mapped)
                     return
                 }
             }
@@ -134,6 +119,11 @@ private final class URLSessionHubWebSocketConnection: LoopbackWebSocketConnectio
         }
     }
 
+    deinit {
+        task.cancel(with: .goingAway, reason: nil)
+        session.invalidateAndCancel()
+    }
+
     func send(_ message: LoopbackTransportMessage) async throws {
         do {
             switch message {
@@ -143,15 +133,26 @@ private final class URLSessionHubWebSocketConnection: LoopbackWebSocketConnectio
                 try await task.send(.data(data))
             }
         } catch {
-            throw KotoCoreError.transportClosed(error.localizedDescription)
+            throw Self.classifyTransportError(
+                statusCode: (task.response as? HTTPURLResponse)?.statusCode,
+                closeCode: task.closeCode,
+                closeReason: task.closeReason.flatMap { String(data: $0, encoding: .utf8) },
+                underlyingError: error
+            )
         }
     }
 
     func sendPing() async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            task.sendPing { error in
+            task.sendPing { [task] error in
                 if let error {
-                    continuation.resume(throwing: KotoCoreError.transportClosed(error.localizedDescription))
+                    let mapped = Self.classifyTransportError(
+                        statusCode: (task.response as? HTTPURLResponse)?.statusCode,
+                        closeCode: task.closeCode,
+                        closeReason: task.closeReason.flatMap { String(data: $0, encoding: .utf8) },
+                        underlyingError: error
+                    )
+                    continuation.resume(throwing: mapped)
                 } else {
                     continuation.resume()
                 }
@@ -163,5 +164,42 @@ private final class URLSessionHubWebSocketConnection: LoopbackWebSocketConnectio
         let wsCode = URLSessionWebSocketTask.CloseCode(rawValue: code) ?? .normalClosure
         task.cancel(with: wsCode, reason: reason?.data(using: .utf8))
         session.invalidateAndCancel()
+    }
+
+    static func classifyTransportError(
+        statusCode: Int?,
+        closeCode: URLSessionWebSocketTask.CloseCode,
+        closeReason: String?,
+        underlyingError: Error
+    ) -> KotoCoreError {
+        if closeCode == .policyViolation, let closeReason, closeReason.contains("protocol_incompatible") {
+            return .protocolIncompatible(
+                KotoError(
+                    code: .protocolIncompatible,
+                    message: closeReason,
+                    retryable: false
+                )
+            )
+        }
+        if statusCode == 401 || statusCode == 403 {
+            let code: KotoErrorCode = statusCode == 401 ? .unauthorized : .forbidden
+            return .hubUnauthorized(
+                KotoError(
+                    code: code,
+                    message: closeReason ?? "Hub rejected client credential (HTTP \(statusCode!))",
+                    retryable: false
+                )
+            )
+        }
+        if closeCode.rawValue == 4001 || closeCode.rawValue == 4003 {
+            return .hubUnauthorized(
+                KotoError(
+                    code: closeCode.rawValue == 4001 ? .unauthorized : .forbidden,
+                    message: closeReason ?? "Hub rejected client credential",
+                    retryable: false
+                )
+            )
+        }
+        return .transportClosed(closeReason ?? underlyingError.localizedDescription)
     }
 }

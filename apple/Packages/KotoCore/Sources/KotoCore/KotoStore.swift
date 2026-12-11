@@ -56,7 +56,15 @@ public final class KotoStore {
     public internal(set) var kanbanUnreadCount: Int = 0
 
     public var isReadOnly: Bool {
+        !connectionState.isConnected && !hubConnectionState.isConnected
+    }
+
+    public var isLocalMachineReadOnly: Bool {
         !connectionState.isConnected
+    }
+
+    public func isMachineReadOnly(_ machineId: String) -> Bool {
+        !isMachineWritable(machineId)
     }
 
     public var isLocalMachineConnected: Bool {
@@ -301,6 +309,7 @@ public final class KotoStore {
     @ObservationIgnored internal let router: ConnectionRouter?
     @ObservationIgnored internal let hubRouter: HubConnectionRouter?
     @ObservationIgnored internal let dualRouter: DualConnectionRouter?
+    @ObservationIgnored internal let localDiscoveryReader: (any DaemonDiscoveryReader)?
     @ObservationIgnored internal let credentialStore: (any HubCredentialStore)?
     @ObservationIgnored internal let enrollmentClient: HubEnrollmentClient?
     @ObservationIgnored internal let cache: KotoCacheDatabase?
@@ -326,6 +335,7 @@ public final class KotoStore {
         router: ConnectionRouter? = nil,
         hubRouter: HubConnectionRouter? = nil,
         dualRouter: DualConnectionRouter? = nil,
+        localDiscoveryReader: (any DaemonDiscoveryReader)? = nil,
         credentialStore: (any HubCredentialStore)? = nil,
         enrollmentClient: HubEnrollmentClient? = nil,
         cache: KotoCacheDatabase? = nil,
@@ -334,10 +344,12 @@ public final class KotoStore {
     ) {
         let resolvedLocalRouter = dualRouter?.localRouter ?? router
         let resolvedHubRouter = dualRouter?.hubRouter ?? hubRouter
+        let resolvedDiscoveryReader = localDiscoveryReader ?? dualRouter?.localDiscoveryReader ?? resolvedLocalRouter?.discoveryReader
         let resolvedCredentialStore = credentialStore ?? enrollmentClient?.credentialStore
 
         self.router = resolvedLocalRouter
         self.hubRouter = resolvedHubRouter
+        self.localDiscoveryReader = resolvedDiscoveryReader
         self.credentialStore = resolvedCredentialStore
         self.enrollmentClient = enrollmentClient ?? resolvedCredentialStore.map { HubEnrollmentClient(credentialStore: $0) }
         self.cache = cache
@@ -345,8 +357,11 @@ public final class KotoStore {
         // Hydrate immediately from GRDB cache for zero-latency cold start
         let hydrated = try? cache?.loadHydrationState()
         let hydratedLocalMachineId = hydrated?.machine?.machineId
-        self.lastKnownLocalMachineId = hydratedLocalMachineId
-        self.localMachineId = hydratedLocalMachineId
+        let initialLocalMachineId = hydratedLocalMachineId
+            ?? dualRouter?.initialResolvedLocalMachineId
+            ?? Self.discoverMachineId(from: resolvedDiscoveryReader)
+        self.lastKnownLocalMachineId = initialLocalMachineId
+        self.localMachineId = initialLocalMachineId
 
         if let dualRouter {
             self.dualRouter = dualRouter
@@ -354,7 +369,8 @@ public final class KotoStore {
             self.dualRouter = DualConnectionRouter(
                 localRouter: resolvedLocalRouter,
                 hubRouter: resolvedHubRouter,
-                initialLocalMachineId: hydratedLocalMachineId
+                localDiscoveryReader: resolvedDiscoveryReader,
+                initialLocalMachineId: initialLocalMachineId
             )
         } else {
             self.dualRouter = nil
@@ -365,10 +381,10 @@ public final class KotoStore {
         } else if let resolvedCredentialStore {
             self.attachmentClient = KotoAttachmentClient(
                 hubEndpointProvider: HubCredentialAttachmentEndpointProvider(credentialStore: resolvedCredentialStore),
-                localMachineId: hydratedLocalMachineId
+                localMachineId: initialLocalMachineId
             )
         } else {
-            self.attachmentClient = KotoAttachmentClient(localMachineId: hydratedLocalMachineId)
+            self.attachmentClient = KotoAttachmentClient(localMachineId: initialLocalMachineId)
         }
 
         if let loadedCredential = try? resolvedCredentialStore?.loadCredential() {
@@ -424,8 +440,8 @@ public final class KotoStore {
             rebuildPendingRuntimeRequestsIndex()
         }
 
-        if attachmentClient != nil, let hydratedLocalMachineId {
-            observeLocalMachineId(hydratedLocalMachineId)
+        if attachmentClient != nil, let initialLocalMachineId {
+            observeLocalMachineId(initialLocalMachineId, triggerResubscribe: false)
         }
 
         self.ephemeralBatcher = EphemeralStreamBatcher(flushInterval: ephemeralFlushInterval) { [weak self] batch in
@@ -436,6 +452,9 @@ public final class KotoStore {
     // MARK: - Lifecycle
 
     public func start() {
+        Task { @MainActor [weak self] in
+            _ = await self?.syncLocalMachineIdFromDualRouter()
+        }
         if let router, routerEventsTask == nil {
             let initialEpoch = self.epochId
             routerEventsTask = Task { @MainActor [weak self] in
@@ -458,19 +477,25 @@ public final class KotoStore {
         machineConfigTask?.cancel()
         machineConfigTask = nil
         ephemeralBatcher?.cancel()
-        if let router {
-            await router.stop()
-        }
-        if let hubRouter {
-            await hubRouter.stop()
+        if let dualRouter {
+            await dualRouter.stop()
+        } else {
+            if let router {
+                await router.stop()
+            }
+            if let hubRouter {
+                await hubRouter.stop()
+            }
         }
         markAllSubscriptionsInactive()
         markAllMindSubscriptionsInactive()
     }
 
     public func refreshDirectory(includingSessionId: String? = nil) {
-        if isReadOnly {
-            start()
+        if !connectionState.isConnected {
+            if router != nil {
+                start()
+            }
         } else {
             triggerDirectoryResyncIfConnected(includingSessionId: includingSessionId)
         }
@@ -507,6 +532,7 @@ public final class KotoStore {
     // MARK: - Session Subscription Lifecycle
 
     public func openSession(_ sessionId: String) async throws {
+        await syncLocalMachineIdFromDualRouter()
         activeSubscribedSessionIds.insert(sessionId)
         if sessionDetailsById[sessionId] == nil {
             sessionDetailsById[sessionId] = SessionDetailState(sessionId: sessionId)
@@ -515,7 +541,7 @@ public final class KotoStore {
             try await openRemoteSession(sessionId, machineId: targetMachineId)
             return
         }
-        guard !isReadOnly, let router else {
+        guard connectionState.isConnected, let router else {
             // Offline read-only browsing: caller can still read cached SessionDetailState
             return
         }
@@ -531,7 +557,7 @@ public final class KotoStore {
         if let targetMachineId = sessionsById[sessionId]?.machineId, !isLocalMachine(targetMachineId) {
             return
         }
-        if !isReadOnly, let router {
+        if connectionState.isConnected, let router {
             try? await router.unsubscribe(channel: "session:\(sessionId)")
         }
     }
@@ -892,7 +918,8 @@ public final class KotoStore {
         target: KotoAttachmentTarget = .localMachine,
         attachmentId: String? = nil
     ) async throws -> KotoAttachmentMetadata {
-        let effectiveLocalId = machine?.machineId ?? lastKnownLocalMachineId
+        await syncLocalMachineIdFromDualRouter()
+        let effectiveLocalId = effectiveLocalMachineId
         if let effectiveLocalId {
             lastKnownLocalMachineId = effectiveLocalId
             await attachmentClient.setLocalMachineId(effectiveLocalId)
@@ -924,7 +951,8 @@ public final class KotoStore {
         if let cached = await attachmentClient.cachedData(for: attachment.attachmentId) {
             return .available(data: cached, contentType: attachment.mimeType)
         }
-        let effectiveLocalId = machine?.machineId ?? lastKnownLocalMachineId
+        await syncLocalMachineIdFromDualRouter()
+        let effectiveLocalId = effectiveLocalMachineId
         if let effectiveLocalId {
             lastKnownLocalMachineId = effectiveLocalId
             await attachmentClient.setLocalMachineId(effectiveLocalId)
@@ -933,7 +961,7 @@ public final class KotoStore {
             for: target,
             localMachineId: effectiveLocalId
         )
-        if route == .localLoopback, isReadOnly {
+        if route == .localLoopback, !connectionState.isConnected {
             throw KotoCoreError.readOnlyDisconnected
         }
         let result = try await attachmentClient.download(
@@ -953,7 +981,28 @@ public final class KotoStore {
         await attachmentClient.cachedData(for: attachmentId)
     }
 
-    internal func observeLocalMachineId(_ machineId: String?) {
+    internal static func discoverMachineId(from reader: (any DaemonDiscoveryReader)?) -> String? {
+        guard let raw = try? reader?.readEndpoint().discovery.machineId else {
+            return nil
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    @discardableResult
+    internal func syncLocalMachineIdFromDualRouter(triggerResubscribe: Bool = false) async -> String? {
+        if let dualId = await dualRouter?.effectiveLocalMachineId() {
+            observeLocalMachineId(dualId, triggerResubscribe: triggerResubscribe)
+            return dualId
+        }
+        if let discovered = Self.discoverMachineId(from: localDiscoveryReader) {
+            observeLocalMachineId(discovered, triggerResubscribe: triggerResubscribe)
+            return discovered
+        }
+        return effectiveLocalMachineId
+    }
+
+    internal func observeLocalMachineId(_ machineId: String?, triggerResubscribe: Bool = true) {
         guard let trimmed = machineId?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
             return
         }
@@ -966,7 +1015,7 @@ public final class KotoStore {
             await client.setLocalMachineId(trimmed)
             await dual?.setKnownLocalMachineId(trimmed)
         }
-        if changed && isHubConnected {
+        if triggerResubscribe && changed && isHubConnected {
             triggerHubResubscribeWithUpdatedExclusions()
         }
     }
@@ -1039,7 +1088,8 @@ public final class KotoStore {
         clearDraft: Bool = true
     ) async throws -> KotoSessionPromptResult {
         let targetMachineId = sessionsById[sessionId]?.machineId
-        _ = try resolveExecutionRoute(forMachineId: targetMachineId)
+        await syncLocalMachineIdFromDualRouter()
+        let executionRoute = try resolveExecutionRoute(forMachineId: targetMachineId)
 
         let now = ISO8601DateFormatter().string(from: Date())
         let pendingId = Self.actionEntryId(clientActionId)
@@ -1096,7 +1146,21 @@ public final class KotoStore {
             } else if updatedDetail.activeTurn?.turnId != result.turn.turnId {
                 updatedDetail.activeTurn = result.turn
             }
-            sessionDetailsById[sessionId] = updatedDetail
+
+            if case .hubProxy(let remoteMachineId) = executionRoute {
+                promotePendingUserMessageInDetail(
+                    &updatedDetail,
+                    clientActionId: clientActionId,
+                    turnId: result.turn.turnId,
+                    sessionSeq: result.sessionSeq,
+                    epochId: result.epochId
+                )
+                sessionDetailsById[sessionId] = updatedDetail
+                try? cache?.saveSessionDetail(updatedDetail, machineId: remoteMachineId)
+                refreshRemoteSessionTranscriptIfConnected(sessionId: sessionId, machineId: remoteMachineId)
+            } else {
+                sessionDetailsById[sessionId] = updatedDetail
+            }
             return result
         } catch {
             let kotoError: KotoError
@@ -1122,6 +1186,7 @@ public final class KotoStore {
         entryId: String,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoSessionPromptResult {
+        await syncLocalMachineIdFromDualRouter()
         _ = try resolveExecutionRoute(forMachineId: sessionsById[sessionId]?.machineId)
 
         guard var detail = sessionDetailsById[sessionId],
@@ -1486,6 +1551,7 @@ public final class KotoStore {
         clientActionId: String = UUID().uuidString
     ) async throws {
         let targetMachineId = sessionsById[sessionId]?.machineId
+        await syncLocalMachineIdFromDualRouter()
         _ = try resolveExecutionRoute(forMachineId: targetMachineId)
         localRuntimeRequestActionIds.insert(clientActionId)
         do {
@@ -1690,11 +1756,19 @@ public final class KotoStore {
         sessionsById[sessionId] = snapshot.session
         try? cache?.upsertSession(snapshot.session)
 
-        // Preserve any local unconfirmed pending/failed bubbles whose clientActionId is not yet in snapshot events
-        let existingPendingOrFailed: [TranscriptEntry] = (sessionDetailsById[sessionId]?.transcript ?? []).filter { entry in
+        // Preserve any local unconfirmed pending/failed bubbles whose clientActionId is not yet in snapshot events,
+        // as well as any freshly confirmed remote user messages whose seq is ahead of a lagging snapshot.
+        let existingTranscript = sessionDetailsById[sessionId]?.transcript ?? []
+        let existingPendingOrFailed: [TranscriptEntry] = existingTranscript.filter { entry in
             if case .userMessage(_, _, _, let state) = entry.kind {
                 if case .confirmed = state { return false }
                 return true
+            }
+            return false
+        }
+        let existingConfirmedNewer: [TranscriptEntry] = existingTranscript.filter { entry in
+            if case .userMessage(_, _, _, .confirmed(let seq)) = entry.kind {
+                return seq > snapshot.sessionSeq
             }
             return false
         }
@@ -1728,7 +1802,15 @@ public final class KotoStore {
         detail.activeDraft = snapshot.draftSnapshot.map { ActiveTurnDraft(from: $0) }
         detail.isStale = false
 
-        // Re-attach any pending/failed bubbles that haven't been confirmed in snapshot
+        // Re-attach any pending/failed or ahead-of-snapshot confirmed bubbles not yet in snapshot
+        for newer in existingConfirmedNewer {
+            if !detail.transcript.contains(where: { $0.id == newer.id || ($0.seq != nil && $0.seq == newer.seq) }) {
+                detail.transcript.append(newer)
+                if let seq = newer.seq {
+                    detail.lastSessionSeq = max(detail.lastSessionSeq, seq)
+                }
+            }
+        }
         for pending in existingPendingOrFailed {
             if !detail.transcript.contains(where: { $0.id == pending.id }) {
                 detail.transcript.append(pending)
@@ -2032,7 +2114,7 @@ public final class KotoStore {
                 detail.isStale = false
                 detail.isSubscribed = true
                 sessionDetailsById[sessionId] = detail
-                try? cache?.saveSessionDetail(detail)
+                try? cache?.saveSessionDetail(detail, machineId: sessionsById[sessionId]?.machineId ?? effectiveLocalMachineId)
             }
 
         case .resyncRequired(let payload):
@@ -2050,7 +2132,7 @@ public final class KotoStore {
     }
 
     private func triggerDirectoryResyncIfConnected(includingSessionId: String? = nil) {
-        guard !resyncInFlight, !isReadOnly, let router else { return }
+        guard !resyncInFlight, connectionState.isConnected, let router else { return }
         resyncInFlight = true
         Task { @MainActor [weak self] in
             defer { self?.resyncInFlight = false }
@@ -2069,7 +2151,7 @@ public final class KotoStore {
     }
 
     private func triggerSessionResyncIfConnected(sessionId: String) {
-        guard !sessionResyncInFlight.contains(sessionId), !isReadOnly, let router else { return }
+        guard !sessionResyncInFlight.contains(sessionId), connectionState.isConnected, let router else { return }
         sessionResyncInFlight.insert(sessionId)
         Task { @MainActor [weak self] in
             defer { self?.sessionResyncInFlight.remove(sessionId) }
@@ -2080,7 +2162,7 @@ public final class KotoStore {
 
     // MARK: - Session Event Reduction
 
-    private func reduceSessionEvent(
+    internal func reduceSessionEvent(
         _ frame: KotoEventFrame,
         into detail: inout SessionDetailState,
         emitNotices: Bool = false
@@ -2336,7 +2418,7 @@ public final class KotoStore {
             guard let payload = try? KotoJSONCodec.decode(KotoSessionStrategyUpdatedPayload.self, from: frame.payload) else {
                 return
             }
-            if let existing = sessionsById[detail.sessionId] {
+            if let existing = sessionsById[detail.sessionId], frame.seq >= existing.sessionSeq {
                 let updatedThinkingLevels = payload.availableThinkingLevels ?? existing.availableThinkingLevels
                 let updatedThinkingLevel: String?
                 if let levels = payload.availableThinkingLevels, levels.isEmpty {
@@ -2421,9 +2503,14 @@ public final class KotoStore {
         let normalizedTarget = targetMachineId?.trimmingCharacters(in: .whitespacesAndNewlines)
         let effectiveTarget = (normalizedTarget?.isEmpty == false) ? normalizedTarget : nil
 
-        if effectiveTarget == nil || (effectiveLocalMachineId != nil && effectiveTarget == effectiveLocalMachineId) {
+        let resolvedLocalId = effectiveLocalMachineId ?? Self.discoverMachineId(from: localDiscoveryReader)
+        if let resolvedLocalId, localMachineId == nil {
+            observeLocalMachineId(resolvedLocalId, triggerResubscribe: false)
+        }
+
+        if effectiveTarget == nil || (resolvedLocalId != nil && effectiveTarget == resolvedLocalId) {
             // ADR-0001: Local Machine ALWAYS executes via local loopback ONLY — NEVER falls back to Hub!
-            guard !isReadOnly, router != nil else {
+            guard connectionState.isConnected, router != nil else {
                 throw KotoCoreError.readOnlyDisconnected
             }
             return .localLoopback
@@ -2455,6 +2542,7 @@ public final class KotoStore {
         clientActionId: String? = nil,
         timeout: Duration? = nil
     ) async throws -> Result {
+        await syncLocalMachineIdFromDualRouter()
         let route = try resolveExecutionRoute(forMachineId: targetMachineId)
         switch route {
         case .localLoopback:
@@ -2526,10 +2614,33 @@ public final class KotoStore {
     }
 
     internal func requireWritableRouter() throws -> ConnectionRouter {
-        guard !isReadOnly, let router else {
+        guard connectionState.isConnected, let router else {
             throw KotoCoreError.readOnlyDisconnected
         }
         return router
+    }
+
+    private func promotePendingUserMessageInDetail(
+        _ detail: inout SessionDetailState,
+        clientActionId: String,
+        turnId: String,
+        sessionSeq: Int,
+        epochId: String
+    ) {
+        detail.epochId = epochId
+        detail.lastSessionSeq = max(detail.lastSessionSeq, sessionSeq)
+        let targetId = Self.actionEntryId(clientActionId)
+        guard let index = detail.transcript.firstIndex(where: { $0.id == targetId }) else { return }
+        if case .userMessage(let text, let attachments, let actionId, .pending) = detail.transcript[index].kind {
+            detail.transcript[index].seq = sessionSeq
+            detail.transcript[index].turnId = turnId
+            detail.transcript[index].kind = .userMessage(
+                text: text,
+                attachments: attachments,
+                clientActionId: actionId,
+                deliveryState: .confirmed(seq: sessionSeq)
+            )
+        }
     }
 
     internal func resolveRuntimeRequestLocally(_ request: KotoRuntimeRequest) {
@@ -2585,11 +2696,12 @@ public final class KotoStore {
             detail.isStale = true
             detail.pendingRuntimeRequests = []
             sessionDetailsById[sessionId] = detail
-            try? cache?.saveSessionDetail(detail, machineId: sessionsById[sessionId]?.machineId ?? effectiveLocalMachineId)
         }
         rebuildPendingRuntimeRequestsIndex()
-        if let primaryLocalId = effectiveLocalMachineId {
-            try? cache?.markSessionDetailsStale(forMachineId: primaryLocalId)
+        if !localIds.isEmpty {
+            for localId in localIds {
+                try? cache?.markSessionDetailsStale(forMachineId: localId)
+            }
         } else {
             try? cache?.markAllSessionDetailsStale()
         }
@@ -2605,7 +2717,6 @@ public final class KotoStore {
             detail.isStale = true
             detail.pendingRuntimeRequests = []
             sessionDetailsById[sessionId] = detail
-            try? cache?.saveSessionDetail(detail, machineId: sessionsById[sessionId]?.machineId)
         }
         rebuildPendingRuntimeRequestsIndex()
         try? cache?.markRemoteSessionDetailsStale(excludingLocalMachineId: localId)

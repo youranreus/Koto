@@ -436,6 +436,8 @@ extension KotoStore {
     internal func handleHubConnected(_ info: HubConnectedInfo) async {
         guard let hubRouter else { return }
 
+        await syncLocalMachineIdFromDualRouter()
+
         if let existingEpoch = hubEpochId, existingEpoch != info.epochId {
             markRemoteSessionDetailsStale(excludingLocalMachineId: effectiveLocalMachineId)
             markAllMindSessionDetailsStaleLocally()
@@ -514,28 +516,52 @@ extension KotoStore {
 
     internal func triggerHubResubscribeWithUpdatedExclusions() {
         guard hubConnectionState.isConnected, let hubRouter else { return }
-        let localId = effectiveLocalMachineId
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, self.hubConnectionState.isConnected else { return }
             let excludes = await self.resolvedHubExcludeMachineIds()
-            _ = try? await hubRouter.subscribeEvents(
+            guard let outcome = try? await hubRouter.subscribeEvents(
                 afterSeq: self.lastHubSeq,
                 epochId: self.hubEpochId,
                 excludeMachineIds: excludes.isEmpty ? nil : excludes
-            )
-            // Ensure local Machine entities remain owned by local loopback
-            if let localId {
-                try? self.cache?.updateHubSyncMetadata(
-                    hubEpochId: self.hubEpochId,
-                    lastHubSeq: self.lastHubSeq,
-                    hubState: self.hubState
-                )
-                _ = localId
+            ) else {
+                return
+            }
+
+            switch outcome {
+            case .subscribed(let ack):
+                let epochChanged = self.hubEpochId != nil && self.hubEpochId != ack.epochId
+                self.hubEpochId = ack.epochId
+                if epochChanged {
+                    self.lastHubSeq = ack.hubSeq
+                    self.markRemoteSessionDetailsStale(excludingLocalMachineId: self.effectiveLocalMachineId)
+                    self.markAllMindSessionDetailsStaleLocally()
+                    if let snapshot = try? await hubRouter.fetchHubDirectorySnapshot(
+                        excludeMachineIds: excludes.isEmpty ? nil : excludes
+                    ) {
+                        self.applyHubDirectorySnapshot(snapshot, markRemoteSessionDetailsStale: true)
+                    }
+                    self.refreshHubMindAndKanbanSnapshotsIfConnected()
+                } else {
+                    if ack.mode == .upToDate {
+                        self.lastHubSeq = max(self.lastHubSeq, ack.hubSeq)
+                    }
+                    try? self.cache?.updateHubSyncMetadata(
+                        hubEpochId: self.hubEpochId,
+                        lastHubSeq: self.lastHubSeq,
+                        hubState: self.hubState
+                    )
+                }
+
+            case .resyncRequired(let payload):
+                self.applyHubDirectorySnapshot(payload.snapshot, markRemoteSessionDetailsStale: true)
+                self.lastNotice = .resyncedHubDirectory(reason: payload.reason)
+                self.refreshHubMindAndKanbanSnapshotsIfConnected()
             }
         }
     }
 
     internal func resolvedHubExcludeMachineIds() async -> [String] {
+        await syncLocalMachineIdFromDualRouter()
         var result: [String] = []
         if let localId = effectiveLocalMachineId {
             result.append(localId)
@@ -596,17 +622,55 @@ extension KotoStore {
         applyRemoteIndexedTranscript(transcriptResult)
     }
 
+    internal func refreshRemoteSessionTranscriptIfConnected(sessionId: String, machineId: String) {
+        guard hubConnectionState.isConnected, let hubRouter else { return }
+        Task { @MainActor [weak self] in
+            guard let self, self.hubConnectionState.isConnected else { return }
+            do {
+                let snapshot: KotoSessionSnapshot = try await hubRouter.proxyMachineRequest(
+                    machineId: machineId,
+                    method: "session.snapshot",
+                    params: KotoSessionSnapshotParams(sessionId: sessionId)
+                )
+                self.applySessionSnapshot(snapshot)
+            } catch {
+                if let transcriptResult = try? await hubRouter.fetchSessionTranscript(
+                    KotoHubSessionTranscriptParams(sessionId: sessionId, machineId: machineId)
+                ) {
+                    self.applyRemoteIndexedTranscript(transcriptResult)
+                }
+            }
+        }
+    }
+
     internal func applyRemoteIndexedTranscript(_ result: KotoHubSessionTranscriptResult) {
         let sessionId = result.sessionId
-        var detail = sessionDetailsById[sessionId] ?? SessionDetailState(sessionId: sessionId)
-        detail.events = []
-        detail.transcript = []
-        detail.activeTurn = nil
-        detail.activeDraft = nil
-        detail.isSubscribed = false
-        detail.isStale = false
-
         let sorted = result.entries.sorted { $0.sessionSeq < $1.sessionSeq }
+        let maxIndexedSeq = sorted.last?.sessionSeq ?? 0
+
+        let existingTranscript = sessionDetailsById[sessionId]?.transcript ?? []
+        let existingPendingOrFailed: [TranscriptEntry] = existingTranscript.filter { entry in
+            if case .userMessage(_, _, _, let state) = entry.kind {
+                if case .confirmed = state { return false }
+                return true
+            }
+            return false
+        }
+        let existingConfirmedNewer: [TranscriptEntry] = existingTranscript.filter { entry in
+            if case .userMessage(_, _, _, .confirmed(let seq)) = entry.kind {
+                return seq > maxIndexedSeq
+            }
+            return false
+        }
+
+        var detail = SessionDetailState(
+            sessionId: sessionId,
+            epochId: sessionDetailsById[sessionId]?.epochId,
+            lastSessionSeq: 0,
+            isStale: false,
+            isSubscribed: false
+        )
+
         for entry in sorted {
             let frame = KotoEventFrame(
                 channel: "session:\(sessionId)",
@@ -616,89 +680,30 @@ extension KotoStore {
                 timestamp: entry.timestamp,
                 payload: entry.payload
             )
-            applyIndexedRemoteSessionFrame(frame, into: &detail)
+            reduceSessionEvent(frame, into: &detail, emitNotices: false)
         }
         if let last = sorted.last {
             detail.epochId = last.epochId
             detail.lastSessionSeq = max(detail.lastSessionSeq, last.sessionSeq)
         }
 
+        for newer in existingConfirmedNewer {
+            if !detail.transcript.contains(where: { $0.id == newer.id || ($0.seq != nil && $0.seq == newer.seq) }) {
+                detail.transcript.append(newer)
+                if let seq = newer.seq {
+                    detail.lastSessionSeq = max(detail.lastSessionSeq, seq)
+                }
+            }
+        }
+        for pending in existingPendingOrFailed {
+            if !detail.transcript.contains(where: { $0.id == pending.id }) {
+                detail.transcript.append(pending)
+            }
+        }
+
         sessionDetailsById[sessionId] = detail
         rebuildPendingRuntimeRequestsIndex()
         try? cache?.saveSessionDetail(detail, machineId: result.machineId)
-    }
-
-    private func applyIndexedRemoteSessionFrame(
-        _ frame: KotoEventFrame,
-        into detail: inout SessionDetailState
-    ) {
-        detail.epochId = frame.epochId
-        detail.lastSessionSeq = max(detail.lastSessionSeq, frame.seq)
-        detail.events.append(frame)
-
-        let eventType = decodeEnum(KotoSessionEventType.self, rawValue: frame.event)
-        switch eventType {
-        case .sessionUserMessage:
-            if let payload = try? KotoJSONCodec.decode(KotoSessionUserMessagePayload.self, from: frame.payload) {
-                let actionId = payload.clientActionId ?? frame.clientActionId
-                let entryId = actionId.map(Self.actionEntryId) ?? "seq:\(frame.seq)"
-                detail.transcript.append(
-                    TranscriptEntry(
-                        id: entryId,
-                        seq: frame.seq,
-                        turnId: payload.turnId,
-                        timestamp: frame.timestamp,
-                        kind: .userMessage(
-                            text: payload.text,
-                            attachments: payload.attachments ?? [],
-                            clientActionId: actionId,
-                            deliveryState: .confirmed(seq: frame.seq)
-                        )
-                    )
-                )
-            }
-        case .sessionAssistantMessage:
-            if let payload = try? KotoJSONCodec.decode(KotoSessionAssistantMessagePayload.self, from: frame.payload) {
-                detail.transcript.append(
-                    TranscriptEntry(
-                        id: "seq:\(frame.seq)",
-                        seq: frame.seq,
-                        turnId: payload.turnId,
-                        timestamp: frame.timestamp,
-                        kind: .assistantMessage(text: payload.text)
-                    )
-                )
-            }
-        case .sessionThinking:
-            if let payload = try? KotoJSONCodec.decode(KotoSessionThinkingPayload.self, from: frame.payload) {
-                detail.transcript.append(
-                    TranscriptEntry(
-                        id: "seq:\(frame.seq)",
-                        seq: frame.seq,
-                        turnId: payload.turnId,
-                        timestamp: frame.timestamp,
-                        kind: .thinking(text: payload.text)
-                    )
-                )
-            }
-        case .sessionToolCall, .sessionToolCallUpdated:
-            if let payload = try? KotoJSONCodec.decode(KotoSessionToolCallPayload.self, from: frame.payload) {
-                let entry = TranscriptEntry(
-                    id: "tool:\(payload.toolCall.toolCallId)",
-                    seq: frame.seq,
-                    turnId: payload.turnId,
-                    timestamp: frame.timestamp,
-                    kind: .toolCall(payload.toolCall)
-                )
-                if let idx = detail.transcript.firstIndex(where: { $0.id == entry.id }) {
-                    detail.transcript[idx] = entry
-                } else {
-                    detail.transcript.append(entry)
-                }
-            }
-        default:
-            break
-        }
     }
 
     private func clearHubOnlyStatePreservingLocal() {

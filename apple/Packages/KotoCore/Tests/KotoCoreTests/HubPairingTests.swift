@@ -201,4 +201,138 @@ struct HubPairingTests {
         #expect(transport.requests.count == 1)
         #expect(try credentialStore.loadCredential() == nil)
     }
+
+    @Test func parseRejectsNonLoopbackHTTPAndAllowsLoopbackHTTPAndRemoteHTTPS() throws {
+        // Remote https:// is allowed
+        let remoteHTTPS = try KotoEnrollURI.parseClient(
+            "koto://enroll?hub=https%3A%2F%2Fhub.example.com&code=otc-1&role=client"
+        )
+        #expect(remoteHTTPS.hubURL.absoluteString == "https://hub.example.com")
+
+        // Loopback http:// is allowed for local development & tests
+        for loopback in [
+            "http://127.0.0.1:8787",
+            "http://localhost:8787",
+            "http://[::1]:8787",
+        ] {
+            let encoded = loopback.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? loopback
+            let parsed = try KotoEnrollURI.parseClient("koto://enroll?hub=\(encoded)&code=otc-local&role=client")
+            #expect(parsed.hubURL.scheme == "http")
+        }
+
+        // Non-loopback http:// MUST be rejected so enroll codes never travel in plaintext
+        for insecureRemote in [
+            "koto://enroll?hub=http://hub.example.com&code=otc-secret&role=client",
+            "koto://enroll?hub=http://10.0.0.5:8787&code=otc-secret&role=client",
+            "koto://enroll?hub=http://192.168.1.20:8787&code=otc-secret&role=machine",
+        ] {
+            do {
+                _ = try KotoEnrollURI.parse(insecureRemote)
+                Issue.record("Expected non-loopback http:// URI to be rejected: \(insecureRemote)")
+            } catch let error as KotoCoreError {
+                if case .invalidEnrollURI = error {} else {
+                    Issue.record("Expected invalidEnrollURI for \(insecureRemote), got \(error)")
+                }
+            }
+        }
+    }
+
+    @Test func enrollRejectsInsecureHTTPURIAndInsecureReturnedEndpointsBeforePersisting() async throws {
+        let credentialStore = InMemoryHubCredentialStore()
+        final class ModeBox: @unchecked Sendable {
+            private let lock = NSLock()
+            var wsUrl = "ws://hub.example.com/ws"
+            var hubUrl = "https://hub.example.com"
+            func set(hubUrl: String, wsUrl: String) {
+                lock.withLock {
+                    self.hubUrl = hubUrl
+                    self.wsUrl = wsUrl
+                }
+            }
+            func get() -> (String, String) {
+                lock.withLock { (hubUrl, wsUrl) }
+            }
+        }
+        let modeBox = ModeBox()
+
+        let transport = MockPairingHTTPTransport { request in
+            let (returnedHub, returnedWS) = modeBox.get()
+            let responsePayload = KotoHubEnrollResponse(
+                deviceId: "client-mac-1",
+                role: .client,
+                credential: "hub-bearer-token-xyz",
+                hubId: "hub-main",
+                epochId: "hub-epoch-1",
+                hubUrl: returnedHub,
+                wsUrl: returnedWS,
+                enrolledAt: "2026-12-11T12:00:00Z"
+            )
+            let data = try JSONEncoder().encode(responsePayload)
+            let http = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 200,
+                httpVersion: nil,
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            return (data, http)
+        }
+
+        let client = HubEnrollmentClient(credentialStore: credentialStore, transport: transport)
+
+        // 1. Directly constructed KotoEnrollURI with non-loopback http:// MUST fail before any HTTP call
+        let directInsecure = KotoEnrollURI(
+            hubURL: URL(string: "http://hub.example.com")!,
+            code: "otc-plaintext",
+            role: .client
+        )
+        do {
+            _ = try await client.enroll(directInsecure, deviceName: "My Mac")
+            Issue.record("Expected non-loopback http:// enroll to fail")
+        } catch let error as KotoCoreError {
+            if case .invalidHubEndpoint = error {} else {
+                Issue.record("Expected invalidHubEndpoint, got \(error)")
+            }
+        }
+        #expect(transport.requests.isEmpty)
+        #expect(try credentialStore.loadCredential() == nil)
+
+        // 2. Returned insecure non-loopback ws:// MUST fail via URLSessionHubWebSocketDialer.validateHubWSURL before Keychain save
+        modeBox.set(hubUrl: "https://hub.example.com", wsUrl: "ws://hub.example.com/ws")
+        do {
+            _ = try await client.enroll(
+                uriString: "koto://enroll?hub=https://hub.example.com&code=otc-1&role=client",
+                deviceName: "My Mac"
+            )
+            Issue.record("Expected insecure non-loopback wsUrl in response to be rejected")
+        } catch let error as KotoCoreError {
+            if case .invalidHubEndpoint = error {} else {
+                Issue.record("Expected invalidHubEndpoint, got \(error)")
+            }
+        }
+        #expect(try credentialStore.loadCredential() == nil)
+
+        // 3. Returned insecure non-loopback http:// hubUrl MUST also be rejected before Keychain save
+        modeBox.set(hubUrl: "http://hub.example.com", wsUrl: "wss://hub.example.com/ws")
+        do {
+            _ = try await client.enroll(
+                uriString: "koto://enroll?hub=https://hub.example.com&code=otc-2&role=client",
+                deviceName: "My Mac"
+            )
+            Issue.record("Expected insecure non-loopback hubUrl in response to be rejected")
+        } catch let error as KotoCoreError {
+            if case .invalidHubEndpoint = error {} else {
+                Issue.record("Expected invalidHubEndpoint, got \(error)")
+            }
+        }
+        #expect(try credentialStore.loadCredential() == nil)
+
+        // 4. Loopback http:// + ws:// succeeds and persists cleanly
+        modeBox.set(hubUrl: "http://127.0.0.1:8787", wsUrl: "ws://127.0.0.1:8787/ws")
+        let enrolled = try await client.enroll(
+            uriString: "koto://enroll?hub=http%3A%2F%2F127.0.0.1%3A8787&code=otc-local&role=client",
+            deviceName: "My Mac"
+        )
+        #expect(enrolled.wsUrl == "ws://127.0.0.1:8787/ws")
+        #expect(try credentialStore.loadCredential() == enrolled)
+    }
 }
