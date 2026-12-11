@@ -54,8 +54,12 @@ import {
   type JsonObject,
   type MachineState,
   type MachineStatus,
+  MIND_MAX_PINS_PER_SESSION,
+  type MindContextReferenceKind,
+  type MindPinnedFocusItem,
   type MindTaskLink,
   machineStateSchema,
+  mindPinnedFocusItemSchema,
   mindTaskLinkSchema,
   type Project,
   projectSchema,
@@ -70,7 +74,7 @@ import {
   parseLogicalChannel,
 } from "@koto/transport";
 
-export const HUB_DB_SCHEMA_VERSION = 6;
+export const HUB_DB_SCHEMA_VERSION = 7;
 export const HUB_CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 const SCRYPT_KEYLEN = 32;
@@ -839,6 +843,27 @@ export class HubStore {
 
             CREATE INDEX IF NOT EXISTS idx_mind_task_links_task
               ON mind_task_links (task_id, linked_at DESC);
+          `);
+        }
+
+        if (currentVersion < 7) {
+          this.db.exec(`
+            CREATE TABLE IF NOT EXISTS mind_session_pins (
+              mind_session_id TEXT NOT NULL,
+              uri TEXT NOT NULL,
+              kind TEXT NOT NULL,
+              label TEXT,
+              machine_id TEXT,
+              project_id TEXT,
+              session_id TEXT,
+              task_id TEXT,
+              position INTEGER NOT NULL DEFAULT 0,
+              pinned_at TEXT NOT NULL,
+              PRIMARY KEY (mind_session_id, uri)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_mind_session_pins_session
+              ON mind_session_pins (mind_session_id, position ASC, pinned_at ASC);
           `);
         }
 
@@ -2077,50 +2102,59 @@ export class HubStore {
     const sqlParams: Array<string | number> = [matchExpr];
 
     if (params.machineId !== undefined) {
-      conditions.push("machine_id = ?");
+      conditions.push("context_fts.machine_id = ?");
       sqlParams.push(params.machineId);
     }
     if (params.projectId !== undefined) {
-      conditions.push("project_id = ?");
+      conditions.push("context_fts.project_id = ?");
       sqlParams.push(params.projectId);
     }
     if (params.repoIdentity !== undefined) {
-      conditions.push("repo_identity = ?");
+      conditions.push("context_fts.repo_identity = ?");
       sqlParams.push(params.repoIdentity);
     }
     if (params.sessionId !== undefined) {
-      conditions.push("session_id = ?");
+      conditions.push("context_fts.session_id = ?");
       sqlParams.push(params.sessionId);
     }
     if (params.scope !== undefined && params.scope !== "all") {
-      conditions.push("kind = ?");
+      conditions.push("context_fts.kind = ?");
       sqlParams.push(params.scope);
+    }
+
+    let joinSql = "";
+    if (params.status !== undefined) {
+      joinSql =
+        "INNER JOIN coding_sessions cs ON cs.session_id = context_fts.session_id AND cs.machine_id = context_fts.machine_id";
+      conditions.push("json_extract(cs.session_json, '$.status') = ?");
+      sqlParams.push(params.status);
     }
 
     const whereSql = conditions.join(" AND ");
     const countRow = this.db
-      .prepare(`SELECT COUNT(*) AS cnt FROM context_fts WHERE ${whereSql}`)
+      .prepare(`SELECT COUNT(*) AS cnt FROM context_fts ${joinSql} WHERE ${whereSql}`)
       .get(...sqlParams) as { cnt: number };
     const totalCount = countRow.cnt;
 
     const rows = this.db
       .prepare(
         `SELECT
-           kind,
-           machine_id,
-           project_id,
-           session_id,
-           repo_identity,
-           session_title,
-           event_type,
-           session_seq,
-           diff_hash,
-           timestamp,
+           context_fts.kind,
+           context_fts.machine_id,
+           context_fts.project_id,
+           context_fts.session_id,
+           context_fts.repo_identity,
+           context_fts.session_title,
+           context_fts.event_type,
+           context_fts.session_seq,
+           context_fts.diff_hash,
+           context_fts.timestamp,
            snippet(context_fts, 11, '[', ']', '...', 16) AS snippet,
            bm25(context_fts) AS rank
          FROM context_fts
+         ${joinSql}
          WHERE ${whereSql}
-         ORDER BY bm25(context_fts) ASC, timestamp DESC
+         ORDER BY bm25(context_fts) ASC, context_fts.timestamp DESC
          LIMIT ? OFFSET ?`,
       )
       .all(...sqlParams, limit, offset) as unknown as FtsSearchRow[];
@@ -3299,6 +3333,269 @@ export class HubStore {
     this.assertOpen();
     this.withTransaction(() => {
       this.db.prepare("DELETE FROM mind_task_links WHERE mind_session_id = ?").run(mindSessionId);
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Mind Session Pinned Focus Items (@koto:// session-level focus)
+  // ---------------------------------------------------------------------------
+
+  listMindSessionPins(mindSessionId: string): MindPinnedFocusItem[] {
+    this.assertOpen();
+    const rows = this.db
+      .prepare(
+        `SELECT uri, kind, label, machine_id, project_id, session_id, task_id, pinned_at
+         FROM mind_session_pins
+         WHERE mind_session_id = ?
+         ORDER BY position ASC, pinned_at ASC, uri ASC`,
+      )
+      .all(mindSessionId) as Array<{
+      uri: string;
+      kind: string;
+      label: string | null;
+      machine_id: string | null;
+      project_id: string | null;
+      session_id: string | null;
+      task_id: string | null;
+      pinned_at: string;
+    }>;
+
+    return rows.map((row) =>
+      mindPinnedFocusItemSchema.parse({
+        uri: row.uri,
+        kind: row.kind,
+        ...(row.label !== null && row.label.length > 0 ? { label: row.label } : {}),
+        ...(row.machine_id !== null && row.machine_id.length > 0
+          ? { machineId: row.machine_id }
+          : {}),
+        ...(row.project_id !== null && row.project_id.length > 0
+          ? { projectId: row.project_id }
+          : {}),
+        ...(row.session_id !== null && row.session_id.length > 0
+          ? { sessionId: row.session_id }
+          : {}),
+        ...(row.task_id !== null && row.task_id.length > 0 ? { taskId: row.task_id } : {}),
+        pinnedAt: row.pinned_at,
+      }),
+    );
+  }
+
+  upsertMindSessionPin(input: {
+    readonly mindSessionId: string;
+    readonly uri: string;
+    readonly kind: MindContextReferenceKind;
+    readonly label?: string;
+    readonly machineId?: string;
+    readonly projectId?: string;
+    readonly sessionId?: string;
+    readonly taskId?: string;
+    readonly nowMs?: number;
+  }): { readonly pinned: MindPinnedFocusItem; readonly pinnedFocus: MindPinnedFocusItem[] } {
+    this.assertOpen();
+    const pinnedAt = new Date(input.nowMs ?? Date.now()).toISOString();
+
+    const pinned = this.withTransaction(() => {
+      const existing = this.db
+        .prepare(
+          "SELECT position, pinned_at FROM mind_session_pins WHERE mind_session_id = ? AND uri = ?",
+        )
+        .get(input.mindSessionId, input.uri) as { position: number; pinned_at: string } | undefined;
+
+      if (existing === undefined) {
+        const countRow = this.db
+          .prepare("SELECT COUNT(*) AS cnt FROM mind_session_pins WHERE mind_session_id = ?")
+          .get(input.mindSessionId) as { cnt: number };
+        if (countRow.cnt >= MIND_MAX_PINS_PER_SESSION) {
+          throw new KotoTransportError(
+            createKotoError(
+              "invalid_request",
+              `Mind session cannot exceed ${MIND_MAX_PINS_PER_SESSION} pinned focus items`,
+              false,
+              {
+                sessionId: input.mindSessionId,
+                maxPins: MIND_MAX_PINS_PER_SESSION,
+              },
+            ),
+          );
+        }
+        const maxPosRow = this.db
+          .prepare(
+            "SELECT COALESCE(MAX(position), -1) AS max_pos FROM mind_session_pins WHERE mind_session_id = ?",
+          )
+          .get(input.mindSessionId) as { max_pos: number };
+        const nextPos = maxPosRow.max_pos + 1;
+        this.db
+          .prepare(
+            `INSERT INTO mind_session_pins (
+              mind_session_id, uri, kind, label, machine_id, project_id, session_id, task_id, position, pinned_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            input.mindSessionId,
+            input.uri,
+            input.kind,
+            input.label ?? null,
+            input.machineId ?? null,
+            input.projectId ?? null,
+            input.sessionId ?? null,
+            input.taskId ?? null,
+            nextPos,
+            pinnedAt,
+          );
+      } else {
+        this.db
+          .prepare(
+            `UPDATE mind_session_pins
+             SET kind = ?,
+                 label = COALESCE(?, label),
+                 machine_id = COALESCE(?, machine_id),
+                 project_id = COALESCE(?, project_id),
+                 session_id = COALESCE(?, session_id),
+                 task_id = COALESCE(?, task_id)
+             WHERE mind_session_id = ? AND uri = ?`,
+          )
+          .run(
+            input.kind,
+            input.label ?? null,
+            input.machineId ?? null,
+            input.projectId ?? null,
+            input.sessionId ?? null,
+            input.taskId ?? null,
+            input.mindSessionId,
+            input.uri,
+          );
+      }
+
+      const row = this.db
+        .prepare(
+          `SELECT uri, kind, label, machine_id, project_id, session_id, task_id, pinned_at
+           FROM mind_session_pins
+           WHERE mind_session_id = ? AND uri = ?`,
+        )
+        .get(input.mindSessionId, input.uri) as {
+        uri: string;
+        kind: string;
+        label: string | null;
+        machine_id: string | null;
+        project_id: string | null;
+        session_id: string | null;
+        task_id: string | null;
+        pinned_at: string;
+      };
+
+      return mindPinnedFocusItemSchema.parse({
+        uri: row.uri,
+        kind: row.kind,
+        ...(row.label !== null && row.label.length > 0 ? { label: row.label } : {}),
+        ...(row.machine_id !== null && row.machine_id.length > 0
+          ? { machineId: row.machine_id }
+          : {}),
+        ...(row.project_id !== null && row.project_id.length > 0
+          ? { projectId: row.project_id }
+          : {}),
+        ...(row.session_id !== null && row.session_id.length > 0
+          ? { sessionId: row.session_id }
+          : {}),
+        ...(row.task_id !== null && row.task_id.length > 0 ? { taskId: row.task_id } : {}),
+        pinnedAt: row.pinned_at,
+      });
+    });
+
+    return {
+      pinned,
+      pinnedFocus: this.listMindSessionPins(input.mindSessionId),
+    };
+  }
+
+  removeMindSessionPin(
+    mindSessionId: string,
+    uri: string,
+  ): { readonly removed: boolean; readonly pinnedFocus: MindPinnedFocusItem[] } {
+    this.assertOpen();
+    const removed = this.withTransaction(() => {
+      const res = this.db
+        .prepare("DELETE FROM mind_session_pins WHERE mind_session_id = ? AND uri = ?")
+        .run(mindSessionId, uri);
+      return Number(res.changes) > 0;
+    });
+    return {
+      removed,
+      pinnedFocus: this.listMindSessionPins(mindSessionId),
+    };
+  }
+
+  setMindSessionPins(
+    mindSessionId: string,
+    items: ReadonlyArray<{
+      readonly uri: string;
+      readonly kind: MindContextReferenceKind;
+      readonly label?: string;
+      readonly machineId?: string;
+      readonly projectId?: string;
+      readonly sessionId?: string;
+      readonly taskId?: string;
+    }>,
+    nowMs: number = Date.now(),
+  ): MindPinnedFocusItem[] {
+    this.assertOpen();
+    if (items.length > MIND_MAX_PINS_PER_SESSION) {
+      throw new KotoTransportError(
+        createKotoError(
+          "invalid_request",
+          `Mind session cannot exceed ${MIND_MAX_PINS_PER_SESSION} pinned focus items`,
+          false,
+          { sessionId: mindSessionId, maxPins: MIND_MAX_PINS_PER_SESSION },
+        ),
+      );
+    }
+
+    const pinnedAt = new Date(nowMs).toISOString();
+    this.withTransaction(() => {
+      const existingTimestamps = new Map<string, string>();
+      const existingRows = this.db
+        .prepare("SELECT uri, pinned_at FROM mind_session_pins WHERE mind_session_id = ?")
+        .all(mindSessionId) as Array<{ uri: string; pinned_at: string }>;
+      for (const row of existingRows) {
+        existingTimestamps.set(row.uri, row.pinned_at);
+      }
+
+      this.db.prepare("DELETE FROM mind_session_pins WHERE mind_session_id = ?").run(mindSessionId);
+
+      const seen = new Set<string>();
+      let pos = 0;
+      const insertStmt = this.db.prepare(
+        `INSERT INTO mind_session_pins (
+          mind_session_id, uri, kind, label, machine_id, project_id, session_id, task_id, position, pinned_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const item of items) {
+        if (seen.has(item.uri)) {
+          continue;
+        }
+        seen.add(item.uri);
+        insertStmt.run(
+          mindSessionId,
+          item.uri,
+          item.kind,
+          item.label ?? null,
+          item.machineId ?? null,
+          item.projectId ?? null,
+          item.sessionId ?? null,
+          item.taskId ?? null,
+          pos,
+          existingTimestamps.get(item.uri) ?? pinnedAt,
+        );
+        pos += 1;
+      }
+    });
+
+    return this.listMindSessionPins(mindSessionId);
+  }
+
+  deletePinsForMindSession(mindSessionId: string): void {
+    this.assertOpen();
+    this.withTransaction(() => {
+      this.db.prepare("DELETE FROM mind_session_pins WHERE mind_session_id = ?").run(mindSessionId);
     });
   }
 }

@@ -26,6 +26,35 @@ export {
   resolveHubConfig,
 } from "./config.ts";
 export {
+  type HubInternalLoopbackInfo,
+  HubInternalLoopbackServer,
+  type HubInternalLoopbackServerOptions,
+  INTERNAL_CONTEXT_SITUATION_PATH,
+  INTERNAL_MCP_PATH,
+} from "./context/internal-loopback-server.ts";
+export {
+  HUB_MCP_READ_ONLY_TOOL_NAMES,
+  HUB_MCP_TOOL_DESCRIPTORS,
+  type HubMcpReadOnlyToolName,
+  type HubMcpServerOptions,
+  HubReadOnlyMcpServer,
+  MCP_DEFAULT_PROTOCOL_VERSION,
+  type McpJsonRpcResponse,
+} from "./context/mcp-server.ts";
+export {
+  type CanonicalizedPinTarget,
+  canonicalizeMindPinInput,
+  type ResolvedContextBundle,
+  resolveMindContextReferences,
+} from "./context/reference-resolver.ts";
+export {
+  buildHubSituationSnapshot,
+  type HubSituationSnapshot,
+  type SituationCodingSessionSummary,
+  type SituationMachineSummary,
+  type SituationTaskSummary,
+} from "./context/situation.ts";
+export {
   HUB_DAEMON_CAPABILITIES,
   HubDaemon,
   type HubDaemonOptions,
@@ -80,6 +109,8 @@ export {
   type HermesSidecarServiceOptions,
 } from "./hermes/sidecar-service.ts";
 export {
+  buildHermesChildEnv,
+  type HermesInternalLoopbackConfig,
   HermesSidecarSupervisor,
   type HermesSupervisorOptions,
 } from "./hermes/supervisor.ts";

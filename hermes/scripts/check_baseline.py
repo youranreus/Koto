@@ -379,6 +379,43 @@ def _validate_managed_config(root: pathlib.Path, errors: list[str]) -> None:
     if not isinstance(updates, dict) or updates.get("check") is not False:
         errors.append("updates.check must be false (upgrades are pinned via hermes-version.lock)")
 
+    # Managed read-only Koto Hub loopback MCP registration (ADR-0002, ADR-0003)
+    mcp_servers = cfg.get("mcp_servers")
+    if not isinstance(mcp_servers, dict):
+        errors.append("managed config.yaml missing 'mcp_servers' mapping")
+    else:
+        koto_hub_mcp = mcp_servers.get("koto_hub")
+        if not isinstance(koto_hub_mcp, dict):
+            errors.append("managed config.yaml missing 'mcp_servers.koto_hub' mapping")
+        else:
+            mcp_url = koto_hub_mcp.get("url")
+            valid_mcp_url = False
+            if mcp_url == "${KOTO_HUB_MCP_URL}":
+                valid_mcp_url = True
+            elif isinstance(mcp_url, str) and mcp_url.startswith("http://"):
+                host_port = mcp_url[len("http://") :].split("/", 1)[0]
+                host = host_port.rsplit(":", 1)[0].strip("[]") if ":" in host_port else host_port
+                valid_mcp_url = host in LOOPBACK_HOSTS
+            if not valid_mcp_url:
+                errors.append(
+                    "mcp_servers.koto_hub.url must be '${KOTO_HUB_MCP_URL}' or a loopback http:// URL, "
+                    f"got {mcp_url!r}"
+                )
+
+            transport = koto_hub_mcp.get("transport")
+            if transport not in (None, "streamable_http"):
+                errors.append(
+                    f"mcp_servers.koto_hub.transport must be 'streamable_http', got {transport!r}"
+                )
+
+            headers = koto_hub_mcp.get("headers")
+            auth_header = headers.get("Authorization") if isinstance(headers, dict) else None
+            if auth_header != "Bearer ${KOTO_HUB_INTERNAL_TOKEN}":
+                errors.append(
+                    "mcp_servers.koto_hub.headers.Authorization must be "
+                    "'Bearer ${KOTO_HUB_INTERNAL_TOKEN}' (never hardcode a static token)"
+                )
+
 
 def _validate_plugin(root: pathlib.Path, errors: list[str]) -> None:
     plugin_dir = root / "hermes" / "plugins" / "koto-context"

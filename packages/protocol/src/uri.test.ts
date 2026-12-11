@@ -1,14 +1,25 @@
 import { describe, expect, it } from "vitest";
 import {
+  extractInlineKotoReferenceUris,
   formatKotoUri,
   KotoUriError,
   kotoUriStringSchema,
   parseKotoUri,
+  parseMindContextReferenceUri,
   safeParseKotoUri,
+  safeParseMindContextReferenceUri,
 } from "./index.ts";
 
 describe("@koto/protocol koto:// URI parser and serializer", () => {
-  it("parses and formats cross-machine project and session URIs", () => {
+  it("parses and formats cross-machine machine, project, and session URIs", () => {
+    const machineUri = "koto://machine/mac-studio";
+    const parsedMachine = parseKotoUri(machineUri);
+    expect(parsedMachine).toEqual({
+      kind: "machine",
+      machineId: "mac-studio",
+    });
+    expect(formatKotoUri(parsedMachine)).toBe(machineUri);
+
     const projectUri = "koto://machine/mac-studio/project/proj_koto";
     const parsedProject = parseKotoUri(projectUri);
     expect(parsedProject).toEqual({
@@ -98,7 +109,6 @@ describe("@koto/protocol koto:// URI parser and serializer", () => {
       "https://machine/m1/project/p1",
       "koto://unknown/123",
       "koto://machine/",
-      "koto://machine/m1",
       "koto://machine/m1/project/",
       "koto://machine//project/p1",
       "koto://machine/m1/project/p1/session/",
@@ -153,5 +163,73 @@ describe("@koto/protocol koto:// URI parser and serializer", () => {
         role: "client",
       }),
     ).toThrow(KotoUriError);
+  });
+
+  it("parses canonical and shorthand @koto:// Mind context reference URIs and rejects enroll/malformed URIs", () => {
+    expect(parseMindContextReferenceUri("@koto://machine/mac-studio")).toEqual({
+      kind: "machine",
+      uri: "koto://machine/mac-studio",
+      machineId: "mac-studio",
+    });
+    expect(parseMindContextReferenceUri("koto://machine/mac-studio/project/proj-1")).toEqual({
+      kind: "project",
+      uri: "koto://machine/mac-studio/project/proj-1",
+      machineId: "mac-studio",
+      projectId: "proj-1",
+    });
+    expect(parseMindContextReferenceUri("@koto://project/mac-studio/proj-1")).toEqual({
+      kind: "project",
+      uri: "koto://machine/mac-studio/project/proj-1",
+      machineId: "mac-studio",
+      projectId: "proj-1",
+    });
+    expect(parseMindContextReferenceUri("koto://project/proj-1")).toEqual({
+      kind: "project",
+      uri: "koto://project/proj-1",
+      projectId: "proj-1",
+    });
+    expect(
+      parseMindContextReferenceUri("@koto://machine/mac-studio/project/proj-1/session/sess-9"),
+    ).toEqual({
+      kind: "session",
+      uri: "koto://machine/mac-studio/project/proj-1/session/sess-9",
+      machineId: "mac-studio",
+      projectId: "proj-1",
+      sessionId: "sess-9",
+    });
+    expect(parseMindContextReferenceUri("@koto://session/sess-9")).toEqual({
+      kind: "session",
+      uri: "koto://session/sess-9",
+      sessionId: "sess-9",
+    });
+    expect(parseMindContextReferenceUri("@koto://kanban/task-42")).toEqual({
+      kind: "kanban",
+      uri: "koto://kanban/task-42",
+      taskId: "task-42",
+    });
+
+    expect(
+      safeParseMindContextReferenceUri(
+        "koto://enroll?hub=https://hub.example&code=secret&role=client",
+      ).ok,
+    ).toBe(false);
+    expect(safeParseMindContextReferenceUri("@koto://session/../etc").ok).toBe(false);
+    expect(safeParseMindContextReferenceUri("@koto://project/").ok).toBe(false);
+    expect(safeParseMindContextReferenceUri("@koto://project/a/b/c").ok).toBe(false);
+  });
+
+  it("extracts deduplicated inline @koto:// reference URIs from prompt text", () => {
+    const prompt = [
+      "Please compare @koto://session/sess-1, @koto://project/mac-1/proj-a and",
+      "(@koto://kanban/task-99). Also inspect @koto://machine/mac-1 and duplicate @koto://session/sess-1!",
+      "Ignore invalid @koto://enroll?hub=https://x&code=1&role=client and @koto://unknown/foo.",
+    ].join(" ");
+
+    expect(extractInlineKotoReferenceUris(prompt)).toEqual([
+      "koto://session/sess-1",
+      "koto://machine/mac-1/project/proj-a",
+      "koto://kanban/task-99",
+      "koto://machine/mac-1",
+    ]);
   });
 });

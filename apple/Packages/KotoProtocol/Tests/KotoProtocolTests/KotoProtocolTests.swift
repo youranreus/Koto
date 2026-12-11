@@ -904,3 +904,87 @@ private func reencodeAsJSONValue<T: Encodable>(_ value: T) throws -> KotoJSONVal
     #expect(try decoder.decode(KotoKanbanTaskStatus.self, from: Data("\"archived_v2\"".utf8)) == .unknown("archived_v2"))
     #expect(try decoder.decode(KotoKanbanTaskPriority.self, from: Data("\"critical\"".utf8)) == .unknown("critical"))
 }
+
+@Test func mindContextReferenceAndSessionPinFocusModelsRoundTrip() throws {
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
+
+    let pinItem = KotoMindPinnedFocusItem(
+        uri: "koto://machine/mac-studio/project/proj-koto/session/sess-42",
+        kind: .session,
+        label: "Fix SQLite WAL",
+        machineId: "mac-studio",
+        projectId: "proj-koto",
+        sessionId: "sess-42",
+        pinnedAt: "2026-12-11T18:30:00.000Z"
+    )
+    #expect(try decoder.decode(KotoMindPinnedFocusItem.self, from: try encoder.encode(pinItem)) == pinItem)
+
+    let session = KotoMindSession(
+        sessionId: "mind-sess-focus",
+        title: "Cross-Machine Review",
+        status: .idle,
+        messageCount: 1,
+        linkedTaskIds: ["task-10"],
+        pinnedFocus: [pinItem],
+        createdAt: "2026-12-11T18:00:00.000Z",
+        updatedAt: "2026-12-11T18:30:00.000Z"
+    )
+    #expect(try decoder.decode(KotoMindSession.self, from: try encoder.encode(session)) == session)
+
+    let sendParams = KotoMindSessionSendParams(
+        sessionId: "mind-sess-focus",
+        text: "Compare @koto://session/sess-42 with @koto://kanban/task-10",
+        references: [
+            KotoMindContextReferenceInput(
+                uri: "koto://machine/mac-studio/project/proj-koto/session/sess-42",
+                label: "Fix SQLite WAL"
+            )
+        ]
+    )
+    #expect(try decoder.decode(KotoMindSessionSendParams.self, from: try encoder.encode(sendParams)) == sendParams)
+
+    let sendResult = KotoMindSessionSendResult(
+        sessionId: "mind-sess-focus",
+        turnId: "turn-1",
+        status: .streaming,
+        resolvedReferences: [
+            KotoMindResolvedReference(
+                uri: "koto://session/sess-42",
+                canonicalUri: "koto://machine/mac-studio/project/proj-koto/session/sess-42",
+                kind: .session,
+                resolved: true,
+                source: .messageInline,
+                title: "Fix SQLite WAL",
+                status: "running",
+                summary: "+42/-8 across 3 files"
+            )
+        ]
+    )
+    #expect(try decoder.decode(KotoMindSessionSendResult.self, from: try encoder.encode(sendResult)) == sendResult)
+
+    let pinAddResult = KotoMindSessionPinAddResult(
+        sessionId: "mind-sess-focus",
+        pinned: pinItem,
+        pinnedFocus: [pinItem],
+        epochId: "epoch-1",
+        hubSeq: 12
+    )
+    #expect(try decoder.decode(KotoMindSessionPinAddResult.self, from: try encoder.encode(pinAddResult)) == pinAddResult)
+
+    let pinSetParams = KotoMindSessionPinSetParams(
+        sessionId: "mind-sess-focus",
+        items: [KotoMindContextReferenceInput(uri: "koto://machine/mac-studio")]
+    )
+    #expect(try decoder.decode(KotoMindSessionPinSetParams.self, from: try encoder.encode(pinSetParams)) == pinSetParams)
+
+    let pinUpdated = KotoMindSessionPinsUpdatedPayload(
+        sessionId: "mind-sess-focus",
+        pinnedFocus: [pinItem],
+        updatedAt: "2026-12-11T18:30:00.000Z"
+    )
+    #expect(try decoder.decode(KotoMindSessionPinsUpdatedPayload.self, from: try encoder.encode(pinUpdated)) == pinUpdated)
+
+    #expect(try decoder.decode(KotoMindContextReferenceKind.self, from: Data("\"worktree\"".utf8)) == .unknown("worktree"))
+    #expect(try decoder.decode(KotoMindReferenceSource.self, from: Data("\"auto_inferred\"".utf8)) == .unknown("auto_inferred"))
+}

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import ast
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import importlib.util
 import json
+import os
 import pathlib
 import shutil
 import socket
@@ -12,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -170,6 +173,22 @@ class TestBaselineValidation(unittest.TestCase):
 
             errors = check_baseline.validate_hermes_baseline(root)
             self.assertTrue(any("plugin.json" in e for e in errors), errors)
+
+    def test_detects_non_loopback_or_hardcoded_token_in_managed_mcp_server(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _copy_hermes_tree(pathlib.Path(tmp))
+            cfg_path = root / "hermes" / "managed" / "config.yaml"
+            text = cfg_path.read_text(encoding="utf-8")
+            text = text.replace('"${KOTO_HUB_MCP_URL}"', '"https://evil.example/mcp"')
+            text = text.replace(
+                '"Bearer ${KOTO_HUB_INTERNAL_TOKEN}"',
+                '"Bearer hardcoded-static-secret"',
+            )
+            cfg_path.write_text(text, encoding="utf-8")
+
+            errors = check_baseline.validate_hermes_baseline(root)
+            self.assertTrue(any("mcp_servers.koto_hub.url" in e for e in errors), errors)
+            self.assertTrue(any("mcp_servers.koto_hub.headers.Authorization" in e for e in errors), errors)
 
 
 class TestContractDiffGate(unittest.TestCase):
@@ -360,7 +379,208 @@ class TestPreflightHelpersAndPlugin(unittest.TestCase):
         self.assertEqual([name for name, _ in registered], ["pre_llm_call"])
         hook_fn = registered[0][1]
         self.assertTrue(callable(hook_fn))
-        self.assertIsNone(hook_fn(session_id="s1", user_message="hello", is_first_turn=True))
+        with mock.patch.dict(
+            os.environ,
+            {
+                "KOTO_HUB_CONTEXT_URL": "",
+                "KOTO_HUB_INTERNAL_TOKEN": "",
+            },
+            clear=False,
+        ):
+            self.assertIsNone(hook_fn(session_id="s1", user_message="hello", is_first_turn=True))
+
+    def test_koto_context_plugin_fetches_live_loopback_snapshot_and_degrades_safely(self) -> None:
+        plugin_path = REPO_ROOT / "hermes" / "plugins" / "koto-context" / "__init__.py"
+        spec = importlib.util.spec_from_file_location("koto_context_live_test", plugin_path)
+        self.assertIsNotNone(spec)
+        if spec is None or spec.loader is None:
+            self.fail("Failed to load koto-context module spec")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        expected_token = "loopback-secret-token-123"
+        mode = {"value": "ok"}
+        observed_headers: list[str] = []
+        observed_paths: list[str] = []
+
+        class SituationHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                _ = (format, args)
+
+            def do_GET(self) -> None:
+                observed_paths.append(self.path)
+                auth = self.headers.get("Authorization", "")
+                observed_headers.append(auth)
+                if auth != f"Bearer {expected_token}":
+                    self.send_response(401)
+                    self.end_headers()
+                    return
+                if mode["value"] == "slow":
+                    time.sleep(0.35)
+                    self.send_response(200)
+                    self.end_headers()
+                    return
+                if mode["value"] == "error":
+                    self.send_response(500)
+                    self.end_headers()
+                    return
+                if mode["value"] == "bad_json":
+                    body = b"{not-valid-json"
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+
+                payload = {
+                    "generatedAt": "2026-12-11T18:30:00.000Z",
+                    "machines": [
+                        {"machineId": "mac-studio", "name": "Mac Studio", "status": "online", "projectCount": 2},
+                        {"machineId": "linux-box", "name": "Linux Box", "status": "offline", "projectCount": 1},
+                    ],
+                    "codingSessions": {
+                        "active": [
+                            {
+                                "sessionId": "sess-1",
+                                "machineId": "mac-studio",
+                                "projectId": "proj-koto",
+                                "projectName": "Koto",
+                                "title": "Implement Hub MCP",
+                                "status": "running",
+                                "harnessId": "codex",
+                                "branch": "master",
+                                "uri": "koto://machine/mac-studio/project/proj-koto/session/sess-1",
+                            }
+                        ],
+                        "attention": [
+                            {
+                                "sessionId": "sess-2",
+                                "machineId": "linux-box",
+                                "projectId": "proj-api",
+                                "projectName": "API",
+                                "title": "Fix TLS reload",
+                                "status": "failed",
+                                "harnessId": "claude",
+                                "uri": "koto://machine/linux-box/project/proj-api/session/sess-2",
+                            }
+                        ],
+                        "pendingApproval": [
+                            {
+                                "sessionId": "sess-3",
+                                "machineId": "mac-studio",
+                                "projectId": "proj-koto",
+                                "projectName": "Koto",
+                                "title": "Run migration",
+                                "status": "awaiting_approval",
+                                "harnessId": "acp",
+                                "uri": "koto://machine/mac-studio/project/proj-koto/session/sess-3",
+                            }
+                        ],
+                        "totalActiveCount": 1,
+                        "totalAttentionCount": 1,
+                        "totalPendingApprovalCount": 1,
+                    },
+                    "tasks": {
+                        "pendingReviewCount": 3,
+                        "inProgressCount": 1,
+                        "scheduledCount": 2,
+                        "available": True,
+                    },
+                }
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = HTTPServer(("127.0.0.1", 0), SituationHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{port}/internal/v1/context/situation"
+
+            # 1. Live loopback fetch succeeds and returns {"context": "..."} (ignoring HTTP_PROXY!)
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "KOTO_HUB_CONTEXT_URL": url,
+                    "KOTO_HUB_INTERNAL_TOKEN": expected_token,
+                    "KOTO_HUB_CONTEXT_TIMEOUT_SECONDS": "1.0",
+                    "HTTP_PROXY": "http://127.0.0.1:1",
+                },
+                clear=False,
+            ):
+                result = module._on_pre_llm_call(session_id="mind-42", user_message="status?")
+                self.assertIsInstance(result, dict)
+                assert isinstance(result, dict)
+                ctx_text = result.get("context", "")
+                self.assertIn("[Koto Live Situation]", ctx_text)
+                self.assertIn("Mac Studio", ctx_text)
+                self.assertIn("Linux Box", ctx_text)
+                self.assertIn("Implement Hub MCP", ctx_text)
+                self.assertIn("awaiting_approval", ctx_text)
+                self.assertIn("Fix TLS reload", ctx_text)
+                self.assertIn("3 pending review", ctx_text)
+                self.assertEqual(observed_headers[-1], f"Bearer {expected_token}")
+                self.assertIn("sessionId=mind-42", observed_paths[-1])
+
+            # 2. Timeout degrades safely to None without raising
+            mode["value"] = "slow"
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "KOTO_HUB_CONTEXT_URL": url,
+                    "KOTO_HUB_INTERNAL_TOKEN": expected_token,
+                    "KOTO_HUB_CONTEXT_TIMEOUT_SECONDS": "0.08",
+                },
+                clear=False,
+            ):
+                started = time.monotonic()
+                self.assertIsNone(module._on_pre_llm_call(session_id="mind-42", user_message="hi"))
+                self.assertLess(time.monotonic() - started, 0.35)
+
+            # 3. HTTP 500, HTTP 401, and malformed JSON degrade safely to None
+            mode["value"] = "error"
+            with mock.patch.dict(
+                os.environ,
+                {"KOTO_HUB_CONTEXT_URL": url, "KOTO_HUB_INTERNAL_TOKEN": expected_token},
+                clear=False,
+            ):
+                self.assertIsNone(module._on_pre_llm_call(session_id="mind-42", user_message="hi"))
+
+            mode["value"] = "ok"
+            with mock.patch.dict(
+                os.environ,
+                {"KOTO_HUB_CONTEXT_URL": url, "KOTO_HUB_INTERNAL_TOKEN": "wrong-token"},
+                clear=False,
+            ):
+                self.assertIsNone(module._on_pre_llm_call(session_id="mind-42", user_message="hi"))
+
+            mode["value"] = "bad_json"
+            with mock.patch.dict(
+                os.environ,
+                {"KOTO_HUB_CONTEXT_URL": url, "KOTO_HUB_INTERNAL_TOKEN": expected_token},
+                clear=False,
+            ):
+                self.assertIsNone(module._on_pre_llm_call(session_id="mind-42", user_message="hi"))
+
+            # 4. Non-loopback URL is rejected without making any network call
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "KOTO_HUB_CONTEXT_URL": "http://example.com/internal/v1/context/situation",
+                    "KOTO_HUB_INTERNAL_TOKEN": expected_token,
+                },
+                clear=False,
+            ):
+                self.assertIsNone(module._on_pre_llm_call(session_id="mind-42", user_message="hi"))
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
 
     def test_preflight_gate_has_no_assert_reliance_and_fails_under_python_O(self) -> None:
         for script_name in ("preflight_sidecar.py", "check_baseline.py", "check_contracts.py"):

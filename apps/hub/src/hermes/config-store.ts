@@ -38,6 +38,7 @@ export const HERMES_MANAGED_LOCKED_KEYS = [
   "security.redact_secrets",
   "security.protected_instruction_files",
   "updates.check",
+  "mcp_servers.koto_hub",
 ] as const;
 
 const MANAGED_KEY_PREFIXES = [
@@ -49,6 +50,7 @@ const MANAGED_KEY_PREFIXES = [
   "kanban.",
   "security.",
   "updates.",
+  "mcp_servers.koto_hub.",
 ] as const;
 
 const MANAGED_KEY_EXACT = new Set([
@@ -60,6 +62,7 @@ const MANAGED_KEY_EXACT = new Set([
   "kanban",
   "security",
   "updates",
+  "mcp_servers.koto_hub",
 ]);
 
 const PROVIDER_TO_ENV_KEY: Readonly<Record<string, string>> = {

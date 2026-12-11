@@ -602,6 +602,7 @@ public enum KotoHubEventType: Codable, Sendable, Equatable {
     case mindSessionCreated
     case mindSessionUpdated
     case mindSessionDeleted
+    case mindSessionPinsUpdated
     case mindTurnStarted
     case mindTurnCompleted
     case mindTurnUnknown
@@ -652,6 +653,8 @@ public enum KotoHubEventType: Codable, Sendable, Equatable {
             self = .mindSessionUpdated
         case "mind.session.deleted":
             self = .mindSessionDeleted
+        case "mind.session.pins.updated":
+            self = .mindSessionPinsUpdated
         case "mind.turn.started":
             self = .mindTurnStarted
         case "mind.turn.completed":
@@ -716,6 +719,8 @@ public enum KotoHubEventType: Codable, Sendable, Equatable {
             try container.encode("mind.session.updated")
         case .mindSessionDeleted:
             try container.encode("mind.session.deleted")
+        case .mindSessionPinsUpdated:
+            try container.encode("mind.session.pins.updated")
         case .mindTurnStarted:
             try container.encode("mind.turn.started")
         case .mindTurnCompleted:
@@ -1452,6 +1457,47 @@ public enum KotoMindAdmissionStatus: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoMindContextReferenceKind: Codable, Sendable, Equatable {
+    case machine
+    case project
+    case session
+    case kanban
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "machine":
+            self = .machine
+        case "project":
+            self = .project
+        case "session":
+            self = .session
+        case "kanban":
+            self = .kanban
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .machine:
+            try container.encode("machine")
+        case .project:
+            try container.encode("project")
+        case .session:
+            try container.encode("session")
+        case .kanban:
+            try container.encode("kanban")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoMindEphemeralEventType: Codable, Sendable, Equatable {
     case mindMessageDelta
     case mindReasoningDelta
@@ -1534,10 +1580,47 @@ public enum KotoMindMessageRole: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoMindReferenceSource: Codable, Sendable, Equatable {
+    case messageExplicit
+    case messageInline
+    case sessionPin
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "message_explicit":
+            self = .messageExplicit
+        case "message_inline":
+            self = .messageInline
+        case "session_pin":
+            self = .sessionPin
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .messageExplicit:
+            try container.encode("message_explicit")
+        case .messageInline:
+            try container.encode("message_inline")
+        case .sessionPin:
+            try container.encode("session_pin")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoMindSessionEventType: Codable, Sendable, Equatable {
     case mindSessionCreated
     case mindSessionUpdated
     case mindSessionDeleted
+    case mindSessionPinsUpdated
     case mindMessageUser
     case mindMessageAssistant
     case mindTurnStarted
@@ -1560,6 +1643,8 @@ public enum KotoMindSessionEventType: Codable, Sendable, Equatable {
             self = .mindSessionUpdated
         case "mind.session.deleted":
             self = .mindSessionDeleted
+        case "mind.session.pins.updated":
+            self = .mindSessionPinsUpdated
         case "mind.message.user":
             self = .mindMessageUser
         case "mind.message.assistant":
@@ -1594,6 +1679,8 @@ public enum KotoMindSessionEventType: Codable, Sendable, Equatable {
             try container.encode("mind.session.updated")
         case .mindSessionDeleted:
             try container.encode("mind.session.deleted")
+        case .mindSessionPinsUpdated:
+            try container.encode("mind.session.pins.updated")
         case .mindMessageUser:
             try container.encode("mind.message.user")
         case .mindMessageAssistant:
@@ -3693,6 +3780,7 @@ public struct KotoHubSearchParams: Codable, Sendable, Equatable {
     public let projectId: String?
     public let repoIdentity: String?
     public let sessionId: String?
+    public let status: KotoCodingSessionStatus?
     public let scope: KotoHubSearchScope?
     public let limit: Int?
     public let offset: Int?
@@ -3703,6 +3791,7 @@ public struct KotoHubSearchParams: Codable, Sendable, Equatable {
         projectId: String? = nil,
         repoIdentity: String? = nil,
         sessionId: String? = nil,
+        status: KotoCodingSessionStatus? = nil,
         scope: KotoHubSearchScope? = nil,
         limit: Int? = nil,
         offset: Int? = nil
@@ -3712,6 +3801,7 @@ public struct KotoHubSearchParams: Codable, Sendable, Equatable {
         self.projectId = projectId
         self.repoIdentity = repoIdentity
         self.sessionId = sessionId
+        self.status = status
         self.scope = scope
         self.limit = limit
         self.offset = offset
@@ -4775,6 +4865,19 @@ public struct KotoManagedWorktree: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoMindContextReferenceInput: Codable, Sendable, Equatable {
+    public let uri: String
+    public let label: String?
+
+    public init(
+        uri: String,
+        label: String? = nil
+    ) {
+        self.uri = uri
+        self.label = label
+    }
+}
+
 public struct KotoMindMessage: Codable, Sendable, Equatable {
     public let messageId: String
     public let sessionId: String
@@ -4831,6 +4934,37 @@ public struct KotoMindMessageDeltaPayload: Codable, Sendable, Equatable {
         self.delta = delta
         self.segment = segment
         self.offset = offset
+    }
+}
+
+public struct KotoMindPinnedFocusItem: Codable, Sendable, Equatable {
+    public let uri: String
+    public let kind: KotoMindContextReferenceKind
+    public let label: String?
+    public let machineId: String?
+    public let projectId: String?
+    public let sessionId: String?
+    public let taskId: String?
+    public let pinnedAt: String
+
+    public init(
+        uri: String,
+        kind: KotoMindContextReferenceKind,
+        label: String? = nil,
+        machineId: String? = nil,
+        projectId: String? = nil,
+        sessionId: String? = nil,
+        taskId: String? = nil,
+        pinnedAt: String
+    ) {
+        self.uri = uri
+        self.kind = kind
+        self.label = label
+        self.machineId = machineId
+        self.projectId = projectId
+        self.sessionId = sessionId
+        self.taskId = taskId
+        self.pinnedAt = pinnedAt
     }
 }
 
@@ -4913,6 +5047,37 @@ public struct KotoMindReasoningDeltaPayload: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoMindResolvedReference: Codable, Sendable, Equatable {
+    public let uri: String
+    public let canonicalUri: String
+    public let kind: KotoMindContextReferenceKind
+    public let resolved: Bool
+    public let source: KotoMindReferenceSource
+    public let title: String?
+    public let status: String?
+    public let summary: String?
+
+    public init(
+        uri: String,
+        canonicalUri: String,
+        kind: KotoMindContextReferenceKind,
+        resolved: Bool,
+        source: KotoMindReferenceSource,
+        title: String? = nil,
+        status: String? = nil,
+        summary: String? = nil
+    ) {
+        self.uri = uri
+        self.canonicalUri = canonicalUri
+        self.kind = kind
+        self.resolved = resolved
+        self.source = source
+        self.title = title
+        self.status = status
+        self.summary = summary
+    }
+}
+
 public struct KotoMindSession: Codable, Sendable, Equatable {
     public let sessionId: String
     public let title: String
@@ -4923,6 +5088,7 @@ public struct KotoMindSession: Codable, Sendable, Equatable {
     public let reasoningEffort: String?
     public let unknownTurn: KotoMindUnknownTurn?
     public let linkedTaskIds: [String]
+    public let pinnedFocus: [KotoMindPinnedFocusItem]?
     public let createdAt: String
     public let updatedAt: String
 
@@ -4936,6 +5102,7 @@ public struct KotoMindSession: Codable, Sendable, Equatable {
         reasoningEffort: String? = nil,
         unknownTurn: KotoMindUnknownTurn? = nil,
         linkedTaskIds: [String],
+        pinnedFocus: [KotoMindPinnedFocusItem]? = nil,
         createdAt: String,
         updatedAt: String
     ) {
@@ -4948,6 +5115,7 @@ public struct KotoMindSession: Codable, Sendable, Equatable {
         self.reasoningEffort = reasoningEffort
         self.unknownTurn = unknownTurn
         self.linkedTaskIds = linkedTaskIds
+        self.pinnedFocus = pinnedFocus
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
@@ -4960,6 +5128,8 @@ public struct KotoMindSessionCreateParams: Codable, Sendable, Equatable {
     public let reasoningEffort: String?
     public let initialPrompt: String?
     public let linkedTaskId: String?
+    public let references: [KotoMindContextReferenceInput]?
+    public let pinnedFocus: [KotoMindContextReferenceInput]?
 
     public init(
         title: String? = nil,
@@ -4967,7 +5137,9 @@ public struct KotoMindSessionCreateParams: Codable, Sendable, Equatable {
         provider: String? = nil,
         reasoningEffort: String? = nil,
         initialPrompt: String? = nil,
-        linkedTaskId: String? = nil
+        linkedTaskId: String? = nil,
+        references: [KotoMindContextReferenceInput]? = nil,
+        pinnedFocus: [KotoMindContextReferenceInput]? = nil
     ) {
         self.title = title
         self.model = model
@@ -4975,6 +5147,8 @@ public struct KotoMindSessionCreateParams: Codable, Sendable, Equatable {
         self.reasoningEffort = reasoningEffort
         self.initialPrompt = initialPrompt
         self.linkedTaskId = linkedTaskId
+        self.references = references
+        self.pinnedFocus = pinnedFocus
     }
 }
 
@@ -5041,15 +5215,18 @@ public struct KotoMindSessionGetResult: Codable, Sendable, Equatable {
     public let session: KotoMindSession
     public let messages: [KotoMindMessage]
     public let unknownTurn: KotoMindUnknownTurn?
+    public let pinnedFocus: [KotoMindPinnedFocusItem]?
 
     public init(
         session: KotoMindSession,
         messages: [KotoMindMessage],
-        unknownTurn: KotoMindUnknownTurn? = nil
+        unknownTurn: KotoMindUnknownTurn? = nil,
+        pinnedFocus: [KotoMindPinnedFocusItem]? = nil
     ) {
         self.session = session
         self.messages = messages
         self.unknownTurn = unknownTurn
+        self.pinnedFocus = pinnedFocus
     }
 }
 
@@ -5111,6 +5288,159 @@ public struct KotoMindSessionListResult: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoMindSessionPinAddParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let uri: String
+    public let label: String?
+
+    public init(
+        sessionId: String,
+        uri: String,
+        label: String? = nil
+    ) {
+        self.sessionId = sessionId
+        self.uri = uri
+        self.label = label
+    }
+}
+
+public struct KotoMindSessionPinAddResult: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let pinned: KotoMindPinnedFocusItem
+    public let pinnedFocus: [KotoMindPinnedFocusItem]
+    public let epochId: String
+    public let hubSeq: Int
+
+    public init(
+        sessionId: String,
+        pinned: KotoMindPinnedFocusItem,
+        pinnedFocus: [KotoMindPinnedFocusItem],
+        epochId: String,
+        hubSeq: Int
+    ) {
+        self.sessionId = sessionId
+        self.pinned = pinned
+        self.pinnedFocus = pinnedFocus
+        self.epochId = epochId
+        self.hubSeq = hubSeq
+    }
+}
+
+public struct KotoMindSessionPinListParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+
+    public init(
+        sessionId: String
+    ) {
+        self.sessionId = sessionId
+    }
+}
+
+public struct KotoMindSessionPinListResult: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let pinnedFocus: [KotoMindPinnedFocusItem]
+    public let epochId: String
+    public let hubSeq: Int
+
+    public init(
+        sessionId: String,
+        pinnedFocus: [KotoMindPinnedFocusItem],
+        epochId: String,
+        hubSeq: Int
+    ) {
+        self.sessionId = sessionId
+        self.pinnedFocus = pinnedFocus
+        self.epochId = epochId
+        self.hubSeq = hubSeq
+    }
+}
+
+public struct KotoMindSessionPinRemoveParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let uri: String
+
+    public init(
+        sessionId: String,
+        uri: String
+    ) {
+        self.sessionId = sessionId
+        self.uri = uri
+    }
+}
+
+public struct KotoMindSessionPinRemoveResult: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let uri: String
+    public let removed: Bool
+    public let pinnedFocus: [KotoMindPinnedFocusItem]
+    public let epochId: String
+    public let hubSeq: Int
+
+    public init(
+        sessionId: String,
+        uri: String,
+        removed: Bool,
+        pinnedFocus: [KotoMindPinnedFocusItem],
+        epochId: String,
+        hubSeq: Int
+    ) {
+        self.sessionId = sessionId
+        self.uri = uri
+        self.removed = removed
+        self.pinnedFocus = pinnedFocus
+        self.epochId = epochId
+        self.hubSeq = hubSeq
+    }
+}
+
+public struct KotoMindSessionPinSetParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let items: [KotoMindContextReferenceInput]
+
+    public init(
+        sessionId: String,
+        items: [KotoMindContextReferenceInput]
+    ) {
+        self.sessionId = sessionId
+        self.items = items
+    }
+}
+
+public struct KotoMindSessionPinSetResult: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let pinnedFocus: [KotoMindPinnedFocusItem]
+    public let epochId: String
+    public let hubSeq: Int
+
+    public init(
+        sessionId: String,
+        pinnedFocus: [KotoMindPinnedFocusItem],
+        epochId: String,
+        hubSeq: Int
+    ) {
+        self.sessionId = sessionId
+        self.pinnedFocus = pinnedFocus
+        self.epochId = epochId
+        self.hubSeq = hubSeq
+    }
+}
+
+public struct KotoMindSessionPinsUpdatedPayload: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let pinnedFocus: [KotoMindPinnedFocusItem]
+    public let updatedAt: String
+
+    public init(
+        sessionId: String,
+        pinnedFocus: [KotoMindPinnedFocusItem],
+        updatedAt: String
+    ) {
+        self.sessionId = sessionId
+        self.pinnedFocus = pinnedFocus
+        self.updatedAt = updatedAt
+    }
+}
+
 public struct KotoMindSessionRenameParams: Codable, Sendable, Equatable {
     public let sessionId: String
     public let title: String
@@ -5139,17 +5469,20 @@ public struct KotoMindSessionSendParams: Codable, Sendable, Equatable {
     public let text: String
     public let attachmentIds: [String]?
     public let linkedTaskId: String?
+    public let references: [KotoMindContextReferenceInput]?
 
     public init(
         sessionId: String,
         text: String,
         attachmentIds: [String]? = nil,
-        linkedTaskId: String? = nil
+        linkedTaskId: String? = nil,
+        references: [KotoMindContextReferenceInput]? = nil
     ) {
         self.sessionId = sessionId
         self.text = text
         self.attachmentIds = attachmentIds
         self.linkedTaskId = linkedTaskId
+        self.references = references
     }
 }
 
@@ -5158,17 +5491,20 @@ public struct KotoMindSessionSendResult: Codable, Sendable, Equatable {
     public let turnId: String?
     public let admissionId: String?
     public let status: KotoMindTurnStatus
+    public let resolvedReferences: [KotoMindResolvedReference]?
 
     public init(
         sessionId: String,
         turnId: String? = nil,
         admissionId: String? = nil,
-        status: KotoMindTurnStatus
+        status: KotoMindTurnStatus,
+        resolvedReferences: [KotoMindResolvedReference]? = nil
     ) {
         self.sessionId = sessionId
         self.turnId = turnId
         self.admissionId = admissionId
         self.status = status
+        self.resolvedReferences = resolvedReferences
     }
 }
 

@@ -175,14 +175,19 @@ import {
 } from "./machine.ts";
 import {
   mindAdmissionStatusSchema,
+  mindContextReferenceInputSchema,
+  mindContextReferenceKindSchema,
   mindEphemeralEventTypeSchema,
   mindMessageDeltaPayloadSchema,
   mindMessageRoleSchema,
   mindMessageSchema,
+  mindPinnedFocusItemSchema,
   mindPromptResolveUnknownParamsSchema,
   mindPromptResolveUnknownResultSchema,
   mindProviderApiKeyStatusSchema,
   mindReasoningDeltaPayloadSchema,
+  mindReferenceSourceSchema,
+  mindResolvedReferenceSchema,
   mindSessionCreateParamsSchema,
   mindSessionCreateResultSchema,
   mindSessionDeletedPayloadSchema,
@@ -195,6 +200,15 @@ import {
   mindSessionInterruptResultSchema,
   mindSessionListParamsSchema,
   mindSessionListResultSchema,
+  mindSessionPinAddParamsSchema,
+  mindSessionPinAddResultSchema,
+  mindSessionPinListParamsSchema,
+  mindSessionPinListResultSchema,
+  mindSessionPinRemoveParamsSchema,
+  mindSessionPinRemoveResultSchema,
+  mindSessionPinSetParamsSchema,
+  mindSessionPinSetResultSchema,
+  mindSessionPinsUpdatedPayloadSchema,
   mindSessionRenameParamsSchema,
   mindSessionRenameResultSchema,
   mindSessionSchema,
@@ -582,6 +596,11 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(mindSettingSourceSchema, { id: "MindSettingSource" });
   registry.add(mindSidecarStatusSchema, { id: "MindSidecarStatus" });
   registry.add(mindSessionEventTypeSchema, { id: "MindSessionEventType" });
+  registry.add(mindContextReferenceKindSchema, { id: "MindContextReferenceKind" });
+  registry.add(mindReferenceSourceSchema, { id: "MindReferenceSource" });
+  registry.add(mindContextReferenceInputSchema, { id: "MindContextReferenceInput" });
+  registry.add(mindPinnedFocusItemSchema, { id: "MindPinnedFocusItem" });
+  registry.add(mindResolvedReferenceSchema, { id: "MindResolvedReference" });
   registry.add(mindEphemeralEventTypeSchema, { id: "MindEphemeralEventType" });
   registry.add(mindUnknownTurnSchema, { id: "MindUnknownTurn" });
   registry.add(mindMessageSchema, { id: "MindMessage" });
@@ -595,6 +614,15 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(mindSessionGetResultSchema, { id: "MindSessionGetResult" });
   registry.add(mindSessionSendParamsSchema, { id: "MindSessionSendParams" });
   registry.add(mindSessionSendResultSchema, { id: "MindSessionSendResult" });
+  registry.add(mindSessionPinListParamsSchema, { id: "MindSessionPinListParams" });
+  registry.add(mindSessionPinListResultSchema, { id: "MindSessionPinListResult" });
+  registry.add(mindSessionPinAddParamsSchema, { id: "MindSessionPinAddParams" });
+  registry.add(mindSessionPinAddResultSchema, { id: "MindSessionPinAddResult" });
+  registry.add(mindSessionPinRemoveParamsSchema, { id: "MindSessionPinRemoveParams" });
+  registry.add(mindSessionPinRemoveResultSchema, { id: "MindSessionPinRemoveResult" });
+  registry.add(mindSessionPinSetParamsSchema, { id: "MindSessionPinSetParams" });
+  registry.add(mindSessionPinSetResultSchema, { id: "MindSessionPinSetResult" });
+  registry.add(mindSessionPinsUpdatedPayloadSchema, { id: "MindSessionPinsUpdatedPayload" });
   registry.add(mindSessionInterruptParamsSchema, { id: "MindSessionInterruptParams" });
   registry.add(mindSessionInterruptResultSchema, { id: "MindSessionInterruptResult" });
   registry.add(mindSessionDeleteParamsSchema, { id: "MindSessionDeleteParams" });

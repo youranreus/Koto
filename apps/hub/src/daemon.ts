@@ -57,6 +57,10 @@ import {
   mindSessionGetParamsSchema,
   mindSessionInterruptParamsSchema,
   mindSessionListParamsSchema,
+  mindSessionPinAddParamsSchema,
+  mindSessionPinListParamsSchema,
+  mindSessionPinRemoveParamsSchema,
+  mindSessionPinSetParamsSchema,
   mindSessionRenameParamsSchema,
   mindSessionSendParamsSchema,
   mindSettingsGetParamsSchema,
@@ -84,6 +88,10 @@ import {
 } from "@koto/transport";
 import { HubAttachmentManager } from "./attachment-manager.ts";
 import { type HubConfigInput, type ResolvedHubConfig, resolveHubConfig } from "./config.ts";
+import {
+  type HubInternalLoopbackInfo,
+  HubInternalLoopbackServer,
+} from "./context/internal-loopback-server.ts";
 import { HermesSidecarService } from "./hermes/sidecar-service.ts";
 import {
   isForbiddenRemoteRpcMethod,
@@ -104,6 +112,8 @@ export const HUB_DAEMON_CAPABILITIES = [
   "attachments",
   "mind-sessions",
   "mind-settings",
+  "mind-context-focus",
+  "hub-mcp-readonly",
   "kanban-board",
 ] as const;
 
@@ -167,6 +177,7 @@ export interface HubDaemonOptions extends HubConfigInput {
   readonly attachmentMaxFileBytes?: number;
   readonly attachmentMaxRequestBodyBytes?: number;
   readonly attachmentCleanupIntervalMs?: number;
+  readonly internalLoopbackPort?: number;
   readonly allowedOrigins?: readonly string[];
   readonly now?: () => number;
   readonly customRpcHandler?: (
@@ -283,6 +294,7 @@ export class HubDaemon {
 
   private store: HubStore | null = null;
   private attachmentManager: HubAttachmentManager | null = null;
+  private internalLoopbackServer: HubInternalLoopbackServer | null = null;
   private hermesService: HermesSidecarService | null = null;
   private httpServer: HttpServer | null = null;
   private wssAdapter: WssServerAdapter | null = null;
@@ -336,6 +348,15 @@ export class HubDaemon {
 
   getHermesService(): HermesSidecarService | null {
     return this.hermesService;
+  }
+
+  /**
+   * Returns in-process loopback-only internal endpoint coordinates (situation snapshot +
+   * read-only MCP server). Strictly bound to `127.0.0.1` with a per-process random token;
+   * NEVER exposed over public HTTP, `/healthz`, or external WS RPCs.
+   */
+  getInternalLoopbackInfo(): HubInternalLoopbackInfo | null {
+    return this.internalLoopbackServer?.getInfo() ?? null;
   }
 
   private requireHermesService(): HermesSidecarService {
@@ -487,6 +508,25 @@ export class HubDaemon {
       });
       this.attachmentManager.startCleanupLoop();
 
+      this.internalLoopbackServer = new HubInternalLoopbackServer({
+        store: this.store,
+        proxyRouter: this.proxyRouter,
+        version: this.config.version,
+        ...(this.options.internalLoopbackPort !== undefined
+          ? { port: this.options.internalLoopbackPort }
+          : {}),
+        now: this.now,
+        getTaskSummary: () =>
+          this.hermesService?.getSituationTaskSummary() ?? {
+            pendingReviewCount: 0,
+            inProgressCount: 0,
+            scheduledCount: 0,
+            openCount: 0,
+            available: false,
+          },
+      });
+      const internalLoopback = await this.internalLoopbackServer.start();
+
       if (this.config.hermesEnabled) {
         this.hermesService = new HermesSidecarService({
           store: this.store,
@@ -497,6 +537,11 @@ export class HubDaemon {
           hermesHome: this.config.hermesHome,
           hermesManagedDir: this.config.hermesManagedDir,
           gatewaySocketPath: this.config.hermesGatewaySocketPath,
+          internalLoopback: {
+            contextUrl: internalLoopback.contextUrl,
+            mcpUrl: internalLoopback.mcpUrl,
+            authToken: internalLoopback.authToken,
+          },
           ...(this.config.hermesEnsureTimeoutMs !== undefined
             ? { ensureTimeoutMs: this.config.hermesEnsureTimeoutMs }
             : {}),
@@ -763,6 +808,16 @@ export class HubDaemon {
       this.hermesService = null;
       try {
         await hermes.stop();
+      } catch {
+        // ignore
+      }
+    }
+
+    if (this.internalLoopbackServer !== null) {
+      const internalSrv = this.internalLoopbackServer;
+      this.internalLoopbackServer = null;
+      try {
+        await internalSrv.stop();
       } catch {
         // ignore
       }
@@ -1713,6 +1768,46 @@ export class HubDaemon {
           device.deviceId,
           req,
           async () => (await hermes.renameMindSession(params)) as unknown as JsonObject,
+        );
+      }
+
+      case "mind.session.pin.list": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(mindSessionPinListParamsSchema, req.params, req.method);
+        const hermes = this.requireHermesService();
+        return hermes.listMindSessionPins(params) as unknown as JsonObject;
+      }
+
+      case "mind.session.pin.add": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(mindSessionPinAddParamsSchema, req.params, req.method);
+        const hermes = this.requireHermesService();
+        return await this.executeWithClientActionIdempotency(
+          device.deviceId,
+          req,
+          async () => hermes.addMindSessionPin(params) as unknown as JsonObject,
+        );
+      }
+
+      case "mind.session.pin.remove": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(mindSessionPinRemoveParamsSchema, req.params, req.method);
+        const hermes = this.requireHermesService();
+        return await this.executeWithClientActionIdempotency(
+          device.deviceId,
+          req,
+          async () => hermes.removeMindSessionPin(params) as unknown as JsonObject,
+        );
+      }
+
+      case "mind.session.pin.set": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(mindSessionPinSetParamsSchema, req.params, req.method);
+        const hermes = this.requireHermesService();
+        return await this.executeWithClientActionIdempotency(
+          device.deviceId,
+          req,
+          async () => hermes.setMindSessionPins(params) as unknown as JsonObject,
         );
       }
 

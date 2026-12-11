@@ -1550,6 +1550,7 @@
         "mind.session.created",
         "mind.session.updated",
         "mind.session.deleted",
+        "mind.session.pins.updated",
         "mind.turn.started",
         "mind.turn.completed",
         "mind.turn.unknown",
@@ -2091,6 +2092,9 @@
         "sessionId": {
           "minLength": 1,
           "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/CodingSessionStatus"
         }
       },
       "required": [
@@ -3876,6 +3880,34 @@
       ],
       "type": "string"
     },
+    "MindContextReferenceInput": {
+      "$id": "#/$defs/MindContextReferenceInput",
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "uri": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "uri"
+      ],
+      "type": "object"
+    },
+    "MindContextReferenceKind": {
+      "$id": "#/$defs/MindContextReferenceKind",
+      "enum": [
+        "machine",
+        "project",
+        "session",
+        "kanban"
+      ],
+      "type": "string"
+    },
     "MindEphemeralEventType": {
       "$id": "#/$defs/MindEphemeralEventType",
       "enum": [
@@ -3978,6 +4010,50 @@
         "tool"
       ],
       "type": "string"
+    },
+    "MindPinnedFocusItem": {
+      "$id": "#/$defs/MindPinnedFocusItem",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/MindContextReferenceKind"
+        },
+        "label": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "pinnedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "taskId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "uri": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "uri",
+        "kind",
+        "pinnedAt"
+      ],
+      "type": "object"
     },
     "MindPromptResolveUnknownParams": {
       "$id": "#/$defs/MindPromptResolveUnknownParams",
@@ -4094,6 +4170,57 @@
       ],
       "type": "object"
     },
+    "MindReferenceSource": {
+      "$id": "#/$defs/MindReferenceSource",
+      "enum": [
+        "message_explicit",
+        "message_inline",
+        "session_pin"
+      ],
+      "type": "string"
+    },
+    "MindResolvedReference": {
+      "$id": "#/$defs/MindResolvedReference",
+      "additionalProperties": false,
+      "properties": {
+        "canonicalUri": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/MindContextReferenceKind"
+        },
+        "resolved": {
+          "type": "boolean"
+        },
+        "source": {
+          "$ref": "#/$defs/MindReferenceSource"
+        },
+        "status": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "title": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "uri": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "uri",
+        "canonicalUri",
+        "kind",
+        "resolved",
+        "source"
+      ],
+      "type": "object"
+    },
     "MindSession": {
       "$id": "#/$defs/MindSession",
       "additionalProperties": false,
@@ -4118,6 +4245,12 @@
         "model": {
           "minLength": 1,
           "type": "string"
+        },
+        "pinnedFocus": {
+          "items": {
+            "$ref": "#/$defs/MindPinnedFocusItem"
+          },
+          "type": "array"
         },
         "provider": {
           "minLength": 1,
@@ -4173,6 +4306,13 @@
           "minLength": 1,
           "type": "string"
         },
+        "pinnedFocus": {
+          "items": {
+            "$ref": "#/$defs/MindContextReferenceInput"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
         "provider": {
           "minLength": 1,
           "type": "string"
@@ -4180,6 +4320,13 @@
         "reasoningEffort": {
           "minLength": 1,
           "type": "string"
+        },
+        "references": {
+          "items": {
+            "$ref": "#/$defs/MindContextReferenceInput"
+          },
+          "maxItems": 20,
+          "type": "array"
         },
         "title": {
           "minLength": 1,
@@ -4260,6 +4407,7 @@
         "mind.session.created",
         "mind.session.updated",
         "mind.session.deleted",
+        "mind.session.pins.updated",
         "mind.message.user",
         "mind.message.assistant",
         "mind.turn.started",
@@ -4299,6 +4447,12 @@
         "messages": {
           "items": {
             "$ref": "#/$defs/MindMessage"
+          },
+          "type": "array"
+        },
+        "pinnedFocus": {
+          "items": {
+            "$ref": "#/$defs/MindPinnedFocusItem"
           },
           "type": "array"
         },
@@ -4399,6 +4553,252 @@
       ],
       "type": "object"
     },
+    "MindSessionPinAddParams": {
+      "$id": "#/$defs/MindSessionPinAddParams",
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "uri": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "uri"
+      ],
+      "type": "object"
+    },
+    "MindSessionPinAddResult": {
+      "$id": "#/$defs/MindSessionPinAddResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "hubSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pinned": {
+          "$ref": "#/$defs/MindPinnedFocusItem"
+        },
+        "pinnedFocus": {
+          "items": {
+            "$ref": "#/$defs/MindPinnedFocusItem"
+          },
+          "type": "array"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "pinned",
+        "pinnedFocus",
+        "epochId",
+        "hubSeq"
+      ],
+      "type": "object"
+    },
+    "MindSessionPinListParams": {
+      "$id": "#/$defs/MindSessionPinListParams",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "MindSessionPinListResult": {
+      "$id": "#/$defs/MindSessionPinListResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "hubSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pinnedFocus": {
+          "items": {
+            "$ref": "#/$defs/MindPinnedFocusItem"
+          },
+          "type": "array"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "pinnedFocus",
+        "epochId",
+        "hubSeq"
+      ],
+      "type": "object"
+    },
+    "MindSessionPinRemoveParams": {
+      "$id": "#/$defs/MindSessionPinRemoveParams",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "uri": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "uri"
+      ],
+      "type": "object"
+    },
+    "MindSessionPinRemoveResult": {
+      "$id": "#/$defs/MindSessionPinRemoveResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "hubSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pinnedFocus": {
+          "items": {
+            "$ref": "#/$defs/MindPinnedFocusItem"
+          },
+          "type": "array"
+        },
+        "removed": {
+          "type": "boolean"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "uri": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "uri",
+        "removed",
+        "pinnedFocus",
+        "epochId",
+        "hubSeq"
+      ],
+      "type": "object"
+    },
+    "MindSessionPinSetParams": {
+      "$id": "#/$defs/MindSessionPinSetParams",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/MindContextReferenceInput"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "items"
+      ],
+      "type": "object"
+    },
+    "MindSessionPinSetResult": {
+      "$id": "#/$defs/MindSessionPinSetResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "hubSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pinnedFocus": {
+          "items": {
+            "$ref": "#/$defs/MindPinnedFocusItem"
+          },
+          "type": "array"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "pinnedFocus",
+        "epochId",
+        "hubSeq"
+      ],
+      "type": "object"
+    },
+    "MindSessionPinsUpdatedPayload": {
+      "$id": "#/$defs/MindSessionPinsUpdatedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "pinnedFocus": {
+          "items": {
+            "$ref": "#/$defs/MindPinnedFocusItem"
+          },
+          "type": "array"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "pinnedFocus",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
     "MindSessionRenameParams": {
       "$id": "#/$defs/MindSessionRenameParams",
       "additionalProperties": false,
@@ -4446,6 +4846,13 @@
           "minLength": 1,
           "type": "string"
         },
+        "references": {
+          "items": {
+            "$ref": "#/$defs/MindContextReferenceInput"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
         "sessionId": {
           "minLength": 1,
           "type": "string"
@@ -4468,6 +4875,12 @@
         "admissionId": {
           "minLength": 1,
           "type": "string"
+        },
+        "resolvedReferences": {
+          "items": {
+            "$ref": "#/$defs/MindResolvedReference"
+          },
+          "type": "array"
         },
         "sessionId": {
           "minLength": 1,

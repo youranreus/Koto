@@ -51,6 +51,7 @@ export const MIND_SESSION_EVENT_TYPES = [
   "mind.session.created",
   "mind.session.updated",
   "mind.session.deleted",
+  "mind.session.pins.updated",
   "mind.message.user",
   "mind.message.assistant",
   "mind.turn.started",
@@ -64,6 +65,51 @@ export const MIND_SESSION_EVENT_TYPES = [
 ] as const;
 export const mindSessionEventTypeSchema = z.enum(MIND_SESSION_EVENT_TYPES);
 export type MindSessionEventType = z.infer<typeof mindSessionEventTypeSchema>;
+
+export const MIND_CONTEXT_REFERENCE_KINDS = ["machine", "project", "session", "kanban"] as const;
+export const mindContextReferenceKindSchema = z.enum(MIND_CONTEXT_REFERENCE_KINDS);
+export type MindContextReferenceKind = z.infer<typeof mindContextReferenceKindSchema>;
+
+export const MIND_REFERENCE_SOURCES = [
+  "message_explicit",
+  "message_inline",
+  "session_pin",
+] as const;
+export const mindReferenceSourceSchema = z.enum(MIND_REFERENCE_SOURCES);
+export type MindReferenceSource = z.infer<typeof mindReferenceSourceSchema>;
+
+export const MIND_MAX_REFERENCES_PER_MESSAGE = 20 as const;
+export const MIND_MAX_PINS_PER_SESSION = 20 as const;
+
+export const mindContextReferenceInputSchema = z.object({
+  uri: nonEmptyString,
+  label: nonEmptyString.optional(),
+});
+export type MindContextReferenceInput = z.infer<typeof mindContextReferenceInputSchema>;
+
+export const mindPinnedFocusItemSchema = z.object({
+  uri: nonEmptyString,
+  kind: mindContextReferenceKindSchema,
+  label: nonEmptyString.optional(),
+  machineId: nonEmptyString.optional(),
+  projectId: nonEmptyString.optional(),
+  sessionId: nonEmptyString.optional(),
+  taskId: nonEmptyString.optional(),
+  pinnedAt: isoTimestamp,
+});
+export type MindPinnedFocusItem = z.infer<typeof mindPinnedFocusItemSchema>;
+
+export const mindResolvedReferenceSchema = z.object({
+  uri: nonEmptyString,
+  canonicalUri: nonEmptyString,
+  kind: mindContextReferenceKindSchema,
+  resolved: z.boolean(),
+  source: mindReferenceSourceSchema,
+  title: nonEmptyString.optional(),
+  status: nonEmptyString.optional(),
+  summary: z.string().optional(),
+});
+export type MindResolvedReference = z.infer<typeof mindResolvedReferenceSchema>;
 
 export const MIND_EPHEMERAL_EVENT_TYPES = [
   "mind.message.delta",
@@ -118,6 +164,7 @@ export const mindSessionSchema = z.object({
   reasoningEffort: nonEmptyString.optional(),
   unknownTurn: mindUnknownTurnSchema.optional(),
   linkedTaskIds: z.array(nonEmptyString),
+  pinnedFocus: z.array(mindPinnedFocusItemSchema).optional(),
   createdAt: isoTimestamp,
   updatedAt: isoTimestamp,
 });
@@ -130,6 +177,11 @@ export const mindSessionCreateParamsSchema = z.object({
   reasoningEffort: nonEmptyString.optional(),
   initialPrompt: nonEmptyString.optional(),
   linkedTaskId: nonEmptyString.optional(),
+  references: z
+    .array(mindContextReferenceInputSchema)
+    .max(MIND_MAX_REFERENCES_PER_MESSAGE)
+    .optional(),
+  pinnedFocus: z.array(mindContextReferenceInputSchema).max(MIND_MAX_PINS_PER_SESSION).optional(),
 });
 export type MindSessionCreateParams = z.infer<typeof mindSessionCreateParamsSchema>;
 
@@ -163,6 +215,7 @@ export const mindSessionGetResultSchema = z.object({
   session: mindSessionSchema,
   messages: z.array(mindMessageSchema),
   unknownTurn: mindUnknownTurnSchema.optional(),
+  pinnedFocus: z.array(mindPinnedFocusItemSchema).optional(),
 });
 export type MindSessionGetResult = z.infer<typeof mindSessionGetResultSchema>;
 
@@ -171,6 +224,10 @@ export const mindSessionSendParamsSchema = z.object({
   text: nonEmptyString,
   attachmentIds: z.array(nonEmptyString).optional(),
   linkedTaskId: nonEmptyString.optional(),
+  references: z
+    .array(mindContextReferenceInputSchema)
+    .max(MIND_MAX_REFERENCES_PER_MESSAGE)
+    .optional(),
 });
 export type MindSessionSendParams = z.infer<typeof mindSessionSendParamsSchema>;
 
@@ -179,8 +236,75 @@ export const mindSessionSendResultSchema = z.object({
   turnId: nonEmptyString.optional(),
   admissionId: nonEmptyString.optional(),
   status: mindTurnStatusSchema,
+  resolvedReferences: z.array(mindResolvedReferenceSchema).optional(),
 });
 export type MindSessionSendResult = z.infer<typeof mindSessionSendResultSchema>;
+
+export const mindSessionPinListParamsSchema = z.object({
+  sessionId: nonEmptyString,
+});
+export type MindSessionPinListParams = z.infer<typeof mindSessionPinListParamsSchema>;
+
+export const mindSessionPinListResultSchema = z.object({
+  sessionId: nonEmptyString,
+  pinnedFocus: z.array(mindPinnedFocusItemSchema),
+  epochId: nonEmptyString,
+  hubSeq: nonNegativeInt,
+});
+export type MindSessionPinListResult = z.infer<typeof mindSessionPinListResultSchema>;
+
+export const mindSessionPinAddParamsSchema = z.object({
+  sessionId: nonEmptyString,
+  uri: nonEmptyString,
+  label: nonEmptyString.optional(),
+});
+export type MindSessionPinAddParams = z.infer<typeof mindSessionPinAddParamsSchema>;
+
+export const mindSessionPinAddResultSchema = z.object({
+  sessionId: nonEmptyString,
+  pinned: mindPinnedFocusItemSchema,
+  pinnedFocus: z.array(mindPinnedFocusItemSchema),
+  epochId: nonEmptyString,
+  hubSeq: nonNegativeInt,
+});
+export type MindSessionPinAddResult = z.infer<typeof mindSessionPinAddResultSchema>;
+
+export const mindSessionPinRemoveParamsSchema = z.object({
+  sessionId: nonEmptyString,
+  uri: nonEmptyString,
+});
+export type MindSessionPinRemoveParams = z.infer<typeof mindSessionPinRemoveParamsSchema>;
+
+export const mindSessionPinRemoveResultSchema = z.object({
+  sessionId: nonEmptyString,
+  uri: nonEmptyString,
+  removed: z.boolean(),
+  pinnedFocus: z.array(mindPinnedFocusItemSchema),
+  epochId: nonEmptyString,
+  hubSeq: nonNegativeInt,
+});
+export type MindSessionPinRemoveResult = z.infer<typeof mindSessionPinRemoveResultSchema>;
+
+export const mindSessionPinSetParamsSchema = z.object({
+  sessionId: nonEmptyString,
+  items: z.array(mindContextReferenceInputSchema).max(MIND_MAX_PINS_PER_SESSION),
+});
+export type MindSessionPinSetParams = z.infer<typeof mindSessionPinSetParamsSchema>;
+
+export const mindSessionPinSetResultSchema = z.object({
+  sessionId: nonEmptyString,
+  pinnedFocus: z.array(mindPinnedFocusItemSchema),
+  epochId: nonEmptyString,
+  hubSeq: nonNegativeInt,
+});
+export type MindSessionPinSetResult = z.infer<typeof mindSessionPinSetResultSchema>;
+
+export const mindSessionPinsUpdatedPayloadSchema = z.object({
+  sessionId: nonEmptyString,
+  pinnedFocus: z.array(mindPinnedFocusItemSchema),
+  updatedAt: isoTimestamp,
+});
+export type MindSessionPinsUpdatedPayload = z.infer<typeof mindSessionPinsUpdatedPayloadSchema>;
 
 export const mindSessionInterruptParamsSchema = z.object({
   sessionId: nonEmptyString,

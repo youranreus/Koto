@@ -52,6 +52,10 @@ const hubUrlSchema = z.string().refine(isValidHubUrl, {
 
 export const kotoUriSchema = z.discriminatedUnion("kind", [
   z.object({
+    kind: z.literal("machine"),
+    machineId: safeSegmentSchema,
+  }),
+  z.object({
     kind: z.literal("project"),
     machineId: safeSegmentSchema,
     projectId: safeSegmentSchema,
@@ -218,15 +222,19 @@ export function parseKotoUri(input: string): KotoUri {
   }
 
   if (kindHost === "machine") {
+    const isMachine = segments.length === 1;
     const isProject = segments.length === 3 && segments[1] === "project";
     const isSession =
       segments.length === 5 && segments[1] === "project" && segments[3] === "session";
-    if (!isProject && !isSession) {
+    if (!isMachine && !isProject && !isSession) {
       throw new KotoUriError(
-        "koto://machine URI must match koto://machine/<machineId>/project/<projectId>[/session/<sessionId>]",
+        "koto://machine URI must match koto://machine/<machineId>[/project/<projectId>[/session/<sessionId>]]",
       );
     }
     const machineId = decodeSegment(segments[0] ?? "", "machineId");
+    if (isMachine) {
+      return { kind: "machine", machineId };
+    }
     const projectId = decodeSegment(segments[2] ?? "", "projectId");
     if (isSession) {
       const sessionId = decodeSegment(segments[4] ?? "", "sessionId");
@@ -259,6 +267,8 @@ export function formatKotoUri(uri: KotoUri): string {
 
   const value = validated.data;
   switch (value.kind) {
+    case "machine":
+      return `koto://machine/${encodeURIComponent(value.machineId)}`;
     case "project":
       return `koto://machine/${encodeURIComponent(value.machineId)}/project/${encodeURIComponent(value.projectId)}`;
     case "session":
@@ -279,3 +289,190 @@ export const kotoUriStringSchema = z.string().superRefine((value, ctx) => {
     });
   }
 });
+
+export type ParsedMindContextReferenceUri =
+  | {
+      readonly kind: "machine";
+      readonly uri: string;
+      readonly machineId: string;
+    }
+  | {
+      readonly kind: "project";
+      readonly uri: string;
+      readonly machineId?: string;
+      readonly projectId: string;
+    }
+  | {
+      readonly kind: "session";
+      readonly uri: string;
+      readonly machineId?: string;
+      readonly projectId?: string;
+      readonly sessionId: string;
+    }
+  | {
+      readonly kind: "kanban";
+      readonly uri: string;
+      readonly taskId: string;
+    };
+
+/**
+ * Parse a `@koto://...` or `koto://...` Mind context reference URI.
+ * Supports canonical URIs (`koto://machine/<m>`, `koto://machine/<m>/project/<p>`,
+ * `koto://machine/<m>/project/<p>/session/<s>`, `koto://kanban/<t>`) as well as
+ * compact shorthand references (`koto://project/<m>/<p>`, `koto://project/<p>`,
+ * `koto://session/<s>`). Explicitly rejects `koto://enroll` and unsafe segments.
+ */
+export function parseMindContextReferenceUri(input: string): ParsedMindContextReferenceUri {
+  if (typeof input !== "string") {
+    throw new KotoUriError("Koto context reference URI must be a non-empty string");
+  }
+  const trimmed = input.trim();
+  const withoutAt = trimmed.startsWith("@") ? trimmed.slice(1) : trimmed;
+  if (withoutAt.length === 0) {
+    throw new KotoUriError("Koto context reference URI must not be empty");
+  }
+  if (withoutAt.includes("#")) {
+    throw new KotoUriError("Koto context reference URI must not contain a fragment");
+  }
+
+  const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//.exec(withoutAt);
+  if (!schemeMatch) {
+    throw new KotoUriError(`Invalid Koto context reference URI: "${input}"`);
+  }
+  const scheme = (schemeMatch[1] ?? "").toLowerCase();
+  if (scheme !== "koto") {
+    throw new KotoUriError(`Unsupported URI scheme "${scheme}": expected "koto"`);
+  }
+
+  const remainder = withoutAt.slice(schemeMatch[0].length);
+  if (remainder.includes("?")) {
+    throw new KotoUriError("Koto context reference URI must not include query parameters");
+  }
+
+  const slashIndex = remainder.indexOf("/");
+  const authority = slashIndex === -1 ? remainder : remainder.slice(0, slashIndex);
+  const rawPath = slashIndex === -1 ? "" : remainder.slice(slashIndex);
+  if (authority.length === 0 || authority.includes("@") || authority.includes(":")) {
+    throw new KotoUriError(`Invalid Koto URI authority: "${authority}"`);
+  }
+
+  const kindHost = authority.toLowerCase();
+  if (kindHost === "enroll") {
+    throw new KotoUriError("koto://enroll URIs are not valid Mind context references");
+  }
+
+  if (kindHost === "machine" || kindHost === "kanban") {
+    const parsed = parseKotoUri(withoutAt);
+    if (parsed.kind === "machine") {
+      return {
+        kind: "machine",
+        uri: formatKotoUri(parsed),
+        machineId: parsed.machineId,
+      };
+    }
+    if (parsed.kind === "project") {
+      return {
+        kind: "project",
+        uri: formatKotoUri(parsed),
+        machineId: parsed.machineId,
+        projectId: parsed.projectId,
+      };
+    }
+    if (parsed.kind === "session") {
+      return {
+        kind: "session",
+        uri: formatKotoUri(parsed),
+        machineId: parsed.machineId,
+        projectId: parsed.projectId,
+        sessionId: parsed.sessionId,
+      };
+    }
+    if (parsed.kind === "kanban") {
+      return {
+        kind: "kanban",
+        uri: formatKotoUri(parsed),
+        taskId: parsed.taskId,
+      };
+    }
+  }
+
+  const segments = splitRawPath(rawPath);
+
+  if (kindHost === "project") {
+    if (segments.length === 1) {
+      const projectId = decodeSegment(segments[0] ?? "", "projectId");
+      return {
+        kind: "project",
+        uri: `koto://project/${encodeURIComponent(projectId)}`,
+        projectId,
+      };
+    }
+    if (segments.length === 2) {
+      const machineId = decodeSegment(segments[0] ?? "", "machineId");
+      const projectId = decodeSegment(segments[1] ?? "", "projectId");
+      return {
+        kind: "project",
+        uri: formatKotoUri({ kind: "project", machineId, projectId }),
+        machineId,
+        projectId,
+      };
+    }
+    throw new KotoUriError(
+      "koto://project URI must match koto://project/<projectId> or koto://project/<machineId>/<projectId>",
+    );
+  }
+
+  if (kindHost === "session") {
+    if (segments.length !== 1) {
+      throw new KotoUriError("koto://session URI must match koto://session/<sessionId>");
+    }
+    const sessionId = decodeSegment(segments[0] ?? "", "sessionId");
+    return {
+      kind: "session",
+      uri: `koto://session/${encodeURIComponent(sessionId)}`,
+      sessionId,
+    };
+  }
+
+  throw new KotoUriError(`Unknown Koto context reference target "${authority}"`);
+}
+
+export function safeParseMindContextReferenceUri(
+  input: string,
+): { ok: true; value: ParsedMindContextReferenceUri } | { ok: false; error: string } {
+  try {
+    return { ok: true, value: parseMindContextReferenceUri(input) };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+const INLINE_KOTO_URI_PATTERN = /@?koto:\/\/[^\s<>"'`)\]}]+/gi;
+const TRAILING_PUNCTUATION_PATTERN = /[.,;:!?]+$/;
+
+/**
+ * Extract unique valid `koto://...` context reference URIs mentioned inline in a message
+ * (supporting both `@koto://...` and bare `koto://...` tokens). Preserves first-seen order.
+ */
+export function extractInlineKotoReferenceUris(text: string): string[] {
+  if (typeof text !== "string" || text.length === 0) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const uris: string[] = [];
+  for (const match of text.matchAll(INLINE_KOTO_URI_PATTERN)) {
+    const raw = (match[0] ?? "").replace(TRAILING_PUNCTUATION_PATTERN, "");
+    const parsed = safeParseMindContextReferenceUri(raw);
+    if (!parsed.ok) {
+      continue;
+    }
+    if (!seen.has(parsed.value.uri)) {
+      seen.add(parsed.value.uri);
+      uris.push(parsed.value.uri);
+    }
+  }
+  return uris;
+}

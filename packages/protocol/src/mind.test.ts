@@ -2,14 +2,29 @@ import { describe, expect, it } from "vitest";
 import {
   buildProtocolJsonSchema,
   MIND_ADMISSION_STATUSES,
+  MIND_CONTEXT_REFERENCE_KINDS,
   MIND_SESSION_STATUSES,
   MIND_SIDECAR_STATUSES,
+  mindContextReferenceInputSchema,
   mindMessageDeltaPayloadSchema,
+  mindPinnedFocusItemSchema,
   mindPromptResolveUnknownParamsSchema,
   mindPromptResolveUnknownResultSchema,
+  mindResolvedReferenceSchema,
   mindSessionCreateParamsSchema,
   mindSessionGetResultSchema,
+  mindSessionPinAddParamsSchema,
+  mindSessionPinAddResultSchema,
+  mindSessionPinListParamsSchema,
+  mindSessionPinListResultSchema,
+  mindSessionPinRemoveParamsSchema,
+  mindSessionPinRemoveResultSchema,
+  mindSessionPinSetParamsSchema,
+  mindSessionPinSetResultSchema,
+  mindSessionPinsUpdatedPayloadSchema,
   mindSessionSchema,
+  mindSessionSendParamsSchema,
+  mindSessionSendResultSchema,
   mindSettingsGetResultSchema,
   mindSettingsUpdateParamsSchema,
   mindTurnCompletedPayloadSchema,
@@ -179,6 +194,120 @@ describe("mind protocol schemas", () => {
     expect(MIND_SIDECAR_STATUSES).toContain("restarting");
   });
 
+  it("validates @koto:// message references and session-level pin focus RPCs", () => {
+    expect(MIND_CONTEXT_REFERENCE_KINDS).toEqual(["machine", "project", "session", "kanban"]);
+
+    const refInput = mindContextReferenceInputSchema.parse({
+      uri: "koto://machine/mac-1/project/proj-1/session/sess-1",
+      label: "WAL Fix",
+    });
+    expect(refInput.label).toBe("WAL Fix");
+
+    const sendParams = mindSessionSendParamsSchema.parse({
+      sessionId: "mind-sess-1",
+      text: "Check @koto://session/sess-1 progress",
+      references: [refInput],
+    });
+    expect(sendParams.references).toHaveLength(1);
+
+    const resolvedRef = mindResolvedReferenceSchema.parse({
+      uri: "koto://session/sess-1",
+      canonicalUri: "koto://machine/mac-1/project/proj-1/session/sess-1",
+      kind: "session",
+      resolved: true,
+      source: "message_inline",
+      title: "WAL Fix",
+      status: "running",
+      summary: "Updated checkpoint interval",
+    });
+    const sendResult = mindSessionSendResultSchema.parse({
+      sessionId: "mind-sess-1",
+      status: "streaming",
+      resolvedReferences: [resolvedRef],
+    });
+    expect(sendResult.resolvedReferences?.[0]?.canonicalUri).toBe(
+      "koto://machine/mac-1/project/proj-1/session/sess-1",
+    );
+
+    const pinItem = mindPinnedFocusItemSchema.parse({
+      uri: "koto://machine/mac-1/project/proj-1",
+      kind: "project",
+      label: "Koto",
+      machineId: "mac-1",
+      projectId: "proj-1",
+      pinnedAt: "2026-04-01T12:00:00.000Z",
+    });
+
+    expect(mindSessionPinListParamsSchema.parse({ sessionId: "mind-sess-1" }).sessionId).toBe(
+      "mind-sess-1",
+    );
+    expect(
+      mindSessionPinListResultSchema.parse({
+        sessionId: "mind-sess-1",
+        pinnedFocus: [pinItem],
+        epochId: "epoch-1",
+        hubSeq: 5,
+      }).pinnedFocus,
+    ).toHaveLength(1);
+
+    expect(
+      mindSessionPinAddParamsSchema.parse({
+        sessionId: "mind-sess-1",
+        uri: "koto://project/proj-1",
+        label: "Koto",
+      }).uri,
+    ).toBe("koto://project/proj-1");
+    expect(
+      mindSessionPinAddResultSchema.parse({
+        sessionId: "mind-sess-1",
+        pinned: pinItem,
+        pinnedFocus: [pinItem],
+        epochId: "epoch-1",
+        hubSeq: 6,
+      }).pinned.kind,
+    ).toBe("project");
+
+    expect(
+      mindSessionPinRemoveParamsSchema.parse({
+        sessionId: "mind-sess-1",
+        uri: "koto://machine/mac-1/project/proj-1",
+      }).uri,
+    ).toBe("koto://machine/mac-1/project/proj-1");
+    expect(
+      mindSessionPinRemoveResultSchema.parse({
+        sessionId: "mind-sess-1",
+        uri: "koto://machine/mac-1/project/proj-1",
+        removed: true,
+        pinnedFocus: [],
+        epochId: "epoch-1",
+        hubSeq: 7,
+      }).removed,
+    ).toBe(true);
+
+    expect(
+      mindSessionPinSetParamsSchema.parse({
+        sessionId: "mind-sess-1",
+        items: [{ uri: "koto://kanban/task-1" }],
+      }).items,
+    ).toHaveLength(1);
+    expect(
+      mindSessionPinSetResultSchema.parse({
+        sessionId: "mind-sess-1",
+        pinnedFocus: [pinItem],
+        epochId: "epoch-1",
+        hubSeq: 8,
+      }).hubSeq,
+    ).toBe(8);
+
+    expect(
+      mindSessionPinsUpdatedPayloadSchema.parse({
+        sessionId: "mind-sess-1",
+        pinnedFocus: [pinItem],
+        updatedAt: "2026-04-01T12:00:00.000Z",
+      }).pinnedFocus,
+    ).toHaveLength(1);
+  });
+
   it("registers all Mind definitions in exported protocol JSON schema", () => {
     const schema = buildProtocolJsonSchema();
     const defs = schema.$defs as Record<string, unknown>;
@@ -186,5 +315,9 @@ describe("mind protocol schemas", () => {
     expect(defs.MindPromptResolveUnknownParams).toBeDefined();
     expect(defs.MindSettings).toBeDefined();
     expect(defs.MindSidecarHealth).toBeDefined();
+    expect(defs.MindPinnedFocusItem).toBeDefined();
+    expect(defs.MindSessionPinAddParams).toBeDefined();
+    expect(defs.MindSessionPinSetParams).toBeDefined();
+    expect(defs.MindResolvedReference).toBeDefined();
   });
 });

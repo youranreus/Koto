@@ -8,12 +8,12 @@
  *  - /api/plugins/kanban/* REST & WS /api/plugins/kanban/events: accepts ONLY loopback WITHOUT Origin +
  *    X-Hermes-Gateway-Ticket with `native-http` ticket; runs native `wake_due_scheduled` auto-wakeup!
  */
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createConnection, createServer as createNetServer } from "node:net";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -845,6 +845,118 @@ function runGatewayServer() {
             };
             s.pending = [...(s.pending || []), pendingAdmission];
             saveState();
+            if (text.includes("[PROBE_KOTO_CONTEXT_AND_MCP]")) {
+              void (async () => {
+                const sections = [];
+                // 1. Execute the real Python zero-fork koto-context plugin pre_llm_call hook!
+                try {
+                  const thisFile = fileURLToPath(import.meta.url);
+                  const pluginPath = resolve(
+                    dirname(thisFile),
+                    "../../../../../hermes/plugins/koto-context/__init__.py",
+                  );
+                  const pyScript = [
+                    "import importlib.util, json, sys",
+                    "spec = importlib.util.spec_from_file_location('koto_context', sys.argv[1])",
+                    "mod = importlib.util.module_from_spec(spec)",
+                    "spec.loader.exec_module(mod)",
+                    "hooks = {}",
+                    "class Ctx:",
+                    "  def register_hook(self, name, fn): hooks[name] = fn",
+                    "mod.register(Ctx())",
+                    "res = hooks['pre_llm_call'](session_id=sys.argv[2], user_message=sys.argv[3])",
+                    "print(json.dumps(res))",
+                  ].join("\n");
+                  const rawOut = execFileSync(
+                    "python3",
+                    ["-c", pyScript, pluginPath, storedId, text],
+                    { env: process.env, encoding: "utf8", timeout: 5_000 },
+                  ).trim();
+                  const hookResult = JSON.parse(rawOut);
+                  sections.push(
+                    `[PRE_LLM_CALL_CONTEXT]\n${hookResult && typeof hookResult.context === "string" ? hookResult.context : "NONE"}`,
+                  );
+                } catch (err) {
+                  sections.push(
+                    `[PRE_LLM_CALL_ERROR]\n${err instanceof Error ? err.message : String(err)}`,
+                  );
+                }
+
+                // 2. Call the live Hub loopback MCP server using managed env coordinates
+                const mcpUrl = process.env.KOTO_HUB_MCP_URL;
+                const token = process.env.KOTO_HUB_INTERNAL_TOKEN;
+                if (mcpUrl && token) {
+                  try {
+                    let rpcId = 1;
+                    const callMcp = async (mcpMethod, mcpParams) => {
+                      const res = await fetch(mcpUrl, {
+                        method: "POST",
+                        headers: {
+                          "Content-Type": "application/json",
+                          Authorization: `Bearer ${token}`,
+                        },
+                        body: JSON.stringify({
+                          jsonrpc: "2.0",
+                          id: rpcId++,
+                          method: mcpMethod,
+                          ...(mcpParams !== undefined ? { params: mcpParams } : {}),
+                        }),
+                      });
+                      return await res.json();
+                    };
+                    await callMcp("initialize", { protocolVersion: "2025-03-26" });
+                    const toolsRes = await callMcp("tools/list");
+                    const toolNames = (toolsRes?.result?.tools || []).map((t) => t.name);
+                    sections.push(`[MCP_TOOLS]\n${JSON.stringify(toolNames)}`);
+
+                    const callMatches = [
+                      ...text.matchAll(/\[MCP_CALL:([a-z0-9_.-]+):(\{[^\]]*\})\]/gi),
+                    ];
+                    for (const m of callMatches) {
+                      const toolName = m[1];
+                      const toolArgs = JSON.parse(m[2]);
+                      const toolOut = await callMcp("tools/call", {
+                        name: toolName,
+                        arguments: toolArgs,
+                      });
+                      sections.push(`[MCP_RESULT:${toolName}]\n${JSON.stringify(toolOut?.result)}`);
+                    }
+                  } catch (err) {
+                    sections.push(
+                      `[MCP_ERROR]\n${err instanceof Error ? err.message : String(err)}`,
+                    );
+                  }
+                }
+
+                sections.push(`[RECEIVED_PROMPT]\n${text}`);
+                const fullText = sections.join("\n\n");
+
+                broadcastInteractiveEvent("message.start", liveId, { turn_id: turnId });
+                broadcastInteractiveEvent("message.delta", liveId, {
+                  turn_id: turnId,
+                  text: fullText,
+                  segment: 0,
+                  offset: 0,
+                });
+                s.messages.push({
+                  id: `msg-a-${randomBytes(4).toString("hex")}`,
+                  role: "assistant",
+                  content: fullText,
+                  turn_id: turnId,
+                  timestamp: new Date().toISOString(),
+                });
+                s.running = false;
+                s.updated_at = new Date().toISOString();
+                saveState();
+                broadcastInteractiveEvent("message.complete", liveId, {
+                  turn_id: turnId,
+                  status: "complete",
+                  text: fullText,
+                });
+              })();
+              return;
+            }
+
             setTimeout(() => {
               broadcastInteractiveEvent("prompt.receipt", liveId, {
                 ...pendingAdmission,
@@ -885,6 +997,116 @@ function runGatewayServer() {
             }, 10_000);
             timer.unref();
             runningTurns.set(storedId, { timer, turnId, admissionId });
+            return;
+          }
+
+          if (text.includes("[PROBE_KOTO_CONTEXT_AND_MCP]")) {
+            void (async () => {
+              const sections = [];
+              // 1. Execute the real Python zero-fork koto-context plugin pre_llm_call hook!
+              try {
+                const thisFile = fileURLToPath(import.meta.url);
+                const pluginPath = resolve(
+                  dirname(thisFile),
+                  "../../../../../hermes/plugins/koto-context/__init__.py",
+                );
+                const pyScript = [
+                  "import importlib.util, json, sys",
+                  "spec = importlib.util.spec_from_file_location('koto_context', sys.argv[1])",
+                  "mod = importlib.util.module_from_spec(spec)",
+                  "spec.loader.exec_module(mod)",
+                  "hooks = {}",
+                  "class Ctx:",
+                  "  def register_hook(self, name, fn): hooks[name] = fn",
+                  "mod.register(Ctx())",
+                  "res = hooks['pre_llm_call'](session_id=sys.argv[2], user_message=sys.argv[3])",
+                  "print(json.dumps(res))",
+                ].join("\n");
+                const rawOut = execFileSync(
+                  "python3",
+                  ["-c", pyScript, pluginPath, storedId, text],
+                  { env: process.env, encoding: "utf8", timeout: 5_000 },
+                ).trim();
+                const hookResult = JSON.parse(rawOut);
+                sections.push(
+                  `[PRE_LLM_CALL_CONTEXT]\n${hookResult && typeof hookResult.context === "string" ? hookResult.context : "NONE"}`,
+                );
+              } catch (err) {
+                sections.push(
+                  `[PRE_LLM_CALL_ERROR]\n${err instanceof Error ? err.message : String(err)}`,
+                );
+              }
+
+              // 2. Call the live Hub loopback MCP server using managed env coordinates
+              const mcpUrl = process.env.KOTO_HUB_MCP_URL;
+              const token = process.env.KOTO_HUB_INTERNAL_TOKEN;
+              if (mcpUrl && token) {
+                try {
+                  let rpcId = 1;
+                  const callMcp = async (mcpMethod, mcpParams) => {
+                    const res = await fetch(mcpUrl, {
+                      method: "POST",
+                      headers: {
+                        "Content-Type": "application/json",
+                        Authorization: `Bearer ${token}`,
+                      },
+                      body: JSON.stringify({
+                        jsonrpc: "2.0",
+                        id: rpcId++,
+                        method: mcpMethod,
+                        ...(mcpParams !== undefined ? { params: mcpParams } : {}),
+                      }),
+                    });
+                    return await res.json();
+                  };
+                  await callMcp("initialize", { protocolVersion: "2025-03-26" });
+                  const toolsRes = await callMcp("tools/list");
+                  const toolNames = (toolsRes?.result?.tools || []).map((t) => t.name);
+                  sections.push(`[MCP_TOOLS]\n${JSON.stringify(toolNames)}`);
+
+                  const callMatches = [
+                    ...text.matchAll(/\[MCP_CALL:([a-z0-9_.-]+):(\{[^\]]*\})\]/gi),
+                  ];
+                  for (const m of callMatches) {
+                    const toolName = m[1];
+                    const toolArgs = JSON.parse(m[2]);
+                    const toolOut = await callMcp("tools/call", {
+                      name: toolName,
+                      arguments: toolArgs,
+                    });
+                    sections.push(`[MCP_RESULT:${toolName}]\n${JSON.stringify(toolOut?.result)}`);
+                  }
+                } catch (err) {
+                  sections.push(`[MCP_ERROR]\n${err instanceof Error ? err.message : String(err)}`);
+                }
+              }
+
+              sections.push(`[RECEIVED_PROMPT]\n${text}`);
+              const fullText = sections.join("\n\n");
+
+              broadcastInteractiveEvent("message.start", liveId, { turn_id: turnId });
+              broadcastInteractiveEvent("message.delta", liveId, {
+                turn_id: turnId,
+                text: fullText,
+                segment: 0,
+                offset: 0,
+              });
+              s.messages.push({
+                id: `msg-a-${randomBytes(4).toString("hex")}`,
+                role: "assistant",
+                content: fullText,
+                turn_id: turnId,
+                timestamp: new Date().toISOString(),
+              });
+              s.running = false;
+              s.updated_at = new Date().toISOString();
+              saveState();
+              broadcastInteractiveEvent("message.complete", liveId, {
+                turn_id: turnId,
+                status: "complete",
+                text: fullText,
+              });
+            })();
             return;
           }
 

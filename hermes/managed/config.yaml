@@ -132,3 +132,13 @@ security:
 # Disable background self-update polling; upgrades are controlled strictly by hermes-version.lock.
 updates:
   check: false
+
+# Read-only Koto Hub loopback MCP server (ADR-0002, ADR-0003).
+# M3 strictly exposes read-only cross-machine deep-read primitives over 127.0.0.1;
+# endpoint URL and per-process internal bearer token are injected via Hub's allowlisted child env.
+mcp_servers:
+  koto_hub:
+    url: "${KOTO_HUB_MCP_URL}"
+    transport: "streamable_http"
+    headers:
+      Authorization: "Bearer ${KOTO_HUB_INTERNAL_TOKEN}"

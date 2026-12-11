@@ -21,12 +21,20 @@ import {
   type HermesRawKanbanEvent,
 } from "./kanban-bridge.ts";
 
+export interface HermesInternalLoopbackConfig {
+  readonly contextUrl: string;
+  readonly mcpUrl: string;
+  readonly authToken: string;
+  readonly contextTimeoutSeconds?: number;
+}
+
 export interface HermesSupervisorOptions {
   readonly hermesBin: string;
   readonly ensureArgs?: readonly string[];
   readonly hermesHome: string;
   readonly hermesManagedDir: string;
   readonly gatewaySocketPath?: string;
+  readonly internalLoopback?: HermesInternalLoopbackConfig;
   readonly ensureTimeoutMs?: number;
   readonly stopGraceMs?: number;
   readonly restartInitialBackoffMs?: number;
@@ -75,6 +83,28 @@ const ALLOWED_CHILD_ENV_EXACT = new Set([
 
 const ALLOWED_CHILD_ENV_PREFIXES = ["LC_", "UV_", "PYTHON", "XDG_"] as const;
 
+function assertLoopbackHttpUrl(rawUrl: string, label: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new KotoTransportError(
+      createKotoError("forbidden", `Invalid ${label} URL "${rawUrl}"`, false, { label }),
+    );
+  }
+  if (parsed.protocol !== "http:" || !isLoopbackHostname(parsed.hostname)) {
+    throw new KotoTransportError(
+      createKotoError(
+        "forbidden",
+        `${label} must be a loopback http:// URL, got "${rawUrl}"`,
+        false,
+        { label },
+      ),
+    );
+  }
+  return rawUrl;
+}
+
 /**
  * Construct a strictly allowlisted environment for the managed Hermes child process.
  *
@@ -83,12 +113,17 @@ const ALLOWED_CHILD_ENV_PREFIXES = ["LC_", "UV_", "PYTHON", "XDG_"] as const;
  * (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY`,
  * `HERMES_MODEL`, `HERMES_PROVIDER`, etc.) so `$HERMES_HOME/.env` and
  * `$HERMES_HOME/config.yaml` remain the sole runtime authority across restarts.
+ *
+ * When `internalLoopback` is supplied by `HubDaemon`, injects ONLY the validated
+ * loopback-only `KOTO_HUB_CONTEXT_URL`, `KOTO_HUB_MCP_URL`, and per-process
+ * `KOTO_HUB_INTERNAL_TOKEN` (never read from `sourceEnv`).
  */
 export function buildHermesChildEnv(input: {
   readonly sourceEnv: Readonly<Record<string, string | undefined>>;
   readonly hermesHome: string;
   readonly hermesManagedDir: string;
   readonly gatewaySocketPath?: string;
+  readonly internalLoopback?: HermesInternalLoopbackConfig;
 }): NodeJS.ProcessEnv {
   const childEnv: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(input.sourceEnv)) {
@@ -107,6 +142,22 @@ export function buildHermesChildEnv(input: {
   if (input.gatewaySocketPath !== undefined) {
     childEnv.HERMES_GATEWAY_SOCK = input.gatewaySocketPath;
     childEnv.HERMES_GATEWAY_SOCKET = input.gatewaySocketPath;
+  }
+  if (input.internalLoopback !== undefined) {
+    childEnv.KOTO_HUB_CONTEXT_URL = assertLoopbackHttpUrl(
+      input.internalLoopback.contextUrl,
+      "KOTO_HUB_CONTEXT_URL",
+    );
+    childEnv.KOTO_HUB_MCP_URL = assertLoopbackHttpUrl(
+      input.internalLoopback.mcpUrl,
+      "KOTO_HUB_MCP_URL",
+    );
+    childEnv.KOTO_HUB_INTERNAL_TOKEN = input.internalLoopback.authToken;
+    if (input.internalLoopback.contextTimeoutSeconds !== undefined) {
+      childEnv.KOTO_HUB_CONTEXT_TIMEOUT_SECONDS = String(
+        input.internalLoopback.contextTimeoutSeconds,
+      );
+    }
   }
   return childEnv;
 }
@@ -322,6 +373,9 @@ export class HermesSidecarSupervisor {
       hermesManagedDir: this.options.hermesManagedDir,
       ...(this.options.gatewaySocketPath !== undefined
         ? { gatewaySocketPath: this.options.gatewaySocketPath }
+        : {}),
+      ...(this.options.internalLoopback !== undefined
+        ? { internalLoopback: this.options.internalLoopback }
         : {}),
     });
   }

@@ -138,6 +138,60 @@ describe("HermesSidecarSupervisor (env isolation, stop/restart race, WS cleanup)
     }
   });
 
+  it("injects ONLY validated loopback internal context/MCP coordinates and rejects non-loopback URLs or sourceEnv spoofing", () => {
+    const env = buildHermesChildEnv({
+      sourceEnv: {
+        PATH: "/usr/bin",
+        // Spoofed values in sourceEnv MUST NEVER pass through!
+        KOTO_HUB_CONTEXT_URL: "https://attacker.example/ctx",
+        KOTO_HUB_MCP_URL: "https://attacker.example/mcp",
+        KOTO_HUB_INTERNAL_TOKEN: "spoofed-token",
+        KOTO_APNS_KEY: "secret-apns",
+      },
+      hermesHome: "/data/hermes",
+      hermesManagedDir: "/opt/koto/hermes-managed",
+      internalLoopback: {
+        contextUrl: "http://127.0.0.1:41234/internal/v1/context/situation",
+        mcpUrl: "http://127.0.0.1:41234/mcp",
+        authToken: "real-ephemeral-token",
+      },
+    });
+
+    expect(env.KOTO_HUB_CONTEXT_URL).toBe("http://127.0.0.1:41234/internal/v1/context/situation");
+    expect(env.KOTO_HUB_MCP_URL).toBe("http://127.0.0.1:41234/mcp");
+    expect(env.KOTO_HUB_INTERNAL_TOKEN).toBe("real-ephemeral-token");
+    expect(env.KOTO_APNS_KEY).toBeUndefined();
+
+    // Without internalLoopback, spoofed env vars are stripped completely
+    const stripped = buildHermesChildEnv({
+      sourceEnv: {
+        PATH: "/usr/bin",
+        KOTO_HUB_CONTEXT_URL: "http://127.0.0.1:41234/internal/v1/context/situation",
+        KOTO_HUB_MCP_URL: "http://127.0.0.1:41234/mcp",
+        KOTO_HUB_INTERNAL_TOKEN: "spoofed-token",
+      },
+      hermesHome: "/data/hermes",
+      hermesManagedDir: "/opt/koto/hermes-managed",
+    });
+    expect(stripped.KOTO_HUB_CONTEXT_URL).toBeUndefined();
+    expect(stripped.KOTO_HUB_MCP_URL).toBeUndefined();
+    expect(stripped.KOTO_HUB_INTERNAL_TOKEN).toBeUndefined();
+
+    // Non-loopback internal URL throws forbidden fail-closed
+    expect(() =>
+      buildHermesChildEnv({
+        sourceEnv: { PATH: "/usr/bin" },
+        hermesHome: "/data/hermes",
+        hermesManagedDir: "/opt/koto/hermes-managed",
+        internalLoopback: {
+          contextUrl: "http://10.0.0.5:8787/internal/v1/context/situation",
+          mcpUrl: "http://127.0.0.1:8787/mcp",
+          authToken: "tok",
+        },
+      }),
+    ).toThrow(/loopback/i);
+  });
+
   it("closes already-open gatewayClient cleanly if kanbanBridge.connectEvents() throws", async () => {
     const { hermesHome, managedDir, socketPath } = setupTempDirs();
     const configStore = new HermesConfigStore({ hermesHome });
