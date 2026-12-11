@@ -1,7 +1,13 @@
 import { z } from "zod";
 import { resyncReasonSchema } from "./enums.ts";
-import { machineStateSchema, projectSchema } from "./machine.ts";
-import { codingSessionSchema } from "./session.ts";
+import { eventFrameSchema } from "./frames.ts";
+import { jsonObjectSchema } from "./json.ts";
+import { machineStateSchema, machineStatusSchema, projectSchema } from "./machine.ts";
+import {
+  codingSessionSchema,
+  codingSessionStatusSchema,
+  sessionDiffFileSummarySchema,
+} from "./session.ts";
 import { enrollRoleSchema } from "./uri.ts";
 
 const nonEmptyString = z.string().min(1);
@@ -12,6 +18,10 @@ const positiveInt = z.number().int().positive();
 export const HUB_ENROLL_CODE_TTL_SECONDS = 600 as const;
 export const HUB_ENROLL_CODE_MAX_TTL_SECONDS = 600 as const;
 export const HUB_DRAIN_TIMEOUT_MS = 60_000 as const;
+export const HUB_MACHINE_BACKFILL_MAX_EVENTS = 100 as const;
+export const HUB_MACHINE_BACKFILL_MAX_BYTES = 1_048_576 as const;
+export const HUB_PROXY_DEFAULT_TIMEOUT_MS = 15_000 as const;
+export const HUB_PROXY_WORKTREE_TIMEOUT_MS = 60_000 as const;
 
 export const HUB_STATUSES = ["ok", "draining", "degraded", "offline"] as const;
 export const hubStatusSchema = z.enum(HUB_STATUSES);
@@ -165,3 +175,216 @@ export const hubEnrollIssueMachineResultSchema = z.object({
   label: nonEmptyString.optional(),
 });
 export type HubEnrollIssueMachineResult = z.infer<typeof hubEnrollIssueMachineResultSchema>;
+
+export const HUB_SYNC_BATCH_PRIORITIES = ["live", "backfill"] as const;
+export const hubSyncBatchPrioritySchema = z.enum(HUB_SYNC_BATCH_PRIORITIES);
+export type HubSyncBatchPriority = z.infer<typeof hubSyncBatchPrioritySchema>;
+
+export const HUB_SEARCH_SCOPES = ["all", "transcript", "diff", "session"] as const;
+export const hubSearchScopeSchema = z.enum(HUB_SEARCH_SCOPES);
+export type HubSearchScope = z.infer<typeof hubSearchScopeSchema>;
+
+export const HUB_SEARCH_HIT_KINDS = ["transcript", "diff", "session"] as const;
+export const hubSearchHitKindSchema = z.enum(HUB_SEARCH_HIT_KINDS);
+export type HubSearchHitKind = z.infer<typeof hubSearchHitKindSchema>;
+
+export const hubSessionDiffSummaryRecordSchema = z.object({
+  sessionId: nonEmptyString,
+  machineId: nonEmptyString,
+  projectId: nonEmptyString,
+  diffHash: nonEmptyString,
+  branch: nonEmptyString.optional(),
+  files: z.array(sessionDiffFileSummarySchema),
+  totalAdditions: nonNegativeInt,
+  totalDeletions: nonNegativeInt,
+  updatedAt: isoTimestamp,
+});
+export type HubSessionDiffSummaryRecord = z.infer<typeof hubSessionDiffSummaryRecordSchema>;
+
+export const hubMachineSyncHelloParamsSchema = z.object({
+  machine: machineStateSchema,
+  epochId: nonEmptyString,
+  machineSeq: nonNegativeInt,
+  projects: z.array(projectSchema),
+  sessions: z.array(codingSessionSchema),
+  diffSummaries: z.array(hubSessionDiffSummaryRecordSchema).optional(),
+});
+export type HubMachineSyncHelloParams = z.infer<typeof hubMachineSyncHelloParamsSchema>;
+
+export const hubMachineSyncHelloResultSchema = z.object({
+  hubEpochId: nonEmptyString,
+  hubSeq: nonNegativeInt,
+  machineEpochId: nonEmptyString,
+  ackedMachineSeq: nonNegativeInt,
+  ackedSessionSeqs: z.record(z.string(), nonNegativeInt),
+  needsFullBackfill: z.boolean(),
+});
+export type HubMachineSyncHelloResult = z.infer<typeof hubMachineSyncHelloResultSchema>;
+
+export const hubMachineSyncBatchParamsSchema = z.object({
+  machineId: nonEmptyString,
+  epochId: nonEmptyString,
+  priority: hubSyncBatchPrioritySchema,
+  batchId: nonEmptyString,
+  machine: machineStateSchema.optional(),
+  events: z.array(eventFrameSchema).max(HUB_MACHINE_BACKFILL_MAX_EVENTS),
+  projects: z.array(projectSchema).optional(),
+  sessions: z.array(codingSessionSchema).optional(),
+});
+export type HubMachineSyncBatchParams = z.infer<typeof hubMachineSyncBatchParamsSchema>;
+
+export const hubMachineSyncBatchResultSchema = z.object({
+  acceptedCount: nonNegativeInt,
+  duplicateCount: nonNegativeInt,
+  ackedMachineSeq: nonNegativeInt,
+  ackedSessionSeqs: z.record(z.string(), nonNegativeInt),
+  hubEpochId: nonEmptyString,
+  hubSeq: nonNegativeInt,
+});
+export type HubMachineSyncBatchResult = z.infer<typeof hubMachineSyncBatchResultSchema>;
+
+export const hubMachinesListParamsSchema = z.object({
+  excludeMachineIds: z.array(nonEmptyString).optional(),
+  status: machineStatusSchema.optional(),
+});
+export type HubMachinesListParams = z.infer<typeof hubMachinesListParamsSchema>;
+
+export const hubMachinesListResultSchema = z.object({
+  machines: z.array(machineStateSchema),
+  epochId: nonEmptyString,
+  hubSeq: nonNegativeInt,
+});
+export type HubMachinesListResult = z.infer<typeof hubMachinesListResultSchema>;
+
+export const hubRepoGroupSchema = z.object({
+  repoIdentity: nonEmptyString,
+  projects: z.array(projectSchema),
+  machineIds: z.array(nonEmptyString),
+});
+export type HubRepoGroup = z.infer<typeof hubRepoGroupSchema>;
+
+export const hubProjectsListParamsSchema = z.object({
+  machineId: nonEmptyString.optional(),
+  repoIdentity: nonEmptyString.optional(),
+  excludeMachineIds: z.array(nonEmptyString).optional(),
+});
+export type HubProjectsListParams = z.infer<typeof hubProjectsListParamsSchema>;
+
+export const hubProjectsListResultSchema = z.object({
+  projects: z.array(projectSchema),
+  repoGroups: z.array(hubRepoGroupSchema),
+  epochId: nonEmptyString,
+  hubSeq: nonNegativeInt,
+});
+export type HubProjectsListResult = z.infer<typeof hubProjectsListResultSchema>;
+
+export const hubSessionsListParamsSchema = z.object({
+  machineId: nonEmptyString.optional(),
+  projectId: nonEmptyString.optional(),
+  repoIdentity: nonEmptyString.optional(),
+  status: codingSessionStatusSchema.optional(),
+  excludeMachineIds: z.array(nonEmptyString).optional(),
+  limit: z.number().int().min(1).max(200).optional(),
+  offset: nonNegativeInt.optional(),
+});
+export type HubSessionsListParams = z.infer<typeof hubSessionsListParamsSchema>;
+
+export const hubSessionsListResultSchema = z.object({
+  sessions: z.array(codingSessionSchema),
+  totalCount: nonNegativeInt,
+  epochId: nonEmptyString,
+  hubSeq: nonNegativeInt,
+});
+export type HubSessionsListResult = z.infer<typeof hubSessionsListResultSchema>;
+
+export const hubSearchParamsSchema = z.object({
+  query: nonEmptyString,
+  machineId: nonEmptyString.optional(),
+  projectId: nonEmptyString.optional(),
+  repoIdentity: nonEmptyString.optional(),
+  sessionId: nonEmptyString.optional(),
+  scope: hubSearchScopeSchema.optional(),
+  limit: z.number().int().min(1).max(100).optional(),
+  offset: nonNegativeInt.optional(),
+});
+export type HubSearchParams = z.infer<typeof hubSearchParamsSchema>;
+
+export const hubSearchHitSchema = z.object({
+  kind: hubSearchHitKindSchema,
+  machineId: nonEmptyString,
+  projectId: nonEmptyString,
+  sessionId: nonEmptyString,
+  uri: nonEmptyString,
+  sessionTitle: nonEmptyString,
+  repoIdentity: nonEmptyString.optional(),
+  sessionSeq: nonNegativeInt.optional(),
+  eventType: nonEmptyString.optional(),
+  diffHash: nonEmptyString.optional(),
+  snippet: z.string(),
+  timestamp: isoTimestamp,
+  rank: z.number(),
+});
+export type HubSearchHit = z.infer<typeof hubSearchHitSchema>;
+
+export const hubSearchResultSchema = z.object({
+  query: nonEmptyString,
+  hits: z.array(hubSearchHitSchema),
+  totalCount: nonNegativeInt,
+  hasMore: z.boolean(),
+  epochId: nonEmptyString,
+});
+export type HubSearchResult = z.infer<typeof hubSearchResultSchema>;
+
+export const hubTranscriptEntrySchema = z.object({
+  sessionId: nonEmptyString,
+  machineId: nonEmptyString,
+  sessionSeq: nonNegativeInt,
+  epochId: nonEmptyString,
+  event: nonEmptyString,
+  turnId: nonEmptyString.optional(),
+  role: nonEmptyString.optional(),
+  text: z.string().optional(),
+  payload: jsonObjectSchema,
+  timestamp: isoTimestamp,
+});
+export type HubTranscriptEntry = z.infer<typeof hubTranscriptEntrySchema>;
+
+export const hubSessionTranscriptParamsSchema = z.object({
+  sessionId: nonEmptyString,
+  machineId: nonEmptyString.optional(),
+  afterSeq: nonNegativeInt.optional(),
+  beforeSeq: positiveInt.optional(),
+  limit: z.number().int().min(1).max(200).optional(),
+  offset: nonNegativeInt.optional(),
+});
+export type HubSessionTranscriptParams = z.infer<typeof hubSessionTranscriptParamsSchema>;
+
+export const hubSessionTranscriptResultSchema = z.object({
+  sessionId: nonEmptyString,
+  machineId: nonEmptyString,
+  entries: z.array(hubTranscriptEntrySchema),
+  totalCount: nonNegativeInt,
+  hasMore: z.boolean(),
+  nextAfterSeq: nonNegativeInt.optional(),
+});
+export type HubSessionTranscriptResult = z.infer<typeof hubSessionTranscriptResultSchema>;
+
+export const hubSessionDiffSummaryParamsSchema = z.object({
+  sessionId: nonEmptyString,
+  machineId: nonEmptyString.optional(),
+});
+export type HubSessionDiffSummaryParams = z.infer<typeof hubSessionDiffSummaryParamsSchema>;
+
+export const hubSessionDiffSummaryResultSchema = z.object({
+  summary: hubSessionDiffSummaryRecordSchema.optional(),
+  machineStatus: machineStatusSchema,
+  stale: z.boolean(),
+});
+export type HubSessionDiffSummaryResult = z.infer<typeof hubSessionDiffSummaryResultSchema>;
+
+export const hubMachineProxyParamsSchema = z.object({
+  machineId: nonEmptyString,
+  method: nonEmptyString,
+  params: jsonObjectSchema.optional(),
+});
+export type HubMachineProxyParams = z.infer<typeof hubMachineProxyParamsSchema>;

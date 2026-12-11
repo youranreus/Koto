@@ -21,6 +21,12 @@ import {
   machineStatusSchema,
   machineSubscribeAckResultSchema,
   machineSubscribeModeSchema,
+  PROJECT_FILE_READ_MAX_BYTES,
+  PROJECT_FILE_READ_MAX_LINES,
+  projectFileReadParamsSchema,
+  projectFileReadResultSchema,
+  projectGitStatusParamsSchema,
+  projectGitStatusResultSchema,
   projectQuickScriptSchema,
   projectRegisterParamsSchema,
   projectRegisterResultSchema,
@@ -261,8 +267,81 @@ describe("@koto/protocol machine, project, and sync schemas", () => {
       "MachineMetricsSubscribeParams",
       "MachineMetricsSubscribeResult",
       "MachineMetricsUnsubscribeResult",
+      "ProjectFileReadParams",
+      "ProjectFileReadResult",
+      "ProjectGitStatusEntry",
+      "ProjectGitStatusParams",
+      "ProjectGitStatusResult",
     ]) {
       expect(defs[defName]).toBeDefined();
     }
+  });
+
+  it("validates controlled online read-only project deep-read schemas", () => {
+    expect(PROJECT_FILE_READ_MAX_BYTES).toBe(64 * 1024);
+    expect(PROJECT_FILE_READ_MAX_LINES).toBe(400);
+
+    const readParams = projectFileReadParamsSchema.parse({
+      projectId: "proj-1",
+      path: "src/index.ts",
+      startLine: 1,
+      endLine: 50,
+      maxBytes: 8192,
+    });
+    expect(readParams.path).toBe("src/index.ts");
+    expect(
+      projectFileReadParamsSchema.safeParse({
+        projectId: "proj-1",
+        path: "src/index.ts",
+        maxBytes: PROJECT_FILE_READ_MAX_BYTES + 1,
+      }).success,
+    ).toBe(false);
+
+    const readResult = projectFileReadResultSchema.parse({
+      projectId: "proj-1",
+      machineId: "machine-1",
+      path: "src/index.ts",
+      startLine: 1,
+      endLine: 2,
+      totalLines: 2,
+      content: "const a = 1;\nconst b = 2;",
+      truncated: false,
+      byteLength: 25,
+      encoding: "utf-8",
+    });
+    expect(readResult.encoding).toBe("utf-8");
+
+    const statusParams = projectGitStatusParamsSchema.parse({
+      projectId: "proj-1",
+      sessionId: "sess-1",
+    });
+    expect(statusParams.sessionId).toBe("sess-1");
+
+    const statusResult = projectGitStatusResultSchema.parse({
+      projectId: "proj-1",
+      machineId: "machine-1",
+      cwd: "/tmp/repo",
+      isGitRepository: true,
+      branch: "master",
+      upstream: "origin/master",
+      ahead: 1,
+      behind: 0,
+      dirty: true,
+      stagedCount: 1,
+      unstagedCount: 0,
+      untrackedCount: 1,
+      entries: [
+        {
+          path: "src/index.ts",
+          indexStatus: "M",
+          worktreeStatus: " ",
+          staged: true,
+          unstaged: false,
+          untracked: false,
+        },
+      ],
+      generatedAt: "2026-12-11T10:00:00.000Z",
+    });
+    expect(statusResult.dirty).toBe(true);
   });
 });

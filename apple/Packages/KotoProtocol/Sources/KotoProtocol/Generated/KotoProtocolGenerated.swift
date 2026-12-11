@@ -702,6 +702,83 @@ public enum KotoHubHealthStatus: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoHubSearchHitKind: Codable, Sendable, Equatable {
+    case transcript
+    case diff
+    case session
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "transcript":
+            self = .transcript
+        case "diff":
+            self = .diff
+        case "session":
+            self = .session
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .transcript:
+            try container.encode("transcript")
+        case .diff:
+            try container.encode("diff")
+        case .session:
+            try container.encode("session")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoHubSearchScope: Codable, Sendable, Equatable {
+    case all
+    case transcript
+    case diff
+    case session
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "all":
+            self = .all
+        case "transcript":
+            self = .transcript
+        case "diff":
+            self = .diff
+        case "session":
+            self = .session
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .all:
+            try container.encode("all")
+        case .transcript:
+            try container.encode("transcript")
+        case .diff:
+            try container.encode("diff")
+        case .session:
+            try container.encode("session")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoHubStatus: Codable, Sendable, Equatable {
     case ok
     case draining
@@ -768,6 +845,37 @@ public enum KotoHubSubscribeMode: Codable, Sendable, Equatable {
             try container.encode("up_to_date")
         case .incremental:
             try container.encode("incremental")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoHubSyncBatchPriority: Codable, Sendable, Equatable {
+    case live
+    case backfill
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "live":
+            self = .live
+        case "backfill":
+            self = .backfill
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .live:
+            try container.encode("live")
+        case .backfill:
+            try container.encode("backfill")
         case .unknown(let rawValue):
             try container.encode(rawValue)
         }
@@ -2685,6 +2793,208 @@ public struct KotoHubEventsSubscribeParams: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoHubMachineProxyParams: Codable, Sendable, Equatable {
+    public let machineId: String
+    public let method: String
+    public let params: [String: KotoJSONValue]?
+
+    public init(
+        machineId: String,
+        method: String,
+        params: [String: KotoJSONValue]? = nil
+    ) {
+        self.machineId = machineId
+        self.method = method
+        self.params = params
+    }
+}
+
+public struct KotoHubMachineSyncBatchParams: Codable, Sendable, Equatable {
+    public let machineId: String
+    public let epochId: String
+    public let priority: KotoHubSyncBatchPriority
+    public let batchId: String
+    public let machine: KotoMachineState?
+    public let events: [KotoEventFrame]
+    public let projects: [KotoProject]?
+    public let sessions: [KotoCodingSession]?
+
+    public init(
+        machineId: String,
+        epochId: String,
+        priority: KotoHubSyncBatchPriority,
+        batchId: String,
+        machine: KotoMachineState? = nil,
+        events: [KotoEventFrame],
+        projects: [KotoProject]? = nil,
+        sessions: [KotoCodingSession]? = nil
+    ) {
+        self.machineId = machineId
+        self.epochId = epochId
+        self.priority = priority
+        self.batchId = batchId
+        self.machine = machine
+        self.events = events
+        self.projects = projects
+        self.sessions = sessions
+    }
+}
+
+public struct KotoHubMachineSyncBatchResult: Codable, Sendable, Equatable {
+    public let acceptedCount: Int
+    public let duplicateCount: Int
+    public let ackedMachineSeq: Int
+    public let ackedSessionSeqs: [String: Int]
+    public let hubEpochId: String
+    public let hubSeq: Int
+
+    public init(
+        acceptedCount: Int,
+        duplicateCount: Int,
+        ackedMachineSeq: Int,
+        ackedSessionSeqs: [String: Int],
+        hubEpochId: String,
+        hubSeq: Int
+    ) {
+        self.acceptedCount = acceptedCount
+        self.duplicateCount = duplicateCount
+        self.ackedMachineSeq = ackedMachineSeq
+        self.ackedSessionSeqs = ackedSessionSeqs
+        self.hubEpochId = hubEpochId
+        self.hubSeq = hubSeq
+    }
+}
+
+public struct KotoHubMachineSyncHelloParams: Codable, Sendable, Equatable {
+    public let machine: KotoMachineState
+    public let epochId: String
+    public let machineSeq: Int
+    public let projects: [KotoProject]
+    public let sessions: [KotoCodingSession]
+    public let diffSummaries: [KotoHubSessionDiffSummaryRecord]?
+
+    public init(
+        machine: KotoMachineState,
+        epochId: String,
+        machineSeq: Int,
+        projects: [KotoProject],
+        sessions: [KotoCodingSession],
+        diffSummaries: [KotoHubSessionDiffSummaryRecord]? = nil
+    ) {
+        self.machine = machine
+        self.epochId = epochId
+        self.machineSeq = machineSeq
+        self.projects = projects
+        self.sessions = sessions
+        self.diffSummaries = diffSummaries
+    }
+}
+
+public struct KotoHubMachineSyncHelloResult: Codable, Sendable, Equatable {
+    public let hubEpochId: String
+    public let hubSeq: Int
+    public let machineEpochId: String
+    public let ackedMachineSeq: Int
+    public let ackedSessionSeqs: [String: Int]
+    public let needsFullBackfill: Bool
+
+    public init(
+        hubEpochId: String,
+        hubSeq: Int,
+        machineEpochId: String,
+        ackedMachineSeq: Int,
+        ackedSessionSeqs: [String: Int],
+        needsFullBackfill: Bool
+    ) {
+        self.hubEpochId = hubEpochId
+        self.hubSeq = hubSeq
+        self.machineEpochId = machineEpochId
+        self.ackedMachineSeq = ackedMachineSeq
+        self.ackedSessionSeqs = ackedSessionSeqs
+        self.needsFullBackfill = needsFullBackfill
+    }
+}
+
+public struct KotoHubMachinesListParams: Codable, Sendable, Equatable {
+    public let excludeMachineIds: [String]?
+    public let status: KotoMachineStatus?
+
+    public init(
+        excludeMachineIds: [String]? = nil,
+        status: KotoMachineStatus? = nil
+    ) {
+        self.excludeMachineIds = excludeMachineIds
+        self.status = status
+    }
+}
+
+public struct KotoHubMachinesListResult: Codable, Sendable, Equatable {
+    public let machines: [KotoMachineState]
+    public let epochId: String
+    public let hubSeq: Int
+
+    public init(
+        machines: [KotoMachineState],
+        epochId: String,
+        hubSeq: Int
+    ) {
+        self.machines = machines
+        self.epochId = epochId
+        self.hubSeq = hubSeq
+    }
+}
+
+public struct KotoHubProjectsListParams: Codable, Sendable, Equatable {
+    public let machineId: String?
+    public let repoIdentity: String?
+    public let excludeMachineIds: [String]?
+
+    public init(
+        machineId: String? = nil,
+        repoIdentity: String? = nil,
+        excludeMachineIds: [String]? = nil
+    ) {
+        self.machineId = machineId
+        self.repoIdentity = repoIdentity
+        self.excludeMachineIds = excludeMachineIds
+    }
+}
+
+public struct KotoHubProjectsListResult: Codable, Sendable, Equatable {
+    public let projects: [KotoProject]
+    public let repoGroups: [KotoHubRepoGroup]
+    public let epochId: String
+    public let hubSeq: Int
+
+    public init(
+        projects: [KotoProject],
+        repoGroups: [KotoHubRepoGroup],
+        epochId: String,
+        hubSeq: Int
+    ) {
+        self.projects = projects
+        self.repoGroups = repoGroups
+        self.epochId = epochId
+        self.hubSeq = hubSeq
+    }
+}
+
+public struct KotoHubRepoGroup: Codable, Sendable, Equatable {
+    public let repoIdentity: String
+    public let projects: [KotoProject]
+    public let machineIds: [String]
+
+    public init(
+        repoIdentity: String,
+        projects: [KotoProject],
+        machineIds: [String]
+    ) {
+        self.repoIdentity = repoIdentity
+        self.projects = projects
+        self.machineIds = machineIds
+    }
+}
+
 public struct KotoHubResyncRequiredPayload: Codable, Sendable, Equatable {
     public let reason: KotoResyncReason
     public let expectedEpochId: String
@@ -2704,6 +3014,265 @@ public struct KotoHubResyncRequiredPayload: Codable, Sendable, Equatable {
         self.requestedEpochId = requestedEpochId
         self.latestHubSeq = latestHubSeq
         self.snapshot = snapshot
+    }
+}
+
+public struct KotoHubSearchHit: Codable, Sendable, Equatable {
+    public let kind: KotoHubSearchHitKind
+    public let machineId: String
+    public let projectId: String
+    public let sessionId: String
+    public let uri: String
+    public let sessionTitle: String
+    public let repoIdentity: String?
+    public let sessionSeq: Int?
+    public let eventType: String?
+    public let diffHash: String?
+    public let snippet: String
+    public let timestamp: String
+    public let rank: Double
+
+    public init(
+        kind: KotoHubSearchHitKind,
+        machineId: String,
+        projectId: String,
+        sessionId: String,
+        uri: String,
+        sessionTitle: String,
+        repoIdentity: String? = nil,
+        sessionSeq: Int? = nil,
+        eventType: String? = nil,
+        diffHash: String? = nil,
+        snippet: String,
+        timestamp: String,
+        rank: Double
+    ) {
+        self.kind = kind
+        self.machineId = machineId
+        self.projectId = projectId
+        self.sessionId = sessionId
+        self.uri = uri
+        self.sessionTitle = sessionTitle
+        self.repoIdentity = repoIdentity
+        self.sessionSeq = sessionSeq
+        self.eventType = eventType
+        self.diffHash = diffHash
+        self.snippet = snippet
+        self.timestamp = timestamp
+        self.rank = rank
+    }
+}
+
+public struct KotoHubSearchParams: Codable, Sendable, Equatable {
+    public let query: String
+    public let machineId: String?
+    public let projectId: String?
+    public let repoIdentity: String?
+    public let sessionId: String?
+    public let scope: KotoHubSearchScope?
+    public let limit: Int?
+    public let offset: Int?
+
+    public init(
+        query: String,
+        machineId: String? = nil,
+        projectId: String? = nil,
+        repoIdentity: String? = nil,
+        sessionId: String? = nil,
+        scope: KotoHubSearchScope? = nil,
+        limit: Int? = nil,
+        offset: Int? = nil
+    ) {
+        self.query = query
+        self.machineId = machineId
+        self.projectId = projectId
+        self.repoIdentity = repoIdentity
+        self.sessionId = sessionId
+        self.scope = scope
+        self.limit = limit
+        self.offset = offset
+    }
+}
+
+public struct KotoHubSearchResult: Codable, Sendable, Equatable {
+    public let query: String
+    public let hits: [KotoHubSearchHit]
+    public let totalCount: Int
+    public let hasMore: Bool
+    public let epochId: String
+
+    public init(
+        query: String,
+        hits: [KotoHubSearchHit],
+        totalCount: Int,
+        hasMore: Bool,
+        epochId: String
+    ) {
+        self.query = query
+        self.hits = hits
+        self.totalCount = totalCount
+        self.hasMore = hasMore
+        self.epochId = epochId
+    }
+}
+
+public struct KotoHubSessionDiffSummaryParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let machineId: String?
+
+    public init(
+        sessionId: String,
+        machineId: String? = nil
+    ) {
+        self.sessionId = sessionId
+        self.machineId = machineId
+    }
+}
+
+public struct KotoHubSessionDiffSummaryRecord: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let machineId: String
+    public let projectId: String
+    public let diffHash: String
+    public let branch: String?
+    public let files: [KotoSessionDiffFileSummary]
+    public let totalAdditions: Int
+    public let totalDeletions: Int
+    public let updatedAt: String
+
+    public init(
+        sessionId: String,
+        machineId: String,
+        projectId: String,
+        diffHash: String,
+        branch: String? = nil,
+        files: [KotoSessionDiffFileSummary],
+        totalAdditions: Int,
+        totalDeletions: Int,
+        updatedAt: String
+    ) {
+        self.sessionId = sessionId
+        self.machineId = machineId
+        self.projectId = projectId
+        self.diffHash = diffHash
+        self.branch = branch
+        self.files = files
+        self.totalAdditions = totalAdditions
+        self.totalDeletions = totalDeletions
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct KotoHubSessionDiffSummaryResult: Codable, Sendable, Equatable {
+    public let summary: KotoHubSessionDiffSummaryRecord?
+    public let machineStatus: KotoMachineStatus
+    public let stale: Bool
+
+    public init(
+        summary: KotoHubSessionDiffSummaryRecord? = nil,
+        machineStatus: KotoMachineStatus,
+        stale: Bool
+    ) {
+        self.summary = summary
+        self.machineStatus = machineStatus
+        self.stale = stale
+    }
+}
+
+public struct KotoHubSessionTranscriptParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let machineId: String?
+    public let afterSeq: Int?
+    public let beforeSeq: Int?
+    public let limit: Int?
+    public let offset: Int?
+
+    public init(
+        sessionId: String,
+        machineId: String? = nil,
+        afterSeq: Int? = nil,
+        beforeSeq: Int? = nil,
+        limit: Int? = nil,
+        offset: Int? = nil
+    ) {
+        self.sessionId = sessionId
+        self.machineId = machineId
+        self.afterSeq = afterSeq
+        self.beforeSeq = beforeSeq
+        self.limit = limit
+        self.offset = offset
+    }
+}
+
+public struct KotoHubSessionTranscriptResult: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let machineId: String
+    public let entries: [KotoHubTranscriptEntry]
+    public let totalCount: Int
+    public let hasMore: Bool
+    public let nextAfterSeq: Int?
+
+    public init(
+        sessionId: String,
+        machineId: String,
+        entries: [KotoHubTranscriptEntry],
+        totalCount: Int,
+        hasMore: Bool,
+        nextAfterSeq: Int? = nil
+    ) {
+        self.sessionId = sessionId
+        self.machineId = machineId
+        self.entries = entries
+        self.totalCount = totalCount
+        self.hasMore = hasMore
+        self.nextAfterSeq = nextAfterSeq
+    }
+}
+
+public struct KotoHubSessionsListParams: Codable, Sendable, Equatable {
+    public let machineId: String?
+    public let projectId: String?
+    public let repoIdentity: String?
+    public let status: KotoCodingSessionStatus?
+    public let excludeMachineIds: [String]?
+    public let limit: Int?
+    public let offset: Int?
+
+    public init(
+        machineId: String? = nil,
+        projectId: String? = nil,
+        repoIdentity: String? = nil,
+        status: KotoCodingSessionStatus? = nil,
+        excludeMachineIds: [String]? = nil,
+        limit: Int? = nil,
+        offset: Int? = nil
+    ) {
+        self.machineId = machineId
+        self.projectId = projectId
+        self.repoIdentity = repoIdentity
+        self.status = status
+        self.excludeMachineIds = excludeMachineIds
+        self.limit = limit
+        self.offset = offset
+    }
+}
+
+public struct KotoHubSessionsListResult: Codable, Sendable, Equatable {
+    public let sessions: [KotoCodingSession]
+    public let totalCount: Int
+    public let epochId: String
+    public let hubSeq: Int
+
+    public init(
+        sessions: [KotoCodingSession],
+        totalCount: Int,
+        epochId: String,
+        hubSeq: Int
+    ) {
+        self.sessions = sessions
+        self.totalCount = totalCount
+        self.epochId = epochId
+        self.hubSeq = hubSeq
     }
 }
 
@@ -2783,6 +3352,43 @@ public struct KotoHubSubscribeAckResult: Codable, Sendable, Equatable {
         self.hubSeq = hubSeq
         self.replayCount = replayCount
         self.excludedMachineIds = excludedMachineIds
+    }
+}
+
+public struct KotoHubTranscriptEntry: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let machineId: String
+    public let sessionSeq: Int
+    public let epochId: String
+    public let event: String
+    public let turnId: String?
+    public let role: String?
+    public let text: String?
+    public let payload: [String: KotoJSONValue]
+    public let timestamp: String
+
+    public init(
+        sessionId: String,
+        machineId: String,
+        sessionSeq: Int,
+        epochId: String,
+        event: String,
+        turnId: String? = nil,
+        role: String? = nil,
+        text: String? = nil,
+        payload: [String: KotoJSONValue],
+        timestamp: String
+    ) {
+        self.sessionId = sessionId
+        self.machineId = machineId
+        self.sessionSeq = sessionSeq
+        self.epochId = epochId
+        self.event = event
+        self.turnId = turnId
+        self.role = role
+        self.text = text
+        self.payload = payload
+        self.timestamp = timestamp
     }
 }
 
@@ -3185,6 +3791,158 @@ public struct KotoProjectBranchesListResult: Codable, Sendable, Equatable {
         self.currentBranch = currentBranch
         self.defaultBranch = defaultBranch
         self.branches = branches
+    }
+}
+
+public struct KotoProjectFileReadParams: Codable, Sendable, Equatable {
+    public let projectId: String
+    public let path: String
+    public let sessionId: String?
+    public let startLine: Int?
+    public let endLine: Int?
+    public let maxBytes: Int?
+
+    public init(
+        projectId: String,
+        path: String,
+        sessionId: String? = nil,
+        startLine: Int? = nil,
+        endLine: Int? = nil,
+        maxBytes: Int? = nil
+    ) {
+        self.projectId = projectId
+        self.path = path
+        self.sessionId = sessionId
+        self.startLine = startLine
+        self.endLine = endLine
+        self.maxBytes = maxBytes
+    }
+}
+
+public struct KotoProjectFileReadResult: Codable, Sendable, Equatable {
+    public let projectId: String
+    public let machineId: String
+    public let path: String
+    public let startLine: Int
+    public let endLine: Int
+    public let totalLines: Int
+    public let content: String
+    public let truncated: Bool
+    public let byteLength: Int
+    public let encoding: String
+
+    public init(
+        projectId: String,
+        machineId: String,
+        path: String,
+        startLine: Int,
+        endLine: Int,
+        totalLines: Int,
+        content: String,
+        truncated: Bool,
+        byteLength: Int,
+        encoding: String = "utf-8"
+    ) {
+        self.projectId = projectId
+        self.machineId = machineId
+        self.path = path
+        self.startLine = startLine
+        self.endLine = endLine
+        self.totalLines = totalLines
+        self.content = content
+        self.truncated = truncated
+        self.byteLength = byteLength
+        self.encoding = encoding
+    }
+}
+
+public struct KotoProjectGitStatusEntry: Codable, Sendable, Equatable {
+    public let path: String
+    public let previousPath: String?
+    public let indexStatus: String
+    public let worktreeStatus: String
+    public let staged: Bool
+    public let unstaged: Bool
+    public let untracked: Bool
+
+    public init(
+        path: String,
+        previousPath: String? = nil,
+        indexStatus: String,
+        worktreeStatus: String,
+        staged: Bool,
+        unstaged: Bool,
+        untracked: Bool
+    ) {
+        self.path = path
+        self.previousPath = previousPath
+        self.indexStatus = indexStatus
+        self.worktreeStatus = worktreeStatus
+        self.staged = staged
+        self.unstaged = unstaged
+        self.untracked = untracked
+    }
+}
+
+public struct KotoProjectGitStatusParams: Codable, Sendable, Equatable {
+    public let projectId: String
+    public let sessionId: String?
+
+    public init(
+        projectId: String,
+        sessionId: String? = nil
+    ) {
+        self.projectId = projectId
+        self.sessionId = sessionId
+    }
+}
+
+public struct KotoProjectGitStatusResult: Codable, Sendable, Equatable {
+    public let projectId: String
+    public let machineId: String
+    public let cwd: String
+    public let isGitRepository: Bool
+    public let branch: String?
+    public let upstream: String?
+    public let ahead: Int
+    public let behind: Int
+    public let dirty: Bool
+    public let stagedCount: Int
+    public let unstagedCount: Int
+    public let untrackedCount: Int
+    public let entries: [KotoProjectGitStatusEntry]
+    public let generatedAt: String
+
+    public init(
+        projectId: String,
+        machineId: String,
+        cwd: String,
+        isGitRepository: Bool,
+        branch: String? = nil,
+        upstream: String? = nil,
+        ahead: Int,
+        behind: Int,
+        dirty: Bool,
+        stagedCount: Int,
+        unstagedCount: Int,
+        untrackedCount: Int,
+        entries: [KotoProjectGitStatusEntry],
+        generatedAt: String
+    ) {
+        self.projectId = projectId
+        self.machineId = machineId
+        self.cwd = cwd
+        self.isGitRepository = isGitRepository
+        self.branch = branch
+        self.upstream = upstream
+        self.ahead = ahead
+        self.behind = behind
+        self.dirty = dirty
+        self.stagedCount = stagedCount
+        self.unstagedCount = unstagedCount
+        self.untrackedCount = untrackedCount
+        self.entries = entries
+        self.generatedAt = generatedAt
     }
 }
 

@@ -18,6 +18,7 @@ export interface MachinePaths {
   readonly configPath: string;
   readonly secretsDir: string;
   readonly machineIdPath: string;
+  readonly hubCredentialsPath: string;
   readonly daemonJsonPath: string;
   readonly daemonOwnerDbPath: string;
   readonly machineDbPath: string;
@@ -45,6 +46,7 @@ export function resolveMachinePaths(baseDir?: string): MachinePaths {
     configPath: join(userdataDir, "config.json"),
     secretsDir,
     machineIdPath: join(secretsDir, "machine-id"),
+    hubCredentialsPath: join(secretsDir, "hub-credentials.json"),
     daemonJsonPath: join(userdataDir, "daemon.json"),
     daemonOwnerDbPath: join(userdataDir, "daemon-owner.sqlite"),
     machineDbPath: join(userdataDir, "machine.db"),

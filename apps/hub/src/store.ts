@@ -9,19 +9,51 @@ import {
   type EnrollRole,
   type EventFrame,
   eventFrameSchema,
+  formatKotoUri,
   HUB_ENROLL_CODE_MAX_TTL_SECONDS,
   HUB_ENROLL_CODE_TTL_SECONDS,
   type HubDeviceSummary,
   type HubDirectorySnapshot,
   type HubEventType,
+  type HubMachineSyncBatchParams,
+  type HubMachineSyncBatchResult,
+  type HubMachineSyncHelloParams,
+  type HubMachineSyncHelloResult,
+  type HubMachinesListParams,
+  type HubMachinesListResult,
+  type HubProjectsListParams,
+  type HubProjectsListResult,
+  type HubRepoGroup,
+  type HubSearchHit,
+  type HubSearchParams,
+  type HubSearchResult,
+  type HubSessionDiffSummaryParams,
+  type HubSessionDiffSummaryRecord,
+  type HubSessionDiffSummaryResult,
+  type HubSessionsListParams,
+  type HubSessionsListResult,
+  type HubSessionTranscriptParams,
+  type HubSessionTranscriptResult,
   type HubState,
+  type HubTranscriptEntry,
   hubDeviceSummarySchema,
   hubDirectorySnapshotSchema,
+  hubMachineSyncBatchResultSchema,
+  hubMachineSyncHelloResultSchema,
+  hubMachinesListResultSchema,
+  hubProjectsListResultSchema,
+  hubSearchResultSchema,
+  hubSessionDiffSummaryRecordSchema,
+  hubSessionDiffSummaryResultSchema,
+  hubSessionsListResultSchema,
+  hubSessionTranscriptResultSchema,
   type JsonObject,
   type MachineState,
+  type MachineStatus,
   machineStateSchema,
   type Project,
   projectSchema,
+  sessionDiffUpdatedPayloadSchema,
 } from "@koto/protocol";
 import {
   createKotoError,
@@ -29,9 +61,10 @@ import {
   GLOBAL_EVENT_RETENTION_MAX_AGE_MS,
   GLOBAL_EVENT_RETENTION_MAX_COUNT,
   KotoTransportError,
+  parseLogicalChannel,
 } from "@koto/transport";
 
-export const HUB_DB_SCHEMA_VERSION = 3;
+export const HUB_DB_SCHEMA_VERSION = 4;
 export const HUB_CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 const SCRYPT_KEYLEN = 32;
@@ -184,6 +217,189 @@ function parseCredentialTokenId(credential: string): {
     return null;
   }
   return { rolePrefix, tokenId };
+}
+
+export interface MachineSyncHelloOutcome {
+  readonly result: HubMachineSyncHelloResult;
+  readonly broadcastEvents: readonly EventFrame[];
+}
+
+export interface MachineSyncBatchOutcome {
+  readonly result: HubMachineSyncBatchResult;
+  readonly broadcastEvents: readonly EventFrame[];
+}
+
+interface MachineCursorRow {
+  machine_id: string;
+  machine_epoch_id: string;
+  acked_machine_seq: number;
+  hub_epoch_id: string;
+  updated_at: string;
+}
+
+interface MachineSessionCursorRow {
+  session_id: string;
+  acked_session_seq: number;
+}
+
+interface TranscriptEventRow {
+  machine_id: string;
+  project_id: string;
+  session_id: string;
+  epoch_id: string;
+  session_seq: number;
+  event: string;
+  turn_id: string | null;
+  role: string | null;
+  text_content: string | null;
+  payload_json: string;
+  timestamp: string;
+}
+
+interface DiffSummaryRow {
+  session_id: string;
+  machine_id: string;
+  project_id: string;
+  diff_hash: string;
+  branch: string | null;
+  files_json: string;
+  total_additions: number;
+  total_deletions: number;
+  updated_at: string;
+}
+
+interface FtsSearchRow {
+  kind: "transcript" | "diff" | "session";
+  machine_id: string;
+  project_id: string;
+  session_id: string;
+  repo_identity: string;
+  session_title: string;
+  event_type: string;
+  session_seq: number | null;
+  diff_hash: string;
+  timestamp: string;
+  snippet: string;
+  rank: number;
+}
+
+const MAX_INDEXED_TEXT_CHARS = 32_000;
+
+function truncateForIndex(text: string): string {
+  return text.length <= MAX_INDEXED_TEXT_CHARS ? text : text.slice(0, MAX_INDEXED_TEXT_CHARS);
+}
+
+function buildFts5MatchQuery(rawQuery: string): string {
+  const tokens = rawQuery
+    .trim()
+    .split(/\s+/)
+    .map((part) => part.replaceAll('"', "").replaceAll("\0", "").trim())
+    .filter((part) => part.length > 0);
+  if (tokens.length === 0) {
+    throw new KotoTransportError(
+      createKotoError("invalid_request", "Search query must contain at least one term", false),
+    );
+  }
+  return tokens.map((token) => `"${token}"`).join(" ");
+}
+
+function extractTranscriptMetadata(frame: EventFrame): {
+  readonly turnId?: string;
+  readonly role?: string;
+  readonly text?: string;
+  readonly indexableText?: string;
+} {
+  const payload = frame.payload;
+  const turnId =
+    typeof payload.turnId === "string" && payload.turnId.length > 0 ? payload.turnId : undefined;
+
+  switch (frame.event) {
+    case "session.user_message": {
+      const text = typeof payload.text === "string" ? payload.text : "";
+      return {
+        ...(turnId !== undefined ? { turnId } : {}),
+        role: "user",
+        text,
+        ...(text.trim().length > 0 ? { indexableText: truncateForIndex(text) } : {}),
+      };
+    }
+    case "session.assistant_message": {
+      const text = typeof payload.text === "string" ? payload.text : "";
+      return {
+        ...(turnId !== undefined ? { turnId } : {}),
+        role: "assistant",
+        text,
+        ...(text.trim().length > 0 ? { indexableText: truncateForIndex(text) } : {}),
+      };
+    }
+    case "session.thinking": {
+      const text = typeof payload.text === "string" ? payload.text : "";
+      return {
+        ...(turnId !== undefined ? { turnId } : {}),
+        role: "thinking",
+        text,
+        ...(text.trim().length > 0 ? { indexableText: truncateForIndex(text) } : {}),
+      };
+    }
+    case "session.tool_call":
+    case "session.tool_call.updated": {
+      const tc =
+        typeof payload.toolCall === "object" &&
+        payload.toolCall !== null &&
+        !Array.isArray(payload.toolCall)
+          ? (payload.toolCall as Record<string, unknown>)
+          : null;
+      const title = typeof tc?.title === "string" ? tc.title : "";
+      const kind = typeof tc?.kind === "string" ? tc.kind : "";
+      const status = typeof tc?.status === "string" ? tc.status : "";
+      const summary = [title, kind, status].filter((part) => part.length > 0).join(" ");
+      return {
+        ...(turnId !== undefined ? { turnId } : {}),
+        role: "tool",
+        ...(summary.length > 0 ? { text: summary, indexableText: truncateForIndex(summary) } : {}),
+      };
+    }
+    case "session.plan.updated": {
+      const explanation = typeof payload.explanation === "string" ? payload.explanation : "";
+      const steps = Array.isArray(payload.steps)
+        ? payload.steps
+            .map((s) =>
+              typeof s === "object" &&
+              s !== null &&
+              typeof (s as { step?: unknown }).step === "string"
+                ? (s as { step: string }).step
+                : "",
+            )
+            .filter((s) => s.length > 0)
+        : [];
+      const combined = [explanation, ...steps].filter((part) => part.length > 0).join("\n");
+      return {
+        ...(turnId !== undefined ? { turnId } : {}),
+        role: "system",
+        ...(combined.length > 0
+          ? { text: combined, indexableText: truncateForIndex(combined) }
+          : {}),
+      };
+    }
+    case "session.handoff.received": {
+      const brief =
+        typeof payload.brief === "object" && payload.brief !== null && !Array.isArray(payload.brief)
+          ? (payload.brief as Record<string, unknown>)
+          : null;
+      const rendered = typeof brief?.renderedPrompt === "string" ? brief.renderedPrompt : "";
+      return {
+        role: "system",
+        ...(rendered.length > 0
+          ? { text: rendered, indexableText: truncateForIndex(rendered) }
+          : {}),
+      };
+    }
+    default:
+      return {
+        ...(turnId !== undefined ? { turnId } : {}),
+        role: "system",
+      };
+  }
 }
 
 export class HubStore {
@@ -383,6 +599,148 @@ export class HubStore {
           `);
         }
 
+        if (currentVersion < 4) {
+          this.db.exec(`
+            CREATE TABLE IF NOT EXISTS machines (
+              machine_id TEXT PRIMARY KEY,
+              state_json TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS projects (
+              project_id TEXT PRIMARY KEY,
+              machine_id TEXT NOT NULL,
+              project_json TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS coding_sessions (
+              session_id TEXT PRIMARY KEY,
+              machine_id TEXT NOT NULL,
+              project_id TEXT NOT NULL,
+              session_json TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
+          `);
+
+          const projectCols = this.db
+            .prepare("PRAGMA table_info(projects)")
+            .all() as unknown as Array<{ name: string }>;
+          if (!projectCols.some((col) => col.name === "root_path")) {
+            this.db.exec("ALTER TABLE projects ADD COLUMN root_path TEXT;");
+          }
+          if (!projectCols.some((col) => col.name === "repo_identity")) {
+            this.db.exec("ALTER TABLE projects ADD COLUMN repo_identity TEXT;");
+          }
+
+          // Backfill root_path and repo_identity for any existing projects rows
+          const existingProjects = this.db
+            .prepare("SELECT project_id, project_json FROM projects")
+            .all() as unknown as Array<{ project_id: string; project_json: string }>;
+          for (const row of existingProjects) {
+            try {
+              const parsed = projectSchema.parse(JSON.parse(row.project_json));
+              this.db
+                .prepare(
+                  "UPDATE projects SET root_path = ?, repo_identity = ? WHERE project_id = ?",
+                )
+                .run(parsed.rootPath, parsed.repoIdentity ?? null, row.project_id);
+            } catch {
+              // ignore malformed legacy row
+            }
+          }
+
+          this.db.exec(`
+            CREATE INDEX IF NOT EXISTS idx_projects_machine_root
+              ON projects (machine_id, root_path);
+
+            CREATE INDEX IF NOT EXISTS idx_projects_repo_identity
+              ON projects (repo_identity);
+
+            CREATE INDEX IF NOT EXISTS idx_coding_sessions_project_id
+              ON coding_sessions (project_id);
+
+            CREATE TABLE IF NOT EXISTS machine_cursors (
+              machine_id TEXT PRIMARY KEY,
+              machine_epoch_id TEXT NOT NULL,
+              acked_machine_seq INTEGER NOT NULL DEFAULT 0,
+              hub_epoch_id TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS machine_session_cursors (
+              machine_id TEXT NOT NULL,
+              session_id TEXT NOT NULL,
+              machine_epoch_id TEXT NOT NULL,
+              acked_session_seq INTEGER NOT NULL DEFAULT 0,
+              updated_at TEXT NOT NULL,
+              PRIMARY KEY (machine_id, session_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS machine_ingested_events (
+              machine_id TEXT NOT NULL,
+              epoch_id TEXT NOT NULL,
+              seq INTEGER NOT NULL,
+              event TEXT NOT NULL,
+              received_at TEXT NOT NULL,
+              PRIMARY KEY (machine_id, epoch_id, seq)
+            );
+
+            CREATE TABLE IF NOT EXISTS session_transcript_events (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              machine_id TEXT NOT NULL,
+              project_id TEXT NOT NULL,
+              session_id TEXT NOT NULL,
+              epoch_id TEXT NOT NULL,
+              session_seq INTEGER NOT NULL,
+              event TEXT NOT NULL,
+              turn_id TEXT,
+              role TEXT,
+              text_content TEXT,
+              payload_json TEXT NOT NULL,
+              timestamp TEXT NOT NULL,
+              UNIQUE (machine_id, session_id, epoch_id, session_seq)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_transcript_session_seq
+              ON session_transcript_events (session_id, session_seq);
+
+            CREATE INDEX IF NOT EXISTS idx_transcript_machine_session
+              ON session_transcript_events (machine_id, session_id, session_seq);
+
+            CREATE TABLE IF NOT EXISTS session_diff_summaries (
+              session_id TEXT PRIMARY KEY,
+              machine_id TEXT NOT NULL,
+              project_id TEXT NOT NULL,
+              diff_hash TEXT NOT NULL,
+              branch TEXT,
+              files_json TEXT NOT NULL,
+              total_additions INTEGER NOT NULL DEFAULT 0,
+              total_deletions INTEGER NOT NULL DEFAULT 0,
+              updated_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_diff_summaries_machine
+              ON session_diff_summaries (machine_id);
+
+            CREATE VIRTUAL TABLE IF NOT EXISTS context_fts USING fts5(
+              doc_key UNINDEXED,
+              kind UNINDEXED,
+              machine_id UNINDEXED,
+              project_id UNINDEXED,
+              session_id UNINDEXED,
+              repo_identity,
+              session_title,
+              event_type UNINDEXED,
+              session_seq UNINDEXED,
+              diff_hash UNINDEXED,
+              timestamp UNINDEXED,
+              content,
+              tokenize = 'unicode61'
+            );
+          `);
+        }
+
         this.db.exec(`PRAGMA user_version = ${HUB_DB_SCHEMA_VERSION};`);
       });
     }
@@ -424,12 +782,14 @@ export class HubStore {
   }
 
   private withTransaction<T>(fn: () => T): T {
+    const savedLatestSeq = this.latestSeq;
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const result = fn();
       this.db.exec("COMMIT");
       return result;
     } catch (err) {
+      this.latestSeq = savedLatestSeq;
       try {
         this.db.exec("ROLLBACK");
       } catch {
@@ -946,6 +1306,851 @@ export class HubStore {
 
   upsertMachine(machine: MachineState, nowMs: number = Date.now()): void {
     this.assertOpen();
+    this.upsertMachineInTx(machine, nowMs);
+  }
+
+  upsertProject(project: Project, nowMs: number = Date.now()): void {
+    this.assertOpen();
+    this.upsertProjectInTx(project, nowMs);
+  }
+
+  upsertSession(session: CodingSession, nowMs: number = Date.now()): void {
+    this.assertOpen();
+    this.withTransaction(() => {
+      this.upsertSessionInTx(session, nowMs);
+    });
+  }
+
+  getMachine(machineId: string): MachineState | undefined {
+    this.assertOpen();
+    const row = this.db
+      .prepare("SELECT state_json FROM machines WHERE machine_id = ?")
+      .get(machineId) as { state_json: string } | undefined;
+    return row !== undefined ? machineStateSchema.parse(JSON.parse(row.state_json)) : undefined;
+  }
+
+  getProject(projectId: string): Project | undefined {
+    this.assertOpen();
+    const row = this.db
+      .prepare("SELECT project_json FROM projects WHERE project_id = ?")
+      .get(projectId) as { project_json: string } | undefined;
+    return row !== undefined ? projectSchema.parse(JSON.parse(row.project_json)) : undefined;
+  }
+
+  getSession(sessionId: string): CodingSession | undefined {
+    this.assertOpen();
+    const row = this.db
+      .prepare("SELECT session_json FROM coding_sessions WHERE session_id = ?")
+      .get(sessionId) as { session_json: string } | undefined;
+    return row !== undefined ? codingSessionSchema.parse(JSON.parse(row.session_json)) : undefined;
+  }
+
+  getProjectMachineId(projectId: string): string | undefined {
+    this.assertOpen();
+    const row = this.db
+      .prepare("SELECT machine_id FROM projects WHERE project_id = ?")
+      .get(projectId) as { machine_id: string } | undefined;
+    return row?.machine_id;
+  }
+
+  getSessionMachineId(sessionId: string): string | undefined {
+    this.assertOpen();
+    const row = this.db
+      .prepare("SELECT machine_id FROM coding_sessions WHERE session_id = ?")
+      .get(sessionId) as { machine_id: string } | undefined;
+    return row?.machine_id;
+  }
+
+  markAllMachinesOfflineOnBoot(nowMs: number = Date.now()): void {
+    this.assertOpen();
+    const nowIso = new Date(nowMs).toISOString();
+    this.withTransaction(() => {
+      const rows = this.db
+        .prepare("SELECT machine_id, state_json FROM machines")
+        .all() as unknown as Array<{ machine_id: string; state_json: string }>;
+      for (const row of rows) {
+        const parsed = machineStateSchema.parse(JSON.parse(row.state_json));
+        if (parsed.status !== "offline") {
+          const updated: MachineState = { ...parsed, status: "offline" };
+          this.db
+            .prepare("UPDATE machines SET state_json = ?, updated_at = ? WHERE machine_id = ?")
+            .run(JSON.stringify(updated), nowIso, row.machine_id);
+        }
+      }
+    });
+  }
+
+  setMachineStatus(
+    machineId: string,
+    status: MachineStatus,
+    nowMs: number = Date.now(),
+  ): { readonly machine: MachineState; readonly events: readonly EventFrame[] } | null {
+    this.assertOpen();
+    const outcome = this.withTransaction(() => {
+      const existing = this.getMachine(machineId);
+      if (existing === undefined) {
+        return null;
+      }
+      const prevStatus = existing.status;
+      const updated: MachineState = machineStateSchema.parse({ ...existing, status });
+      this.upsertMachineInTx(updated, nowMs);
+
+      const events: EventFrame[] = [];
+      if (status === "offline" && prevStatus !== "offline") {
+        events.push(
+          this.insertEventInTx(
+            "machine.disconnected",
+            { machine: updated as unknown as JsonObject },
+            nowMs,
+            machineId,
+          ),
+        );
+      }
+      if (prevStatus !== status) {
+        events.push(
+          this.insertEventInTx(
+            "machine.status_changed",
+            { machine: updated as unknown as JsonObject },
+            nowMs,
+            machineId,
+          ),
+        );
+      }
+      if (events.length > 0) {
+        this.pruneInTx(nowMs);
+      }
+      return { machine: updated, events };
+    });
+
+    if (outcome !== null && outcome.events.length > 0) {
+      const last = outcome.events[outcome.events.length - 1];
+      if (last !== undefined) {
+        this.latestSeq = last.seq;
+      }
+    }
+    return outcome;
+  }
+
+  applyMachineSyncHello(
+    input: HubMachineSyncHelloParams,
+    nowMs: number = Date.now(),
+  ): MachineSyncHelloOutcome {
+    this.assertOpen();
+    const nowIso = new Date(nowMs).toISOString();
+    const machineId = input.machine.machineId;
+
+    const outcome = this.withTransaction(() => {
+      const prevMachine = this.getMachine(machineId);
+      const updatedMachine = machineStateSchema.parse(input.machine);
+      this.upsertMachineInTx(updatedMachine, nowMs);
+
+      const broadcastEvents: EventFrame[] = [];
+
+      // Reconcile projects strictly bound to (machineId, rootPath)
+      const incomingProjectIds = new Set(input.projects.map((p) => p.projectId));
+      const existingProjects = this.db
+        .prepare("SELECT project_id, project_json FROM projects WHERE machine_id = ?")
+        .all(machineId) as unknown as Array<{ project_id: string; project_json: string }>;
+      const existingProjectMap = new Map<string, Project>();
+      for (const row of existingProjects) {
+        existingProjectMap.set(row.project_id, projectSchema.parse(JSON.parse(row.project_json)));
+      }
+
+      for (const project of input.projects) {
+        if (project.machineId !== machineId) {
+          continue;
+        }
+        const prev = existingProjectMap.get(project.projectId);
+        this.upsertProjectInTx(project, nowMs);
+        if (prev === undefined) {
+          broadcastEvents.push(
+            this.insertEventInTx(
+              "project.registered",
+              { project: project as unknown as JsonObject },
+              nowMs,
+              machineId,
+            ),
+          );
+        } else if (JSON.stringify(prev) !== JSON.stringify(project)) {
+          broadcastEvents.push(
+            this.insertEventInTx(
+              "project.updated",
+              { project: project as unknown as JsonObject },
+              nowMs,
+              machineId,
+            ),
+          );
+        }
+      }
+      for (const [oldProjectId, oldProject] of existingProjectMap) {
+        if (!incomingProjectIds.has(oldProjectId)) {
+          this.deleteProjectInTx(oldProjectId);
+          broadcastEvents.push(
+            this.insertEventInTx(
+              "project.removed",
+              {
+                projectId: oldProject.projectId,
+                machineId: oldProject.machineId,
+                rootPath: oldProject.rootPath,
+              },
+              nowMs,
+              machineId,
+            ),
+          );
+        }
+      }
+
+      // Reconcile sessions for this machine
+      const incomingSessionIds = new Set(input.sessions.map((s) => s.sessionId));
+      const existingSessions = this.db
+        .prepare("SELECT session_id, session_json FROM coding_sessions WHERE machine_id = ?")
+        .all(machineId) as unknown as Array<{ session_id: string; session_json: string }>;
+      const existingSessionMap = new Map<string, CodingSession>();
+      for (const row of existingSessions) {
+        existingSessionMap.set(
+          row.session_id,
+          codingSessionSchema.parse(JSON.parse(row.session_json)),
+        );
+      }
+
+      for (const session of input.sessions) {
+        if (session.machineId !== machineId) {
+          continue;
+        }
+        const prev = existingSessionMap.get(session.sessionId);
+        this.upsertSessionInTx(session, nowMs);
+        if (prev === undefined) {
+          broadcastEvents.push(
+            this.insertEventInTx(
+              "session.created",
+              { session: session as unknown as JsonObject },
+              nowMs,
+              machineId,
+            ),
+          );
+        } else if (JSON.stringify(prev) !== JSON.stringify(session)) {
+          broadcastEvents.push(
+            this.insertEventInTx(
+              "session.updated",
+              { session: session as unknown as JsonObject },
+              nowMs,
+              machineId,
+            ),
+          );
+        }
+      }
+      for (const [oldSessionId, oldSession] of existingSessionMap) {
+        if (!incomingSessionIds.has(oldSessionId)) {
+          this.deleteSessionInTx(oldSessionId);
+          broadcastEvents.push(
+            this.insertEventInTx(
+              "session.deleted",
+              {
+                sessionId: oldSession.sessionId,
+                projectId: oldSession.projectId,
+                machineId: oldSession.machineId,
+              },
+              nowMs,
+              machineId,
+            ),
+          );
+        }
+      }
+
+      // Upsert compact diff summaries if supplied
+      if (input.diffSummaries !== undefined) {
+        for (const summary of input.diffSummaries) {
+          if (summary.machineId === machineId) {
+            this.upsertDiffSummaryInTx(summary);
+          }
+        }
+      }
+
+      // Evaluate machine epoch & cursor continuity (also handles Hub epoch rotation after restore!)
+      const cursorRow = this.db
+        .prepare(
+          `SELECT machine_id, machine_epoch_id, acked_machine_seq, hub_epoch_id, updated_at
+           FROM machine_cursors WHERE machine_id = ?`,
+        )
+        .get(machineId) as unknown as MachineCursorRow | undefined;
+
+      let ackedMachineSeq = 0;
+      let needsFullBackfill = false;
+      const ackedSessionSeqs: Record<string, number> = {};
+
+      if (
+        cursorRow === undefined ||
+        cursorRow.machine_epoch_id !== input.epochId ||
+        cursorRow.hub_epoch_id !== this.epochId
+      ) {
+        needsFullBackfill = true;
+        if (cursorRow !== undefined && cursorRow.machine_epoch_id !== input.epochId) {
+          // Machine rotated epoch (e.g., DB reset): clear stale epoch dedupe records & session cursors
+          this.db
+            .prepare("DELETE FROM machine_ingested_events WHERE machine_id = ? AND epoch_id != ?")
+            .run(machineId, input.epochId);
+          this.db
+            .prepare("DELETE FROM machine_session_cursors WHERE machine_id = ?")
+            .run(machineId);
+        }
+        this.db
+          .prepare(
+            `INSERT OR REPLACE INTO machine_cursors (
+              machine_id, machine_epoch_id, acked_machine_seq, hub_epoch_id, updated_at
+            ) VALUES (?, ?, ?, ?, ?)`,
+          )
+          .run(machineId, input.epochId, 0, this.epochId, nowIso);
+      } else {
+        ackedMachineSeq = cursorRow.acked_machine_seq;
+        const sessionCursorRows = this.db
+          .prepare(
+            `SELECT session_id, acked_session_seq
+             FROM machine_session_cursors
+             WHERE machine_id = ? AND machine_epoch_id = ?`,
+          )
+          .all(machineId, input.epochId) as unknown as MachineSessionCursorRow[];
+        for (const row of sessionCursorRows) {
+          ackedSessionSeqs[row.session_id] = row.acked_session_seq;
+        }
+      }
+
+      // Broadcast online presence transition over hubSeq
+      broadcastEvents.push(
+        this.insertEventInTx(
+          "machine.connected",
+          { machine: updatedMachine as unknown as JsonObject },
+          nowMs,
+          machineId,
+        ),
+      );
+      if (prevMachine === undefined || prevMachine.status !== updatedMachine.status) {
+        broadcastEvents.push(
+          this.insertEventInTx(
+            "machine.status_changed",
+            { machine: updatedMachine as unknown as JsonObject },
+            nowMs,
+            machineId,
+          ),
+        );
+      }
+      this.pruneInTx(nowMs);
+
+      const latestHubSeq =
+        broadcastEvents.length > 0
+          ? (broadcastEvents[broadcastEvents.length - 1]?.seq ?? this.latestSeq)
+          : this.latestSeq;
+
+      const result = hubMachineSyncHelloResultSchema.parse({
+        hubEpochId: this.epochId,
+        hubSeq: latestHubSeq,
+        machineEpochId: input.epochId,
+        ackedMachineSeq,
+        ackedSessionSeqs,
+        needsFullBackfill,
+      });
+
+      return { result, broadcastEvents };
+    });
+
+    if (outcome.broadcastEvents.length > 0) {
+      const last = outcome.broadcastEvents[outcome.broadcastEvents.length - 1];
+      if (last !== undefined) {
+        this.latestSeq = last.seq;
+      }
+    }
+    return outcome;
+  }
+
+  applyMachineSyncBatch(
+    input: HubMachineSyncBatchParams,
+    nowMs: number = Date.now(),
+  ): MachineSyncBatchOutcome {
+    this.assertOpen();
+    const nowIso = new Date(nowMs).toISOString();
+    const machineId = input.machineId;
+
+    const outcome = this.withTransaction(() => {
+      const broadcastEvents: EventFrame[] = [];
+      let acceptedCount = 0;
+      let duplicateCount = 0;
+
+      if (input.machine !== undefined && input.machine.machineId === machineId) {
+        const prev = this.getMachine(machineId);
+        const updated = machineStateSchema.parse(input.machine);
+        this.upsertMachineInTx(updated, nowMs);
+        if (prev !== undefined && prev.status !== updated.status) {
+          broadcastEvents.push(
+            this.insertEventInTx(
+              "machine.status_changed",
+              { machine: updated as unknown as JsonObject },
+              nowMs,
+              machineId,
+            ),
+          );
+        }
+      }
+
+      if (input.projects !== undefined) {
+        for (const project of input.projects) {
+          if (project.machineId === machineId) {
+            this.upsertProjectInTx(project, nowMs);
+          }
+        }
+      }
+
+      if (input.sessions !== undefined) {
+        for (const session of input.sessions) {
+          if (session.machineId === machineId) {
+            this.upsertSessionInTx(session, nowMs);
+          }
+        }
+      }
+
+      const cursorRow = this.db
+        .prepare(
+          `SELECT acked_machine_seq, machine_epoch_id FROM machine_cursors WHERE machine_id = ?`,
+        )
+        .get(machineId) as { acked_machine_seq: number; machine_epoch_id: string } | undefined;
+      let ackedMachineSeq =
+        cursorRow !== undefined && cursorRow.machine_epoch_id === input.epochId
+          ? cursorRow.acked_machine_seq
+          : 0;
+
+      const ackedSessionSeqs: Record<string, number> = {};
+      const existingSessionCursors = this.db
+        .prepare(
+          `SELECT session_id, acked_session_seq
+           FROM machine_session_cursors
+           WHERE machine_id = ? AND machine_epoch_id = ?`,
+        )
+        .all(machineId, input.epochId) as unknown as MachineSessionCursorRow[];
+      for (const row of existingSessionCursors) {
+        ackedSessionSeqs[row.session_id] = row.acked_session_seq;
+      }
+
+      for (const frame of input.events) {
+        let parsedChannel: ReturnType<typeof parseLogicalChannel>;
+        try {
+          parsedChannel = parseLogicalChannel(frame.channel);
+        } catch {
+          continue;
+        }
+
+        if (parsedChannel.kind === "events") {
+          const insertRes = this.db
+            .prepare(
+              `INSERT OR IGNORE INTO machine_ingested_events (
+                machine_id, epoch_id, seq, event, received_at
+              ) VALUES (?, ?, ?, ?, ?)`,
+            )
+            .run(machineId, frame.epochId, frame.seq, frame.event, nowIso);
+
+          if (Number(insertRes.changes) === 0) {
+            duplicateCount += 1;
+            continue;
+          }
+          acceptedCount += 1;
+          if (frame.epochId === input.epochId && frame.seq > ackedMachineSeq) {
+            ackedMachineSeq = frame.seq;
+          }
+
+          this.applyGlobalMachineEventInTx(machineId, frame, nowMs, broadcastEvents);
+        } else if (parsedChannel.kind === "session") {
+          const sessionId = parsedChannel.sessionId;
+          const inserted = this.applySessionEventInTx(machineId, sessionId, frame);
+          if (!inserted) {
+            duplicateCount += 1;
+            continue;
+          }
+          acceptedCount += 1;
+
+          const currentSessionAck = ackedSessionSeqs[sessionId] ?? 0;
+          if (frame.epochId === input.epochId && frame.seq > currentSessionAck) {
+            ackedSessionSeqs[sessionId] = frame.seq;
+            this.db
+              .prepare(
+                `INSERT OR REPLACE INTO machine_session_cursors (
+                  machine_id, session_id, machine_epoch_id, acked_session_seq, updated_at
+                ) VALUES (?, ?, ?, ?, ?)`,
+              )
+              .run(machineId, sessionId, input.epochId, frame.seq, nowIso);
+          }
+        }
+      }
+
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO machine_cursors (
+            machine_id, machine_epoch_id, acked_machine_seq, hub_epoch_id, updated_at
+          ) VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(machineId, input.epochId, ackedMachineSeq, this.epochId, nowIso);
+
+      if (broadcastEvents.length > 0) {
+        this.pruneInTx(nowMs);
+      }
+
+      const latestHubSeq =
+        broadcastEvents.length > 0
+          ? (broadcastEvents[broadcastEvents.length - 1]?.seq ?? this.latestSeq)
+          : this.latestSeq;
+
+      const result = hubMachineSyncBatchResultSchema.parse({
+        acceptedCount,
+        duplicateCount,
+        ackedMachineSeq,
+        ackedSessionSeqs,
+        hubEpochId: this.epochId,
+        hubSeq: latestHubSeq,
+      });
+
+      return { result, broadcastEvents };
+    });
+
+    if (outcome.broadcastEvents.length > 0) {
+      const last = outcome.broadcastEvents[outcome.broadcastEvents.length - 1];
+      if (last !== undefined) {
+        this.latestSeq = last.seq;
+      }
+    }
+    return outcome;
+  }
+
+  listMachines(params?: HubMachinesListParams): HubMachinesListResult {
+    this.assertOpen();
+    const excluded =
+      params?.excludeMachineIds !== undefined && params.excludeMachineIds.length > 0
+        ? new Set(params.excludeMachineIds)
+        : null;
+    const rows = this.db
+      .prepare("SELECT state_json FROM machines ORDER BY machine_id ASC")
+      .all() as unknown as Array<{ state_json: string }>;
+    const machines = rows
+      .map((row) => machineStateSchema.parse(JSON.parse(row.state_json)))
+      .filter((m) => excluded === null || !excluded.has(m.machineId))
+      .filter((m) => params?.status === undefined || m.status === params.status);
+
+    return hubMachinesListResultSchema.parse({
+      machines,
+      epochId: this.epochId,
+      hubSeq: this.latestSeq,
+    });
+  }
+
+  listProjects(params?: HubProjectsListParams): HubProjectsListResult {
+    this.assertOpen();
+    const excluded =
+      params?.excludeMachineIds !== undefined && params.excludeMachineIds.length > 0
+        ? new Set(params.excludeMachineIds)
+        : null;
+
+    const conditions: string[] = [];
+    const sqlParams: Array<string> = [];
+    if (params?.machineId !== undefined) {
+      conditions.push("machine_id = ?");
+      sqlParams.push(params.machineId);
+    }
+    if (params?.repoIdentity !== undefined) {
+      conditions.push("repo_identity = ?");
+      sqlParams.push(params.repoIdentity);
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+    const rows = this.db
+      .prepare(
+        `SELECT project_json FROM projects ${whereClause} ORDER BY machine_id ASC, root_path ASC`,
+      )
+      .all(...sqlParams) as unknown as Array<{ project_json: string }>;
+
+    const projects = rows
+      .map((row) => projectSchema.parse(JSON.parse(row.project_json)))
+      .filter((p) => excluded === null || !excluded.has(p.machineId));
+
+    // Soft-aggregate projects sharing derived repoIdentity across machines (ADR-0002)
+    const groupMap = new Map<string, Project[]>();
+    for (const project of projects) {
+      if (project.repoIdentity !== undefined && project.repoIdentity.length > 0) {
+        const list = groupMap.get(project.repoIdentity) ?? [];
+        list.push(project);
+        groupMap.set(project.repoIdentity, list);
+      }
+    }
+
+    const repoGroups: HubRepoGroup[] = [...groupMap.entries()]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([repoIdentity, groupedProjects]) => ({
+        repoIdentity,
+        projects: groupedProjects,
+        machineIds: [...new Set(groupedProjects.map((p) => p.machineId))].sort(),
+      }));
+
+    return hubProjectsListResultSchema.parse({
+      projects,
+      repoGroups,
+      epochId: this.epochId,
+      hubSeq: this.latestSeq,
+    });
+  }
+
+  listSessions(params?: HubSessionsListParams): HubSessionsListResult {
+    this.assertOpen();
+    const excluded =
+      params?.excludeMachineIds !== undefined && params.excludeMachineIds.length > 0
+        ? new Set(params.excludeMachineIds)
+        : null;
+
+    let rows: Array<{ session_json: string }>;
+    if (params?.repoIdentity !== undefined) {
+      rows = this.db
+        .prepare(
+          `SELECT cs.session_json
+           FROM coding_sessions cs
+           INNER JOIN projects p ON p.project_id = cs.project_id
+           WHERE p.repo_identity = ?
+           ORDER BY cs.updated_at DESC, cs.session_id ASC`,
+        )
+        .all(params.repoIdentity) as unknown as Array<{ session_json: string }>;
+    } else {
+      rows = this.db
+        .prepare(
+          "SELECT session_json FROM coding_sessions ORDER BY updated_at DESC, session_id ASC",
+        )
+        .all() as unknown as Array<{ session_json: string }>;
+    }
+
+    const filtered = rows
+      .map((row) => codingSessionSchema.parse(JSON.parse(row.session_json)))
+      .filter((s) => excluded === null || !excluded.has(s.machineId))
+      .filter((s) => params?.machineId === undefined || s.machineId === params.machineId)
+      .filter((s) => params?.projectId === undefined || s.projectId === params.projectId)
+      .filter((s) => params?.status === undefined || s.status === params.status);
+
+    const totalCount = filtered.length;
+    const offset = params?.offset ?? 0;
+    const limit = params?.limit ?? 100;
+    const page = filtered.slice(offset, offset + limit);
+
+    return hubSessionsListResultSchema.parse({
+      sessions: page,
+      totalCount,
+      epochId: this.epochId,
+      hubSeq: this.latestSeq,
+    });
+  }
+
+  searchContext(params: HubSearchParams): HubSearchResult {
+    this.assertOpen();
+    const matchExpr = buildFts5MatchQuery(params.query);
+    const limit = params.limit ?? 20;
+    const offset = params.offset ?? 0;
+
+    const conditions = ["context_fts MATCH ?"];
+    const sqlParams: Array<string | number> = [matchExpr];
+
+    if (params.machineId !== undefined) {
+      conditions.push("machine_id = ?");
+      sqlParams.push(params.machineId);
+    }
+    if (params.projectId !== undefined) {
+      conditions.push("project_id = ?");
+      sqlParams.push(params.projectId);
+    }
+    if (params.repoIdentity !== undefined) {
+      conditions.push("repo_identity = ?");
+      sqlParams.push(params.repoIdentity);
+    }
+    if (params.sessionId !== undefined) {
+      conditions.push("session_id = ?");
+      sqlParams.push(params.sessionId);
+    }
+    if (params.scope !== undefined && params.scope !== "all") {
+      conditions.push("kind = ?");
+      sqlParams.push(params.scope);
+    }
+
+    const whereSql = conditions.join(" AND ");
+    const countRow = this.db
+      .prepare(`SELECT COUNT(*) AS cnt FROM context_fts WHERE ${whereSql}`)
+      .get(...sqlParams) as { cnt: number };
+    const totalCount = countRow.cnt;
+
+    const rows = this.db
+      .prepare(
+        `SELECT
+           kind,
+           machine_id,
+           project_id,
+           session_id,
+           repo_identity,
+           session_title,
+           event_type,
+           session_seq,
+           diff_hash,
+           timestamp,
+           snippet(context_fts, 11, '[', ']', '...', 16) AS snippet,
+           bm25(context_fts) AS rank
+         FROM context_fts
+         WHERE ${whereSql}
+         ORDER BY bm25(context_fts) ASC, timestamp DESC
+         LIMIT ? OFFSET ?`,
+      )
+      .all(...sqlParams, limit, offset) as unknown as FtsSearchRow[];
+
+    const hits: HubSearchHit[] = rows.map((row) => ({
+      kind: row.kind,
+      machineId: row.machine_id,
+      projectId: row.project_id,
+      sessionId: row.session_id,
+      uri: formatKotoUri({
+        kind: "session",
+        machineId: row.machine_id,
+        projectId: row.project_id,
+        sessionId: row.session_id,
+      }),
+      sessionTitle: row.session_title || row.session_id,
+      ...(row.repo_identity.length > 0 ? { repoIdentity: row.repo_identity } : {}),
+      ...(typeof row.session_seq === "number" && row.session_seq >= 0
+        ? { sessionSeq: row.session_seq }
+        : {}),
+      ...(row.event_type.length > 0 ? { eventType: row.event_type } : {}),
+      ...(row.diff_hash.length > 0 ? { diffHash: row.diff_hash } : {}),
+      snippet: row.snippet,
+      timestamp: row.timestamp,
+      rank: row.rank,
+    }));
+
+    return hubSearchResultSchema.parse({
+      query: params.query,
+      hits,
+      totalCount,
+      hasMore: offset + hits.length < totalCount,
+      epochId: this.epochId,
+    });
+  }
+
+  getSessionTranscript(params: HubSessionTranscriptParams): HubSessionTranscriptResult {
+    this.assertOpen();
+    const session = this.getSession(params.sessionId);
+    const machineId = params.machineId ?? session?.machineId;
+    if (machineId === undefined) {
+      throw new KotoTransportError(
+        createKotoError(
+          "not_found",
+          `Coding Session "${params.sessionId}" not found in Hub index`,
+          false,
+          {
+            sessionId: params.sessionId,
+          },
+        ),
+      );
+    }
+
+    const limit = params.limit ?? 50;
+    const offset = params.offset ?? 0;
+
+    const conditions = ["session_id = ?", "machine_id = ?"];
+    const sqlParams: Array<string | number> = [params.sessionId, machineId];
+
+    if (params.afterSeq !== undefined) {
+      conditions.push("session_seq > ?");
+      sqlParams.push(params.afterSeq);
+    }
+    if (params.beforeSeq !== undefined) {
+      conditions.push("session_seq < ?");
+      sqlParams.push(params.beforeSeq);
+    }
+
+    const whereSql = conditions.join(" AND ");
+    const countRow = this.db
+      .prepare(`SELECT COUNT(*) AS cnt FROM session_transcript_events WHERE ${whereSql}`)
+      .get(...sqlParams) as { cnt: number };
+    const totalCount = countRow.cnt;
+
+    const rows = this.db
+      .prepare(
+        `SELECT machine_id, project_id, session_id, epoch_id, session_seq, event, turn_id, role, text_content, payload_json, timestamp
+         FROM session_transcript_events
+         WHERE ${whereSql}
+         ORDER BY session_seq ASC
+         LIMIT ? OFFSET ?`,
+      )
+      .all(...sqlParams, limit, offset) as unknown as TranscriptEventRow[];
+
+    const entries: HubTranscriptEntry[] = rows.map((row) => ({
+      sessionId: row.session_id,
+      machineId: row.machine_id,
+      sessionSeq: row.session_seq,
+      epochId: row.epoch_id,
+      event: row.event,
+      ...(row.turn_id !== null ? { turnId: row.turn_id } : {}),
+      ...(row.role !== null ? { role: row.role } : {}),
+      ...(row.text_content !== null ? { text: row.text_content } : {}),
+      payload: JSON.parse(row.payload_json) as JsonObject,
+      timestamp: row.timestamp,
+    }));
+
+    const lastEntry = entries[entries.length - 1];
+    return hubSessionTranscriptResultSchema.parse({
+      sessionId: params.sessionId,
+      machineId,
+      entries,
+      totalCount,
+      hasMore: offset + entries.length < totalCount,
+      ...(lastEntry !== undefined ? { nextAfterSeq: lastEntry.sessionSeq } : {}),
+    });
+  }
+
+  getSessionDiffSummary(params: HubSessionDiffSummaryParams): HubSessionDiffSummaryResult {
+    this.assertOpen();
+    const session = this.getSession(params.sessionId);
+    const machineId = params.machineId ?? session?.machineId;
+    if (machineId === undefined) {
+      throw new KotoTransportError(
+        createKotoError(
+          "not_found",
+          `Coding Session "${params.sessionId}" not found in Hub index`,
+          false,
+          {
+            sessionId: params.sessionId,
+          },
+        ),
+      );
+    }
+
+    const machine = this.getMachine(machineId);
+    const machineStatus: MachineStatus = machine?.status ?? "offline";
+
+    const row = this.db
+      .prepare(
+        `SELECT session_id, machine_id, project_id, diff_hash, branch, files_json, total_additions, total_deletions, updated_at
+         FROM session_diff_summaries
+         WHERE session_id = ? AND machine_id = ?`,
+      )
+      .get(params.sessionId, machineId) as unknown as DiffSummaryRow | undefined;
+
+    const summary: HubSessionDiffSummaryRecord | undefined =
+      row !== undefined
+        ? hubSessionDiffSummaryRecordSchema.parse({
+            sessionId: row.session_id,
+            machineId: row.machine_id,
+            projectId: row.project_id,
+            diffHash: row.diff_hash,
+            ...(row.branch !== null ? { branch: row.branch } : {}),
+            files: JSON.parse(row.files_json) as unknown,
+            totalAdditions: row.total_additions,
+            totalDeletions: row.total_deletions,
+            updatedAt: row.updated_at,
+          })
+        : undefined;
+
+    return hubSessionDiffSummaryResultSchema.parse({
+      ...(summary !== undefined ? { summary } : {}),
+      machineStatus,
+      stale: machineStatus !== "online",
+    });
+  }
+
+  private upsertMachineInTx(machine: MachineState, nowMs: number): void {
     const parsed = machineStateSchema.parse(machine);
     this.db
       .prepare(
@@ -955,24 +2160,34 @@ export class HubStore {
       .run(parsed.machineId, JSON.stringify(parsed), new Date(nowMs).toISOString());
   }
 
-  upsertProject(project: Project, nowMs: number = Date.now()): void {
-    this.assertOpen();
+  private upsertProjectInTx(project: Project, nowMs: number): void {
     const parsed = projectSchema.parse(project);
     this.db
       .prepare(
-        `INSERT OR REPLACE INTO projects (project_id, machine_id, project_json, updated_at)
-         VALUES (?, ?, ?, ?)`,
+        `INSERT OR REPLACE INTO projects (project_id, machine_id, root_path, repo_identity, project_json, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
       )
       .run(
         parsed.projectId,
         parsed.machineId,
+        parsed.rootPath,
+        parsed.repoIdentity ?? null,
         JSON.stringify(parsed),
         new Date(nowMs).toISOString(),
       );
   }
 
-  upsertSession(session: CodingSession, nowMs: number = Date.now()): void {
-    this.assertOpen();
+  private deleteProjectInTx(projectId: string): void {
+    const sessionRows = this.db
+      .prepare("SELECT session_id FROM coding_sessions WHERE project_id = ?")
+      .all(projectId) as unknown as Array<{ session_id: string }>;
+    for (const row of sessionRows) {
+      this.deleteSessionInTx(row.session_id);
+    }
+    this.db.prepare("DELETE FROM projects WHERE project_id = ?").run(projectId);
+  }
+
+  private upsertSessionInTx(session: CodingSession, nowMs: number): void {
     const parsed = codingSessionSchema.parse(session);
     this.db
       .prepare(
@@ -986,6 +2201,282 @@ export class HubStore {
         JSON.stringify(parsed),
         new Date(nowMs).toISOString(),
       );
+
+    const project = this.getProject(parsed.projectId);
+    const repoIdentity = project?.repoIdentity ?? "";
+    const docKey = `session:${parsed.machineId}:${parsed.sessionId}`;
+    this.db.prepare("DELETE FROM context_fts WHERE doc_key = ?").run(docKey);
+    const searchableContent = [
+      parsed.title,
+      parsed.branch ?? "",
+      parsed.harnessId,
+      project?.name ?? "",
+      repoIdentity,
+    ]
+      .filter((p) => p.length > 0)
+      .join(" ");
+
+    this.db
+      .prepare(
+        `INSERT INTO context_fts (
+          doc_key, kind, machine_id, project_id, session_id, repo_identity,
+          session_title, event_type, session_seq, diff_hash, timestamp, content
+        ) VALUES (?, 'session', ?, ?, ?, ?, ?, '', NULL, '', ?, ?)`,
+      )
+      .run(
+        docKey,
+        parsed.machineId,
+        parsed.projectId,
+        parsed.sessionId,
+        repoIdentity,
+        parsed.title,
+        parsed.updatedAt,
+        truncateForIndex(searchableContent),
+      );
+  }
+
+  private deleteSessionInTx(sessionId: string): void {
+    this.db.prepare("DELETE FROM coding_sessions WHERE session_id = ?").run(sessionId);
+    this.db.prepare("DELETE FROM session_transcript_events WHERE session_id = ?").run(sessionId);
+    this.db.prepare("DELETE FROM session_diff_summaries WHERE session_id = ?").run(sessionId);
+    this.db.prepare("DELETE FROM machine_session_cursors WHERE session_id = ?").run(sessionId);
+    this.db.prepare("DELETE FROM context_fts WHERE session_id = ?").run(sessionId);
+  }
+
+  private upsertDiffSummaryInTx(summary: HubSessionDiffSummaryRecord): void {
+    const parsed = hubSessionDiffSummaryRecordSchema.parse(summary);
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO session_diff_summaries (
+          session_id, machine_id, project_id, diff_hash, branch, files_json,
+          total_additions, total_deletions, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        parsed.sessionId,
+        parsed.machineId,
+        parsed.projectId,
+        parsed.diffHash,
+        parsed.branch ?? null,
+        JSON.stringify(parsed.files),
+        parsed.totalAdditions,
+        parsed.totalDeletions,
+        parsed.updatedAt,
+      );
+
+    const session = this.getSession(parsed.sessionId);
+    const project = this.getProject(parsed.projectId);
+    const repoIdentity = project?.repoIdentity ?? "";
+    const docKey = `diff:${parsed.machineId}:${parsed.sessionId}`;
+    this.db.prepare("DELETE FROM context_fts WHERE doc_key = ?").run(docKey);
+
+    // Index ONLY compact Diff file paths, statuses, and diffHash — NEVER source repo code!
+    const diffText = [
+      parsed.diffHash,
+      parsed.branch ?? "",
+      ...parsed.files.map(
+        (f) => `${f.status} ${f.path}${f.previousPath ? ` ${f.previousPath}` : ""}`,
+      ),
+    ]
+      .filter((p) => p.length > 0)
+      .join("\n");
+
+    if (diffText.length > 0) {
+      this.db
+        .prepare(
+          `INSERT INTO context_fts (
+            doc_key, kind, machine_id, project_id, session_id, repo_identity,
+            session_title, event_type, session_seq, diff_hash, timestamp, content
+          ) VALUES (?, 'diff', ?, ?, ?, ?, ?, 'session.diff.updated', NULL, ?, ?, ?)`,
+        )
+        .run(
+          docKey,
+          parsed.machineId,
+          parsed.projectId,
+          parsed.sessionId,
+          repoIdentity,
+          session?.title ?? parsed.sessionId,
+          parsed.diffHash,
+          parsed.updatedAt,
+          truncateForIndex(diffText),
+        );
+    }
+  }
+
+  private applyGlobalMachineEventInTx(
+    machineId: string,
+    frame: EventFrame,
+    nowMs: number,
+    broadcastEvents: EventFrame[],
+  ): void {
+    const payload = frame.payload;
+    switch (frame.event) {
+      case "project.registered":
+      case "project.updated": {
+        const parsed = projectSchema.safeParse(payload.project);
+        if (parsed.success && parsed.data.machineId === machineId) {
+          this.upsertProjectInTx(parsed.data, nowMs);
+          broadcastEvents.push(
+            this.insertEventInTx(
+              frame.event,
+              { project: parsed.data as unknown as JsonObject },
+              nowMs,
+              machineId,
+              frame.clientActionId,
+            ),
+          );
+        }
+        break;
+      }
+
+      case "project.removed": {
+        const projectId = typeof payload.projectId === "string" ? payload.projectId : undefined;
+        if (projectId !== undefined && projectId.length > 0) {
+          this.deleteProjectInTx(projectId);
+          broadcastEvents.push(
+            this.insertEventInTx(
+              "project.removed",
+              payload,
+              nowMs,
+              machineId,
+              frame.clientActionId,
+            ),
+          );
+        }
+        break;
+      }
+
+      case "session.created":
+      case "session.updated": {
+        const parsed = codingSessionSchema.safeParse(payload.session);
+        if (parsed.success && parsed.data.machineId === machineId) {
+          this.upsertSessionInTx(parsed.data, nowMs);
+          broadcastEvents.push(
+            this.insertEventInTx(
+              frame.event,
+              { session: parsed.data as unknown as JsonObject },
+              nowMs,
+              machineId,
+              frame.clientActionId,
+            ),
+          );
+        }
+        break;
+      }
+
+      case "session.deleted": {
+        const sessionId = typeof payload.sessionId === "string" ? payload.sessionId : undefined;
+        if (sessionId !== undefined && sessionId.length > 0) {
+          this.deleteSessionInTx(sessionId);
+          broadcastEvents.push(
+            this.insertEventInTx(
+              "session.deleted",
+              payload,
+              nowMs,
+              machineId,
+              frame.clientActionId,
+            ),
+          );
+        }
+        break;
+      }
+
+      case "machine.status_changed": {
+        const parsed = machineStateSchema.safeParse(payload.machine);
+        if (parsed.success && parsed.data.machineId === machineId) {
+          this.upsertMachineInTx(parsed.data, nowMs);
+          broadcastEvents.push(
+            this.insertEventInTx(
+              "machine.status_changed",
+              { machine: parsed.data as unknown as JsonObject },
+              nowMs,
+              machineId,
+            ),
+          );
+        }
+        break;
+      }
+
+      default:
+        break;
+    }
+  }
+
+  private applySessionEventInTx(machineId: string, sessionId: string, frame: EventFrame): boolean {
+    const session = this.getSession(sessionId);
+    const projectId =
+      session?.projectId ??
+      (typeof frame.payload.projectId === "string" ? frame.payload.projectId : "unknown");
+    const project = session !== undefined ? this.getProject(session.projectId) : undefined;
+    const repoIdentity = project?.repoIdentity ?? "";
+    const meta = extractTranscriptMetadata(frame);
+
+    const insertRes = this.db
+      .prepare(
+        `INSERT OR IGNORE INTO session_transcript_events (
+          machine_id, project_id, session_id, epoch_id, session_seq, event,
+          turn_id, role, text_content, payload_json, timestamp
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        machineId,
+        projectId,
+        sessionId,
+        frame.epochId,
+        frame.seq,
+        frame.event,
+        meta.turnId ?? null,
+        meta.role ?? null,
+        meta.text ?? null,
+        JSON.stringify(frame.payload),
+        frame.timestamp,
+      );
+
+    if (Number(insertRes.changes) === 0) {
+      return false;
+    }
+
+    if (meta.indexableText !== undefined && meta.indexableText.length > 0) {
+      const docKey = `transcript:${machineId}:${sessionId}:${frame.epochId}:${frame.seq}`;
+      this.db
+        .prepare(
+          `INSERT INTO context_fts (
+            doc_key, kind, machine_id, project_id, session_id, repo_identity,
+            session_title, event_type, session_seq, diff_hash, timestamp, content
+          ) VALUES (?, 'transcript', ?, ?, ?, ?, ?, ?, ?, '', ?, ?)`,
+        )
+        .run(
+          docKey,
+          machineId,
+          projectId,
+          sessionId,
+          repoIdentity,
+          session?.title ?? sessionId,
+          frame.event,
+          frame.seq,
+          frame.timestamp,
+          meta.indexableText,
+        );
+    }
+
+    if (frame.event === "session.diff.updated") {
+      const parsedDiff = sessionDiffUpdatedPayloadSchema.safeParse(frame.payload);
+      if (parsedDiff.success) {
+        this.upsertDiffSummaryInTx({
+          sessionId,
+          machineId,
+          projectId,
+          diffHash: parsedDiff.data.diffHash,
+          ...(session?.branch !== undefined ? { branch: session.branch } : {}),
+          files: parsedDiff.data.files,
+          totalAdditions: parsedDiff.data.totalAdditions,
+          totalDeletions: parsedDiff.data.totalDeletions,
+          updatedAt: parsedDiff.data.updatedAt,
+        });
+      }
+    }
+
+    return true;
   }
 
   buildDirectorySnapshot(
@@ -1075,6 +2566,8 @@ export class HubStore {
     this.db
       .prepare("INSERT OR REPLACE INTO hub_meta (key, value) VALUES ('latest_hub_seq', ?)")
       .run(String(nextSeq));
+
+    this.latestSeq = nextSeq;
 
     return eventFrameSchema.parse({
       type: "event",

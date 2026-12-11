@@ -26,6 +26,8 @@ import {
   machineSubscribeAckResultSchema,
   PROTOCOL_VERSION,
   projectBranchesListParamsSchema,
+  projectFileReadParamsSchema,
+  projectGitStatusParamsSchema,
   projectListResultSchema,
   projectRegisterParamsSchema,
   projectRegisterResultSchema,
@@ -76,6 +78,7 @@ import {
   worktreeRemoveParamsSchema,
 } from "@koto/protocol";
 import {
+  type BackoffOptions,
   createKotoError,
   GLOBAL_EVENTS_MAX_CATCHUP_LAG,
   isKotoTransportError,
@@ -113,9 +116,13 @@ import {
   type ClaudeHarnessAdapterOptions,
 } from "./harness/claude-adapter.ts";
 import { CodexHarnessAdapter, type CodexHarnessAdapterOptions } from "./harness/codex-adapter.ts";
+import { loadHubCredentials } from "./hub-credentials.ts";
+import { MachineHubSyncClient } from "./hub-sync-client.ts";
 import { SingleInstanceLock } from "./instance-lock.ts";
 import { MachineMetricsMonitor } from "./metrics-monitor.ts";
+import { ensureProcessOutboundStabilityPatches } from "./outbound-stability.ts";
 import { ensureMachineDirectories, type MachinePaths, resolveMachinePaths } from "./paths.ts";
+import { ProjectReadManager } from "./project-reader.ts";
 import { ProjectScriptRunner } from "./project-script-runner.ts";
 import { type PtyBackend, PtyManager } from "./pty-manager.ts";
 import { deriveGitProjectMetadata } from "./repo-identity.ts";
@@ -138,6 +145,7 @@ export const MACHINE_DAEMON_CAPABILITIES = [
   "runtime-requests",
   "git-diff",
   "git-commit-push",
+  "project-deep-read",
   "quick-scripts",
   "metrics",
   "pty",
@@ -182,6 +190,11 @@ export interface MachineDaemonOptions {
   readonly version?: string;
   readonly watchdogIntervalMs?: number;
   readonly onDrainTimeout?: (pendingTurnIds: readonly string[]) => Promise<void> | void;
+  readonly autoConnectHub?: boolean;
+  readonly hubBackoff?: BackoffOptions;
+  readonly hubBackfillYieldMs?: number;
+  readonly hubBackfillMaxBatchEvents?: number;
+  readonly hubBackfillMaxBatchBytes?: number;
 }
 
 export interface ShutdownResult {
@@ -227,8 +240,10 @@ export class MachineDaemon {
   private sessions: SessionManager | null = null;
   private ptyManager: PtyManager | null = null;
   private attachmentManager: AttachmentManager | null = null;
+  private projectReader: ProjectReadManager | null = null;
   private scriptRunner: ProjectScriptRunner | null = null;
   private metricsMonitor: MachineMetricsMonitor | null = null;
+  private hubSyncClient: MachineHubSyncClient | null = null;
   private server: LocalLoopbackServer | null = null;
   private config: MachineConfig | null = null;
   private machineId: string | null = null;
@@ -328,6 +343,17 @@ export class MachineDaemon {
     return this.harnessCatalog;
   }
 
+  getHubSyncClient(): MachineHubSyncClient | null {
+    return this.hubSyncClient;
+  }
+
+  async waitForHubSynced(timeoutMs = 10_000): Promise<void> {
+    if (this.hubSyncClient === null) {
+      throw new Error("MachineDaemon is not paired with a Hub");
+    }
+    await this.hubSyncClient.waitForSynced(timeoutMs);
+  }
+
   getMachineState(): MachineState {
     if (
       this.config === null ||
@@ -403,6 +429,8 @@ export class MachineDaemon {
     if (this.discovery !== null) {
       return this.discovery;
     }
+
+    ensureProcessOutboundStabilityPatches();
 
     const diskSpaceCheck = this.getDiskSpaceCheckOptions();
     ensureMachineDirectories(this.paths);
@@ -521,6 +549,11 @@ export class MachineDaemon {
         getEnv: () => this.getChildProcessEnv(),
         onSessionEvent: (sessionId, ev) => this.broadcastSessionEvent(sessionId, ev),
         onMachineEvent: (ev) => this.broadcastEvent(ev),
+      });
+
+      this.projectReader = new ProjectReadManager({
+        store: this.store,
+        getEnv: () => this.getChildProcessEnv(),
       });
 
       this.scriptRunner = new ProjectScriptRunner({
@@ -678,6 +711,38 @@ export class MachineDaemon {
       });
       this.discovery = discovery;
 
+      // 7. If paired with a Hub, automatically maintain a single outbound WSS StreamMux connection
+      // without blocking local loopback startup (ADR-0001).
+      if (this.options.autoConnectHub !== false) {
+        try {
+          const hubCreds = loadHubCredentials(this.paths.hubCredentialsPath);
+          if (hubCreds !== null && this.store !== null) {
+            this.hubSyncClient = new MachineHubSyncClient({
+              credentials: hubCreds,
+              store: this.store,
+              capabilities: [...MACHINE_DAEMON_CAPABILITIES],
+              getMachineState: () => this.getMachineState(),
+              attachRemoteConnection: (conn) => this.attachConnection(conn),
+              ...(this.options.hubBackoff !== undefined
+                ? { backoff: this.options.hubBackoff }
+                : {}),
+              ...(this.options.hubBackfillYieldMs !== undefined
+                ? { backfillYieldMs: this.options.hubBackfillYieldMs }
+                : {}),
+              ...(this.options.hubBackfillMaxBatchEvents !== undefined
+                ? { backfillMaxBatchEvents: this.options.hubBackfillMaxBatchEvents }
+                : {}),
+              ...(this.options.hubBackfillMaxBatchBytes !== undefined
+                ? { backfillMaxBatchBytes: this.options.hubBackfillMaxBatchBytes }
+                : {}),
+            });
+            this.hubSyncClient.start();
+          }
+        } catch {
+          // Do not block local loopback ADE startup if hub-credentials.json is unreadable
+        }
+      }
+
       if (this.options.autoProbeHarnessesOnStart === true) {
         void this.harnessCatalog?.refreshInBackground();
       }
@@ -718,6 +783,9 @@ export class MachineDaemon {
               machine: this.getMachineState() as unknown as JsonObject,
             });
             this.broadcastEvent(ev);
+            if (this.hubSyncClient !== null) {
+              await this.hubSyncClient.flushDrainingStatus(ev, Math.min(500, drainTimeoutMs));
+            }
           } catch {
             // Do not block graceful shutdown if disk is full while emitting draining status.
           }
@@ -783,6 +851,16 @@ export class MachineDaemon {
     this.eventSubscribers.clear();
     this.sessionSubscribers.clear();
 
+    if (this.hubSyncClient !== null) {
+      const syncClient = this.hubSyncClient;
+      this.hubSyncClient = null;
+      try {
+        await syncClient.close();
+      } catch {
+        // ignore
+      }
+    }
+
     if (this.metricsMonitor !== null) {
       this.metricsMonitor.stop();
       this.metricsMonitor = null;
@@ -792,6 +870,8 @@ export class MachineDaemon {
       this.scriptRunner.stop();
       this.scriptRunner = null;
     }
+
+    this.projectReader = null;
 
     if (this.attachmentManager !== null) {
       this.attachmentManager.stopCleanupLoop();
@@ -1150,6 +1230,38 @@ export class MachineDaemon {
           }
           return (await this.worktrees.listProjectBranches(
             parsed.data.projectId,
+          )) as unknown as JsonObject;
+        }
+
+        case "project.file.read": {
+          if (this.projectReader === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Project read manager is not initialized", true),
+            );
+          }
+          const parsed = projectFileReadParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return this.projectReader.readProjectFile(parsed.data) as unknown as JsonObject;
+        }
+
+        case "project.git.status": {
+          if (this.projectReader === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Project read manager is not initialized", true),
+            );
+          }
+          const parsed = projectGitStatusParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return (await this.projectReader.getProjectGitStatus(
+            parsed.data,
           )) as unknown as JsonObject;
         }
 
@@ -2355,6 +2467,7 @@ export class MachineDaemon {
   }
 
   private broadcastSessionEvent(sessionId: string, frame: EventFrame): void {
+    this.hubSyncClient?.enqueueLiveEvent(frame);
     const map = this.sessionSubscribers.get(sessionId);
     if (map === undefined) {
       return;
@@ -2417,6 +2530,7 @@ export class MachineDaemon {
   }
 
   private broadcastEvent(frame: EventFrame): void {
+    this.hubSyncClient?.enqueueLiveEvent(frame);
     for (const [conn, subscriber] of [...this.eventSubscribers]) {
       if (subscriber.mux.state !== "open") {
         this.eventSubscribers.delete(conn);

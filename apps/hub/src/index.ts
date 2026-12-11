@@ -31,6 +31,15 @@ export {
   runHubDoctor,
 } from "./doctor.ts";
 export {
+  type ConnectedMachineHandle,
+  isProxiableMachineRpcMethod,
+  isPtyRpcMethod,
+  isWorktreeProxyMethod,
+  MachineProxyRouter,
+  type MachineProxyRouterOptions,
+  PROXIABLE_MACHINE_RPC_METHODS,
+} from "./machine-proxy.ts";
+export {
   DEFAULT_ENROLL_CIRCUIT_OPEN_MS,
   DEFAULT_ENROLL_FAILURE_THRESHOLD,
   DEFAULT_ENROLL_FAILURE_WINDOW_MS,

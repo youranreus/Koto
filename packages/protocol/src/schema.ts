@@ -66,13 +66,37 @@ import {
   hubEventsSubscribeParamsSchema,
   hubEventTypeSchema,
   hubHealthStatusSchema,
+  hubMachineProxyParamsSchema,
+  hubMachineSyncBatchParamsSchema,
+  hubMachineSyncBatchResultSchema,
+  hubMachineSyncHelloParamsSchema,
+  hubMachineSyncHelloResultSchema,
+  hubMachinesListParamsSchema,
+  hubMachinesListResultSchema,
+  hubProjectsListParamsSchema,
+  hubProjectsListResultSchema,
+  hubRepoGroupSchema,
   hubResyncRequiredPayloadSchema,
+  hubSearchHitKindSchema,
+  hubSearchHitSchema,
+  hubSearchParamsSchema,
+  hubSearchResultSchema,
+  hubSearchScopeSchema,
+  hubSessionDiffSummaryParamsSchema,
+  hubSessionDiffSummaryRecordSchema,
+  hubSessionDiffSummaryResultSchema,
+  hubSessionsListParamsSchema,
+  hubSessionsListResultSchema,
+  hubSessionTranscriptParamsSchema,
+  hubSessionTranscriptResultSchema,
   hubStateSchema,
   hubStatusChangedPayloadSchema,
   hubStatusResultSchema,
   hubStatusSchema,
   hubSubscribeAckResultSchema,
   hubSubscribeModeSchema,
+  hubSyncBatchPrioritySchema,
+  hubTranscriptEntrySchema,
 } from "./hub.ts";
 import { jsonValueSchema } from "./json.ts";
 import {
@@ -95,6 +119,11 @@ import {
   machineStatusSchema,
   machineSubscribeAckResultSchema,
   machineSubscribeModeSchema,
+  projectFileReadParamsSchema,
+  projectFileReadResultSchema,
+  projectGitStatusEntrySchema,
+  projectGitStatusParamsSchema,
+  projectGitStatusResultSchema,
   projectListResultSchema,
   projectQuickScriptSchema,
   projectRegisteredPayloadSchema,
@@ -278,6 +307,11 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(machineMetricsSubscribeParamsSchema, { id: "MachineMetricsSubscribeParams" });
   registry.add(machineMetricsSubscribeResultSchema, { id: "MachineMetricsSubscribeResult" });
   registry.add(machineMetricsUnsubscribeResultSchema, { id: "MachineMetricsUnsubscribeResult" });
+  registry.add(projectFileReadParamsSchema, { id: "ProjectFileReadParams" });
+  registry.add(projectFileReadResultSchema, { id: "ProjectFileReadResult" });
+  registry.add(projectGitStatusEntrySchema, { id: "ProjectGitStatusEntry" });
+  registry.add(projectGitStatusParamsSchema, { id: "ProjectGitStatusParams" });
+  registry.add(projectGitStatusResultSchema, { id: "ProjectGitStatusResult" });
   registry.add(interactionModeSchema, { id: "InteractionMode" });
   registry.add(harnessIdSchema, { id: "HarnessId" });
   registry.add(harnessProbeStatusSchema, { id: "HarnessProbeStatus" });
@@ -443,6 +477,30 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(hubEnrollResponseSchema, { id: "HubEnrollResponse" });
   registry.add(hubEnrollIssueMachineParamsSchema, { id: "HubEnrollIssueMachineParams" });
   registry.add(hubEnrollIssueMachineResultSchema, { id: "HubEnrollIssueMachineResult" });
+  registry.add(hubSyncBatchPrioritySchema, { id: "HubSyncBatchPriority" });
+  registry.add(hubSearchScopeSchema, { id: "HubSearchScope" });
+  registry.add(hubSearchHitKindSchema, { id: "HubSearchHitKind" });
+  registry.add(hubSessionDiffSummaryRecordSchema, { id: "HubSessionDiffSummaryRecord" });
+  registry.add(hubMachineSyncHelloParamsSchema, { id: "HubMachineSyncHelloParams" });
+  registry.add(hubMachineSyncHelloResultSchema, { id: "HubMachineSyncHelloResult" });
+  registry.add(hubMachineSyncBatchParamsSchema, { id: "HubMachineSyncBatchParams" });
+  registry.add(hubMachineSyncBatchResultSchema, { id: "HubMachineSyncBatchResult" });
+  registry.add(hubMachinesListParamsSchema, { id: "HubMachinesListParams" });
+  registry.add(hubMachinesListResultSchema, { id: "HubMachinesListResult" });
+  registry.add(hubRepoGroupSchema, { id: "HubRepoGroup" });
+  registry.add(hubProjectsListParamsSchema, { id: "HubProjectsListParams" });
+  registry.add(hubProjectsListResultSchema, { id: "HubProjectsListResult" });
+  registry.add(hubSessionsListParamsSchema, { id: "HubSessionsListParams" });
+  registry.add(hubSessionsListResultSchema, { id: "HubSessionsListResult" });
+  registry.add(hubSearchParamsSchema, { id: "HubSearchParams" });
+  registry.add(hubSearchHitSchema, { id: "HubSearchHit" });
+  registry.add(hubSearchResultSchema, { id: "HubSearchResult" });
+  registry.add(hubTranscriptEntrySchema, { id: "HubTranscriptEntry" });
+  registry.add(hubSessionTranscriptParamsSchema, { id: "HubSessionTranscriptParams" });
+  registry.add(hubSessionTranscriptResultSchema, { id: "HubSessionTranscriptResult" });
+  registry.add(hubSessionDiffSummaryParamsSchema, { id: "HubSessionDiffSummaryParams" });
+  registry.add(hubSessionDiffSummaryResultSchema, { id: "HubSessionDiffSummaryResult" });
+  registry.add(hubMachineProxyParamsSchema, { id: "HubMachineProxyParams" });
 
   const exported = z.toJSONSchema(registry, {
     uri: (id) => `#/$defs/${id}`,

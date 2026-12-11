@@ -68,6 +68,8 @@ export type MachineEphemeralEventType = z.infer<typeof machineEphemeralEventType
 export const MACHINE_METRICS_MIN_INTERVAL_MS = 2_000 as const;
 export const MACHINE_METRICS_MAX_INTERVAL_MS = 3_000 as const;
 export const MACHINE_METRICS_DEFAULT_INTERVAL_MS = 2_500 as const;
+export const PROJECT_FILE_READ_MAX_BYTES = 64 * 1024;
+export const PROJECT_FILE_READ_MAX_LINES = 400 as const;
 
 export const projectQuickScriptSchema = z.object({
   scriptId: nonEmptyString,
@@ -337,3 +339,62 @@ export const machineMetricsUnsubscribeResultSchema = z.object({
   activeSubscribers: nonNegativeInt,
 });
 export type MachineMetricsUnsubscribeResult = z.infer<typeof machineMetricsUnsubscribeResultSchema>;
+
+export const projectFileReadParamsSchema = z.object({
+  projectId: nonEmptyString,
+  path: nonEmptyString,
+  sessionId: nonEmptyString.optional(),
+  startLine: positiveInt.optional(),
+  endLine: positiveInt.optional(),
+  maxBytes: z.number().int().min(1).max(PROJECT_FILE_READ_MAX_BYTES).optional(),
+});
+export type ProjectFileReadParams = z.infer<typeof projectFileReadParamsSchema>;
+
+export const projectFileReadResultSchema = z.object({
+  projectId: nonEmptyString,
+  machineId: nonEmptyString,
+  path: nonEmptyString,
+  startLine: positiveInt,
+  endLine: nonNegativeInt,
+  totalLines: nonNegativeInt,
+  content: z.string(),
+  truncated: z.boolean(),
+  byteLength: nonNegativeInt,
+  encoding: z.literal("utf-8"),
+});
+export type ProjectFileReadResult = z.infer<typeof projectFileReadResultSchema>;
+
+export const projectGitStatusEntrySchema = z.object({
+  path: nonEmptyString,
+  previousPath: nonEmptyString.optional(),
+  indexStatus: z.string(),
+  worktreeStatus: z.string(),
+  staged: z.boolean(),
+  unstaged: z.boolean(),
+  untracked: z.boolean(),
+});
+export type ProjectGitStatusEntry = z.infer<typeof projectGitStatusEntrySchema>;
+
+export const projectGitStatusParamsSchema = z.object({
+  projectId: nonEmptyString,
+  sessionId: nonEmptyString.optional(),
+});
+export type ProjectGitStatusParams = z.infer<typeof projectGitStatusParamsSchema>;
+
+export const projectGitStatusResultSchema = z.object({
+  projectId: nonEmptyString,
+  machineId: nonEmptyString,
+  cwd: nonEmptyString,
+  isGitRepository: z.boolean(),
+  branch: nonEmptyString.optional(),
+  upstream: nonEmptyString.optional(),
+  ahead: nonNegativeInt,
+  behind: nonNegativeInt,
+  dirty: z.boolean(),
+  stagedCount: nonNegativeInt,
+  unstagedCount: nonNegativeInt,
+  untrackedCount: nonNegativeInt,
+  entries: z.array(projectGitStatusEntrySchema),
+  generatedAt: isoTimestamp,
+});
+export type ProjectGitStatusResult = z.infer<typeof projectGitStatusResultSchema>;

@@ -1576,6 +1576,355 @@
       ],
       "type": "string"
     },
+    "HubMachineProxyParams": {
+      "$id": "#/$defs/HubMachineProxyParams",
+      "additionalProperties": false,
+      "properties": {
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "method": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "params": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "machineId",
+        "method"
+      ],
+      "type": "object"
+    },
+    "HubMachineSyncBatchParams": {
+      "$id": "#/$defs/HubMachineSyncBatchParams",
+      "additionalProperties": false,
+      "properties": {
+        "batchId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "events": {
+          "items": {
+            "$ref": "#/$defs/EventFrame"
+          },
+          "maxItems": 100,
+          "type": "array"
+        },
+        "machine": {
+          "$ref": "#/$defs/MachineState"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "priority": {
+          "$ref": "#/$defs/HubSyncBatchPriority"
+        },
+        "projects": {
+          "items": {
+            "$ref": "#/$defs/Project"
+          },
+          "type": "array"
+        },
+        "sessions": {
+          "items": {
+            "$ref": "#/$defs/CodingSession"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "machineId",
+        "epochId",
+        "priority",
+        "batchId",
+        "events"
+      ],
+      "type": "object"
+    },
+    "HubMachineSyncBatchResult": {
+      "$id": "#/$defs/HubMachineSyncBatchResult",
+      "additionalProperties": false,
+      "properties": {
+        "acceptedCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ackedMachineSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ackedSessionSeqs": {
+          "additionalProperties": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "duplicateCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "hubEpochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "hubSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "acceptedCount",
+        "duplicateCount",
+        "ackedMachineSeq",
+        "ackedSessionSeqs",
+        "hubEpochId",
+        "hubSeq"
+      ],
+      "type": "object"
+    },
+    "HubMachineSyncHelloParams": {
+      "$id": "#/$defs/HubMachineSyncHelloParams",
+      "additionalProperties": false,
+      "properties": {
+        "diffSummaries": {
+          "items": {
+            "$ref": "#/$defs/HubSessionDiffSummaryRecord"
+          },
+          "type": "array"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machine": {
+          "$ref": "#/$defs/MachineState"
+        },
+        "machineSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "projects": {
+          "items": {
+            "$ref": "#/$defs/Project"
+          },
+          "type": "array"
+        },
+        "sessions": {
+          "items": {
+            "$ref": "#/$defs/CodingSession"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "machine",
+        "epochId",
+        "machineSeq",
+        "projects",
+        "sessions"
+      ],
+      "type": "object"
+    },
+    "HubMachineSyncHelloResult": {
+      "$id": "#/$defs/HubMachineSyncHelloResult",
+      "additionalProperties": false,
+      "properties": {
+        "ackedMachineSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ackedSessionSeqs": {
+          "additionalProperties": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "hubEpochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "hubSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "machineEpochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "needsFullBackfill": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "hubEpochId",
+        "hubSeq",
+        "machineEpochId",
+        "ackedMachineSeq",
+        "ackedSessionSeqs",
+        "needsFullBackfill"
+      ],
+      "type": "object"
+    },
+    "HubMachinesListParams": {
+      "$id": "#/$defs/HubMachinesListParams",
+      "additionalProperties": false,
+      "properties": {
+        "excludeMachineIds": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "status": {
+          "$ref": "#/$defs/MachineStatus"
+        }
+      },
+      "type": "object"
+    },
+    "HubMachinesListResult": {
+      "$id": "#/$defs/HubMachinesListResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "hubSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "machines": {
+          "items": {
+            "$ref": "#/$defs/MachineState"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "machines",
+        "epochId",
+        "hubSeq"
+      ],
+      "type": "object"
+    },
+    "HubProjectsListParams": {
+      "$id": "#/$defs/HubProjectsListParams",
+      "additionalProperties": false,
+      "properties": {
+        "excludeMachineIds": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "repoIdentity": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "HubProjectsListResult": {
+      "$id": "#/$defs/HubProjectsListResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "hubSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "projects": {
+          "items": {
+            "$ref": "#/$defs/Project"
+          },
+          "type": "array"
+        },
+        "repoGroups": {
+          "items": {
+            "$ref": "#/$defs/HubRepoGroup"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "projects",
+        "repoGroups",
+        "epochId",
+        "hubSeq"
+      ],
+      "type": "object"
+    },
+    "HubRepoGroup": {
+      "$id": "#/$defs/HubRepoGroup",
+      "additionalProperties": false,
+      "properties": {
+        "machineIds": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "projects": {
+          "items": {
+            "$ref": "#/$defs/Project"
+          },
+          "type": "array"
+        },
+        "repoIdentity": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "repoIdentity",
+        "projects",
+        "machineIds"
+      ],
+      "type": "object"
+    },
     "HubResyncRequiredPayload": {
       "$id": "#/$defs/HubResyncRequiredPayload",
       "additionalProperties": false,
@@ -1605,6 +1954,420 @@
         "expectedEpochId",
         "latestHubSeq",
         "snapshot"
+      ],
+      "type": "object"
+    },
+    "HubSearchHit": {
+      "$id": "#/$defs/HubSearchHit",
+      "additionalProperties": false,
+      "properties": {
+        "diffHash": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "eventType": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/HubSearchHitKind"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "rank": {
+          "type": "number"
+        },
+        "repoIdentity": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sessionTitle": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "snippet": {
+          "type": "string"
+        },
+        "timestamp": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "uri": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "machineId",
+        "projectId",
+        "sessionId",
+        "uri",
+        "sessionTitle",
+        "snippet",
+        "timestamp",
+        "rank"
+      ],
+      "type": "object"
+    },
+    "HubSearchHitKind": {
+      "$id": "#/$defs/HubSearchHitKind",
+      "enum": [
+        "transcript",
+        "diff",
+        "session"
+      ],
+      "type": "string"
+    },
+    "HubSearchParams": {
+      "$id": "#/$defs/HubSearchParams",
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "offset": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "query": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "repoIdentity": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/HubSearchScope"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    },
+    "HubSearchResult": {
+      "$id": "#/$defs/HubSearchResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "hasMore": {
+          "type": "boolean"
+        },
+        "hits": {
+          "items": {
+            "$ref": "#/$defs/HubSearchHit"
+          },
+          "type": "array"
+        },
+        "query": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "totalCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "query",
+        "hits",
+        "totalCount",
+        "hasMore",
+        "epochId"
+      ],
+      "type": "object"
+    },
+    "HubSearchScope": {
+      "$id": "#/$defs/HubSearchScope",
+      "enum": [
+        "all",
+        "transcript",
+        "diff",
+        "session"
+      ],
+      "type": "string"
+    },
+    "HubSessionDiffSummaryParams": {
+      "$id": "#/$defs/HubSessionDiffSummaryParams",
+      "additionalProperties": false,
+      "properties": {
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "HubSessionDiffSummaryRecord": {
+      "$id": "#/$defs/HubSessionDiffSummaryRecord",
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "diffHash": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/SessionDiffFileSummary"
+          },
+          "type": "array"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "totalAdditions": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "totalDeletions": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "machineId",
+        "projectId",
+        "diffHash",
+        "files",
+        "totalAdditions",
+        "totalDeletions",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "HubSessionDiffSummaryResult": {
+      "$id": "#/$defs/HubSessionDiffSummaryResult",
+      "additionalProperties": false,
+      "properties": {
+        "machineStatus": {
+          "$ref": "#/$defs/MachineStatus"
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "summary": {
+          "$ref": "#/$defs/HubSessionDiffSummaryRecord"
+        }
+      },
+      "required": [
+        "machineStatus",
+        "stale"
+      ],
+      "type": "object"
+    },
+    "HubSessionTranscriptParams": {
+      "$id": "#/$defs/HubSessionTranscriptParams",
+      "additionalProperties": false,
+      "properties": {
+        "afterSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "beforeSeq": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "limit": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "offset": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "HubSessionTranscriptResult": {
+      "$id": "#/$defs/HubSessionTranscriptResult",
+      "additionalProperties": false,
+      "properties": {
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/HubTranscriptEntry"
+          },
+          "type": "array"
+        },
+        "hasMore": {
+          "type": "boolean"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "nextAfterSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "totalCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sessionId",
+        "machineId",
+        "entries",
+        "totalCount",
+        "hasMore"
+      ],
+      "type": "object"
+    },
+    "HubSessionsListParams": {
+      "$id": "#/$defs/HubSessionsListParams",
+      "additionalProperties": false,
+      "properties": {
+        "excludeMachineIds": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "limit": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "offset": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "repoIdentity": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/CodingSessionStatus"
+        }
+      },
+      "type": "object"
+    },
+    "HubSessionsListResult": {
+      "$id": "#/$defs/HubSessionsListResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "hubSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sessions": {
+          "items": {
+            "$ref": "#/$defs/CodingSession"
+          },
+          "type": "array"
+        },
+        "totalCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sessions",
+        "totalCount",
+        "epochId",
+        "hubSeq"
       ],
       "type": "object"
     },
@@ -1749,6 +2512,76 @@
         "incremental"
       ],
       "type": "string"
+    },
+    "HubSyncBatchPriority": {
+      "$id": "#/$defs/HubSyncBatchPriority",
+      "enum": [
+        "live",
+        "backfill"
+      ],
+      "type": "string"
+    },
+    "HubTranscriptEntry": {
+      "$id": "#/$defs/HubTranscriptEntry",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "event": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "payload": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "role": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        },
+        "timestamp": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "machineId",
+        "sessionSeq",
+        "epochId",
+        "event",
+        "payload",
+        "timestamp"
+      ],
+      "type": "object"
     },
     "InteractionMode": {
       "$id": "#/$defs/InteractionMode",
@@ -2469,6 +3302,244 @@
         "projectId",
         "isGitRepository",
         "branches"
+      ],
+      "type": "object"
+    },
+    "ProjectFileReadParams": {
+      "$id": "#/$defs/ProjectFileReadParams",
+      "additionalProperties": false,
+      "properties": {
+        "endLine": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "maxBytes": {
+          "maximum": 65536,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "startLine": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "projectId",
+        "path"
+      ],
+      "type": "object"
+    },
+    "ProjectFileReadResult": {
+      "$id": "#/$defs/ProjectFileReadResult",
+      "additionalProperties": false,
+      "properties": {
+        "byteLength": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "content": {
+          "type": "string"
+        },
+        "encoding": {
+          "const": "utf-8",
+          "type": "string"
+        },
+        "endLine": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "startLine": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "totalLines": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "projectId",
+        "machineId",
+        "path",
+        "startLine",
+        "endLine",
+        "totalLines",
+        "content",
+        "truncated",
+        "byteLength",
+        "encoding"
+      ],
+      "type": "object"
+    },
+    "ProjectGitStatusEntry": {
+      "$id": "#/$defs/ProjectGitStatusEntry",
+      "additionalProperties": false,
+      "properties": {
+        "indexStatus": {
+          "type": "string"
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "previousPath": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "staged": {
+          "type": "boolean"
+        },
+        "unstaged": {
+          "type": "boolean"
+        },
+        "untracked": {
+          "type": "boolean"
+        },
+        "worktreeStatus": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "indexStatus",
+        "worktreeStatus",
+        "staged",
+        "unstaged",
+        "untracked"
+      ],
+      "type": "object"
+    },
+    "ProjectGitStatusParams": {
+      "$id": "#/$defs/ProjectGitStatusParams",
+      "additionalProperties": false,
+      "properties": {
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId"
+      ],
+      "type": "object"
+    },
+    "ProjectGitStatusResult": {
+      "$id": "#/$defs/ProjectGitStatusResult",
+      "additionalProperties": false,
+      "properties": {
+        "ahead": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "behind": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "branch": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "cwd": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "dirty": {
+          "type": "boolean"
+        },
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/ProjectGitStatusEntry"
+          },
+          "type": "array"
+        },
+        "generatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "isGitRepository": {
+          "type": "boolean"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "stagedCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unstagedCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "untrackedCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "upstream": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "machineId",
+        "cwd",
+        "isGitRepository",
+        "ahead",
+        "behind",
+        "dirty",
+        "stagedCount",
+        "unstagedCount",
+        "untrackedCount",
+        "entries",
+        "generatedAt"
       ],
       "type": "object"
     },

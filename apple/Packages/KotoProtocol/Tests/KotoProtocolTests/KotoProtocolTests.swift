@@ -707,3 +707,77 @@ private func reencodeAsJSONValue<T: Encodable>(_ value: T) throws -> KotoJSONVal
     let unknownEvent = try decoder.decode(KotoHubEventType.self, from: Data("\"mind.task.created\"".utf8))
     #expect(unknownEvent == .unknown("mind.task.created"))
 }
+
+@Test func crossMachineSyncSearchAndDeepReadModelsRoundTrip() throws {
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
+
+    let searchHit = KotoHubSearchHit(
+        kind: .transcript,
+        machineId: "machine-b",
+        projectId: "proj-b",
+        sessionId: "sess-b",
+        uri: "koto://machine/machine-b/project/proj-b/session/sess-b",
+        sessionTitle: "Fix WSS Backfill",
+        repoIdentity: "github.com/youranreus/Koto",
+        sessionSeq: 7,
+        eventType: "session.assistant_message",
+        snippet: "Chunked [backfill] under 1 MiB",
+        timestamp: "2026-12-11T12:00:00.000Z",
+        rank: -1.5
+    )
+    let searchResult = KotoHubSearchResult(
+        query: "backfill",
+        hits: [searchHit],
+        totalCount: 1,
+        hasMore: false,
+        epochId: "hub-epoch-1"
+    )
+    #expect(try decoder.decode(KotoHubSearchResult.self, from: try encoder.encode(searchResult)) == searchResult)
+
+    let fileRead = KotoProjectFileReadResult(
+        projectId: "proj-b",
+        machineId: "machine-b",
+        path: "src/index.ts",
+        startLine: 1,
+        endLine: 10,
+        totalLines: 42,
+        content: "export const ok = true;",
+        truncated: false,
+        byteLength: 23
+    )
+    #expect(try decoder.decode(KotoProjectFileReadResult.self, from: try encoder.encode(fileRead)) == fileRead)
+
+    let gitStatus = KotoProjectGitStatusResult(
+        projectId: "proj-b",
+        machineId: "machine-b",
+        cwd: "/srv/koto",
+        isGitRepository: true,
+        branch: "master",
+        upstream: "origin/master",
+        ahead: 1,
+        behind: 0,
+        dirty: true,
+        stagedCount: 1,
+        unstagedCount: 0,
+        untrackedCount: 0,
+        entries: [
+            KotoProjectGitStatusEntry(
+                path: "src/index.ts",
+                indexStatus: "M",
+                worktreeStatus: " ",
+                staged: true,
+                unstaged: false,
+                untracked: false
+            )
+        ],
+        generatedAt: "2026-12-11T12:00:00.000Z"
+    )
+    #expect(try decoder.decode(KotoProjectGitStatusResult.self, from: try encoder.encode(gitStatus)) == gitStatus)
+
+    let unknownScope = try decoder.decode(KotoHubSearchScope.self, from: Data("\"kanban\"".utf8))
+    #expect(unknownScope == .unknown("kanban"))
+
+    let unknownPriority = try decoder.decode(KotoHubSyncBatchPriority.self, from: Data("\"urgent\"".utf8))
+    #expect(unknownPriority == .unknown("urgent"))
+}

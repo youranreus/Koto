@@ -13,6 +13,10 @@ export {
   type ResolvedTurnAttachment,
 } from "./attachment-manager.ts";
 export {
+  type MachineCliIo,
+  runMachineCli,
+} from "./cli.ts";
+export {
   applyRpcConfigPatch,
   createDefaultHarnessConfigs,
   createDefaultMachineConfig,
@@ -30,6 +34,15 @@ export {
   type MachineDaemonOptions,
   type ShutdownResult,
 } from "./daemon.ts";
+export {
+  formatMachineDoctorReport,
+  type MachineDoctorCheckId,
+  type MachineDoctorCheckResult,
+  type MachineDoctorReport,
+  type MachineDoctorStatus,
+  type RunMachineDoctorOptions,
+  runMachineDoctor,
+} from "./doctor.ts";
 export {
   assertSufficientDiskSpace,
   createDiskSpaceGuard,
@@ -118,6 +131,25 @@ export {
 } from "./harness/stream-throttler.ts";
 export { parseUnifiedDiffSummary } from "./harness/unified-diff.ts";
 export {
+  type EnrollMachineOptions,
+  type EnrollMachineResult,
+  enrollMachineWithHub,
+  loadHubCredentials,
+  type MachineHubCredentials,
+  parseMachineHubCredentials,
+  type SaveHubCredentialsOptions,
+  saveHubCredentials,
+} from "./hub-credentials.ts";
+export {
+  type ChunkEventsOptions,
+  chunkEventsForBackfill,
+  DEFAULT_BACKFILL_YIELD_MS,
+  type EventBatchChunk,
+  type HubSyncBackfillStats,
+  MachineHubSyncClient,
+  type MachineHubSyncClientOptions,
+} from "./hub-sync-client.ts";
+export {
   DEFAULT_LOCK_WATCHDOG_INTERVAL_MS,
   SingleInstanceLock,
   type SingleInstanceLockOptions,
@@ -128,12 +160,30 @@ export {
   type MachineMetricsMonitorOptions,
 } from "./metrics-monitor.ts";
 export {
+  applyNodeOutboundStabilityPatches,
+  ensureProcessOutboundStabilityPatches,
+  type HttpAgentLike,
+  MIN_HAPPY_EYEBALLS_TIMEOUT_MS,
+  type NetTimeoutApi,
+  type OutboundStabilityPatchOptions,
+  type OutboundStabilityPatchReport,
+  resolveProxyEnvSummary,
+  type SocketLikePrototype,
+  TARGET_HAPPY_EYEBALLS_TIMEOUT_MS,
+  type UndiciDispatcherLike,
+} from "./outbound-stability.ts";
+export {
   ensureMachineDirectories,
   KOTO_EXIT_CODE_LOCK_OR_CONFIG,
   type MachinePaths,
   MIN_FREE_DISK_BYTES,
   resolveMachinePaths,
 } from "./paths.ts";
+export {
+  DEFAULT_PROJECT_READ_GIT_TIMEOUT_MS,
+  ProjectReadManager,
+  type ProjectReadManagerOptions,
+} from "./project-reader.ts";
 export {
   DEFAULT_SCRIPT_TIMEOUT_MS,
   MAX_SCRIPT_OUTPUT_BYTES,

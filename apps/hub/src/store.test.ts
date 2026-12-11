@@ -458,4 +458,262 @@ describe("HubStore (hub.db persistence, migrations, hubSeq, clientActionId, hash
     expect(snapshot.excludedMachineIds).toEqual(["m-local"]);
     store.close();
   });
+
+  it("indexes cross-machine projects (repoIdentity soft-aggregation), transcripts, compact diffs, FTS5 search, and idempotent backfill", () => {
+    const dir = makeTempDir("koto-hub-fts5-");
+    const dbPath = join(dir, "hub.db");
+    const store = new HubStore({ dbPath });
+    const now = "2026-12-11T12:00:00.000Z";
+    const defaultCaps = {
+      resumeSession: true,
+      loadSession: true,
+      listSessions: true,
+      cancelTurn: true,
+      steerTurn: false,
+      requestPermission: true,
+      thinkingStream: true,
+      planStream: true,
+      diffStream: true,
+      imageInput: true,
+      embeddedContext: true,
+      rewindCheckpoint: false,
+    };
+
+    const machineA = {
+      machineId: "m-a",
+      name: "Home Mac",
+      platform: "darwin",
+      arch: "arm64",
+      status: "online" as const,
+      epochId: "epoch-a",
+      machineSeq: 2,
+      localCeiling: "read-only" as const,
+      maxRuntimeMode: "auto-accept-edits" as const,
+      mindMaxRuntimeMode: "approval-required" as const,
+      allowRemoteTerminal: false,
+      startedAt: now,
+    };
+    const machineB = {
+      ...machineA,
+      machineId: "m-b",
+      name: "Cloud Linux",
+      platform: "linux",
+      arch: "x64",
+      epochId: "epoch-b",
+    };
+
+    const projA = {
+      projectId: "proj-a",
+      machineId: "m-a",
+      rootPath: "/Users/dev/koto",
+      name: "Koto",
+      repoIdentity: "github.com/youranreus/Koto",
+      defaultBranch: "master",
+      createdAt: now,
+      updatedAt: now,
+    };
+    const projB = {
+      projectId: "proj-b",
+      machineId: "m-b",
+      rootPath: "/srv/workspace/koto",
+      name: "Koto",
+      repoIdentity: "github.com/youranreus/Koto",
+      defaultBranch: "master",
+      createdAt: now,
+      updatedAt: now,
+    };
+    const projPlain = {
+      projectId: "proj-plain",
+      machineId: "m-b",
+      rootPath: "/srv/notes",
+      name: "ScratchNotes",
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const sessA = {
+      sessionId: "sess-a",
+      projectId: "proj-a",
+      machineId: "m-a",
+      harnessId: "antigravity" as const,
+      title: "Fix WebSocket keepalive race",
+      cwd: "/Users/dev/koto",
+      branch: "fix/ws-keepalive",
+      status: "idle" as const,
+      runtimeMode: "approval-required" as const,
+      interactionMode: "default" as const,
+      origin: "user" as const,
+      capabilities: defaultCaps,
+      sessionSeq: 3,
+      queuedTurnCount: 0,
+      pendingRuntimeRequestCount: 0,
+      harnessLoaded: false,
+      createdAt: now,
+      updatedAt: now,
+      lastActivityAt: now,
+    };
+
+    const helloA = store.applyMachineSyncHello({
+      machine: machineA,
+      epochId: "epoch-a",
+      machineSeq: 2,
+      projects: [projA],
+      sessions: [sessA],
+    });
+    expect(helloA.result.needsFullBackfill).toBe(true);
+    expect(helloA.result.ackedMachineSeq).toBe(0);
+
+    const helloB = store.applyMachineSyncHello({
+      machine: machineB,
+      epochId: "epoch-b",
+      machineSeq: 1,
+      projects: [projB, projPlain],
+      sessions: [],
+    });
+    expect(helloB.result.needsFullBackfill).toBe(true);
+
+    // Projects remain strictly bound to (machineId, rootPath), while soft-aggregated by repoIdentity
+    const projListing = store.listProjects();
+    expect(projListing.projects).toHaveLength(3);
+    expect(projListing.repoGroups).toHaveLength(1);
+    expect(projListing.repoGroups[0]?.repoIdentity).toBe("github.com/youranreus/Koto");
+    expect(projListing.repoGroups[0]?.machineIds).toEqual(["m-a", "m-b"]);
+    expect(projListing.repoGroups[0]?.projects.map((p) => p.rootPath)).toEqual([
+      "/Users/dev/koto",
+      "/srv/workspace/koto",
+    ]);
+
+    // Ingest session transcript + compact diff summary batch
+    const batchEvents = [
+      {
+        type: "event" as const,
+        channel: "session:sess-a",
+        event: "session.user_message",
+        seq: 1,
+        epochId: "epoch-a",
+        timestamp: now,
+        payload: {
+          sessionId: "sess-a",
+          turnId: "turn-1",
+          text: "Investigate happy eyeballs EINVAL timeout bug",
+        },
+      },
+      {
+        type: "event" as const,
+        channel: "session:sess-a",
+        event: "session.assistant_message",
+        seq: 2,
+        epochId: "epoch-a",
+        timestamp: now,
+        payload: {
+          sessionId: "sess-a",
+          turnId: "turn-1",
+          text: "Raised autoSelectFamilyAttemptTimeout to 1500ms in ws-dial.ts",
+        },
+      },
+      {
+        type: "event" as const,
+        channel: "session:sess-a",
+        event: "session.diff.updated",
+        seq: 3,
+        epochId: "epoch-a",
+        timestamp: now,
+        payload: {
+          sessionId: "sess-a",
+          turnId: "turn-1",
+          diffHash: "sha256:deadbeef1234",
+          files: [
+            {
+              path: "packages/transport/src/ws-dial.ts",
+              status: "modified",
+              additions: 12,
+              deletions: 3,
+            },
+          ],
+          totalAdditions: 12,
+          totalDeletions: 3,
+          updatedAt: now,
+        },
+      },
+    ];
+
+    const batch1 = store.applyMachineSyncBatch({
+      machineId: "m-a",
+      epochId: "epoch-a",
+      priority: "backfill",
+      batchId: "batch-1",
+      events: batchEvents,
+    });
+    expect(batch1.result.acceptedCount).toBe(3);
+    expect(batch1.result.duplicateCount).toBe(0);
+    expect(batch1.result.ackedSessionSeqs["sess-a"]).toBe(3);
+
+    // Replaying the exact same batch is 100% idempotent (zero duplicates)
+    const batchReplay = store.applyMachineSyncBatch({
+      machineId: "m-a",
+      epochId: "epoch-a",
+      priority: "backfill",
+      batchId: "batch-1-retry",
+      events: batchEvents,
+    });
+    expect(batchReplay.result.acceptedCount).toBe(0);
+    expect(batchReplay.result.duplicateCount).toBe(3);
+
+    // Mark machine A offline — FTS5 search, paginated transcript, and diff summary STILL work offline!
+    store.setMachineStatus("m-a", "offline");
+
+    const transcriptPage1 = store.getSessionTranscript({
+      sessionId: "sess-a",
+      limit: 2,
+      offset: 0,
+    });
+    expect(transcriptPage1.totalCount).toBe(3);
+    expect(transcriptPage1.entries).toHaveLength(2);
+    expect(transcriptPage1.hasMore).toBe(true);
+    expect(transcriptPage1.nextAfterSeq).toBe(2);
+
+    const transcriptPage2 = store.getSessionTranscript({
+      sessionId: "sess-a",
+      afterSeq: transcriptPage1.nextAfterSeq,
+      limit: 2,
+    });
+    expect(transcriptPage2.entries).toHaveLength(1);
+    expect(transcriptPage2.hasMore).toBe(false);
+
+    const diffSummary = store.getSessionDiffSummary({ sessionId: "sess-a" });
+    expect(diffSummary.machineStatus).toBe("offline");
+    expect(diffSummary.stale).toBe(true);
+    expect(diffSummary.summary?.diffHash).toBe("sha256:deadbeef1234");
+    expect(diffSummary.summary?.files[0]?.path).toBe("packages/transport/src/ws-dial.ts");
+
+    const ftsTranscript = store.searchContext({
+      query: "autoSelectFamilyAttemptTimeout",
+      repoIdentity: "github.com/youranreus/Koto",
+      scope: "transcript",
+    });
+    expect(ftsTranscript.totalCount).toBe(1);
+    expect(ftsTranscript.hits[0]?.uri).toBe("koto://machine/m-a/project/proj-a/session/sess-a");
+    expect(ftsTranscript.hits[0]?.sessionSeq).toBe(2);
+
+    const ftsDiff = store.searchContext({
+      query: "packages/transport/src/ws-dial.ts",
+      scope: "diff",
+    });
+    expect(ftsDiff.totalCount).toBe(1);
+    expect(ftsDiff.hits[0]?.diffHash).toBe("sha256:deadbeef1234");
+
+    // Hub epoch rotation (e.g., koto-hub restore) forces needsFullBackfill=true on next hello
+    store.rotateEpoch("hub-epoch-restored");
+    const helloAfterRotate = store.applyMachineSyncHello({
+      machine: machineA,
+      epochId: "epoch-a",
+      machineSeq: 2,
+      projects: [projA],
+      sessions: [sessA],
+    });
+    expect(helloAfterRotate.result.needsFullBackfill).toBe(true);
+    expect(helloAfterRotate.result.hubEpochId).toBe("hub-epoch-restored");
+
+    store.close();
+  });
 });

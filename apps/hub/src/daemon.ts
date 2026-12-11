@@ -11,6 +11,7 @@ import {
   formatKotoUri,
   HUB_ENROLL_CODE_MAX_TTL_SECONDS,
   HUB_ENROLL_CODE_TTL_SECONDS,
+  HUB_MACHINE_BACKFILL_MAX_BYTES,
   type HubDeviceSummary,
   type HubDirectorySnapshot,
   type HubEnrollIssueMachineResult,
@@ -22,7 +23,16 @@ import {
   hubEnrollRequestSchema,
   hubEnrollResponseSchema,
   hubEventsSubscribeParamsSchema,
+  hubMachineProxyParamsSchema,
+  hubMachineSyncBatchParamsSchema,
+  hubMachineSyncHelloParamsSchema,
+  hubMachinesListParamsSchema,
+  hubProjectsListParamsSchema,
   hubResyncRequiredPayloadSchema,
+  hubSearchParamsSchema,
+  hubSessionDiffSummaryParamsSchema,
+  hubSessionsListParamsSchema,
+  hubSessionTranscriptParamsSchema,
   hubStateSchema,
   hubStatusResultSchema,
   hubSubscribeAckResultSchema,
@@ -44,10 +54,12 @@ import {
   parseLogicalChannel,
   type StreamMux,
   type TransportConnection,
+  utf8ByteLength,
   validateSubCursor,
   WssServerAdapter,
 } from "@koto/transport";
 import { type HubConfigInput, type ResolvedHubConfig, resolveHubConfig } from "./config.ts";
+import { isProxiableMachineRpcMethod, MachineProxyRouter } from "./machine-proxy.ts";
 import { EnrollRateLimiter, resolveRequestOrigin } from "./network-security.ts";
 import { HubStore, type IssuedEnrollCode } from "./store.ts";
 
@@ -56,6 +68,9 @@ export const HUB_DAEMON_CAPABILITIES = [
   "hub-events",
   "hub-enroll",
   "exclude-machine-ids",
+  "machine-sync",
+  "fts5-search",
+  "cross-machine-proxy",
 ] as const;
 
 const ENROLL_MAX_BODY_BYTES = 16 * 1024; // 16 KiB cap for enroll JSON payloads
@@ -67,6 +82,8 @@ export interface HubDaemonOptions extends HubConfigInput {
   readonly retentionMaxAgeMs?: number;
   readonly clientActionTtlMs?: number;
   readonly maxCatchupLag?: number;
+  readonly proxyDefaultTimeoutMs?: number;
+  readonly proxyWorktreeTimeoutMs?: number;
   readonly allowedOrigins?: readonly string[];
   readonly now?: () => number;
   readonly customRpcHandler?: (
@@ -172,6 +189,7 @@ export class HubDaemon {
   private readonly now: () => number;
   private readonly maxCatchupLag: number;
   private readonly rateLimiter: EnrollRateLimiter;
+  private readonly proxyRouter: MachineProxyRouter;
   private readonly authenticatedRequests = new WeakMap<IncomingMessage, HubDeviceSummary>();
   // Ephemeral in-memory cache for in-process hub.enroll.issue_machine retries (bounded by 10m code TTL, never written to disk)
   private readonly issuedMachineEnrollCache = new Map<string, CachedIssuedMachineEnroll>();
@@ -198,6 +216,14 @@ export class HubDaemon {
     this.config = resolveHubConfig(options);
     this.maxCatchupLag = options?.maxCatchupLag ?? GLOBAL_EVENTS_MAX_CATCHUP_LAG;
     this.rateLimiter = new EnrollRateLimiter(this.config.rateLimit);
+    this.proxyRouter = new MachineProxyRouter({
+      ...(options?.proxyDefaultTimeoutMs !== undefined
+        ? { defaultTimeoutMs: options.proxyDefaultTimeoutMs }
+        : {}),
+      ...(options?.proxyWorktreeTimeoutMs !== undefined
+        ? { worktreeTimeoutMs: options.proxyWorktreeTimeoutMs }
+        : {}),
+    });
   }
 
   getStore(): HubStore {
@@ -320,6 +346,7 @@ export class HubDaemon {
           ? { clientActionTtlMs: this.options.clientActionTtlMs }
           : {}),
       });
+      this.store.markAllMachinesOfflineOnBoot(this.now());
 
       this.wssAdapter = new WssServerAdapter({
         host: this.config.host,
@@ -531,6 +558,7 @@ export class HubDaemon {
   private async cleanupResources(): Promise<void> {
     this.issuedMachineEnrollCache.clear();
     this.eventSubscribers.clear();
+    this.proxyRouter.clearAll();
 
     for (const [conn, entry] of [...this.activeConnections]) {
       try {
@@ -867,6 +895,42 @@ export class HubDaemon {
     const mux = connection.createStreamMux();
     this.activeConnections.set(connection, { device, mux });
 
+    if (device.role === "machine") {
+      const storedMachine = this.store?.getMachine(device.deviceId);
+      const previous = this.proxyRouter.registerMachine({
+        machineId: device.deviceId,
+        connection,
+        mux,
+        connectedAt: new Date(this.now()).toISOString(),
+        status: "online",
+        allowRemoteTerminal: storedMachine?.allowRemoteTerminal ?? false,
+      });
+      if (previous !== undefined && previous.connection !== connection) {
+        try {
+          previous.mux.close();
+        } catch {
+          // ignore
+        }
+        try {
+          previous.connection.close({ code: 4009, reason: "machine_replaced" });
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    // Dual-side remote PTY hard block on Hub StreamMux binary streams
+    mux.onPtyStream((stream) => {
+      stream.close(
+        createKotoError(
+          "forbidden",
+          "Remote interactive PTY streams over Hub are blocked when allowRemoteTerminal=false",
+          false,
+          { allowRemoteTerminal: false, role: device.role },
+        ),
+      );
+    });
+
     mux.onRequest((rpcReq) => {
       const promise = this.handleRpcRequest(rpcReq, device, connection);
       const tracked = promise.then(
@@ -894,6 +958,22 @@ export class HubDaemon {
     connection.onClose(() => {
       this.eventSubscribers.delete(connection);
       this.activeConnections.delete(connection);
+
+      if (device.role === "machine") {
+        const wasCurrent = this.proxyRouter.unregisterMachineIfCurrent(device.deviceId, connection);
+        if (wasCurrent && this.store !== null && this.status !== "offline") {
+          try {
+            const transition = this.store.setMachineStatus(device.deviceId, "offline", this.now());
+            if (transition !== null) {
+              for (const ev of transition.events) {
+                void this.broadcastEvent(ev, device.deviceId);
+              }
+            }
+          } catch {
+            // Non-fatal on shutdown
+          }
+        }
+      }
     });
   }
 
@@ -1126,7 +1206,246 @@ export class HubDaemon {
         return result as unknown as JsonObject;
       }
 
+      case "hub.machine.sync.hello": {
+        if (device.role !== "machine") {
+          throw new KotoTransportError(
+            createKotoError(
+              "forbidden",
+              "Only authenticated machines may invoke hub.machine.sync.hello",
+              false,
+              { role: device.role },
+            ),
+          );
+        }
+        const parsed = hubMachineSyncHelloParamsSchema.safeParse(req.params ?? {});
+        if (!parsed.success) {
+          throw new KotoTransportError(
+            createKotoError(
+              "invalid_request",
+              parsed.error.issues[0]?.message ?? "Invalid hub.machine.sync.hello parameters",
+              false,
+            ),
+          );
+        }
+        if (parsed.data.machine.machineId !== device.deviceId) {
+          throw new KotoTransportError(
+            createKotoError(
+              "forbidden",
+              `Machine sync machineId "${parsed.data.machine.machineId}" does not match authenticated deviceId "${device.deviceId}"`,
+              false,
+            ),
+          );
+        }
+
+        const outcome = this.store.applyMachineSyncHello(parsed.data, this.now());
+        this.proxyRouter.updateMachineRuntimeFlags(device.deviceId, {
+          status: parsed.data.machine.status,
+          allowRemoteTerminal: parsed.data.machine.allowRemoteTerminal,
+        });
+        for (const ev of outcome.broadcastEvents) {
+          void this.broadcastEvent(ev, device.deviceId);
+        }
+        return outcome.result as unknown as JsonObject;
+      }
+
+      case "hub.machine.sync.push": {
+        if (device.role !== "machine") {
+          throw new KotoTransportError(
+            createKotoError(
+              "forbidden",
+              "Only authenticated machines may invoke hub.machine.sync.push",
+              false,
+              { role: device.role },
+            ),
+          );
+        }
+        if (req.params !== undefined) {
+          const byteLen = utf8ByteLength(JSON.stringify(req.params));
+          if (byteLen > HUB_MACHINE_BACKFILL_MAX_BYTES) {
+            throw new KotoTransportError(
+              createKotoError(
+                "invalid_request",
+                `Sync batch payload (${byteLen} bytes) exceeds 1 MiB limit (${HUB_MACHINE_BACKFILL_MAX_BYTES} bytes)`,
+                false,
+                { byteLen, maxBytes: HUB_MACHINE_BACKFILL_MAX_BYTES },
+              ),
+            );
+          }
+        }
+        const parsed = hubMachineSyncBatchParamsSchema.safeParse(req.params ?? {});
+        if (!parsed.success) {
+          throw new KotoTransportError(
+            createKotoError(
+              "invalid_request",
+              parsed.error.issues[0]?.message ?? "Invalid hub.machine.sync.push parameters",
+              false,
+            ),
+          );
+        }
+        if (parsed.data.machineId !== device.deviceId) {
+          throw new KotoTransportError(
+            createKotoError(
+              "forbidden",
+              `Sync batch machineId "${parsed.data.machineId}" does not match authenticated deviceId "${device.deviceId}"`,
+              false,
+            ),
+          );
+        }
+
+        const outcome = this.store.applyMachineSyncBatch(parsed.data, this.now());
+        const latestMachine = this.store.getMachine(device.deviceId);
+        if (latestMachine !== undefined) {
+          this.proxyRouter.updateMachineRuntimeFlags(device.deviceId, {
+            status: latestMachine.status,
+            allowRemoteTerminal: latestMachine.allowRemoteTerminal,
+          });
+        }
+        for (const ev of outcome.broadcastEvents) {
+          void this.broadcastEvent(ev, device.deviceId);
+        }
+        return outcome.result as unknown as JsonObject;
+      }
+
+      case "hub.machines.list": {
+        const parsed = hubMachinesListParamsSchema.safeParse(req.params ?? {});
+        if (!parsed.success) {
+          throw new KotoTransportError(
+            createKotoError(
+              "invalid_request",
+              parsed.error.issues[0]?.message ?? "Invalid hub.machines.list parameters",
+              false,
+            ),
+          );
+        }
+        return this.store.listMachines(parsed.data) as unknown as JsonObject;
+      }
+
+      case "hub.projects.list": {
+        const parsed = hubProjectsListParamsSchema.safeParse(req.params ?? {});
+        if (!parsed.success) {
+          throw new KotoTransportError(
+            createKotoError(
+              "invalid_request",
+              parsed.error.issues[0]?.message ?? "Invalid hub.projects.list parameters",
+              false,
+            ),
+          );
+        }
+        return this.store.listProjects(parsed.data) as unknown as JsonObject;
+      }
+
+      case "hub.sessions.list": {
+        const parsed = hubSessionsListParamsSchema.safeParse(req.params ?? {});
+        if (!parsed.success) {
+          throw new KotoTransportError(
+            createKotoError(
+              "invalid_request",
+              parsed.error.issues[0]?.message ?? "Invalid hub.sessions.list parameters",
+              false,
+            ),
+          );
+        }
+        return this.store.listSessions(parsed.data) as unknown as JsonObject;
+      }
+
+      case "hub.search": {
+        const parsed = hubSearchParamsSchema.safeParse(req.params ?? {});
+        if (!parsed.success) {
+          throw new KotoTransportError(
+            createKotoError(
+              "invalid_request",
+              parsed.error.issues[0]?.message ?? "Invalid hub.search parameters",
+              false,
+            ),
+          );
+        }
+        return this.store.searchContext(parsed.data) as unknown as JsonObject;
+      }
+
+      case "hub.session.transcript": {
+        const parsed = hubSessionTranscriptParamsSchema.safeParse(req.params ?? {});
+        if (!parsed.success) {
+          throw new KotoTransportError(
+            createKotoError(
+              "invalid_request",
+              parsed.error.issues[0]?.message ?? "Invalid hub.session.transcript parameters",
+              false,
+            ),
+          );
+        }
+        return this.store.getSessionTranscript(parsed.data) as unknown as JsonObject;
+      }
+
+      case "hub.session.diff_summary": {
+        const parsed = hubSessionDiffSummaryParamsSchema.safeParse(req.params ?? {});
+        if (!parsed.success) {
+          throw new KotoTransportError(
+            createKotoError(
+              "invalid_request",
+              parsed.error.issues[0]?.message ?? "Invalid hub.session.diff_summary parameters",
+              false,
+            ),
+          );
+        }
+        return this.store.getSessionDiffSummary(parsed.data) as unknown as JsonObject;
+      }
+
+      case "hub.machine.proxy": {
+        if (device.role !== "client") {
+          throw new KotoTransportError(
+            createKotoError(
+              "forbidden",
+              "Only paired clients may invoke cross-machine proxy RPCs",
+              false,
+              { role: device.role },
+            ),
+          );
+        }
+        const parsed = hubMachineProxyParamsSchema.safeParse(req.params ?? {});
+        if (!parsed.success) {
+          throw new KotoTransportError(
+            createKotoError(
+              "invalid_request",
+              parsed.error.issues[0]?.message ?? "Invalid hub.machine.proxy parameters",
+              false,
+            ),
+          );
+        }
+        if (!isProxiableMachineRpcMethod(parsed.data.method)) {
+          throw new KotoTransportError(
+            createKotoError(
+              "forbidden",
+              `RPC method "${parsed.data.method}" is not permitted over cross-machine proxy`,
+              false,
+              { method: parsed.data.method },
+            ),
+          );
+        }
+        return await this.proxyRouter.forwardRpc({
+          store: this.store,
+          machineId: parsed.data.machineId,
+          method: parsed.data.method,
+          ...(parsed.data.params !== undefined ? { params: parsed.data.params } : {}),
+          ...(req.clientActionId !== undefined ? { clientActionId: req.clientActionId } : {}),
+        });
+      }
+
       default: {
+        // Transparent cross-machine RPC proxy for standard Machine RPC methods invoked by Clients
+        if (device.role === "client" && isProxiableMachineRpcMethod(req.method)) {
+          const { machineId, forwardedParams } = this.proxyRouter.resolveTargetMachineId(
+            this.store,
+            req.params,
+          );
+          return await this.proxyRouter.forwardRpc({
+            store: this.store,
+            machineId,
+            method: req.method,
+            params: forwardedParams,
+            ...(req.clientActionId !== undefined ? { clientActionId: req.clientActionId } : {}),
+          });
+        }
+
         if (this.options.customRpcHandler !== undefined) {
           const custom = await this.options.customRpcHandler(req, device, connection);
           if (custom !== undefined) {

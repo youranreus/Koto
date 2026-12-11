@@ -6,8 +6,13 @@ import {
   HUB_ENROLL_CODE_TTL_SECONDS,
   HUB_EVENT_TYPES,
   HUB_HEALTH_STATUSES,
+  HUB_MACHINE_BACKFILL_MAX_BYTES,
+  HUB_MACHINE_BACKFILL_MAX_EVENTS,
+  HUB_PROXY_DEFAULT_TIMEOUT_MS,
+  HUB_PROXY_WORKTREE_TIMEOUT_MS,
   HUB_STATUSES,
   HUB_SUBSCRIBE_MODES,
+  HUB_SYNC_BATCH_PRIORITIES,
   hubDeviceEnrolledPayloadSchema,
   hubDeviceSummarySchema,
   hubDirectorySnapshotSchema,
@@ -16,7 +21,24 @@ import {
   hubEnrollRequestSchema,
   hubEnrollResponseSchema,
   hubEventsSubscribeParamsSchema,
+  hubMachineProxyParamsSchema,
+  hubMachineSyncBatchParamsSchema,
+  hubMachineSyncBatchResultSchema,
+  hubMachineSyncHelloParamsSchema,
+  hubMachineSyncHelloResultSchema,
+  hubMachinesListParamsSchema,
+  hubMachinesListResultSchema,
+  hubProjectsListParamsSchema,
+  hubProjectsListResultSchema,
   hubResyncRequiredPayloadSchema,
+  hubSearchParamsSchema,
+  hubSearchResultSchema,
+  hubSessionDiffSummaryParamsSchema,
+  hubSessionDiffSummaryResultSchema,
+  hubSessionsListParamsSchema,
+  hubSessionsListResultSchema,
+  hubSessionTranscriptParamsSchema,
+  hubSessionTranscriptResultSchema,
   hubStateSchema,
   hubStatusChangedPayloadSchema,
   hubStatusResultSchema,
@@ -198,5 +220,205 @@ describe("Hub base wire protocol schemas", () => {
     ).toBe(false);
     expect(hubEventsSubscribeParamsSchema.safeParse({ afterSeq: -1 }).success).toBe(false);
     expect(hubEnrollIssueMachineParamsSchema.safeParse({ ttlSeconds: 0 }).success).toBe(false);
+  });
+
+  it("validates cross-machine sync, backfill, FTS5 search, transcript, diff summary, and proxy schemas", () => {
+    expect(HUB_MACHINE_BACKFILL_MAX_EVENTS).toBe(100);
+    expect(HUB_MACHINE_BACKFILL_MAX_BYTES).toBe(1_048_576);
+    expect(HUB_PROXY_DEFAULT_TIMEOUT_MS).toBe(15_000);
+    expect(HUB_PROXY_WORKTREE_TIMEOUT_MS).toBe(60_000);
+    expect(HUB_SYNC_BATCH_PRIORITIES).toEqual(["live", "backfill"]);
+
+    const helloParams = hubMachineSyncHelloParamsSchema.parse({
+      machine: sampleMachineState,
+      epochId: "machine-epoch-1",
+      machineSeq: 7,
+      projects: [sampleProject],
+      sessions: [],
+      diffSummaries: [
+        {
+          sessionId: "sess-1",
+          machineId: "machine-1",
+          projectId: "proj-1",
+          diffHash: "sha256:abc",
+          branch: "master",
+          files: [{ path: "src/app.ts", status: "modified", additions: 5, deletions: 2 }],
+          totalAdditions: 5,
+          totalDeletions: 2,
+          updatedAt: NOW,
+        },
+      ],
+    });
+    expect(helloParams.diffSummaries).toHaveLength(1);
+
+    const helloResult = hubMachineSyncHelloResultSchema.parse({
+      hubEpochId: "hub-epoch-1",
+      hubSeq: 42,
+      machineEpochId: "machine-epoch-1",
+      ackedMachineSeq: 5,
+      ackedSessionSeqs: { "sess-1": 12 },
+      needsFullBackfill: false,
+    });
+    expect(helloResult.ackedSessionSeqs["sess-1"]).toBe(12);
+
+    const batchParams = hubMachineSyncBatchParamsSchema.parse({
+      machineId: "machine-1",
+      epochId: "machine-epoch-1",
+      priority: "backfill",
+      batchId: "batch-1",
+      events: [
+        {
+          type: "event",
+          channel: "events",
+          event: "project.registered",
+          seq: 6,
+          epochId: "machine-epoch-1",
+          timestamp: NOW,
+          payload: { project: sampleProject },
+        },
+      ],
+    });
+    expect(batchParams.events).toHaveLength(1);
+
+    const batchResult = hubMachineSyncBatchResultSchema.parse({
+      acceptedCount: 1,
+      duplicateCount: 0,
+      ackedMachineSeq: 6,
+      ackedSessionSeqs: { "sess-1": 12 },
+      hubEpochId: "hub-epoch-1",
+      hubSeq: 43,
+    });
+    expect(batchResult.acceptedCount).toBe(1);
+
+    expect(hubMachinesListParamsSchema.parse({ status: "online" }).status).toBe("online");
+    expect(
+      hubMachinesListResultSchema.parse({
+        machines: [sampleMachineState],
+        epochId: "hub-epoch-1",
+        hubSeq: 43,
+      }).machines,
+    ).toHaveLength(1);
+
+    expect(
+      hubProjectsListParamsSchema.parse({ repoIdentity: "github.com/youranreus/Koto" })
+        .repoIdentity,
+    ).toBe("github.com/youranreus/Koto");
+    expect(
+      hubProjectsListResultSchema.parse({
+        projects: [sampleProject],
+        repoGroups: [
+          {
+            repoIdentity: "github.com/youranreus/Koto",
+            projects: [sampleProject],
+            machineIds: ["machine-1"],
+          },
+        ],
+        epochId: "hub-epoch-1",
+        hubSeq: 43,
+      }).repoGroups,
+    ).toHaveLength(1);
+
+    expect(hubSessionsListParamsSchema.parse({ limit: 50, offset: 0 }).limit).toBe(50);
+    expect(
+      hubSessionsListResultSchema.parse({
+        sessions: [],
+        totalCount: 0,
+        epochId: "hub-epoch-1",
+        hubSeq: 43,
+      }).totalCount,
+    ).toBe(0);
+
+    expect(hubSearchParamsSchema.parse({ query: "websocket", scope: "transcript" }).scope).toBe(
+      "transcript",
+    );
+    expect(
+      hubSearchResultSchema.parse({
+        query: "websocket",
+        hits: [
+          {
+            kind: "transcript",
+            machineId: "machine-1",
+            projectId: "proj-1",
+            sessionId: "sess-1",
+            uri: "koto://machine/machine-1/project/proj-1/session/sess-1",
+            sessionTitle: "Fix WSS reconnect",
+            repoIdentity: "github.com/youranreus/Koto",
+            sessionSeq: 4,
+            eventType: "session.assistant_message",
+            snippet: "Fixed [websocket] reconnect",
+            timestamp: NOW,
+            rank: -1.2,
+          },
+        ],
+        totalCount: 1,
+        hasMore: false,
+        epochId: "hub-epoch-1",
+      }).hits,
+    ).toHaveLength(1);
+
+    expect(hubSessionTranscriptParamsSchema.parse({ sessionId: "sess-1", limit: 20 }).limit).toBe(
+      20,
+    );
+    expect(
+      hubSessionTranscriptResultSchema.parse({
+        sessionId: "sess-1",
+        machineId: "machine-1",
+        entries: [
+          {
+            sessionId: "sess-1",
+            machineId: "machine-1",
+            sessionSeq: 1,
+            epochId: "machine-epoch-1",
+            event: "session.user_message",
+            turnId: "turn-1",
+            role: "user",
+            text: "hello",
+            payload: { sessionId: "sess-1", turnId: "turn-1", text: "hello" },
+            timestamp: NOW,
+          },
+        ],
+        totalCount: 1,
+        hasMore: false,
+        nextAfterSeq: 1,
+      }).entries,
+    ).toHaveLength(1);
+
+    expect(hubSessionDiffSummaryParamsSchema.parse({ sessionId: "sess-1" }).sessionId).toBe(
+      "sess-1",
+    );
+    expect(
+      hubSessionDiffSummaryResultSchema.parse({
+        machineStatus: "offline",
+        stale: true,
+      }).stale,
+    ).toBe(true);
+
+    expect(
+      hubMachineProxyParamsSchema.parse({
+        machineId: "machine-1",
+        method: "project.file.read",
+        params: { projectId: "proj-1", path: "README.md" },
+      }).method,
+    ).toBe("project.file.read");
+
+    // Backfill batches exceeding 100 events are rejected at protocol level
+    const oversizedEvents = Array.from({ length: 101 }, (_, idx) => ({
+      type: "event" as const,
+      channel: "events",
+      event: "machine.status_changed",
+      seq: idx + 1,
+      epochId: "machine-epoch-1",
+      timestamp: NOW,
+      payload: {},
+    }));
+    expect(
+      hubMachineSyncBatchParamsSchema.safeParse({
+        machineId: "machine-1",
+        epochId: "machine-epoch-1",
+        priority: "backfill",
+        batchId: "batch-over",
+        events: oversizedEvents,
+      }).success,
+    ).toBe(false);
   });
 });
