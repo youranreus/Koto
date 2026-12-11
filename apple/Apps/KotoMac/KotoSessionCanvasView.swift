@@ -84,11 +84,6 @@ struct KotoSessionCanvasView: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .onGeometryChange(for: CGSize.self) { proxy in
-            proxy.size
-        } action: { newSize in
-            canvasSize = newSize
-        }
         .modifier(
             KotoPopoverEscapeDismissModifier(
                 isActive: model.isProjectInfoPopoverOpen
@@ -140,6 +135,11 @@ struct KotoSessionCanvasView: View {
                     bottomInsetHeight = newHeight
                 }
             }
+        }
+        .onGeometryChange(for: CGSize.self) { proxy in
+            proxy.size
+        } action: { newSize in
+            canvasSize = newSize
         }
         .sheet(isPresented: $model.isHandoffSheetPresented, onDismiss: {
             model.handoffSourceSessionId = nil
@@ -1218,6 +1218,8 @@ private struct KotoAttachmentPreviewSheet: View {
 }
 
 private struct KotoPopoverEscapeDismissModifier: ViewModifier {
+    private static let escapeKeyCode: UInt16 = 53
+
     let isActive: Bool
     let onEscape: @MainActor () -> Void
 
@@ -1242,7 +1244,7 @@ private struct KotoPopoverEscapeDismissModifier: ViewModifier {
             guard monitorToken == nil else { return }
             let handler = onEscape
             monitorToken = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-                guard event.keyCode == 53 else { return event }
+                guard event.keyCode == Self.escapeKeyCode else { return event }
                 MainActor.assumeIsolated {
                     handler()
                 }

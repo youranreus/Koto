@@ -1704,6 +1704,14 @@ final class KotoMacWorkbenchModel {
         }
     }
 
+    private var desiredMachineMetricsSubscription: Bool {
+        KotoProjectInfoLayoutPolicy.shouldSubscribeMachineMetrics(
+            isPanelOpen: isProjectInfoPopoverOpen,
+            isMonitoringEnabled: isMachineMetricsMonitoringEnabled,
+            isReadOnly: store.isReadOnly
+        )
+    }
+
     func setMachineMetricsMonitoringEnabled(_ enabled: Bool) {
         isMachineMetricsMonitoringEnabled = enabled
         UserDefaults.standard.set(enabled, forKey: Self.machineMetricsMonitoringKey)
@@ -1711,11 +1719,7 @@ final class KotoMacWorkbenchModel {
     }
 
     func syncMachineMetricsSubscription() {
-        let desired = KotoProjectInfoLayoutPolicy.shouldSubscribeMachineMetrics(
-            isPanelOpen: isProjectInfoPopoverOpen,
-            isMonitoringEnabled: isMachineMetricsMonitoringEnabled,
-            isReadOnly: store.isReadOnly
-        )
+        let desired = desiredMachineMetricsSubscription
         guard desired != store.wantsMachineMetricsSubscribed else { return }
         guard !isTogglingMachineMetrics else { return }
         isTogglingMachineMetrics = true
@@ -1723,12 +1727,10 @@ final class KotoMacWorkbenchModel {
         Task {
             defer {
                 isTogglingMachineMetrics = false
-                let latestDesired = KotoProjectInfoLayoutPolicy.shouldSubscribeMachineMetrics(
-                    isPanelOpen: isProjectInfoPopoverOpen,
-                    isMonitoringEnabled: isMachineMetricsMonitoringEnabled,
-                    isReadOnly: store.isReadOnly
-                )
-                if latestDesired != store.wantsMachineMetricsSubscribed {
+                let latestDesired = desiredMachineMetricsSubscription
+                // Only re-sync if user/panel intent changed while in-flight;
+                // do NOT retry infinitely when the same intent failed.
+                if latestDesired != desired && latestDesired != store.wantsMachineMetricsSubscribed {
                     syncMachineMetricsSubscription()
                 }
             }

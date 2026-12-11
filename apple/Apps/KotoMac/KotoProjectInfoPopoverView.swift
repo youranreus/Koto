@@ -25,9 +25,9 @@ struct KotoProjectInfoPopoverView: View {
             ScrollView(.vertical, showsIndicators: false) {
                 panelContent
             }
-            .frame(maxHeight: maxHeight)
         }
         .frame(width: KotoProjectInfoLayoutPolicy.panelWidth)
+        .frame(maxHeight: maxHeight)
         .modifier(PanelSurfaceModifier(mode: mode))
         .onChange(of: model.selectedSession?.sessionId) { _, _ in
             isBranchPanelExpanded = false
@@ -71,7 +71,9 @@ struct KotoProjectInfoPopoverView: View {
     private var environmentGroup: some View {
         VStack(alignment: .leading, spacing: 2) {
             machineAndFinderRow
-            defaultEditorSplitRow
+            if model.defaultExternalEditor != .finder {
+                defaultEditorSplitRow
+            }
 
             if model.selectedSession != nil {
                 handoffRow
@@ -159,7 +161,7 @@ struct KotoProjectInfoPopoverView: View {
                 .frame(maxWidth: .infinity, minHeight: KotoProjectInfoLayoutPolicy.rowHeight, maxHeight: KotoProjectInfoLayoutPolicy.rowHeight)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(FlatSplitSegmentButtonStyle(isEnabled: hasPath, roundedLeading: true))
+            .buttonStyle(FlatRowButtonStyle(isEnabled: hasPath))
             .disabled(!hasPath)
             .kotoPointerCursor(hasPath)
 
@@ -806,35 +808,7 @@ private struct FlatRowButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(backgroundColor(isPressed: configuration.isPressed))
-            )
-            .onHover { hovering in
-                isHovered = hovering
-            }
-    }
-
-    private func backgroundColor(isPressed: Bool) -> Color {
-        guard isEnabled else { return .clear }
-        if isPressed {
-            return KotoDesignTokens.Colors.surfaceSelected.opacity(0.85)
-        }
-        if isHovered {
-            return KotoDesignTokens.Colors.surfaceHover.opacity(0.75)
-        }
-        return .clear
-    }
-}
-
-private struct FlatSplitSegmentButtonStyle: ButtonStyle {
-    let isEnabled: Bool
-    let roundedLeading: Bool
-    @State private var isHovered: Bool = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
                     .fill(backgroundColor(isPressed: configuration.isPressed))
             )
             .onHover { hovering in

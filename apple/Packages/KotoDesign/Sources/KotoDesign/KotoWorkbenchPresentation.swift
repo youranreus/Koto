@@ -581,10 +581,6 @@ public struct KotoSessionTelemetryPresentation: Sendable, Equatable {
         contextUsage != nil || quota != nil
     }
 
-    public var showsContextSection: Bool {
-        contextUsage != nil
-    }
-
     public static func build(
         capabilities: KotoHarnessCapabilities?,
         detail: SessionDetailState?
