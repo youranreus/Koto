@@ -31,6 +31,7 @@ struct KotoMacWorkbenchView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: model.isDiffSidebarOpen)
+        .ignoresSafeArea(.container, edges: .top)
         .background(KotoDesignTokens.Colors.canvasBackground)
         .task {
             model.start()
