@@ -51,12 +51,14 @@ struct KotoMacWorkbenchView: View {
         .background(KotoDesignTokens.Colors.canvasBackground)
         .task {
             model.start()
+            model.syncDraftHarnessDefaultsIfNeeded()
             model.evaluateAutoOnboardingIfNeeded()
         }
         .onChange(of: model.store.connectionState) { _, _ in
             model.evaluateAutoOnboardingIfNeeded()
         }
         .onChange(of: model.store.harnessCatalog?.updatedAt) { _, _ in
+            model.syncDraftHarnessDefaultsIfNeeded()
             model.evaluateAutoOnboardingIfNeeded()
         }
     }

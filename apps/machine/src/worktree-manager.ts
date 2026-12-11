@@ -67,6 +67,49 @@ export function sanitizeWorktreeSlug(raw: string): string {
   return cleaned.length > 0 ? cleaned : "wt";
 }
 
+export function generateAutoWorktreeBranch(options?: {
+  readonly prompt?: string;
+  readonly title?: string;
+  readonly now?: Date;
+  readonly suffix?: string;
+}): string {
+  const source = options?.prompt ?? options?.title ?? "";
+  const firstLine = source
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  const asciiSlug =
+    firstLine !== undefined
+      ? firstLine
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "")
+          .slice(0, 32)
+          .replace(/-+$/g, "")
+      : "";
+  const suffix = (options?.suffix ?? randomBytes(2).toString("hex"))
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "")
+    .slice(0, 8);
+  const safeSuffix = suffix.length > 0 ? suffix : "0001";
+
+  if (asciiSlug.length >= 2) {
+    return `koto/${asciiSlug}-${safeSuffix}`;
+  }
+
+  const now = options?.now ?? new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const stamp = [
+    now.getUTCFullYear(),
+    pad(now.getUTCMonth() + 1),
+    pad(now.getUTCDate()),
+    "-",
+    pad(now.getUTCHours()),
+    pad(now.getUTCMinutes()),
+  ].join("");
+  return `koto/${stamp}-${safeSuffix}`;
+}
+
 function validateExplicitSlug(slug: string): string {
   const trimmed = slug.trim();
   if (
@@ -437,15 +480,26 @@ export class WorktreeManager {
     params: WorktreeCreateParams,
     clientActionId?: string,
   ): Promise<WorktreeCreateResult> {
+    const { result } = await this.createWorktreeWithMeta(params, clientActionId);
+    return result;
+  }
+
+  async createWorktreeWithMeta(
+    params: WorktreeCreateParams,
+    clientActionId?: string,
+  ): Promise<{ readonly result: WorktreeCreateResult; readonly createdBranch?: string }> {
     if (clientActionId !== undefined) {
       const cached = this.store.getCachedClientAction(clientActionId, "worktree.create");
       if (cached !== null) {
-        return worktreeCreateResultSchema.parse(cached);
+        return { result: worktreeCreateResultSchema.parse(cached) };
       }
       const key = `worktree.create:${clientActionId}`;
       const existing = this.inFlightActions.get(key);
       if (existing !== undefined) {
-        return existing as Promise<WorktreeCreateResult>;
+        return existing as Promise<{
+          readonly result: WorktreeCreateResult;
+          readonly createdBranch?: string;
+        }>;
       }
       const promise = this.executeCreateWorktree(params, clientActionId).finally(() => {
         if (this.inFlightActions.get(key) === promise) {
@@ -517,7 +571,7 @@ export class WorktreeManager {
   private async executeCreateWorktree(
     params: WorktreeCreateParams,
     clientActionId?: string,
-  ): Promise<WorktreeCreateResult> {
+  ): Promise<{ readonly result: WorktreeCreateResult; readonly createdBranch?: string }> {
     const project = this.store.getProject(params.projectId);
     if (project === undefined) {
       throw new KotoTransportError(
@@ -725,14 +779,17 @@ export class WorktreeManager {
       this.onMachineEvent(outcome.event);
     }
 
-    return worktreeCreateResultSchema.parse({
-      worktree: {
-        ...outcome.worktree,
-        isDirty: false,
-      },
-      epochId: outcome.epochId,
-      machineSeq: outcome.machineSeq,
-    });
+    return {
+      result: worktreeCreateResultSchema.parse({
+        worktree: {
+          ...outcome.worktree,
+          isDirty: false,
+        },
+        epochId: outcome.epochId,
+        machineSeq: outcome.machineSeq,
+      }),
+      ...(createdBranch !== undefined ? { createdBranch } : {}),
+    };
   }
 
   private async runWorktreeSetupCommand(

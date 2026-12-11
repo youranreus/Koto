@@ -218,10 +218,7 @@ public enum KotoComposerTarget: Sendable, Equatable {
         switch self {
         case .existingSession(let sessionId):
             return sessionId
-        case .newSession(let projectId):
-            if let projectId {
-                return "__new_session__:\(projectId)"
-            }
+        case .newSession:
             return "__new_session__"
         }
     }
@@ -233,6 +230,7 @@ public struct KotoComposerGateState: Sendable, Equatable {
     public let willQueueNextTurn: Bool
     public let willSteerActiveTurn: Bool
     public let offlineNotice: String?
+    public let draftWorkspaceError: String?
     public let placeholder: String
 
     public init(
@@ -241,6 +239,7 @@ public struct KotoComposerGateState: Sendable, Equatable {
         willQueueNextTurn: Bool = false,
         willSteerActiveTurn: Bool = false,
         offlineNotice: String?,
+        draftWorkspaceError: String? = nil,
         placeholder: String
     ) {
         self.canSend = canSend
@@ -248,6 +247,7 @@ public struct KotoComposerGateState: Sendable, Equatable {
         self.willQueueNextTurn = willQueueNextTurn
         self.willSteerActiveTurn = willSteerActiveTurn
         self.offlineNotice = offlineNotice
+        self.draftWorkspaceError = draftWorkspaceError
         self.placeholder = placeholder
     }
 
@@ -260,7 +260,9 @@ public struct KotoComposerGateState: Sendable, Equatable {
         supportsSteerTurn: Bool = false,
         queuedTurnCount: Int = 0,
         pendingAttachmentCount: Int = 0,
-        isUploadingAttachments: Bool = false
+        isUploadingAttachments: Bool = false,
+        isDraftWorkspaceValid: Bool = true,
+        draftWorkspaceError: String? = nil
     ) -> KotoComposerGateState {
         let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasPayload = !trimmed.isEmpty || pendingAttachmentCount > 0
@@ -304,16 +306,19 @@ public struct KotoComposerGateState: Sendable, Equatable {
             if projectId == nil {
                 placeholder = "请先登记并选择本机 Project…"
             } else {
-                placeholder = isReadOnly ? "本机 Machine 离线，首轮草稿将保留…" : "输入首条指令以开启 Coding Session…"
+                placeholder = isReadOnly ? "本机 Machine 离线，首轮草稿将保留…" : "输入首条指令，Enter 发送…"
             }
         }
 
         let hasValidTarget: Bool
+        let effectiveWorkspaceError: String?
         switch target {
         case .existingSession:
             hasValidTarget = true
+            effectiveWorkspaceError = nil
         case .newSession(let projectId):
-            hasValidTarget = projectId != nil
+            hasValidTarget = projectId != nil && isDraftWorkspaceValid
+            effectiveWorkspaceError = (projectId != nil && !isDraftWorkspaceValid) ? draftWorkspaceError : nil
         }
 
         let canSend = !isReadOnly && !isSubmitting && !isUploadingAttachments && hasValidTarget && hasPayload
@@ -324,6 +329,7 @@ public struct KotoComposerGateState: Sendable, Equatable {
             willQueueNextTurn: willQueueNextTurn,
             willSteerActiveTurn: willSteerActiveTurn,
             offlineNotice: offlineNotice,
+            draftWorkspaceError: effectiveWorkspaceError,
             placeholder: placeholder
         )
     }

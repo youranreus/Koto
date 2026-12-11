@@ -8,8 +8,9 @@ import SwiftUI
 /// Liquid Glass is strictly reserved for the top-left floating header capsule and bottom floating composer.
 struct KotoSessionCanvasView: View {
     @Bindable var model: KotoMacWorkbenchModel
+    @Namespace private var composerNamespace
     @State private var canvasSize: CGSize = .zero
-    @State private var bottomInsetHeight: CGFloat = 136
+    @State private var bottomInsetHeight: CGFloat = 156
 
     private var infoPanelMode: KotoProjectInfoPresentationMode {
         KotoProjectInfoLayoutPolicy.presentationMode(
@@ -37,10 +38,11 @@ struct KotoSessionCanvasView: View {
                 if let session = model.selectedSession {
                     sessionStream(for: session)
                 } else {
-                    KotoNewSessionSurfaceView(model: model)
+                    KotoNewSessionSurfaceView(model: model, composerNamespace: composerNamespace)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(.spring(response: 0.34, dampingFraction: 0.88), value: model.selectedSession != nil)
 
             if model.isProjectInfoPopoverOpen && currentInfoMode == .popover {
                 Color.clear
@@ -105,15 +107,32 @@ struct KotoSessionCanvasView: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
-                HStack {
-                    Spacer(minLength: 0)
-                    KotoFloatingComposerView(model: model)
-                    Spacer(minLength: 0)
+                if model.selectedSession != nil {
+                    HStack {
+                        Spacer(minLength: 0)
+                        KotoFloatingComposerView(model: model, showsContextStrip: true)
+                            .matchedGeometryEffect(id: "ade-composer-card", in: composerNamespace)
+                        Spacer(minLength: 0)
+                    }
                 }
             }
             .padding(.horizontal, KotoDesignTokens.Spacing.xl)
-            .padding(.bottom, KotoDesignTokens.Spacing.lg)
-            .padding(.top, KotoDesignTokens.Spacing.xs)
+            .padding(.bottom, model.selectedSession != nil ? KotoDesignTokens.Spacing.md : KotoDesignTokens.Spacing.lg)
+            .padding(.top, model.selectedSession != nil ? KotoDesignTokens.Spacing.md : KotoDesignTokens.Spacing.xs)
+            .background {
+                if model.selectedSession != nil {
+                    LinearGradient(
+                        stops: [
+                            .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0), location: 0.0),
+                            .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.82), location: 0.38),
+                            .init(color: KotoDesignTokens.Colors.canvasBackground, location: 0.72),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .allowsHitTesting(false)
+                }
+            }
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.size.height
             } action: { newHeight in

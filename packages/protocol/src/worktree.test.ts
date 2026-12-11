@@ -200,6 +200,24 @@ describe("@koto/protocol worktree and branch schemas", () => {
     });
     expect(createWithNewWorktree.createWorktree?.branch).toBe("feat/isolated");
 
+    const createWithAutoBranchWorktree = sessionCreateParamsSchema.parse({
+      projectId: "proj-1",
+      harnessId: "antigravity",
+      createWorktree: {
+        createBranch: true,
+        baseBranch: "main",
+      },
+    });
+    expect(createWithAutoBranchWorktree.createWorktree?.branch).toBeUndefined();
+    expect(createWithAutoBranchWorktree.createWorktree?.createBranch).toBe(true);
+
+    expect(() =>
+      worktreeCreateParamsSchema.parse({
+        projectId: "proj-1",
+        createBranch: true,
+      }),
+    ).toThrow();
+
     const createWithExistingWorktree = sessionCreateParamsSchema.parse({
       projectId: "proj-1",
       worktreeId: "wt-2",

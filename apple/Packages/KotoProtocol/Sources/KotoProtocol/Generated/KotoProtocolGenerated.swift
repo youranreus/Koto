@@ -3366,14 +3366,14 @@ public struct KotoSessionCreateResult: Codable, Sendable, Equatable {
 }
 
 public struct KotoSessionCreateWorktreeSpec: Codable, Sendable, Equatable {
-    public let branch: String
+    public let branch: String?
     public let createBranch: Bool?
     public let baseBranch: String?
     public let slug: String?
     public let runSetupCommand: Bool?
 
     public init(
-        branch: String,
+        branch: String? = nil,
         createBranch: Bool? = nil,
         baseBranch: String? = nil,
         slug: String? = nil,

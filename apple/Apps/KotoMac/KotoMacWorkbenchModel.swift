@@ -57,6 +57,8 @@ final class KotoMacWorkbenchModel {
 
     var draftProjectId: String?
     var draftHarnessId: KotoHarnessId = .antigravity
+    var draftModel: String?
+    var draftThinkingLevel: String?
     var draftRuntimeMode: KotoRuntimeMode = .approvalRequired
     var draftInteractionMode: KotoInteractionMode = .`default`
     var draftWorktreeMode: DraftWorktreeMode = .mainWorkspace
@@ -133,6 +135,12 @@ final class KotoMacWorkbenchModel {
     private static let defaultExternalEditorKey = "koto.mac.defaultExternalEditor"
     private static let machineMetricsMonitoringKey = "koto.mac.machineMetricsMonitoringEnabled"
     private static let onboardingCompletedKey = "koto.mac.onboardingCompleted"
+    private static let lastDraftProjectIdKey = "koto.mac.lastDraftProjectId"
+    private static let lastDraftHarnessIdKey = "koto.mac.lastDraftHarnessId"
+    private static let lastDraftModelKey = "koto.mac.lastDraftModel"
+    private static let lastDraftThinkingLevelKey = "koto.mac.lastDraftThinkingLevel"
+    private static let lastDraftRuntimeModeKey = "koto.mac.lastDraftRuntimeMode"
+    private static let lastDraftInteractionModeKey = "koto.mac.lastDraftInteractionMode"
 
     // MARK: - Settings Modal & 2-Step Onboarding State
 
@@ -182,7 +190,40 @@ final class KotoMacWorkbenchModel {
             self.isMachineMetricsMonitoringEnabled = UserDefaults.standard.bool(forKey: Self.machineMetricsMonitoringKey)
         }
         self.hasCompletedOnboarding = UserDefaults.standard.bool(forKey: Self.onboardingCompletedKey)
-        self.draftProjectId = store.projects.first?.projectId
+        if let savedProjectId = UserDefaults.standard.string(forKey: Self.lastDraftProjectIdKey),
+           !savedProjectId.isEmpty {
+            self.draftProjectId = savedProjectId
+        } else {
+            self.draftProjectId = store.projects.first?.projectId
+        }
+        if let rawHarness = UserDefaults.standard.string(forKey: Self.lastDraftHarnessIdKey),
+           let parsed: KotoHarnessId = Self.decodeEnum(rawHarness) {
+            self.draftHarnessId = parsed
+        }
+        if let savedModel = UserDefaults.standard.string(forKey: Self.lastDraftModelKey),
+           !savedModel.isEmpty {
+            self.draftModel = savedModel
+        }
+        if let savedThinking = UserDefaults.standard.string(forKey: Self.lastDraftThinkingLevelKey),
+           !savedThinking.isEmpty {
+            self.draftThinkingLevel = savedThinking
+        }
+        if let rawRuntime = UserDefaults.standard.string(forKey: Self.lastDraftRuntimeModeKey),
+           let parsed: KotoRuntimeMode = Self.decodeEnum(rawRuntime) {
+            if case .unknown = parsed {
+                // ignore unknown persisted value
+            } else {
+                self.draftRuntimeMode = parsed
+            }
+        }
+        if let rawInteraction = UserDefaults.standard.string(forKey: Self.lastDraftInteractionModeKey),
+           let parsed: KotoInteractionMode = Self.decodeEnum(rawInteraction) {
+            if case .unknown = parsed {
+                // ignore unknown persisted value
+            } else {
+                self.draftInteractionMode = parsed
+            }
+        }
         if let firstSession = store.sessions.first {
             self.selectedSessionId = firstSession.sessionId
             self.isComposingNewSession = false
@@ -329,8 +370,48 @@ final class KotoMacWorkbenchModel {
         selectedSession?.capabilities.steerTurn ?? false
     }
 
+    var composerModelPicker: KotoComposerModelPickerPresentation {
+        let entries = store.harnessCatalog?.harnesses ?? []
+        if let session = selectedSession {
+            return KotoComposerModelPickerPresentation.buildForExistingSession(
+                session: session,
+                catalogEntries: entries
+            )
+        }
+        return KotoComposerModelPickerPresentation.buildForNewSession(
+            catalogEntries: entries,
+            selectedHarnessId: draftHarnessId,
+            selectedModelId: draftModel,
+            selectedThinkingLevel: draftThinkingLevel
+        )
+    }
+
+    var draftWorkspaceValidationError: String? {
+        guard selectedSession == nil, let projectId = effectiveDraftProjectId else { return nil }
+        switch draftWorktreeMode {
+        case .mainWorkspace:
+            return nil
+        case .reuseExisting:
+            guard let selectedWtId = draftSelectedWorktreeId,
+                  let selectedWt = store.worktreesById[selectedWtId],
+                  selectedWt.projectId == projectId else {
+                return "请选择要复用的受管 Worktree"
+            }
+            return nil
+        case .createNew:
+            if !draftWorktreeCreateNewBranch {
+                let trimmed = draftWorktreeBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty {
+                    return "请选择要检出的已有分支"
+                }
+            }
+            return nil
+        }
+    }
+
     var composerGate: KotoComposerGateState {
-        KotoComposerGateState.evaluate(
+        let workspaceError = draftWorkspaceValidationError
+        return KotoComposerGateState.evaluate(
             connectionState: store.connectionState,
             draftText: currentDraftText,
             target: composerTarget,
@@ -339,7 +420,9 @@ final class KotoMacWorkbenchModel {
             supportsSteerTurn: supportsSteerTurn,
             queuedTurnCount: queuedTurnCount,
             pendingAttachmentCount: currentPendingAttachments.count,
-            isUploadingAttachments: isUploadingAttachments
+            isUploadingAttachments: isUploadingAttachments,
+            isDraftWorkspaceValid: workspaceError == nil,
+            draftWorkspaceError: workspaceError
         )
     }
 
@@ -538,7 +621,6 @@ final class KotoMacWorkbenchModel {
                         inlineErrorMessage = "请先登记并选择本机 Project"
                         return
                     }
-                    let rawDraft = currentDraftText
                     let clampedRuntimeMode = KotoStrategyPolicy.clamped(
                         draftRuntimeMode,
                         ceiling: effectiveMaxRuntimeMode
@@ -559,17 +641,29 @@ final class KotoMacWorkbenchModel {
                         targetWorktreeId = selectedWtId
                     case .createNew:
                         let trimmedBranch = draftWorktreeBranch.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !trimmedBranch.isEmpty else {
-                            inlineErrorMessage = "请指定新建或检出的分支名称"
-                            return
-                        }
                         let trimmedBase = draftWorktreeBaseBranch.trimmingCharacters(in: .whitespacesAndNewlines)
-                        targetCreateWorktree = KotoSessionCreateWorktreeSpec(
-                            branch: trimmedBranch,
-                            createBranch: draftWorktreeCreateNewBranch,
-                            baseBranch: draftWorktreeCreateNewBranch && !trimmedBase.isEmpty ? trimmedBase : nil
-                        )
+                        if draftWorktreeCreateNewBranch {
+                            targetCreateWorktree = KotoSessionCreateWorktreeSpec(
+                                branch: trimmedBranch.isEmpty ? nil : trimmedBranch,
+                                createBranch: true,
+                                baseBranch: trimmedBase.isEmpty ? nil : trimmedBase
+                            )
+                        } else {
+                            guard !trimmedBranch.isEmpty else {
+                                inlineErrorMessage = "请选择要检出的已有分支"
+                                return
+                            }
+                            targetCreateWorktree = KotoSessionCreateWorktreeSpec(
+                                branch: trimmedBranch,
+                                createBranch: false,
+                                baseBranch: nil
+                            )
+                        }
                     }
+
+                    let pickerState = composerModelPicker
+                    let targetModel = pickerState.activeModelId
+                    let targetThinking = pickerState.showsThinkingPicker ? pickerState.activeThinkingLevel : nil
 
                     let session = try await store.createSession(
                         projectId: projectId,
@@ -577,35 +671,33 @@ final class KotoMacWorkbenchModel {
                         title: nil,
                         runtimeMode: clampedRuntimeMode,
                         interactionMode: draftInteractionMode,
+                        model: targetModel,
+                        thinkingLevel: targetThinking,
                         worktreeId: targetWorktreeId,
                         createWorktree: targetCreateWorktree,
-                        prompt: nil
+                        prompt: prompt,
+                        attachments: attachments
                     )
-                    // Transfer the draft & pending attachments to the newly created session so mid-flight failures
-                    // during openSession/sendPrompt never lose the user's input.
-                    store.setComposerDraft(rawDraft, for: session.sessionId)
-                    pendingAttachmentsByDraftKey[session.sessionId] = attachments
+
+                    persistDraftPreferences(
+                        projectId: projectId,
+                        harnessId: draftHarnessId,
+                        model: targetModel,
+                        thinkingLevel: targetThinking,
+                        runtimeMode: clampedRuntimeMode,
+                        interactionMode: draftInteractionMode
+                    )
+
+                    store.setComposerDraft("", for: draftKey)
                     pendingAttachmentsByDraftKey[draftKey] = []
+                    draftWorktreeBranch = ""
                     selectedSessionId = session.sessionId
                     isComposingNewSession = false
+
                     do {
                         try await store.openSession(session.sessionId)
-                        _ = try await store.sendPrompt(
-                            sessionId: session.sessionId,
-                            prompt: prompt,
-                            attachments: attachments
-                        )
-                        pendingAttachmentsByDraftKey[session.sessionId] = []
-                        store.setComposerDraft("", for: draftKey)
                     } catch {
-                        if store.composerDraft(for: session.sessionId).isEmpty {
-                            store.setComposerDraft(rawDraft, for: session.sessionId)
-                        }
-                        if (pendingAttachmentsByDraftKey[session.sessionId] ?? []).isEmpty {
-                            pendingAttachmentsByDraftKey[session.sessionId] = attachments
-                        }
-                        store.setComposerDraft("", for: draftKey)
-                        throw error
+                        inlineErrorMessage = error.localizedDescription
                     }
                 }
             } catch {
@@ -884,7 +976,9 @@ final class KotoMacWorkbenchModel {
 
     func updateStrategy(
         runtimeMode: KotoRuntimeMode? = nil,
-        interactionMode: KotoInteractionMode? = nil
+        interactionMode: KotoInteractionMode? = nil,
+        model: String? = nil,
+        thinkingLevel: String? = nil
     ) {
         let ceiling = effectiveMaxRuntimeMode
         if let runtimeMode, !KotoStrategyPolicy.isAllowed(runtimeMode, ceiling: ceiling) {
@@ -895,7 +989,12 @@ final class KotoMacWorkbenchModel {
             guard !store.isReadOnly, !isUpdatingStrategy else { return }
             let targetRuntime = runtimeMode ?? session.runtimeMode
             let targetInteraction = interactionMode ?? session.interactionMode
-            guard targetRuntime != session.runtimeMode || targetInteraction != session.interactionMode else {
+            let targetModel = model ?? session.model
+            let targetThinking = thinkingLevel ?? session.thinkingLevel
+            guard targetRuntime != session.runtimeMode
+                || targetInteraction != session.interactionMode
+                || targetModel != session.model
+                || targetThinking != session.thinkingLevel else {
                 return
             }
             inlineErrorMessage = nil
@@ -906,7 +1005,9 @@ final class KotoMacWorkbenchModel {
                     _ = try await store.updateSessionStrategy(
                         sessionId: session.sessionId,
                         runtimeMode: runtimeMode,
-                        interactionMode: interactionMode
+                        interactionMode: interactionMode,
+                        model: model,
+                        thinkingLevel: thinkingLevel
                     )
                 } catch {
                     inlineErrorMessage = "切换策略失败：\(error.localizedDescription)"
@@ -915,11 +1016,181 @@ final class KotoMacWorkbenchModel {
         } else {
             if let runtimeMode {
                 draftRuntimeMode = KotoStrategyPolicy.clamped(runtimeMode, ceiling: ceiling)
+                if let encoded = Self.encodeEnum(draftRuntimeMode) {
+                    UserDefaults.standard.set(encoded, forKey: Self.lastDraftRuntimeModeKey)
+                }
             }
             if let interactionMode {
                 draftInteractionMode = interactionMode
+                if let encoded = Self.encodeEnum(draftInteractionMode) {
+                    UserDefaults.standard.set(encoded, forKey: Self.lastDraftInteractionModeKey)
+                }
+            }
+            if let model {
+                draftModel = model
+                UserDefaults.standard.set(model, forKey: Self.lastDraftModelKey)
+            }
+            if let thinkingLevel {
+                draftThinkingLevel = thinkingLevel
+                UserDefaults.standard.set(thinkingLevel, forKey: Self.lastDraftThinkingLevelKey)
             }
         }
+    }
+
+    func syncDraftHarnessDefaultsIfNeeded() {
+        guard let entries = store.harnessCatalog?.harnesses, !entries.isEmpty else { return }
+        let ordered = KotoHarnessSettingsPresentation.orderedEntries(from: entries)
+        let currentEntry = ordered.first(where: { $0.harnessId == draftHarnessId })
+        if currentEntry == nil || !(currentEntry!.enabled && currentEntry!.status == .ready) {
+            let preferred = KotoComposerModelPickerPresentation.preferredReadyHarnessId(
+                in: ordered,
+                fallback: draftHarnessId
+            )
+            if preferred != draftHarnessId {
+                draftHarnessId = preferred
+                draftModel = nil
+                draftThinkingLevel = nil
+            }
+        }
+        if let activeEntry = ordered.first(where: { $0.harnessId == draftHarnessId }) {
+            let validModelIds = Set(activeEntry.models.map(\.id))
+            if let currentModel = draftModel, !validModelIds.isEmpty, !validModelIds.contains(currentModel) {
+                draftModel = KotoHarnessModelSelectionPolicy.effectiveModelId(for: activeEntry)
+            } else if draftModel == nil {
+                draftModel = KotoHarnessModelSelectionPolicy.effectiveModelId(for: activeEntry)
+            }
+            let picker = composerModelPicker
+            if picker.showsThinkingPicker {
+                if let resolved = picker.activeThinkingLevel {
+                    draftThinkingLevel = resolved
+                }
+            } else {
+                draftThinkingLevel = nil
+            }
+        }
+    }
+
+    func selectComposerModel(_ modelId: String, harnessId: KotoHarnessId? = nil) {
+        if let session = selectedSession {
+            // Existing session is locked to its own Harness (ADR-0004)
+            let entries = store.harnessCatalog?.harnesses ?? []
+            let activeEntry = entries.first(where: { $0.harnessId == session.harnessId })
+            let targetModel = activeEntry?.models.first(where: { $0.id == modelId })
+            let nextThinking: String?
+            if let targetModel, !targetModel.supportedThinkingLevels.isEmpty {
+                let valid = Set(targetModel.supportedThinkingLevels.map(\.value))
+                if let cur = session.thinkingLevel, valid.contains(cur) {
+                    nextThinking = cur
+                } else {
+                    nextThinking = targetModel.defaultThinkingLevel ?? targetModel.supportedThinkingLevels.first?.value
+                }
+            } else {
+                nextThinking = nil
+            }
+            updateStrategy(model: modelId, thinkingLevel: nextThinking)
+            return
+        }
+
+        let targetHarness = harnessId ?? draftHarnessId
+        let entries = store.harnessCatalog?.harnesses ?? []
+        let targetEntry = entries.first(where: { $0.harnessId == targetHarness })
+        if let targetEntry, !(targetEntry.enabled && targetEntry.status == .ready) {
+            return
+        }
+
+        draftHarnessId = targetHarness
+        draftModel = modelId
+        if let targetModel = targetEntry?.models.first(where: { $0.id == modelId }),
+           !targetModel.supportedThinkingLevels.isEmpty {
+            let valid = Set(targetModel.supportedThinkingLevels.map(\.value))
+            if let cur = draftThinkingLevel, valid.contains(cur) {
+                draftThinkingLevel = cur
+            } else {
+                draftThinkingLevel = targetModel.defaultThinkingLevel ?? targetModel.supportedThinkingLevels.first?.value
+            }
+        } else {
+            draftThinkingLevel = nil
+        }
+
+        persistDraftPreferences(
+            projectId: effectiveDraftProjectId,
+            harnessId: draftHarnessId,
+            model: draftModel,
+            thinkingLevel: draftThinkingLevel,
+            runtimeMode: draftRuntimeMode,
+            interactionMode: draftInteractionMode
+        )
+    }
+
+    func selectComposerHarnessDefault(_ harnessId: KotoHarnessId) {
+        guard selectedSession == nil else { return }
+        let entries = store.harnessCatalog?.harnesses ?? []
+        guard let entry = entries.first(where: { $0.harnessId == harnessId }),
+              entry.enabled && entry.status == .ready else {
+            return
+        }
+        draftHarnessId = harnessId
+        draftModel = KotoHarnessModelSelectionPolicy.effectiveModelId(for: entry)
+        draftThinkingLevel = KotoHarnessModelSelectionPolicy.effectiveThinkingLevel(for: entry)
+        persistDraftPreferences(
+            projectId: effectiveDraftProjectId,
+            harnessId: draftHarnessId,
+            model: draftModel,
+            thinkingLevel: draftThinkingLevel,
+            runtimeMode: draftRuntimeMode,
+            interactionMode: draftInteractionMode
+        )
+    }
+
+    func selectComposerThinkingLevel(_ level: String) {
+        if selectedSession != nil {
+            updateStrategy(thinkingLevel: level)
+        } else {
+            draftThinkingLevel = level
+            UserDefaults.standard.set(level, forKey: Self.lastDraftThinkingLevelKey)
+        }
+    }
+
+    private func persistDraftPreferences(
+        projectId: String?,
+        harnessId: KotoHarnessId,
+        model: String?,
+        thinkingLevel: String?,
+        runtimeMode: KotoRuntimeMode,
+        interactionMode: KotoInteractionMode
+    ) {
+        if let projectId, !projectId.isEmpty {
+            UserDefaults.standard.set(projectId, forKey: Self.lastDraftProjectIdKey)
+        }
+        if let encodedHarness = Self.encodeEnum(harnessId) {
+            UserDefaults.standard.set(encodedHarness, forKey: Self.lastDraftHarnessIdKey)
+        }
+        if let model, !model.isEmpty {
+            UserDefaults.standard.set(model, forKey: Self.lastDraftModelKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.lastDraftModelKey)
+        }
+        if let thinkingLevel, !thinkingLevel.isEmpty {
+            UserDefaults.standard.set(thinkingLevel, forKey: Self.lastDraftThinkingLevelKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.lastDraftThinkingLevelKey)
+        }
+        if let encodedRuntime = Self.encodeEnum(runtimeMode) {
+            UserDefaults.standard.set(encodedRuntime, forKey: Self.lastDraftRuntimeModeKey)
+        }
+        if let encodedInteraction = Self.encodeEnum(interactionMode) {
+            UserDefaults.standard.set(encodedInteraction, forKey: Self.lastDraftInteractionModeKey)
+        }
+    }
+
+    private static func encodeEnum<T: Encodable>(_ value: T) -> String? {
+        guard let data = try? JSONEncoder().encode(value) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private static func decodeEnum<T: Decodable>(_ raw: String) -> T? {
+        guard let data = raw.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: data)
     }
 
     func respondToRuntimeRequest(
@@ -1186,10 +1457,14 @@ final class KotoMacWorkbenchModel {
     func selectDraftProject(_ projectId: String) {
         guard draftProjectId != projectId else { return }
         draftProjectId = projectId
+        UserDefaults.standard.set(projectId, forKey: Self.lastDraftProjectIdKey)
         draftSelectedWorktreeId = nil
         draftWorktreeBaseBranch = ""
         if !draftWorktreeCreateNewBranch {
             draftWorktreeBranch = ""
+        }
+        Task {
+            await loadGitContextForDraftProject()
         }
     }
 
@@ -1675,7 +1950,7 @@ final class KotoMacWorkbenchModel {
         }
     }
 
-    private func refreshBranches(forProjectId projectId: String) {
+    func refreshBranches(forProjectId projectId: String) {
         guard !store.isReadOnly else { return }
         Task {
             isLoadingBranches = true

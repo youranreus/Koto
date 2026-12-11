@@ -77,7 +77,7 @@ import {
 } from "./harness/stream-throttler.ts";
 import { extractAutoSessionTitle, formatDefaultSessionTitle } from "./session-title.ts";
 import type { MachineStore } from "./store.ts";
-import type { WorktreeManager } from "./worktree-manager.ts";
+import { generateAutoWorktreeBranch, type WorktreeManager } from "./worktree-manager.ts";
 
 export const DEFAULT_SESSION_IDLE_UNLOAD_MS = 20 * 60 * 1000; // 20 minutes per ADR-0004
 
@@ -544,12 +544,15 @@ export class SessionManager {
     readonly worktreeId?: string;
     readonly createWorktree?: SessionCreateParams["createWorktree"];
     readonly inheritWorktreeId?: string;
+    readonly prompt?: string;
+    readonly title?: string;
   }): Promise<{
     readonly cwd: string;
     readonly worktreeId?: string;
     readonly worktreePath?: string;
     readonly branch?: string;
     readonly createdWorktreeId?: string;
+    readonly createdWorktreeBranchWasNew?: boolean;
   }> {
     const { project } = options;
 
@@ -601,12 +604,30 @@ export class SessionManager {
           createKotoError("internal_error", "Worktree manager is not initialized", true),
         );
       }
-      const createdWt = await this.worktrees.createWorktree({
+      const explicitBranch = options.createWorktree.branch?.trim();
+      let resolvedBranch = explicitBranch && explicitBranch.length > 0 ? explicitBranch : undefined;
+      let resolvedCreateBranch = options.createWorktree.createBranch;
+      if (resolvedBranch === undefined) {
+        if (options.createWorktree.createBranch === false) {
+          throw new KotoTransportError(
+            createKotoError(
+              "invalid_request",
+              "Branch name is required when checking out an existing branch into a new Worktree",
+              false,
+            ),
+          );
+        }
+        resolvedBranch = generateAutoWorktreeBranch({
+          ...(options.prompt !== undefined ? { prompt: options.prompt } : {}),
+          ...(options.title !== undefined ? { title: options.title } : {}),
+        });
+        resolvedCreateBranch = true;
+      }
+
+      const { result: createdWt, createdBranch } = await this.worktrees.createWorktreeWithMeta({
         projectId: project.projectId,
-        branch: options.createWorktree.branch,
-        ...(options.createWorktree.createBranch !== undefined
-          ? { createBranch: options.createWorktree.createBranch }
-          : {}),
+        branch: resolvedBranch,
+        ...(resolvedCreateBranch !== undefined ? { createBranch: resolvedCreateBranch } : {}),
         ...(options.createWorktree.baseBranch !== undefined
           ? { baseBranch: options.createWorktree.baseBranch }
           : {}),
@@ -621,6 +642,7 @@ export class SessionManager {
         worktreePath: createdWt.worktree.path,
         branch: createdWt.worktree.branch,
         createdWorktreeId: createdWt.worktree.worktreeId,
+        createdWorktreeBranchWasNew: createdBranch !== undefined,
       };
     }
 
@@ -705,10 +727,14 @@ export class SessionManager {
       worktreeId,
       worktreePath,
       branch,
+      createdWorktreeId,
+      createdWorktreeBranchWasNew,
     } = await this.resolveSessionWorkspace({
       project,
       ...(params.worktreeId !== undefined ? { worktreeId: params.worktreeId } : {}),
       ...(params.createWorktree !== undefined ? { createWorktree: params.createWorktree } : {}),
+      ...(params.prompt !== undefined ? { prompt: params.prompt } : {}),
+      ...(params.title !== undefined ? { title: params.title } : {}),
     });
 
     const explicitTitle = params.title?.trim();
@@ -791,6 +817,21 @@ export class SessionManager {
       );
       if (failedUpdate.machineEvent !== undefined) {
         this.onMachineEvent(failedUpdate.machineEvent);
+      }
+      if (createdWorktreeId !== undefined && this.worktrees !== undefined) {
+        try {
+          await this.worktrees.removeWorktree(
+            {
+              worktreeId: createdWorktreeId,
+              force: true,
+              deleteBranch: createdWorktreeBranchWasNew === true,
+            },
+            undefined,
+            { excludeSessionId: session.sessionId },
+          );
+        } catch {
+          // Best-effort rollback of newly created worktree
+        }
       }
       throw new KotoTransportError(
         createKotoError(
@@ -934,11 +975,13 @@ export class SessionManager {
       worktreePath,
       branch,
       createdWorktreeId,
+      createdWorktreeBranchWasNew,
     } = await this.resolveSessionWorkspace({
       project,
       ...(params.worktreeId !== undefined ? { worktreeId: params.worktreeId } : {}),
       ...(params.createWorktree !== undefined ? { createWorktree: params.createWorktree } : {}),
       ...(inheritWorktreeId !== undefined ? { inheritWorktreeId } : {}),
+      ...(params.title !== undefined ? { title: params.title } : {}),
     });
 
     const sourceEvents = this.store.getRecentSessionEvents(sourceSession.sessionId, 200);
@@ -1042,7 +1085,15 @@ export class SessionManager {
       }
       if (createdWorktreeId !== undefined && this.worktrees !== undefined) {
         try {
-          await this.worktrees.removeWorktree({ worktreeId: createdWorktreeId, force: true });
+          await this.worktrees.removeWorktree(
+            {
+              worktreeId: createdWorktreeId,
+              force: true,
+              deleteBranch: createdWorktreeBranchWasNew === true,
+            },
+            undefined,
+            { excludeSessionId: session.sessionId },
+          );
         } catch {
           // Best-effort rollback of newly created worktree
         }

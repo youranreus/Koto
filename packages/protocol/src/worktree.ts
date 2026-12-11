@@ -78,7 +78,7 @@ export const worktreeListResultSchema = z.object({
 export type WorktreeListResult = z.infer<typeof worktreeListResultSchema>;
 
 export const sessionCreateWorktreeSpecSchema = z.object({
-  branch: nonEmptyString,
+  branch: nonEmptyString.optional(),
   createBranch: z.boolean().optional(),
   baseBranch: nonEmptyString.optional(),
   slug: nonEmptyString.optional(),
@@ -89,8 +89,14 @@ export type SessionCreateWorktreeSpec = z.infer<typeof sessionCreateWorktreeSpec
 export const worktreeCreateParamsSchema = z
   .object({
     projectId: nonEmptyString,
+    branch: nonEmptyString,
   })
-  .extend(sessionCreateWorktreeSpecSchema.shape);
+  .extend({
+    createBranch: sessionCreateWorktreeSpecSchema.shape.createBranch,
+    baseBranch: sessionCreateWorktreeSpecSchema.shape.baseBranch,
+    slug: sessionCreateWorktreeSpecSchema.shape.slug,
+    runSetupCommand: sessionCreateWorktreeSpecSchema.shape.runSetupCommand,
+  });
 export type WorktreeCreateParams = z.infer<typeof worktreeCreateParamsSchema>;
 
 export const worktreeCreateResultSchema = z.object({

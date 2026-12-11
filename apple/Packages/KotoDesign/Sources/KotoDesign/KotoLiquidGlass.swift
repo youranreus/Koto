@@ -14,10 +14,15 @@ public extension View {
             .glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
 
-    /// Applies native Liquid Glass to the bottom floating minimalist composer shell.
-    func kotoFloatingComposerGlass(cornerRadius: CGFloat = KotoDesignTokens.Radius.pill) -> some View {
-        self
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    /// Applies native Liquid Glass to the bottom floating minimalist composer shell,
+    /// with a 0.5pt hairline semantic border so the edge remains crisp in light mode.
+    func kotoFloatingComposerGlass(cornerRadius: CGFloat = KotoDesignTokens.Radius.xxl) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        return self
+            .glassEffect(.regular, in: shape)
+            .overlay(
+                shape.strokeBorder(KotoDesignTokens.Colors.borderSubtle.opacity(0.85), lineWidth: 0.5)
+            )
     }
 
     /// Applies interactive native Liquid Glass to a floating control group or status pill.

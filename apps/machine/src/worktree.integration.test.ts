@@ -348,4 +348,139 @@ describe("MachineDaemon Worktree RPC & CodingSession isolation integration", () 
       await client.close();
     }
   });
+
+  it("auto-generates a safe koto/<slug> branch when createWorktree.branch is omitted", async () => {
+    const baseDir = createTempDir("koto-wt-autobranch-");
+    const repoDir = join(baseDir, "project-repo");
+    initGitRepo(repoDir, "main");
+
+    const recordedAntigravity: HarnessCreateSessionInput[] = [];
+    const adapters = new Map<HarnessId, HarnessAdapter>([
+      ["antigravity", createRecordingHarnessAdapter("antigravity", recordedAntigravity)],
+    ]);
+
+    const daemon = new MachineDaemon({
+      baseDir,
+      port: 0,
+      shellCapturer: async () => ({ PATH: process.env.PATH ?? "/usr/bin:/bin" }),
+      harnessAdapters: adapters,
+    });
+    activeDaemons.push(daemon);
+    await daemon.start();
+
+    const client = await connectLoopback(daemon);
+    try {
+      const reg = projectRegisterResultSchema.parse(
+        await client.mux.request(
+          "project.register",
+          { rootPath: repoDir, name: "AutoBranchProject" },
+          { clientActionId: "reg-autobranch" },
+        ),
+      );
+
+      const created = sessionCreateResultSchema.parse(
+        await client.mux.request(
+          "session.create",
+          {
+            projectId: reg.project.projectId,
+            harnessId: "antigravity",
+            prompt: "Refactor composer two-layer card",
+            createWorktree: {
+              createBranch: true,
+              baseBranch: "main",
+            },
+          },
+          { clientActionId: "sess-autobranch", timeoutMs: WORKTREE_RPC_TIMEOUT_MS },
+        ),
+      );
+
+      expect(created.session.branch).toMatch(
+        /^koto\/refactor-composer-two-layer-card-[a-f0-9]{4}$/,
+      );
+      expect(created.session.worktreeId).toBeDefined();
+      const autoWorktreePath = created.session.worktreePath;
+      expect(autoWorktreePath).toBeDefined();
+      expect(autoWorktreePath !== undefined && existsSync(autoWorktreePath)).toBe(true);
+      expect(recordedAntigravity[0]?.cwd).toBe(autoWorktreePath);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("automatically rolls back newly created managed worktree and branch when harness session startup fails", async () => {
+    const baseDir = createTempDir("koto-wt-rollback-");
+    const repoDir = join(baseDir, "project-repo");
+    initGitRepo(repoDir, "main");
+
+    const failingAdapter: HarnessAdapter = {
+      ...createRecordingHarnessAdapter("codex", []),
+      async createSession() {
+        throw new Error("Simulated harness startup crash");
+      },
+    };
+    const adapters = new Map<HarnessId, HarnessAdapter>([["codex", failingAdapter]]);
+
+    const daemon = new MachineDaemon({
+      baseDir,
+      port: 0,
+      shellCapturer: async () => ({ PATH: process.env.PATH ?? "/usr/bin:/bin" }),
+      harnessAdapters: adapters,
+    });
+    activeDaemons.push(daemon);
+    await daemon.start();
+
+    const client = await connectLoopback(daemon);
+    try {
+      const reg = projectRegisterResultSchema.parse(
+        await client.mux.request(
+          "project.register",
+          { rootPath: repoDir, name: "RollbackProject" },
+          { clientActionId: "reg-rollback" },
+        ),
+      );
+
+      let createErr: unknown;
+      try {
+        await client.mux.request(
+          "session.create",
+          {
+            projectId: reg.project.projectId,
+            harnessId: "codex",
+            prompt: "Crash during startup",
+            createWorktree: {
+              createBranch: true,
+              baseBranch: "main",
+            },
+          },
+          { clientActionId: "sess-rollback", timeoutMs: WORKTREE_RPC_TIMEOUT_MS },
+        );
+      } catch (err) {
+        createErr = err;
+      }
+
+      expect(isKotoTransportError(createErr)).toBe(true);
+
+      // Managed worktree list must be empty (rolled back)
+      const wtList = worktreeListResultSchema.parse(
+        await client.mux.request("worktree.list", { projectId: reg.project.projectId }),
+      );
+      expect(wtList.worktrees).toHaveLength(0);
+
+      // Git worktree list must only contain the main repo
+      const gitWorktrees = execFileSync("git", ["worktree", "list", "--porcelain"], {
+        cwd: repoDir,
+        encoding: "utf8",
+      });
+      expect(gitWorktrees).not.toContain("crash-during-startup");
+
+      // Git branches must NOT retain the auto-created branch
+      const gitBranches = execFileSync("git", ["branch", "--list"], {
+        cwd: repoDir,
+        encoding: "utf8",
+      });
+      expect(gitBranches).not.toContain("koto/");
+    } finally {
+      await client.close();
+    }
+  });
 });

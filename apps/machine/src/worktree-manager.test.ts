@@ -6,7 +6,11 @@ import type { EventFrame } from "@koto/protocol";
 import { isKotoTransportError } from "@koto/transport";
 import { afterEach, describe, expect, it } from "vitest";
 import { MachineStore } from "./store.ts";
-import { sanitizeWorktreeSlug, WorktreeManager } from "./worktree-manager.ts";
+import {
+  generateAutoWorktreeBranch,
+  sanitizeWorktreeSlug,
+  WorktreeManager,
+} from "./worktree-manager.ts";
 
 const tempDirs: string[] = [];
 
@@ -42,6 +46,30 @@ describe("WorktreeManager on real Git repositories", () => {
   it("sanitizes branch names into safe slugs", () => {
     expect(sanitizeWorktreeSlug("feat/Worktree_Support#31")).toBe("feat-worktree-support-31");
     expect(sanitizeWorktreeSlug("///")).toBe("wt");
+  });
+
+  it("generates safe auto worktree branch names from prompt or timestamp", () => {
+    expect(
+      generateAutoWorktreeBranch({
+        prompt: "Fix Composer IME Enter handling\nSecond line ignored",
+        suffix: "ab12",
+      }),
+    ).toBe("koto/fix-composer-ime-enter-handling-ab12");
+
+    expect(
+      generateAutoWorktreeBranch({
+        prompt: "重构新建画布与上下文条",
+        now: new Date("2026-12-11T10:25:00.000Z"),
+        suffix: "cd34",
+      }),
+    ).toBe("koto/20261211-1025-cd34");
+
+    expect(
+      generateAutoWorktreeBranch({
+        now: new Date("2026-12-11T08:05:00.000Z"),
+        suffix: "ef56",
+      }),
+    ).toBe("koto/20261211-0805-ef56");
   });
 
   it("lists branches, creates managed worktrees under worktrees/<projectId>/<slug>, runs setup command, and enforces dirty-check removal", async () => {
