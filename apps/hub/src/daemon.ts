@@ -483,9 +483,23 @@ export class HubDaemon {
       });
 
       this.httpServer = createHttpServer((req, res) => {
-        const task = this.handleHttpRequest(req, res).finally(() => {
-          this.inFlightRequests.delete(task);
-        });
+        const task = this.handleHttpRequest(req, res)
+          .catch(() => {
+            try {
+              if (!res.headersSent && !res.writableEnded && !res.destroyed) {
+                this.sendJson(res, 500, {
+                  error: createKotoError("internal_error", "Internal server error", true),
+                });
+              } else if (!res.writableEnded && !res.destroyed) {
+                res.end();
+              }
+            } catch {
+              // Socket already closed/aborted; ignore secondary write error
+            }
+          })
+          .finally(() => {
+            this.inFlightRequests.delete(task);
+          });
         this.inFlightRequests.add(task);
       });
 
@@ -787,59 +801,77 @@ export class HubDaemon {
   }
 
   private async handleAttachmentsHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    if (
-      this.store === null ||
-      this.attachmentManager === null ||
-      this.status === "draining" ||
-      this.status === "offline"
-    ) {
-      this.sendJson(
-        res,
-        503,
-        attachmentErrorResponseSchema.parse({
-          error: createKotoError(
-            "internal_error",
-            "Hub is not accepting attachment requests",
-            true,
-            {
-              reason: "hub_unavailable",
-            },
-          ),
-        }),
-      );
-      return;
+    try {
+      if (
+        this.store === null ||
+        this.attachmentManager === null ||
+        this.status === "draining" ||
+        this.status === "offline"
+      ) {
+        this.sendJson(
+          res,
+          503,
+          attachmentErrorResponseSchema.parse({
+            error: createKotoError(
+              "internal_error",
+              "Hub is not accepting attachment requests",
+              true,
+              {
+                reason: "hub_unavailable",
+              },
+            ),
+          }),
+        );
+        return;
+      }
+
+      const authHeader = req.headers.authorization;
+      const rawAuth = Array.isArray(authHeader) ? authHeader[0] : authHeader;
+      const bearerMatch =
+        typeof rawAuth === "string" ? /^Bearer\s+(.+)$/i.exec(rawAuth.trim()) : null;
+      const token = bearerMatch?.[1]?.trim();
+
+      if (token === undefined || token.length === 0) {
+        this.sendJson(
+          res,
+          401,
+          attachmentErrorResponseSchema.parse({
+            error: createKotoError("unauthorized", "Missing Bearer device credential", false),
+          }),
+        );
+        return;
+      }
+
+      const device = this.store.verifyDeviceCredential(token);
+      if (device === null) {
+        this.sendJson(
+          res,
+          401,
+          attachmentErrorResponseSchema.parse({
+            error: createKotoError("unauthorized", "Invalid or revoked device credential", false),
+          }),
+        );
+        return;
+      }
+
+      await this.attachmentManager.handleHttpRequest(req, res, device);
+    } catch {
+      try {
+        if (!res.headersSent && !res.writableEnded && !res.destroyed) {
+          this.sendJson(
+            res,
+            500,
+            attachmentErrorResponseSchema.parse({
+              error: createKotoError("internal_error", "Internal server error", true),
+            }),
+          );
+        } else if (!res.writableEnded && !res.destroyed) {
+          res.end();
+        }
+      } catch {
+        // Socket already closed/aborted; ignore secondary write error
+      }
     }
-
-    const authHeader = req.headers.authorization;
-    const rawAuth = Array.isArray(authHeader) ? authHeader[0] : authHeader;
-    const bearerMatch =
-      typeof rawAuth === "string" ? /^Bearer\s+(.+)$/i.exec(rawAuth.trim()) : null;
-    const token = bearerMatch?.[1]?.trim();
-
-    if (token === undefined || token.length === 0) {
-      this.sendJson(
-        res,
-        401,
-        attachmentErrorResponseSchema.parse({
-          error: createKotoError("unauthorized", "Missing Bearer device credential", false),
-        }),
-      );
-      return;
-    }
-
-    const device = this.store.verifyDeviceCredential(token);
-    if (device === null) {
-      this.sendJson(
-        res,
-        401,
-        attachmentErrorResponseSchema.parse({
-          error: createKotoError("unauthorized", "Invalid or revoked device credential", false),
-        }),
-      );
-      return;
-    }
-
-    await this.attachmentManager.handleHttpRequest(req, res, device);
   }
 
   private handleHealthz(req: IncomingMessage, res: ServerResponse): void {
@@ -869,7 +901,7 @@ export class HubDaemon {
     payload: unknown,
     extraHeaders?: Record<string, string>,
   ): void {
-    if (res.writableEnded) {
+    if (res.headersSent || res.writableEnded || res.destroyed) {
       return;
     }
     const body = JSON.stringify(payload);
@@ -1442,7 +1474,9 @@ export class HubDaemon {
       case "hub.session.transcript": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(hubSessionTranscriptParamsSchema, req.params, req.method);
-        return this.store.getSessionTranscript(params) as unknown as JsonObject;
+        return this.store.getSessionTranscript(params, {
+          nowMs: this.now(),
+        }) as unknown as JsonObject;
       }
 
       case "hub.session.diff_summary": {

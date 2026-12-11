@@ -161,6 +161,7 @@ public actor KotoAttachmentClient {
     private var configuredHubEndpoint: KotoHubAttachmentEndpoint?
     private var hasExplicitHubEndpointOverride = false
     private var configuredLocalMachineId: String?
+    private var lastKnownLocalMachineId: String?
     private var memoryCache: [String: Data] = [:]
     private let maxMemoryEntries: Int
 
@@ -174,7 +175,9 @@ public actor KotoAttachmentClient {
     ) {
         self.discoveryReader = discoveryReader
         self.hubEndpointProvider = hubEndpointProvider
-        self.configuredLocalMachineId = localMachineId
+        let normalizedLocalId = Self.normalizedMachineId(localMachineId)
+        self.configuredLocalMachineId = normalizedLocalId
+        self.lastKnownLocalMachineId = normalizedLocalId
         self.transport = transport
         self.cacheDirectory = cacheDirectory
         self.maxMemoryEntries = max(1, maxMemoryEntries)
@@ -195,23 +198,26 @@ public actor KotoAttachmentClient {
     }
 
     public func setLocalMachineId(_ machineId: String?) {
-        self.configuredLocalMachineId = machineId
+        let normalized = Self.normalizedMachineId(machineId)
+        self.configuredLocalMachineId = normalized
+        if let normalized {
+            self.lastKnownLocalMachineId = normalized
+        }
     }
 
     public func resolveRoute(
         for target: KotoAttachmentTarget,
         localMachineId overrideLocalMachineId: String? = nil
-    ) -> KotoAttachmentRoute {
+    ) throws -> KotoAttachmentRoute {
         switch target {
         case .localMachine:
             return .localLoopback
         case .hub, .mindSession:
             return .hub
         case .codingSession(let machineId):
-            let effectiveLocalId =
-                overrideLocalMachineId
-                ?? configuredLocalMachineId
-                ?? (try? discoveryReader.readEndpoint().discovery.machineId)
+            let effectiveLocalId = try resolveKnownLocalMachineId(
+                overrideLocalMachineId: overrideLocalMachineId
+            )
             if let effectiveLocalId, effectiveLocalId == machineId {
                 return .localLoopback
             }
@@ -268,7 +274,7 @@ public actor KotoAttachmentClient {
             try Self.validateAttachmentId(attachmentId)
         }
 
-        let route = resolveRoute(for: target)
+        let route = try resolveRoute(for: target)
         let (url, bearerToken) = try resolveEndpointAndToken(route: route, path: "/api/v1/attachments")
 
         var request = URLRequest(url: url)
@@ -316,7 +322,7 @@ public actor KotoAttachmentClient {
             )
         }
 
-        let route = resolveRoute(for: target)
+        let route = try resolveRoute(for: target)
         let (url, bearerToken) = try resolveEndpointAndToken(
             route: route,
             path: "/api/v1/attachments/\(encodedId)"
@@ -358,6 +364,37 @@ public actor KotoAttachmentClient {
 
     // MARK: - Private
 
+    private func resolveKnownLocalMachineId(
+        overrideLocalMachineId: String?
+    ) throws -> String? {
+        if let overrideId = Self.normalizedMachineId(overrideLocalMachineId) {
+            lastKnownLocalMachineId = overrideId
+            return overrideId
+        }
+        if let configuredId = Self.normalizedMachineId(configuredLocalMachineId) {
+            lastKnownLocalMachineId = configuredId
+            return configuredId
+        }
+        if let cachedId = lastKnownLocalMachineId {
+            return cachedId
+        }
+        do {
+            let endpoint = try discoveryReader.readEndpoint()
+            let discoveredId = Self.normalizedMachineId(endpoint.discovery.machineId)
+            if let discoveredId {
+                lastKnownLocalMachineId = discoveredId
+            }
+            return discoveredId
+        } catch KotoCoreError.discoveryNotFound {
+            // No local daemon.json exists on this host (e.g., iOS or remote-only client) -> safe to route via Hub.
+            return nil
+        } catch {
+            // Non-missing-file discovery failure (e.g., corrupt daemon.json, permission error, or
+            // unexpected local error) MUST NOT silently fall back to Hub (ADR-0001 / ADR-0008).
+            throw error
+        }
+    }
+
     private func resolveEndpointAndToken(
         route: KotoAttachmentRoute,
         path: String
@@ -365,6 +402,9 @@ public actor KotoAttachmentClient {
         switch route {
         case .localLoopback:
             let endpoint = try discoveryReader.readEndpoint()
+            if let discoveredId = Self.normalizedMachineId(endpoint.discovery.machineId) {
+                lastKnownLocalMachineId = discoveredId
+            }
             let url = try loopbackHTTPURL(endpoint: endpoint, path: path)
             return (url, endpoint.discovery.loopbackToken)
         case .hub:
@@ -483,6 +523,13 @@ public actor KotoAttachmentClient {
                 )
             )
         }
+    }
+
+    private static func normalizedMachineId(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
     }
 
     private static func sourceRawValue(_ source: KotoAttachmentSource) -> String {

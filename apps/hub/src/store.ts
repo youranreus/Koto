@@ -144,6 +144,7 @@ export interface CreateHubAttachmentInput {
   readonly uploadedByDeviceId?: string;
   readonly createdAtMs: number;
   readonly expiresAtMs: number;
+  readonly forceRestore?: boolean;
 }
 
 interface HubAttachmentRow {
@@ -2136,8 +2137,12 @@ export class HubStore {
     });
   }
 
-  getSessionTranscript(params: HubSessionTranscriptParams): HubSessionTranscriptResult {
+  getSessionTranscript(
+    params: HubSessionTranscriptParams,
+    options?: { readonly nowMs?: number },
+  ): HubSessionTranscriptResult {
     this.assertOpen();
+    const nowMs = options?.nowMs ?? Date.now();
     const session = this.getSession(params.sessionId);
     const machineId = params.machineId ?? session?.machineId;
     if (machineId === undefined) {
@@ -2184,9 +2189,46 @@ export class HubStore {
       )
       .all(...sqlParams, limit, offset) as unknown as TranscriptEventRow[];
 
-    const entries: HubTranscriptEntry[] = rows.map((row) => {
-      const parsedPayload = JSON.parse(row.payload_json) as JsonObject;
-      const hydratedPayload = this.hydrateTranscriptPayload(row.event, parsedPayload);
+    const parsedRows = rows.map((row) => ({
+      row,
+      payload: JSON.parse(row.payload_json) as JsonObject,
+    }));
+
+    const attachmentIds = new Set<string>();
+    const parsedAttachmentsByRow = new Map<number, AttachmentMetadata[]>();
+    for (let i = 0; i < parsedRows.length; i += 1) {
+      const item = parsedRows[i];
+      if (
+        item === undefined ||
+        item.row.event !== "session.user_message" ||
+        !Array.isArray(item.payload.attachments)
+      ) {
+        continue;
+      }
+      const validAttachments: AttachmentMetadata[] = [];
+      for (const rawAtt of item.payload.attachments) {
+        const res = attachmentMetadataSchema.safeParse(rawAtt);
+        if (res.success) {
+          validAttachments.push(res.data);
+          attachmentIds.add(res.data.attachmentId);
+        }
+      }
+      if (validAttachments.length > 0) {
+        parsedAttachmentsByRow.set(i, validAttachments);
+      }
+    }
+
+    const latestAttachments =
+      attachmentIds.size > 0
+        ? this.getAttachmentsByIds([...attachmentIds])
+        : new Map<string, StoredHubAttachmentRecord>();
+
+    const entries: HubTranscriptEntry[] = parsedRows.map(({ row, payload }, index) => {
+      const parsedAttachments = parsedAttachmentsByRow.get(index);
+      const hydratedPayload =
+        parsedAttachments !== undefined
+          ? this.hydrateTranscriptPayload(payload, parsedAttachments, latestAttachments, nowMs)
+          : payload;
       return {
         sessionId: row.session_id,
         machineId: row.machine_id,
@@ -2897,7 +2939,12 @@ export class HubStore {
           );
         }
 
-        if (existingRow.status === "available") {
+        if (
+          existingRow.status === "available" &&
+          input.createdAtMs < existingRow.expires_at_ms &&
+          existingRow.storage_path !== null &&
+          input.forceRestore !== true
+        ) {
           this.db
             .prepare(
               `UPDATE attachments
@@ -2914,7 +2961,7 @@ export class HubStore {
           };
         }
 
-        // Previously expired blob re-uploaded with matching SHA-256 -> restore availability
+        // Previously expired, lazily past-TTL, or missing-blob attachment re-uploaded with matching SHA-256 -> restore & refresh TTL
         this.db
           .prepare(
             `UPDATE attachments
@@ -3018,13 +3065,17 @@ export class HubStore {
       return map;
     }
     const uniqueIds = [...new Set(ids)];
-    const placeholders = uniqueIds.map(() => "?").join(", ");
-    const rows = this.db
-      .prepare(`SELECT * FROM attachments WHERE attachment_id IN (${placeholders})`)
-      .all(...uniqueIds) as unknown as HubAttachmentRow[];
-    for (const row of rows) {
-      const record = this.rowToStoredHubAttachment(row);
-      map.set(record.metadata.attachmentId, record);
+    const chunkSize = 500;
+    for (let offset = 0; offset < uniqueIds.length; offset += chunkSize) {
+      const chunk = uniqueIds.slice(offset, offset + chunkSize);
+      const placeholders = chunk.map(() => "?").join(", ");
+      const rows = this.db
+        .prepare(`SELECT * FROM attachments WHERE attachment_id IN (${placeholders})`)
+        .all(...chunk) as unknown as HubAttachmentRow[];
+      for (const row of rows) {
+        const record = this.rowToStoredHubAttachment(row);
+        map.set(record.metadata.attachmentId, record);
+      }
     }
     return map;
   }
@@ -3112,24 +3163,25 @@ export class HubStore {
     return this.getAttachment(attachmentId);
   }
 
-  private hydrateTranscriptPayload(event: string, payload: JsonObject): JsonObject {
-    if (event !== "session.user_message" || !Array.isArray(payload.attachments)) {
-      return payload;
-    }
-    const parsed: AttachmentMetadata[] = [];
-    for (const item of payload.attachments) {
-      const res = attachmentMetadataSchema.safeParse(item);
-      if (res.success) {
-        parsed.push(res.data);
-      }
-    }
-    if (parsed.length === 0) {
-      return payload;
-    }
-    const latestMap = this.getAttachmentsByIds(parsed.map((a) => a.attachmentId));
-    const hydrated = parsed.map((item) => {
+  private hydrateTranscriptPayload(
+    payload: JsonObject,
+    parsedAttachments: readonly AttachmentMetadata[],
+    latestMap: ReadonlyMap<string, StoredHubAttachmentRecord>,
+    nowMs: number,
+  ): JsonObject {
+    const hydrated = parsedAttachments.map((item) => {
       const latest = latestMap.get(item.attachmentId);
-      return latest !== undefined ? latest.metadata : item;
+      if (latest === undefined) {
+        return item;
+      }
+      if (latest.metadata.status === "available" && nowMs >= latest.expiresAtMs) {
+        return {
+          ...latest.metadata,
+          status: "expired" as const,
+          expiredAt: latest.metadata.expiredAt ?? latest.metadata.expiresAt,
+        };
+      }
+      return latest.metadata;
     });
     return {
       ...payload,

@@ -131,6 +131,7 @@ public final class KotoStore {
     @ObservationIgnored private let router: ConnectionRouter?
     @ObservationIgnored private let cache: KotoCacheDatabase?
     @ObservationIgnored private let attachmentClient: KotoAttachmentClient
+    @ObservationIgnored private var lastKnownLocalMachineId: String?
     @ObservationIgnored private var ephemeralBatcher: EphemeralStreamBatcher?
     @ObservationIgnored private var routerEventsTask: Task<Void, Never>?
     @ObservationIgnored private var machineConfigTask: Task<Void, Never>?
@@ -148,10 +149,14 @@ public final class KotoStore {
     ) {
         self.router = router
         self.cache = cache
-        self.attachmentClient = attachmentClient ?? KotoAttachmentClient()
 
         // Hydrate immediately from GRDB cache for zero-latency cold start
-        if let cache, let hydrated = try? cache.loadHydrationState() {
+        let hydrated = try? cache?.loadHydrationState()
+        let hydratedLocalMachineId = hydrated?.machine?.machineId
+        self.lastKnownLocalMachineId = hydratedLocalMachineId
+        self.attachmentClient = attachmentClient ?? KotoAttachmentClient(localMachineId: hydratedLocalMachineId)
+
+        if let hydrated {
             self.epochId = hydrated.epochId
             self.lastMachineSeq = hydrated.lastMachineSeq
             self.machine = hydrated.machine
@@ -168,6 +173,10 @@ public final class KotoStore {
             self.sessionDetailsById = hydrated.sessionDetails
             self.composerDrafts = hydrated.composerDrafts
             rebuildPendingRuntimeRequestsIndex()
+        }
+
+        if attachmentClient != nil, let hydratedLocalMachineId {
+            observeLocalMachineId(hydratedLocalMachineId)
         }
 
         self.ephemeralBatcher = EphemeralStreamBatcher(flushInterval: ephemeralFlushInterval) { [weak self] batch in
@@ -590,12 +599,14 @@ public final class KotoStore {
         target: KotoAttachmentTarget = .localMachine,
         attachmentId: String? = nil
     ) async throws -> KotoAttachmentMetadata {
-        if let localId = machine?.machineId {
-            await attachmentClient.setLocalMachineId(localId)
+        let effectiveLocalId = machine?.machineId ?? lastKnownLocalMachineId
+        if let effectiveLocalId {
+            lastKnownLocalMachineId = effectiveLocalId
+            await attachmentClient.setLocalMachineId(effectiveLocalId)
         }
-        let route = await attachmentClient.resolveRoute(
+        let route = try await attachmentClient.resolveRoute(
             for: target,
-            localMachineId: machine?.machineId
+            localMachineId: effectiveLocalId
         )
         if route == .localLoopback {
             _ = try requireWritableRouter()
@@ -620,12 +631,14 @@ public final class KotoStore {
         if let cached = await attachmentClient.cachedData(for: attachment.attachmentId) {
             return .available(data: cached, contentType: attachment.mimeType)
         }
-        if let localId = machine?.machineId {
-            await attachmentClient.setLocalMachineId(localId)
+        let effectiveLocalId = machine?.machineId ?? lastKnownLocalMachineId
+        if let effectiveLocalId {
+            lastKnownLocalMachineId = effectiveLocalId
+            await attachmentClient.setLocalMachineId(effectiveLocalId)
         }
-        let route = await attachmentClient.resolveRoute(
+        let route = try await attachmentClient.resolveRoute(
             for: target,
-            localMachineId: machine?.machineId
+            localMachineId: effectiveLocalId
         )
         if route == .localLoopback, isReadOnly {
             throw KotoCoreError.readOnlyDisconnected
@@ -645,6 +658,17 @@ public final class KotoStore {
 
     public func cachedAttachmentData(for attachmentId: String) async -> Data? {
         await attachmentClient.cachedData(for: attachmentId)
+    }
+
+    private func observeLocalMachineId(_ machineId: String?) {
+        guard let trimmed = machineId?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return
+        }
+        lastKnownLocalMachineId = trimmed
+        let client = attachmentClient
+        Task {
+            await client.setLocalMachineId(trimmed)
+        }
     }
 
     private func markAttachmentExpiredInMemory(
@@ -1153,6 +1177,7 @@ public final class KotoStore {
         epochId = snapshot.epochId
         lastMachineSeq = snapshot.machineSeq
         machine = snapshot.machine
+        observeLocalMachineId(snapshot.machine.machineId)
 
         var nextProjects: [String: KotoProject] = [:]
         for project in snapshot.projects {
@@ -1252,6 +1277,7 @@ public final class KotoStore {
         case .machineStatusChanged:
             if let payload = try? KotoJSONCodec.decode(KotoMachineStatusChangedPayload.self, from: frame.payload) {
                 machine = payload.machine
+                observeLocalMachineId(payload.machine.machineId)
             }
         case .harnessCatalogUpdated:
             if let payload = try? KotoJSONCodec.decode(KotoHarnessCatalogUpdatedPayload.self, from: frame.payload) {
@@ -1522,6 +1548,12 @@ public final class KotoStore {
 
     private func handleConnected(_ info: ConnectedMachineInfo) async {
         guard let router else { return }
+
+        let trimmedMachineId = info.machineId.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedMachineId.isEmpty {
+            lastKnownLocalMachineId = trimmedMachineId
+            await attachmentClient.setLocalMachineId(trimmedMachineId)
+        }
 
         if let existingEpoch = epochId, existingEpoch != info.epochId {
             markAllSessionDetailsStaleLocally()

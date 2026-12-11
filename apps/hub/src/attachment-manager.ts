@@ -118,12 +118,87 @@ function sanitizeFilename(raw: string | undefined, mimeType: string): string {
   return "attachment.bin";
 }
 
+const VALID_MIME_TYPE_PATTERN = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/;
+const UNSAFE_INLINE_MIME_TYPES = new Set([
+  "text/html",
+  "application/xhtml+xml",
+  "image/svg+xml",
+  "text/javascript",
+  "application/javascript",
+  "application/x-javascript",
+  "text/ecmascript",
+  "application/ecmascript",
+  "text/xml",
+  "application/xml",
+  "application/x-shockwave-flash",
+  "text/xsl",
+  "application/xslt+xml",
+]);
+
+function stripControlChars(value: string): string {
+  let out = "";
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0x20 && code !== 0x7f) {
+      out += value[i];
+    }
+  }
+  return out;
+}
+
 function normalizeMimeType(raw: string | undefined): string {
   if (raw === undefined) {
     return "application/octet-stream";
   }
-  const base = raw.split(";")[0]?.trim().toLowerCase() ?? "";
-  return base.length > 0 ? base : "application/octet-stream";
+  const withoutControls = stripControlChars(raw);
+  const base = withoutControls.split(";")[0]?.trim().toLowerCase() ?? "";
+  return VALID_MIME_TYPE_PATTERN.test(base) ? base : "application/octet-stream";
+}
+
+function dispositionForMimeType(mimeType: string): "inline" | "attachment" {
+  const normalized = normalizeMimeType(mimeType);
+  if (
+    UNSAFE_INLINE_MIME_TYPES.has(normalized) ||
+    normalized.endsWith("+xml") ||
+    normalized.endsWith("+html")
+  ) {
+    return "attachment";
+  }
+  return "inline";
+}
+
+function toAsciiFallbackFilename(filename: string): string {
+  let ascii = "";
+  for (let i = 0; i < filename.length; i += 1) {
+    const code = filename.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      continue;
+    }
+    const ch = filename[i] ?? "";
+    if (code > 0x7e || ch === '"' || ch === "\\" || ch === ";") {
+      ascii += "_";
+    } else {
+      ascii += ch;
+    }
+  }
+  const trimmed = ascii.trim();
+  if (trimmed.length === 0 || /^_+$/.test(trimmed)) {
+    return "attachment";
+  }
+  return trimmed;
+}
+
+function encodeRfc5987ValueChars(value: string): string {
+  return encodeURIComponent(value).replaceAll(
+    /[!'()*]/g,
+    (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+}
+
+function formatContentDisposition(disposition: "inline" | "attachment", filename: string): string {
+  const asciiFallback = toAsciiFallbackFilename(filename);
+  const encodedUtf8 = encodeRfc5987ValueChars(filename);
+  return `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${encodedUtf8}`;
 }
 
 function inferAttachmentKind(mimeType: string, filename: string): AttachmentKind {
@@ -336,7 +411,7 @@ async function readRequestBody(req: IncomingMessage, maxBytes: number): Promise<
 }
 
 function sendJson(res: ServerResponse, statusCode: number, body: unknown): void {
-  if (res.writableEnded) {
+  if (res.headersSent || res.writableEnded || res.destroyed) {
     return;
   }
   const encoded = Buffer.from(JSON.stringify(body), "utf8");
@@ -344,6 +419,7 @@ function sendJson(res: ServerResponse, statusCode: number, body: unknown): void 
     "Content-Type": "application/json; charset=utf-8",
     "Content-Length": String(encoded.length),
     "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
   });
   res.end(encoded);
 }
@@ -513,6 +589,7 @@ export class HubAttachmentManager {
 
     // Check idempotency / conflict BEFORE touching disk
     const existing = this.store.getAttachment(attachmentId);
+    let forceRestore = false;
     if (existing !== undefined) {
       if (existing.metadata.sha256 !== sha256) {
         throw new KotoTransportError(
@@ -529,12 +606,14 @@ export class HubAttachmentManager {
       }
       if (
         existing.metadata.status === "available" &&
+        nowMs < existing.expiresAtMs &&
         existing.storagePath !== null &&
         existsSync(existing.storagePath)
       ) {
         const touched = this.store.touchAttachmentAccess(attachmentId, nowMs) ?? existing;
         return { metadata: touched.metadata, created: false };
       }
+      forceRestore = true;
     }
 
     writeBlobAtomic(storagePath, input.data, this.storageDir);
@@ -554,6 +633,7 @@ export class HubAttachmentManager {
         : {}),
       createdAtMs: nowMs,
       expiresAtMs: nowMs + this.ttlMs,
+      ...(forceRestore ? { forceRestore: true } : {}),
     });
 
     this.enforceRetention(nowMs, { protectAttachmentIds: [attachmentId] });
@@ -666,10 +746,16 @@ export class HubAttachmentManager {
         );
         return;
       }
+      if (req.destroyed || res.destroyed || res.writableEnded) {
+        return;
+      }
       throw err;
     }
 
     const contentTypeHeader = headerValue(req, "content-type") ?? "";
+    const rawIdHeader = headerValue(req, "x-koto-attachment-id")?.trim();
+    const headerAttachmentId =
+      rawIdHeader !== undefined && rawIdHeader.length > 0 ? rawIdHeader : undefined;
     let fileBytes: Buffer;
     let filename: string | undefined;
     let mimeType: string | undefined;
@@ -696,7 +782,7 @@ export class HubAttachmentManager {
       filename = parsed.filename;
       mimeType = parsed.mimeType;
       sourceRaw = parsed.source;
-      attachmentId = parsed.attachmentId ?? headerValue(req, "x-koto-attachment-id")?.trim();
+      attachmentId = parsed.attachmentId ?? headerAttachmentId;
     } else {
       fileBytes = rawBody;
       const encodedName = headerValue(req, "x-koto-filename");
@@ -711,10 +797,7 @@ export class HubAttachmentManager {
       }
       mimeType = contentTypeHeader || undefined;
       sourceRaw = headerValue(req, "x-koto-attachment-source");
-      const rawIdHeader = headerValue(req, "x-koto-attachment-id")?.trim();
-      if (rawIdHeader !== undefined && rawIdHeader.length > 0) {
-        attachmentId = rawIdHeader;
-      }
+      attachmentId = headerAttachmentId;
     }
 
     const parsedSource = sourceRaw ? attachmentSourceSchema.safeParse(sourceRaw) : undefined;
@@ -797,31 +880,7 @@ export class HubAttachmentManager {
     const nowMs = this.now();
     if (this.isRecordExpiredOrMissing(record, nowMs)) {
       const expired = this.expireRecord(record, nowMs);
-      if (headOnly) {
-        res.writeHead(410, {
-          "Cache-Control": "no-store",
-          "X-Koto-Attachment-Id": expired.metadata.attachmentId,
-          "X-Koto-Attachment-Status": "expired",
-        });
-        res.end();
-        return;
-      }
-      sendJson(
-        res,
-        410,
-        attachmentErrorResponseSchema.parse({
-          error: createKotoError(
-            "not_found",
-            `Attachment "${attachmentId}" has expired and its Hub blob was reclaimed`,
-            false,
-            {
-              reason: "attachment_expired",
-              attachmentId,
-            },
-          ),
-          attachment: expired.metadata,
-        }),
-      );
+      this.sendExpiredResponse(attachmentId, headOnly, expired, res);
       return;
     }
 
@@ -829,11 +888,13 @@ export class HubAttachmentManager {
       ? record
       : (this.store.touchAttachmentAccess(attachmentId, nowMs) ?? record);
 
-    const safeDispositionName = touched.metadata.filename.replaceAll(/["\\]/g, "_");
+    const safeMimeType = normalizeMimeType(touched.metadata.mimeType);
+    const disposition = dispositionForMimeType(safeMimeType);
     const responseHeaders: Record<string, string> = {
-      "Content-Type": touched.metadata.mimeType,
+      "Content-Type": safeMimeType,
       "Content-Length": String(touched.metadata.sizeBytes),
-      "Content-Disposition": `inline; filename="${safeDispositionName}"`,
+      "Content-Disposition": formatContentDisposition(disposition, touched.metadata.filename),
+      "X-Content-Type-Options": "nosniff",
       ETag: `"${touched.metadata.sha256}"`,
       "X-Koto-Attachment-Id": touched.metadata.attachmentId,
       "X-Koto-Filename": encodeURIComponent(touched.metadata.filename),
@@ -851,10 +912,65 @@ export class HubAttachmentManager {
       return;
     }
 
-    const bytes = readFileSync(touched.storagePath as string);
+    if (touched.storagePath === null) {
+      const expired = this.expireRecord(touched, nowMs);
+      this.sendExpiredResponse(attachmentId, headOnly, expired, res);
+      return;
+    }
+
+    let bytes: Buffer;
+    try {
+      bytes = readFileSync(touched.storagePath);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if (code === "ENOENT") {
+        const expired = this.expireRecord(touched, nowMs);
+        this.sendExpiredResponse(attachmentId, headOnly, expired, res);
+        return;
+      }
+      throw err;
+    }
+
     responseHeaders["Content-Length"] = String(bytes.length);
     res.writeHead(200, responseHeaders);
     res.end(bytes);
+  }
+
+  private sendExpiredResponse(
+    attachmentId: string,
+    headOnly: boolean,
+    expired: StoredHubAttachmentRecord,
+    res: ServerResponse,
+  ): void {
+    if (headOnly) {
+      if (res.headersSent || res.writableEnded || res.destroyed) {
+        return;
+      }
+      res.writeHead(410, {
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "X-Koto-Attachment-Id": expired.metadata.attachmentId,
+        "X-Koto-Attachment-Status": "expired",
+      });
+      res.end();
+      return;
+    }
+    sendJson(
+      res,
+      410,
+      attachmentErrorResponseSchema.parse({
+        error: createKotoError(
+          "not_found",
+          `Attachment "${attachmentId}" has expired and its Hub blob was reclaimed`,
+          false,
+          {
+            reason: "attachment_expired",
+            attachmentId,
+          },
+        ),
+        attachment: expired.metadata,
+      }),
+    );
   }
 
   private isRecordExpiredOrMissing(record: StoredHubAttachmentRecord, nowMs: number): boolean {

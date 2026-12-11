@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -13,7 +13,7 @@ import {
   type JsonObject,
 } from "@koto/protocol";
 import { type StreamMux, WssOutboundAdapter } from "@koto/transport";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { HubDaemon, type HubDaemonOptions } from "./daemon.ts";
 
 const tempDirs: string[] = [];
@@ -613,5 +613,407 @@ describe("koto-hub HTTP(S) Blob attachment store, auth, idempotency, 30-day TTL 
     });
     expect(getC.status).toBe(200);
     expect(await getC.text()).toBe("C".repeat(40));
+  });
+
+  it("handles TOCTOU ENOENT missing blob on disk gracefully with 410 Gone and converts unexpected HTTP handler errors to zero-fingerprint 500 without crashing Hub", async () => {
+    const { daemon, baseUrl, dataDir } = await startHub();
+    const client = await enrollDevice(daemon, baseUrl, "client", "macOS Client");
+
+    const uploadRes = await fetch(`${baseUrl}/api/v1/attachments`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${client.credential}`,
+        "Content-Type": "text/plain",
+        "X-Koto-Attachment-Id": "att-toctou-1",
+        "X-Koto-Filename": "race.txt",
+      },
+      body: "race payload",
+    });
+    expect(uploadRes.status).toBe(201);
+
+    const blobPath = join(dataDir, "attachments", "att-toctou-1.blob");
+    expect(existsSync(blobPath)).toBe(true);
+
+    // Simulate TOCTOU race: file exists during initial existsSync check, then disappears before readFileSync
+    const store = daemon.getStore();
+    const originalTouch = store.touchAttachmentAccess.bind(store);
+    const touchSpy = vi
+      .spyOn(store, "touchAttachmentAccess")
+      .mockImplementation((attachmentId, nowMs) => {
+        if (existsSync(blobPath)) {
+          unlinkSync(blobPath);
+        }
+        return originalTouch(attachmentId, nowMs);
+      });
+
+    const toctouRes = await fetch(`${baseUrl}/api/v1/attachments/att-toctou-1`, {
+      headers: { Authorization: `Bearer ${client.credential}` },
+    });
+    touchSpy.mockRestore();
+
+    expect(toctouRes.status).toBe(410);
+    const expiredBody = attachmentErrorResponseSchema.parse(await toctouRes.json());
+    expect(expiredBody.error.details?.reason).toBe("attachment_expired");
+    expect(expiredBody.attachment).toMatchObject({
+      attachmentId: "att-toctou-1",
+      filename: "race.txt",
+      status: "expired",
+    });
+    expect(expiredBody.attachment?.expiredAt).toBeDefined();
+
+    // Unexpected internal error in attachments HTTP handler returns zero-fingerprint 500 JSON without crashing Hub
+    const getSpy = vi.spyOn(store, "getAttachment").mockImplementationOnce(() => {
+      throw new Error("simulated sqlite disk I/O error with secret /var/private/hub.db");
+    });
+    const errRes = await fetch(`${baseUrl}/api/v1/attachments/att-toctou-1`, {
+      headers: { Authorization: `Bearer ${client.credential}` },
+    });
+    getSpy.mockRestore();
+
+    expect(errRes.status).toBe(500);
+    const errText = await errRes.text();
+    expect(errText).not.toContain("/var/private/hub.db");
+    const errBody = attachmentErrorResponseSchema.parse(JSON.parse(errText));
+    expect(errBody.error.code).toBe("internal_error");
+
+    // Hub remains healthy and continues serving requests
+    const healthRes = await fetch(`${baseUrl}/healthz`);
+    expect(healthRes.status).toBe(200);
+    expect(await healthRes.text()).toBe("ok");
+  });
+
+  it("downloads non-ASCII filenames via RFC 5987 Content-Disposition, hardens active MIME types against inline XSS, and treats blank multipart X-Koto-Attachment-Id as absent", async () => {
+    const { daemon, baseUrl } = await startHub();
+    const client = await enrollDevice(daemon, baseUrl, "client", "macOS Client");
+
+    // 1. Non-ASCII filename (截图.png) must download cleanly with ASCII fallback + RFC 5987 filename*
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const uploadPng = await fetch(`${baseUrl}/api/v1/attachments`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${client.credential}`,
+        "Content-Type": "image/png",
+        "X-Koto-Filename": encodeURIComponent("截图.png"),
+      },
+      body: pngBytes,
+    });
+    expect(uploadPng.status).toBe(201);
+    const pngMeta = attachmentUploadResponseSchema.parse(await uploadPng.json()).attachment;
+    expect(pngMeta.filename).toBe("截图.png");
+
+    const getPng = await fetch(`${baseUrl}/api/v1/attachments/${pngMeta.attachmentId}`, {
+      headers: { Authorization: `Bearer ${client.credential}` },
+    });
+    expect(getPng.status).toBe(200);
+    expect(getPng.headers.get("x-content-type-options")).toBe("nosniff");
+    const pngDisp = getPng.headers.get("content-disposition") ?? "";
+    expect(pngDisp).toMatch(
+      /^inline;\s*filename="[^"]+";\s*filename\*=UTF-8''%E6%88%AA%E5%9B%BE\.png$/i,
+    );
+    expect(Buffer.from(await getPng.arrayBuffer())).toEqual(pngBytes);
+
+    // 2. Active/scriptable MIME types (text/html, image/svg+xml) MUST get nosniff + Content-Disposition: attachment
+    for (const sample of [
+      { filename: "poc.html", mimeType: "text/html", body: "<script>alert(1)</script>" },
+      {
+        filename: "diagram.svg",
+        mimeType: "image/svg+xml",
+        body: '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>',
+      },
+    ]) {
+      const up = await fetch(`${baseUrl}/api/v1/attachments`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${client.credential}`,
+          "Content-Type": sample.mimeType,
+          "X-Koto-Filename": sample.filename,
+        },
+        body: sample.body,
+      });
+      expect(up.status).toBe(201);
+      const meta = attachmentUploadResponseSchema.parse(await up.json()).attachment;
+
+      const dl = await fetch(`${baseUrl}/api/v1/attachments/${meta.attachmentId}`, {
+        headers: { Authorization: `Bearer ${client.credential}` },
+      });
+      expect(dl.status).toBe(200);
+      expect(dl.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(dl.headers.get("content-disposition")).toMatch(/^attachment;/i);
+      expect(await dl.text()).toBe(sample.body);
+    }
+
+    // 3. Multipart upload with whitespace-only X-Koto-Attachment-Id header treats header as absent
+    const form = new FormData();
+    form.append("file", new Blob(["multipart-blank-id"], { type: "text/plain" }), "note.txt");
+    const blankHeaderRes = await fetch(`${baseUrl}/api/v1/attachments`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${client.credential}`,
+        "X-Koto-Attachment-Id": "   ",
+      },
+      body: form,
+    });
+    expect(blankHeaderRes.status).toBe(201);
+    const blankHeaderMeta = attachmentUploadResponseSchema.parse(
+      await blankHeaderRes.json(),
+    ).attachment;
+    expect(blankHeaderMeta.attachmentId.length).toBeGreaterThan(0);
+  });
+
+  it("refreshes TTL when re-uploading a lazily-expired attachment before hourly sweep and restores a missing blob on disk", async () => {
+    let fakeNowMs = Date.parse("2026-12-01T10:00:00.000Z");
+    const { daemon, baseUrl, dataDir } = await startHub({
+      now: () => fakeNowMs,
+    });
+    const machine = await enrollDevice(daemon, baseUrl, "machine", "Work Mac", "mach-reupload");
+
+    const attachmentId = "att-lazy-reupload-1";
+    const payload = Buffer.from("stable attachment bytes");
+
+    const initialRes = await fetch(`${baseUrl}/api/v1/attachments`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${machine.credential}`,
+        "Content-Type": "text/plain",
+        "X-Koto-Attachment-Id": attachmentId,
+        "X-Koto-Filename": "reupload.txt",
+      },
+      body: payload,
+    });
+    expect(initialRes.status).toBe(201);
+    const initialMeta = attachmentUploadResponseSchema.parse(await initialRes.json()).attachment;
+
+    // Advance clock past 30-day TTL WITHOUT calling enforceRetention()
+    fakeNowMs += ATTACHMENT_HUB_TTL_MS + 60_000;
+
+    // Re-upload same attachmentId + same bytes -> must refresh TTL & stay available
+    const reuploadRes = await fetch(`${baseUrl}/api/v1/attachments`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${machine.credential}`,
+        "Content-Type": "text/plain",
+        "X-Koto-Attachment-Id": attachmentId,
+        "X-Koto-Filename": "reupload.txt",
+      },
+      body: payload,
+    });
+    expect(reuploadRes.status).toBe(201);
+    const refreshedMeta = attachmentUploadResponseSchema.parse(await reuploadRes.json()).attachment;
+    expect(refreshedMeta.status).toBe("available");
+    expect(refreshedMeta.expiredAt).toBeUndefined();
+    expect(Date.parse(refreshedMeta.expiresAt)).toBeGreaterThan(Date.parse(initialMeta.expiresAt));
+    expect(Date.parse(refreshedMeta.expiresAt)).toBe(fakeNowMs + ATTACHMENT_HUB_TTL_MS);
+
+    // Subsequent GET must succeed (200 OK) rather than expiring immediately
+    const getAfterRefresh = await fetch(`${baseUrl}/api/v1/attachments/${attachmentId}`, {
+      headers: { Authorization: `Bearer ${machine.credential}` },
+    });
+    expect(getAfterRefresh.status).toBe(200);
+    expect(Buffer.from(await getAfterRefresh.arrayBuffer())).toEqual(payload);
+
+    // Also verify missing blob on disk within TTL is restored cleanly on re-upload
+    const blobPath = join(dataDir, "attachments", `${attachmentId}.blob`);
+    unlinkSync(blobPath);
+    expect(existsSync(blobPath)).toBe(false);
+
+    fakeNowMs += 5_000;
+    const restoreRes = await fetch(`${baseUrl}/api/v1/attachments`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${machine.credential}`,
+        "Content-Type": "text/plain",
+        "X-Koto-Attachment-Id": attachmentId,
+        "X-Koto-Filename": "reupload.txt",
+      },
+      body: payload,
+    });
+    expect(restoreRes.status).toBe(201);
+    expect(existsSync(blobPath)).toBe(true);
+
+    const getAfterRestore = await fetch(`${baseUrl}/api/v1/attachments/${attachmentId}`, {
+      headers: { Authorization: `Bearer ${machine.credential}` },
+    });
+    expect(getAfterRestore.status).toBe(200);
+    expect(Buffer.from(await getAfterRestore.arrayBuffer())).toEqual(payload);
+  });
+
+  it("projects lazily-expired attachments in hub.session.transcript before hourly sweep using a single batched lookup", async () => {
+    let fakeNowMs = Date.parse("2026-12-01T10:00:00.000Z");
+    const { daemon, baseUrl, wsUrl } = await startHub({
+      now: () => fakeNowMs,
+    });
+    const client = await enrollDevice(daemon, baseUrl, "client", "macOS Client");
+    const machine = await enrollDevice(daemon, baseUrl, "machine", "Work Mac", "mach-lazy-tx");
+
+    const upload1 = await fetch(`${baseUrl}/api/v1/attachments`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${machine.credential}`,
+        "Content-Type": "text/plain",
+        "X-Koto-Attachment-Id": "att-lazy-tx-1",
+        "X-Koto-Filename": "trace-1.txt",
+      },
+      body: "trace one content",
+    });
+    expect(upload1.status).toBe(201);
+    const meta1 = attachmentUploadResponseSchema.parse(await upload1.json()).attachment;
+
+    const upload2 = await fetch(`${baseUrl}/api/v1/attachments`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${machine.credential}`,
+        "Content-Type": "text/plain",
+        "X-Koto-Attachment-Id": "att-lazy-tx-2",
+        "X-Koto-Filename": "trace-2.txt",
+      },
+      body: "trace two content",
+    });
+    expect(upload2.status).toBe(201);
+    const meta2 = attachmentUploadResponseSchema.parse(await upload2.json()).attachment;
+
+    const { mux: machineMux } = await connectPeer({
+      wsUrl,
+      role: "machine",
+      token: machine.credential,
+      deviceId: machine.deviceId,
+    });
+    const { mux: clientMux } = await connectPeer({
+      wsUrl,
+      role: "client",
+      token: client.credential,
+      deviceId: client.deviceId,
+    });
+
+    const createdAt = new Date(fakeNowMs).toISOString();
+    await machineMux.request("hub.machine.sync.hello", {
+      machine: {
+        machineId: machine.deviceId,
+        name: "Work Mac",
+        platform: "darwin",
+        arch: "arm64",
+        status: "online",
+        epochId: "m-epoch-lazy",
+        machineSeq: 1,
+        localCeiling: "read-only",
+        maxRuntimeMode: "auto-accept-edits",
+        mindMaxRuntimeMode: "approval-required",
+        allowRemoteTerminal: false,
+        startedAt: createdAt,
+      },
+      epochId: "m-epoch-lazy",
+      machineSeq: 1,
+      projects: [
+        {
+          projectId: "proj-lazy",
+          machineId: machine.deviceId,
+          name: "Koto",
+          rootPath: "/Users/dev/Koto",
+          createdAt,
+          updatedAt: createdAt,
+        },
+      ],
+      sessions: [
+        {
+          sessionId: "sess-lazy",
+          machineId: machine.deviceId,
+          projectId: "proj-lazy",
+          harnessId: "antigravity",
+          title: "Lazy Expiry Session",
+          cwd: "/Users/dev/Koto",
+          status: "idle",
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          origin: "user",
+          sessionSeq: 2,
+          queuedTurnCount: 0,
+          pendingRuntimeRequestCount: 0,
+          harnessLoaded: false,
+          capabilities: {
+            resumeSession: true,
+            loadSession: true,
+            listSessions: true,
+            cancelTurn: true,
+            steerTurn: false,
+            requestPermission: true,
+            thinkingStream: true,
+            planStream: true,
+            diffStream: true,
+            imageInput: true,
+            embeddedContext: true,
+            rewindCheckpoint: false,
+          },
+          createdAt,
+          updatedAt: createdAt,
+          lastActivityAt: createdAt,
+        },
+      ],
+    });
+
+    await machineMux.request("hub.machine.sync.push", {
+      machineId: machine.deviceId,
+      epochId: "m-epoch-lazy",
+      priority: "live",
+      batchId: "batch-lazy-1",
+      events: [
+        {
+          type: "event",
+          channel: "session:sess-lazy",
+          event: "session.user_message",
+          seq: 1,
+          epochId: "m-epoch-lazy",
+          timestamp: createdAt,
+          payload: {
+            sessionId: "sess-lazy",
+            turnId: "turn-1",
+            text: "First message",
+            attachments: [meta1 as unknown as JsonObject],
+          },
+        },
+        {
+          type: "event",
+          channel: "session:sess-lazy",
+          event: "session.user_message",
+          seq: 2,
+          epochId: "m-epoch-lazy",
+          timestamp: createdAt,
+          payload: {
+            sessionId: "sess-lazy",
+            turnId: "turn-2",
+            text: "Second message",
+            attachments: [meta2 as unknown as JsonObject],
+          },
+        },
+      ],
+    });
+
+    // Advance clock past 30-day TTL WITHOUT calling enforceRetention()
+    fakeNowMs += ATTACHMENT_HUB_TTL_MS + 60_000;
+
+    const batchSpy = vi.spyOn(daemon.getStore(), "getAttachmentsByIds");
+    const transcript = hubSessionTranscriptResultSchema.parse(
+      await clientMux.request("hub.session.transcript", { sessionId: "sess-lazy" }),
+    );
+    expect(batchSpy).toHaveBeenCalledTimes(1);
+    batchSpy.mockRestore();
+
+    expect(transcript.entries).toHaveLength(2);
+    const firstAtts = transcript.entries[0]?.payload.attachments as Array<Record<string, unknown>>;
+    const secondAtts = transcript.entries[1]?.payload.attachments as Array<Record<string, unknown>>;
+
+    expect(firstAtts[0]).toMatchObject({
+      attachmentId: "att-lazy-tx-1",
+      filename: "trace-1.txt",
+      status: "expired",
+      textPreview: "trace one content",
+    });
+    expect(firstAtts[0]?.expiredAt).toBeDefined();
+
+    expect(secondAtts[0]).toMatchObject({
+      attachmentId: "att-lazy-tx-2",
+      filename: "trace-2.txt",
+      status: "expired",
+      textPreview: "trace two content",
+    });
+    expect(secondAtts[0]?.expiredAt).toBeDefined();
   });
 });

@@ -304,11 +304,11 @@ private struct FailingDiscoveryReader: DaemonDiscoveryReader {
     )
 
     // Verify route resolution for all target ownership variants
-    #expect(await client.resolveRoute(for: .localMachine) == .localLoopback)
-    #expect(await client.resolveRoute(for: .hub) == .hub)
-    #expect(await client.resolveRoute(for: .mindSession) == .hub)
-    #expect(await client.resolveRoute(for: .codingSession(machineId: "mach-1")) == .localLoopback)
-    #expect(await client.resolveRoute(for: .codingSession(machineId: "mach-remote-2")) == .hub)
+    #expect(try await client.resolveRoute(for: .localMachine) == .localLoopback)
+    #expect(try await client.resolveRoute(for: .hub) == .hub)
+    #expect(try await client.resolveRoute(for: .mindSession) == .hub)
+    #expect(try await client.resolveRoute(for: .codingSession(machineId: "mach-1")) == .localLoopback)
+    #expect(try await client.resolveRoute(for: .codingSession(machineId: "mach-remote-2")) == .hub)
 
     // 1. Local coding session uploads via local loopback with loopback Bearer token
     let uploadedLocal = try await client.upload(
@@ -535,4 +535,245 @@ private struct FailingDiscoveryReader: DaemonDiscoveryReader {
         target: .codingSession(machineId: "mach-remote-99")
     )
     #expect(fetched == .available(data: Data("from-hub!".utf8), contentType: "text/plain"))
+}
+
+private final class ToggleableDiscoveryReader: DaemonDiscoveryReader, @unchecked Sendable {
+    private let lock = NSLock()
+    private var result: Result<ValidatedLoopbackEndpoint, Error>
+
+    init(initial: Result<ValidatedLoopbackEndpoint, Error>) {
+        self.result = initial
+    }
+
+    func setResult(_ next: Result<ValidatedLoopbackEndpoint, Error>) {
+        lock.lock()
+        defer { lock.unlock() }
+        self.result = next
+    }
+
+    func readEndpoint() throws -> ValidatedLoopbackEndpoint {
+        lock.lock()
+        let current = result
+        lock.unlock()
+        return try current.get()
+    }
+}
+
+@Test func attachmentClientCachesDiscoveredLocalMachineIdAndNeverFallsBackToHubOnDisconnect() async throws {
+    let localEndpoint = try makeTestEndpoint(port: 45679, token: "local-token")
+    let discovery = ToggleableDiscoveryReader(initial: .success(localEndpoint))
+    let hubEndpoint = KotoHubAttachmentEndpoint(
+        baseURL: URL(string: "https://hub.koto.test")!,
+        bearerToken: "hub-secret-token"
+    )
+    let localMeta = KotoAttachmentMetadata(
+        attachmentId: "att-local-cached",
+        filename: "local.txt",
+        mimeType: "text/plain",
+        kind: .text,
+        sizeBytes: 5,
+        sha256: String(repeating: "a", count: 64),
+        status: .available,
+        createdAt: "2026-12-10T10:00:00.000Z",
+        expiresAt: "2026-12-17T10:00:00.000Z"
+    )
+    let transport = MockAttachmentHTTPTransport { req in
+        let respData = try JSONEncoder().encode(KotoAttachmentUploadResponse(attachment: localMeta))
+        let httpResp = HTTPURLResponse(url: req.url!, statusCode: 201, httpVersion: nil, headerFields: nil)!
+        return (respData, httpResp)
+    }
+
+    let client = KotoAttachmentClient(
+        discoveryReader: discovery,
+        hubEndpointProvider: StaticHubAttachmentEndpointProvider(endpoint: hubEndpoint),
+        transport: transport,
+        cacheDirectory: nil
+    )
+
+    // Initial local operation observes local machineId = "mach-1"
+    #expect(try await client.resolveRoute(for: .codingSession(machineId: "mach-1")) == .localLoopback)
+
+    // Local loopback disconnects and daemon.json disappears
+    discovery.setResult(.failure(KotoCoreError.discoveryNotFound("/tmp/missing/daemon.json")))
+
+    // Local coding session MUST stay pinned to .localLoopback and NEVER fall back to .hub (ADR-0008)
+    #expect(try await client.resolveRoute(for: .codingSession(machineId: "mach-1")) == .localLoopback)
+
+    do {
+        _ = try await client.upload(
+            data: Data("local".utf8),
+            filename: "local.txt",
+            mimeType: "text/plain",
+            target: .codingSession(machineId: "mach-1")
+        )
+        Issue.record("Expected local codingSession upload to fail with discoveryNotFound instead of falling back to Hub")
+    } catch let error as KotoCoreError {
+        guard case .discoveryNotFound = error else {
+            Issue.record("Expected discoveryNotFound, got \(error)")
+            return
+        }
+    }
+    #expect(await transport.requestCount() == 0)
+
+    // Remote coding session still routes to Hub cleanly
+    #expect(try await client.resolveRoute(for: .codingSession(machineId: "mach-remote-2")) == .hub)
+}
+
+@Test func attachmentClientPropagatesNonMissingDiscoveryErrorInsteadOfFallingBackToHub() async throws {
+    let corruptDiscovery = ToggleableDiscoveryReader(
+        initial: .failure(KotoCoreError.invalidLoopbackDiscovery("corrupt daemon.json"))
+    )
+    let hubEndpoint = KotoHubAttachmentEndpoint(
+        baseURL: URL(string: "https://hub.koto.test")!,
+        bearerToken: "hub-secret-token"
+    )
+    let transport = MockAttachmentHTTPTransport { req in
+        let httpResp = HTTPURLResponse(url: req.url!, statusCode: 201, httpVersion: nil, headerFields: nil)!
+        return (Data(), httpResp)
+    }
+
+    let client = KotoAttachmentClient(
+        discoveryReader: corruptDiscovery,
+        hubEndpointProvider: StaticHubAttachmentEndpointProvider(endpoint: hubEndpoint),
+        transport: transport,
+        cacheDirectory: nil
+    )
+
+    do {
+        _ = try await client.upload(
+            data: Data("abc".utf8),
+            filename: "a.txt",
+            mimeType: "text/plain",
+            target: .codingSession(machineId: "mach-unknown")
+        )
+        Issue.record("Expected corrupt daemon.json error to propagate rather than silently falling back to Hub")
+    } catch let error as KotoCoreError {
+        guard case .invalidLoopbackDiscovery = error else {
+            Issue.record("Expected invalidLoopbackDiscovery, got \(error)")
+            return
+        }
+    }
+    #expect(await transport.requestCount() == 0)
+}
+
+@MainActor
+@Test func storeKeepsLocalCodingSessionIsolatedToLoopbackWhenDisconnectedEvenWithHubConfigured() async throws {
+    let hubMeta = KotoAttachmentMetadata(
+        attachmentId: "att-remote-ok",
+        filename: "remote.txt",
+        mimeType: "text/plain",
+        kind: .text,
+        sizeBytes: 6,
+        sha256: String(repeating: "d", count: 64),
+        status: .available,
+        createdAt: "2026-12-10T10:00:00.000Z",
+        expiresAt: "2027-01-09T10:00:00.000Z"
+    )
+    let transport = MockAttachmentHTTPTransport { req in
+        let body = try JSONEncoder().encode(KotoAttachmentUploadResponse(attachment: hubMeta))
+        let resp = HTTPURLResponse(url: req.url!, statusCode: 201, httpVersion: nil, headerFields: nil)!
+        return (body, resp)
+    }
+
+    let client = KotoAttachmentClient(
+        discoveryReader: FailingDiscoveryReader(),
+        transport: transport,
+        cacheDirectory: nil
+    )
+    let store = KotoStore(router: nil, cache: nil, attachmentClient: client)
+
+    await store.configureHubAttachmentEndpoint(
+        KotoHubAttachmentEndpoint(
+            baseURL: URL(string: "https://hub.koto.test")!,
+            bearerToken: "hub-token-isolated"
+        )
+    )
+
+    // Store observes local machine state via snapshot (e.g., before disconnect)
+    let localMachine = TestFixtures.makeMachineState(machineId: "mach-local-isolated")
+    let localProject = TestFixtures.makeProject(projectId: "proj-local", machineId: "mach-local-isolated")
+    let localSession = TestFixtures.makeSession(
+        sessionId: "sess-local-isolated",
+        projectId: "proj-local",
+        machineId: "mach-local-isolated"
+    )
+    store.applyDirectorySnapshot(
+        KotoMachineDirectorySnapshot(
+            epochId: "epoch-local",
+            machineSeq: 1,
+            machine: localMachine,
+            projects: [localProject],
+            sessions: [localSession],
+            generatedAt: "2026-12-10T10:00:00Z"
+        ),
+        markSessionDetailsStale: false
+    )
+    #expect(store.isReadOnly)
+
+    // Local coding session MUST fail with readOnlyDisconnected (both upload and fetch) and NEVER fall back to Hub
+    let localTarget = store.attachmentTarget(forSessionId: "sess-local-isolated")
+    #expect(localTarget == .codingSession(machineId: "mach-local-isolated"))
+
+    do {
+        _ = try await store.uploadAttachment(
+            data: Data("local-secret".utf8),
+            filename: "secret.txt",
+            mimeType: "text/plain",
+            target: localTarget
+        )
+        Issue.record("Expected local codingSession upload to fail with readOnlyDisconnected")
+    } catch let error as KotoCoreError {
+        guard case .readOnlyDisconnected = error else {
+            Issue.record("Expected readOnlyDisconnected, got \(error)")
+            return
+        }
+    }
+    #expect(await transport.requestCount() == 0)
+
+    let localAttachmentMeta = KotoAttachmentMetadata(
+        attachmentId: "att-local-offline-fetch",
+        filename: "local-only.txt",
+        mimeType: "text/plain",
+        kind: .text,
+        sizeBytes: 12,
+        sha256: String(repeating: "c", count: 64),
+        status: .available,
+        createdAt: "2026-12-10T10:00:00.000Z",
+        expiresAt: "2026-12-17T10:00:00.000Z"
+    )
+    do {
+        _ = try await store.fetchAttachmentData(for: localAttachmentMeta, target: localTarget)
+        Issue.record("Expected local codingSession fetch to fail with readOnlyDisconnected")
+    } catch let error as KotoCoreError {
+        guard case .readOnlyDisconnected = error else {
+            Issue.record("Expected readOnlyDisconnected, got \(error)")
+            return
+        }
+    }
+    #expect(await transport.requestCount() == 0)
+
+    // Direct download on attachmentClient also stays pinned to local loopback (seeded by KotoStore)
+    do {
+        _ = try await client.download(
+            attachmentId: "att-local-offline",
+            target: .codingSession(machineId: "mach-local-isolated")
+        )
+        Issue.record("Expected local codingSession download to fail with discoveryNotFound")
+    } catch let error as KotoCoreError {
+        guard case .discoveryNotFound = error else {
+            Issue.record("Expected discoveryNotFound, got \(error)")
+            return
+        }
+    }
+    #expect(await transport.requestCount() == 0)
+
+    // Remote coding session still routes via Hub cleanly
+    let remoteUploaded = try await store.uploadAttachment(
+        data: Data("remote".utf8),
+        filename: "remote.txt",
+        mimeType: "text/plain",
+        target: .codingSession(machineId: "mach-remote-other")
+    )
+    #expect(remoteUploaded == hubMeta)
+    #expect(await transport.requestCount() == 1)
 }

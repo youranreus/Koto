@@ -465,6 +465,7 @@ export class MachineHubAttachmentBridge {
 
       // Permanent client-side errors (conflict, payload too large, invalid request) -> do not spin forever
       if (response.status === 400 || response.status === 409 || response.status === 413) {
+        await response.body?.cancel().catch(() => {});
         this.backupFailures += 1;
         this.onBackupError?.(
           attachmentId,
@@ -479,6 +480,7 @@ export class MachineHubAttachmentBridge {
       }
 
       // Transient failures (401/408/429/5xx) -> retry with backoff / on reconnect
+      await response.body?.cancel().catch(() => {});
       this.backupFailures += 1;
       this.onBackupError?.(attachmentId, new Error(`Hub backup failed: HTTP ${response.status}`));
       return "retry";
@@ -543,6 +545,7 @@ export class MachineHubAttachmentBridge {
             this.store.upsertExpiredAttachmentPlaceholder(expiredMetadata, nowMs);
           }
         } catch {
+          await response.body?.cancel().catch(() => {});
           // Non-JSON 410 body still surfaces structured attachment_expired error
         }
 
@@ -565,6 +568,7 @@ export class MachineHubAttachmentBridge {
       }
 
       if (response.status === 404) {
+        await response.body?.cancel().catch(() => {});
         throw new KotoTransportError(
           createKotoError("not_found", `Attachment "${attachmentId}" not found on Hub`, false, {
             reason: "attachment_not_found",
@@ -575,6 +579,7 @@ export class MachineHubAttachmentBridge {
       }
 
       if (response.status !== 200) {
+        await response.body?.cancel().catch(() => {});
         throw new KotoTransportError(
           createKotoError(
             response.status === 401 ? "unauthorized" : "internal_error",
