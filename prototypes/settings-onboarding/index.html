@@ -1,0 +1,2471 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KotoMac — 设置浮窗与 2 步初始化引导交互原型 (Issue #40)</title>
+  <!--
+    PROTOTYPE — THROWAWAY CODE (Issue #40)
+    Plan: Three structurally different UI variants (A/B/C) for KotoMac Grok Bot Settings Modal + 2-Step Onboarding,
+    switchable via ?variant=A|B|C, hosted inside the KotoMac desktop workbench frame.
+    Run: open prototypes/settings-onboarding/index.html
+  -->
+  <style>
+    :root {
+      --proto-bg: var(--secondary, #f3f4f6);
+      --proto-fg: var(--foreground, #111214);
+      --proto-muted: var(--muted-foreground, #6b7280);
+      --proto-border: var(--border, #e5e7eb);
+      --proto-accent: var(--primary, #1680F3);
+      --proto-card: var(--card, #ffffff);
+      --proto-radius: var(--radius, 10px);
+      --font-ui: var(--font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif);
+      --font-mono-ui: var(--font-mono, "SF Mono", ui-monospace, Menlo, Monaco, monospace);
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      font-family: var(--font-ui);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .proto-root {
+      width: 100%;
+      max-width: 1120px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    /* ===== Top Prototype Toolbar (clearly distinct from Koto UI) ===== */
+    .proto-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: var(--proto-radius);
+      background: var(--proto-bg);
+      border: 1px solid var(--proto-border);
+      font-size: 12px;
+      color: var(--proto-fg);
+    }
+
+    .proto-group {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .proto-btn {
+      appearance: none;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--proto-muted);
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 500;
+      padding: 4px 8px;
+      border-radius: 7px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+    }
+
+    .proto-btn:hover {
+      color: var(--proto-fg);
+      background: rgba(127, 127, 127, 0.12);
+    }
+
+    .proto-btn.active {
+      background: var(--proto-card);
+      color: var(--proto-fg);
+      border-color: var(--proto-border);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+    }
+
+    .proto-variant-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: var(--proto-card);
+      border: 1px solid var(--proto-border);
+      border-radius: 8px;
+      padding: 2px;
+    }
+
+    .proto-variant-arrow {
+      width: 22px;
+      height: 22px;
+      border: none;
+      background: transparent;
+      color: var(--proto-muted);
+      border-radius: 6px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+    }
+
+    .proto-variant-arrow:hover {
+      background: rgba(127, 127, 127, 0.14);
+      color: var(--proto-fg);
+    }
+
+    .proto-variant-label {
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 0 6px;
+      color: var(--proto-fg);
+      white-space: nowrap;
+    }
+
+    /* ===== KotoMac Simulated Window (Authentic KotoDesignTokens) ===== */
+    .koto-window {
+      --k-accent: #1680F3;
+      --k-accent-hover: #126FD4;
+      --k-accent-soft: rgba(22, 128, 243, 0.12);
+      --k-canvas: #FFFFFF;
+      --k-sidebar: #F7F8FA;
+      --k-elevated: #F2F3F5;
+      --k-subtle: #EFEFF1;
+      --k-hover: #ECEEF1;
+      --k-selected: #E7EBF1;
+      --k-card: #FFFFFF;
+      --k-modal-bg: #F6F7F9;
+      --k-modal-nav: #F1F2F5;
+      --k-border: #E5E7EB;
+      --k-border-strong: #D6D9E0;
+      --k-text-1: #111214;
+      --k-text-2: #5B616E;
+      --k-text-3: #8A909E;
+      --k-online: #1F9D55;
+      --k-online-bg: rgba(31, 157, 85, 0.12);
+      --k-attention: #D97706;
+      --k-attention-bg: rgba(217, 119, 6, 0.12);
+      --k-danger: #DC2626;
+      --k-danger-bg: rgba(220, 38, 38, 0.11);
+      --k-offline: #6B7280;
+      --k-offline-bg: rgba(107, 114, 128, 0.12);
+      --k-scrim: rgba(15, 18, 24, 0.42);
+      --k-shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.22), 0 2px 10px rgba(0, 0, 0, 0.08);
+      --k-glass-bg: rgba(255, 255, 255, 0.78);
+      --k-glass-border: rgba(17, 18, 20, 0.09);
+
+      position: relative;
+      width: 100%;
+      height: 620px;
+      border-radius: 14px;
+      overflow: hidden;
+      background: var(--k-canvas);
+      color: var(--k-text-1);
+      border: 1px solid var(--k-border);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.10);
+      display: flex;
+      font-size: 13px;
+      line-height: 1.45;
+      user-select: none;
+    }
+
+    .koto-window[data-theme="dark"] {
+      --k-canvas: #111317;
+      --k-sidebar: #16181E;
+      --k-elevated: #1D2129;
+      --k-subtle: #1C1F26;
+      --k-hover: #222630;
+      --k-selected: #282D3A;
+      --k-card: #1A1D24;
+      --k-modal-bg: #14171D;
+      --k-modal-nav: #111318;
+      --k-border: #2A2E37;
+      --k-border-strong: #373C48;
+      --k-text-1: #F2F4F7;
+      --k-text-2: #A1A7B5;
+      --k-text-3: #6D7484;
+      --k-online: #34C759;
+      --k-online-bg: rgba(52, 199, 89, 0.15);
+      --k-attention: #F59E0B;
+      --k-attention-bg: rgba(245, 158, 11, 0.15);
+      --k-danger: #F87171;
+      --k-danger-bg: rgba(248, 113, 113, 0.15);
+      --k-offline: #8E95A5;
+      --k-offline-bg: rgba(142, 149, 165, 0.15);
+      --k-scrim: rgba(0, 0, 0, 0.62);
+      --k-shadow-modal: 0 28px 72px rgba(0, 0, 0, 0.58), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+      --k-glass-bg: rgba(29, 33, 41, 0.78);
+      --k-glass-border: rgba(255, 255, 255, 0.12);
+    }
+
+    /* macOS Traffic Lights */
+    .traffic-lights {
+      position: absolute;
+      top: 13px;
+      left: 14px;
+      display: flex;
+      gap: 7px;
+      z-index: 60;
+      pointer-events: none;
+    }
+
+    .tl {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+    }
+    .tl.r { background: #FF5F57; border: 0.5px solid rgba(0, 0, 0, 0.14); }
+    .tl.y { background: #FEBC2E; border: 0.5px solid rgba(0, 0, 0, 0.14); }
+    .tl.g { background: #28C840; border: 0.5px solid rgba(0, 0, 0, 0.14); }
+
+    /* ===== Workbench Shell (Background Context) ===== */
+    .wb-sidebar {
+      width: 210px;
+      flex-shrink: 0;
+      background: var(--k-sidebar);
+      border-right: 0.5px solid var(--k-border);
+      display: flex;
+      flex-direction: column;
+      padding: 36px 8px 8px;
+    }
+
+    @media (min-width: 900px) {
+      .wb-sidebar { width: 248px; }
+    }
+
+    .wb-brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 6px 8px;
+      border-radius: 10px;
+      margin-bottom: 6px;
+    }
+
+    .wb-logo {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      background: linear-gradient(135deg, #1680F3, #5B9CF6);
+      color: #fff;
+      font-weight: 700;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      box-shadow: 0 2px 6px rgba(22, 128, 243, 0.25);
+    }
+
+    .wb-brand-title { font-size: 13px; font-weight: 600; color: var(--k-text-1); }
+    .wb-brand-sub {
+      font-size: 10.5px;
+      color: var(--k-text-2);
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+    .dot.online { background: var(--k-online); }
+    .dot.running { background: var(--k-accent); }
+    .dot.attention { background: var(--k-attention); }
+    .dot.danger { background: var(--k-danger); }
+    .dot.offline { background: var(--k-offline); }
+
+    .wb-search-row {
+      display: flex;
+      gap: 5px;
+      margin: 0 2px 8px;
+    }
+
+    .wb-search {
+      flex: 1;
+      height: 27px;
+      border-radius: 8px;
+      background: var(--k-subtle);
+      border: 0.5px solid var(--k-border);
+      display: flex;
+      align-items: center;
+      padding: 0 8px;
+      gap: 6px;
+      color: var(--k-text-3);
+      font-size: 11px;
+    }
+
+    .wb-icon-btn {
+      width: 27px;
+      height: 27px;
+      border-radius: 8px;
+      border: none;
+      background: transparent;
+      color: var(--k-text-2);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 0.14s, color 0.14s;
+      position: relative;
+    }
+
+    .wb-icon-btn:hover { background: var(--k-hover); color: var(--k-text-1); }
+    .wb-icon-btn.highlight {
+      background: var(--k-accent-soft);
+      color: var(--k-accent);
+    }
+
+    .wb-sec-label {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--k-text-3);
+      padding: 6px 8px 4px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .wb-session {
+      padding: 7px 8px;
+      border-radius: 10px;
+      margin-bottom: 2px;
+      cursor: pointer;
+    }
+    .wb-session.active { background: var(--k-selected); }
+    .wb-session:not(.active):hover { background: var(--k-hover); }
+
+    .wb-s-top {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 10.5px;
+      color: var(--k-text-2);
+      margin-bottom: 3px;
+    }
+
+    .mono-chip {
+      font-family: var(--font-mono-ui);
+      font-size: 9.5px;
+      padding: 1px 4px;
+      border-radius: 4px;
+      background: var(--k-subtle);
+      color: var(--k-text-3);
+      max-width: 72px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .wb-s-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--k-text-1);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-bottom: 3px;
+    }
+
+    .wb-s-bot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 10.5px;
+      color: var(--k-text-3);
+    }
+
+    .wb-bottom-bar {
+      margin-top: auto;
+      padding-top: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .wb-bottom-right {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+    }
+
+    /* Workbench Main Canvas */
+    .wb-canvas {
+      flex: 1;
+      background: var(--k-canvas);
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .wb-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+    }
+
+    .glass-pill {
+      background: var(--k-glass-bg);
+      border: 0.5px solid var(--k-glass-border);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--k-text-1);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+    }
+
+    .wb-messages {
+      flex: 1;
+      padding: 18px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      overflow: hidden;
+    }
+
+    .wb-msg-user {
+      align-self: flex-end;
+      background: var(--k-elevated);
+      padding: 9px 13px;
+      border-radius: 14px;
+      font-size: 12.5px;
+      max-width: 78%;
+      color: var(--k-text-1);
+    }
+
+    .wb-msg-step {
+      font-size: 11.5px;
+      color: var(--k-text-3);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .wb-msg-ai {
+      font-size: 12.5px;
+      color: var(--k-text-1);
+      line-height: 1.6;
+      max-width: 88%;
+    }
+
+    .wb-composer-wrap {
+      padding: 0 22px 14px;
+    }
+
+    .wb-composer {
+      background: var(--k-glass-bg);
+      border: 0.5px solid var(--k-glass-border);
+      border-radius: 16px;
+      padding: 10px 12px 8px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.06);
+    }
+
+    .wb-composer-placeholder {
+      font-size: 12.5px;
+      color: var(--k-text-3);
+      margin-bottom: 10px;
+    }
+
+    .wb-composer-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--k-text-2);
+    }
+
+    .wb-send-dot {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: var(--k-accent);
+      color: #fff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+    }
+
+    .wb-hint-banner {
+      position: absolute;
+      bottom: 84px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--k-card);
+      border: 0.5px solid var(--k-border-strong);
+      border-radius: 999px;
+      padding: 6px 14px;
+      font-size: 11.5px;
+      color: var(--k-text-2);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      white-space: nowrap;
+    }
+
+    .kbd {
+      font-family: var(--font-mono-ui);
+      font-size: 10.5px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--k-elevated);
+      border: 0.5px solid var(--k-border-strong);
+      color: var(--k-text-1);
+    }
+
+    /* ===== Shared Controls inside Settings & Onboarding ===== */
+    .k-switch {
+      position: relative;
+      width: 34px;
+      height: 20px;
+      border-radius: 999px;
+      background: var(--k-border-strong);
+      border: none;
+      cursor: pointer;
+      transition: background 0.18s ease;
+      flex-shrink: 0;
+      padding: 0;
+    }
+    .k-switch.on { background: var(--k-accent); }
+    .k-switch:disabled { opacity: 0.45; cursor: not-allowed; }
+    .k-switch::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
+      transition: transform 0.18s ease;
+    }
+    .k-switch.on::after { transform: translateX(14px); }
+
+    .k-select {
+      appearance: none;
+      -webkit-appearance: none;
+      background: var(--k-elevated);
+      color: var(--k-text-1);
+      border: 0.5px solid var(--k-border-strong);
+      border-radius: 8px;
+      padding: 4px 24px 4px 9px;
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%238A909E' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 7px center;
+      max-width: 190px;
+      text-overflow: ellipsis;
+    }
+    .k-select:focus { outline: 1.5px solid var(--k-accent); outline-offset: -1px; }
+    .k-select:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .k-input {
+      background: var(--k-canvas);
+      color: var(--k-text-1);
+      border: 0.5px solid var(--k-border-strong);
+      border-radius: 7px;
+      padding: 5px 8px;
+      font-family: var(--font-mono-ui);
+      font-size: 11px;
+      width: 100%;
+    }
+    .k-input:focus { outline: 1.5px solid var(--k-accent); outline-offset: -1px; }
+
+    .k-btn {
+      appearance: none;
+      border: 0.5px solid var(--k-border-strong);
+      background: var(--k-card);
+      color: var(--k-text-1);
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 500;
+      padding: 5px 10px;
+      border-radius: 8px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background 0.14s, border-color 0.14s, opacity 0.14s;
+      white-space: nowrap;
+    }
+    .k-btn:hover:not(:disabled) { background: var(--k-hover); }
+    .k-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .k-btn-primary {
+      background: var(--k-accent);
+      color: #ffffff;
+      border-color: transparent;
+    }
+    .k-btn-primary:hover:not(:disabled) { background: var(--k-accent-hover); }
+
+    .k-btn-ghost {
+      background: transparent;
+      border-color: transparent;
+      color: var(--k-text-2);
+    }
+    .k-btn-ghost:hover:not(:disabled) {
+      background: var(--k-hover);
+      color: var(--k-text-1);
+    }
+
+    .k-btn-danger {
+      color: var(--k-danger);
+      border-color: transparent;
+      background: transparent;
+    }
+    .k-btn-danger:hover:not(:disabled) { background: var(--k-danger-bg); }
+
+    .k-btn-xs {
+      padding: 3px 8px;
+      font-size: 11px;
+      border-radius: 6px;
+    }
+
+    /* Status Pill */
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .status-pill.ready { background: var(--k-online-bg); color: var(--k-online); }
+    .status-pill.not_installed { background: var(--k-offline-bg); color: var(--k-offline); }
+    .status-pill.not_authenticated { background: var(--k-attention-bg); color: var(--k-attention); }
+    .status-pill.error { background: var(--k-danger-bg); color: var(--k-danger); }
+    .status-pill.probing { background: var(--k-accent-soft); color: var(--k-accent); }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    .spinner {
+      width: 11px;
+      height: 11px;
+      border: 1.8px solid currentColor;
+      border-right-color: transparent;
+      border-radius: 50%;
+      display: inline-block;
+      animation: spin 0.7s linear infinite;
+    }
+
+    /* Harness Icon Badge */
+    .h-icon {
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+    .h-icon.sm { width: 20px; height: 20px; border-radius: 5px; font-size: 10px; }
+    .h-icon.antigravity { background: rgba(22, 128, 243, 0.14); color: #1680F3; }
+    .h-icon.codex { background: rgba(16, 163, 127, 0.14); color: #10A37F; }
+    .h-icon.claude { background: rgba(217, 119, 87, 0.15); color: #D97757; }
+    .h-icon.acp { background: rgba(99, 102, 241, 0.14); color: #6366F1; }
+
+    /* ===== Settings Modal Scrim & Container ===== */
+    .modal-scrim {
+      position: absolute;
+      inset: 0;
+      background: var(--k-scrim);
+      z-index: 40;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+    }
+
+    .settings-modal {
+      width: min(676px, 100%);
+      height: 556px;
+      background: var(--k-modal-bg);
+      border-radius: 18px;
+      border: 0.5px solid var(--k-border-strong);
+      box-shadow: var(--k-shadow-modal);
+      display: flex;
+      overflow: hidden;
+      position: relative;
+    }
+
+    @media (min-width: 900px) {
+      .settings-modal { width: 760px; }
+    }
+
+    .modal-close-btn {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      border: none;
+      background: transparent;
+      color: var(--k-text-3);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 5;
+      font-size: 14px;
+    }
+    .modal-close-btn:hover { background: var(--k-hover); color: var(--k-text-1); }
+
+    /* Settings Left Nav */
+    .s-nav {
+      width: 158px;
+      flex-shrink: 0;
+      background: var(--k-modal-nav);
+      border-right: 0.5px solid var(--k-border);
+      padding: 16px 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    @media (min-width: 900px) {
+      .s-nav { width: 184px; padding: 18px 12px 14px; }
+    }
+
+    .s-nav-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--k-text-1);
+      padding: 0 8px 10px;
+      letter-spacing: -0.01em;
+    }
+
+    .s-nav-item {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: var(--k-text-2);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 7px 9px;
+      border-radius: 9px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      text-align: left;
+      transition: background 0.12s, color 0.12s;
+    }
+    .s-nav-item:hover { background: var(--k-hover); color: var(--k-text-1); }
+    .s-nav-item.active {
+      background: var(--k-card);
+      color: var(--k-text-1);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+      border: 0.5px solid var(--k-border);
+    }
+
+    .s-nav-footer {
+      margin-top: auto;
+      padding: 8px 8px 2px;
+      font-size: 10.5px;
+      color: var(--k-text-3);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    /* Settings Right Content */
+    .s-body {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      min-width: 0;
+    }
+
+    .s-header {
+      padding: 15px 48px 10px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .s-header h2 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--k-text-1);
+      letter-spacing: -0.01em;
+    }
+
+    .s-header-sub {
+      font-size: 11.5px;
+      color: var(--k-text-3);
+      margin-top: 2px;
+    }
+
+    .s-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 4px 20px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* Grok Bot Grouped White Cards (Variant A) */
+    .g-card {
+      background: var(--k-card);
+      border: 0.5px solid var(--k-border);
+      border-radius: 12px;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+
+    .g-card-section-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--k-text-3);
+      margin: 2px 0 -6px 2px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+
+    .g-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 13px;
+      min-height: 44px;
+    }
+
+    .g-row + .g-row {
+      border-top: 0.5px solid var(--k-border);
+    }
+
+    .g-row-label {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      min-width: 0;
+    }
+
+    .g-row-title {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--k-text-1);
+    }
+
+    .g-row-desc {
+      font-size: 11px;
+      color: var(--k-text-3);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .g-subpanel {
+      border-top: 0.5px solid var(--k-border);
+      background: var(--k-sidebar);
+      padding: 10px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .hint-cmd-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      background: var(--k-elevated);
+      border: 0.5px solid var(--k-border);
+    }
+
+    .hint-cmd-code {
+      font-family: var(--font-mono-ui);
+      font-size: 11px;
+      color: var(--k-text-1);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .model-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+
+    .model-chip {
+      font-size: 10.5px;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--k-card);
+      border: 0.5px solid var(--k-border);
+      color: var(--k-text-2);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .model-chip.is-default {
+      border-color: var(--k-accent);
+      color: var(--k-accent);
+      background: var(--k-accent-soft);
+    }
+
+    /* Variant B: Top Harness Segmented Tabs + Detail Inspector */
+    .vb-tabs {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .vb-tab {
+      appearance: none;
+      background: var(--k-card);
+      border: 0.5px solid var(--k-border);
+      border-radius: 10px;
+      padding: 8px 8px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 4px;
+      text-align: left;
+      transition: border-color 0.14s, background 0.14s;
+    }
+    .vb-tab:hover { background: var(--k-hover); }
+    .vb-tab.active {
+      border-color: var(--k-accent);
+      box-shadow: 0 0 0 1px var(--k-accent);
+    }
+
+    .vb-tab-top {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .vb-tab-name {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--k-text-1);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+
+    .vb-tab-meta {
+      font-size: 10px;
+      color: var(--k-text-3);
+    }
+
+    /* Variant C: Single Flat HIG Sheet (0.5pt dividers, accordion rows) */
+    .vc-sheet {
+      background: var(--k-card);
+      border: 0.5px solid var(--k-border);
+      border-radius: 12px;
+      flex-shrink: 0;
+    }
+
+    .vc-row-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 12px;
+      cursor: pointer;
+      transition: background 0.12s;
+    }
+    .vc-row-head:hover { background: var(--k-hover); }
+    .vc-item + .vc-item { border-top: 0.5px solid var(--k-border); }
+
+    .vc-expand {
+      padding: 8px 12px 12px 46px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      border-top: 0.5px dashed var(--k-border);
+    }
+
+    /* ===== Full-Canvas 2-Step Onboarding ===== */
+    .onboarding-overlay {
+      position: absolute;
+      inset: 0;
+      background: var(--k-canvas);
+      z-index: 45;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* Variant A Onboarding: Centered Stepper Card */
+    .ob-a-wrap {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 28px 24px 18px;
+      overflow-y: auto;
+      background: var(--k-modal-bg);
+    }
+
+    .ob-stepper {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 14px;
+      font-size: 11.5px;
+      color: var(--k-text-3);
+    }
+
+    .ob-step-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: var(--k-card);
+      border: 0.5px solid var(--k-border);
+      color: var(--k-text-2);
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .ob-step-pill.active {
+      background: var(--k-accent-soft);
+      border-color: var(--k-accent);
+      color: var(--k-accent);
+      font-weight: 600;
+    }
+    .ob-step-pill.done {
+      color: var(--k-online);
+      border-color: var(--k-online-bg);
+    }
+
+    .ob-a-card {
+      width: min(580px, 100%);
+      background: var(--k-card);
+      border: 0.5px solid var(--k-border);
+      border-radius: 16px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.06);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      max-height: 510px;
+    }
+
+    .ob-card-head {
+      padding: 18px 20px 12px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .ob-card-body {
+      padding: 0 20px 14px;
+      overflow-y: auto;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .ob-card-foot {
+      padding: 12px 20px;
+      border-top: 0.5px solid var(--k-border);
+      background: var(--k-sidebar);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    /* Variant B Onboarding: Split macOS Assistant */
+    .ob-b-wrap {
+      flex: 1;
+      display: flex;
+      height: 100%;
+    }
+
+    .ob-b-left {
+      width: 224px;
+      flex-shrink: 0;
+      background: var(--k-sidebar);
+      border-right: 0.5px solid var(--k-border);
+      padding: 46px 18px 20px;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .ob-b-step-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 10px 10px;
+      border-radius: 10px;
+      cursor: pointer;
+      margin-bottom: 4px;
+    }
+    .ob-b-step-item.active {
+      background: var(--k-card);
+      border: 0.5px solid var(--k-border);
+    }
+
+    .ob-b-num {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      font-size: 11px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--k-elevated);
+      color: var(--k-text-2);
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+    .ob-b-step-item.active .ob-b-num { background: var(--k-accent); color: #fff; }
+    .ob-b-step-item.done .ob-b-num { background: var(--k-online); color: #fff; }
+
+    .ob-b-right {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      background: var(--k-canvas);
+      overflow: hidden;
+    }
+
+    /* Variant C Onboarding: Borderless High-Whitespace Canvas */
+    .ob-c-wrap {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      background: var(--k-canvas);
+      overflow: hidden;
+    }
+
+    .ob-c-main {
+      flex: 1;
+      overflow-y: auto;
+      padding: 36px 28px 18px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    .ob-c-inner {
+      width: min(520px, 100%);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .ob-c-foot {
+      padding: 12px 28px 16px;
+      display: flex;
+      justify-content: center;
+      border-top: 0.5px solid var(--k-border);
+    }
+
+    .ob-c-foot-inner {
+      width: min(520px, 100%);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    /* Toast */
+    .k-toast {
+      position: absolute;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 80;
+      background: #181B22;
+      color: #F2F4F7;
+      border: 0.5px solid rgba(255, 255, 255, 0.14);
+      padding: 7px 14px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 500;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+
+    /* Bottom Prototype State Inspector */
+    .proto-state-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 12px;
+      padding: 5px 10px;
+      border-radius: var(--proto-radius);
+      background: var(--proto-bg);
+      border: 1px solid var(--proto-border);
+      font-size: 10.5px;
+      color: var(--proto-muted);
+      font-family: var(--font-mono-ui);
+    }
+    .proto-state-strip strong { color: var(--proto-fg); font-weight: 600; }
+
+    /* Small helpers */
+    .flex-row { display: flex; align-items: center; gap: 8px; }
+    .flex-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .muted { color: var(--k-text-3); font-size: 11px; }
+    .mono { font-family: var(--font-mono-ui); }
+    .readonly-badge {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: var(--k-elevated);
+      color: var(--k-text-2);
+      border: 0.5px solid var(--k-border);
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+    }
+  </style>
+</head>
+<body>
+  <div class="proto-root">
+    <!-- Prototype Control Strip (Switcher + Surface + Theme) -->
+    <div class="proto-bar" role="region" aria-label="Prototype Controls">
+      <div class="proto-group">
+        <div class="proto-variant-pill" title="使用 ← / → 方向键也可快速切换变体">
+          <button class="proto-variant-arrow" id="btn-prev-var" aria-label="上一个变体">←</button>
+          <span class="proto-variant-label" id="variant-label">A · Grok Bot 分组白卡</span>
+          <button class="proto-variant-arrow" id="btn-next-var" aria-label="下一个变体">→</button>
+        </div>
+      </div>
+
+      <div class="proto-group" id="surface-tabs">
+        <button class="proto-btn active" data-surface="settings">设置浮窗</button>
+        <button class="proto-btn" data-surface="onboarding">2 步引导</button>
+        <button class="proto-btn" data-surface="workbench">工作台闭环</button>
+      </div>
+
+      <div class="proto-group">
+        <button class="proto-btn" id="btn-theme-light">浅色</button>
+        <button class="proto-btn" id="btn-theme-dark">深色</button>
+      </div>
+    </div>
+
+    <!-- Simulated KotoMac Desktop Window -->
+    <div id="koto-window" class="koto-window" data-theme="light"></div>
+
+    <!-- Live State Inspector (Prototype Rule #5) -->
+    <div id="proto-state" class="proto-state-strip"></div>
+  </div>
+
+  <script>
+    const VARIANTS = [
+      { id: "A", name: "Grok Bot 分组白卡" },
+      { id: "B", name: "顶栏分轨 + 分屏引导" },
+      { id: "C", name: "HIG 平铺手风琴 + 无框引导" },
+    ];
+
+    const EDITORS = [
+      { id: "cursor", name: "Cursor" },
+      { id: "vscode", name: "VS Code" },
+      { id: "zed", name: "Zed" },
+      { id: "xcode", name: "Xcode" },
+      { id: "finder", name: "Finder" },
+    ];
+
+    const DEMO_REPOS = [
+      { name: "hermes-agent", rootPath: "/Users/reuszeng/Code/Projects/hermes-agent", defaultBranch: "main", worktreeSetupCommand: "uv sync" },
+      { name: "pierre-diffs", rootPath: "/Users/reuszeng/Code/OSS/pierre-diffs", defaultBranch: "main", worktreeSetupCommand: "pnpm install" },
+      { name: "notes-vault", rootPath: "/Users/reuszeng/Documents/notes-vault", defaultBranch: "master", worktreeSetupCommand: "" },
+    ];
+
+    const initialVariant = (() => {
+      const p = new URLSearchParams(window.location.search).get("variant");
+      return VARIANTS.some(v => v.id === p) ? p : "A";
+    })();
+
+    const state = {
+      variant: initialVariant,
+      theme: window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
+      surface: "settings", // "settings" | "onboarding" | "workbench"
+      settingsTab: "harness", // "harness" | "general" | "project"
+      onboardingStep: 1, // 1 | 2
+      onboardingCompleted: false,
+      selectedHarnessId: "antigravity", // for Variant B
+      expandedHarnesses: { antigravity: false, codex: false, claude: false, acp: false }, // for Variant A advanced / C accordion
+      probingIds: {},
+      probingAll: false,
+      defaultEditor: "cursor",
+      editingProjectId: null,
+      confirmRemoveProjectId: null,
+      demoRepoCursor: 0,
+      toast: null,
+      toastTimer: null,
+      machineConfig: {
+        name: "MacBook Pro (M4 Max)",
+        localCeiling: "read-only",
+        maxRuntimeMode: "auto-accept-edits",
+        mindMaxRuntimeMode: "approval-required",
+        allowRemoteTerminal: false,
+      },
+      harnesses: [
+        {
+          id: "antigravity",
+          name: "Antigravity",
+          transport: "agy acp",
+          enabled: true,
+          status: "ready",
+          statusMessage: "v2.4.1 · ACP v1 就绪",
+          resolvedCliPath: "/usr/local/bin/agy",
+          cliPath: "",
+          installHint: "agy login",
+          defaultModel: "gemini-4-neon",
+          defaultThinking: "high",
+          models: [
+            { id: "gemini-4-neon", name: "Gemini 4 Neon", thinking: ["off", "low", "medium", "high"] },
+            { id: "claude-opus-4-6", name: "Claude Opus 4.6 (via agy)", thinking: ["low", "medium", "high"] },
+            { id: "gemini-3-flash", name: "Gemini 3 Flash", thinking: [] },
+          ],
+          probedAt: "17:24",
+        },
+        {
+          id: "codex",
+          name: "Codex",
+          transport: "codex app-server",
+          enabled: true,
+          status: "ready",
+          statusMessage: "v0.42.0 · 原生 app-server",
+          resolvedCliPath: "/opt/homebrew/bin/codex",
+          cliPath: "",
+          installHint: "npm install -g @openai/codex",
+          defaultModel: "gpt-5.3-codex",
+          defaultThinking: "medium",
+          models: [
+            { id: "gpt-5.3-codex", name: "GPT-5.3 Codex", thinking: ["low", "medium", "high", "xhigh"] },
+            { id: "gpt-5.2-mini", name: "GPT-5.2 Mini", thinking: ["low", "medium"] },
+          ],
+          probedAt: "17:24",
+        },
+        {
+          id: "claude",
+          name: "Claude Code",
+          transport: "Agent SDK",
+          enabled: true,
+          status: "not_authenticated",
+          statusMessage: "已检测到 CLI，但尚未完成登录鉴权",
+          resolvedCliPath: "/opt/homebrew/bin/claude",
+          cliPath: "",
+          installHint: "claude login",
+          defaultModel: "",
+          defaultThinking: "",
+          models: [],
+          readyPresetModels: [
+            { id: "claude-opus-4-6", name: "Claude Opus 4.6", thinking: ["low", "medium", "high", "max"] },
+            { id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5", thinking: ["low", "medium", "high"] },
+          ],
+          probedAt: "17:24",
+        },
+        {
+          id: "acp",
+          name: "通用 ACP",
+          transport: "自定义 stdio CLI",
+          enabled: false,
+          status: "not_installed",
+          statusMessage: "未配置自定义 ACP 可执行路径",
+          resolvedCliPath: "",
+          cliPath: "",
+          installHint: "opencode acp  # 或配置下方 CLI 路径",
+          defaultModel: "",
+          defaultThinking: "",
+          models: [],
+          readyPresetModels: [
+            { id: "acp-default", name: "ACP Default Model", thinking: ["medium", "high"] },
+          ],
+          probedAt: "17:24",
+        },
+      ],
+      projects: [
+        {
+          id: "proj-koto",
+          name: "Koto",
+          rootPath: "/Users/reuszeng/Code/Projects/Koto",
+          defaultBranch: "master",
+          worktreeSetupCommand: "pnpm install --frozen-lockfile",
+        },
+        {
+          id: "proj-kioku",
+          name: "KiokuNet",
+          rootPath: "/Users/reuszeng/Code/Projects/KiokuNet",
+          defaultBranch: "main",
+          worktreeSetupCommand: "",
+        },
+      ],
+    };
+
+    const STATUS_META = {
+      ready: { label: "就绪", dot: "online" },
+      not_installed: { label: "未安装", dot: "offline" },
+      not_authenticated: { label: "未登录", dot: "attention" },
+      error: { label: "报错", dot: "danger" },
+    };
+
+    const THINKING_LABELS = {
+      off: "关闭",
+      low: "低",
+      medium: "中",
+      high: "高",
+      xhigh: "极高",
+      max: "Max",
+    };
+
+    function readyEnabledHarnesses() {
+      return state.harnesses.filter(h => h.enabled && h.status === "ready");
+    }
+
+    function showToast(msg) {
+      state.toast = msg;
+      clearTimeout(state.toastTimer);
+      render();
+      state.toastTimer = setTimeout(() => {
+        state.toast = null;
+        render();
+      }, 2200);
+    }
+
+    function syncUrlVariant() {
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set("variant", state.variant);
+        window.history.replaceState({}, "", url.toString());
+      } catch (_) {}
+    }
+
+    function setVariant(v) {
+      state.variant = v;
+      syncUrlVariant();
+      render();
+    }
+
+    function cycleVariant(delta) {
+      const idx = VARIANTS.findIndex(v => v.id === state.variant);
+      const next = VARIANTS[(idx + delta + VARIANTS.length) % VARIANTS.length];
+      setVariant(next.id);
+    }
+
+    function probeHarness(ids) {
+      const targetIds = ids || state.harnesses.map(h => h.id);
+      if (!ids) state.probingAll = true;
+      targetIds.forEach(id => { state.probingIds[id] = true; });
+      render();
+
+      setTimeout(() => {
+        const now = new Date();
+        const ts = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+        targetIds.forEach(id => {
+          delete state.probingIds[id];
+          const h = state.harnesses.find(x => x.id === id);
+          if (!h) return;
+          h.probedAt = ts;
+          // If user entered a custom CLI path for ACP, promote to ready on re-probe!
+          if (h.id === "acp" && h.cliPath.trim().length > 0 && h.status !== "ready") {
+            promoteHarnessReady(h);
+          }
+        });
+        state.probingAll = false;
+        showToast(ids ? `已完成 ${state.harnesses.find(x => x.id === ids[0]).name} 探测` : "已完成全部 Harness 并行探测");
+      }, 650);
+    }
+
+    function promoteHarnessReady(h) {
+      h.status = "ready";
+      h.enabled = true;
+      if (h.models.length === 0 && h.readyPresetModels) {
+        h.models = JSON.parse(JSON.stringify(h.readyPresetModels));
+      }
+      if (!h.defaultModel && h.models.length > 0) {
+        h.defaultModel = h.models[0].id;
+        h.defaultThinking = h.models[0].thinking[Math.min(1, h.models[0].thinking.length - 1)] || "";
+      }
+      h.resolvedCliPath = h.cliPath.trim() || h.resolvedCliPath || `/usr/local/bin/${h.id}`;
+      h.statusMessage = h.id === "claude" ? "v1.0.34 · Agent SDK 就绪" : "ACP stdio 握手就绪";
+    }
+
+    function cycleHarnessDemoStatus(id) {
+      const h = state.harnesses.find(x => x.id === id);
+      if (!h) return;
+      const order = ["ready", "not_authenticated", "not_installed", "error"];
+      const next = order[(order.indexOf(h.status) + 1) % order.length];
+      if (next === "ready") {
+        promoteHarnessReady(h);
+      } else {
+        h.status = next;
+        if (next === "not_authenticated") {
+          h.statusMessage = "已检测到 CLI，但凭证已失效或未登录";
+          h.installHint = h.id === "codex" ? "codex login" : h.id === "claude" ? "claude login" : "agy login";
+        } else if (next === "not_installed") {
+          h.statusMessage = `未在 PATH 中找到 ${h.transport.split(" ")[0]} 可执行文件`;
+          h.installHint = h.id === "codex" ? "npm install -g @openai/codex" : h.id === "claude" ? "npm install -g @anthropic-ai/claude-code" : "brew install antigravity-cli";
+        } else {
+          h.statusMessage = "握手超时（12s）：stderr 返回 ECONNREFUSED";
+        }
+      }
+      render();
+    }
+
+    function copyCommand(cmd) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(cmd).catch(() => {});
+      }
+      showToast(`已复制命令：${cmd}`);
+    }
+
+    function openInTerminal(cmd) {
+      showToast(`已在 Terminal.app 打开并预填：${cmd}`);
+    }
+
+    const ICONS = {
+      bolt: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>`,
+      sliders: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>`,
+      folder: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`,
+      gear: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`,
+      refresh: `<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>`,
+      folderPlus: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>`,
+      lock: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`,
+    };
+
+    function harnessGlyph(id) {
+      if (id === "antigravity") return "✦";
+      if (id === "codex") return "⌘";
+      if (id === "claude") return "✳";
+      return "◈";
+    }
+
+    function renderStatusPill(h) {
+      if (state.probingIds[h.id]) {
+        return `<span class="status-pill probing"><span class="spinner"></span>探测中</span>`;
+      }
+      const m = STATUS_META[h.status] || STATUS_META.error;
+      return `<span class="status-pill ${h.status}"><span class="dot ${m.dot}"></span>${m.label}</span>`;
+    }
+
+    function renderModelSelects(h, compact = false) {
+      const currentModel = h.models.find(m => m.id === h.defaultModel) || h.models[0];
+      const thinkingLevels = currentModel ? currentModel.thinking : [];
+      const disabled = h.status !== "ready" || !h.enabled;
+
+      const modelOptions = h.models.length
+        ? h.models.map(m => `<option value="${m.id}" ${m.id === h.defaultModel ? "selected" : ""}>${m.name}</option>`).join("")
+        : `<option value="">未探测到模型</option>`;
+
+      const thinkingOptions = thinkingLevels.length
+        ? thinkingLevels.map(t => `<option value="${t}" ${t === h.defaultThinking ? "selected" : ""}>${THINKING_LABELS[t] || t}</option>`).join("")
+        : `<option value="">不支持</option>`;
+
+      if (compact) {
+        return `
+          <div class="flex-row" style="gap:6px;">
+            <select class="k-select" data-action="model-change" data-id="${h.id}" ${disabled ? "disabled" : ""}>${modelOptions}</select>
+            ${thinkingLevels.length ? `<select class="k-select" style="max-width:92px;" data-action="thinking-change" data-id="${h.id}" ${disabled ? "disabled" : ""}>${thinkingOptions}</select>` : ""}
+          </div>
+        `;
+      }
+
+      return `
+        <div class="g-row">
+          <div class="g-row-label">
+            <span class="g-row-title">默认模型</span>
+            <span class="g-row-desc">新建会话时优先选用（共探测到 ${h.models.length} 个）</span>
+          </div>
+          <select class="k-select" data-action="model-change" data-id="${h.id}" ${disabled ? "disabled" : ""}>${modelOptions}</select>
+        </div>
+        <div class="g-row">
+          <div class="g-row-label">
+            <span class="g-row-title">默认 Thinking 档位</span>
+            <span class="g-row-desc">${thinkingLevels.length ? "随所选模型动态匹配支持档位" : "当前模型不提供离散思考档位"}</span>
+          </div>
+          <select class="k-select" data-action="thinking-change" data-id="${h.id}" ${disabled || !thinkingLevels.length ? "disabled" : ""}>${thinkingOptions}</select>
+        </div>
+      `;
+    }
+
+    function renderHintBar(h) {
+      if (h.status === "ready") return "";
+      const actionLabel = h.status === "not_authenticated" ? "登录" : "安装";
+      return `
+        <div class="hint-cmd-bar">
+          <div class="hint-cmd-code" style="min-width:0;flex:1;">${h.installHint}</div>
+          <div class="flex-row" style="gap:4px;flex-shrink:0;">
+            <button class="k-btn k-btn-xs" data-action="copy-cmd" data-cmd="${h.installHint}">复制${actionLabel}命令</button>
+            <button class="k-btn k-btn-xs" data-action="open-term" data-cmd="${h.installHint}">终端打开</button>
+          </div>
+        </div>
+      `;
+    }
+
+    /* ===== Settings Tab 1: Harness & Models (Differs radically per Variant A / B / C) ===== */
+    function renderHarnessTab() {
+      if (state.variant === "A") {
+        // Variant A: Grok Bot Grouped White Cards
+        return state.harnesses.map(h => {
+          const isExpanded = !!state.expandedHarnesses[h.id];
+          return `
+            <div class="g-card">
+              <div class="g-row">
+                <div class="flex-row" style="min-width:0;flex:1;">
+                  <span class="h-icon ${h.id}">${harnessGlyph(h.id)}</span>
+                  <div class="g-row-label">
+                    <div class="flex-row" style="gap:6px;">
+                      <span class="g-row-title">${h.name}</span>
+                      <span class="mono" style="font-size:10.5px;color:var(--k-text-3);">${h.transport}</span>
+                      ${renderStatusPill(h)}
+                    </div>
+                    <span class="g-row-desc">${h.statusMessage}${h.probedAt ? ` · ${h.probedAt}` : ""}</span>
+                  </div>
+                </div>
+                <div class="flex-row" style="gap:6px;flex-shrink:0;">
+                  <button class="k-btn k-btn-ghost k-btn-xs" data-action="probe-one" data-id="${h.id}" title="重新探测此 Harness">重测</button>
+                  <button class="k-btn k-btn-ghost k-btn-xs" data-action="cycle-status" data-id="${h.id}" title="原型模拟：切换就绪/未登录/未安装/报错状态">模拟态</button>
+                  <button class="k-switch ${h.enabled ? "on" : ""}" data-action="toggle-harness" data-id="${h.id}" aria-label="启用 ${h.name}"></button>
+                </div>
+              </div>
+              ${h.status === "ready" ? renderModelSelects(h, false) : `
+                <div style="padding:0 13px 10px;">
+                  ${renderHintBar(h)}
+                </div>
+              `}
+              <div class="g-row" style="min-height:34px;padding:6px 13px;background:var(--k-sidebar);cursor:pointer;" data-action="toggle-expand" data-id="${h.id}">
+                <span class="muted">${isExpanded ? "▾" : "▸"} 高级配置：自定义 CLI 路径${h.models.length ? `与 ${h.models.length} 个已探测模型` : ""}</span>
+                <span class="mono muted" style="font-size:10.5px;">${h.cliPath || h.resolvedCliPath || "自动探测 PATH"}</span>
+              </div>
+              ${isExpanded ? `
+                <div class="g-subpanel">
+                  <div class="flex-row">
+                    <span class="muted" style="width:74px;flex-shrink:0;">CLI 路径</span>
+                    <input class="k-input" data-action="cli-path" data-id="${h.id}" value="${h.cliPath}" placeholder="${h.resolvedCliPath || "/usr/local/bin/" + h.id}" />
+                    <button class="k-btn k-btn-xs" data-action="save-cli" data-id="${h.id}">保存并重测</button>
+                  </div>
+                  ${h.models.length ? `
+                    <div class="flex-row" style="align-items:flex-start;">
+                      <span class="muted" style="width:74px;flex-shrink:0;padding-top:3px;">探测模型</span>
+                      <div class="model-chips">
+                        ${h.models.map(m => `<span class="model-chip ${m.id === h.defaultModel ? "is-default" : ""}">${m.name}${m.thinking.length ? ` · ${m.thinking.length}档` : ""}</span>`).join("")}
+                      </div>
+                    </div>
+                  ` : ""}
+                </div>
+              ` : ""}
+            </div>
+          `;
+        }).join("");
+      }
+
+      if (state.variant === "B") {
+        // Variant B: 4-Track Segmented Top Picker + Focused Single-Track Inspector
+        const active = state.harnesses.find(h => h.id === state.selectedHarnessId) || state.harnesses[0];
+        return `
+          <div class="vb-tabs">
+            ${state.harnesses.map(h => {
+              const m = STATUS_META[h.status] || STATUS_META.error;
+              return `
+                <button class="vb-tab ${h.id === active.id ? "active" : ""}" data-action="select-harness" data-id="${h.id}">
+                  <div class="vb-tab-top">
+                    <span class="h-icon sm ${h.id}">${harnessGlyph(h.id)}</span>
+                    <span class="dot ${h.enabled ? m.dot : "offline"}"></span>
+                  </div>
+                  <div class="vb-tab-name">${h.name}</div>
+                  <div class="vb-tab-meta">${h.enabled ? m.label : "已停用"}</div>
+                </button>
+              `;
+            }).join("")}
+          </div>
+
+          <div class="g-card">
+            <div class="g-row">
+              <div class="flex-row" style="min-width:0;">
+                <span class="h-icon ${active.id}">${harnessGlyph(active.id)}</span>
+                <div class="g-row-label">
+                  <div class="flex-row" style="gap:6px;">
+                    <span class="g-row-title">${active.name}</span>
+                    ${renderStatusPill(active)}
+                  </div>
+                  <span class="g-row-desc">${active.transport} · ${active.statusMessage}</span>
+                </div>
+              </div>
+              <div class="flex-row" style="gap:6px;">
+                <button class="k-btn k-btn-xs" data-action="probe-one" data-id="${active.id}">重新探测</button>
+                <button class="k-btn k-btn-ghost k-btn-xs" data-action="cycle-status" data-id="${active.id}">模拟态</button>
+                <button class="k-switch ${active.enabled ? "on" : ""}" data-action="toggle-harness" data-id="${active.id}"></button>
+              </div>
+            </div>
+            ${active.status !== "ready" ? `<div style="padding:0 13px 12px;">${renderHintBar(active)}</div>` : ""}
+            ${renderModelSelects(active, false)}
+            <div class="g-row">
+              <div class="g-row-label" style="width:110px;flex-shrink:0;">
+                <span class="g-row-title">自定义 CLI 路径</span>
+                <span class="g-row-desc">留空按 PATH 探测</span>
+              </div>
+              <div class="flex-row" style="flex:1;">
+                <input class="k-input" data-action="cli-path" data-id="${active.id}" value="${active.cliPath}" placeholder="${active.resolvedCliPath || "自动探测"}" />
+                <button class="k-btn k-btn-xs" data-action="save-cli" data-id="${active.id}">应用</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="g-card-section-label">
+            <span>本机已探测模型与 Thinking 能力矩阵</span>
+            <span>${active.models.length} 个模型 · 更新于 ${active.probedAt}</span>
+          </div>
+          <div class="g-card">
+            ${active.models.length ? active.models.map(m => `
+              <div class="g-row" style="min-height:36px;padding:7px 13px;">
+                <div class="flex-row" style="gap:6px;">
+                  <span class="g-row-title" style="font-size:12px;">${m.name}</span>
+                  ${m.id === active.defaultModel ? `<span class="status-pill probing" style="font-size:10px;padding:1px 6px;">默认</span>` : ""}
+                </div>
+                <span class="mono muted" style="font-size:10.5px;">${m.thinking.length ? "Thinking: " + m.thinking.map(t => THINKING_LABELS[t] || t).join(" / ") : "无离散 Thinking 档位"}</span>
+              </div>
+            `).join("") : `
+              <div class="g-row" style="justify-content:center;">
+                <span class="muted">当前状态（${STATUS_META[active.status].label}）暂无可用模型目录，就绪后自动缓存。</span>
+              </div>
+            `}
+          </div>
+        `;
+      }
+
+      // Variant C: Flat HIG Sheet with 0.5pt Dividers + Inline Accordion
+      return `
+        <div class="vc-sheet">
+          ${state.harnesses.map(h => {
+            const isOpen = !!state.expandedHarnesses[h.id];
+            return `
+              <div class="vc-item">
+                <div class="vc-row-head" data-action="toggle-expand" data-id="${h.id}">
+                  <span style="font-size:10px;color:var(--k-text-3);width:10px;">${isOpen ? "▾" : "▸"}</span>
+                  <span class="h-icon sm ${h.id}">${harnessGlyph(h.id)}</span>
+                  <div style="min-width:0;flex:1;">
+                    <div class="flex-row" style="gap:6px;">
+                      <span class="g-row-title">${h.name}</span>
+                      ${renderStatusPill(h)}
+                    </div>
+                  </div>
+                  <div class="flex-row" style="gap:6px;" onclick="event.stopPropagation()">
+                    ${h.status === "ready" ? renderModelSelects(h, true) : `<button class="k-btn k-btn-xs" data-action="copy-cmd" data-cmd="${h.installHint}">复制命令</button>`}
+                    <button class="k-switch ${h.enabled ? "on" : ""}" data-action="toggle-harness" data-id="${h.id}"></button>
+                  </div>
+                </div>
+                ${isOpen ? `
+                  <div class="vc-expand">
+                    <div class="flex-between">
+                      <span class="muted">${h.transport} · ${h.statusMessage}</span>
+                      <div class="flex-row" style="gap:4px;">
+                        <button class="k-btn k-btn-ghost k-btn-xs" data-action="cycle-status" data-id="${h.id}">模拟态</button>
+                        <button class="k-btn k-btn-xs" data-action="probe-one" data-id="${h.id}">重新探测</button>
+                      </div>
+                    </div>
+                    ${renderHintBar(h)}
+                    <div class="flex-row">
+                      <span class="muted" style="width:62px;flex-shrink:0;">CLI 路径</span>
+                      <input class="k-input" data-action="cli-path" data-id="${h.id}" value="${h.cliPath}" placeholder="${h.resolvedCliPath || "自动探测 PATH"}" />
+                      <button class="k-btn k-btn-xs" data-action="save-cli" data-id="${h.id}">保存</button>
+                    </div>
+                    ${h.models.length ? `
+                      <div class="model-chips">
+                        ${h.models.map(m => `<span class="model-chip ${m.id === h.defaultModel ? "is-default" : ""}">${m.name}</span>`).join("")}
+                      </div>
+                    ` : ""}
+                  </div>
+                ` : ""}
+              </div>
+            `;
+          }).join("")}
+        </div>
+        <div class="muted" style="padding:0 4px;">提示：点击任意 Harness 行即可原位展开 CLI 路径与模型能力详情，保持与信息浮层一致的 0.5pt 平铺细线风格。</div>
+      `;
+    }
+
+    /* ===== Settings Tab 2: General ===== */
+    function renderGeneralTab() {
+      const cfg = state.machineConfig;
+      return `
+        <div class="g-card-section-label"><span>本机偏好</span></div>
+        <div class="g-card">
+          <div class="g-row">
+            <div class="g-row-label">
+              <span class="g-row-title">默认外部编辑器</span>
+              <span class="g-row-desc">与项目信息浮层中的「在编辑器中打开」Split Row 共享同一偏好</span>
+            </div>
+            <select class="k-select" data-action="editor-change">
+              ${EDITORS.map(e => `<option value="${e.id}" ${e.id === state.defaultEditor ? "selected" : ""}>${e.name}</option>`).join("")}
+            </select>
+          </div>
+          <div class="g-row">
+            <div class="g-row-label">
+              <span class="g-row-title">初始化引导</span>
+              <span class="g-row-desc">随时重新进入 2 步引导，检测本机 Harness 或登记新仓库</span>
+            </div>
+            <button class="k-btn" data-action="reopen-onboarding">重新打开初始化引导</button>
+          </div>
+        </div>
+
+        <div class="g-card-section-label">
+          <span>本机安全上限（ADR-0005 · 仅本机文件权威）</span>
+          <span class="readonly-badge">${ICONS.lock} 只读</span>
+        </div>
+        <div class="g-card">
+          <div class="g-row" style="min-height:38px;padding:7px 13px;">
+            <span class="g-row-title">localCeiling</span>
+            <span class="mono muted" style="color:var(--k-text-1);">${cfg.localCeiling}</span>
+          </div>
+          <div class="g-row" style="min-height:38px;padding:7px 13px;">
+            <span class="g-row-title">maxRuntimeMode</span>
+            <span class="mono muted" style="color:var(--k-text-1);">${cfg.maxRuntimeMode}</span>
+          </div>
+          <div class="g-row" style="min-height:38px;padding:7px 13px;">
+            <span class="g-row-title">mindMaxRuntimeMode</span>
+            <span class="mono muted" style="color:var(--k-text-1);">${cfg.mindMaxRuntimeMode}</span>
+          </div>
+          <div class="g-row" style="min-height:38px;padding:7px 13px;">
+            <span class="g-row-title">allowRemoteTerminal</span>
+            <span class="mono muted" style="color:var(--k-text-1);">${cfg.allowRemoteTerminal ? "true" : "false"}</span>
+          </div>
+          <div class="g-row" style="background:var(--k-sidebar);">
+            <div class="g-row-label">
+              <span class="g-row-desc">为防远程提权，以上 4 项无法通过 UI 或 RPC 修改，请直接编辑本机配置文件。</span>
+              <span class="mono" style="font-size:10.5px;color:var(--k-text-2);">~/.koto/userdata/config.json</span>
+            </div>
+            <button class="k-btn k-btn-xs" data-action="open-config">打开 config.json</button>
+          </div>
+        </div>
+      `;
+    }
+
+    /* ===== Settings Tab 3: Projects ===== */
+    function renderProjectsTab() {
+      return `
+        <div class="flex-between" style="padding:0 2px;">
+          <span class="muted">已在本机 koto-machine 登记 ${state.projects.length} 个代码仓库</span>
+          <button class="k-btn k-btn-primary k-btn-xs" data-action="add-project">+ 登记本地目录…</button>
+        </div>
+
+        ${state.projects.length === 0 ? `
+          <div class="g-card" style="padding:28px 16px;text-align:center;">
+            <div class="g-row-title" style="margin-bottom:4px;">尚未登记任何 Project</div>
+            <div class="muted" style="margin-bottom:12px;">Koto 仅纳管你显式登记的本地仓库，不会自动扫描磁盘或外部 CLI 历史。</div>
+            <button class="k-btn k-btn-primary" data-action="add-project">选择本机目录登记</button>
+          </div>
+        ` : state.projects.map(p => {
+          const isEditing = state.editingProjectId === p.id;
+          const isConfirmingRemove = state.confirmRemoveProjectId === p.id;
+          return `
+            <div class="g-card">
+              <div class="g-row">
+                <div class="g-row-label" style="flex:1;">
+                  <div class="flex-row" style="gap:6px;">
+                    <span class="g-row-title">${p.name}</span>
+                    <span class="mono-chip">${p.defaultBranch}</span>
+                  </div>
+                  <span class="mono g-row-desc">${p.rootPath}</span>
+                </div>
+                <div class="flex-row" style="gap:4px;">
+                  ${isConfirmingRemove ? `
+                    <button class="k-btn k-btn-xs" data-action="cancel-remove-project">取消</button>
+                    <button class="k-btn k-btn-xs" style="background:var(--k-danger);color:#fff;border-color:transparent;" data-action="confirm-remove-project" data-id="${p.id}">确认移除</button>
+                  ` : `
+                    <button class="k-btn k-btn-ghost k-btn-xs" data-action="edit-project" data-id="${p.id}">${isEditing ? "收起" : "初始化脚本"}</button>
+                    <button class="k-btn k-btn-danger k-btn-xs" data-action="ask-remove-project" data-id="${p.id}">移除</button>
+                  `}
+                </div>
+              </div>
+              ${isEditing ? `
+                <div class="g-subpanel">
+                  <div style="font-size:11px;color:var(--k-text-2);font-weight:500;">worktreeSetupCommand（新建受管 Worktree 后自动执行）</div>
+                  <div class="flex-row">
+                    <input class="k-input" id="wt-cmd-${p.id}" value="${p.worktreeSetupCommand || ""}" placeholder="例如：pnpm install --frozen-lockfile" />
+                    <button class="k-btn k-btn-primary k-btn-xs" data-action="save-project-cmd" data-id="${p.id}">保存</button>
+                  </div>
+                </div>
+              ` : (p.worktreeSetupCommand ? `
+                <div style="padding:5px 13px 7px;border-top:0.5px solid var(--k-border);background:var(--k-sidebar);font-size:10.5px;color:var(--k-text-3);">
+                  Worktree 初始化：<span class="mono" style="color:var(--k-text-2);">${p.worktreeSetupCommand}</span>
+                </div>
+              ` : "")}
+            </div>
+          `;
+        }).join("")}
+      `;
+    }
+
+    /* ===== Settings Modal Shell ===== */
+    function renderSettingsModal() {
+      const tabTitles = {
+        harness: { title: "Harness 与模型", sub: "管理本机编码后端探测状态、启用开关与默认模型 / Thinking 档位" },
+        general: { title: "通用", sub: "外部编辑器偏好、本机只读安全上限与初始化引导" },
+        project: { title: "Project", sub: "管理已登记的本地代码仓库及受管 Worktree 初始化脚本" },
+      };
+      const meta = tabTitles[state.settingsTab];
+
+      return `
+        <div class="modal-scrim" id="settings-scrim">
+          <div class="settings-modal" onclick="event.stopPropagation()">
+            <button class="modal-close-btn" data-action="close-settings" title="关闭（Esc）">✕</button>
+
+            <nav class="s-nav" aria-label="设置栏目">
+              <div class="s-nav-title">设置</div>
+              <button class="s-nav-item ${state.settingsTab === "harness" ? "active" : ""}" data-action="switch-tab" data-tab="harness">
+                ${ICONS.bolt}<span>Harness 与模型</span>
+              </button>
+              <button class="s-nav-item ${state.settingsTab === "general" ? "active" : ""}" data-action="switch-tab" data-tab="general">
+                ${ICONS.sliders}<span>通用</span>
+              </button>
+              <button class="s-nav-item ${state.settingsTab === "project" ? "active" : ""}" data-action="switch-tab" data-tab="project">
+                ${ICONS.folder}<span>Project</span>
+              </button>
+
+              <div class="s-nav-footer">
+                <div class="flex-row" style="gap:5px;">
+                  <span class="dot online"></span>
+                  <span style="color:var(--k-text-2);font-weight:500;">本机回环在线</span>
+                </div>
+                <div>${readyEnabledHarnesses().length} / ${state.harnesses.length} Harness 就绪</div>
+              </div>
+            </nav>
+
+            <div class="s-body">
+              <div class="s-header">
+                <div>
+                  <h2>${meta.title}</h2>
+                  <div class="s-header-sub">${meta.sub}</div>
+                </div>
+                ${state.settingsTab === "harness" ? `
+                  <button class="k-btn k-btn-xs" data-action="probe-all" ${state.probingAll ? "disabled" : ""}>
+                    ${state.probingAll ? `<span class="spinner"></span>探测中…` : `↻ 重新探测全部`}
+                  </button>
+                ` : ""}
+              </div>
+              <div class="s-scroll">
+                ${state.settingsTab === "harness" ? renderHarnessTab() : state.settingsTab === "general" ? renderGeneralTab() : renderProjectsTab()}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    /* ===== 2-Step Onboarding Content Pieces ===== */
+    function renderOnboardingHarnessList() {
+      return state.harnesses.map(h => `
+        <div class="g-card" style="${state.variant === "C" ? "border-radius:10px;" : ""}">
+          <div class="g-row" style="min-height:42px;padding:8px 12px;">
+            <div class="flex-row" style="min-width:0;flex:1;">
+              <span class="h-icon sm ${h.id}">${harnessGlyph(h.id)}</span>
+              <div class="g-row-label">
+                <div class="flex-row" style="gap:6px;">
+                  <span class="g-row-title">${h.name}</span>
+                  ${renderStatusPill(h)}
+                  ${h.status === "ready" ? `<span class="muted">${h.models.length} 模型</span>` : ""}
+                </div>
+                <span class="g-row-desc">${h.status === "ready" ? `默认 ${h.models.find(m => m.id === h.defaultModel)?.name || h.defaultModel}` : h.statusMessage}</span>
+              </div>
+            </div>
+            <div class="flex-row" style="gap:5px;">
+              <button class="k-btn k-btn-ghost k-btn-xs" data-action="cycle-status" data-id="${h.id}" title="原型模拟：切换状态">模拟态</button>
+              <button class="k-switch ${h.enabled ? "on" : ""}" data-action="toggle-harness" data-id="${h.id}"></button>
+            </div>
+          </div>
+          ${h.status !== "ready" ? `<div style="padding:0 12px 9px;">${renderHintBar(h)}</div>` : ""}
+        </div>
+      `).join("");
+    }
+
+    function renderOnboardingProjectStep() {
+      return `
+        <div class="g-card" style="padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
+          <div>
+            <div class="g-row-title">登记本地代码仓库（可选）</div>
+            <div class="muted">可立即添加 1 个或多个仓库，也可稍后在左侧栏或设置中随时登记。</div>
+          </div>
+          <button class="k-btn k-btn-primary" data-action="add-project">+ 选择目录…</button>
+        </div>
+
+        ${state.projects.length ? `
+          <div class="g-card">
+            ${state.projects.map(p => `
+              <div class="g-row" style="min-height:40px;padding:8px 12px;">
+                <div class="g-row-label">
+                  <div class="flex-row" style="gap:6px;">
+                    <span class="g-row-title">${p.name}</span>
+                    <span class="mono-chip">${p.defaultBranch}</span>
+                  </div>
+                  <span class="mono g-row-desc">${p.rootPath}</span>
+                </div>
+                <button class="k-btn k-btn-danger k-btn-xs" data-action="confirm-remove-project" data-id="${p.id}">移除</button>
+              </div>
+            `).join("")}
+          </div>
+        ` : `<div class="muted" style="text-align:center;padding:18px 0;">暂未登记仓库 — 可直接开始使用 Koto</div>`}
+      `;
+    }
+
+    function renderOnboardingOverlay() {
+      const readyCount = readyEnabledHarnesses().length;
+      const canFinish = readyCount > 0;
+      const step1 = state.onboardingStep === 1;
+
+      const footerButtons = `
+        <div class="flex-row" style="gap:6px;">
+          ${step1
+            ? `<button class="k-btn k-btn-ghost" data-action="skip-onboarding">先跳过进入</button>`
+            : `<button class="k-btn k-btn-ghost" data-action="ob-step" data-step="1">← 上一步</button>
+               <button class="k-btn k-btn-ghost" data-action="skip-onboarding">跳过登记</button>`
+          }
+        </div>
+        <div class="flex-row" style="gap:8px;">
+          ${step1
+            ? `<button class="k-btn" data-action="ob-step" data-step="2">下一步：登记 Project</button>
+               <button class="k-btn k-btn-primary" data-action="finish-onboarding" ${canFinish ? "" : "disabled"} title="${canFinish ? "进入 Koto 工作台" : "至少需要 1 个已启用且就绪的 Harness"}">开始使用 Koto</button>`
+            : `<button class="k-btn k-btn-primary" data-action="finish-onboarding" ${canFinish ? "" : "disabled"}>开始使用 Koto</button>`
+          }
+        </div>
+      `;
+
+      if (state.variant === "A") {
+        // Variant A: Centered Stepper Card
+        return `
+          <div class="onboarding-overlay">
+            <div class="ob-a-wrap">
+              <div class="ob-stepper">
+                <button class="ob-step-pill ${step1 ? "active" : (canFinish ? "done" : "")}" data-action="ob-step" data-step="1">
+                  ${!step1 && canFinish ? "✓" : "1"} 探测并启用 Harness
+                </button>
+                <span>—</span>
+                <button class="ob-step-pill ${!step1 ? "active" : ""}" data-action="ob-step" data-step="2">
+                  2 登记首个 Project（可选）
+                </button>
+              </div>
+
+              <div class="ob-a-card">
+                <div class="ob-card-head">
+                  <div class="flex-row" style="gap:10px;">
+                    <div class="wb-logo">K</div>
+                    <div>
+                      <div style="font-size:15px;font-weight:600;">${step1 ? "欢迎使用 Koto — 探测本机 Harness" : "登记你的首个 Project"}</div>
+                      <div class="muted">${step1 ? "已自动并行探测本机编码后端；就绪项自动启用并缓存模型目录。" : "选中仓库后即可发起受管 Worktree 与多 Harness 编码会话。"}</div>
+                    </div>
+                  </div>
+                  ${step1 ? `<button class="k-btn k-btn-xs" data-action="probe-all" ${state.probingAll ? "disabled" : ""}>${state.probingAll ? `<span class="spinner"></span>探测中` : "↻ 重新检测"}</button>` : ""}
+                </div>
+                <div class="ob-card-body">
+                  ${step1 ? renderOnboardingHarnessList() : renderOnboardingProjectStep()}
+                </div>
+                <div class="ob-card-foot">
+                  ${footerButtons}
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      if (state.variant === "B") {
+        // Variant B: Split-Pane macOS Assistant
+        return `
+          <div class="onboarding-overlay">
+            <div class="ob-b-wrap">
+              <div class="ob-b-left">
+                <div class="flex-row" style="gap:9px;margin-bottom:18px;">
+                  <div class="wb-logo">K</div>
+                  <div>
+                    <div style="font-size:14px;font-weight:600;">欢迎使用 Koto</div>
+                    <div class="muted">本机 ADE 快速初始化</div>
+                  </div>
+                </div>
+
+                <div class="ob-b-step-item ${step1 ? "active" : (canFinish ? "done" : "")}" data-action="ob-step" data-step="1">
+                  <span class="ob-b-num">${!step1 && canFinish ? "✓" : "1"}</span>
+                  <div>
+                    <div class="g-row-title">探测 Harness</div>
+                    <div class="muted">${readyCount} 个已就绪</div>
+                  </div>
+                </div>
+
+                <div class="ob-b-step-item ${!step1 ? "active" : ""}" data-action="ob-step" data-step="2">
+                  <span class="ob-b-num">2</span>
+                  <div>
+                    <div class="g-row-title">登记 Project</div>
+                    <div class="muted">可选 · 已登记 ${state.projects.length} 个</div>
+                  </div>
+                </div>
+
+                <div style="margin-top:auto;font-size:11px;color:var(--k-text-3);line-height:1.5;">
+                  本机 <span class="mono">koto-machine</span> 回环直连已就绪，离线可用。
+                </div>
+              </div>
+
+              <div class="ob-b-right">
+                <div class="ob-card-head" style="padding:26px 24px 12px;">
+                  <div>
+                    <div style="font-size:16px;font-weight:600;">${step1 ? "步骤 1 · 探测并启用本机 Harness" : "步骤 2 · 登记首个 Project（可选）"}</div>
+                    <div class="muted">${step1 ? "至少 1 个 Harness 就绪后即可开始使用 Koto；未登录或未安装项可直接复制命令。" : "选择任意本地 Git 仓库目录；后续随时可在「设置 → Project」维护。"}</div>
+                  </div>
+                  ${step1 ? `<button class="k-btn k-btn-xs" data-action="probe-all" ${state.probingAll ? "disabled" : ""}>${state.probingAll ? `<span class="spinner"></span>探测中` : "↻ 重新检测"}</button>` : ""}
+                </div>
+                <div class="ob-card-body" style="padding:4px 24px 14px;">
+                  ${step1 ? renderOnboardingHarnessList() : renderOnboardingProjectStep()}
+                </div>
+                <div class="ob-card-foot" style="padding:12px 24px;">
+                  ${footerButtons}
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      // Variant C: Borderless High-Whitespace Canvas
+      return `
+        <div class="onboarding-overlay">
+          <div class="ob-c-wrap">
+            <div class="ob-c-main">
+              <div class="ob-c-inner">
+                <div class="flex-between">
+                  <div class="flex-row" style="gap:10px;">
+                    <div class="wb-logo">K</div>
+                    <div>
+                      <div style="font-size:16px;font-weight:600;">${step1 ? "配置你的本机编码后端" : "选择一个仓库开始"}</div>
+                      <div class="muted">第 ${state.onboardingStep} / 2 步 · ${step1 ? `${readyCount} 个 Harness 已就绪` : "此步可选，可随时跳过"}</div>
+                    </div>
+                  </div>
+                  ${step1 ? `<button class="k-btn k-btn-xs" data-action="probe-all" ${state.probingAll ? "disabled" : ""}>${state.probingAll ? `<span class="spinner"></span>探测中` : "↻ 重新检测"}</button>` : ""}
+                </div>
+                ${step1 ? renderOnboardingHarnessList() : renderOnboardingProjectStep()}
+              </div>
+            </div>
+            <div class="ob-c-foot">
+              <div class="ob-c-foot-inner">
+                ${footerButtons}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    /* ===== Full KotoMac Window Render ===== */
+    function render() {
+      // Top toolbar sync
+      const vObj = VARIANTS.find(v => v.id === state.variant);
+      document.getElementById("variant-label").textContent = `${vObj.id} · ${vObj.name}`;
+      document.querySelectorAll("#surface-tabs .proto-btn").forEach(btn => {
+        btn.classList.toggle("active", btn.dataset.surface === state.surface);
+      });
+      document.getElementById("btn-theme-light").classList.toggle("active", state.theme === "light");
+      document.getElementById("btn-theme-dark").classList.toggle("active", state.theme === "dark");
+
+      const win = document.getElementById("koto-window");
+      win.dataset.theme = state.theme;
+
+      const defaultEd = EDITORS.find(e => e.id === state.defaultEditor)?.name || "Cursor";
+      const readyCount = readyEnabledHarnesses().length;
+
+      win.innerHTML = `
+        <div class="traffic-lights" aria-hidden="true">
+          <span class="tl r"></span><span class="tl y"></span><span class="tl g"></span>
+        </div>
+
+        <!-- Real KotoMac Solid Left Sidebar -->
+        <aside class="wb-sidebar">
+          <div class="wb-brand">
+            <div class="wb-logo">K</div>
+            <div style="min-width:0;">
+              <div class="wb-brand-title">Koto <span style="font-size:10px;font-weight:500;color:var(--k-text-3);margin-left:3px;">${state.projects.length} Project</span></div>
+              <div class="wb-brand-sub"><span class="dot online"></span><span>本机 Machine · 在线</span></div>
+            </div>
+          </div>
+
+          <div class="wb-search-row">
+            <div class="wb-search"><span>⌕</span><span>搜索会话 / 分支…</span></div>
+            <button class="wb-icon-btn" title="新建 Coding Session">✎</button>
+          </div>
+
+          <div class="wb-sec-label"><span>进行中</span><span>2</span></div>
+
+          <div class="wb-session active">
+            <div class="wb-s-top">
+              <span style="font-weight:600;color:var(--k-text-1);">Koto</span>
+              <span class="mono-chip">master</span>
+              <span style="margin-left:auto;font-size:10px;color:var(--k-text-3);">刚刚</span>
+            </div>
+            <div class="wb-s-title"><span class="dot running" style="margin-right:4px;"></span>设置浮窗与初始化引导</div>
+            <div class="wb-s-bot">
+              <span><span class="dot online" style="margin-right:4px;"></span>MacBook Pro</span>
+              <span class="h-icon sm antigravity" style="width:16px;height:16px;font-size:9px;">✦</span>
+            </div>
+          </div>
+
+          <div class="wb-session">
+            <div class="wb-s-top">
+              <span style="font-weight:600;color:var(--k-text-1);">KiokuNet</span>
+              <span class="mono-chip">feat/sync</span>
+              <span style="margin-left:auto;font-size:10px;color:var(--k-text-3);">24m</span>
+            </div>
+            <div class="wb-s-title"><span class="dot online" style="margin-right:4px;"></span>排查 FTS5 索引增量同步</div>
+            <div class="wb-s-bot">
+              <span><span class="dot online" style="margin-right:4px;"></span>MacBook Pro</span>
+              <span class="h-icon sm codex" style="width:16px;height:16px;font-size:9px;">⌘</span>
+            </div>
+          </div>
+
+          <div class="wb-bottom-bar">
+            <button class="wb-icon-btn" data-action="add-project" title="登记本机 Project">${ICONS.folderPlus}</button>
+            <div class="wb-bottom-right">
+              <button class="wb-icon-btn" data-action="probe-all" title="刷新状态">${ICONS.refresh}</button>
+              <button class="wb-icon-btn ${state.surface === "settings" ? "highlight" : ""}" data-action="open-settings" title="设置（⌘,）">${ICONS.gear}</button>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Real KotoMac Main Conversation Canvas -->
+        <main class="wb-canvas">
+          <div class="wb-topbar">
+            <div class="glass-pill">
+              <span style="color:var(--k-text-3);">Koto /</span>
+              <span>设置浮窗与初始化引导</span>
+            </div>
+            <div class="glass-pill" style="gap:10px;padding:5px 11px;">
+              <span title="项目信息（默认编辑器：${defaultEd}）">ⓘ</span>
+              <span title="底栏终端">⌨</span>
+              <span title="右侧 Diff 栏">◫</span>
+            </div>
+          </div>
+
+          <div class="wb-messages">
+            <div class="wb-msg-user">帮我检查本机已安装的 Harness 并配置默认模型与 Thinking 档位。</div>
+            <div class="wb-msg-step"><span>▸</span><span>已通过 koto-machine 探测到 ${readyCount} 个就绪 Harness · 0.6s</span></div>
+            <div class="wb-msg-ai">
+              本机已同步 <strong>Harness 目录</strong> 与默认策略。你可以点击左下角 <strong>⚙ 设置按钮</strong> 或按 <span class="kbd">⌘,</span> 随时打开设置浮窗，查看模型能力矩阵、编辑默认编辑器（当前：<strong>${defaultEd}</strong>）或管理已登记的 Project。
+            </div>
+          </div>
+
+          ${state.surface === "workbench" ? `
+            <div class="wb-hint-banner">
+              <span>点左下角 <strong>⚙</strong> 或按 <span class="kbd">⌘,</span> 打开设置浮窗</span>
+              <button class="k-btn k-btn-primary k-btn-xs" data-action="open-settings">打开设置</button>
+              <button class="k-btn k-btn-xs" data-action="reopen-onboarding">体验引导</button>
+            </div>
+          ` : ""}
+
+          <div class="wb-composer-wrap">
+            <div class="wb-composer">
+              <div class="wb-composer-placeholder">向 Antigravity 发送指令…（Enter 发送，Shift+Enter 换行）</div>
+              <div class="wb-composer-bar">
+                <div class="flex-row" style="gap:8px;">
+                  <span>＋</span>
+                  <span>✦ ${state.harnesses[0].models.find(m => m.id === state.harnesses[0].defaultModel)?.name || "Gemini 4 Neon"} · ${THINKING_LABELS[state.harnesses[0].defaultThinking] || "默认"} ▾</span>
+                </div>
+                <span class="wb-send-dot">↑</span>
+              </div>
+            </div>
+          </div>
+        </main>
+
+        ${state.surface === "settings" ? renderSettingsModal() : ""}
+        ${state.surface === "onboarding" ? renderOnboardingOverlay() : ""}
+        ${state.toast ? `<div class="k-toast">✓ ${state.toast}</div>` : ""}
+      `;
+
+      // Live state inspector (Prototype Rule #5)
+      const agy = state.harnesses[0];
+      document.getElementById("proto-state").innerHTML = `
+        <span>variant: <strong>${state.variant}</strong></span>
+        <span>surface: <strong>${state.surface}${state.surface === "settings" ? ":" + state.settingsTab : state.surface === "onboarding" ? ":step" + state.onboardingStep : ""}</strong></span>
+        <span>readyHarnesses: <strong>${readyCount}/${state.harnesses.length}</strong></span>
+        <span>agyDefault: <strong>${agy.defaultModel}/${agy.defaultThinking || "none"}</strong></span>
+        <span>editor: <strong>${defaultEd}</strong></span>
+        <span>projects: <strong>${state.projects.length}</strong></span>
+      `;
+    }
+
+    // ===== Event Delegation =====
+    document.getElementById("btn-prev-var").addEventListener("click", () => cycleVariant(-1));
+    document.getElementById("btn-next-var").addEventListener("click", () => cycleVariant(1));
+    document.getElementById("btn-theme-light").addEventListener("click", () => { state.theme = "light"; render(); });
+    document.getElementById("btn-theme-dark").addEventListener("click", () => { state.theme = "dark"; render(); });
+
+    document.getElementById("surface-tabs").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-surface]");
+      if (!btn) return;
+      state.surface = btn.dataset.surface;
+      render();
+    });
+
+    document.getElementById("koto-window").addEventListener("click", (e) => {
+      if (e.target.id === "settings-scrim") {
+        state.surface = "workbench";
+        render();
+        return;
+      }
+      const el = e.target.closest("[data-action]");
+      if (!el) return;
+      const act = el.dataset.action;
+      const id = el.dataset.id;
+
+      if (act === "open-settings") { state.surface = "settings"; render(); }
+      else if (act === "close-settings") { state.surface = "workbench"; render(); }
+      else if (act === "switch-tab") { state.settingsTab = el.dataset.tab; render(); }
+      else if (act === "select-harness") { state.selectedHarnessId = id; render(); }
+      else if (act === "toggle-expand") { state.expandedHarnesses[id] = !state.expandedHarnesses[id]; render(); }
+      else if (act === "toggle-harness") {
+        const h = state.harnesses.find(x => x.id === id);
+        if (h) { h.enabled = !h.enabled; showToast(`${h.name} 已${h.enabled ? "启用" : "停用"}（已持久化至 config.json）`); }
+      }
+      else if (act === "probe-all") { probeHarness(null); }
+      else if (act === "probe-one") { probeHarness([id]); }
+      else if (act === "cycle-status") { cycleHarnessDemoStatus(id); }
+      else if (act === "copy-cmd") { copyCommand(el.dataset.cmd); }
+      else if (act === "open-term") { openInTerminal(el.dataset.cmd); }
+      else if (act === "save-cli") {
+        const h = state.harnesses.find(x => x.id === id);
+        if (h) { showToast(`已保存 ${h.name} 自定义 CLI 路径并触发重测`); probeHarness([id]); }
+      }
+      else if (act === "open-config") { showToast("已用默认编辑器打开 ~/.koto/userdata/config.json"); }
+      else if (act === "reopen-onboarding") { state.onboardingStep = 1; state.surface = "onboarding"; render(); }
+      else if (act === "ob-step") { state.onboardingStep = Number(el.dataset.step); render(); }
+      else if (act === "skip-onboarding") { state.surface = "workbench"; showToast("已跳过引导，可随时在「设置 → 通用」重新打开"); }
+      else if (act === "finish-onboarding") { state.onboardingCompleted = true; state.surface = "workbench"; showToast("初始化完成，欢迎开始使用 Koto"); }
+      else if (act === "add-project") {
+        const tpl = DEMO_REPOS[state.demoRepoCursor % DEMO_REPOS.length];
+        state.demoRepoCursor += 1;
+        const suffix = state.projects.some(p => p.rootPath === tpl.rootPath) ? `-${state.demoRepoCursor}` : "";
+        state.projects.push({
+          id: `proj-${Date.now()}`,
+          name: tpl.name + suffix,
+          rootPath: tpl.rootPath + suffix,
+          defaultBranch: tpl.defaultBranch,
+          worktreeSetupCommand: tpl.worktreeSetupCommand,
+        });
+        showToast(`已登记本地 Project：${tpl.name}${suffix}`);
+      }
+      else if (act === "edit-project") {
+        state.editingProjectId = state.editingProjectId === id ? null : id;
+        state.confirmRemoveProjectId = null;
+        render();
+      }
+      else if (act === "save-project-cmd") {
+        const p = state.projects.find(x => x.id === id);
+        const inp = document.getElementById(`wt-cmd-${id}`);
+        if (p && inp) {
+          p.worktreeSetupCommand = inp.value.trim();
+          state.editingProjectId = null;
+          showToast(`已保存 ${p.name} 的 worktreeSetupCommand`);
+        }
+      }
+      else if (act === "ask-remove-project") { state.confirmRemoveProjectId = id; render(); }
+      else if (act === "cancel-remove-project") { state.confirmRemoveProjectId = null; render(); }
+      else if (act === "confirm-remove-project") {
+        const p = state.projects.find(x => x.id === id);
+        state.projects = state.projects.filter(x => x.id !== id);
+        state.confirmRemoveProjectId = null;
+        showToast(`已移除登记：${p ? p.name : ""}`);
+      }
+    });
+
+    document.getElementById("koto-window").addEventListener("change", (e) => {
+      const el = e.target;
+      const act = el.dataset.action;
+      if (act === "model-change") {
+        const h = state.harnesses.find(x => x.id === el.dataset.id);
+        if (h) {
+          h.defaultModel = el.value;
+          const m = h.models.find(x => x.id === el.value);
+          h.defaultThinking = m && m.thinking.length ? (m.thinking.includes(h.defaultThinking) ? h.defaultThinking : m.thinking[0]) : "";
+          showToast(`${h.name} 默认模型已切换为 ${m ? m.name : el.value}`);
+        }
+      } else if (act === "thinking-change") {
+        const h = state.harnesses.find(x => x.id === el.dataset.id);
+        if (h) {
+          h.defaultThinking = el.value;
+          showToast(`${h.name} 默认 Thinking 档位已设为 ${THINKING_LABELS[el.value] || el.value}`);
+        }
+      } else if (act === "editor-change") {
+        state.defaultEditor = el.value;
+        const ed = EDITORS.find(x => x.id === el.value);
+        showToast(`默认外部编辑器已同步设为 ${ed ? ed.name : el.value}`);
+      }
+    });
+
+    document.getElementById("koto-window").addEventListener("input", (e) => {
+      const el = e.target;
+      if (el.dataset.action === "cli-path") {
+        const h = state.harnesses.find(x => x.id === el.dataset.id);
+        if (h) h.cliPath = el.value;
+      }
+    });
+
+    // Keyboard shortcuts: Cmd+, toggles Settings, Esc closes Settings, Left/Right cycles Variants
+    window.addEventListener("keydown", (e) => {
+      const tag = (document.activeElement && document.activeElement.tagName || "").toLowerCase();
+      const editing = tag === "input" || tag === "textarea" || tag === "select";
+
+      if ((e.metaKey || e.ctrlKey) && e.key === ",") {
+        e.preventDefault();
+        state.surface = state.surface === "settings" ? "workbench" : "settings";
+        render();
+        return;
+      }
+      if (e.key === "Escape" && state.surface === "settings") {
+        e.preventDefault();
+        state.surface = "workbench";
+        render();
+        return;
+      }
+      if (!editing && e.key === "ArrowLeft") {
+        cycleVariant(-1);
+      } else if (!editing && e.key === "ArrowRight") {
+        cycleVariant(1);
+      }
+    });
+
+    render();
+  </script>
+</body>
+</html>
