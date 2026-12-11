@@ -136,7 +136,7 @@ public struct KotoExternalEditorIcon: View {
     }
 
     public var body: some View {
-        if let image = Self.loadBrandImage(for: editor) {
+        if let image = Self.loadBrandImage(for: editor, size: size) {
             image
                 .resizable()
                 .renderingMode(editor.usesTemplateRendering ? .template : .original)
@@ -150,10 +150,11 @@ public struct KotoExternalEditorIcon: View {
         }
     }
 
-    private static func loadBrandImage(for editor: KotoExternalEditorId) -> Image? {
+    private static func loadBrandImage(for editor: KotoExternalEditorId, size: CGFloat) -> Image? {
         guard let url = KotoExternalEditorId.brandImageURL(for: editor) else { return nil }
         #if canImport(AppKit)
         guard let nsImage = NSImage(contentsOf: url) else { return nil }
+        nsImage.size = NSSize(width: size, height: size)
         nsImage.isTemplate = editor.usesTemplateRendering
         return Image(nsImage: nsImage)
         #elseif canImport(UIKit)

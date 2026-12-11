@@ -107,7 +107,7 @@ public struct KotoHarnessBadge: View {
     @ViewBuilder
     private func harnessIcon(for info: KotoHarnessDescriptor) -> some View {
         if let assetName = info.brandAssetName,
-           let image = Self.loadBundledImage(named: assetName) {
+           let image = Self.loadBundledImage(named: assetName, size: iconSize, isTemplate: info.usesTemplateRendering) {
             if info.usesTemplateRendering {
                 image
                     .renderingMode(.template)
@@ -132,12 +132,14 @@ public struct KotoHarnessBadge: View {
         }
     }
 
-    private static func loadBundledImage(named name: String) -> Image? {
+    private static func loadBundledImage(named name: String, size: CGFloat, isTemplate: Bool) -> Image? {
         guard let url = Bundle.module.url(forResource: name, withExtension: "png") else {
             return nil
         }
         #if canImport(AppKit)
         guard let nsImage = NSImage(contentsOf: url) else { return nil }
+        nsImage.size = NSSize(width: size, height: size)
+        nsImage.isTemplate = isTemplate
         return Image(nsImage: nsImage)
         #elseif canImport(UIKit)
         guard let uiImage = UIImage(contentsOfFile: url.path) else { return nil }

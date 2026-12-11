@@ -468,8 +468,8 @@ final class KotoMacWorkbenchModel {
         }
 
         let panel = NSOpenPanel()
-        panel.title = "选择本机 Project 目录"
-        panel.prompt = "登记 Project"
+        panel.title = "选择本地项目目录"
+        panel.prompt = "添加项目"
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = allowsMultipleSelection
@@ -495,9 +495,9 @@ final class KotoMacWorkbenchModel {
         do {
             let project = try await store.registerProject(rootPath: url.path)
             selectDraftProject(project.projectId)
-            showSettingsFeedback("已登记 Project：\(project.name)")
+            showSettingsFeedback("已添加项目：\(project.name)")
         } catch {
-            let msg = "登记 Project 失败：\(error.localizedDescription)"
+            let msg = "添加项目失败：\(error.localizedDescription)"
             inlineErrorMessage = msg
             settingsErrorMessage = msg
         }
@@ -1872,7 +1872,7 @@ final class KotoMacWorkbenchModel {
 
     func refreshAllHarnesses(autoEnableReady: Bool = false) {
         guard !store.isReadOnly else {
-            settingsErrorMessage = "本机 koto-machine 离线，暂不可重新探测 Harness"
+            settingsErrorMessage = "本机 koto-machine 离线，暂不可刷新智能体提供商"
             return
         }
         guard !isRefreshingAllHarnesses else { return }
@@ -1886,16 +1886,16 @@ final class KotoMacWorkbenchModel {
                 if autoEnableReady {
                     await autoEnableReadyHarnessesIfNeeded(from: snapshot.harnesses)
                 }
-                showSettingsFeedback("已完成本机 Harness 探测")
+                showSettingsFeedback("已刷新全部智能体提供商状态")
             } catch {
-                settingsErrorMessage = "探测 Harness 失败：\(error.localizedDescription)"
+                settingsErrorMessage = "刷新智能体提供商失败：\(error.localizedDescription)"
             }
         }
     }
 
     func refreshSingleHarness(_ harnessId: KotoHarnessId, autoEnableIfReady: Bool = false) {
         guard !store.isReadOnly else {
-            settingsErrorMessage = "本机 koto-machine 离线，暂不可探测 Harness"
+            settingsErrorMessage = "本机 koto-machine 离线，暂不可刷新智能体提供商"
             return
         }
         let key = KotoHarnessSettingsPresentation.key(for: harnessId)
@@ -1911,16 +1911,16 @@ final class KotoMacWorkbenchModel {
                     await autoEnableReadyHarnessesIfNeeded(from: snapshot.harnesses)
                 }
                 let name = KotoHarnessDescriptor.descriptor(for: harnessId).displayName
-                showSettingsFeedback("已完成 \(name) 探测")
+                showSettingsFeedback("已刷新 \(name) 状态")
             } catch {
-                settingsErrorMessage = "探测失败：\(error.localizedDescription)"
+                settingsErrorMessage = "刷新失败：\(error.localizedDescription)"
             }
         }
     }
 
     func setHarnessEnabled(_ harnessId: KotoHarnessId, enabled: Bool, fromOnboarding: Bool = false) {
         guard !store.isReadOnly else {
-            settingsErrorMessage = "本机 koto-machine 离线，无法修改 Harness 开关"
+            settingsErrorMessage = "本机 koto-machine 离线，无法修改智能体提供商开关"
             return
         }
         if fromOnboarding && !onboardingManuallyToggledHarnesses.contains(harnessId) {
@@ -1976,7 +1976,7 @@ final class KotoMacWorkbenchModel {
             _ = try await store.updateMachineConfig(harnesses: [patch])
             _ = try await store.refreshHarnessCatalog(harnessIds: [harnessId])
             let name = KotoHarnessDescriptor.descriptor(for: harnessId).displayName
-            showSettingsFeedback(trimmed.isEmpty ? "已清除 \(name) 自定义路径并完成重测" : "已保存 \(name) CLI 路径并完成重测")
+            showSettingsFeedback(trimmed.isEmpty ? "已清除 \(name) 自定义路径并刷新" : "已保存 \(name) CLI 路径并刷新")
             return true
         } catch {
             settingsErrorMessage = "保存 CLI 路径失败：\(error.localizedDescription)"
@@ -2006,7 +2006,7 @@ final class KotoMacWorkbenchModel {
     @discardableResult
     func updateProjectWorktreeSetupCommand(projectId: String, command: String) async -> Bool {
         guard !store.isReadOnly else {
-            settingsErrorMessage = "本机 koto-machine 离线，无法修改 Project 配置"
+            settingsErrorMessage = "本机 koto-machine 离线，无法修改项目配置"
             return false
         }
         guard !inFlightProjectMutationIds.contains(projectId) else { return false }
@@ -2031,11 +2031,11 @@ final class KotoMacWorkbenchModel {
 
     func removeRegisteredProject(projectId: String) {
         guard !store.isReadOnly else {
-            settingsErrorMessage = "本机 koto-machine 离线，无法移除 Project"
+            settingsErrorMessage = "本机 koto-machine 离线，无法移除项目"
             return
         }
         guard !inFlightProjectMutationIds.contains(projectId) else { return }
-        let projectName = store.projectsById[projectId]?.name ?? "Project"
+        let projectName = store.projectsById[projectId]?.name ?? "项目"
 
         settingsErrorMessage = nil
         inFlightProjectMutationIds.insert(projectId)
@@ -2046,9 +2046,9 @@ final class KotoMacWorkbenchModel {
                 if draftProjectId == projectId {
                     draftProjectId = store.projects.first?.projectId
                 }
-                showSettingsFeedback("已移除登记：\(projectName)")
+                showSettingsFeedback("已移除项目：\(projectName)")
             } catch {
-                settingsErrorMessage = "移除 Project 失败：\(error.localizedDescription)"
+                settingsErrorMessage = "移除项目失败：\(error.localizedDescription)"
             }
         }
     }

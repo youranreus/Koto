@@ -5,112 +5,48 @@ import KotoProtocol
 import SwiftUI
 
 /// Full-canvas 2-step Welcome / Onboarding overlay for KotoMac (Issue #40, Variant A).
-/// - Step 1: Parallel Harness probe (reusing Settings probe components), auto-enable ready tracks,
-///   copy install/login command or open in Terminal for missing/unauthenticated tracks + Re-probe.
-/// - Step 2 (Optional): Register one or more local Git repositories via NSOpenPanel.
-/// - Primary CTA "开始使用 Koto" activates once >= 1 Harness is enabled & ready; secondary "先跳过进入" always available.
+/// - Centered single rounded solid card (no top stepper bar, shrink-to-content height with overflow scroll).
+/// - Step 1: Configure local Agent Providers (auto-enable ready tracks, copy/open-in-Terminal helpers + refresh).
+/// - Step 2 (Optional): Add one or more local projects via NSOpenPanel.
+/// - Primary CTA "开始使用 Koto" activates once >= 1 provider is enabled & ready; secondary "先跳过进入" always available.
 struct KotoOnboardingView: View {
     @Bindable var model: KotoMacWorkbenchModel
+    @State private var measuredBodyHeight: CGFloat = 0
 
     var body: some View {
-        ZStack {
-            KotoDesignTokens.Colors.modalBackground
-                .ignoresSafeArea()
+        GeometryReader { proxy in
+            let maxBodyHeight = max(220, proxy.size.height - 230)
 
-            VStack(spacing: 16) {
-                stepperHeader
-                    .padding(.top, 38)
+            ZStack {
+                KotoDesignTokens.Colors.modalBackground
+                    .ignoresSafeArea()
 
-                centeredOnboardingCard
-                    .frame(maxWidth: 620)
-                    .frame(maxHeight: 540)
+                VStack(spacing: 0) {
+                    Spacer(minLength: 24)
 
-                Spacer(minLength: 16)
-            }
-            .padding(.horizontal, 28)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay(alignment: .bottom) {
-                if let feedback = model.settingsFeedbackMessage {
-                    KotoFeedbackToastPill(message: feedback)
-                        .padding(.bottom, 18)
+                    centeredOnboardingCard(maxBodyHeight: maxBodyHeight)
+                        .frame(maxWidth: 620)
+
+                    Spacer(minLength: 24)
+                }
+                .padding(.horizontal, 28)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .bottom) {
+                    if let feedback = model.settingsFeedbackMessage {
+                        KotoFeedbackToastPill(message: feedback)
+                            .padding(.bottom, 18)
+                    }
                 }
             }
         }
-    }
-
-    // MARK: - Top 2-Step Pill Stepper
-
-    private var stepperHeader: some View {
-        HStack(spacing: 10) {
-            stepPill(
-                step: .harnesses,
-                isActive: model.onboardingStep == .harnesses,
-                isDone: model.onboardingStep == .projects && model.canCompleteOnboarding
-            )
-
-            Rectangle()
-                .fill(KotoDesignTokens.Colors.borderSubtle)
-                .frame(width: 22, height: 1)
-
-            stepPill(
-                step: .projects,
-                isActive: model.onboardingStep == .projects,
-                isDone: false
-            )
-        }
-    }
-
-    private func stepPill(step: KotoOnboardingStep, isActive: Bool, isDone: Bool) -> some View {
-        Button {
-            withAnimation(.easeInOut(duration: 0.16)) {
-                model.onboardingStep = step
-            }
-        } label: {
-            HStack(spacing: 6) {
-                if isDone {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.Colors.statusOnline)
-                } else {
-                    Text("\(step.rawValue)")
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(isActive ? Color.white : KotoDesignTokens.Colors.textSecondary)
-                        .frame(width: 17, height: 17)
-                        .background(
-                            Circle().fill(isActive ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.surfaceElevated)
-                        )
-                }
-
-                Text(step.shortTitle)
-                    .font(.system(size: 12, weight: isActive ? .semibold : .medium))
-                    .foregroundStyle(
-                        isActive
-                            ? KotoDesignTokens.accentColor
-                            : (isDone ? KotoDesignTokens.Colors.statusOnline : KotoDesignTokens.Colors.textSecondary)
-                    )
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(
-                Capsule()
-                    .fill(isActive ? KotoDesignTokens.accentColor.opacity(0.11) : KotoDesignTokens.Colors.modalCardBackground)
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(
-                        isActive ? KotoDesignTokens.accentColor.opacity(0.65) : KotoDesignTokens.Colors.borderSubtle,
-                        lineWidth: 0.5
-                    )
-            )
-        }
-        .buttonStyle(.plain)
-        .kotoPointerCursor()
     }
 
     // MARK: - Centered Rounded Solid Card
 
-    private var centeredOnboardingCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
+    private func centeredOnboardingCard(maxBodyHeight: CGFloat) -> some View {
+        let needsScroll = measuredBodyHeight > maxBodyHeight
+
+        return VStack(alignment: .leading, spacing: 0) {
             cardHeader
                 .padding(.horizontal, 22)
                 .padding(.top, 20)
@@ -124,17 +60,15 @@ struct KotoOnboardingView: View {
                 .padding(.bottom, 10)
             }
 
-            ScrollView(.vertical, showsIndicators: true) {
-                VStack(alignment: .leading, spacing: 10) {
-                    switch model.onboardingStep {
-                    case .harnesses:
-                        stepOneHarnessesContent
-                    case .projects:
-                        stepTwoProjectsContent
+            Group {
+                if needsScroll {
+                    ScrollView(.vertical, showsIndicators: true) {
+                        measuredStepBody
                     }
+                    .frame(height: maxBodyHeight)
+                } else {
+                    measuredStepBody
                 }
-                .padding(.horizontal, 22)
-                .padding(.bottom, 16)
             }
 
             Rectangle()
@@ -155,61 +89,50 @@ struct KotoOnboardingView: View {
         .shadow(color: Color.black.opacity(0.08), radius: 22, x: 0, y: 10)
     }
 
+    private var measuredStepBody: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            switch model.onboardingStep {
+            case .harnesses:
+                stepOneProvidersContent
+            case .projects:
+                stepTwoProjectsContent
+            }
+        }
+        .padding(.horizontal, 22)
+        .padding(.bottom, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height
+        } action: { newHeight in
+            if newHeight > 0 && abs(newHeight - measuredBodyHeight) > 0.5 {
+                measuredBodyHeight = newHeight
+            }
+        }
+    }
+
     private var cardHeader: some View {
         HStack(alignment: .center, spacing: 12) {
             kotoRealAppIcon
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text(
-                    model.onboardingStep == .harnesses
-                        ? "欢迎使用 Koto — 探测本机 Harness"
-                        : "登记你的首个 Project"
-                )
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-
-                Text(
-                    model.onboardingStep == .harnesses
-                        ? "已自动并行探测本机 Harness；就绪项自动启用并缓存模型目录。"
-                        : "选择一个或多个本地代码仓库，即可发起受管 Worktree 与多 Harness 会话。"
-                )
-                .font(.system(size: 12))
-                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                .lineLimit(2)
-            }
+            Text(
+                model.onboardingStep == .harnesses
+                    ? "欢迎使用 Koto"
+                    : "添加你的首个项目"
+            )
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
 
             Spacer(minLength: 8)
 
             if model.onboardingStep == .harnesses {
-                Button {
+                KotoPlainRefreshIconButton(
+                    isRefreshing: model.isRefreshingAllHarnesses,
+                    isDisabled: model.store.isReadOnly || model.isRefreshingAllHarnesses,
+                    helpText: "刷新全部智能体提供商"
+                ) {
                     model.refreshAllHarnesses(autoEnableReady: true)
-                } label: {
-                    HStack(spacing: 5) {
-                        if model.isRefreshingAllHarnesses {
-                            ProgressView()
-                                .controlSize(.mini)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 11, weight: .medium))
-                        }
-                        Text(model.isRefreshingAllHarnesses ? "检测中…" : "重新检测")
-                            .font(.system(size: 11.5, weight: .medium))
-                    }
-                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5.5)
-                    .background(
-                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                            .fill(KotoDesignTokens.Colors.surfaceElevated)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                            .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
-                    )
                 }
-                .buttonStyle(.plain)
-                .disabled(model.store.isReadOnly || model.isRefreshingAllHarnesses)
-                .kotoPointerCursor(!model.store.isReadOnly && !model.isRefreshingAllHarnesses)
             }
         }
     }
@@ -230,22 +153,22 @@ struct KotoOnboardingView: View {
                 }
             }
         }
-        .frame(width: 36, height: 36)
-        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .frame(width: 34, height: 34)
+        .clipShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
         .shadow(color: Color.black.opacity(0.1), radius: 4, y: 1)
     }
 
-    // MARK: - Step 1: Probe & Enable Harnesses
+    // MARK: - Step 1: Configure Local Agent Providers
 
-    private var stepOneHarnessesContent: some View {
+    private var stepOneProvidersContent: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(model.orderedHarnessEntries, id: \.kotoStableKey) { entry in
-                onboardingHarnessRow(entry)
+                onboardingProviderRow(entry)
             }
         }
     }
 
-    private func onboardingHarnessRow(_ entry: KotoHarnessCatalogEntry) -> some View {
+    private func onboardingProviderRow(_ entry: KotoHarnessCatalogEntry) -> some View {
         let isProbing = model.isProbingHarness(entry.harnessId)
         let isUpdating = model.isUpdatingHarnessConfig(entry.harnessId)
         let probeInfo = KotoHarnessProbePresentation.make(
@@ -284,8 +207,8 @@ struct KotoOnboardingView: View {
 
                     Text(
                         entry.status == .ready
-                            ? (defaultModelLabel.map { "默认模型：\($0)" } ?? "已就绪并缓存模型目录")
-                            : (entry.statusMessage ?? "未检测到可用 CLI")
+                            ? (defaultModelLabel.map { "默认模型：\($0)" } ?? "已就绪")
+                            : (entry.statusMessage ?? "未安装或未配置")
                     )
                     .font(.system(size: 11))
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
@@ -294,22 +217,13 @@ struct KotoOnboardingView: View {
 
                 Spacer(minLength: 8)
 
-                Button {
+                KotoPlainRefreshIconButton(
+                    isRefreshing: isProbing,
+                    isDisabled: model.store.isReadOnly || isProbing,
+                    helpText: "刷新 \(entry.displayName) 状态"
+                ) {
                     model.refreshSingleHarness(entry.harnessId, autoEnableIfReady: true)
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                        .frame(width: 24, height: 24)
-                        .background(
-                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
-                                .fill(KotoDesignTokens.Colors.surfaceSubtle.opacity(0.65))
-                        )
                 }
-                .buttonStyle(.plain)
-                .disabled(model.store.isReadOnly || isProbing)
-                .kotoPointerCursor(!model.store.isReadOnly && !isProbing)
-                .help("重新检测 \(entry.displayName)")
 
                 Toggle("", isOn: isToggleEnabled)
                     .labelsHidden()
@@ -339,16 +253,16 @@ struct KotoOnboardingView: View {
         )
     }
 
-    // MARK: - Step 2: Register First Project (Optional)
+    // MARK: - Step 2: Add First Project (Optional)
 
     private var stepTwoProjectsContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("登记本地代码仓库（可选）")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("添加本地项目目录（可选）")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                    Text("可一次选择 1 个或多个仓库；后续随时可在左侧栏或「设置 → Project」维护。")
+                    Text("可一次选择 1 个或多个目录，后续也可在「设置 → 项目」中管理。")
                         .font(.system(size: 11.5))
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                 }
@@ -386,15 +300,15 @@ struct KotoOnboardingView: View {
 
             if model.store.projects.isEmpty {
                 VStack(spacing: 4) {
-                    Text("暂未登记任何 Project")
+                    Text("暂未添加任何项目")
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                    Text("你可以现在点击上方「选择目录…」，或直接开始使用 Koto。")
+                    Text("可点击上方「选择目录…」，或直接开始使用 Koto。")
                         .font(.system(size: 11.5))
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 26)
+                .padding(.vertical, 20)
             } else {
                 KotoSettingsCard {
                     VStack(alignment: .leading, spacing: 0) {
@@ -492,7 +406,7 @@ struct KotoOnboardingView: View {
             Spacer(minLength: 0)
 
             if model.onboardingStep == .harnesses {
-                Button("下一步：登记 Project") {
+                Button("下一步：添加项目") {
                     withAnimation(.easeInOut(duration: 0.16)) {
                         model.onboardingStep = .projects
                     }
@@ -533,8 +447,8 @@ struct KotoOnboardingView: View {
             .kotoPointerCursor(model.canCompleteOnboarding)
             .help(
                 model.canCompleteOnboarding
-                    ? "完成引导并进入 Koto 工作台"
-                    : "至少需要 1 个已启用且就绪的 Harness 才可启用"
+                    ? "完成配置并进入 Koto 工作台"
+                    : "至少需要 1 个已启用且就绪的智能体提供商"
             )
         }
     }

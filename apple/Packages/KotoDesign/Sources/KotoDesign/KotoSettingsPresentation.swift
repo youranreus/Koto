@@ -13,17 +13,17 @@ public enum KotoSettingsTab: String, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .harness: return "Harness 与模型"
+        case .harness: return "智能体提供商"
         case .general: return "通用"
-        case .project: return "Project"
+        case .project: return "项目"
         }
     }
 
     public var subtitle: String {
         switch self {
-        case .harness: return "管理本机 Harness 探测状态、启用开关与默认模型 / Thinking 档位"
-        case .general: return "外部编辑器偏好、本机只读安全上限与初始化引导"
-        case .project: return "管理已登记的本地代码仓库及受管 Worktree 初始化脚本"
+        case .harness: return "配置本机智能体提供商、启用开关与默认模型"
+        case .general: return "默认外部编辑器、安全上限与初始化引导"
+        case .project: return "管理已添加的本地项目及 Worktree 初始化脚本"
         }
     }
 
@@ -44,8 +44,8 @@ public enum KotoOnboardingStep: Int, CaseIterable, Identifiable, Sendable {
 
     public var shortTitle: String {
         switch self {
-        case .harnesses: return "探测并启用 Harness"
-        case .projects: return "登记首个 Project（可选）"
+        case .harnesses: return "配置智能体提供商"
+        case .projects: return "添加首个项目（可选）"
         }
     }
 }
@@ -106,7 +106,7 @@ public enum KotoHarnessSettingsPresentation: Sendable {
             displayName: KotoHarnessDescriptor.descriptor(for: harnessId).displayName,
             enabled: harnessId != .acp,
             status: .notInstalled,
-            statusMessage: "尚未探测",
+            statusMessage: "尚未配置",
             installHint: defaultCommandHint(for: harnessId, status: .notInstalled),
             models: [],
             capabilities: KotoHarnessCapabilities(
@@ -166,7 +166,7 @@ public struct KotoHarnessProbePresentation: Sendable, Equatable {
     ) -> KotoHarnessProbePresentation {
         if isProbing {
             return KotoHarnessProbePresentation(
-                label: "探测中",
+                label: "检查中",
                 tint: KotoDesignTokens.accentColor,
                 showsCommandHelper: false,
                 helperActionTitle: "复制命令",
@@ -206,7 +206,7 @@ public struct KotoHarnessProbePresentation: Sendable, Equatable {
             )
         case .error:
             return KotoHarnessProbePresentation(
-                label: "探测失败",
+                label: "不可用",
                 tint: KotoDesignTokens.Colors.statusDanger,
                 showsCommandHelper: true,
                 helperActionTitle: "复制排查命令",

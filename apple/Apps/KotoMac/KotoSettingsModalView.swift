@@ -127,7 +127,7 @@ struct KotoSettingsModalView: View {
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     .lineLimit(1)
             }
-            Text("\(readyCount) / \(totalCount) Harness 就绪")
+            Text("\(readyCount) / \(totalCount) 个已就绪")
                 .font(.system(size: 10.5))
                 .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
         }
@@ -172,48 +172,20 @@ struct KotoSettingsModalView: View {
 
     private var rightHeader: some View {
         HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(model.selectedSettingsTab.title)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                Text(model.selectedSettingsTab.subtitle)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                    .lineLimit(2)
-            }
+            Text(model.selectedSettingsTab.title)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
 
             Spacer(minLength: 8)
 
             if model.selectedSettingsTab == .harness {
-                Button {
+                KotoPlainRefreshIconButton(
+                    isRefreshing: model.isRefreshingAllHarnesses,
+                    isDisabled: model.store.isReadOnly || model.isRefreshingAllHarnesses,
+                    helpText: "刷新全部智能体提供商"
+                ) {
                     model.refreshAllHarnesses()
-                } label: {
-                    HStack(spacing: 5) {
-                        if model.isRefreshingAllHarnesses {
-                            ProgressView()
-                                .controlSize(.mini)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 11, weight: .medium))
-                        }
-                        Text(model.isRefreshingAllHarnesses ? "探测中…" : "重新探测全部")
-                            .font(.system(size: 11.5, weight: .medium))
-                    }
-                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(
-                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                            .fill(KotoDesignTokens.Colors.modalCardBackground)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                            .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
-                    )
                 }
-                .buttonStyle(.plain)
-                .disabled(model.store.isReadOnly || model.isRefreshingAllHarnesses)
-                .kotoPointerCursor(!model.store.isReadOnly && !model.isRefreshingAllHarnesses)
             } else if model.selectedSettingsTab == .project && !model.store.projects.isEmpty {
                 Button {
                     model.presentRegisterProjectPicker(allowsMultipleSelection: true)
@@ -221,7 +193,7 @@ struct KotoSettingsModalView: View {
                     HStack(spacing: 5) {
                         Image(systemName: "folder.badge.plus")
                             .font(.system(size: 11.5, weight: .medium))
-                        Text("登记本地目录…")
+                        Text("添加本地目录…")
                             .font(.system(size: 11.5, weight: .medium))
                     }
                     .foregroundStyle(Color.white)
@@ -312,32 +284,13 @@ struct KotoSettingsModalView: View {
 
                     Spacer(minLength: 8)
 
-                    Button {
+                    KotoPlainRefreshIconButton(
+                        isRefreshing: isProbing,
+                        isDisabled: model.store.isReadOnly || isProbing,
+                        helpText: "刷新 \(entry.displayName) 状态"
+                    ) {
                         model.refreshSingleHarness(entry.harnessId)
-                    } label: {
-                        HStack(spacing: 4) {
-                            if isProbing {
-                                ProgressView()
-                                    .controlSize(.mini)
-                            } else {
-                                Image(systemName: "arrow.clockwise")
-                                    .font(.system(size: 10.5, weight: .medium))
-                            }
-                            Text("重测")
-                                .font(.system(size: 11, weight: .medium))
-                        }
-                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(
-                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
-                                .fill(KotoDesignTokens.Colors.surfaceSubtle.opacity(0.7))
-                        )
                     }
-                    .buttonStyle(.plain)
-                    .disabled(model.store.isReadOnly || isProbing)
-                    .kotoPointerCursor(!model.store.isReadOnly && !isProbing)
-                    .help("重新探测 \(entry.displayName)")
 
                     Toggle("", isOn: isToggleEnabled)
                         .labelsHidden()
@@ -388,14 +341,14 @@ struct KotoSettingsModalView: View {
                         Text(
                             entry.models.isEmpty
                                 ? "高级配置：自定义 CLI 路径"
-                                : "高级配置：自定义 CLI 路径与 \(entry.models.count) 个已探测模型"
+                                : "高级配置：自定义 CLI 路径与 \(entry.models.count) 个可用模型"
                         )
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
 
                         Spacer(minLength: 8)
 
-                        Text(entry.cliPath ?? entry.resolvedCliPath ?? "自动探测 PATH")
+                        Text(entry.cliPath ?? entry.resolvedCliPath ?? "自动查找 PATH")
                             .font(.system(size: 10.5, design: .monospaced))
                             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                             .lineLimit(1)
@@ -421,14 +374,14 @@ struct KotoSettingsModalView: View {
         let effectiveId = KotoHarnessModelSelectionPolicy.effectiveModelId(for: entry)
         let currentLabel = entry.models.first(where: { $0.id == effectiveId })?.name
             ?? effectiveId
-            ?? "未探测到模型"
+            ?? "暂无可用模型"
 
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("默认模型")
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                Text(entry.models.isEmpty ? "当前未返回模型目录" : "新建会话时优先选用（共探测到 \(entry.models.count) 个）")
+                Text(entry.models.isEmpty ? "当前暂无可用模型" : "新建会话时优先选用（共 \(entry.models.count) 个可用模型）")
                     .font(.system(size: 11))
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
             }
@@ -529,7 +482,7 @@ struct KotoSettingsModalView: View {
                     .frame(width: 56, alignment: .leading)
 
                 TextField(
-                    entry.resolvedCliPath ?? "留空按本机 PATH 自动探测",
+                    entry.resolvedCliPath ?? "留空按本机 PATH 自动查找",
                     text: binding
                 )
                 .textFieldStyle(.plain)
@@ -552,7 +505,7 @@ struct KotoSettingsModalView: View {
                     }
                 }
 
-                Button("保存并重测") {
+                Button("保存并刷新") {
                     Task {
                         _ = await model.saveHarnessCliPath(entry.harnessId, cliPath: binding.wrappedValue)
                     }
@@ -594,7 +547,7 @@ struct KotoSettingsModalView: View {
 
             if !entry.models.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("本机探测到的模型目录")
+                    Text("可用模型列表")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
 
@@ -662,12 +615,12 @@ struct KotoSettingsModalView: View {
         if let msg = entry.statusMessage, !msg.isEmpty {
             parts.append(msg)
         } else if entry.status == .ready {
-            parts.append("已探测到 \(entry.models.count) 个可用模型")
+            parts.append("\(entry.models.count) 个可用模型")
         }
         if let probedAt = entry.probedAt, !probedAt.isEmpty {
             parts.append(KotoRelativeTimeFormatter.format(isoTimestamp: probedAt))
         }
-        return parts.isEmpty ? "等待探测" : parts.joined(separator: " · ")
+        return parts.isEmpty ? "等待配置" : parts.joined(separator: " · ")
     }
 
     // MARK: - Tab 2: General (Editor Preference + ADR-0005 Read-Only Ceiling + Reopen Onboarding)
@@ -741,7 +694,7 @@ struct KotoSettingsModalView: View {
                             Text("初始化引导")
                                 .font(.system(size: 12.5, weight: .medium))
                                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                            Text("重新进入 2 步引导，并行探测本机 Harness 或登记本地仓库")
+                            Text("重新配置本机智能体提供商或添加本地项目")
                                 .font(.system(size: 11))
                                 .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                         }
@@ -876,14 +829,14 @@ struct KotoSettingsModalView: View {
                         Image(systemName: "folder.badge.plus")
                             .font(.system(size: 24, weight: .regular))
                             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                        Text("尚未登记任何本地 Project")
+                        Text("尚未添加任何本地项目")
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                        Text("Koto 仅纳管你显式登记的本地代码仓库，不扫描磁盘或外部 CLI 历史。")
+                        Text("Koto 仅管理你主动添加的本地项目目录，不会自动扫描磁盘或外部 CLI 历史。")
                             .font(.system(size: 11.5))
                             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                             .multilineTextAlignment(.center)
-                        Button("选择本机目录登记…") {
+                        Button("选择本地目录添加…") {
                             model.presentRegisterProjectPicker(allowsMultipleSelection: true)
                         }
                         .buttonStyle(.plain)
@@ -1020,7 +973,7 @@ struct KotoSettingsModalView: View {
                             .buttonStyle(.plain)
                             .disabled(model.store.isReadOnly || isBusy)
                             .kotoPointerCursor(!model.store.isReadOnly && !isBusy)
-                            .help("移除 Project 登记（不会删除磁盘源码）")
+                            .help("移除项目（不会删除磁盘源码）")
                         }
                     }
                 }
@@ -1215,6 +1168,47 @@ struct KotoSettingsCard<Content: View>: View {
                 RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
                     .strokeBorder(KotoDesignTokens.Colors.borderSubtle.opacity(0.9), lineWidth: 0.5)
             )
+    }
+}
+
+struct KotoPlainRefreshIconButton: View {
+    let isRefreshing: Bool
+    var isDisabled: Bool = false
+    let helpText: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Group {
+                if isRefreshing {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(
+                            isDisabled
+                                ? KotoDesignTokens.Colors.textTertiary.opacity(0.45)
+                                : (isHovered ? KotoDesignTokens.Colors.textPrimary : KotoDesignTokens.Colors.textSecondary)
+                        )
+                }
+            }
+            .frame(width: 26, height: 26)
+            .background(
+                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                    .fill(isHovered && !isDisabled ? KotoDesignTokens.Colors.surfaceHover : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .kotoPointerCursor(!isDisabled)
+        .help(helpText)
+        .onHover { hovering in
+            isHovered = hovering
+        }
     }
 }
 

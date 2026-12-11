@@ -72,7 +72,7 @@ private func makeCatalogEntry(
         installHint: nil,
         isProbing: true
     )
-    #expect(probing.label == "探测中")
+    #expect(probing.label == "检查中")
     #expect(probing.showsCommandHelper == false)
 
     let ready = KotoHarnessProbePresentation.make(
@@ -112,7 +112,7 @@ private func makeCatalogEntry(
         installHint: nil,
         isProbing: false
     )
-    #expect(failed.label == "探测失败")
+    #expect(failed.label == "不可用")
     #expect(failed.showsCommandHelper == true)
     #expect(failed.recommendedCommand == "agy --version")
 }
