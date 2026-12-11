@@ -238,26 +238,66 @@ describe("Harness catalog probing, cache degradation, config RPC guardrails, and
       name: "GuardrailRepo",
     })) as ProjectRegisterResult;
 
-    // Update harness config via loopback RPC -> allowed & persisted
+    // Update harness config via loopback RPC -> allowed, persisted, and clientActionId idempotent
     const updatedCfg = machineConfigUpdateResultSchema.parse(
-      await mux.request("machine.config.update", {
-        harnesses: [
-          {
-            harnessId: "codex",
-            enabled: false,
-            defaultModel: "gpt-6-luna",
-            defaultThinkingLevel: "high",
-          },
-          {
-            harnessId: "antigravity",
-            enabled: true,
-            defaultModel: "claude-opus-5-5",
-            defaultThinkingLevel: "medium",
-          },
-        ],
-      }),
+      await mux.request(
+        "machine.config.update",
+        {
+          harnesses: [
+            {
+              harnessId: "codex",
+              enabled: false,
+              defaultModel: "gpt-6-luna",
+              defaultThinkingLevel: "high",
+            },
+            {
+              harnessId: "antigravity",
+              enabled: true,
+              defaultModel: "claude-opus-5-5",
+              defaultThinkingLevel: "medium",
+            },
+          ],
+        },
+        { clientActionId: "act-cfg-update-1" },
+      ),
     );
     expect(updatedCfg.config.harnesses?.find((h) => h.harnessId === "codex")?.enabled).toBe(false);
+
+    // Replaying with the same clientActionId returns cached result idempotently
+    const replayedCfg = machineConfigUpdateResultSchema.parse(
+      await mux.request(
+        "machine.config.update",
+        {
+          harnesses: [{ harnessId: "codex", enabled: true }],
+        },
+        { clientActionId: "act-cfg-update-1" },
+      ),
+    );
+    expect(replayedCfg.config.harnesses?.find((h) => h.harnessId === "codex")?.enabled).toBe(false);
+
+    // Changing cliPath clears stale probe metadata (status, resolvedCliPath, version, detectedDefaultModel, models)
+    await mux.request("harness.catalog.refresh", { harnessIds: ["codex"] });
+    const probedCodex = harnessCatalogGetResultSchema
+      .parse(await mux.request("harness.catalog.get", { harnessIds: ["codex"] }))
+      .catalog.harnesses.find((h) => h.harnessId === "codex");
+    expect(probedCodex?.status).toBe("ready");
+    expect(probedCodex?.resolvedCliPath).toBeTruthy();
+
+    await mux.request(
+      "machine.config.update",
+      {
+        harnesses: [{ harnessId: "codex", cliPath: "/nonexistent/custom-codex" }],
+      },
+      { clientActionId: "act-cfg-cli-change" },
+    );
+    const invalidatedCodex = harnessCatalogGetResultSchema
+      .parse(await mux.request("harness.catalog.get", { harnessIds: ["codex"] }))
+      .catalog.harnesses.find((h) => h.harnessId === "codex");
+    expect(invalidatedCodex?.status).toBe("not_installed");
+    expect(invalidatedCodex?.resolvedCliPath).toBeUndefined();
+    expect(invalidatedCodex?.version).toBeUndefined();
+    expect(invalidatedCodex?.detectedDefaultModel).toBeUndefined();
+    expect(invalidatedCodex?.models).toEqual([]);
 
     const fetchedCfg = machineConfigGetResultSchema.parse(await mux.request("machine.config.get"));
     expect(
@@ -454,7 +494,8 @@ describe("Harness catalog probing, cache degradation, config RPC guardrails, and
       (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "invalid_request",
     );
 
-    // 2. Codex: create & live switch model + effort -> reflected in turn/start
+    // 2. Codex: create with xhigh on gpt-6-luna -> switch model to gpt-5.3-codex without thinkingLevel
+    //    clamps thinkingLevel to "high" and propagates it to live adapter so next turn/start uses "high"
     const codexCreated = sessionCreateResultSchema.parse(
       await mux.request(
         "session.create",
@@ -462,13 +503,67 @@ describe("Harness catalog probing, cache degradation, config RPC guardrails, and
           projectId: reg.project.projectId,
           harnessId: "codex",
           model: "gpt-6-luna",
-          thinkingLevel: "high",
+          thinkingLevel: "xhigh",
         },
         { clientActionId: "act-codex-create" },
       ),
     );
     expect(codexCreated.session.model).toBe("gpt-6-luna");
-    expect(codexCreated.session.thinkingLevel).toBe("high");
+    expect(codexCreated.session.thinkingLevel).toBe("xhigh");
+
+    const codexClamped = sessionStrategyUpdateResultSchema.parse(
+      await mux.request(
+        "session.strategy.update",
+        {
+          sessionId: codexCreated.session.sessionId,
+          model: "gpt-5.3-codex",
+        },
+        { clientActionId: "act-codex-clamp-switch" },
+      ),
+    );
+    expect(codexClamped.session.model).toBe("gpt-5.3-codex");
+    expect(codexClamped.session.thinkingLevel).toBe("high");
+
+    const codexEvents: EventFrame[] = [];
+    mux.onEvent((ev) => {
+      if (ev.channel === sessionChannel(codexCreated.session.sessionId)) {
+        codexEvents.push(ev);
+      }
+    });
+    await mux.subscribe({
+      id: "sub-codex-model",
+      channel: sessionChannel(codexCreated.session.sessionId),
+      epochId: discovery.epochId,
+      afterSeq: 0,
+    });
+    const codexClampPrompt = sessionPromptResultSchema.parse(
+      await mux.request(
+        "session.prompt",
+        {
+          sessionId: codexCreated.session.sessionId,
+          prompt: "ECHO_MODEL_STATE",
+        },
+        { clientActionId: "act-codex-clamp-prompt" },
+      ),
+    );
+    const codexClampMsg = await waitFor(() =>
+      codexEvents.find(
+        (e) =>
+          e.event === "session.assistant_message" &&
+          e.payload.turnId === codexClampPrompt.turn.turnId,
+      ),
+    );
+    expect(JSON.parse(codexClampMsg.payload.text as string)).toEqual({
+      threadModel: "gpt-6-luna",
+      turnModel: "gpt-5.3-codex",
+      turnEffort: "high",
+    });
+    await waitFor(() =>
+      codexEvents.find(
+        (e) =>
+          e.event === "session.turn.completed" && e.payload.turnId === codexClampPrompt.turn.turnId,
+      ),
+    );
 
     const codexSwitched = sessionStrategyUpdateResultSchema.parse(
       await mux.request(
@@ -484,18 +579,6 @@ describe("Harness catalog probing, cache degradation, config RPC guardrails, and
     expect(codexSwitched.session.model).toBe("gpt-5.3-codex");
     expect(codexSwitched.session.thinkingLevel).toBe("low");
 
-    const codexEvents: EventFrame[] = [];
-    mux.onEvent((ev) => {
-      if (ev.channel === sessionChannel(codexCreated.session.sessionId)) {
-        codexEvents.push(ev);
-      }
-    });
-    await mux.subscribe({
-      id: "sub-codex-model",
-      channel: sessionChannel(codexCreated.session.sessionId),
-      epochId: discovery.epochId,
-      afterSeq: 0,
-    });
     const codexPrompt = sessionPromptResultSchema.parse(
       await mux.request(
         "session.prompt",

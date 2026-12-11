@@ -113,7 +113,7 @@ export interface HarnessUpdateSessionConfigInput {
   readonly sessionId: string;
   readonly harnessSessionId: string;
   readonly model?: string;
-  readonly thinkingLevel?: string;
+  readonly thinkingLevel?: string | null;
 }
 
 export interface HarnessRuntimeConfigOverride {

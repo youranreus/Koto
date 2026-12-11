@@ -468,6 +468,61 @@ export class SessionManager {
     }
   }
 
+  private persistOpenedSessionHandle(
+    sessionId: string,
+    harnessId: HarnessId,
+    handle: {
+      readonly harnessSessionId: string;
+      readonly capabilities: CodingSession["capabilities"];
+      readonly model?: string;
+      readonly thinkingLevel?: string;
+      readonly availableThinkingLevels?: readonly NonNullable<
+        CodingSession["availableThinkingLevels"]
+      >[number][];
+    },
+    requestedModel: string | undefined,
+    requestedThinkingLevel: string | undefined,
+    initialThinkingLevels:
+      | readonly NonNullable<CodingSession["availableThinkingLevels"]>[number][]
+      | undefined,
+  ) {
+    const resolvedModel = handle.model ?? requestedModel;
+    const resolvedThinkingLevel =
+      handle.availableThinkingLevels !== undefined && handle.availableThinkingLevels.length === 0
+        ? null
+        : (handle.thinkingLevel ?? requestedThinkingLevel ?? null);
+    const resolvedThinkingLevels =
+      handle.availableThinkingLevels ??
+      (resolvedModel !== undefined
+        ? this.harnessCatalog?.resolveSessionModelDefaults(harnessId, resolvedModel)
+            .availableThinkingLevels
+        : initialThinkingLevels);
+
+    if (resolvedModel !== undefined && handle.availableThinkingLevels !== undefined) {
+      this.harnessCatalog?.recordDynamicModelThinkingOptions(
+        harnessId,
+        resolvedModel,
+        handle.availableThinkingLevels,
+        resolvedThinkingLevel ?? undefined,
+      );
+    }
+
+    return this.store.updateSession(
+      sessionId,
+      {
+        harnessSessionId: handle.harnessSessionId,
+        capabilities: handle.capabilities,
+        harnessLoaded: true,
+        ...(resolvedModel !== undefined ? { model: resolvedModel } : {}),
+        thinkingLevel: resolvedThinkingLevel,
+        ...(resolvedThinkingLevels !== undefined
+          ? { availableThinkingLevels: resolvedThinkingLevels }
+          : {}),
+      },
+      { emitMachineEvent: true },
+    );
+  }
+
   private getAdapterOrThrow(harnessId: HarnessId): HarnessAdapter {
     const adapter = this.adapters.get(harnessId);
     if (adapter === undefined) {
@@ -712,40 +767,13 @@ export class SessionManager {
         ...this.wireAdapterCallbacks(session.sessionId),
       });
 
-      const resolvedModel = handle.model ?? requestedModel;
-      const resolvedThinkingLevel =
-        handle.availableThinkingLevels !== undefined && handle.availableThinkingLevels.length === 0
-          ? null
-          : (handle.thinkingLevel ?? requestedThinkingLevel ?? null);
-      const resolvedThinkingLevels =
-        handle.availableThinkingLevels ??
-        (resolvedModel !== undefined
-          ? this.harnessCatalog?.resolveSessionModelDefaults(harnessId, resolvedModel)
-              .availableThinkingLevels
-          : initialThinkingLevels);
-
-      if (resolvedModel !== undefined && handle.availableThinkingLevels !== undefined) {
-        this.harnessCatalog?.recordDynamicModelThinkingOptions(
-          harnessId,
-          resolvedModel,
-          handle.availableThinkingLevels,
-          resolvedThinkingLevel ?? undefined,
-        );
-      }
-
-      const updated = this.store.updateSession(
+      const updated = this.persistOpenedSessionHandle(
         session.sessionId,
-        {
-          harnessSessionId: handle.harnessSessionId,
-          capabilities: handle.capabilities,
-          harnessLoaded: true,
-          ...(resolvedModel !== undefined ? { model: resolvedModel } : {}),
-          thinkingLevel: resolvedThinkingLevel,
-          ...(resolvedThinkingLevels !== undefined
-            ? { availableThinkingLevels: resolvedThinkingLevels }
-            : {}),
-        },
-        { emitMachineEvent: true },
+        harnessId,
+        handle,
+        requestedModel,
+        requestedThinkingLevel,
+        initialThinkingLevels,
       );
       session = updated.session;
       if (updated.machineEvent !== undefined) {
@@ -987,31 +1015,13 @@ export class SessionManager {
         ...this.wireAdapterCallbacks(session.sessionId),
       });
 
-      const resolvedModel = handle.model ?? requestedModel;
-      const resolvedThinkingLevel =
-        handle.availableThinkingLevels !== undefined && handle.availableThinkingLevels.length === 0
-          ? null
-          : (handle.thinkingLevel ?? requestedThinkingLevel ?? null);
-      const resolvedThinkingLevels =
-        handle.availableThinkingLevels ??
-        (resolvedModel !== undefined
-          ? this.harnessCatalog?.resolveSessionModelDefaults(targetHarnessId, resolvedModel)
-              .availableThinkingLevels
-          : initialThinkingLevels);
-
-      const updated = this.store.updateSession(
+      const updated = this.persistOpenedSessionHandle(
         session.sessionId,
-        {
-          harnessSessionId: handle.harnessSessionId,
-          capabilities: handle.capabilities,
-          harnessLoaded: true,
-          ...(resolvedModel !== undefined ? { model: resolvedModel } : {}),
-          thinkingLevel: resolvedThinkingLevel,
-          ...(resolvedThinkingLevels !== undefined
-            ? { availableThinkingLevels: resolvedThinkingLevels }
-            : {}),
-        },
-        { emitMachineEvent: true },
+        targetHarnessId,
+        handle,
+        requestedModel,
+        requestedThinkingLevel,
+        initialThinkingLevels,
       );
       session = updated.session;
       if (updated.machineEvent !== undefined) {
@@ -1482,6 +1492,7 @@ export class SessionManager {
               );
             }
           } else {
+            const adapterThinkingBeforeClamp = adapterUpdated?.thinkingLevel ?? null;
             if (adapterUpdated?.thinkingLevel !== undefined) {
               nextThinkingLevel = adapterUpdated.thinkingLevel;
             }
@@ -1505,6 +1516,19 @@ export class SessionManager {
                   nextThinkingLevel = null;
                 }
               }
+            }
+            // Propagate clamped or cleared thinkingLevel back to the live adapter so subsequent turns stay consistent
+            if (
+              adapter.isSessionLoaded(session.sessionId) &&
+              session.harnessSessionId !== undefined &&
+              adapter.updateSessionConfig !== undefined &&
+              nextThinkingLevel !== adapterThinkingBeforeClamp
+            ) {
+              await adapter.updateSessionConfig({
+                sessionId: session.sessionId,
+                harnessSessionId: session.harnessSessionId,
+                thinkingLevel: nextThinkingLevel,
+              });
             }
           }
         }

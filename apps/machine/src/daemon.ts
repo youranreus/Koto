@@ -934,6 +934,7 @@ export class MachineDaemon {
         }
 
         case "machine.config.update": {
+          this.assertAcceptingMutations();
           if (!connection.isLocal) {
             throw new KotoTransportError(
               createKotoError(
@@ -942,6 +943,15 @@ export class MachineDaemon {
                 false,
               ),
             );
+          }
+          if (req.clientActionId !== undefined) {
+            const cached = this.store.getCachedClientAction(
+              req.clientActionId,
+              "machine.config.update",
+            );
+            if (cached !== null) {
+              return machineConfigUpdateResultSchema.parse(cached) as unknown as JsonObject;
+            }
           }
           const patch = req.params ?? {};
           this.config = applyRpcConfigPatch(
@@ -953,9 +963,13 @@ export class MachineDaemon {
           if (patch.harnesses !== undefined && this.harnessCatalog !== null) {
             this.harnessCatalog.applyConfig(this.config.harnesses);
           }
-          return machineConfigUpdateResultSchema.parse({
+          const result = machineConfigUpdateResultSchema.parse({
             config: toMachineConfigView(this.config),
-          }) as unknown as JsonObject;
+          });
+          if (req.clientActionId !== undefined) {
+            this.store.saveClientAction(req.clientActionId, "machine.config.update", result);
+          }
+          return result as unknown as JsonObject;
         }
 
         case "harness.catalog.get": {

@@ -54,6 +54,7 @@ import {
   formatAttachmentFallbackNote,
   formatThinkingLevelLabel,
   isAuthErrorMessage,
+  isDisabledThinkingLevel,
   resolveExecutablePath,
 } from "./shared.ts";
 
@@ -417,7 +418,7 @@ export function deriveClaudeThinkingOptions(thinkingLevel?: string): {
     return {};
   }
   const normalized = thinkingLevel.trim().toLowerCase();
-  if (normalized === "off" || normalized === "disabled" || normalized === "none") {
+  if (isDisabledThinkingLevel(normalized)) {
     return { thinking: { type: "disabled" } };
   }
   if (normalized === "adaptive") {
@@ -682,11 +683,19 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
   private async applySessionModelAndThinking(
     session: ActiveClaudeSession,
     model?: string,
-    thinkingLevel?: string,
+    thinkingLevel?: string | null,
   ): Promise<void> {
     if (model !== undefined && model.length > 0 && model !== session.model) {
       await session.sdkQuery.setModel(model);
       session.model = model;
+    }
+
+    if (thinkingLevel === null) {
+      if (session.thinkingLevel !== undefined) {
+        await session.sdkQuery.applyFlagSettings({ effortLevel: null });
+        delete session.thinkingLevel;
+      }
+      return;
     }
 
     if (
@@ -698,10 +707,11 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       if (isClaudeEffortLevel(normalized)) {
         await session.sdkQuery.applyFlagSettings({ effortLevel: normalized });
         session.thinkingLevel = normalized;
-      } else if (normalized === "off" || normalized === "disabled" || normalized === "none") {
+      } else if (isDisabledThinkingLevel(normalized)) {
         await session.sdkQuery.applyFlagSettings({ effortLevel: null });
         session.thinkingLevel = normalized;
       } else if (normalized === "adaptive") {
+        await session.sdkQuery.applyFlagSettings({ effortLevel: null });
         session.thinkingLevel = normalized;
       }
     }

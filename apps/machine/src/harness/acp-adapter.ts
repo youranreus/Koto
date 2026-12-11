@@ -714,40 +714,22 @@ export class AcpHarnessAdapter implements HarnessAdapter {
   }
 
   async resumeSession(input: HarnessResumeSessionInput): Promise<HarnessSessionHandle> {
-    return this.openSession(input, async (proc) => {
-      const method = proc.capabilities.resumeSession ? "session/resume" : "session/load";
-      const result = (await proc.client.request(
-        method,
-        {
-          sessionId: input.harnessSessionId,
-          cwd: input.cwd,
-          mcpServers: [],
-          _meta: {
-            koto: {
-              interactionMode: input.interactionMode,
-              runtimeMode: input.runtimeMode,
-            },
-          },
-        },
-        this.initTimeoutMs,
-      )) as Record<string, unknown> | undefined;
-      proc.harnessSessionId = input.harnessSessionId;
-      if (result !== undefined) {
-        this.ingestParsedConfigState(
-          proc,
-          parseAcpConfigState(result?.configOptions ?? result?.config_options, result?.models),
-          false,
-        );
-      }
-      await this.applyModelAndThinking(proc, input.model, input.thinkingLevel);
-      return input.harnessSessionId;
-    });
+    return this.attachExistingSession(input, (proc) =>
+      proc.capabilities.resumeSession ? "session/resume" : "session/load",
+    );
   }
 
   async loadSession(input: HarnessResumeSessionInput): Promise<HarnessSessionHandle> {
+    return this.attachExistingSession(input, () => "session/load");
+  }
+
+  private async attachExistingSession(
+    input: HarnessResumeSessionInput,
+    resolveMethod: (proc: ActiveAcpProcess) => "session/resume" | "session/load",
+  ): Promise<HarnessSessionHandle> {
     return this.openSession(input, async (proc) => {
       const result = (await proc.client.request(
-        "session/load",
+        resolveMethod(proc),
         {
           sessionId: input.harnessSessionId,
           cwd: input.cwd,
@@ -781,7 +763,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     if (proc === undefined || !proc.client.isAlive()) {
       throw new Error(`ACP process for session "${input.sessionId}" is not loaded`);
     }
-    await this.applyModelAndThinking(proc, input.model, input.thinkingLevel);
+    await this.applyModelAndThinking(proc, input.model, input.thinkingLevel ?? undefined);
     return this.snapshotProcModelConfig(proc);
   }
 
@@ -993,6 +975,18 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     }
   }
 
+  private async applyLegacySetModel(proc: ActiveAcpProcess, model: string): Promise<void> {
+    await proc.client.request(
+      "session/set_model",
+      {
+        sessionId: proc.harnessSessionId,
+        modelId: model,
+      },
+      this.initTimeoutMs,
+    );
+    proc.currentModel = model;
+  }
+
   private async applyModelAndThinking(
     proc: ActiveAcpProcess,
     model?: string,
@@ -1020,26 +1014,10 @@ export class AcpHarnessAdapter implements HarnessAdapter {
           if (!isMethodNotFoundError(err)) {
             throw err;
           }
-          await proc.client.request(
-            "session/set_model",
-            {
-              sessionId: proc.harnessSessionId,
-              modelId: model,
-            },
-            this.initTimeoutMs,
-          );
-          proc.currentModel = model;
+          await this.applyLegacySetModel(proc, model);
         }
       } else {
-        await proc.client.request(
-          "session/set_model",
-          {
-            sessionId: proc.harnessSessionId,
-            modelId: model,
-          },
-          this.initTimeoutMs,
-        );
-        proc.currentModel = model;
+        await this.applyLegacySetModel(proc, model);
       }
     }
 

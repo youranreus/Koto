@@ -377,6 +377,17 @@ describe("Three-track HarnessAdapter probe, model & thinking matrix, and live sw
         model: "claude-opus-4-6",
         effortLevel: "max",
       });
+
+      // Switching to "adaptive" clears the previously pinned effortLevel via applyFlagSettings({ effortLevel: null })
+      await adapter.updateSessionConfig({
+        sessionId: "sess-claude-model",
+        harnessSessionId: handle.harnessSessionId,
+        thinkingLevel: "adaptive",
+      });
+      expect(fake.appliedFlagSettingsHistory).toEqual([
+        { effortLevel: "max" },
+        { effortLevel: null },
+      ]);
     });
   });
 });

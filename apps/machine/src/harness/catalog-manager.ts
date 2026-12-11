@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import {
   HARNESS_IDS,
+  type HarnessCapabilities,
   type HarnessCatalogEntry,
   type HarnessCatalogSnapshot,
   type HarnessConfigRecord,
@@ -22,6 +23,23 @@ const HARNESS_DISPLAY_NAMES: Readonly<Record<HarnessId, string>> = {
   claude: "Claude Code",
   acp: "Custom ACP",
 };
+
+function createEmptyHarnessCapabilities(): HarnessCapabilities {
+  return {
+    resumeSession: false,
+    loadSession: false,
+    listSessions: false,
+    cancelTurn: false,
+    steerTurn: false,
+    requestPermission: false,
+    thinkingStream: false,
+    planStream: false,
+    diffStream: false,
+    imageInput: false,
+    embeddedContext: false,
+    rewindCheckpoint: false,
+  };
+}
 
 interface PersistedHarnessCacheFile {
   readonly version: 1;
@@ -78,20 +96,7 @@ export class HarnessCatalogManager {
     for (const harnessId of HARNESS_IDS) {
       const cfg = configs[harnessId];
       const adapter = this.adapters.get(harnessId);
-      const capabilities = adapter?.getDefaultCapabilities() ?? {
-        resumeSession: false,
-        loadSession: false,
-        listSessions: false,
-        cancelTurn: false,
-        steerTurn: false,
-        requestPermission: false,
-        thinkingStream: false,
-        planStream: false,
-        diffStream: false,
-        imageInput: false,
-        embeddedContext: false,
-        rewindCheckpoint: false,
-      };
+      const capabilities = adapter?.getDefaultCapabilities() ?? createEmptyHarnessCapabilities();
       this.applyRuntimeConfigToAdapter(harnessId, cfg);
       this.entries.set(
         harnessId,
@@ -294,14 +299,20 @@ export class HarnessCatalogManager {
           JSON.stringify(current.cliArgs ?? []) !== JSON.stringify(cfg.cliArgs ?? []);
         const nextEntry = this.overlayConfig(
           cliChanged
-            ? {
-                ...current,
-                models: [],
+            ? harnessCatalogEntrySchema.parse({
+                harnessId,
+                displayName: HARNESS_DISPLAY_NAMES[harnessId],
+                enabled: cfg.enabled,
+                status: "not_installed",
                 statusMessage: "CLI configuration updated; refresh to re-probe",
-              }
+                models: [],
+                capabilities:
+                  this.adapters.get(harnessId)?.getDefaultCapabilities() ?? current.capabilities,
+                fromCache: false,
+              })
             : current,
           cfg,
-          current.fromCache ?? false,
+          cliChanged ? false : (current.fromCache ?? false),
         );
         this.entries.set(harnessId, nextEntry);
       }
@@ -384,20 +395,7 @@ export class HarnessCatalogManager {
           ? { defaultThinkingLevel: cfg.defaultThinkingLevel }
           : {}),
         models: [],
-        capabilities: adapter?.getDefaultCapabilities() ?? {
-          resumeSession: false,
-          loadSession: false,
-          listSessions: false,
-          cancelTurn: false,
-          steerTurn: false,
-          requestPermission: false,
-          thinkingStream: false,
-          planStream: false,
-          diffStream: false,
-          imageInput: false,
-          embeddedContext: false,
-          rewindCheckpoint: false,
-        },
+        capabilities: adapter?.getDefaultCapabilities() ?? createEmptyHarnessCapabilities(),
         probedAt: nowIso,
         fromCache: false,
       });

@@ -654,7 +654,9 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     if (input.model !== undefined && input.model.length > 0) {
       proc.model = input.model;
     }
-    if (input.thinkingLevel !== undefined && input.thinkingLevel.length > 0) {
+    if (input.thinkingLevel === null) {
+      delete proc.thinkingLevel;
+    } else if (input.thinkingLevel !== undefined && input.thinkingLevel.length > 0) {
       proc.thinkingLevel = input.thinkingLevel;
     }
     return {

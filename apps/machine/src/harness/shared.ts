@@ -75,12 +75,18 @@ export function resolveExecutablePath(
   return undefined;
 }
 
+const DISABLED_THINKING_LEVELS = new Set(["off", "disabled", "none"]);
+
+export function isDisabledThinkingLevel(value: string): boolean {
+  return DISABLED_THINKING_LEVELS.has(value.trim().toLowerCase());
+}
+
 export function formatThinkingLevelLabel(value: string): string {
-  switch (value.toLowerCase()) {
-    case "off":
-    case "disabled":
-    case "none":
-      return "Off";
+  const normalized = value.trim().toLowerCase();
+  if (isDisabledThinkingLevel(normalized)) {
+    return "Off";
+  }
+  switch (normalized) {
     case "minimal":
       return "Minimal";
     case "low":
