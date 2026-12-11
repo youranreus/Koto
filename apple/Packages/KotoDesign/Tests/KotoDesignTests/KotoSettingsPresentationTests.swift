@@ -347,6 +347,13 @@ private func makeCatalogEntry(
     #expect(qr != nil)
     #expect((qr?.width ?? 0) > 64)
     #expect((qr?.height ?? 0) > 64)
+
+    let qrCached = KotoQRCodeRenderer.renderCGImage(from: uri, scale: 4.0)
+    #expect(qrCached === qr)
+
+    let qrDifferent = KotoQRCodeRenderer.renderCGImage(from: uri + "&v=2", scale: 4.0)
+    #expect(qrDifferent != nil)
+    #expect(qrDifferent !== qr)
 }
 
 @Test func multiMachineSidebarSearchAndComposerGateHandleRemoteOfflineCleanly() {

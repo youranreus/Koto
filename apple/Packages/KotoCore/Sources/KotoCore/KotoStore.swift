@@ -227,11 +227,25 @@ public final class KotoStore {
         return nil
     }
 
-    public func harnessEntry(for harnessId: KotoHarnessId, machineId: String? = nil) -> KotoHarnessCatalogEntry? {
-        if let machineId, let catalog = harnessCatalog(forMachineId: machineId) {
-            return catalog.harnesses.first { $0.harnessId == harnessId }
+    /// Returns Harness catalog entries strictly scoped to `machineId`.
+    ///
+    /// When `machineId` refers to a remote Machine whose catalog has not been fetched yet,
+    /// this method returns `[]` and NEVER falls back to the local Machine's `harnessCatalog`.
+    public func harnessCatalogEntries(forMachineId machineId: String?) -> [KotoHarnessCatalogEntry] {
+        guard let machineId else {
+            return harnesses
         }
-        return harnesses.first { $0.harnessId == harnessId }
+        if let catalog = harnessCatalog(forMachineId: machineId) {
+            return catalog.harnesses
+        }
+        if isLocalMachine(machineId) {
+            return harnesses
+        }
+        return []
+    }
+
+    public func harnessEntry(for harnessId: KotoHarnessId, machineId: String? = nil) -> KotoHarnessCatalogEntry? {
+        harnessCatalogEntries(forMachineId: machineId).first { $0.harnessId == harnessId }
     }
 
     public func availableThinkingLevels(for sessionId: String) -> [KotoHarnessThinkingOption] {
@@ -408,6 +422,10 @@ public final class KotoStore {
     @ObservationIgnored internal var resyncInFlight: Bool = false
     @ObservationIgnored internal var hubResyncInFlight: Bool = false
     @ObservationIgnored internal var sessionResyncInFlight: Set<String> = []
+    @ObservationIgnored internal var remoteSessionRefreshTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored internal var remoteSessionRefreshInFlight: Set<String> = []
+    @ObservationIgnored internal var remoteSessionRefreshNeedsRerun: [String: String] = [:]
+    @ObservationIgnored internal let remoteSessionRefreshDebounce: Duration
     @ObservationIgnored internal var localRuntimeRequestActionIds: Set<String> = []
     @ObservationIgnored internal var diffPatchCache = DiffPatchCache()
 
@@ -424,7 +442,8 @@ public final class KotoStore {
         enrollmentClient: HubEnrollmentClient? = nil,
         cache: KotoCacheDatabase? = nil,
         attachmentClient: KotoAttachmentClient? = nil,
-        ephemeralFlushInterval: Duration = .milliseconds(16)
+        ephemeralFlushInterval: Duration = .milliseconds(16),
+        remoteSessionRefreshDebounce: Duration = .milliseconds(80)
     ) {
         let resolvedLocalRouter = dualRouter?.localRouter ?? router
         let resolvedHubRouter = dualRouter?.hubRouter ?? hubRouter
@@ -437,6 +456,7 @@ public final class KotoStore {
         self.credentialStore = resolvedCredentialStore
         self.enrollmentClient = enrollmentClient ?? resolvedCredentialStore.map { HubEnrollmentClient(credentialStore: $0) }
         self.cache = cache
+        self.remoteSessionRefreshDebounce = remoteSessionRefreshDebounce
 
         // Hydrate immediately from GRDB cache for zero-latency cold start
         let hydrated = try? cache?.loadHydrationState()
@@ -560,6 +580,7 @@ public final class KotoStore {
         hubEventsTask = nil
         machineConfigTask?.cancel()
         machineConfigTask = nil
+        cancelAllRemoteSessionRefreshTasks()
         ephemeralBatcher?.cancel()
         if let dualRouter {
             await dualRouter.stop()
@@ -634,6 +655,7 @@ public final class KotoStore {
 
     public func closeSession(_ sessionId: String) async {
         activeSubscribedSessionIds.remove(sessionId)
+        cancelRemoteSessionRefreshTask(for: sessionId)
         if var detail = sessionDetailsById[sessionId] {
             detail.isSubscribed = false
             sessionDetailsById[sessionId] = detail
@@ -1241,7 +1263,7 @@ public final class KotoStore {
                 )
                 sessionDetailsById[sessionId] = updatedDetail
                 try? cache?.saveSessionDetail(updatedDetail, machineId: remoteMachineId)
-                refreshRemoteSessionTranscriptIfConnected(sessionId: sessionId, machineId: remoteMachineId)
+                scheduleRemoteSessionRefresh(sessionId: sessionId, machineId: remoteMachineId, immediate: true)
             } else {
                 sessionDetailsById[sessionId] = updatedDetail
             }
@@ -1636,7 +1658,7 @@ public final class KotoStore {
     ) async throws {
         let targetMachineId = sessionsById[sessionId]?.machineId
         await syncLocalMachineIdFromDualRouter()
-        _ = try resolveExecutionRoute(forMachineId: targetMachineId)
+        let executionRoute = try resolveExecutionRoute(forMachineId: targetMachineId)
         localRuntimeRequestActionIds.insert(clientActionId)
         do {
             let result: KotoSessionRuntimeRequestRespondResult = try await sendRoutedMachineRequest(
@@ -1652,11 +1674,17 @@ public final class KotoStore {
                 clientActionId: clientActionId
             )
             resolveRuntimeRequestLocally(result.request)
+            if case .hubProxy(let remoteMachineId) = executionRoute {
+                scheduleRemoteSessionRefresh(sessionId: sessionId, machineId: remoteMachineId, immediate: true)
+            }
         } catch let error as KotoCoreError {
             localRuntimeRequestActionIds.remove(clientActionId)
             if case .wire(let kotoErr) = error, kotoErr.code == .alreadyResolved {
                 removePendingRuntimeRequest(sessionId: sessionId, requestId: requestId)
                 lastNotice = .alreadyResolvedOnAnotherDevice(requestId: requestId)
+                if case .hubProxy(let remoteMachineId) = executionRoute {
+                    scheduleRemoteSessionRefresh(sessionId: sessionId, machineId: remoteMachineId, immediate: true)
+                }
                 return
             }
             throw error
@@ -2750,6 +2778,7 @@ public final class KotoStore {
 
     internal func removeSessionLocally(sessionId: String) {
         activeSubscribedSessionIds.remove(sessionId)
+        cancelRemoteSessionRefreshTask(for: sessionId)
         sessionResyncInFlight.remove(sessionId)
         sessionsById.removeValue(forKey: sessionId)
         sessionDetailsById.removeValue(forKey: sessionId)

@@ -393,8 +393,20 @@ extension KotoStore {
         case .machineConnected, .machineDisconnected, .machineStatusChanged:
             if let payload = try? KotoJSONCodec.decode(KotoMachineStatusChangedPayload.self, from: frame.payload) {
                 if payload.machine.machineId != localId {
+                    let previousStatus = machinesById[payload.machine.machineId]?.status
                     machinesById[payload.machine.machineId] = payload.machine
                     try? cache?.upsertMachine(payload.machine, isLocal: false)
+                    if payload.machine.status == .online && previousStatus != .online {
+                        for sessionId in activeSubscribedSessionIds {
+                            if sessionsById[sessionId]?.machineId == payload.machine.machineId {
+                                scheduleRemoteSessionRefresh(
+                                    sessionId: sessionId,
+                                    machineId: payload.machine.machineId,
+                                    immediate: false
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -426,6 +438,13 @@ extension KotoStore {
                payload.session.machineId != localId {
                 sessionsById[payload.session.sessionId] = payload.session
                 try? cache?.upsertSession(payload.session)
+                if activeSubscribedSessionIds.contains(payload.session.sessionId) {
+                    scheduleRemoteSessionRefresh(
+                        sessionId: payload.session.sessionId,
+                        machineId: payload.session.machineId,
+                        immediate: false
+                    )
+                }
             }
 
         case .sessionUpdated:
@@ -433,6 +452,13 @@ extension KotoStore {
                payload.session.machineId != localId {
                 sessionsById[payload.session.sessionId] = payload.session
                 try? cache?.upsertSession(payload.session)
+                if activeSubscribedSessionIds.contains(payload.session.sessionId) {
+                    scheduleRemoteSessionRefresh(
+                        sessionId: payload.session.sessionId,
+                        machineId: payload.session.machineId,
+                        immediate: false
+                    )
+                }
             }
 
         case .sessionDeleted:
@@ -463,8 +489,20 @@ extension KotoStore {
              .kanbanBoardSynced:
             reduceKanbanHubEvent(eventType, frame: frame)
 
-        case .deviceEnrolled, .deviceRevoked, .syncResyncRequired, .unknown:
+        case .deviceEnrolled, .deviceRevoked, .syncResyncRequired:
             break
+
+        case .unknown:
+            if case .string(let sessionId) = frame.payload["sessionId"],
+               activeSubscribedSessionIds.contains(sessionId),
+               let session = sessionsById[sessionId],
+               session.machineId != localId {
+                scheduleRemoteSessionRefresh(
+                    sessionId: sessionId,
+                    machineId: session.machineId,
+                    immediate: false
+                )
+            }
         }
 
         try? cache?.updateHubSyncMetadata(
@@ -722,24 +760,87 @@ extension KotoStore {
         }
     }
 
-    internal func refreshRemoteSessionTranscriptIfConnected(sessionId: String, machineId: String) {
-        guard hubConnectionState.isConnected, let hubRouter else { return }
-        Task { @MainActor [weak self] in
-            guard let self, self.hubConnectionState.isConnected else { return }
+    internal func cancelRemoteSessionRefreshTask(for sessionId: String) {
+        remoteSessionRefreshTasks.removeValue(forKey: sessionId)?.cancel()
+        remoteSessionRefreshNeedsRerun.removeValue(forKey: sessionId)
+    }
+
+    internal func cancelAllRemoteSessionRefreshTasks() {
+        for task in remoteSessionRefreshTasks.values {
+            task.cancel()
+        }
+        remoteSessionRefreshTasks.removeAll()
+        remoteSessionRefreshNeedsRerun.removeAll()
+    }
+
+    /// Schedules a coalesced/debounced live snapshot refresh for an open remote Coding Session.
+    ///
+    /// - Coalesces bursts of Hub events (`session.updated`, etc.) into a single Hub-proxied `session.snapshot`
+    ///   (or `hub.session.transcript` fallback when the remote Machine is offline).
+    /// - If a refresh is already in-flight for `sessionId`, marks one trailing rerun so updates arriving
+    ///   mid-flight are never dropped.
+    internal func scheduleRemoteSessionRefresh(
+        sessionId: String,
+        machineId: String,
+        immediate: Bool = false
+    ) {
+        guard hubConnectionState.isConnected,
+              hubRouter != nil,
+              !isLocalMachine(machineId) else {
+            return
+        }
+
+        if remoteSessionRefreshInFlight.contains(sessionId) {
+            remoteSessionRefreshNeedsRerun[sessionId] = machineId
+            return
+        }
+
+        remoteSessionRefreshTasks[sessionId]?.cancel()
+        let debounce = immediate ? .zero : remoteSessionRefreshDebounce
+        remoteSessionRefreshTasks[sessionId] = Task { @MainActor [weak self] in
+            if debounce > .zero {
+                try? await Task.sleep(for: debounce)
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.remoteSessionRefreshTasks.removeValue(forKey: sessionId)
+            await self.refreshRemoteSessionSnapshotIfConnected(sessionId: sessionId, machineId: machineId)
+        }
+    }
+
+    internal func refreshRemoteSessionSnapshotIfConnected(sessionId: String, machineId: String) async {
+        guard hubConnectionState.isConnected,
+              let hubRouter,
+              !isLocalMachine(machineId) else {
+            return
+        }
+
+        remoteSessionRefreshInFlight.insert(sessionId)
+        defer {
+            remoteSessionRefreshInFlight.remove(sessionId)
+            if let nextMachineId = remoteSessionRefreshNeedsRerun.removeValue(forKey: sessionId) {
+                scheduleRemoteSessionRefresh(sessionId: sessionId, machineId: nextMachineId, immediate: false)
+            }
+        }
+
+        let isOnline = machinesById[machineId]?.status != .offline
+        if isOnline {
             do {
                 let snapshot: KotoSessionSnapshot = try await hubRouter.proxyMachineRequest(
                     machineId: machineId,
                     method: "session.snapshot",
                     params: KotoSessionSnapshotParams(sessionId: sessionId)
                 )
-                self.applySessionSnapshot(snapshot)
+                applySessionSnapshot(snapshot)
+                return
             } catch {
-                if let transcriptResult = try? await hubRouter.fetchSessionTranscript(
-                    KotoHubSessionTranscriptParams(sessionId: sessionId, machineId: machineId)
-                ) {
-                    self.applyRemoteIndexedTranscript(transcriptResult)
-                }
+                // Fall back to Hub persisted transcript below if the remote Machine went offline mid-flight
             }
+        }
+
+        if let transcriptResult = try? await hubRouter.fetchSessionTranscript(
+            KotoHubSessionTranscriptParams(sessionId: sessionId, machineId: machineId)
+        ) {
+            applyRemoteIndexedTranscript(transcriptResult)
         }
     }
 
@@ -823,6 +924,7 @@ extension KotoStore {
         )
         for sessionId in remoteSessionIds {
             activeSubscribedSessionIds.remove(sessionId)
+            cancelRemoteSessionRefreshTask(for: sessionId)
             sessionsById.removeValue(forKey: sessionId)
             sessionDetailsById.removeValue(forKey: sessionId)
             diffSummariesBySessionId.removeValue(forKey: sessionId)

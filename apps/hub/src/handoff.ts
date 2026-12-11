@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   type CodingSession,
   type EventFrame,
@@ -224,9 +225,13 @@ export function buildWorkspaceWarnings(input: {
 }): string[] {
   const warnings: string[] = [];
 
-  if (!input.sourceMachineOnline || !input.workspaceVerified) {
+  if (!input.sourceMachineOnline) {
     warnings.push(
       `源 Machine「${input.sourceMachineName}」当前离线，无法实时验证原机工作区的未提交改动与未推送提交；交接简报仅基于 Hub 已持久化的历史转录与紧凑 Diff 摘要生成。`,
+    );
+  } else if (!input.workspaceVerified) {
+    warnings.push(
+      `源 Machine「${input.sourceMachineName}」在线，但实时检查原机工作区 Git 状态失败（目录可能已被移动、删除或 Git 不可用）；无法验证未提交改动与未推送提交，交接简报仅基于 Hub 已持久化的历史转录与紧凑 Diff 摘要生成。`,
     );
   }
 
@@ -295,12 +300,13 @@ export function buildCrossMachineHandoffBrief(input: {
 
   // Explicit workspace status & non-synced uncommitted/unpushed warnings
   const wsLines: string[] = ["## Source Workspace & Git Status"];
-  if (
-    input.workspace.workspaceVerified === false ||
-    input.workspace.sourceMachineOnline === false
-  ) {
+  if (input.workspace.sourceMachineOnline === false) {
     wsLines.push(
       `- **WARNING (Source Machine Offline / Unverified Workspace)**: Source Machine "${input.sourceMachine.name}" was offline at handoff time. Live uncommitted changes and unpushed commits could NOT be verified. This briefing was built from Hub's persisted transcript and compact Diff summary.`,
+    );
+  } else if (input.workspace.workspaceVerified === false) {
+    wsLines.push(
+      `- **WARNING (Workspace Verification Failed on Online Source Machine)**: Source Machine "${input.sourceMachine.name}" was online, but live workspace/Git inspection failed (directory may have been moved, deleted, or Git failed). Uncommitted changes and unpushed commits could NOT be verified. This briefing was built from Hub's persisted transcript and compact Diff summary.`,
     );
   }
   if (!input.workspace.isGitRepository) {
@@ -310,9 +316,11 @@ export function buildCrossMachineHandoffBrief(input: {
     wsLines.push(
       input.workspace.isDirty
         ? `- **Uncommitted Changes**: YES (${input.workspace.changedFilesCount} file(s)) — NOT automatically synced across Machines`
-        : input.workspace.workspaceVerified === false
+        : input.workspace.sourceMachineOnline === false
           ? "- **Uncommitted Changes**: Unverified (source Machine offline)"
-          : "- **Uncommitted Changes**: Clean working tree (verified live)",
+          : input.workspace.workspaceVerified === false
+            ? "- **Uncommitted Changes**: Unverified (workspace inspection failed on online source Machine)"
+            : "- **Uncommitted Changes**: Clean working tree (verified live)",
     );
     const unpushed = input.workspace.unpushedCommitCount;
     if (unpushed !== undefined) {
@@ -495,6 +503,11 @@ export class CrossMachineHandoffOrchestrator {
       );
     }
 
+    const effectiveClientActionId =
+      clientActionId !== undefined && clientActionId.trim().length > 0
+        ? clientActionId
+        : randomUUID();
+
     // Same-machine path via hub.session.handoff: delegate cleanly to target Machine's native session.handoff
     if (sourceMachine.machineId === targetMachine.machineId) {
       const sameMachineParams: JsonObject = {
@@ -524,7 +537,7 @@ export class CrossMachineHandoffOrchestrator {
         machineId: targetMachine.machineId,
         method: "session.handoff",
         params: sameMachineParams,
-        ...(clientActionId !== undefined ? { clientActionId } : {}),
+        clientActionId: effectiveClientActionId,
       });
       const parsedSame = sessionHandoffResultSchema.parse(rawSame);
       this.store.upsertSession(parsedSame.session, this.now());
@@ -637,7 +650,7 @@ export class CrossMachineHandoffOrchestrator {
       machineId: targetMachine.machineId,
       method: "session.handoff.receive",
       params: receiveParams as unknown as JsonObject,
-      ...(clientActionId !== undefined ? { clientActionId } : {}),
+      clientActionId: effectiveClientActionId,
     });
 
     const parsedReceive = sessionHandoffResultSchema.parse(rawReceiveResult);
@@ -723,6 +736,7 @@ export class CrossMachineHandoffOrchestrator {
       liveHandle !== undefined &&
       liveHandle.mux.state === "open" &&
       liveHandle.status !== "offline";
+    let sourceMachineOnline = isConnected;
 
     if (isConnected) {
       try {
@@ -761,20 +775,18 @@ export class CrossMachineHandoffOrchestrator {
           workspace,
         };
       } catch (err) {
-        // If source Machine disconnected mid-flight, degrade cleanly to offline fallback
-        if (
-          !(
-            isKotoTransportError(err) &&
-            (err.kotoError.code === "machine_disconnected" || err.kotoError.code === "timeout")
-          )
-        ) {
-          // For unexpected non-connectivity errors (e.g. deleted directory), still degrade cleanly
-          // with workspaceVerified: false so handoff from persisted transcript remains possible.
+        const isConnectivityError =
+          isKotoTransportError(err) &&
+          (err.kotoError.code === "machine_disconnected" || err.kotoError.code === "timeout");
+        if (isConnectivityError) {
+          sourceMachineOnline = false;
         }
+        // For non-connectivity git errors (e.g. deleted directory / git failure on an online Machine),
+        // keep sourceMachineOnline = true while degrading cleanly with workspaceVerified = false.
       }
     }
 
-    // Offline fallback: build from persisted Hub metadata + compact Diff summary, explicitly unverified
+    // Fallback: build from persisted Hub metadata + compact Diff summary, explicitly unverified
     const diffFiles = persistedDiff?.files;
     const workspace: HandoffWorkspaceSummary = {
       cwd: sourceSession.cwd,
@@ -787,12 +799,12 @@ export class CrossMachineHandoffOrchestrator {
       isDirty: (diffFiles?.length ?? 0) > 0,
       changedFilesCount: diffFiles?.length ?? 0,
       ...(diffFiles !== undefined && diffFiles.length > 0 ? { diffFiles } : {}),
-      sourceMachineOnline: false,
+      sourceMachineOnline,
       workspaceVerified: false,
     };
 
     return {
-      sourceMachineOnline: false,
+      sourceMachineOnline,
       workspaceVerified: false,
       workspace,
     };

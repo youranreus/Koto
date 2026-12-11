@@ -1503,8 +1503,8 @@ struct KotoSettingsModalView: View {
                                 .fill(KotoDesignTokens.accentColor)
                         )
                         .padding(.top, 4)
-                        .disabled(model.store.isReadOnly)
-                        .kotoPointerCursor(!model.store.isReadOnly)
+                        .disabled(model.store.isLocalMachineReadOnly)
+                        .kotoPointerCursor(!model.store.isLocalMachineReadOnly)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 28)

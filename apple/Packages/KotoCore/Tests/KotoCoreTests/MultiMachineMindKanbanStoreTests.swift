@@ -1425,4 +1425,388 @@ struct MultiMachineMindKanbanStoreTests {
 
         await store.stop()
     }
+
+    @Test @MainActor func openRemoteCodingSessionRefreshesTranscriptAndRuntimeRequestsOnHubUpdateAndRespond() async throws {
+        let credStore = InMemoryHubCredentialStore(initialCredential: makeHubCredential())
+        let db = try KotoCacheDatabase(inMemory: true)
+
+        final class SnapshotStateBox: @unchecked Sendable {
+            private let lock = NSLock()
+            var stage: Int = 0
+            var snapshotCallCount: Int = 0
+            var respondedRequestIds: [String] = []
+            weak var connection: MockLoopbackConnection?
+
+            func setStage(_ next: Int) {
+                lock.withLock { stage = next }
+            }
+
+            func nextSnapshotStage() -> Int {
+                lock.withLock {
+                    snapshotCallCount += 1
+                    return stage
+                }
+            }
+
+            func recordRespond(_ requestId: String) {
+                lock.withLock { respondedRequestIds.append(requestId) }
+            }
+
+            func getSnapshotCallCount() -> Int {
+                lock.withLock { snapshotCallCount }
+            }
+        }
+        let box = SnapshotStateBox()
+
+        let remoteMachine = TestFixtures.makeMachineState(machineId: "m-remote", name: "Cloud VPS", epochId: "rem-ep-1")
+        let remoteProject = TestFixtures.makeProject(projectId: "p-remote", machineId: "m-remote", name: "API")
+        let remoteSessionV1 = TestFixtures.makeSession(
+            sessionId: "s-remote-live",
+            projectId: "p-remote",
+            machineId: "m-remote",
+            title: "Live Remote Session"
+        )
+        let remoteSessionV2 = KotoCodingSession(
+            sessionId: remoteSessionV1.sessionId,
+            projectId: remoteSessionV1.projectId,
+            machineId: remoteSessionV1.machineId,
+            harnessId: remoteSessionV1.harnessId,
+            title: remoteSessionV1.title,
+            cwd: remoteSessionV1.cwd,
+            branch: remoteSessionV1.branch,
+            status: .running,
+            runtimeMode: remoteSessionV1.runtimeMode,
+            interactionMode: remoteSessionV1.interactionMode,
+            origin: remoteSessionV1.origin,
+            capabilities: remoteSessionV1.capabilities,
+            sessionSeq: 5,
+            queuedTurnCount: 0,
+            pendingRuntimeRequestCount: 1,
+            harnessLoaded: true,
+            createdAt: remoteSessionV1.createdAt,
+            updatedAt: "2026-12-11T10:05:00Z",
+            lastActivityAt: "2026-12-11T10:05:00Z"
+        )
+        let pendingReq = TestFixtures.makeRuntimeRequest(
+            requestId: "req-remote-1",
+            sessionId: "s-remote-live",
+            turnId: "turn-remote-1",
+            status: .pending
+        )
+        let resolvedReq = TestFixtures.makeRuntimeRequest(
+            requestId: "req-remote-1",
+            sessionId: "s-remote-live",
+            turnId: "turn-remote-1",
+            status: .resolved,
+            decision: .accept
+        )
+
+        let hubDialer = MockLoopbackDialer { _, _, _ in
+            let conn = MockLoopbackConnection { frame, c in
+                switch frame {
+                case .hello:
+                    c.pushServerFrame(.helloAck(KotoHelloAckFrame(
+                        protocolVersion: KotoProtocolMetadata.protocolVersion,
+                        role: .hub,
+                        capabilities: ["stream-mux", "hub-events", "exclude-machine-ids"],
+                        epochId: "hub-ep-1"
+                    )))
+                case .sub(let sub) where sub.channel == "events":
+                    let ack = KotoHubSubscribeAckResult(status: "subscribed", mode: .upToDate, epochId: "hub-ep-1", hubSeq: 1)
+                    c.pushServerFrame(.res(KotoResFrame(id: sub.id, ok: true, result: try! KotoJSONCodec.encodeToValue(ack))))
+                case .req(let req):
+                    switch req.method {
+                    case "hub.directory.snapshot":
+                        let snap = KotoHubDirectorySnapshot(
+                            epochId: "hub-ep-1",
+                            hubSeq: 1,
+                            hub: makeHubState(epochId: "hub-ep-1", hubSeq: 1),
+                            machines: [remoteMachine],
+                            projects: [remoteProject],
+                            sessions: [remoteSessionV1],
+                            generatedAt: "2026-12-11T10:00:00Z"
+                        )
+                        c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(snap))))
+                    case "mind.session.list":
+                        c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(KotoMindSessionListResult(sessions: [], epochId: "hub-ep-1", hubSeq: 1)))))
+                    case "kanban.board.get":
+                        let board = KotoKanbanBoardSnapshot(
+                            boardId: "primary", columns: [], tasks: [],
+                            latestKanbanEventId: 0, unreadCount: 0,
+                            epochId: "hub-ep-1", hubSeq: 1, updatedAt: "2026-12-11T10:00:00Z"
+                        )
+                        c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(KotoKanbanBoardGetResult(board: board)))))
+                    case "hub.machine.proxy":
+                        let proxyParams = try! KotoJSONCodec.decode(KotoHubMachineProxyParams.self, from: req.params ?? [:])
+                        switch proxyParams.method {
+                        case "session.snapshot":
+                            let stage = box.nextSnapshotStage()
+                            let snapshot: KotoSessionSnapshot
+                            if stage == 0 {
+                                snapshot = KotoSessionSnapshot(
+                                    epochId: "rem-ep-1",
+                                    sessionSeq: 1,
+                                    session: remoteSessionV1,
+                                    activeTurn: nil,
+                                    queuedTurns: [],
+                                    pendingRuntimeRequests: [],
+                                    recentEvents: [
+                                        KotoEventFrame(
+                                            channel: "session:s-remote-live",
+                                            event: "session.user_message",
+                                            seq: 1,
+                                            epochId: "rem-ep-1",
+                                            timestamp: "2026-12-11T10:01:00Z",
+                                            payload: try! KotoJSONCodec.encodeToObject(
+                                                KotoSessionUserMessagePayload(sessionId: "s-remote-live", turnId: "turn-remote-1", text: "Migrate DB")
+                                            )
+                                        ),
+                                    ],
+                                    generatedAt: "2026-12-11T10:01:00Z"
+                                )
+                            } else if stage == 1 {
+                                snapshot = KotoSessionSnapshot(
+                                    epochId: "rem-ep-1",
+                                    sessionSeq: 3,
+                                    session: remoteSessionV2,
+                                    activeTurn: nil,
+                                    queuedTurns: [],
+                                    pendingRuntimeRequests: [pendingReq],
+                                    recentEvents: [
+                                        KotoEventFrame(
+                                            channel: "session:s-remote-live",
+                                            event: "session.user_message",
+                                            seq: 1,
+                                            epochId: "rem-ep-1",
+                                            timestamp: "2026-12-11T10:01:00Z",
+                                            payload: try! KotoJSONCodec.encodeToObject(
+                                                KotoSessionUserMessagePayload(sessionId: "s-remote-live", turnId: "turn-remote-1", text: "Migrate DB")
+                                            )
+                                        ),
+                                        KotoEventFrame(
+                                            channel: "session:s-remote-live",
+                                            event: "session.assistant_message",
+                                            seq: 2,
+                                            epochId: "rem-ep-1",
+                                            timestamp: "2026-12-11T10:04:00Z",
+                                            payload: try! KotoJSONCodec.encodeToObject(
+                                                KotoSessionAssistantMessagePayload(sessionId: "s-remote-live", turnId: "turn-remote-1", text: "Need permission to migrate")
+                                            )
+                                        ),
+                                        KotoEventFrame(
+                                            channel: "session:s-remote-live",
+                                            event: "session.runtime_request.created",
+                                            seq: 3,
+                                            epochId: "rem-ep-1",
+                                            timestamp: "2026-12-11T10:05:00Z",
+                                            payload: try! KotoJSONCodec.encodeToObject(
+                                                KotoSessionRuntimeRequestCreatedPayload(sessionId: "s-remote-live", turnId: "turn-remote-1", request: pendingReq)
+                                            )
+                                        ),
+                                    ],
+                                    generatedAt: "2026-12-11T10:05:00Z"
+                                )
+                            } else {
+                                snapshot = KotoSessionSnapshot(
+                                    epochId: "rem-ep-1",
+                                    sessionSeq: 5,
+                                    session: remoteSessionV1,
+                                    activeTurn: nil,
+                                    queuedTurns: [],
+                                    pendingRuntimeRequests: [],
+                                    recentEvents: [
+                                        KotoEventFrame(
+                                            channel: "session:s-remote-live",
+                                            event: "session.user_message",
+                                            seq: 1,
+                                            epochId: "rem-ep-1",
+                                            timestamp: "2026-12-11T10:01:00Z",
+                                            payload: try! KotoJSONCodec.encodeToObject(
+                                                KotoSessionUserMessagePayload(sessionId: "s-remote-live", turnId: "turn-remote-1", text: "Migrate DB")
+                                            )
+                                        ),
+                                        KotoEventFrame(
+                                            channel: "session:s-remote-live",
+                                            event: "session.runtime_request.resolved",
+                                            seq: 4,
+                                            epochId: "rem-ep-1",
+                                            timestamp: "2026-12-11T10:06:00Z",
+                                            payload: try! KotoJSONCodec.encodeToObject(
+                                                KotoSessionRuntimeRequestResolvedPayload(sessionId: "s-remote-live", turnId: "turn-remote-1", request: resolvedReq)
+                                            )
+                                        ),
+                                        KotoEventFrame(
+                                            channel: "session:s-remote-live",
+                                            event: "session.assistant_message",
+                                            seq: 5,
+                                            epochId: "rem-ep-1",
+                                            timestamp: "2026-12-11T10:06:05Z",
+                                            payload: try! KotoJSONCodec.encodeToObject(
+                                                KotoSessionAssistantMessagePayload(sessionId: "s-remote-live", turnId: "turn-remote-1", text: "Migration completed cleanly!")
+                                            )
+                                        ),
+                                    ],
+                                    generatedAt: "2026-12-11T10:06:05Z"
+                                )
+                            }
+                            c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(snapshot))))
+
+                        case "session.runtime_request.respond":
+                            box.recordRespond("req-remote-1")
+                            box.setStage(2)
+                            let res = KotoSessionRuntimeRequestRespondResult(
+                                sessionId: "s-remote-live",
+                                request: resolvedReq,
+                                epochId: "rem-ep-1",
+                                sessionSeq: 4
+                            )
+                            c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(res))))
+
+                        default:
+                            break
+                        }
+                    default:
+                        break
+                    }
+                default:
+                    break
+                }
+            }
+            box.connection = conn
+            return conn
+        }
+
+        let hubRouter = HubConnectionRouter(credentialStore: credStore, dialer: hubDialer)
+        let store = KotoStore(hubRouter: hubRouter, credentialStore: credStore, cache: db)
+        store.start()
+        defer { Task { await store.stop() } }
+
+        #expect(await waitUntilMain {
+            store.isHubConnected && store.sessionsById["s-remote-live"] != nil
+        })
+
+        // Open the remote session -> initial snapshot loads stage 0
+        try await store.openSession("s-remote-live")
+        #expect(store.sessionDetailsById["s-remote-live"]?.pendingRuntimeRequests.isEmpty == true)
+
+        // Advance remote state to stage 1 (assistant reply + pending Runtime Request) and push Hub session.updated event
+        box.setStage(1)
+        let updateFrame = KotoEventFrame(
+            channel: "events",
+            event: "session.updated",
+            seq: 2,
+            epochId: "hub-ep-1",
+            timestamp: "2026-12-11T10:05:00Z",
+            payload: try KotoJSONCodec.encodeToObject(KotoSessionUpdatedPayload(session: remoteSessionV2))
+        )
+        box.connection?.pushServerFrame(.event(updateFrame))
+
+        // Open remote Coding Session MUST live-refresh its transcript and pendingRuntimeRequests!
+        #expect(await waitUntilMain(timeout: .seconds(3)) {
+            let detail = store.sessionDetailsById["s-remote-live"]
+            let hasReply = detail?.transcript.contains {
+                if case .assistantMessage(let text) = $0.kind { return text == "Need permission to migrate" }
+                return false
+            } ?? false
+            return hasReply
+                && detail?.pendingRuntimeRequests.map(\.requestId) == ["req-remote-1"]
+                && store.pendingRuntimeRequestsById["req-remote-1"] != nil
+        })
+
+        // Respond to the remote Runtime Request -> MUST immediately clear pending card AND refresh remote snapshot to stage 2!
+        try await store.respondToRuntimeRequest(
+            sessionId: "s-remote-live",
+            requestId: "req-remote-1",
+            decision: .accept,
+            selectedOptionId: "allow_once"
+        )
+
+        #expect(await waitUntilMain(timeout: .seconds(3)) {
+            let detail = store.sessionDetailsById["s-remote-live"]
+            let hasCompletionReply = detail?.transcript.contains {
+                if case .assistantMessage(let text) = $0.kind { return text == "Migration completed cleanly!" }
+                return false
+            } ?? false
+            return hasCompletionReply
+                && detail?.pendingRuntimeRequests.isEmpty == true
+                && store.pendingRuntimeRequestsById["req-remote-1"] == nil
+        })
+
+        #expect(box.getSnapshotCallCount() >= 3)
+        await store.stop()
+    }
+
+    @Test @MainActor func remoteHarnessCatalogLookupNeverLeaksLocalMachineHarnesses() throws {
+        let store = KotoStore(cache: try KotoCacheDatabase(inMemory: true), ephemeralFlushInterval: .zero)
+
+        let localMachine = TestFixtures.makeMachineState(machineId: "m-local", name: "Local Mac")
+        let remoteMachine = TestFixtures.makeMachineState(machineId: "m-remote", name: "Linux VPS")
+        store.applyDirectorySnapshot(
+            KotoMachineDirectorySnapshot(
+                epochId: "local-ep-1",
+                machineSeq: 1,
+                machine: localMachine,
+                projects: [],
+                sessions: [],
+                worktrees: [],
+                generatedAt: "2026-12-11T10:00:00Z"
+            ),
+            markSessionDetailsStale: false
+        )
+        store.applyHubDirectorySnapshot(
+            KotoHubDirectorySnapshot(
+                epochId: "hub-ep-1",
+                hubSeq: 1,
+                hub: makeHubState(epochId: "hub-ep-1", hubSeq: 1),
+                machines: [remoteMachine],
+                projects: [],
+                sessions: [],
+                generatedAt: "2026-12-11T10:00:00Z"
+            ),
+            markRemoteSessionDetailsStale: false
+        )
+
+        let localEntry = KotoHarnessCatalogEntry(
+            harnessId: .claude,
+            displayName: "Local Claude",
+            enabled: true,
+            status: .ready,
+            models: [KotoHarnessModelInfo(id: "claude-local-only", name: "Claude Local Only", supportedThinkingLevels: [])],
+            capabilities: TestFixtures.makeCapabilities()
+        )
+        let localSnapshot = KotoHarnessCatalogSnapshot(
+            harnesses: [localEntry],
+            updatedAt: "2026-12-11T10:00:00Z"
+        )
+        store.harnessCatalog = localSnapshot
+        store.harnessCatalogsByMachineId["m-local"] = localSnapshot
+
+        // Local lookup returns local harnesses
+        #expect(store.harnessCatalogEntries(forMachineId: "m-local").map(\.harnessId) == [.claude])
+        #expect(store.harnessCatalogEntries(forMachineId: nil).map(\.harnessId) == [.claude])
+        #expect(store.harnessEntry(for: .claude, machineId: "m-local")?.displayName == "Local Claude")
+
+        // Remote lookup BEFORE remote catalog is fetched MUST return [] / nil — NEVER leak local harnesses!
+        #expect(store.harnessCatalog(forMachineId: "m-remote") == nil)
+        #expect(store.harnessCatalogEntries(forMachineId: "m-remote").isEmpty)
+        #expect(store.harnessEntry(for: .claude, machineId: "m-remote") == nil)
+
+        // Once remote catalog is populated, remote lookup returns ONLY remote harnesses
+        let remoteEntry = KotoHarnessCatalogEntry(
+            harnessId: .codex,
+            displayName: "Remote Codex",
+            enabled: true,
+            status: .ready,
+            models: [KotoHarnessModelInfo(id: "gpt-5-codex", name: "GPT-5 Codex", supportedThinkingLevels: [])],
+            capabilities: TestFixtures.makeCapabilities()
+        )
+        store.harnessCatalogsByMachineId["m-remote"] = KotoHarnessCatalogSnapshot(
+            harnesses: [remoteEntry],
+            updatedAt: "2026-12-11T10:01:00Z"
+        )
+
+        #expect(store.harnessCatalogEntries(forMachineId: "m-remote").map(\.harnessId) == [.codex])
+        #expect(store.harnessEntry(for: .codex, machineId: "m-remote")?.displayName == "Remote Codex")
+        #expect(store.harnessEntry(for: .claude, machineId: "m-remote") == nil)
+    }
 }

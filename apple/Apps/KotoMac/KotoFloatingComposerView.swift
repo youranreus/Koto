@@ -445,7 +445,7 @@ struct KotoFloatingComposerView: View {
 
     private func attachButtonHelp(gate: KotoComposerGateState) -> String {
         if gate.isReadOnly {
-            return "本机 Machine 离线，暂不可上传附件"
+            return "\(model.activeTargetOfflineSubject)，暂不可上传附件"
         }
         if model.currentPendingAttachments.count >= KotoAttachmentLimits.maxPerMessage {
             return "已达单条消息 5 个附件上限"
@@ -487,7 +487,7 @@ struct KotoFloatingComposerView: View {
 
     private func sendButtonHelp(gate: KotoComposerGateState) -> String {
         if gate.isReadOnly {
-            return "本机 Machine 离线（只读）"
+            return "\(model.activeTargetOfflineSubject)（只读）"
         }
         if let workspaceError = gate.draftWorkspaceError {
             return workspaceError

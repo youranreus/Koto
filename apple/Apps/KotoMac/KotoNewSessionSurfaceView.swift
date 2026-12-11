@@ -33,7 +33,12 @@ struct KotoNewSessionSurfaceView: View {
             Spacer(minLength: 96)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: model.effectiveDraftProjectId) {
+        .task(id: "\(model.effectiveDraftProjectId ?? "")|\(model.store.isHubConnected)") {
+            if let projectId = model.effectiveDraftProjectId,
+               let machineId = model.store.projectsById[projectId]?.machineId,
+               !model.store.isLocalMachine(machineId) {
+                model.ensureHarnessCatalogLoaded(forMachineId: machineId)
+            }
             await model.loadGitContextForDraftProject()
         }
     }

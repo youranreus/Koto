@@ -391,9 +391,20 @@ struct KotoHandoffSheetView: View {
                 .font(KotoDesignTokens.Typography.sectionLabel)
                 .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
 
-            HStack(spacing: KotoDesignTokens.Spacing.sm) {
-                ForEach(entries, id: \.kotoStableKey) { entry in
-                    harnessOption(entry)
+            if entries.isEmpty {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("正在加载目标 Machine 的 Harness 目录…")
+                        .font(KotoDesignTokens.Typography.caption)
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                }
+                .padding(.vertical, 6)
+            } else {
+                HStack(spacing: KotoDesignTokens.Spacing.sm) {
+                    ForEach(entries, id: \.kotoStableKey) { entry in
+                        harnessOption(entry)
+                    }
                 }
             }
         }

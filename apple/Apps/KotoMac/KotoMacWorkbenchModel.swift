@@ -405,6 +405,17 @@ final class KotoMacWorkbenchModel {
         return store.isLocalMachineReadOnly
     }
 
+    var activeTargetOfflineSubject: String {
+        if isActiveTargetLocalMachine {
+            return "本机 Machine 离线"
+        }
+        if let name = activeTargetMachine?.name.trimmingCharacters(in: .whitespacesAndNewlines),
+           !name.isEmpty {
+            return "目标 Machine（\(name)）离线"
+        }
+        return "目标 Machine 离线"
+    }
+
     var canShowTerminalForSelectedSession: Bool {
         guard let session = selectedSession else { return false }
         return store.canUseInteractiveTerminal(forSessionId: session.sessionId)
@@ -517,10 +528,13 @@ final class KotoMacWorkbenchModel {
 
     var handoffTargetHarnessEntries: [KotoHarnessCatalogEntry] {
         if let targetMachineId = effectiveHandoffTargetMachineId,
-           let catalog = store.harnessCatalog(forMachineId: targetMachineId) {
-            return KotoHarnessSettingsPresentation.orderedEntries(from: catalog.harnesses)
+           !store.isLocalMachine(targetMachineId),
+           store.harnessCatalog(forMachineId: targetMachineId) == nil {
+            return []
         }
-        return KotoHarnessSettingsPresentation.orderedEntries(from: store.harnesses)
+        return KotoHarnessSettingsPresentation.orderedEntries(
+            from: store.harnessCatalogEntries(forMachineId: effectiveHandoffTargetMachineId)
+        )
     }
 
     var handoffProjectBranches: KotoProjectBranchesListResult? {
@@ -609,11 +623,7 @@ final class KotoMacWorkbenchModel {
     }
 
     var activeHarnessCatalogEntries: [KotoHarnessCatalogEntry] {
-        if let machineId = activeTargetMachineId,
-           let catalog = store.harnessCatalog(forMachineId: machineId) {
-            return catalog.harnesses
-        }
-        return store.harnessCatalog?.harnesses ?? []
+        store.harnessCatalogEntries(forMachineId: activeTargetMachineId)
     }
 
     var composerModelPicker: KotoComposerModelPickerPresentation {
@@ -820,11 +830,20 @@ final class KotoMacWorkbenchModel {
 
     func beginNewSession() {
         let previousId = selectedSessionId
+        let previousDraftMachineId = effectiveDraftProjectId.flatMap { store.projectsById[$0]?.machineId }
         isComposingNewSession = true
         pendingNewSessionLaunch = nil
         inlineErrorMessage = nil
         if draftProjectId == nil || store.projectsById[draftProjectId ?? ""] == nil {
             draftProjectId = store.projects.first?.projectId
+        }
+        let nextDraftMachineId = effectiveDraftProjectId.flatMap { store.projectsById[$0]?.machineId }
+        clearNewSessionDraftAttachmentsIfMachineChanged(
+            from: previousDraftMachineId,
+            to: nextDraftMachineId
+        )
+        if let machineId = nextDraftMachineId, !store.isLocalMachine(machineId) {
+            ensureHarnessCatalogLoaded(forMachineId: machineId)
         }
         if let previousId {
             Task {
@@ -1132,7 +1151,7 @@ final class KotoMacWorkbenchModel {
 
     func addAttachmentFiles(urls: [URL]) {
         guard !isActiveTargetReadOnly else {
-            inlineErrorMessage = "目标 Machine 离线，暂不可上传附件"
+            inlineErrorMessage = "\(activeTargetOfflineSubject)，暂不可上传附件"
             return
         }
         inlineErrorMessage = nil
@@ -1189,7 +1208,7 @@ final class KotoMacWorkbenchModel {
                 filename: KotoAttachmentComposerPolicy.makePastedImageFilename(),
                 mimeType: "image/png",
                 source: .pasteImage,
-                readOnlyMessage: "本机 Machine 离线，暂不可粘贴图片附件"
+                readOnlyMessage: "\(activeTargetOfflineSubject)，暂不可粘贴图片附件"
             )
             return true
         }
@@ -1202,7 +1221,7 @@ final class KotoMacWorkbenchModel {
                 filename: KotoAttachmentComposerPolicy.makePastedTextFilename(),
                 mimeType: "text/plain",
                 source: .pasteText,
-                readOnlyMessage: "本机 Machine 离线，超长文本（> 32 KiB）暂不可转为附件上传"
+                readOnlyMessage: "\(activeTargetOfflineSubject)，超长文本（> 32 KiB）暂不可转为附件上传"
             )
             return true
         }
@@ -1227,7 +1246,7 @@ final class KotoMacWorkbenchModel {
                 filename: KotoAttachmentComposerPolicy.makePastedTextFilename(),
                 mimeType: "text/plain",
                 source: .pasteText,
-                readOnlyMessage: "本机 Machine 离线，超长文本（> 32 KiB）暂不可转为附件上传"
+                readOnlyMessage: "\(activeTargetOfflineSubject)，超长文本（> 32 KiB）暂不可转为附件上传"
             )
             // Keep prior draft text intact instead of flooding the TextField
             return
@@ -1296,6 +1315,11 @@ final class KotoMacWorkbenchModel {
                     target: target
                 )
                 attachmentDataCacheById[metadata.attachmentId] = data
+                if draftKey == Self.newSessionDraftKey && activeAttachmentTarget != target {
+                    // User switched the draft Project to a different Machine while this upload was in flight.
+                    // Discard from the shared new-session draft key so cross-Machine attachmentIds are never mixed.
+                    return
+                }
                 var list = pendingAttachmentsByDraftKey[draftKey] ?? []
                 if list.count < KotoAttachmentLimits.maxPerMessage {
                     list.append(metadata)
@@ -1829,16 +1853,33 @@ final class KotoMacWorkbenchModel {
 
     // MARK: - Git Branches & Managed Worktree Lifecycle
 
+    private static let newSessionDraftKey = KotoComposerTarget.newSession(projectId: nil).draftKey
+
+    private func clearNewSessionDraftAttachmentsIfMachineChanged(
+        from previousMachineId: String?,
+        to nextMachineId: String?
+    ) {
+        if previousMachineId != nextMachineId {
+            pendingAttachmentsByDraftKey.removeValue(forKey: Self.newSessionDraftKey)
+        }
+    }
+
     func selectDraftProject(_ projectId: String) {
         guard draftProjectId != projectId else { return }
+        let previousMachineId = effectiveDraftProjectId.flatMap { store.projectsById[$0]?.machineId }
+        let nextMachineId = store.projectsById[projectId]?.machineId
         draftProjectId = projectId
+        clearNewSessionDraftAttachmentsIfMachineChanged(
+            from: previousMachineId,
+            to: nextMachineId
+        )
         UserDefaults.standard.set(projectId, forKey: Self.lastDraftProjectIdKey)
         draftSelectedWorktreeId = nil
         draftWorktreeBaseBranch = ""
         if !draftWorktreeCreateNewBranch {
             draftWorktreeBranch = ""
         }
-        if let machineId = store.projectsById[projectId]?.machineId, !store.isLocalMachine(machineId) {
+        if let machineId = nextMachineId, !store.isLocalMachine(machineId) {
             ensureHarnessCatalogLoaded(forMachineId: machineId)
         }
         syncDraftHarnessDefaultsIfNeeded()
@@ -1859,6 +1900,11 @@ final class KotoMacWorkbenchModel {
             if (try? await store.fetchHarnessCatalog(machineId: machineId)) != nil {
                 if activeTargetMachineId == machineId {
                     syncDraftHarnessDefaultsIfNeeded()
+                }
+                if isHandoffSheetPresented,
+                   effectiveHandoffTargetMachineId == machineId,
+                   let source = handoffSourceSession {
+                    selectDefaultHandoffHarness(forSource: source, targetMachineId: machineId)
                 }
             }
         }
@@ -2169,17 +2215,41 @@ final class KotoMacWorkbenchModel {
     func loadGitContextForProject(_ projectId: String) async {
         guard store.isProjectWritable(projectId) else { return }
         isLoadingBranches = true
-        defer { isLoadingBranches = false }
+        defer {
+            if effectiveHandoffTargetProjectId == projectId {
+                isLoadingBranches = false
+            }
+        }
         do {
             let branchResult = try await store.listProjectBranches(projectId: projectId)
             branchesByProjectId[projectId] = branchResult
+            guard effectiveHandoffTargetProjectId == projectId else { return }
+
             if !branchResult.isGitRepository {
                 handoffWorktreeMode = .mainWorkspace
                 handoffWorktreeBaseBranch = ""
-            } else if handoffWorktreeBaseBranch.isEmpty {
-                handoffWorktreeBaseBranch = branchResult.defaultBranch ?? branchResult.currentBranch ?? ""
+                handoffSelectedWorktreeId = nil
+            } else {
+                let localBranches = branchResult.branches.filter { !$0.isRemote }
+                let localBranchNames = Set(localBranches.map(\.name))
+                if handoffWorktreeBaseBranch.isEmpty || !localBranchNames.contains(handoffWorktreeBaseBranch) {
+                    handoffWorktreeBaseBranch = branchResult.defaultBranch ?? branchResult.currentBranch ?? ""
+                }
+                if !handoffWorktreeCreateNewBranch,
+                   !handoffWorktreeBranch.isEmpty,
+                   !localBranchNames.contains(handoffWorktreeBranch) {
+                    handoffWorktreeBranch = localBranches.first(where: { $0.worktreePath == nil })?.name ?? ""
+                }
             }
             _ = try? await store.refreshWorktrees(projectId: projectId, includeDirtyStatus: true)
+            guard effectiveHandoffTargetProjectId == projectId else { return }
+
+            let selectedWorktree = handoffSelectedWorktreeId.flatMap { store.worktreesById[$0] }
+            if selectedWorktree == nil || selectedWorktree?.projectId != projectId {
+                handoffSelectedWorktreeId = handoffWorktreeMode == .reuseExisting
+                    ? store.worktrees(forProjectId: projectId).first?.worktreeId
+                    : nil
+            }
         } catch {
             // Keep existing cached branch metadata if query fails
         }
@@ -2563,7 +2633,12 @@ final class KotoMacWorkbenchModel {
             selectSession(existing.sessionId)
             return
         }
+        let previousDraftMachineId = effectiveDraftProjectId.flatMap { store.projectsById[$0]?.machineId }
         draftProjectId = worktree.projectId
+        clearNewSessionDraftAttachmentsIfMachineChanged(
+            from: previousDraftMachineId,
+            to: worktree.machineId
+        )
         beginNewSession()
         draftWorktreeMode = .reuseExisting
         draftSelectedWorktreeId = worktree.worktreeId
@@ -2760,6 +2835,7 @@ final class KotoMacWorkbenchModel {
                 isConfirmingHubUnpair = false
             }
             let currentSessionId = selectedSessionId
+            let previousDraftMachineId = effectiveDraftProjectId.flatMap { store.projectsById[$0]?.machineId }
             await store.unpairHub()
             issuedMachineEnrollResult = nil
             if let currentSessionId, store.sessionsById[currentSessionId] == nil {
@@ -2773,6 +2849,11 @@ final class KotoMacWorkbenchModel {
             if let draftId = draftProjectId, store.projectsById[draftId] == nil {
                 draftProjectId = store.projects.first?.projectId
             }
+            let nextDraftMachineId = effectiveDraftProjectId.flatMap { store.projectsById[$0]?.machineId }
+            clearNewSessionDraftAttachmentsIfMachineChanged(
+                from: previousDraftMachineId,
+                to: nextDraftMachineId
+            )
             showSettingsFeedback("已解除 Hub 配对，本机模式保持可用")
         }
     }
@@ -3015,9 +3096,18 @@ final class KotoMacWorkbenchModel {
         Task {
             defer { inFlightProjectMutationIds.remove(projectId) }
             do {
+                let removedMachineId = store.projectsById[projectId]?.machineId
                 try await store.removeProject(projectId: projectId)
                 if draftProjectId == projectId {
                     draftProjectId = store.projects.first?.projectId
+                    let nextDraftMachineId = effectiveDraftProjectId.flatMap { store.projectsById[$0]?.machineId }
+                    clearNewSessionDraftAttachmentsIfMachineChanged(
+                        from: removedMachineId,
+                        to: nextDraftMachineId
+                    )
+                    if let nextDraftMachineId, !store.isLocalMachine(nextDraftMachineId) {
+                        ensureHarnessCatalogLoaded(forMachineId: nextDraftMachineId)
+                    }
                 }
                 showSettingsFeedback("已移除项目：\(projectName)")
             } catch {
@@ -3110,7 +3200,7 @@ final class KotoMacWorkbenchModel {
         onboardingManuallyToggledHarnesses = []
         settingsErrorMessage = nil
         isOnboardingPresented = true
-        if triggerParallelProbe && !store.isReadOnly {
+        if triggerParallelProbe && !store.isLocalMachineReadOnly {
             hasTriggeredInitialOnboardingProbe = true
             refreshAllHarnesses(autoEnableReady: true)
         }
@@ -3136,7 +3226,7 @@ final class KotoMacWorkbenchModel {
             entries: entries,
             manuallyToggledHarnessIds: onboardingManuallyToggledHarnesses
         )
-        guard !toEnable.isEmpty, !store.isReadOnly else { return }
+        guard !toEnable.isEmpty, !store.isLocalMachineReadOnly else { return }
         let patches = toEnable.map { KotoHarnessConfigPatch(harnessId: $0, enabled: true) }
         _ = try? await store.updateMachineConfig(harnesses: patches)
         _ = try? await store.fetchHarnessCatalog(harnessIds: toEnable)

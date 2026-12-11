@@ -139,7 +139,7 @@ struct KotoTerminalDrawerView: View {
                 .font(KotoDesignTokens.Typography.caption)
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
 
-            if controller.status.canRestart && !model.store.isReadOnly {
+            if controller.status.canRestart && !model.store.isLocalMachineReadOnly {
                 Button {
                     Task {
                         await controller.restart(store: model.store)

@@ -549,7 +549,47 @@ public enum KotoMachineEnrollCommandFormatter: Sendable {
 }
 
 /// Cross-platform (macOS 26 + iOS 26) zero-dependency QR code generator using CoreImage `CIQRCodeGenerator`.
+/// Reuses a single shared `CIContext` and caches rendered `CGImage`s per `(payload, scale, correctionLevel)`
+/// so SwiftUI `body` re-evaluations never synchronously re-rasterize QR codes.
 public enum KotoQRCodeRenderer: Sendable {
+    private struct CacheKey: Hashable, Sendable {
+        let payload: String
+        let scaleBits: UInt64
+        let correctionLevel: String
+    }
+
+    private final class RendererCache: @unchecked Sendable {
+        private let lock = NSLock()
+        // CoreImage CIContext is explicitly thread-safe and designed for long-lived reuse.
+        let context = CIContext(options: nil)
+        private var images: [CacheKey: CGImage] = [:]
+        private var order: [CacheKey] = []
+        private let maxEntries = 16
+
+        func image(for key: CacheKey) -> CGImage? {
+            lock.withLock {
+                images[key]
+            }
+        }
+
+        func store(_ image: CGImage, for key: CacheKey) -> CGImage {
+            lock.withLock {
+                if let existing = images[key] {
+                    return existing
+                }
+                if order.count >= maxEntries, let evicted = order.first {
+                    order.removeFirst()
+                    images.removeValue(forKey: evicted)
+                }
+                images[key] = image
+                order.append(key)
+                return image
+            }
+        }
+    }
+
+    private static let cache = RendererCache()
+
     public static func renderCGImage(
         from payload: String,
         scale: CGFloat = 8.0,
@@ -557,6 +597,15 @@ public enum KotoQRCodeRenderer: Sendable {
     ) -> CGImage? {
         guard !payload.isEmpty, let data = payload.data(using: .utf8) else {
             return nil
+        }
+        let clampedScale = max(1.0, scale)
+        let key = CacheKey(
+            payload: payload,
+            scaleBits: Double(clampedScale).bitPattern,
+            correctionLevel: correctionLevel
+        )
+        if let cached = cache.image(for: key) {
+            return cached
         }
         guard let filter = CIFilter(name: "CIQRCodeGenerator") else {
             return nil
@@ -566,9 +615,10 @@ public enum KotoQRCodeRenderer: Sendable {
         guard let outputImage = filter.outputImage else {
             return nil
         }
-        let clampedScale = max(1.0, scale)
         let transformed = outputImage.transformed(by: CGAffineTransform(scaleX: clampedScale, y: clampedScale))
-        let context = CIContext(options: nil)
-        return context.createCGImage(transformed, from: transformed.extent)
+        guard let cgImage = cache.context.createCGImage(transformed, from: transformed.extent) else {
+            return nil
+        }
+        return cache.store(cgImage, for: key)
     }
 }

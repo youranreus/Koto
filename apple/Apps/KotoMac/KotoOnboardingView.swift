@@ -128,7 +128,7 @@ struct KotoOnboardingView: View {
             if model.onboardingStep == .harnesses {
                 KotoPlainRefreshIconButton(
                     isRefreshing: model.isRefreshingAllHarnesses,
-                    isDisabled: model.store.isReadOnly || model.isRefreshingAllHarnesses,
+                    isDisabled: model.store.isLocalMachineReadOnly || model.isRefreshingAllHarnesses,
                     helpText: "刷新全部智能体提供商"
                 ) {
                     model.refreshAllHarnesses(autoEnableReady: true)
@@ -219,7 +219,7 @@ struct KotoOnboardingView: View {
 
                 KotoPlainRefreshIconButton(
                     isRefreshing: isProbing,
-                    isDisabled: model.store.isReadOnly || isProbing,
+                    isDisabled: model.store.isLocalMachineReadOnly || isProbing,
                     helpText: "刷新 \(entry.displayName) 状态"
                 ) {
                     model.refreshSingleHarness(entry.harnessId, autoEnableIfReady: true)
@@ -229,7 +229,7 @@ struct KotoOnboardingView: View {
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .controlSize(.small)
-                    .disabled(model.store.isReadOnly || isUpdating)
+                    .disabled(model.store.isLocalMachineReadOnly || isUpdating)
             }
             .padding(.horizontal, 13)
             .padding(.vertical, 10)
@@ -283,12 +283,12 @@ struct KotoOnboardingView: View {
                     .padding(.vertical, 6.5)
                     .background(
                         RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                            .fill(model.store.isReadOnly ? KotoDesignTokens.Colors.textTertiary.opacity(0.4) : KotoDesignTokens.accentColor)
+                            .fill(model.store.isLocalMachineReadOnly ? KotoDesignTokens.Colors.textTertiary.opacity(0.4) : KotoDesignTokens.accentColor)
                     )
                 }
                 .buttonStyle(.plain)
-                .disabled(model.store.isReadOnly)
-                .kotoPointerCursor(!model.store.isReadOnly)
+                .disabled(model.store.isLocalMachineReadOnly)
+                .kotoPointerCursor(!model.store.isLocalMachineReadOnly)
             }
             .padding(14)
             .background(KotoDesignTokens.Colors.sidebarBackground.opacity(0.7))
@@ -357,8 +357,8 @@ struct KotoOnboardingView: View {
                                 .buttonStyle(.plain)
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
-                                .disabled(model.store.isReadOnly || model.inFlightProjectMutationIds.contains(project.projectId))
-                                .kotoPointerCursor(!model.store.isReadOnly)
+                                .disabled(model.store.isLocalMachineReadOnly || model.inFlightProjectMutationIds.contains(project.projectId))
+                                .kotoPointerCursor(!model.store.isLocalMachineReadOnly)
                             }
                             .padding(.horizontal, 13)
                             .padding(.vertical, 9)

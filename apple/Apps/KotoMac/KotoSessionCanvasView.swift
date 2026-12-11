@@ -591,6 +591,7 @@ struct KotoSessionCanvasView: View {
                     text: pending.prompt,
                     deliveryState: .confirmed(seq: 0),
                     isReadOnly: model.isActiveTargetReadOnly,
+                    offlineSubject: model.activeTargetOfflineSubject,
                     isRetrying: false,
                     onRetry: {}
                 ) {
@@ -831,6 +832,7 @@ struct KotoSessionCanvasView: View {
                 text: text,
                 deliveryState: deliveryState,
                 isReadOnly: model.isActiveTargetReadOnly,
+                offlineSubject: model.activeTargetOfflineSubject,
                 isRetrying: model.retryingMessageEntryIds.contains(entry.id),
                 onRetry: {
                     model.retryFailedUserMessage(entryId: entry.id)
@@ -1223,6 +1225,7 @@ private struct KotoUserMessageRowView<AttachmentsContent: View>: View {
     let text: String
     let deliveryState: TranscriptDeliveryState
     let isReadOnly: Bool
+    let offlineSubject: String
     let isRetrying: Bool
     let onRetry: () -> Void
     @ViewBuilder let attachmentsContent: AttachmentsContent
@@ -1317,7 +1320,7 @@ private struct KotoUserMessageRowView<AttachmentsContent: View>: View {
                             .buttonStyle(.plain)
                             .disabled(isReadOnly || isRetrying)
                             .kotoPointerCursor(!isReadOnly && !isRetrying)
-                            .help(isReadOnly ? "本机 Machine 离线，暂不可重试" : "重新发送此条消息")
+                            .help(isReadOnly ? "\(offlineSubject)，暂不可重试" : "重新发送此条消息")
                         }
                     }
                 }

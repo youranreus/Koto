@@ -602,4 +602,225 @@ describe("Cross-Machine Handoff E2E Integration (Hub + Machine A + Machine B)", 
       (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "machine_disconnected",
     );
   }, 30_000);
+
+  it("synthesizes clientActionId when omitted on hub.session.handoff and preserves sourceMachineOnline=true on non-connectivity workspace errors", async () => {
+    const rootDir = makeTempDir("koto-xm-handoff-edge-");
+    const hubDataDir = join(rootDir, "hub-data");
+    const machineADir = join(rootDir, "machine-a");
+    const machineBDir = join(rootDir, "machine-b");
+    const { repoA, repoB } = initBareRemoteAndClones(join(rootDir, "repos"));
+
+    const hub = new HubDaemon({
+      host: "127.0.0.1",
+      port: 0,
+      dataDir: hubDataDir,
+      hermesEnabled: false,
+    });
+    cleanups.push(async () => {
+      await hub.shutdown({ drainTimeoutMs: 1_000 });
+    });
+    await hub.start();
+
+    const machineAIssued = hub.issueLocalEnrollCode({ role: "machine", label: "Source Mac" });
+    await enrollMachineWithHub({
+      baseDir: machineADir,
+      enrollUri: machineAIssued.enrollUri,
+      deviceName: "Source Mac",
+    });
+
+    const machineBIssued = hub.issueLocalEnrollCode({ role: "machine", label: "Target VPS" });
+    await enrollMachineWithHub({
+      baseDir: machineBDir,
+      enrollUri: machineBIssued.enrollUri,
+      deviceName: "Target VPS",
+    });
+
+    const promptsA: Array<{ readonly sessionId: string; readonly prompt: string }> = [];
+    const promptsB: Array<{ readonly sessionId: string; readonly prompt: string }> = [];
+
+    const machineA = new MachineDaemon({
+      baseDir: machineADir,
+      port: 0,
+      shellCapturer: async () => ({ PATH: process.env.PATH ?? "/usr/bin:/bin" }),
+      autoProbeHarnessesOnStart: false,
+      harnessAdapters: new Map([
+        ["antigravity", createRecordingHarnessAdapter("antigravity", promptsA)],
+        ["codex", createRecordingHarnessAdapter("codex", promptsA)],
+      ]),
+      hubBackoff: { initialDelayMs: 30, maxDelayMs: 100, jitterRatio: 0 },
+      hubBackfillYieldMs: 0,
+    });
+    cleanups.push(async () => {
+      await machineA.shutdown({ drainTimeoutMs: 1_000 });
+    });
+    await machineA.start();
+
+    const machineB = new MachineDaemon({
+      baseDir: machineBDir,
+      port: 0,
+      shellCapturer: async () => ({ PATH: process.env.PATH ?? "/usr/bin:/bin" }),
+      autoProbeHarnessesOnStart: false,
+      harnessAdapters: new Map([["codex", createRecordingHarnessAdapter("codex", promptsB)]]),
+      hubBackoff: { initialDelayMs: 30, maxDelayMs: 100, jitterRatio: 0 },
+      hubBackfillYieldMs: 0,
+    });
+    cleanups.push(async () => {
+      await machineB.shutdown({ drainTimeoutMs: 1_000 });
+    });
+    await machineB.start();
+
+    const machineAId = machineA.getDiscoveryInfo()?.machineId;
+    const machineBId = machineB.getDiscoveryInfo()?.machineId;
+    if (!machineAId || !machineBId) {
+      throw new Error("Machine discovery info missing");
+    }
+
+    await waitFor(() => {
+      const onlineIds = new Set(
+        hub
+          .getStore()
+          .listMachines()
+          .machines.filter((m) => m.status === "online")
+          .map((m) => m.machineId),
+      );
+      return onlineIds.has(machineAId) && onlineIds.has(machineBId);
+    });
+
+    const clientCred = await enrollClient(hub, "KotoMac Edge Test");
+    const clientAdapter = new WssOutboundAdapter({
+      url: clientCred.wsUrl,
+      token: clientCred.credential,
+      role: "client",
+      deviceId: clientCred.deviceId,
+      allowInsecureLoopbackWs: true,
+      autoReconnect: false,
+    });
+    const clientConn = await clientAdapter.connect();
+    const clientMux = clientConn.createStreamMux({ heartbeat: { enabled: false } });
+    cleanups.push(async () => {
+      clientMux.close();
+      clientConn.close();
+    });
+
+    const regProjA = (await clientMux.request(
+      "hub.machine.proxy",
+      {
+        machineId: machineAId,
+        method: "project.register",
+        params: { rootPath: repoA, name: "Source Repo" },
+      },
+      { clientActionId: randomUUID() },
+    )) as ProjectRegisterResult;
+
+    const regProjB = (await clientMux.request(
+      "hub.machine.proxy",
+      {
+        machineId: machineBId,
+        method: "project.register",
+        params: { rootPath: repoB, name: "Target Repo" },
+      },
+      { clientActionId: randomUUID() },
+    )) as ProjectRegisterResult;
+
+    await waitFor(() => hub.getStore().listProjects().projects.length >= 2);
+
+    const createdA = (await clientMux.request(
+      "hub.machine.proxy",
+      {
+        machineId: machineAId,
+        method: "session.create",
+        params: {
+          projectId: regProjA.project.projectId,
+          harnessId: "antigravity",
+          title: "Edge case source session",
+          prompt: "Inspect repo before deletion",
+        },
+      },
+      { clientActionId: randomUUID() },
+    )) as SessionCreateResult;
+
+    await waitFor(() => {
+      const transcript = hub.getStore().getSessionTranscript({
+        sessionId: createdA.session.sessionId,
+        machineId: machineAId,
+      });
+      return transcript.entries.length >= 2;
+    });
+
+    // 1. Calling hub.session.handoff WITHOUT clientActionId must succeed cleanly (cross-machine & same-machine)
+    const crossNoActionId = (await clientMux.request(
+      "hub.session.handoff",
+      {
+        sourceSessionId: createdA.session.sessionId,
+        targetMachineId: machineBId,
+        targetProjectId: regProjB.project.projectId,
+        targetHarnessId: "codex",
+        useMainWorkspace: true,
+        autoStartTurn: false,
+      },
+      { timeoutMs: 30_000 },
+    )) as HubSessionHandoffResult;
+
+    expect(crossNoActionId.session.machineId).toBe(machineBId);
+    expect(crossNoActionId.session.handoffFromSessionId).toBe(createdA.session.sessionId);
+    expect(crossNoActionId.sourceMachineOnline).toBe(true);
+    expect(crossNoActionId.workspaceVerified).toBe(true);
+
+    const sameNoActionId = (await clientMux.request(
+      "hub.session.handoff",
+      {
+        sourceSessionId: createdA.session.sessionId,
+        targetMachineId: machineAId,
+        targetProjectId: regProjA.project.projectId,
+        targetHarnessId: "codex",
+        useMainWorkspace: true,
+        autoStartTurn: false,
+      },
+      { timeoutMs: 30_000 },
+    )) as HubSessionHandoffResult;
+
+    expect(sameNoActionId.session.machineId).toBe(machineAId);
+    expect(sameNoActionId.session.handoffFromSessionId).toBe(createdA.session.sessionId);
+
+    // 2. Delete source workspace directory on disk while Machine A remains ONLINE -> non-connectivity git error
+    rmSync(repoA, { recursive: true, force: true });
+    expect(hub.getStore().getMachine(machineAId)?.status).toBe("online");
+
+    const previewBrokenWorkspace = (await clientMux.request("hub.session.handoff.preview", {
+      sourceSessionId: createdA.session.sessionId,
+      sourceMachineId: machineAId,
+    })) as HubSessionHandoffPreviewResult;
+
+    expect(previewBrokenWorkspace.sourceMachineOnline).toBe(true);
+    expect(previewBrokenWorkspace.workspaceVerified).toBe(false);
+    expect(previewBrokenWorkspace.workspace.sourceMachineOnline).toBe(true);
+    expect(previewBrokenWorkspace.workspace.workspaceVerified).toBe(false);
+    expect(previewBrokenWorkspace.warnings.some((w) => w.includes("当前离线"))).toBe(false);
+    expect(
+      previewBrokenWorkspace.warnings.some((w) => w.includes("在线") && w.includes("Git 状态失败")),
+    ).toBe(true);
+
+    const handoffBrokenWorkspace = (await clientMux.request(
+      "hub.session.handoff",
+      {
+        sourceSessionId: createdA.session.sessionId,
+        targetMachineId: machineBId,
+        targetProjectId: regProjB.project.projectId,
+        targetHarnessId: "codex",
+        useMainWorkspace: true,
+        autoStartTurn: false,
+      },
+      { timeoutMs: 30_000 },
+    )) as HubSessionHandoffResult;
+
+    expect(handoffBrokenWorkspace.sourceMachineOnline).toBe(true);
+    expect(handoffBrokenWorkspace.workspaceVerified).toBe(false);
+    expect(handoffBrokenWorkspace.warnings.some((w) => w.includes("当前离线"))).toBe(false);
+    expect(handoffBrokenWorkspace.brief.renderedPrompt).toContain(
+      "WARNING (Workspace Verification Failed on Online Source Machine)",
+    );
+    expect(handoffBrokenWorkspace.brief.renderedPrompt).not.toContain(
+      "WARNING (Source Machine Offline / Unverified Workspace)",
+    );
+  }, 30_000);
 });
