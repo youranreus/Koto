@@ -2,8 +2,9 @@ import KotoCore
 import KotoDesign
 import SwiftUI
 
-/// Main single-machine ADE workbench layout for KotoMac.
-/// Solid-surface sidebar on the left, solid-surface high-whitespace Coding Session canvas on the right.
+/// Main multi-machine ADE & Mind workbench layout for KotoMac.
+/// Solid-surface sidebar on the left; switches cleanly between the high-whitespace Mind surface
+/// (with sliding right Mind drawer or fullscreen 3-column Task Kanban) and the ADE Coding Session canvas.
 struct KotoMacWorkbenchView: View {
     @Bindable var model: KotoMacWorkbenchModel
 
@@ -13,27 +14,46 @@ struct KotoMacWorkbenchView: View {
                 KotoSidebarView(model: model)
                     .frame(width: 268)
 
-                VStack(spacing: 0) {
-                    KotoSessionCanvasView(model: model)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if model.isMindViewActive {
+                    if model.isKanbanFullscreen {
+                        KotoKanbanFullscreenBoardView(model: model)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .transition(.opacity)
+                    } else {
+                        KotoMindCanvasView(model: model)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                    if model.isTerminalDrawerOpen,
-                       model.canShowTerminalForSelectedSession,
-                       let session = model.selectedSession {
-                        KotoTerminalDrawerView(model: model, session: session)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                        if model.isMindDrawerOpen {
+                            KotoMindDrawerView(model: model)
+                                .frame(width: 360)
+                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                        }
                     }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .animation(.easeInOut(duration: 0.2), value: model.isTerminalDrawerOpen)
+                } else {
+                    VStack(spacing: 0) {
+                        KotoSessionCanvasView(model: model)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                if model.isDiffSidebarOpen, model.selectedSession != nil {
-                    KotoDiffSidebarView(model: model)
-                        .frame(minWidth: 420, idealWidth: 520, maxWidth: 680)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                        if model.isTerminalDrawerOpen,
+                           model.canShowTerminalForSelectedSession,
+                           let session = model.selectedSession {
+                            KotoTerminalDrawerView(model: model, session: session)
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .animation(.easeInOut(duration: 0.2), value: model.isTerminalDrawerOpen)
+
+                    if model.isDiffSidebarOpen, model.selectedSession != nil {
+                        KotoDiffSidebarView(model: model)
+                            .frame(minWidth: 420, idealWidth: 520, maxWidth: 680)
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                    }
                 }
             }
             .animation(.easeInOut(duration: 0.2), value: model.isDiffSidebarOpen)
+            .animation(.easeInOut(duration: 0.2), value: model.isMindDrawerOpen)
+            .animation(.easeInOut(duration: 0.18), value: model.isKanbanFullscreen)
 
             if model.isSettingsPresented {
                 KotoSettingsModalView(model: model)
@@ -58,6 +78,11 @@ struct KotoMacWorkbenchView: View {
         }
         .onChange(of: model.store.connectionState) { _, _ in
             model.evaluateAutoOnboardingIfNeeded()
+        }
+        .onChange(of: model.store.hubConnectionState.isConnected) { wasConnected, isConnected in
+            if !wasConnected && isConnected {
+                model.handleHubConnectedForMind()
+            }
         }
         .onChange(of: model.store.harnessCatalog?.updatedAt) { _, _ in
             model.syncDraftHarnessDefaultsIfNeeded()

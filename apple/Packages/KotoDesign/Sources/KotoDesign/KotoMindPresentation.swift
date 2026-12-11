@@ -1,0 +1,1471 @@
+import Foundation
+import KotoCore
+import KotoProtocol
+import SwiftUI
+
+// MARK: - Mind Sidebar Hero Anchor Presentation
+
+/// Pure presentation state for the top Mind anchor card in the sidebar.
+/// Displays Hub connection state, review-pending Task count, and a reserved M4
+/// Dispatch Proposal badge slot (0 in M3, cleanly rendered only when > 0).
+public struct KotoMindAnchorPresentation: Sendable, Equatable {
+    public let hubStatusLabel: String
+    public let hubStatusTint: Color
+    public let isHubConnected: Bool
+    public let isHubConfigured: Bool
+    public let onlineMachineCount: Int
+    public let totalMachineCount: Int
+    public let reviewPendingTaskCount: Int
+    public let pendingDispatchProposalCount: Int
+    public let sidecarStatusLabel: String?
+    public let sidecarNeedsAttention: Bool
+    public let subtitleText: String
+
+    public var reviewHintText: String? {
+        guard reviewPendingTaskCount > 0 else { return nil }
+        return "\(reviewPendingTaskCount) 待复查"
+    }
+
+    public var showsDispatchProposalBadge: Bool {
+        pendingDispatchProposalCount > 0
+    }
+
+    public init(
+        hubStatusLabel: String,
+        hubStatusTint: Color,
+        isHubConnected: Bool,
+        isHubConfigured: Bool,
+        onlineMachineCount: Int,
+        totalMachineCount: Int,
+        reviewPendingTaskCount: Int,
+        pendingDispatchProposalCount: Int,
+        sidecarStatusLabel: String?,
+        sidecarNeedsAttention: Bool,
+        subtitleText: String
+    ) {
+        self.hubStatusLabel = hubStatusLabel
+        self.hubStatusTint = hubStatusTint
+        self.isHubConnected = isHubConnected
+        self.isHubConfigured = isHubConfigured
+        self.onlineMachineCount = onlineMachineCount
+        self.totalMachineCount = totalMachineCount
+        self.reviewPendingTaskCount = reviewPendingTaskCount
+        self.pendingDispatchProposalCount = pendingDispatchProposalCount
+        self.sidecarStatusLabel = sidecarStatusLabel
+        self.sidecarNeedsAttention = sidecarNeedsAttention
+        self.subtitleText = subtitleText
+    }
+
+    public static func build(
+        hubConnectionState: HubConnectionState,
+        isHubConfigured: Bool,
+        sidecar: KotoMindSidecarHealth?,
+        machines: [KotoMachineState],
+        onlineMachineCount: Int,
+        tasks: [KotoKanbanTask],
+        pendingDispatchProposalCount: Int = 0
+    ) -> KotoMindAnchorPresentation {
+        let hubSummary = KotoHubConnectionPresentation.summary(for: hubConnectionState)
+        let reviewCount = tasks.filter { $0.status == .review }.count
+        let clampedProposalCount = max(0, pendingDispatchProposalCount)
+
+        let sidecarInfo = sidecar.map { KotoMindSettingsPresentation.sidecarBadge(for: $0.status) }
+        let sidecarNeedsAttention: Bool
+        if let status = sidecar?.status {
+            sidecarNeedsAttention = (status == .degraded || status == .stopped || status == .restarting)
+        } else {
+            sidecarNeedsAttention = false
+        }
+
+        let subtitle: String
+        if hubSummary.isConnected {
+            if !machines.isEmpty {
+                subtitle = "\(onlineMachineCount)/\(machines.count) 台在线"
+            } else {
+                subtitle = "跨机个人大脑就绪"
+            }
+        } else if !isHubConfigured {
+            subtitle = "配对自建 Hub 启用跨机大脑"
+        } else {
+            switch hubConnectionState {
+            case .connecting:
+                subtitle = "正在连接 Hub…"
+            case .reconnecting:
+                subtitle = "Hub 重连中 · 只读缓存"
+            case .unauthorized:
+                subtitle = "Hub 凭证失效 · 需重新配对"
+            case .incompatible:
+                subtitle = "Hub 协议不兼容"
+            case .disconnected, .unconfigured:
+                subtitle = "Hub 离线 · 只读缓存"
+            case .connected:
+                subtitle = "跨机个人大脑就绪"
+            }
+        }
+
+        return KotoMindAnchorPresentation(
+            hubStatusLabel: hubSummary.label,
+            hubStatusTint: hubSummary.tint,
+            isHubConnected: hubSummary.isConnected,
+            isHubConfigured: isHubConfigured,
+            onlineMachineCount: onlineMachineCount,
+            totalMachineCount: machines.count,
+            reviewPendingTaskCount: reviewCount,
+            pendingDispatchProposalCount: clampedProposalCount,
+            sidecarStatusLabel: sidecarInfo?.label,
+            sidecarNeedsAttention: sidecarNeedsAttention,
+            subtitleText: subtitle
+        )
+    }
+}
+
+// MARK: - koto:// Context Reference Parsing & Chip Resolution
+
+public enum KotoContextReferenceTarget: Sendable, Equatable, Hashable {
+    case codingSession(machineId: String?, projectId: String?, sessionId: String)
+    case kanbanTask(taskId: String)
+    case project(machineId: String?, projectId: String)
+    case machine(machineId: String)
+
+    public var kind: KotoMindContextReferenceKind {
+        switch self {
+        case .codingSession: return .session
+        case .kanbanTask: return .kanban
+        case .project: return .project
+        case .machine: return .machine
+        }
+    }
+}
+
+public struct KotoMindReferenceChipPresentation: Sendable, Equatable, Identifiable {
+    public let id: String
+    public let canonicalURI: String
+    public let kind: KotoMindContextReferenceKind
+    public let title: String
+    public let subtitle: String?
+    public let symbolName: String
+    public let target: KotoContextReferenceTarget?
+    public let isUnavailable: Bool
+
+    public init(
+        canonicalURI: String,
+        kind: KotoMindContextReferenceKind,
+        title: String,
+        subtitle: String?,
+        symbolName: String,
+        target: KotoContextReferenceTarget?,
+        isUnavailable: Bool
+    ) {
+        self.id = canonicalURI
+        self.canonicalURI = canonicalURI
+        self.kind = kind
+        self.title = title
+        self.subtitle = subtitle
+        self.symbolName = symbolName
+        self.target = target
+        self.isUnavailable = isUnavailable
+    }
+}
+
+public enum KotoMindReferenceParser: Sendable {
+    public static let maxReferencesPerMessage: Int = 20
+    public static let maxPinsPerSession: Int = 20
+
+    public static func symbolName(for kind: KotoMindContextReferenceKind) -> String {
+        switch kind {
+        case .session: return "bubble.left.and.text.bubble.right"
+        case .kanban: return "checklist"
+        case .project: return "folder"
+        case .machine: return "desktopcomputer"
+        case .unknown: return "link"
+        }
+    }
+
+    public static func kindLabel(for kind: KotoMindContextReferenceKind) -> String {
+        switch kind {
+        case .session: return "Coding Session"
+        case .kanban: return "Task"
+        case .project: return "Project"
+        case .machine: return "Machine"
+        case .unknown(let raw): return raw
+        }
+    }
+
+    public static func extractReferenceURIs(from text: String) -> [String] {
+        guard !text.isEmpty else { return [] }
+        guard let regex = try? NSRegularExpression(
+            pattern: #"@?koto://[A-Za-z0-9._~/%-]+"#,
+            options: [.caseInsensitive]
+        ) else {
+            return KotoURIParser.extractInlineContextReferenceURIs(from: text)
+        }
+        let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
+        let matches = regex.matches(in: text, options: [], range: nsRange)
+        let trailingPunct = CharacterSet(charactersIn: ".,;:!?")
+        var seen = Set<String>()
+        var result: [String] = []
+        for match in matches {
+            guard let range = Range(match.range, in: text) else { continue }
+            var token = String(text[range])
+            while let last = token.unicodeScalars.last, trailingPunct.contains(last) {
+                token.removeLast()
+            }
+            if token.hasPrefix("@") {
+                token.removeFirst()
+            }
+            guard let canonical = KotoURIParser.canonicalizeContextReferenceURI(token) else { continue }
+            if seen.insert(canonical).inserted {
+                result.append(canonical)
+            }
+        }
+        return result
+    }
+
+    /// Parses any valid `koto://...` or `@koto://...` context reference URI into a typed navigation target.
+    /// Rejects `koto://enroll` and malformed URIs.
+    public static func parse(uri raw: String) -> KotoContextReferenceTarget? {
+        guard let canonical = KotoURIParser.canonicalizeContextReferenceURI(raw) else {
+            return nil
+        }
+        guard canonical.lowercased().hasPrefix("koto://") else {
+            return nil
+        }
+        let remainder = String(canonical.dropFirst("koto://".count))
+        let parts = remainder.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard let head = parts.first?.lowercased() else { return nil }
+        let segments = parts.dropFirst().compactMap { $0.removingPercentEncoding }
+        guard segments.count == parts.count - 1 else { return nil }
+
+        switch head {
+        case "kanban":
+            guard segments.count == 1 else { return nil }
+            return .kanbanTask(taskId: segments[0])
+        case "machine":
+            if segments.count == 1 {
+                return .machine(machineId: segments[0])
+            }
+            if segments.count == 3, segments[1] == "project" {
+                return .project(machineId: segments[0], projectId: segments[2])
+            }
+            if segments.count == 5, segments[1] == "project", segments[3] == "session" {
+                return .codingSession(machineId: segments[0], projectId: segments[2], sessionId: segments[4])
+            }
+            return nil
+        case "project":
+            if segments.count == 1 {
+                return .project(machineId: nil, projectId: segments[0])
+            }
+            if segments.count == 2 {
+                return .project(machineId: segments[0], projectId: segments[1])
+            }
+            return nil
+        case "session":
+            guard segments.count == 1 else { return nil }
+            return .codingSession(machineId: nil, projectId: nil, sessionId: segments[0])
+        default:
+            return nil
+        }
+    }
+
+    public static func resolveChipPresentation(
+        uri rawURI: String,
+        explicitLabel: String? = nil,
+        resolved: KotoMindResolvedReference? = nil,
+        machinesById: [String: KotoMachineState],
+        projectsById: [String: KotoProject],
+        sessionsById: [String: KotoCodingSession],
+        tasksById: [String: KotoKanbanTask]
+    ) -> KotoMindReferenceChipPresentation {
+        let canonical = KotoURIParser.canonicalizeContextReferenceURI(rawURI) ?? rawURI
+        let target = parse(uri: canonical)
+        let trimmedLabel = explicitLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallbackLabel = (trimmedLabel?.isEmpty == false) ? trimmedLabel : resolved?.title
+
+        switch target {
+        case .codingSession(let machineId, let projectId, let sessionId):
+            if let session = sessionsById[sessionId] {
+                let projectName = projectsById[session.projectId]?.name
+                let machineName = machinesById[session.machineId]?.name
+                let sub = [projectName, machineName].compactMap { $0 }.joined(separator: " · ")
+                let title = session.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? (fallbackLabel ?? sessionId)
+                    : session.title
+                return KotoMindReferenceChipPresentation(
+                    canonicalURI: canonical,
+                    kind: .session,
+                    title: title,
+                    subtitle: sub.isEmpty ? nil : sub,
+                    symbolName: symbolName(for: .session),
+                    target: target,
+                    isUnavailable: false
+                )
+            }
+            let projectName = projectId.flatMap { projectsById[$0]?.name }
+            let machineName = machineId.flatMap { machinesById[$0]?.name }
+            let sub = [projectName, machineName].compactMap { $0 }.joined(separator: " · ")
+            return KotoMindReferenceChipPresentation(
+                canonicalURI: canonical,
+                kind: .session,
+                title: fallbackLabel ?? sessionId,
+                subtitle: sub.isEmpty ? nil : sub,
+                symbolName: symbolName(for: .session),
+                target: target,
+                isUnavailable: resolved?.resolved != true
+            )
+
+        case .kanbanTask(let taskId):
+            if let task = tasksById[taskId] {
+                let statusLabel = KotoKanbanTaskStatusPresentation.label(for: task.status)
+                return KotoMindReferenceChipPresentation(
+                    canonicalURI: canonical,
+                    kind: .kanban,
+                    title: task.title,
+                    subtitle: "Task · \(statusLabel)",
+                    symbolName: symbolName(for: .kanban),
+                    target: target,
+                    isUnavailable: false
+                )
+            }
+            return KotoMindReferenceChipPresentation(
+                canonicalURI: canonical,
+                kind: .kanban,
+                title: fallbackLabel ?? taskId,
+                subtitle: "Task",
+                symbolName: symbolName(for: .kanban),
+                target: target,
+                isUnavailable: resolved?.resolved != true
+            )
+
+        case .project(let machineId, let projectId):
+            if let project = projectsById[projectId] {
+                let machineName = machinesById[project.machineId]?.name
+                return KotoMindReferenceChipPresentation(
+                    canonicalURI: canonical,
+                    kind: .project,
+                    title: project.name,
+                    subtitle: machineName,
+                    symbolName: symbolName(for: .project),
+                    target: target,
+                    isUnavailable: false
+                )
+            }
+            let machineName = machineId.flatMap { machinesById[$0]?.name }
+            return KotoMindReferenceChipPresentation(
+                canonicalURI: canonical,
+                kind: .project,
+                title: fallbackLabel ?? projectId,
+                subtitle: machineName,
+                symbolName: symbolName(for: .project),
+                target: target,
+                isUnavailable: resolved?.resolved != true
+            )
+
+        case .machine(let machineId):
+            if let machine = machinesById[machineId] {
+                let badge = KotoHubConnectionPresentation.machineStatusBadge(for: machine.status)
+                return KotoMindReferenceChipPresentation(
+                    canonicalURI: canonical,
+                    kind: .machine,
+                    title: machine.name,
+                    subtitle: "Machine · \(badge.label)",
+                    symbolName: symbolName(for: .machine),
+                    target: target,
+                    isUnavailable: false
+                )
+            }
+            return KotoMindReferenceChipPresentation(
+                canonicalURI: canonical,
+                kind: .machine,
+                title: fallbackLabel ?? machineId,
+                subtitle: "Machine",
+                symbolName: symbolName(for: .machine),
+                target: target,
+                isUnavailable: resolved?.resolved != true
+            )
+
+        case nil:
+            let kind = resolved?.kind ?? .unknown("link")
+            return KotoMindReferenceChipPresentation(
+                canonicalURI: canonical,
+                kind: kind,
+                title: fallbackLabel ?? canonical,
+                subtitle: nil,
+                symbolName: symbolName(for: kind),
+                target: nil,
+                isUnavailable: true
+            )
+        }
+    }
+}
+
+// MARK: - Cross-Machine @koto:// Autocomplete Engine
+
+public struct KotoMindMentionQuery: Sendable, Equatable {
+    public let tokenRange: Range<String.Index>
+    public let query: String
+
+    public init(tokenRange: Range<String.Index>, query: String) {
+        self.tokenRange = tokenRange
+        self.query = query
+    }
+}
+
+public struct KotoMindMentionCandidate: Sendable, Equatable, Identifiable {
+    public let id: String
+    public let uri: String
+    public let kind: KotoMindContextReferenceKind
+    public let title: String
+    public let subtitle: String
+    public let statusLabel: String?
+    public let symbolName: String
+    public let isOnline: Bool
+
+    public init(
+        uri: String,
+        kind: KotoMindContextReferenceKind,
+        title: String,
+        subtitle: String,
+        statusLabel: String? = nil,
+        symbolName: String,
+        isOnline: Bool
+    ) {
+        self.id = uri
+        self.uri = uri
+        self.kind = kind
+        self.title = title
+        self.subtitle = subtitle
+        self.statusLabel = statusLabel
+        self.symbolName = symbolName
+        self.isOnline = isOnline
+    }
+}
+
+public enum KotoMindMentionAutocompleteEngine: Sendable {
+    /// Detects an active `@<query>` mention immediately preceding `cursorUTF16Offset` (or end of `text`).
+    /// Ignores email addresses (e.g. `dev@example.com`) by requiring `@` to be at start-of-string or preceded
+    /// by whitespace / opening punctuation.
+    public static func detectActiveMention(
+        in text: String,
+        cursorUTF16Offset: Int? = nil
+    ) -> KotoMindMentionQuery? {
+        guard !text.isEmpty else { return nil }
+        let utf16 = text.utf16
+        let clampedOffset = min(max(0, cursorUTF16Offset ?? utf16.count), utf16.count)
+        guard let cursorUTF16Index = utf16.index(utf16.startIndex, offsetBy: clampedOffset, limitedBy: utf16.endIndex),
+              let cursorIndex = cursorUTF16Index.samePosition(in: text) else {
+            return nil
+        }
+
+        let prefix = text[..<cursorIndex]
+        // Scan backward until whitespace/newline or `@`
+        var scanIndex = prefix.endIndex
+        while scanIndex > prefix.startIndex {
+            let prev = prefix.index(before: scanIndex)
+            let ch = prefix[prev]
+            if ch.isWhitespace || ch.isNewline {
+                return nil
+            }
+            if ch == "@" {
+                // Ensure `@` is at start of text or preceded by whitespace / opening delimiter
+                if prev > prefix.startIndex {
+                    let beforeAt = prefix[prefix.index(before: prev)]
+                    let allowedBoundary = beforeAt.isWhitespace || beforeAt.isNewline || "([{\"'「『（【,，;；:：".contains(beforeAt)
+                    if !allowedBoundary {
+                        return nil
+                    }
+                }
+                let queryStart = prefix.index(after: prev)
+                let query = String(prefix[queryStart..<cursorIndex])
+                return KotoMindMentionQuery(tokenRange: prev..<cursorIndex, query: query)
+            }
+            scanIndex = prev
+        }
+        return nil
+    }
+
+    /// Strips the active `@query` trigger token from `text` when the user inserts a structured reference chip.
+    public static func stripMentionToken(
+        from text: String,
+        mention: KotoMindMentionQuery
+    ) -> String {
+        guard mention.tokenRange.lowerBound >= text.startIndex,
+              mention.tokenRange.upperBound <= text.endIndex else {
+            return text
+        }
+        var updated = text
+        updated.removeSubrange(mention.tokenRange)
+        return updated
+    }
+
+    /// Replaces the active `@query` trigger token with `@<uri> ` inline.
+    public static func insertInlineReference(
+        _ uri: String,
+        into text: String,
+        replacing mention: KotoMindMentionQuery
+    ) -> String {
+        guard mention.tokenRange.lowerBound >= text.startIndex,
+              mention.tokenRange.upperBound <= text.endIndex else {
+            return text
+        }
+        let canonical = KotoURIParser.canonicalizeContextReferenceURI(uri) ?? uri
+        var updated = text
+        let suffixNeedsSpace: Bool
+        if mention.tokenRange.upperBound < text.endIndex {
+            let nextChar = text[mention.tokenRange.upperBound]
+            suffixNeedsSpace = !nextChar.isWhitespace && !nextChar.isNewline
+        } else {
+            suffixNeedsSpace = true
+        }
+        let replacement = suffixNeedsSpace ? "@\(canonical) " : "@\(canonical)"
+        updated.replaceSubrange(mention.tokenRange, with: replacement)
+        return updated
+    }
+
+    /// Builds ranked cross-machine autocomplete candidates across Coding Sessions, Tasks, Projects, and Machines.
+    public static func candidates(
+        query rawQuery: String,
+        machines: [KotoMachineState],
+        projects: [KotoProject],
+        sessions: [KotoCodingSession],
+        tasks: [KotoKanbanTask],
+        excludingURIs: Set<String> = [],
+        limit: Int = 24
+    ) -> [KotoMindMentionCandidate] {
+        let needle = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let machinesById = Dictionary(uniqueKeysWithValues: machines.map { ($0.machineId, $0) })
+        let projectsById = Dictionary(uniqueKeysWithValues: projects.map { ($0.projectId, $0) })
+
+        var scored: [(candidate: KotoMindMentionCandidate, score: Int, orderKey: String)] = []
+
+        func matchScore(title: String, haystacks: [String], kindBonus: Int, onlineBonus: Int) -> Int? {
+            if needle.isEmpty {
+                return kindBonus + onlineBonus
+            }
+            let lowerTitle = title.lowercased()
+            if lowerTitle == needle {
+                return 1000 + kindBonus + onlineBonus
+            }
+            if lowerTitle.hasPrefix(needle) {
+                return 700 + kindBonus + onlineBonus
+            }
+            if lowerTitle.contains(needle) {
+                return 500 + kindBonus + onlineBonus
+            }
+            for item in haystacks {
+                let lower = item.lowercased()
+                if lower.hasPrefix(needle) {
+                    return 350 + kindBonus + onlineBonus
+                }
+                if lower.contains(needle) {
+                    return 200 + kindBonus + onlineBonus
+                }
+            }
+            return nil
+        }
+
+        // 1. Coding Sessions
+        for session in sessions {
+            let uri = KotoURIFormatter.session(
+                machineId: session.machineId,
+                projectId: session.projectId,
+                sessionId: session.sessionId
+            )
+            if excludingURIs.contains(uri) { continue }
+            let machine = machinesById[session.machineId]
+            let project = projectsById[session.projectId]
+            let machineName = machine?.name ?? session.machineId
+            let projectName = project?.name ?? session.projectId
+            let isOnline = machine?.status != .offline
+            let title = session.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? "未命名会话"
+                : session.title
+            let subtitleParts = [projectName, machineName, session.branch].compactMap { value -> String? in
+                guard let value, !value.isEmpty else { return nil }
+                return value
+            }
+            let statusLabel = Self.sessionStatusLabel(
+                for: session.status,
+                pendingRuntimeRequestCount: session.pendingRuntimeRequestCount
+            )
+            let haystacks = [
+                uri,
+                session.sessionId,
+                projectName,
+                machineName,
+                session.branch ?? "",
+                KotoHarnessDescriptor.descriptor(for: session.harnessId).displayName,
+                "session",
+            ]
+            let isSettled = KotoSessionSidebarGrouper.isSettled(session.status)
+            let kindBonus = isSettled ? 25 : 40
+            let onlineBonus = isOnline ? 10 : 0
+            if let score = matchScore(title: title, haystacks: haystacks, kindBonus: kindBonus, onlineBonus: onlineBonus) {
+                scored.append((
+                    candidate: KotoMindMentionCandidate(
+                        uri: uri,
+                        kind: .session,
+                        title: title,
+                        subtitle: subtitleParts.joined(separator: " · "),
+                        statusLabel: statusLabel,
+                        symbolName: KotoMindReferenceParser.symbolName(for: .session),
+                        isOnline: isOnline
+                    ),
+                    score: score,
+                    orderKey: "0-\(session.lastActivityAt)-\(session.sessionId)"
+                ))
+            }
+        }
+
+        // 2. Tasks
+        for task in tasks {
+            let uri = KotoURIFormatter.kanban(taskId: task.taskId)
+            if excludingURIs.contains(uri) { continue }
+            let statusLabel = KotoKanbanTaskStatusPresentation.label(for: task.status)
+            let priorityLabel = KotoKanbanTaskStatusPresentation.priorityLabel(for: task.priority)
+            let subtitle = task.labels.isEmpty
+                ? "Task · \(priorityLabel)"
+                : "Task · \(task.labels.prefix(3).joined(separator: ", "))"
+            let haystacks = [uri, task.taskId, task.description, statusLabel, "task", "kanban"] + task.labels
+            let kindBonus = (task.status == .done || task.status == .cancelled) ? 20 : 38
+            if let score = matchScore(title: task.title, haystacks: haystacks, kindBonus: kindBonus, onlineBonus: 10) {
+                scored.append((
+                    candidate: KotoMindMentionCandidate(
+                        uri: uri,
+                        kind: .kanban,
+                        title: task.title,
+                        subtitle: subtitle,
+                        statusLabel: statusLabel,
+                        symbolName: KotoMindReferenceParser.symbolName(for: .kanban),
+                        isOnline: true
+                    ),
+                    score: score,
+                    orderKey: "1-\(task.updatedAt)-\(task.taskId)"
+                ))
+            }
+        }
+
+        // 3. Projects
+        for project in projects {
+            let uri = KotoURIFormatter.project(machineId: project.machineId, projectId: project.projectId)
+            if excludingURIs.contains(uri) { continue }
+            let machine = machinesById[project.machineId]
+            let machineName = machine?.name ?? project.machineId
+            let isOnline = machine?.status != .offline
+            let subtitle = "\(machineName) · \(project.rootPath)"
+            let haystacks = [uri, project.projectId, project.rootPath, machineName, project.repoIdentity ?? "", "project"]
+            if let score = matchScore(title: project.name, haystacks: haystacks, kindBonus: 30, onlineBonus: isOnline ? 10 : 0) {
+                scored.append((
+                    candidate: KotoMindMentionCandidate(
+                        uri: uri,
+                        kind: .project,
+                        title: project.name,
+                        subtitle: subtitle,
+                        statusLabel: isOnline ? nil : "离线",
+                        symbolName: KotoMindReferenceParser.symbolName(for: .project),
+                        isOnline: isOnline
+                    ),
+                    score: score,
+                    orderKey: "2-\(project.name.lowercased())-\(project.projectId)"
+                ))
+            }
+        }
+
+        // 4. Machines
+        for machine in machines {
+            let uri = KotoURIFormatter.machine(machineId: machine.machineId)
+            if excludingURIs.contains(uri) { continue }
+            let badge = KotoHubConnectionPresentation.machineStatusBadge(for: machine.status)
+            let isOnline = machine.status != .offline
+            let subtitle = "\(machine.platform) · \(machine.arch)"
+            let haystacks = [uri, machine.machineId, machine.platform, machine.arch, badge.label, "machine"]
+            if let score = matchScore(title: machine.name, haystacks: haystacks, kindBonus: 26, onlineBonus: isOnline ? 10 : 0) {
+                scored.append((
+                    candidate: KotoMindMentionCandidate(
+                        uri: uri,
+                        kind: .machine,
+                        title: machine.name,
+                        subtitle: subtitle,
+                        statusLabel: badge.label,
+                        symbolName: KotoMindReferenceParser.symbolName(for: .machine),
+                        isOnline: isOnline
+                    ),
+                    score: score,
+                    orderKey: "3-\(machine.name.lowercased())-\(machine.machineId)"
+                ))
+            }
+        }
+
+        return scored
+            .sorted { lhs, rhs in
+                if lhs.score != rhs.score {
+                    return lhs.score > rhs.score
+                }
+                return lhs.orderKey < rhs.orderKey
+            }
+            .prefix(max(1, limit))
+            .map(\.candidate)
+    }
+
+    private static func sessionStatusLabel(
+        for status: KotoCodingSessionStatus,
+        pendingRuntimeRequestCount: Int
+    ) -> String {
+        if status == .awaitingApproval || pendingRuntimeRequestCount > 0 {
+            return "等待审批"
+        }
+        switch status {
+        case .running: return "运行中"
+        case .idle: return "就绪"
+        case .interrupted: return "已中断"
+        case .failed: return "失败"
+        case .settled, .archived: return "已完成"
+        case .awaitingApproval: return "等待审批"
+        case .unknown(let raw): return raw
+        }
+    }
+}
+
+// MARK: - prompt.resolve_unknown & Mind Composer Gating
+
+public struct KotoMindUnknownTurnPresentation: Sendable, Equatable {
+    public let sessionId: String
+    public let admissionId: String
+    public let executionGeneration: Int
+    public let title: String
+    public let detailText: String
+    public let metadataText: String
+    public let confirmButtonTitle: String
+    public let canConfirm: Bool
+    public let isResolving: Bool
+    public let errorMessage: String?
+
+    public init(
+        sessionId: String,
+        admissionId: String,
+        executionGeneration: Int,
+        title: String,
+        detailText: String,
+        metadataText: String,
+        confirmButtonTitle: String,
+        canConfirm: Bool,
+        isResolving: Bool,
+        errorMessage: String?
+    ) {
+        self.sessionId = sessionId
+        self.admissionId = admissionId
+        self.executionGeneration = executionGeneration
+        self.title = title
+        self.detailText = detailText
+        self.metadataText = metadataText
+        self.confirmButtonTitle = confirmButtonTitle
+        self.canConfirm = canConfirm
+        self.isResolving = isResolving
+        self.errorMessage = errorMessage
+    }
+
+    public static func build(
+        from unknownTurn: KotoMindUnknownTurn,
+        isResolving: Bool,
+        errorMessage: String?,
+        isHubConnected: Bool = true
+    ) -> KotoMindUnknownTurnPresentation {
+        let reasonText = unknownTurn.reason?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let detail: String
+        if let reasonText, !reasonText.isEmpty {
+            detail = "上一回合在执行期间中断（\(reasonText)）。为避免重复执行副作用，Koto 不会静默重放该回合，请显式确认恢复状态后再继续对话。"
+        } else {
+            detail = "上一回合因 Mind 内核重启或断连导致状态未明。为避免重复执行副作用，Koto 不会静默重放该回合，请显式确认恢复状态后再继续对话。"
+        }
+        var metaParts = [
+            "admission: \(unknownTurn.admissionId)",
+            "gen: \(unknownTurn.executionGeneration)",
+        ]
+        if let seq = unknownTurn.sequence {
+            metaParts.append("seq: \(seq)")
+        }
+        return KotoMindUnknownTurnPresentation(
+            sessionId: unknownTurn.sessionId,
+            admissionId: unknownTurn.admissionId,
+            executionGeneration: unknownTurn.executionGeneration,
+            title: "存在未明中断回合，需手动确认恢复",
+            detailText: detail,
+            metadataText: metaParts.joined(separator: " · "),
+            confirmButtonTitle: isResolving ? "正在确认恢复…" : "确认恢复状态",
+            canConfirm: isHubConnected && !isResolving,
+            isResolving: isResolving,
+            errorMessage: errorMessage
+        )
+    }
+}
+
+public struct KotoMindComposerGateState: Sendable, Equatable {
+    public let canSend: Bool
+    public let isReadOnly: Bool
+    public let isBlockedByUnknownTurn: Bool
+    public let offlineNotice: String?
+    public let placeholder: String
+
+    public init(
+        canSend: Bool,
+        isReadOnly: Bool,
+        isBlockedByUnknownTurn: Bool,
+        offlineNotice: String?,
+        placeholder: String
+    ) {
+        self.canSend = canSend
+        self.isReadOnly = isReadOnly
+        self.isBlockedByUnknownTurn = isBlockedByUnknownTurn
+        self.offlineNotice = offlineNotice
+        self.placeholder = placeholder
+    }
+
+    public static func evaluate(
+        hubConnectionState: HubConnectionState,
+        sidecarStatus: KotoMindSidecarStatus?,
+        hasUnknownTurn: Bool,
+        draftText: String,
+        pendingAttachmentCount: Int,
+        stagedReferenceCount: Int,
+        isSubmitting: Bool,
+        isUploadingAttachments: Bool
+    ) -> KotoMindComposerGateState {
+        let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasPayload = !trimmed.isEmpty || pendingAttachmentCount > 0 || stagedReferenceCount > 0
+
+        let isReadOnly: Bool
+        let offlineNotice: String?
+        switch hubConnectionState {
+        case .connected:
+            isReadOnly = false
+            if sidecarStatus == .restarting || sidecarStatus == .starting {
+                offlineNotice = "Mind 内核正在启动中，请稍候…"
+            } else if sidecarStatus == .degraded || sidecarStatus == .stopped {
+                offlineNotice = "Mind 内核当前异常（\(KotoMindSettingsPresentation.sidecarBadge(for: sidecarStatus ?? .stopped).label)），发送可能失败"
+            } else {
+                offlineNotice = nil
+            }
+        case .connecting:
+            isReadOnly = true
+            offlineNotice = "正在连接 Hub，Mind 草稿已保留…"
+        case .reconnecting:
+            isReadOnly = true
+            offlineNotice = "Hub 连接已断开，正在自动重连（只读浏览历史，草稿已保留）"
+        case .unauthorized(let err):
+            isReadOnly = true
+            offlineNotice = "Hub 凭证已失效（\(err.message)），请前往设置重新配对"
+        case .incompatible(let err):
+            isReadOnly = true
+            offlineNotice = "Hub 协议版本不兼容：\(err.message)"
+        case .unconfigured:
+            isReadOnly = true
+            offlineNotice = "尚未配对自建 Hub，配对后即可与 Mind 对话"
+        case .disconnected:
+            isReadOnly = true
+            offlineNotice = "Hub 当前离线，只读浏览本地缓存（草稿已保留）"
+        }
+
+        let placeholder: String
+        if isReadOnly {
+            placeholder = "Hub 离线，输入内容将作为草稿保留…"
+        } else if hasUnknownTurn {
+            placeholder = "请先在上方确认恢复未明回合状态…"
+        } else {
+            placeholder = "向 Mind 提问，输入 @ 引用跨机 Machine / Project / 会话 / Task…"
+        }
+
+        let canSend = !isReadOnly
+            && !hasUnknownTurn
+            && !isSubmitting
+            && !isUploadingAttachments
+            && hasPayload
+
+        return KotoMindComposerGateState(
+            canSend: canSend,
+            isReadOnly: isReadOnly,
+            isBlockedByUnknownTurn: hasUnknownTurn,
+            offlineNotice: offlineNotice,
+            placeholder: placeholder
+        )
+    }
+
+    /// Ensures `mind.session.send` always receives a protocol-compliant non-empty `text` string
+    /// when a user submits attachments or `@koto://` chips with an otherwise empty editor.
+    public static func resolvedOutboundText(
+        draftText: String,
+        attachmentCount: Int,
+        referenceCount: Int
+    ) -> String? {
+        let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return trimmed
+        }
+        if attachmentCount > 0 && referenceCount > 0 {
+            return "请结合引用的上下文查看附件。"
+        }
+        if attachmentCount > 0 {
+            return "请查看附加的文件。"
+        }
+        if referenceCount > 0 {
+            return "请结合引用的上下文进行总结与分析。"
+        }
+        return nil
+    }
+}
+
+/// Converts Mind streaming tool progress & persisted tool messages into standard `KotoToolCallSummary`
+/// so Mind timeline seamlessly reuses the 24-28pt lightweight `KotoToolCallDisclosure` rows.
+public enum KotoMindToolDisclosureMapper: Sendable {
+    public static func mapProgress(_ payload: KotoMindToolProgressPayload, index: Int) -> KotoToolCallSummary {
+        let normalized = payload.status.lowercased()
+        let status: KotoToolCallStatus
+        if normalized.contains("run") || normalized.contains("progress") || normalized.contains("start") {
+            status = .inProgress
+        } else if normalized.contains("fail") || normalized.contains("error") {
+            status = .failed
+        } else if normalized.contains("cancel") {
+            status = .cancelled
+        } else if normalized.contains("pend") || normalized.contains("queue") {
+            status = .pending
+        } else {
+            status = .completed
+        }
+        let outputValue: KotoJSONValue? = payload.summary.flatMap {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : .string($0)
+        }
+        return KotoToolCallSummary(
+            toolCallId: payload.toolCallId ?? "mind-tool-\(index)-\(payload.toolName)",
+            title: payload.toolName,
+            kind: "mind",
+            status: status,
+            rawInput: nil,
+            rawOutput: outputValue
+        )
+    }
+
+    public static func mapToolMessage(
+        entryId: String,
+        toolName: String,
+        toolCallId: String?,
+        text: String
+    ) -> KotoToolCallSummary {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return KotoToolCallSummary(
+            toolCallId: toolCallId ?? entryId,
+            title: toolName,
+            kind: "mind",
+            status: .completed,
+            rawInput: nil,
+            rawOutput: trimmed.isEmpty ? nil : .string(trimmed)
+        )
+    }
+}
+
+// MARK: - Task Kanban 3-Column Projection & Status Helpers
+
+public enum KotoKanbanColumnKind: String, CaseIterable, Identifiable, Sendable {
+    case todo
+    case inProgress
+    case reviewAndDone
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .todo: return "待办"
+        case .inProgress: return "进行中"
+        case .reviewAndDone: return "待复查 / 完成"
+        }
+    }
+
+    public var defaultTransitionStatus: KotoKanbanTaskStatus {
+        switch self {
+        case .todo: return .todo
+        case .inProgress: return .inProgress
+        case .reviewAndDone: return .review
+        }
+    }
+
+    public var accentColor: Color {
+        switch self {
+        case .todo: return KotoDesignTokens.Colors.textSecondary
+        case .inProgress: return KotoDesignTokens.Colors.statusRunning
+        case .reviewAndDone: return KotoDesignTokens.Colors.statusAttention
+        }
+    }
+}
+
+public enum KotoKanbanTaskStatusPresentation: Sendable {
+    public static let coreTransitionStatuses: [KotoKanbanTaskStatus] = [
+        .todo,
+        .inProgress,
+        .review,
+        .done,
+    ]
+
+    public static let allPriorities: [KotoKanbanTaskPriority] = [
+        .low,
+        .normal,
+        .high,
+        .urgent,
+    ]
+
+    public static func columnKind(for status: KotoKanbanTaskStatus) -> KotoKanbanColumnKind {
+        switch status {
+        case .triage, .todo, .ready, .scheduled, .blocked, .unknown:
+            return .todo
+        case .inProgress:
+            return .inProgress
+        case .review, .done, .cancelled:
+            return .reviewAndDone
+        }
+    }
+
+    public static func label(for status: KotoKanbanTaskStatus) -> String {
+        switch status {
+        case .triage: return "待分诊"
+        case .todo: return "待办"
+        case .ready: return "就绪"
+        case .inProgress: return "进行中"
+        case .review: return "待复查"
+        case .scheduled: return "已挂起"
+        case .blocked: return "阻塞"
+        case .done: return "已完成"
+        case .cancelled: return "已取消"
+        case .unknown(let raw): return raw
+        }
+    }
+
+    public static func tint(for status: KotoKanbanTaskStatus) -> Color {
+        switch status {
+        case .inProgress:
+            return KotoDesignTokens.Colors.statusRunning
+        case .review:
+            return KotoDesignTokens.Colors.statusAttention
+        case .done:
+            return KotoDesignTokens.Colors.statusOnline
+        case .blocked:
+            return KotoDesignTokens.Colors.statusDanger
+        case .scheduled:
+            return KotoDesignTokens.Colors.hex(0x7C3AED)
+        case .triage, .todo, .ready, .cancelled, .unknown:
+            return KotoDesignTokens.Colors.textSecondary
+        }
+    }
+
+    public static func priorityLabel(for priority: KotoKanbanTaskPriority) -> String {
+        switch priority {
+        case .urgent: return "紧急"
+        case .high: return "高"
+        case .normal: return "常规"
+        case .low: return "低"
+        case .unknown(let raw): return raw
+        }
+    }
+
+    public static func priorityTint(for priority: KotoKanbanTaskPriority) -> Color {
+        switch priority {
+        case .urgent: return KotoDesignTokens.Colors.statusDanger
+        case .high: return KotoDesignTokens.Colors.statusAttention
+        case .normal: return KotoDesignTokens.Colors.textSecondary
+        case .low, .unknown: return KotoDesignTokens.Colors.textTertiary
+        }
+    }
+
+    public static func priorityRank(for priority: KotoKanbanTaskPriority) -> Int {
+        switch priority {
+        case .urgent: return 0
+        case .high: return 1
+        case .normal: return 2
+        case .low: return 3
+        case .unknown: return 4
+        }
+    }
+
+    public static func formatISO8601Until(_ date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.string(from: date)
+    }
+
+    public static func formatScheduledSummary(isoTimestamp: String?) -> String? {
+        guard let isoTimestamp, !isoTimestamp.isEmpty else { return nil }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let standard = ISO8601DateFormatter()
+        standard.formatOptions = [.withInternetDateTime]
+        guard let date = fractional.date(from: isoTimestamp) ?? standard.date(from: isoTimestamp) else {
+            return isoTimestamp
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "MM-dd HH:mm"
+        return formatter.string(from: date)
+    }
+}
+
+public struct KotoKanbanBoardColumnGroup: Sendable, Equatable, Identifiable {
+    public let kind: KotoKanbanColumnKind
+    public let tasks: [KotoKanbanTask]
+
+    public var id: String { kind.id }
+
+    public init(kind: KotoKanbanColumnKind, tasks: [KotoKanbanTask]) {
+        self.kind = kind
+        self.tasks = tasks
+    }
+}
+
+public struct KotoKanbanBoardPresentation: Sendable, Equatable {
+    public let columns: [KotoKanbanBoardColumnGroup]
+    public let reviewCount: Int
+    public let inProgressCount: Int
+    public let todoCount: Int
+    public let doneCount: Int
+    public let totalVisibleCount: Int
+
+    public init(
+        columns: [KotoKanbanBoardColumnGroup],
+        reviewCount: Int,
+        inProgressCount: Int,
+        todoCount: Int,
+        doneCount: Int,
+        totalVisibleCount: Int
+    ) {
+        self.columns = columns
+        self.reviewCount = reviewCount
+        self.inProgressCount = inProgressCount
+        self.todoCount = todoCount
+        self.doneCount = doneCount
+        self.totalVisibleCount = totalVisibleCount
+    }
+
+    public static func build(
+        tasks: [KotoKanbanTask],
+        includeDone: Bool = true,
+        searchQuery: String = ""
+    ) -> KotoKanbanBoardPresentation {
+        let needle = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        let filtered = tasks.filter { task in
+            if !includeDone && (task.status == .done || task.status == .cancelled) {
+                return false
+            }
+            guard !needle.isEmpty else { return true }
+            if task.title.lowercased().contains(needle) { return true }
+            if task.description.lowercased().contains(needle) { return true }
+            if task.taskId.lowercased().contains(needle) { return true }
+            if task.labels.contains(where: { $0.lowercased().contains(needle) }) { return true }
+            return KotoKanbanTaskStatusPresentation.label(for: task.status).lowercased().contains(needle)
+        }
+
+        var buckets: [KotoKanbanColumnKind: [KotoKanbanTask]] = [
+            .todo: [],
+            .inProgress: [],
+            .reviewAndDone: [],
+        ]
+        for task in filtered {
+            let column = KotoKanbanTaskStatusPresentation.columnKind(for: task.status)
+            buckets[column, default: []].append(task)
+        }
+
+        func sortColumn(_ kind: KotoKanbanColumnKind, items: [KotoKanbanTask]) -> [KotoKanbanTask] {
+            items.sorted { lhs, rhs in
+                if kind == .reviewAndDone {
+                    let lhsRank = lhs.status == .review ? 0 : (lhs.status == .done ? 1 : 2)
+                    let rhsRank = rhs.status == .review ? 0 : (rhs.status == .done ? 1 : 2)
+                    if lhsRank != rhsRank {
+                        return lhsRank < rhsRank
+                    }
+                }
+                let lhsPrio = KotoKanbanTaskStatusPresentation.priorityRank(for: lhs.priority)
+                let rhsPrio = KotoKanbanTaskStatusPresentation.priorityRank(for: rhs.priority)
+                if lhsPrio != rhsPrio {
+                    return lhsPrio < rhsPrio
+                }
+                if lhs.updatedAt != rhs.updatedAt {
+                    return lhs.updatedAt > rhs.updatedAt
+                }
+                return lhs.taskId < rhs.taskId
+            }
+        }
+
+        let columns = KotoKanbanColumnKind.allCases.map { kind in
+            KotoKanbanBoardColumnGroup(
+                kind: kind,
+                tasks: sortColumn(kind, items: buckets[kind] ?? [])
+            )
+        }
+
+        let reviewCount = tasks.filter { $0.status == .review }.count
+        let inProgressCount = tasks.filter { $0.status == .inProgress }.count
+        let doneCount = tasks.filter { $0.status == .done || $0.status == .cancelled }.count
+        let todoCount = tasks.count - reviewCount - inProgressCount - doneCount
+
+        return KotoKanbanBoardPresentation(
+            columns: columns,
+            reviewCount: reviewCount,
+            inProgressCount: inProgressCount,
+            todoCount: max(0, todoCount),
+            doneCount: doneCount,
+            totalVisibleCount: filtered.count
+        )
+    }
+}
+
+// MARK: - Right Mind Drawer Tabs, Machine Posture & Mind Settings
+
+public enum KotoMindDrawerTab: String, CaseIterable, Identifiable, Sendable {
+    case overview
+    case machines
+    case kanban
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .overview: return "概览与配置"
+        case .machines: return "Machine 态势"
+        case .kanban: return "Task 看板"
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .overview: return "sparkles"
+        case .machines: return "desktopcomputer"
+        case .kanban: return "rectangle.3.group"
+        }
+    }
+}
+
+public struct KotoMindMachinePostureItem: Sendable, Equatable, Identifiable {
+    public let machineId: String
+    public let name: String
+    public let isLocal: Bool
+    public let platformArchLabel: String
+    public let status: KotoMachineStatus
+    public let statusLabel: String
+    public let statusTint: Color
+    public let localCeilingLabel: String
+    public let maxRuntimeModeLabel: String
+    public let mindMaxRuntimeModeLabel: String
+    public let allowRemoteTerminal: Bool
+    public let activeCodingSessionCount: Int
+    public let runningSessionCount: Int
+    public let pendingApprovalCount: Int
+    public let projectCount: Int
+    public let machineURI: String
+
+    public var id: String { machineId }
+
+    public init(
+        machineId: String,
+        name: String,
+        isLocal: Bool,
+        platformArchLabel: String,
+        status: KotoMachineStatus,
+        statusLabel: String,
+        statusTint: Color,
+        localCeilingLabel: String,
+        maxRuntimeModeLabel: String,
+        mindMaxRuntimeModeLabel: String,
+        allowRemoteTerminal: Bool,
+        activeCodingSessionCount: Int,
+        runningSessionCount: Int,
+        pendingApprovalCount: Int,
+        projectCount: Int,
+        machineURI: String
+    ) {
+        self.machineId = machineId
+        self.name = name
+        self.isLocal = isLocal
+        self.platformArchLabel = platformArchLabel
+        self.status = status
+        self.statusLabel = statusLabel
+        self.statusTint = statusTint
+        self.localCeilingLabel = localCeilingLabel
+        self.maxRuntimeModeLabel = maxRuntimeModeLabel
+        self.mindMaxRuntimeModeLabel = mindMaxRuntimeModeLabel
+        self.allowRemoteTerminal = allowRemoteTerminal
+        self.activeCodingSessionCount = activeCodingSessionCount
+        self.runningSessionCount = runningSessionCount
+        self.pendingApprovalCount = pendingApprovalCount
+        self.projectCount = projectCount
+        self.machineURI = machineURI
+    }
+}
+
+public enum KotoMindMachinePosturePresentation: Sendable {
+    public static func authorizationLabel(for level: KotoAuthorizationLevel) -> String {
+        switch level {
+        case .contextOnly: return "仅上下文 (context-only)"
+        case .readOnly: return "只读 (read-only)"
+        case .approveRequired: return "需审批 (approve-required)"
+        case .autoDispatch: return "自动派发 (auto-dispatch)"
+        case .unknown(let raw): return raw
+        }
+    }
+
+    public static func build(
+        machines: [KotoMachineState],
+        projects: [KotoProject],
+        sessions: [KotoCodingSession],
+        localMachineId: String?,
+        isLocalConnected: Bool,
+        isHubConnected: Bool
+    ) -> [KotoMindMachinePostureItem] {
+        let items: [KotoMindMachinePostureItem] = machines.map { machine in
+            let isLocal = localMachineId != nil && machine.machineId == localMachineId
+            let effectiveStatus: KotoMachineStatus
+            if isLocal {
+                effectiveStatus = isLocalConnected ? machine.status : .offline
+            } else {
+                effectiveStatus = isHubConnected ? machine.status : .offline
+            }
+            let badge = KotoHubConnectionPresentation.machineStatusBadge(for: effectiveStatus)
+            let machineSessions = sessions.filter { $0.machineId == machine.machineId }
+            let activeSessions = machineSessions.filter { !KotoSessionSidebarGrouper.isSettled($0.status) }
+            let runningCount = activeSessions.filter { $0.status == .running }.count
+            let pendingCount = activeSessions.reduce(0) { $0 + $1.pendingRuntimeRequestCount }
+            let projectCount = projects.filter { $0.machineId == machine.machineId }.count
+
+            return KotoMindMachinePostureItem(
+                machineId: machine.machineId,
+                name: machine.name,
+                isLocal: isLocal,
+                platformArchLabel: "\(machine.platform) · \(machine.arch)",
+                status: effectiveStatus,
+                statusLabel: badge.label,
+                statusTint: badge.tint,
+                localCeilingLabel: authorizationLabel(for: machine.localCeiling),
+                maxRuntimeModeLabel: KotoStrategyPolicy.displayName(for: machine.maxRuntimeMode),
+                mindMaxRuntimeModeLabel: KotoStrategyPolicy.displayName(for: machine.mindMaxRuntimeMode),
+                allowRemoteTerminal: machine.allowRemoteTerminal,
+                activeCodingSessionCount: activeSessions.count,
+                runningSessionCount: runningCount,
+                pendingApprovalCount: pendingCount,
+                projectCount: projectCount,
+                machineURI: KotoURIFormatter.machine(machineId: machine.machineId)
+            )
+        }
+
+        return items.sorted { lhs, rhs in
+            if lhs.isLocal != rhs.isLocal { return lhs.isLocal }
+            let lhsOnline = lhs.status == .online
+            let rhsOnline = rhs.status == .online
+            if lhsOnline != rhsOnline { return lhsOnline }
+            if lhs.name != rhs.name {
+                return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+            }
+            return lhs.machineId < rhs.machineId
+        }
+    }
+}
+
+public enum KotoMindSettingsPresentation: Sendable {
+    public static let commonProviders: [String] = [
+        "anthropic",
+        "openai",
+        "openrouter",
+        "google",
+        "deepseek",
+        "xai",
+    ]
+
+    public static let reasoningEffortOptions: [(value: String, label: String)] = [
+        ("", "默认"),
+        ("low", "Low"),
+        ("medium", "Medium"),
+        ("high", "High"),
+    ]
+
+    public static func sidecarBadge(for status: KotoMindSidecarStatus) -> (label: String, tint: Color) {
+        switch status {
+        case .ready:
+            return ("就绪", KotoDesignTokens.Colors.statusOnline)
+        case .starting, .restarting:
+            return ("启动中", KotoDesignTokens.Colors.statusRunning)
+        case .degraded:
+            return ("降级", KotoDesignTokens.Colors.statusAttention)
+        case .stopped:
+            return ("已停止", KotoDesignTokens.Colors.statusOffline)
+        case .unknown(let raw):
+            return (raw, KotoDesignTokens.Colors.statusOffline)
+        }
+    }
+
+    public static func apiKeySourceLabel(for source: KotoMindSettingSource) -> String {
+        switch source {
+        case .user: return "用户配置"
+        case .envSeed: return "初始环境种子"
+        case .unset: return "未配置"
+        case .unknown(let raw): return raw
+        }
+    }
+
+    public static func lockedKeyDescription(for key: String) -> String {
+        let lower = key.lowercased()
+        if lower.contains("channel") || lower.contains("telegram") || lower.contains("discord") || lower.contains("slack") {
+            return "\(key)（外部 IM 通道已由 Hub 托管层强制禁用）"
+        }
+        if lower.contains("listen") || lower.contains("port") || lower.contains("host") {
+            return "\(key)（仅限 Hub 内部回环，禁止对外监听）"
+        }
+        if lower.contains("auto_decompose") || lower.contains("review_dispatch") {
+            return "\(key)（托管安全基线锁定关闭）"
+        }
+        return key
+    }
+
+    /// Computes a minimal `KotoMindSettingsUpdateParams` diff.
+    /// Guarantees masked keys from read responses are NEVER echoed back as plaintext updates,
+    /// and supports explicit clearing by sending `apiKey: ""`.
+    public static func buildUpdateParams(
+        current: KotoMindSettings?,
+        model: String,
+        provider: String,
+        reasoningEffort: String,
+        newApiKeyDraft: String,
+        shouldClearApiKey: Bool,
+        soulMarkdown: String
+    ) -> KotoMindSettingsUpdateParams? {
+        let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedProvider = provider.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedEffort = reasoningEffort.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedKey = newApiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let nextModel: String? = (!trimmedModel.isEmpty && trimmedModel != current?.model) ? trimmedModel : nil
+        let nextProvider: String? = (!trimmedProvider.isEmpty && trimmedProvider != current?.provider) ? trimmedProvider : nil
+
+        let currentEffort = current?.reasoningEffort?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let nextEffort: String? = (trimmedEffort != currentEffort && !trimmedEffort.isEmpty) ? trimmedEffort : nil
+
+        let nextApiKey: String?
+        let nextApiKeyProvider: String?
+        if shouldClearApiKey {
+            nextApiKey = ""
+            nextApiKeyProvider = trimmedProvider.isEmpty ? current?.provider : trimmedProvider
+        } else if !trimmedKey.isEmpty {
+            nextApiKey = trimmedKey
+            nextApiKeyProvider = trimmedProvider.isEmpty ? current?.provider : trimmedProvider
+        } else {
+            nextApiKey = nil
+            nextApiKeyProvider = nil
+        }
+
+        let nextSoul: String? = (soulMarkdown != current?.soulMarkdown) ? soulMarkdown : nil
+
+        if nextModel == nil && nextProvider == nil && nextEffort == nil && nextApiKey == nil && nextSoul == nil {
+            return nil
+        }
+
+        return KotoMindSettingsUpdateParams(
+            model: nextModel,
+            provider: nextProvider,
+            reasoningEffort: nextEffort,
+            apiKey: nextApiKey,
+            apiKeyProvider: nextApiKeyProvider,
+            soulMarkdown: nextSoul
+        )
+    }
+}

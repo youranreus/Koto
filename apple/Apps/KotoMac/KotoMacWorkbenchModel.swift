@@ -224,6 +224,59 @@ final class KotoMacWorkbenchModel {
 
     var isSettingsPresented: Bool = false
     var selectedSettingsTab: KotoSettingsTab = .harness
+
+    // MARK: - Mind View, Right Drawer, @koto:// Focus & Task Kanban State
+
+    var isMindViewActive: Bool = false
+    var selectedMindSessionId: String?
+    var isMindDrawerOpen: Bool = false
+    var selectedMindDrawerTab: KotoMindDrawerTab = .overview
+    var isKanbanFullscreen: Bool = false
+    var focusedKanbanTaskId: String?
+    var kanbanSearchQuery: String = ""
+    var kanbanIncludeDone: Bool = true
+    /// Reserved M4 pending Dispatch Proposal count badge slot (0 in M3).
+    var pendingDispatchProposalCount: Int = 0
+
+    var mindStagedReferencesByKey: [String: [KotoMindContextReferenceInput]] = [:]
+    var mindPendingAttachmentsByKey: [String: [KotoAttachmentMetadata]] = [:]
+    var mindPendingUploadCount: Int = 0
+    var mindMentionQuery: KotoMindMentionQuery?
+    var mindMentionSelectedIndex: Int = 0
+    var mindMentionDismissedToken: String?
+    var isMindSubmitting: Bool = false
+    var mindInlineErrorMessage: String?
+    var mindTransientFeedback: String?
+    @ObservationIgnored var mindFeedbackDismissTask: Task<Void, Never>?
+    var isResolvingUnknownMindTurn: Bool = false
+    var mindUnknownTurnErrorMessage: String?
+    var inFlightMindPinURIs: Set<String> = []
+    var retryingMindEntryIds: Set<String> = []
+
+    var renamingMindSessionId: String?
+    var mindRenameDraftTitle: String = ""
+    var pendingMindSessionDeletion: KotoMindSession?
+    var isMutatingMindSession: Bool = false
+
+    var mindSettingsModelDraft: String = ""
+    var mindSettingsProviderDraft: String = ""
+    var mindSettingsEffortDraft: String = ""
+    var mindSettingsApiKeyDraft: String = ""
+    var mindSettingsSoulDraft: String = ""
+    var isLoadingMindSettings: Bool = false
+    var isSavingMindSettings: Bool = false
+    var mindSettingsFeedbackMessage: String?
+    var mindSettingsErrorMessage: String?
+    var hasLoadedMindSettingsDraft: Bool = false
+
+    var inFlightKanbanTaskIds: Set<String> = []
+    var isMutatingKanbanTask: Bool = false
+    var kanbanErrorMessage: String?
+    var isCreatingKanbanTask: Bool = false
+    var editingKanbanTaskId: String?
+    var schedulingKanbanTaskId: String?
+    var pendingKanbanTaskDeletion: KotoKanbanTask?
+    var highlightedMachineIdInDrawer: String?
     var probingHarnessKeys: Set<String> = []
     var isRefreshingAllHarnesses: Bool = false
     var inFlightHarnessConfigKeys: Set<String> = []
@@ -422,6 +475,9 @@ final class KotoMacWorkbenchModel {
     }
 
     var activeAttachmentTarget: KotoAttachmentTarget {
+        if isMindViewActive {
+            return .mindSession
+        }
         if let session = selectedSession {
             return store.attachmentTarget(forSessionId: session.sessionId)
         }
@@ -733,6 +789,9 @@ final class KotoMacWorkbenchModel {
     func refreshWorkbench() {
         externalEditorCatalog.refresh()
         store.refreshDirectory(includingSessionId: selectedSession?.sessionId)
+        if store.isHubConnected {
+            refreshMindWorkbenchState()
+        }
         if isDiffSidebarOpen || isProjectInfoPopoverOpen {
             Task {
                 await refreshDiffSummary()
@@ -751,6 +810,8 @@ final class KotoMacWorkbenchModel {
         if previousId != sessionId {
             isRenamingTopbarTitle = false
         }
+        isMindViewActive = false
+        isKanbanFullscreen = false
         selectedSessionId = sessionId
         isComposingNewSession = false
         pendingNewSessionLaunch = nil
@@ -831,6 +892,8 @@ final class KotoMacWorkbenchModel {
     func beginNewSession() {
         let previousId = selectedSessionId
         let previousDraftMachineId = effectiveDraftProjectId.flatMap { store.projectsById[$0]?.machineId }
+        isMindViewActive = false
+        isKanbanFullscreen = false
         isComposingNewSession = true
         pendingNewSessionLaunch = nil
         inlineErrorMessage = nil
@@ -2838,6 +2901,7 @@ final class KotoMacWorkbenchModel {
             let previousDraftMachineId = effectiveDraftProjectId.flatMap { store.projectsById[$0]?.machineId }
             await store.unpairHub()
             issuedMachineEnrollResult = nil
+            resetMindLocalStateAfterHubUnpair()
             if let currentSessionId, store.sessionsById[currentSessionId] == nil {
                 if let nextLocal = store.sessions.first {
                     selectSession(nextLocal.sessionId)

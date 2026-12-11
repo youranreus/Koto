@@ -1,0 +1,640 @@
+import Foundation
+import KotoCore
+import KotoProtocol
+import Testing
+@testable import KotoDesign
+
+private func makeConnectedHubState(epochId: String = "hub-epoch-1") -> HubConnectionState {
+    .connected(
+        HubConnectedInfo(
+            hubId: "hub-1",
+            deviceId: "dev-mac",
+            epochId: epochId,
+            protocolVersion: 1,
+            peerRole: .hub,
+            negotiatedCapabilities: ["mind", "kanban"],
+            hubUrl: "https://hub.example.com",
+            wsUrl: "wss://hub.example.com/ws"
+        )
+    )
+}
+
+private func makeMachine(
+    id: String,
+    name: String,
+    status: KotoMachineStatus = .online,
+    localCeiling: KotoAuthorizationLevel = .readOnly,
+    maxRuntimeMode: KotoRuntimeMode = .autoAcceptEdits,
+    mindMaxRuntimeMode: KotoRuntimeMode = .approvalRequired,
+    allowRemoteTerminal: Bool = false
+) -> KotoMachineState {
+    KotoMachineState(
+        machineId: id,
+        name: name,
+        platform: "darwin",
+        arch: "arm64",
+        status: status,
+        epochId: "epoch-1",
+        machineSeq: 10,
+        localCeiling: localCeiling,
+        maxRuntimeMode: maxRuntimeMode,
+        mindMaxRuntimeMode: mindMaxRuntimeMode,
+        allowRemoteTerminal: allowRemoteTerminal,
+        startedAt: "2026-04-10T08:00:00Z",
+        version: "0.3.0"
+    )
+}
+
+private func makeProject(
+    id: String,
+    machineId: String,
+    name: String,
+    rootPath: String = "/Users/dev/Koto"
+) -> KotoProject {
+    KotoProject(
+        projectId: id,
+        machineId: machineId,
+        rootPath: rootPath,
+        name: name,
+        repoIdentity: "github.com/youranreus/koto",
+        defaultBranch: "master",
+        createdAt: "2026-04-10T08:00:00Z",
+        updatedAt: "2026-04-10T08:00:00Z"
+    )
+}
+
+private func makeCodingSession(
+    id: String,
+    machineId: String,
+    projectId: String,
+    title: String,
+    status: KotoCodingSessionStatus = .running,
+    branch: String? = "feat/mind",
+    pendingRuntimeRequestCount: Int = 0,
+    lastActivityAt: String = "2026-04-10T10:00:00Z"
+) -> KotoCodingSession {
+    KotoCodingSession(
+        sessionId: id,
+        projectId: projectId,
+        machineId: machineId,
+        harnessId: .codex,
+        title: title,
+        cwd: "/Users/dev/Koto",
+        branch: branch,
+        status: status,
+        runtimeMode: .approvalRequired,
+        interactionMode: .default,
+        origin: .user,
+        capabilities: KotoHarnessCapabilities(
+            resumeSession: true,
+            loadSession: true,
+            listSessions: true,
+            cancelTurn: true,
+            steerTurn: true,
+            requestPermission: true,
+            thinkingStream: true,
+            planStream: false,
+            diffStream: true,
+            imageInput: true,
+            embeddedContext: true,
+            rewindCheckpoint: false
+        ),
+        sessionSeq: 5,
+        queuedTurnCount: 0,
+        pendingRuntimeRequestCount: pendingRuntimeRequestCount,
+        harnessLoaded: true,
+        createdAt: "2026-04-10T09:00:00Z",
+        updatedAt: lastActivityAt,
+        lastActivityAt: lastActivityAt
+    )
+}
+
+private func makeTask(
+    id: String,
+    title: String,
+    description: String = "",
+    status: KotoKanbanTaskStatus = .todo,
+    priority: KotoKanbanTaskPriority = .normal,
+    labels: [String] = [],
+    scheduledUntil: String? = nil,
+    updatedAt: String = "2026-04-10T10:00:00Z"
+) -> KotoKanbanTask {
+    KotoKanbanTask(
+        taskId: id,
+        uri: "koto://kanban/\(id)",
+        title: title,
+        description: description,
+        status: status,
+        priority: priority,
+        labels: labels,
+        parentIds: [],
+        assignee: nil,
+        scheduledUntil: scheduledUntil,
+        scheduleReason: nil,
+        comments: [],
+        linkedMindSessionIds: [],
+        createdAt: "2026-04-10T09:00:00Z",
+        updatedAt: updatedAt
+    )
+}
+
+private func makeMindSettings(
+    model: String = "claude-sonnet-4-6",
+    provider: String = "anthropic",
+    reasoningEffort: String? = "medium",
+    apiKeyConfigured: Bool = true,
+    apiKeyMasked: String? = "sk-a****1111",
+    apiKeySource: KotoMindSettingSource = .user,
+    soulMarkdown: String = "# Mind Soul"
+) -> KotoMindSettings {
+    KotoMindSettings(
+        model: model,
+        provider: provider,
+        reasoningEffort: reasoningEffort,
+        apiKeyConfigured: apiKeyConfigured,
+        apiKeyMasked: apiKeyMasked,
+        apiKeySource: apiKeySource,
+        providerKeys: [],
+        soulMarkdown: soulMarkdown,
+        managedProfile: "koto-primary",
+        managedLockedKeys: [
+            "channels.telegram.enabled",
+            "gateway.listen_host",
+            "kanban.auto_decompose",
+        ],
+        updatedAt: "2026-04-10T10:00:00Z"
+    )
+}
+
+// MARK: - Mind Anchor Badge Presentation
+
+@Test func mindAnchorPresentationReflectsHubStateReviewCountAndReservedM4Slot() {
+    let tasks = [
+        makeTask(id: "t-1", title: "Review SQLite WAL", status: .review),
+        makeTask(id: "t-2", title: "Review backup script", status: .review),
+        makeTask(id: "t-3", title: "Active task", status: .inProgress),
+        makeTask(id: "t-4", title: "Done task", status: .done),
+    ]
+    let machines = [
+        makeMachine(id: "m-local", name: "Mac Studio", status: .online),
+        makeMachine(id: "m-vps", name: "Linux VPS", status: .online),
+        makeMachine(id: "m-work", name: "Work Mac", status: .offline),
+    ]
+
+    let connected = KotoMindAnchorPresentation.build(
+        hubConnectionState: makeConnectedHubState(),
+        isHubConfigured: true,
+        sidecar: KotoMindSidecarHealth(status: .ready, restartCount: 0),
+        machines: machines,
+        onlineMachineCount: 2,
+        tasks: tasks,
+        pendingDispatchProposalCount: 0
+    )
+
+    #expect(connected.isHubConnected == true)
+    #expect(connected.hubStatusLabel == "在线")
+    #expect(connected.reviewPendingTaskCount == 2)
+    #expect(connected.reviewHintText == "2 待复查")
+    #expect(connected.pendingDispatchProposalCount == 0)
+    #expect(connected.showsDispatchProposalBadge == false)
+    #expect(connected.subtitleText.contains("2/3 台在线"))
+
+    let withM4Proposals = KotoMindAnchorPresentation.build(
+        hubConnectionState: makeConnectedHubState(),
+        isHubConfigured: true,
+        sidecar: KotoMindSidecarHealth(status: .ready, restartCount: 0),
+        machines: machines,
+        onlineMachineCount: 2,
+        tasks: tasks,
+        pendingDispatchProposalCount: 3
+    )
+    #expect(withM4Proposals.pendingDispatchProposalCount == 3)
+    #expect(withM4Proposals.showsDispatchProposalBadge == true)
+
+    let unpaired = KotoMindAnchorPresentation.build(
+        hubConnectionState: .unconfigured,
+        isHubConfigured: false,
+        sidecar: nil,
+        machines: [],
+        onlineMachineCount: 0,
+        tasks: [],
+        pendingDispatchProposalCount: 0
+    )
+    #expect(unpaired.isHubConnected == false)
+    #expect(unpaired.isHubConfigured == false)
+    #expect(unpaired.hubStatusLabel == "未配对")
+    #expect(unpaired.reviewHintText == nil)
+
+    let unauthorized = KotoMindAnchorPresentation.build(
+        hubConnectionState: .unauthorized(
+            KotoError(code: .unauthorized, message: "revoked", retryable: false)
+        ),
+        isHubConfigured: true,
+        sidecar: nil,
+        machines: [],
+        onlineMachineCount: 0,
+        tasks: [],
+        pendingDispatchProposalCount: 0
+    )
+    #expect(unauthorized.isHubConnected == false)
+    #expect(unauthorized.hubStatusLabel == "凭证已失效")
+}
+
+// MARK: - @koto:// Mention Detection & Cross-Machine Autocomplete
+
+@Test func mentionQueryDetectionRespectsWordBoundariesAndCursorPosition() {
+    let bare = KotoMindMentionAutocompleteEngine.detectActiveMention(in: "@")
+    #expect(bare?.query == "")
+
+    let afterSpace = KotoMindMentionAutocompleteEngine.detectActiveMention(in: "检查一下 @wal")
+    #expect(afterSpace?.query == "wal")
+
+    let email = KotoMindMentionAutocompleteEngine.detectActiveMention(in: "联系 dev@example.com")
+    #expect(email == nil)
+
+    let completedWithSpace = KotoMindMentionAutocompleteEngine.detectActiveMention(in: "查看 @wal 进展")
+    #expect(completedWithSpace == nil)
+
+    // Mid-sentence cursor right after "@proj"
+    let midText = "先看 @proj 然后总结"
+    let cursorAfterProj = ("先看 @proj" as NSString).length
+    let midMention = KotoMindMentionAutocompleteEngine.detectActiveMention(
+        in: midText,
+        cursorUTF16Offset: cursorAfterProj
+    )
+    #expect(midMention?.query == "proj")
+    if let midMention {
+        let stripped = KotoMindMentionAutocompleteEngine.stripMentionToken(from: midText, mention: midMention)
+        #expect(stripped == "先看  然后总结" || stripped == "先看 然后总结")
+        let inserted = KotoMindMentionAutocompleteEngine.insertInlineReference(
+            "koto://machine/m1/project/p1",
+            into: midText,
+            replacing: midMention
+        )
+        #expect(inserted.contains("@koto://machine/m1/project/p1"))
+    }
+}
+
+@Test func mentionAutocompleteSearchesAcrossMachinesProjectsSessionsAndTasks() {
+    let mLocal = makeMachine(id: "mach-home", name: "Home Mac", status: .online)
+    let mRemote = makeMachine(id: "mach-vps", name: "Cloud VPS", status: .online)
+    let mOffline = makeMachine(id: "mach-work", name: "Work Mac", status: .offline)
+
+    let pHome = makeProject(id: "proj-koto", machineId: "mach-home", name: "Koto")
+    let pVps = makeProject(id: "proj-infra", machineId: "mach-vps", name: "Infra")
+
+    let s1 = makeCodingSession(
+        id: "sess-wal",
+        machineId: "mach-vps",
+        projectId: "proj-infra",
+        title: "Fix SQLite WAL spike",
+        status: .running,
+        branch: "fix/wal"
+    )
+    let s2 = makeCodingSession(
+        id: "sess-ui",
+        machineId: "mach-home",
+        projectId: "proj-koto",
+        title: "Polish sidebar",
+        status: .idle,
+        branch: "feat/ui"
+    )
+    let t1 = makeTask(
+        id: "task-wal",
+        title: "Investigate WAL checkpoint latency",
+        status: .review,
+        priority: .high,
+        labels: ["sqlite"]
+    )
+
+    let allCandidates = KotoMindMentionAutocompleteEngine.candidates(
+        query: "",
+        machines: [mLocal, mRemote, mOffline],
+        projects: [pHome, pVps],
+        sessions: [s1, s2],
+        tasks: [t1]
+    )
+    // Expects 2 sessions + 1 task + 2 projects + 3 machines = 8 candidates
+    #expect(allCandidates.count == 8)
+    #expect(allCandidates.contains(where: { $0.uri == "koto://machine/mach-vps/project/proj-infra/session/sess-wal" }))
+    #expect(allCandidates.contains(where: { $0.uri == "koto://kanban/task-wal" }))
+    #expect(allCandidates.contains(where: { $0.uri == "koto://machine/mach-home/project/proj-koto" }))
+    #expect(allCandidates.contains(where: { $0.uri == "koto://machine/mach-vps" }))
+
+    let walMatches = KotoMindMentionAutocompleteEngine.candidates(
+        query: "wal",
+        machines: [mLocal, mRemote, mOffline],
+        projects: [pHome, pVps],
+        sessions: [s1, s2],
+        tasks: [t1]
+    )
+    #expect(walMatches.count == 2)
+    #expect(walMatches.contains(where: { $0.kind == .session }))
+    #expect(walMatches.contains(where: { $0.kind == .kanban }))
+
+    let vpsMatches = KotoMindMentionAutocompleteEngine.candidates(
+        query: "Cloud VPS",
+        machines: [mLocal, mRemote, mOffline],
+        projects: [pHome, pVps],
+        sessions: [s1, s2],
+        tasks: [t1]
+    )
+    #expect(vpsMatches.contains(where: { $0.kind == .machine && $0.uri == "koto://machine/mach-vps" }))
+    #expect(vpsMatches.contains(where: { $0.kind == .session && $0.uri == "koto://machine/mach-vps/project/proj-infra/session/sess-wal" }))
+}
+
+// MARK: - koto:// URI Parsing & Clickable Chip Resolution
+
+@Test func referenceParserHandlesAllContextKindsAndRejectsEnroll() {
+    let sessionTarget = KotoMindReferenceParser.parse(
+        uri: "@koto://machine/m-1/project/p-1/session/s-1"
+    )
+    #expect(sessionTarget == .codingSession(machineId: "m-1", projectId: "p-1", sessionId: "s-1"))
+
+    let shortSession = KotoMindReferenceParser.parse(uri: "koto://session/s-99")
+    #expect(shortSession == .codingSession(machineId: nil, projectId: nil, sessionId: "s-99"))
+
+    let kanbanTarget = KotoMindReferenceParser.parse(uri: "koto://kanban/task-42")
+    #expect(kanbanTarget == .kanbanTask(taskId: "task-42"))
+
+    let projectTarget = KotoMindReferenceParser.parse(uri: "koto://machine/m-1/project/p-1")
+    #expect(projectTarget == .project(machineId: "m-1", projectId: "p-1"))
+
+    let machineTarget = KotoMindReferenceParser.parse(uri: "koto://machine/m-1")
+    #expect(machineTarget == .machine(machineId: "m-1"))
+
+    let enrollRejected = KotoMindReferenceParser.parse(
+        uri: "koto://enroll?hub=https://hub.example.com&code=abc&role=client"
+    )
+    #expect(enrollRejected == nil)
+
+    let extracted = KotoMindReferenceParser.extractReferenceURIs(
+        from: "请结合 @koto://kanban/task-42 和 koto://machine/m-1/project/p-1/session/s-1，忽略 koto://enroll?hub=https://a&code=1&role=client。"
+    )
+    #expect(extracted == [
+        "koto://kanban/task-42",
+        "koto://machine/m-1/project/p-1/session/s-1",
+    ])
+}
+
+@Test func referenceChipResolutionFormatsKnownAndMissingEntities() {
+    let machine = makeMachine(id: "m-1", name: "MacBook Pro")
+    let project = makeProject(id: "p-1", machineId: "m-1", name: "Koto")
+    let session = makeCodingSession(id: "s-1", machineId: "m-1", projectId: "p-1", title: "Fix Mind Drawer")
+    let task = makeTask(id: "task-7", title: "Audit Hermes Sidecar", status: .review)
+
+    let sessionChip = KotoMindReferenceParser.resolveChipPresentation(
+        uri: "koto://machine/m-1/project/p-1/session/s-1",
+        machinesById: ["m-1": machine],
+        projectsById: ["p-1": project],
+        sessionsById: ["s-1": session],
+        tasksById: ["task-7": task]
+    )
+    #expect(sessionChip.kind == .session)
+    #expect(sessionChip.title == "Fix Mind Drawer")
+    #expect(sessionChip.subtitle == "Koto · MacBook Pro")
+    #expect(sessionChip.isUnavailable == false)
+
+    let taskChip = KotoMindReferenceParser.resolveChipPresentation(
+        uri: "koto://kanban/task-7",
+        machinesById: ["m-1": machine],
+        projectsById: ["p-1": project],
+        sessionsById: ["s-1": session],
+        tasksById: ["task-7": task]
+    )
+    #expect(taskChip.kind == .kanban)
+    #expect(taskChip.title == "Audit Hermes Sidecar")
+    #expect(taskChip.isUnavailable == false)
+
+    let missingChip = KotoMindReferenceParser.resolveChipPresentation(
+        uri: "koto://kanban/task-missing",
+        machinesById: [:],
+        projectsById: [:],
+        sessionsById: [:],
+        tasksById: [:]
+    )
+    #expect(missingChip.kind == .kanban)
+    #expect(missingChip.title == "task-missing")
+    #expect(missingChip.isUnavailable == true)
+}
+
+// MARK: - prompt.resolve_unknown & Mind Composer Gate
+
+@Test func unknownTurnPresentationAndComposerGateBlockUnconfirmedReplay() {
+    let unknown = KotoMindUnknownTurn(
+        sessionId: "mind-1",
+        admissionId: "adm-77",
+        executionGeneration: 4,
+        sequence: 12,
+        authorityEpoch: 2,
+        reason: "sidecar restarted while turn was streaming",
+        detectedAt: "2026-04-10T10:05:00Z"
+    )
+
+    let banner = KotoMindUnknownTurnPresentation.build(
+        from: unknown,
+        isResolving: false,
+        errorMessage: nil
+    )
+    #expect(banner.admissionId == "adm-77")
+    #expect(banner.executionGeneration == 4)
+    #expect(banner.canConfirm == true)
+    #expect(banner.detailText.contains("sidecar restarted"))
+
+    let blockedGate = KotoMindComposerGateState.evaluate(
+        hubConnectionState: makeConnectedHubState(epochId: "hub-1"),
+        sidecarStatus: .ready,
+        hasUnknownTurn: true,
+        draftText: "继续分析",
+        pendingAttachmentCount: 0,
+        stagedReferenceCount: 0,
+        isSubmitting: false,
+        isUploadingAttachments: false
+    )
+    #expect(blockedGate.canSend == false)
+    #expect(blockedGate.isBlockedByUnknownTurn == true)
+
+    let readyGate = KotoMindComposerGateState.evaluate(
+        hubConnectionState: makeConnectedHubState(epochId: "hub-1"),
+        sidecarStatus: .ready,
+        hasUnknownTurn: false,
+        draftText: "总结今天跨机进展",
+        pendingAttachmentCount: 0,
+        stagedReferenceCount: 0,
+        isSubmitting: false,
+        isUploadingAttachments: false
+    )
+    #expect(readyGate.canSend == true)
+    #expect(readyGate.isReadOnly == false)
+
+    let attachmentOnlyGate = KotoMindComposerGateState.evaluate(
+        hubConnectionState: makeConnectedHubState(epochId: "hub-1"),
+        sidecarStatus: .ready,
+        hasUnknownTurn: false,
+        draftText: "   ",
+        pendingAttachmentCount: 1,
+        stagedReferenceCount: 0,
+        isSubmitting: false,
+        isUploadingAttachments: false
+    )
+    #expect(attachmentOnlyGate.canSend == true)
+
+    let offlineGate = KotoMindComposerGateState.evaluate(
+        hubConnectionState: .disconnected,
+        sidecarStatus: nil,
+        hasUnknownTurn: false,
+        draftText: "hello",
+        pendingAttachmentCount: 0,
+        stagedReferenceCount: 0,
+        isSubmitting: false,
+        isUploadingAttachments: false
+    )
+    #expect(offlineGate.canSend == false)
+    #expect(offlineGate.isReadOnly == true)
+    #expect(offlineGate.offlineNotice != nil)
+}
+
+// MARK: - Kanban 3-Column Projection & Status Transitions
+
+@Test func kanbanBoardProjectsAllStatusesIntoThreeColumnsWithReviewPinnedFirst() {
+    let tasks = [
+        makeTask(id: "t-done", title: "Finished refactor", status: .done, priority: .normal, updatedAt: "2026-04-10T12:00:00Z"),
+        makeTask(id: "t-review", title: "Review benchmark", status: .review, priority: .high, updatedAt: "2026-04-10T11:00:00Z"),
+        makeTask(id: "t-prog", title: "Run fuzz tests", status: .inProgress, priority: .urgent),
+        makeTask(id: "t-todo-low", title: "Low prio todo", status: .todo, priority: .low),
+        makeTask(id: "t-todo-urgent", title: "Urgent todo", status: .todo, priority: .urgent),
+        makeTask(id: "t-sched", title: "Deferred check", status: .scheduled, priority: .normal, scheduledUntil: "2026-04-12T09:00:00Z"),
+        makeTask(id: "t-blocked", title: "Waiting on CI", status: .blocked, priority: .high),
+    ]
+
+    let board = KotoKanbanBoardPresentation.build(tasks: tasks, includeDone: true, searchQuery: "")
+    #expect(board.columns.count == 3)
+    #expect(board.columns[0].kind == .todo)
+    #expect(board.columns[1].kind == .inProgress)
+    #expect(board.columns[2].kind == .reviewAndDone)
+
+    // Todo column holds todo, scheduled, blocked; sorted with urgent before low
+    #expect(board.columns[0].tasks.map(\.taskId).contains("t-sched"))
+    #expect(board.columns[0].tasks.map(\.taskId).contains("t-blocked"))
+    #expect(board.columns[0].tasks.first?.taskId == "t-todo-urgent")
+
+    // In Progress column holds inProgress
+    #expect(board.columns[1].tasks.map(\.taskId) == ["t-prog"])
+
+    // Review & Done column pins Review ahead of Done even if Done has newer updatedAt
+    #expect(board.columns[2].tasks.map(\.taskId) == ["t-review", "t-done"])
+    #expect(board.reviewCount == 1)
+    #expect(board.doneCount == 1)
+
+    // Hiding done keeps Review visible and excludes Done
+    let withoutDone = KotoKanbanBoardPresentation.build(tasks: tasks, includeDone: false, searchQuery: "")
+    #expect(withoutDone.columns[2].tasks.map(\.taskId) == ["t-review"])
+
+    // Search filters across title/labels
+    let filtered = KotoKanbanBoardPresentation.build(tasks: tasks, includeDone: true, searchQuery: "benchmark")
+    #expect(filtered.totalVisibleCount == 1)
+    #expect(filtered.columns[2].tasks.map(\.taskId) == ["t-review"])
+
+    // Core transition statuses align with protocol
+    #expect(KotoKanbanTaskStatusPresentation.coreTransitionStatuses == [.todo, .inProgress, .review, .done])
+}
+
+// MARK: - Machine Posture & Mind Settings Diff
+
+@Test func machinePostureAggregatesSafetyCeilingAndActiveSessionCounts() {
+    let local = makeMachine(
+        id: "m-local",
+        name: "Mac Studio",
+        status: .online,
+        localCeiling: .readOnly,
+        maxRuntimeMode: .auto,
+        mindMaxRuntimeMode: .approvalRequired
+    )
+    let remote = makeMachine(
+        id: "m-vps",
+        name: "VPS",
+        status: .degraded,
+        localCeiling: .approveRequired,
+        maxRuntimeMode: .autoAcceptEdits,
+        mindMaxRuntimeMode: .autoAcceptEdits
+    )
+
+    let sessions = [
+        makeCodingSession(id: "s-1", machineId: "m-local", projectId: "p-1", title: "Active 1", status: .running),
+        makeCodingSession(id: "s-2", machineId: "m-local", projectId: "p-1", title: "Settled", status: .settled),
+        makeCodingSession(id: "s-3", machineId: "m-vps", projectId: "p-2", title: "Needs Approval", status: .awaitingApproval, pendingRuntimeRequestCount: 1),
+    ]
+    let projects = [
+        makeProject(id: "p-1", machineId: "m-local", name: "Koto"),
+        makeProject(id: "p-2", machineId: "m-vps", name: "Hub"),
+    ]
+
+    let items = KotoMindMachinePosturePresentation.build(
+        machines: [remote, local],
+        projects: projects,
+        sessions: sessions,
+        localMachineId: "m-local",
+        isLocalConnected: true,
+        isHubConnected: true
+    )
+
+    #expect(items.count == 2)
+    #expect(items[0].machineId == "m-local")
+    #expect(items[0].isLocal == true)
+    #expect(items[0].activeCodingSessionCount == 1)
+    #expect(items[0].runningSessionCount == 1)
+    #expect(items[0].localCeilingLabel.contains("read-only"))
+
+    #expect(items[1].machineId == "m-vps")
+    #expect(items[1].status == .degraded)
+    #expect(items[1].activeCodingSessionCount == 1)
+    #expect(items[1].pendingApprovalCount == 1)
+    #expect(items[1].machineURI == "koto://machine/m-vps")
+}
+
+@Test func mindSettingsUpdateDiffNeverResendsMaskedKeyAndSupportsExplicitClear() {
+    let current = makeMindSettings(
+        model: "claude-sonnet-4-6",
+        provider: "anthropic",
+        reasoningEffort: "medium",
+        apiKeyConfigured: true,
+        apiKeyMasked: "sk-a****1111",
+        soulMarkdown: "# Mind Soul"
+    )
+
+    let noOp = KotoMindSettingsPresentation.buildUpdateParams(
+        current: current,
+        model: "claude-sonnet-4-6",
+        provider: "anthropic",
+        reasoningEffort: "medium",
+        newApiKeyDraft: "",
+        shouldClearApiKey: false,
+        soulMarkdown: "# Mind Soul"
+    )
+    #expect(noOp == nil)
+
+    let soulOnly = KotoMindSettingsPresentation.buildUpdateParams(
+        current: current,
+        model: "claude-sonnet-4-6",
+        provider: "anthropic",
+        reasoningEffort: "medium",
+        newApiKeyDraft: "",
+        shouldClearApiKey: false,
+        soulMarkdown: "# Updated Soul"
+    )
+    #expect(soulOnly?.soulMarkdown == "# Updated Soul")
+    #expect(soulOnly?.apiKey == nil)
+    #expect(soulOnly?.model == nil)
+
+    let clearKey = KotoMindSettingsPresentation.buildUpdateParams(
+        current: current,
+        model: "claude-sonnet-4-6",
+        provider: "anthropic",
+        reasoningEffort: "medium",
+        newApiKeyDraft: "",
+        shouldClearApiKey: true,
+        soulMarkdown: "# Mind Soul"
+    )
+    #expect(clearKey?.apiKey == "")
+    #expect(clearKey?.apiKeyProvider == "anthropic")
+}

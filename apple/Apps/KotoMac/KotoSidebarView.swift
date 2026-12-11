@@ -15,8 +15,8 @@ struct KotoSidebarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            brandStatusCard
-                .padding(.horizontal, 12)
+            mindHeroAnchorCard
+                .padding(.horizontal, 10)
                 .padding(.top, 38)
                 .padding(.bottom, 8)
 
@@ -34,100 +34,143 @@ struct KotoSidebarView: View {
         .background(KotoDesignTokens.Colors.sidebarBackground)
     }
 
-    // MARK: - Compact Koto Brand & Machine Status Card
+    // MARK: - Prominent Mind Hero Anchor Card
 
-    private var brandStatusCard: some View {
-        let machineInfo = KotoMachineConnectionBadge.summary(
-            for: model.store.connectionState,
-            machineName: model.store.machine?.name
-        )
-        let hubInfo = KotoHubConnectionPresentation.summary(for: model.store.hubConnectionState)
-        let onlineMachineCount = model.store.machines.filter { model.store.isMachineWritable($0.machineId) }.count
+    private var mindHeroAnchorCard: some View {
+        let anchor = model.mindAnchorPresentation
+        let isSelected = model.isMindViewActive
 
-        return HStack(spacing: 10) {
-            kotoAvatarIcon
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                mindHeroIcon(isSelected: isSelected)
 
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text("Koto")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("Mind")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
 
-                    if model.isMultiMachineActive {
                         HStack(spacing: 4) {
                             Circle()
-                                .fill(hubInfo.tint)
+                                .fill(anchor.hubStatusTint)
                                 .frame(width: 5.5, height: 5.5)
-                            Text(
-                                model.store.isHubConnected
-                                    ? "Hub · \(onlineMachineCount) 台在线"
-                                    : "Hub · \(hubInfo.label)"
-                            )
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                            Text(anchor.hubStatusLabel)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(anchor.hubStatusTint)
                         }
-                        .padding(.horizontal, 5.5)
+                        .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
                         .background(
-                            Capsule().fill(KotoDesignTokens.Colors.surfaceSubtle)
+                            Capsule()
+                                .fill(anchor.hubStatusTint.opacity(0.12))
                         )
-                    } else if !model.store.projects.isEmpty {
-                        Text("\(model.store.projects.count) Project")
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+
+                        Spacer(minLength: 0)
+
+                        // Reserved M4 pending Dispatch Proposal badge slot (0 in M3)
+                        if anchor.showsDispatchProposalBadge {
+                            Text("\(anchor.pendingDispatchProposalCount)")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(
+                                    Capsule()
+                                        .fill(KotoDesignTokens.Colors.statusDanger)
+                                )
+                                .help("待审批 Dispatch Proposal")
+                        }
                     }
-                }
 
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(machineInfo.color)
-                        .frame(width: 6.5, height: 6.5)
-
-                    Text("\(machineInfo.title) · \(machineInfo.stateLabel)")
+                    Text(anchor.subtitleText)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                         .lineLimit(1)
                 }
             }
 
-            Spacer(minLength: 0)
+            if anchor.reviewHintText != nil || anchor.sidecarNeedsAttention {
+                HStack(spacing: 6) {
+                    if let reviewHint = anchor.reviewHintText {
+                        HStack(spacing: 4) {
+                            Image(systemName: "checklist")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text(reviewHint)
+                                .font(.system(size: 10.5, weight: .semibold))
+                        }
+                        .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 2)
+                        .background(
+                            Capsule()
+                                .fill(KotoDesignTokens.Colors.statusAttention.opacity(0.12))
+                        )
+                    }
+
+                    if anchor.sidecarNeedsAttention, let sidecarLabel = anchor.sidecarStatusLabel {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(KotoDesignTokens.Colors.statusAttention)
+                                .frame(width: 5, height: 5)
+                            Text("内核·\(sidecarLabel)")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            Capsule()
+                                .fill(KotoDesignTokens.Colors.surfaceSubtle)
+                        )
+                    }
+
+                    Spacer(minLength: 0)
+                }
+            }
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.vertical, 10)
         .background(
-            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                .fill(isBrandHovered ? KotoDesignTokens.Colors.surfaceHover : Color.clear)
+            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
+                .fill(
+                    isSelected
+                        ? KotoDesignTokens.Colors.cardSelected
+                        : (isBrandHovered ? KotoDesignTokens.Colors.surfaceHover : KotoDesignTokens.Colors.surfaceSubtle.opacity(0.75))
+                )
         )
-        .contentShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
+                .strokeBorder(
+                    isSelected
+                        ? KotoDesignTokens.accentColor.opacity(0.45)
+                        : KotoDesignTokens.Colors.borderSubtle,
+                    lineWidth: isSelected ? 1.0 : 0.5
+                )
+        )
+        .contentShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous))
         .onTapGesture {
-            model.openSettings(tab: .hub)
+            model.selectMindView()
         }
         .onHover { hovering in
             isBrandHovered = hovering
         }
         .kotoPointerCursor()
-        .help(model.store.isHubConfigured ? "查看 Hub 与多机连接状态" : "配对自建 Hub 以接入多台 Machine")
+        .help("切入统一大脑 Mind 对话、Machine 态势与 Task 看板")
     }
 
-    private var kotoAvatarIcon: some View {
-        Group {
-            if let icon = NSApplication.shared.applicationIconImage {
-                Image(nsImage: icon)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFill()
-            } else {
-                ZStack {
-                    KotoDesignTokens.accentColor
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-            }
+    private func mindHeroIcon(isSelected: Bool) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(
+                    isSelected
+                        ? KotoDesignTokens.accentColor
+                        : KotoDesignTokens.accentColor.opacity(0.14)
+                )
+            Image(systemName: "sparkles")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(isSelected ? .white : KotoDesignTokens.accentColor)
         }
         .frame(width: 34, height: 34)
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .shadow(color: Color.black.opacity(0.08), radius: 3, y: 1)
     }
 
     // MARK: - Single-Row Search + Icon-Only New Session Button (ade-search-row)
@@ -172,7 +215,7 @@ struct KotoSidebarView: View {
 
             KotoSidebarIconButton(
                 systemImage: "square.and.pencil",
-                isActive: model.isComposingNewSession,
+                isActive: !model.isMindViewActive && model.isComposingNewSession,
                 helpText: "新建对话"
             ) {
                 model.beginNewSession()
@@ -244,7 +287,7 @@ struct KotoSidebarView: View {
     private func sessionRows(for sessions: [KotoCodingSession]) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             ForEach(sessions, id: \.sessionId) { session in
-                let isSelected = !model.isComposingNewSession && model.selectedSessionId == session.sessionId
+                let isSelected = !model.isMindViewActive && !model.isComposingNewSession && model.selectedSessionId == session.sessionId
                 let projectName = model.store.projectsById[session.projectId]?.name ?? "未命名 Project"
                 let isLocal = model.store.isLocalMachine(session.machineId)
                     || (model.store.localMachineId == nil && model.store.machine == nil && !model.store.isHubConfigured)
@@ -374,7 +417,12 @@ struct KotoSidebarView: View {
     // MARK: - Minimal Bottom Utility Bar
 
     private var bottomUtilityBar: some View {
-        HStack(spacing: 4) {
+        let machineInfo = KotoMachineConnectionBadge.summary(
+            for: model.store.connectionState,
+            machineName: model.store.machine?.name
+        )
+
+        return HStack(spacing: 4) {
             KotoSidebarIconButton(
                 systemImage: "folder.badge.plus",
                 isDisabled: model.store.isLocalMachineReadOnly,
@@ -384,6 +432,18 @@ struct KotoSidebarView: View {
             ) {
                 model.presentRegisterProjectPicker()
             }
+
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(machineInfo.color)
+                    .frame(width: 6, height: 6)
+                Text(machineInfo.title)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 4)
+            .help("\(machineInfo.title) · \(machineInfo.stateLabel)")
 
             Spacer(minLength: 0)
 

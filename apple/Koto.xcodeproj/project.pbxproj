@@ -23,6 +23,11 @@
 		10000001000000000000003D /* KotoProjectInfoPopoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000001000000000000003D /* KotoProjectInfoPopoverView.swift */; };
 		10000001000000000000003E /* KotoSettingsModalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000001000000000000003E /* KotoSettingsModalView.swift */; };
 		10000001000000000000003F /* KotoOnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000001000000000000003F /* KotoOnboardingView.swift */; };
+		100000010000000000000050 /* KotoMacWorkbenchModel+Mind.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000050 /* KotoMacWorkbenchModel+Mind.swift */; };
+		100000010000000000000051 /* KotoMindComposerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000051 /* KotoMindComposerView.swift */; };
+		100000010000000000000052 /* KotoMindCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000052 /* KotoMindCanvasView.swift */; };
+		100000010000000000000053 /* KotoMindDrawerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000053 /* KotoMindDrawerView.swift */; };
+		100000010000000000000054 /* KotoKanbanBoardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000054 /* KotoKanbanBoardView.swift */; };
 		100000010000000000000041 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000041 /* Assets.xcassets */; };
 		100000010000000000000002 /* KotoIOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000002 /* KotoIOSApp.swift */; };
 		100000010000000000000042 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000042 /* Assets.xcassets */; };
@@ -54,6 +59,11 @@
 		20000001000000000000003D /* KotoProjectInfoPopoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoProjectInfoPopoverView.swift; sourceTree = "<group>"; };
 		20000001000000000000003E /* KotoSettingsModalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoSettingsModalView.swift; sourceTree = "<group>"; };
 		20000001000000000000003F /* KotoOnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoOnboardingView.swift; sourceTree = "<group>"; };
+		200000010000000000000050 /* KotoMacWorkbenchModel+Mind.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KotoMacWorkbenchModel+Mind.swift"; sourceTree = "<group>"; };
+		200000010000000000000051 /* KotoMindComposerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoMindComposerView.swift; sourceTree = "<group>"; };
+		200000010000000000000052 /* KotoMindCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoMindCanvasView.swift; sourceTree = "<group>"; };
+		200000010000000000000053 /* KotoMindDrawerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoMindDrawerView.swift; sourceTree = "<group>"; };
+		200000010000000000000054 /* KotoKanbanBoardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoKanbanBoardView.swift; sourceTree = "<group>"; };
 		200000010000000000000041 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		200000010000000000000002 /* KotoIOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoIOSApp.swift; sourceTree = "<group>"; };
 		200000010000000000000042 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -124,6 +134,11 @@
 				20000001000000000000003D /* KotoProjectInfoPopoverView.swift */,
 				20000001000000000000003E /* KotoSettingsModalView.swift */,
 				20000001000000000000003F /* KotoOnboardingView.swift */,
+				200000010000000000000050 /* KotoMacWorkbenchModel+Mind.swift */,
+				200000010000000000000051 /* KotoMindComposerView.swift */,
+				200000010000000000000052 /* KotoMindCanvasView.swift */,
+				200000010000000000000053 /* KotoMindDrawerView.swift */,
+				200000010000000000000054 /* KotoKanbanBoardView.swift */,
 				200000010000000000000041 /* Assets.xcassets */,
 			);
 			path = KotoMac;
@@ -273,6 +288,11 @@
 				10000001000000000000003D /* KotoProjectInfoPopoverView.swift in Sources */,
 				10000001000000000000003E /* KotoSettingsModalView.swift in Sources */,
 				10000001000000000000003F /* KotoOnboardingView.swift in Sources */,
+				100000010000000000000050 /* KotoMacWorkbenchModel+Mind.swift in Sources */,
+				100000010000000000000051 /* KotoMindComposerView.swift in Sources */,
+				100000010000000000000052 /* KotoMindCanvasView.swift in Sources */,
+				100000010000000000000053 /* KotoMindDrawerView.swift in Sources */,
+				100000010000000000000054 /* KotoKanbanBoardView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
