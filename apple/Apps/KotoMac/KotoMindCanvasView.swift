@@ -4,7 +4,7 @@ import KotoDesign
 import KotoProtocol
 import SwiftUI
 
-/// High-whitespace solid opaque Mind conversation canvas for KotoMac.
+/// High-whitespace solid opaque Mind Session canvas for KotoMac.
 /// Strictly obeys docs/spec/koto-v1.md §5.3:
 /// - Content canvas & message rows remain 100% solid opaque (never blurred/glass).
 /// - Strong Liquid Glass is reserved ONLY for the top centered Mind capsule and bottom floating composer shell.
@@ -15,7 +15,6 @@ struct KotoMindCanvasView: View {
     @State private var scrollFollowState = KotoStreamScrollFollowState()
     @State private var isUserScrollDragging = false
     @State private var scrollToBottomRequestToken = 0
-    @State private var isSessionSwitcherPresented = false
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -26,7 +25,7 @@ struct KotoMindCanvasView: View {
                 if !model.store.isHubConfigured && model.store.mindSessions.isEmpty {
                     hubUnpairedSetupView
                 } else {
-                    mindConversationBody
+                    mindSessionBody
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -93,228 +92,70 @@ struct KotoMindCanvasView: View {
         let sessionTitle = model.activeMindSession?.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasSessionTitle = sessionTitle != nil && !(sessionTitle?.isEmpty ?? true)
 
-        return KotoFloatingGlassGroup(spacing: 8) {
-            HStack(spacing: 8) {
-                // Primary centered Mind name capsule: click toggles right Mind drawer
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        model.toggleMindDrawer()
-                    }
-                } label: {
-                    HStack(spacing: 8) {
-                        ZStack {
-                            Circle()
-                                .fill(KotoDesignTokens.accentColor.opacity(0.14))
-                                .frame(width: 22, height: 22)
-                            Image(systemName: "sparkles")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(KotoDesignTokens.accentColor)
-                        }
-
-                        Text("Mind")
-                            .font(KotoDesignTokens.Typography.headerCapsuleTitle)
-                            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-
-                        if hasSessionTitle, let title = sessionTitle {
-                            Text("·")
-                                .font(KotoDesignTokens.Typography.headerCapsuleSubtitle)
-                                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                            Text(title)
-                                .font(KotoDesignTokens.Typography.headerCapsuleSubtitle)
-                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                .frame(maxWidth: 220, alignment: .leading)
-                        }
-
-                        Circle()
-                            .fill(anchor.hubStatusTint)
-                            .frame(width: 6, height: 6)
-
-                        if anchor.reviewPendingTaskCount > 0 {
-                            Text("\(anchor.reviewPendingTaskCount)")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(
-                                    Capsule()
-                                        .fill(KotoDesignTokens.Colors.statusAttention.opacity(0.14))
-                                )
-                        }
-
-                        Image(systemName: model.isMindDrawerOpen ? "sidebar.right" : "chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(
-                                model.isMindDrawerOpen
-                                    ? KotoDesignTokens.accentColor
-                                    : KotoDesignTokens.Colors.textTertiary
-                            )
-                    }
-                    .padding(.horizontal, 14)
-                    .frame(height: Self.topbarCapsuleHeight)
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .kotoFloatingControlGlass(interactive: true)
-                .kotoPointerCursor()
-                .help(model.isMindDrawerOpen ? "收起右侧 Mind 抽屉" : "打开右侧 Mind 信息、Machine 态势与 Task 看板抽屉")
-
-                if model.store.isHubConnected || !model.store.mindSessions.isEmpty {
-                    Button {
-                        isSessionSwitcherPresented.toggle()
-                    } label: {
-                        Image(systemName: "bubble.left.and.text.bubble.right")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(
-                                isSessionSwitcherPresented
-                                    ? KotoDesignTokens.accentColor
-                                    : KotoDesignTokens.Colors.textSecondary
-                            )
-                            .frame(width: Self.topbarCapsuleHeight, height: Self.topbarCapsuleHeight)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .kotoFloatingControlGlass(interactive: true)
-                    .kotoPointerCursor()
-                    .help("切换、新建、重命名或删除 Mind Session")
-                    .popover(isPresented: $isSessionSwitcherPresented, arrowEdge: .bottom) {
-                        mindSessionSwitcherPopover
-                    }
-                }
+        return Button {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                model.toggleMindDrawer()
             }
-        }
-        .frame(maxWidth: .infinity, alignment: .center)
-    }
-
-    private var mindSessionSwitcherPopover: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        } label: {
             HStack(spacing: 8) {
-                Text("Mind Sessions")
-                    .font(.system(size: 12.5, weight: .semibold))
+                ZStack {
+                    Circle()
+                        .fill(KotoDesignTokens.accentColor.opacity(0.14))
+                        .frame(width: 22, height: 22)
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(KotoDesignTokens.accentColor)
+                }
+
+                Text("Mind")
+                    .font(KotoDesignTokens.Typography.headerCapsuleTitle)
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                Spacer(minLength: 0)
-                Button {
-                    isSessionSwitcherPresented = false
-                    model.createNewMindSession()
-                } label: {
-                    Label("新建", systemImage: "plus")
-                        .font(.system(size: 11.5, weight: .medium))
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(KotoDesignTokens.accentColor)
-                .controlSize(.small)
-                .disabled(!model.store.isHubConnected || model.isMutatingMindSession)
-                .kotoPointerCursor(model.store.isHubConnected)
-            }
 
-            if model.store.mindSessions.isEmpty {
-                Text("暂无 Mind Session，直接发送消息或点击新建即可开始。")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                    .padding(.vertical, 8)
-            } else {
-                ScrollView(.vertical) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        ForEach(model.store.mindSessions, id: \.sessionId) { session in
-                            mindSessionSwitcherRow(session)
-                        }
-                    }
-                }
-                .frame(maxHeight: 280)
-            }
-        }
-        .padding(12)
-        .frame(width: 310)
-    }
-
-    private func mindSessionSwitcherRow(_ session: KotoMindSession) -> some View {
-        let isSelected = model.activeMindSessionId == session.sessionId
-        let isRenaming = model.renamingMindSessionId == session.sessionId
-
-        return HStack(spacing: 6) {
-            if isRenaming {
-                TextField("输入新名称", text: $model.mindRenameDraftTitle)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12))
-                    .onSubmit {
-                        model.commitRenameMindSession(sessionId: session.sessionId)
-                    }
-                Button("保存") {
-                    model.commitRenameMindSession(sessionId: session.sessionId)
-                }
-                .buttonStyle(.borderless)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(KotoDesignTokens.accentColor)
-            } else {
-                Button {
-                    model.selectMindSession(session.sessionId)
-                    isSessionSwitcherPresented = false
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 5) {
-                            if session.status == .unknownTurn {
-                                Circle()
-                                    .fill(KotoDesignTokens.Colors.statusAttention)
-                                    .frame(width: 6, height: 6)
-                            } else if session.status == .running {
-                                Circle()
-                                    .fill(KotoDesignTokens.Colors.statusRunning)
-                                    .frame(width: 6, height: 6)
-                            }
-                            Text(session.title.isEmpty ? "未命名 Mind Session" : session.title)
-                                .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                                .lineLimit(1)
-                        }
-                        HStack(spacing: 6) {
-                            Text("\(session.messageCount) 条消息")
-                            Text("·")
-                            Text(KotoRelativeTimeFormatter.format(isoTimestamp: session.updatedAt))
-                        }
-                        .font(.system(size: 10.5))
+                if hasSessionTitle, let title = sessionTitle {
+                    Text("·")
+                        .font(KotoDesignTokens.Typography.headerCapsuleSubtitle)
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+                    Text(title)
+                        .font(KotoDesignTokens.Typography.headerCapsuleSubtitle)
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: 220, alignment: .leading)
                 }
-                .buttonStyle(.plain)
-                .kotoPointerCursor()
 
-                if model.store.isHubConnected {
-                    Button {
-                        model.beginRenameMindSession(session)
-                    } label: {
-                        Image(systemName: "pencil")
-                            .font(.system(size: 11))
-                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                            .frame(width: 22, height: 22)
-                    }
-                    .buttonStyle(.plain)
-                    .kotoPointerCursor()
-                    .help("重命名")
+                Circle()
+                    .fill(anchor.hubStatusTint)
+                    .frame(width: 6, height: 6)
 
-                    Button {
-                        isSessionSwitcherPresented = false
-                        model.requestDeleteMindSession(session)
-                    } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 11))
-                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                            .frame(width: 22, height: 22)
-                    }
-                    .buttonStyle(.plain)
-                    .kotoPointerCursor()
-                    .help("删除")
+                if anchor.reviewPendingTaskCount > 0 {
+                    Text("\(anchor.reviewPendingTaskCount)")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(
+                            Capsule()
+                                .fill(KotoDesignTokens.Colors.statusAttention.opacity(0.14))
+                        )
                 }
+
+                Image(systemName: model.isMindDrawerOpen ? "sidebar.right" : "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(
+                        model.isMindDrawerOpen
+                            ? KotoDesignTokens.accentColor
+                            : KotoDesignTokens.Colors.textTertiary
+                    )
             }
+            .padding(.horizontal, 14)
+            .frame(height: Self.topbarCapsuleHeight)
+            .contentShape(Capsule())
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                .fill(isSelected ? KotoDesignTokens.Colors.surfaceSelected : Color.clear)
-        )
+        .buttonStyle(.plain)
+        .kotoFloatingControlGlass(interactive: true)
+        .kotoPointerCursor()
+        .help(model.isMindDrawerOpen ? "收起右侧 Mind 抽屉" : "打开右侧 Mind 抽屉（管理 Mind Sessions、配置、Machine 态势与 Task 看板）")
+        .frame(maxWidth: .infinity, alignment: .center)
     }
 
     // MARK: - Calm Unpaired / Offline Setup Prompt
@@ -358,9 +199,9 @@ struct KotoMindCanvasView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: - Conversation Timeline (Solid High-Whitespace Stream)
+    // MARK: - Session Timeline (Solid High-Whitespace Stream)
 
-    private var mindConversationBody: some View {
+    private var mindSessionBody: some View {
         let detail = model.activeMindSessionDetail
         let entries = detail?.transcript ?? []
         let activeDraft = detail?.activeDraft
@@ -595,7 +436,7 @@ struct KotoMindCanvasView: View {
             )
 
         case .assistantMessage(let text, let reasoning, _):
-            KotoMindAssistantMessageRow(
+            KotoMindReplyRow(
                 text: text,
                 reasoning: reasoning,
                 resolveChip: { uri in
@@ -618,10 +459,15 @@ struct KotoMindCanvasView: View {
 
         case .systemMessage(let text):
             if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text(text)
-                    .font(KotoDesignTokens.Typography.caption)
-                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                    .padding(.vertical, 2)
+                KotoMindSystemMessageRow(
+                    text: text,
+                    resolveChip: { uri in
+                        model.resolveReferenceChip(uri: uri)
+                    },
+                    onTapReference: { uri in
+                        model.navigateToContextReference(uri: uri)
+                    }
+                )
             }
         }
     }
@@ -807,7 +653,7 @@ private struct KotoMindUserMessageRow: View {
     }
 }
 
-private struct KotoMindAssistantMessageRow: View {
+private struct KotoMindReplyRow: View {
     let text: String
     let reasoning: String?
     let resolveChip: (String) -> KotoMindReferenceChipPresentation
@@ -866,5 +712,38 @@ private struct KotoMindAssistantMessageRow: View {
                 isHovered = hovering
             }
         }
+    }
+}
+
+private struct KotoMindSystemMessageRow: View {
+    let text: String
+    let resolveChip: (String) -> KotoMindReferenceChipPresentation
+    let onTapReference: (String) -> Void
+
+    private var inlineChips: [KotoMindReferenceChipPresentation] {
+        KotoMindReferenceParser.extractReferenceURIs(from: text).map { resolveChip($0) }
+    }
+
+    var body: some View {
+        let chips = inlineChips
+
+        VStack(alignment: .leading, spacing: 6) {
+            Text(text)
+                .font(KotoDesignTokens.Typography.caption)
+                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                .textSelection(.enabled)
+
+            if !chips.isEmpty {
+                KotoFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+                    ForEach(chips) { chip in
+                        KotoMindReferenceChipButton(presentation: chip) {
+                            onTapReference(chip.canonicalURI)
+                        }
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 2)
     }
 }

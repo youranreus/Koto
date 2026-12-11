@@ -145,6 +145,7 @@ private func makeMindSettings(
     apiKeyConfigured: Bool = true,
     apiKeyMasked: String? = "sk-a****1111",
     apiKeySource: KotoMindSettingSource = .user,
+    providerKeys: [KotoMindProviderApiKeyStatus] = [],
     soulMarkdown: String = "# Mind Soul"
 ) -> KotoMindSettings {
     KotoMindSettings(
@@ -154,7 +155,7 @@ private func makeMindSettings(
         apiKeyConfigured: apiKeyConfigured,
         apiKeyMasked: apiKeyMasked,
         apiKeySource: apiKeySource,
-        providerKeys: [],
+        providerKeys: providerKeys,
         soulMarkdown: soulMarkdown,
         managedProfile: "koto-primary",
         managedLockedKeys: [
@@ -637,4 +638,116 @@ private func makeMindSettings(
     )
     #expect(clearKey?.apiKey == "")
     #expect(clearKey?.apiKeyProvider == "anthropic")
+}
+
+@Test func mindSettingsAllowsResettingReasoningEffortToDefaultEmptyString() {
+    let currentHigh = makeMindSettings(
+        model: "claude-sonnet-4-6",
+        provider: "anthropic",
+        reasoningEffort: "high",
+        soulMarkdown: "# Mind Soul"
+    )
+
+    let resetParams = KotoMindSettingsPresentation.buildUpdateParams(
+        current: currentHigh,
+        model: "claude-sonnet-4-6",
+        provider: "anthropic",
+        reasoningEffort: "",
+        newApiKeyDraft: "",
+        shouldClearApiKey: false,
+        soulMarkdown: "# Mind Soul"
+    )
+    #expect(resetParams != nil)
+    #expect(resetParams?.reasoningEffort == "")
+    #expect(resetParams?.model == nil)
+    #expect(resetParams?.provider == nil)
+    #expect(resetParams?.apiKey == nil)
+    #expect(resetParams?.soulMarkdown == nil)
+
+    // When reasoningEffort is already unset (nil), selecting "" is a no-op
+    let currentDefault = makeMindSettings(
+        model: "claude-sonnet-4-6",
+        provider: "anthropic",
+        reasoningEffort: nil,
+        soulMarkdown: "# Mind Soul"
+    )
+    let noOpDefault = KotoMindSettingsPresentation.buildUpdateParams(
+        current: currentDefault,
+        model: "claude-sonnet-4-6",
+        provider: "anthropic",
+        reasoningEffort: "",
+        newApiKeyDraft: "",
+        shouldClearApiKey: false,
+        soulMarkdown: "# Mind Soul"
+    )
+    #expect(noOpDefault == nil)
+}
+
+@Test func mindSettingsApiKeyStatusMatchesEditedProviderDraft() {
+    let settings = makeMindSettings(
+        provider: "anthropic",
+        apiKeyConfigured: true,
+        apiKeyMasked: "sk-a****1111",
+        apiKeySource: .user,
+        providerKeys: [
+            KotoMindProviderApiKeyStatus(
+                provider: "anthropic",
+                configured: true,
+                maskedKey: "sk-a****1111",
+                source: .user
+            ),
+            KotoMindProviderApiKeyStatus(
+                provider: "openai",
+                configured: true,
+                maskedKey: "sk-o****2222",
+                source: .envSeed
+            ),
+        ]
+    )
+
+    let anthropicStatus = KotoMindSettingsPresentation.apiKeyStatus(
+        forProviderDraft: "anthropic",
+        in: settings
+    )
+    #expect(anthropicStatus.configured == true)
+    #expect(anthropicStatus.maskedKey == "sk-a****1111")
+    #expect(anthropicStatus.source == .user)
+
+    let openaiStatus = KotoMindSettingsPresentation.apiKeyStatus(
+        forProviderDraft: "OpenAI",
+        in: settings
+    )
+    #expect(openaiStatus.configured == true)
+    #expect(openaiStatus.maskedKey == "sk-o****2222")
+    #expect(openaiStatus.source == .envSeed)
+    #expect(openaiStatus.summaryText.contains("sk-o****2222"))
+
+    let unconfiguredStatus = KotoMindSettingsPresentation.apiKeyStatus(
+        forProviderDraft: "deepseek",
+        in: settings
+    )
+    #expect(unconfiguredStatus.configured == false)
+    #expect(unconfiguredStatus.maskedKey == nil)
+    #expect(unconfiguredStatus.source == .unset)
+    #expect(unconfiguredStatus.summaryText == "未配置")
+}
+
+@Test func kanbanScheduleISO8601FormattingAndParsingRoundTrips() {
+    let parsedStandard = KotoKanbanTaskStatusPresentation.parseISO8601("2026-04-12T09:30:00Z")
+    #expect(parsedStandard != nil)
+    if let parsedStandard {
+        #expect(KotoKanbanTaskStatusPresentation.formatISO8601Until(parsedStandard) == "2026-04-12T09:30:00Z")
+    }
+
+    let parsedFractional = KotoKanbanTaskStatusPresentation.parseISO8601("2026-04-12T09:30:00.456Z")
+    #expect(parsedFractional != nil)
+
+    #expect(KotoKanbanTaskStatusPresentation.parseISO8601(nil) == nil)
+    #expect(KotoKanbanTaskStatusPresentation.parseISO8601("not-a-date") == nil)
+
+    let summary = KotoKanbanTaskStatusPresentation.formatScheduledSummary(isoTimestamp: "2026-04-12T09:30:00Z")
+    #expect(summary != nil)
+    #expect(summary?.count == 11) // "MM-dd HH:mm"
+    #expect(KotoKanbanTaskStatusPresentation.formatScheduledSummary(isoTimestamp: "invalid") == "invalid")
+    #expect(KotoKanbanTaskStatusPresentation.formatScheduledSummary(isoTimestamp: nil) == nil)
 }

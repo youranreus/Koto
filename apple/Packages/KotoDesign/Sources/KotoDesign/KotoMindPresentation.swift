@@ -5,7 +5,7 @@ import SwiftUI
 
 // MARK: - Mind Sidebar Hero Anchor Presentation
 
-/// Pure presentation state for the top Mind anchor card in the sidebar.
+/// Pure presentation state for the top Mind anchor entry in the sidebar.
 /// Displays Hub connection state, review-pending Task count, and a reserved M4
 /// Dispatch Proposal badge slot (0 in M3, cleanly rendered only when > 0).
 public struct KotoMindAnchorPresentation: Sendable, Equatable {
@@ -171,6 +171,11 @@ public enum KotoMindReferenceParser: Sendable {
     public static let maxReferencesPerMessage: Int = 20
     public static let maxPinsPerSession: Int = 20
 
+    private static let inlineReferenceRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"@?koto://[A-Za-z0-9._~/%-]+"#,
+        options: [.caseInsensitive]
+    )
+
     public static func symbolName(for kind: KotoMindContextReferenceKind) -> String {
         switch kind {
         case .session: return "bubble.left.and.text.bubble.right"
@@ -193,10 +198,7 @@ public enum KotoMindReferenceParser: Sendable {
 
     public static func extractReferenceURIs(from text: String) -> [String] {
         guard !text.isEmpty else { return [] }
-        guard let regex = try? NSRegularExpression(
-            pattern: #"@?koto://[A-Za-z0-9._~/%-]+"#,
-            options: [.caseInsensitive]
-        ) else {
+        guard let regex = Self.inlineReferenceRegex else {
             return KotoURIParser.extractInlineContextReferenceURIs(from: text)
         }
         let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
@@ -1081,25 +1083,31 @@ public enum KotoKanbanTaskStatusPresentation: Sendable {
         }
     }
 
+    private static let iso8601StandardStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
+    private static let iso8601FractionalStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    private static let scheduledSummaryFormatStyle = Date.VerbatimFormatStyle(
+        format: "\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
+        locale: Locale(identifier: "zh_CN"),
+        timeZone: .autoupdatingCurrent,
+        calendar: Calendar(identifier: .gregorian)
+    )
+
     public static func formatISO8601Until(_ date: Date) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter.string(from: date)
+        Self.iso8601StandardStyle.format(date)
+    }
+
+    public static func parseISO8601(_ isoTimestamp: String?) -> Date? {
+        guard let isoTimestamp, !isoTimestamp.isEmpty else { return nil }
+        return (try? Self.iso8601FractionalStyle.parse(isoTimestamp))
+            ?? (try? Self.iso8601StandardStyle.parse(isoTimestamp))
     }
 
     public static func formatScheduledSummary(isoTimestamp: String?) -> String? {
         guard let isoTimestamp, !isoTimestamp.isEmpty else { return nil }
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let standard = ISO8601DateFormatter()
-        standard.formatOptions = [.withInternetDateTime]
-        guard let date = fractional.date(from: isoTimestamp) ?? standard.date(from: isoTimestamp) else {
+        guard let date = parseISO8601(isoTimestamp) else {
             return isoTimestamp
         }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "MM-dd HH:mm"
-        return formatter.string(from: date)
+        return Self.scheduledSummaryFormatStyle.format(date)
     }
 }
 
@@ -1362,6 +1370,31 @@ public enum KotoMindMachinePosturePresentation: Sendable {
     }
 }
 
+public struct KotoMindProviderApiKeyDisplayStatus: Sendable, Equatable {
+    public let provider: String
+    public let configured: Bool
+    public let maskedKey: String?
+    public let source: KotoMindSettingSource
+
+    public var summaryText: String {
+        configured
+            ? "\(maskedKey ?? "已配置") · \(KotoMindSettingsPresentation.apiKeySourceLabel(for: source))"
+            : "未配置"
+    }
+
+    public init(
+        provider: String,
+        configured: Bool,
+        maskedKey: String?,
+        source: KotoMindSettingSource
+    ) {
+        self.provider = provider
+        self.configured = configured
+        self.maskedKey = maskedKey
+        self.source = source
+    }
+}
+
 public enum KotoMindSettingsPresentation: Sendable {
     public static let commonProviders: [String] = [
         "anthropic",
@@ -1417,9 +1450,49 @@ public enum KotoMindSettingsPresentation: Sendable {
         return key
     }
 
+    /// Resolves the masked API key status for the provider currently edited in the settings form.
+    /// Searches `settings.providerKeys` case-insensitively first, and falls back to the saved
+    /// primary provider status only when the edited provider matches `settings.provider` (or is empty).
+    public static func apiKeyStatus(
+        forProviderDraft providerDraft: String,
+        in settings: KotoMindSettings
+    ) -> KotoMindProviderApiKeyDisplayStatus {
+        let trimmedDraft = providerDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetProvider = trimmedDraft.isEmpty ? settings.provider : trimmedDraft
+        let normalizedTarget = targetProvider.lowercased()
+
+        if let matched = settings.providerKeys.first(where: {
+            $0.provider.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalizedTarget
+        }) {
+            return KotoMindProviderApiKeyDisplayStatus(
+                provider: matched.provider,
+                configured: matched.configured,
+                maskedKey: matched.maskedKey,
+                source: matched.source
+            )
+        }
+
+        if normalizedTarget == settings.provider.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            return KotoMindProviderApiKeyDisplayStatus(
+                provider: settings.provider,
+                configured: settings.apiKeyConfigured,
+                maskedKey: settings.apiKeyMasked,
+                source: settings.apiKeySource
+            )
+        }
+
+        return KotoMindProviderApiKeyDisplayStatus(
+            provider: targetProvider,
+            configured: false,
+            maskedKey: nil,
+            source: .unset
+        )
+    }
+
     /// Computes a minimal `KotoMindSettingsUpdateParams` diff.
     /// Guarantees masked keys from read responses are NEVER echoed back as plaintext updates,
-    /// and supports explicit clearing by sending `apiKey: ""`.
+    /// supports explicit API key clearing (`apiKey: ""`), and supports resetting `reasoningEffort`
+    /// back to default (`reasoningEffort: ""`).
     public static func buildUpdateParams(
         current: KotoMindSettings?,
         model: String,
@@ -1438,7 +1511,7 @@ public enum KotoMindSettingsPresentation: Sendable {
         let nextProvider: String? = (!trimmedProvider.isEmpty && trimmedProvider != current?.provider) ? trimmedProvider : nil
 
         let currentEffort = current?.reasoningEffort?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let nextEffort: String? = (trimmedEffort != currentEffort && !trimmedEffort.isEmpty) ? trimmedEffort : nil
+        let nextEffort: String? = (trimmedEffort != currentEffort) ? trimmedEffort : nil
 
         let nextApiKey: String?
         let nextApiKeyProvider: String?

@@ -3,7 +3,7 @@ import KotoDesign
 import KotoProtocol
 import SwiftUI
 
-/// Right Mind drawer anchored beside the Mind conversation canvas.
+/// Right Mind drawer anchored beside the Mind Session canvas.
 /// Uses a calm solid surface with 0.5pt hairline border and flat un-nested sections per docs/spec/koto-v1.md §5.3.
 struct KotoMindDrawerView: View {
     @Bindable var model: KotoMacWorkbenchModel
@@ -411,24 +411,26 @@ struct KotoMindDrawerView: View {
                 }
 
                 // API Key (masked on read, optional replace or explicit clear)
+                let editedProviderKeyStatus = settings.map {
+                    KotoMindSettingsPresentation.apiKeyStatus(
+                        forProviderDraft: model.mindSettingsProviderDraft,
+                        in: $0
+                    )
+                }
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Text("API Key")
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                         Spacer(minLength: 0)
-                        if let settings {
-                            Text(
-                                settings.apiKeyConfigured
-                                    ? "\(settings.apiKeyMasked ?? "已配置") · \(KotoMindSettingsPresentation.apiKeySourceLabel(for: settings.apiKeySource))"
-                                    : "未配置"
-                            )
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(
-                                settings.apiKeyConfigured
-                                    ? KotoDesignTokens.Colors.statusOnline
-                                    : KotoDesignTokens.Colors.textTertiary
-                            )
+                        if let editedProviderKeyStatus {
+                            Text(editedProviderKeyStatus.summaryText)
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(
+                                    editedProviderKeyStatus.configured
+                                        ? KotoDesignTokens.Colors.statusOnline
+                                        : KotoDesignTokens.Colors.textTertiary
+                                )
                         }
                     }
 
@@ -438,7 +440,7 @@ struct KotoMindDrawerView: View {
                             .font(.system(size: 12, design: .monospaced))
                             .disabled(!canEdit)
 
-                        if settings?.apiKeyConfigured == true {
+                        if editedProviderKeyStatus?.configured == true {
                             Button("清除") {
                                 model.clearMindApiKey()
                             }

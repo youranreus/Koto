@@ -111,7 +111,7 @@ struct KotoKanbanDrawerSectionView: View {
 
                                     VStack(alignment: .leading, spacing: 6) {
                                         ForEach(column.tasks, id: \.taskId) { task in
-                                            KotoKanbanTaskCard(
+                                            KotoKanbanTaskTile(
                                                 model: model,
                                                 task: task,
                                                 isCompact: true
@@ -295,7 +295,7 @@ struct KotoKanbanFullscreenBoardView: View {
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(column.tasks, id: \.taskId) { task in
-                            KotoKanbanTaskCard(
+                            KotoKanbanTaskTile(
                                 model: model,
                                 task: task,
                                 isCompact: false
@@ -335,9 +335,9 @@ struct KotoKanbanFullscreenBoardView: View {
     }
 }
 
-// MARK: - Task Card (Shared Between Drawer & Fullscreen 3-Column Board)
+// MARK: - Task Tile (Shared Between Drawer & Fullscreen 3-Column Board)
 
-private struct KotoKanbanTaskCard: View {
+private struct KotoKanbanTaskTile: View {
     @Bindable var model: KotoMacWorkbenchModel
     let task: KotoKanbanTask
     let isCompact: Bool
@@ -583,8 +583,14 @@ private struct KotoKanbanTaskCard: View {
 
 // MARK: - Kanban Sheets Modifier (Create / Detail+Edit+Comments / Schedule / Delete)
 
+private enum KanbanPostDetailDismissAction {
+    case schedule(taskId: String)
+    case delete(KotoKanbanTask)
+}
+
 private struct KotoKanbanSheetsModifier: ViewModifier {
     @Bindable var model: KotoMacWorkbenchModel
+    @State private var pendingPostDetailDismissAction: KanbanPostDetailDismissAction?
 
     func body(content: Content) -> some View {
         content
@@ -595,9 +601,28 @@ private struct KotoKanbanSheetsModifier: ViewModifier {
                 item: Binding(
                     get: { model.editingKanbanTask.map(KanbanTaskSheetItem.init) },
                     set: { if $0 == nil { model.editingKanbanTaskId = nil } }
-                )
+                ),
+                onDismiss: {
+                    guard let action = pendingPostDetailDismissAction else { return }
+                    pendingPostDetailDismissAction = nil
+                    switch action {
+                    case .schedule(let taskId):
+                        model.schedulingKanbanTaskId = taskId
+                    case .delete(let task):
+                        model.pendingKanbanTaskDeletion = task
+                    }
+                }
             ) { item in
-                KotoKanbanTaskDetailSheet(model: model, task: item.task)
+                KotoKanbanTaskDetailSheet(
+                    model: model,
+                    task: item.task,
+                    onRequestSchedule: { taskId in
+                        pendingPostDetailDismissAction = .schedule(taskId: taskId)
+                    },
+                    onRequestDelete: { task in
+                        pendingPostDetailDismissAction = .delete(task)
+                    }
+                )
             }
             .sheet(
                 item: Binding(
@@ -770,6 +795,8 @@ private struct KotoKanbanTaskCreateSheet: View {
 private struct KotoKanbanTaskDetailSheet: View {
     @Bindable var model: KotoMacWorkbenchModel
     let task: KotoKanbanTask
+    let onRequestSchedule: (String) -> Void
+    let onRequestDelete: (KotoKanbanTask) -> Void
     @Environment(\.dismiss) private var dismiss
 
     @State private var title: String
@@ -779,9 +806,16 @@ private struct KotoKanbanTaskDetailSheet: View {
     @State private var labelsInput: String
     @State private var newCommentBody: String = ""
 
-    init(model: KotoMacWorkbenchModel, task: KotoKanbanTask) {
+    init(
+        model: KotoMacWorkbenchModel,
+        task: KotoKanbanTask,
+        onRequestSchedule: @escaping (String) -> Void,
+        onRequestDelete: @escaping (KotoKanbanTask) -> Void
+    ) {
         self.model = model
         self.task = task
+        self.onRequestSchedule = onRequestSchedule
+        self.onRequestDelete = onRequestDelete
         _title = State(initialValue: task.title)
         _description = State(initialValue: task.description)
         _status = State(initialValue: task.status)
@@ -899,8 +933,8 @@ private struct KotoKanbanTaskDetailSheet: View {
                                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                             HStack(spacing: 6) {
                                 Button {
+                                    onRequestSchedule(current.taskId)
                                     dismiss()
-                                    model.schedulingKanbanTaskId = current.taskId
                                 } label: {
                                     Label(
                                         KotoKanbanTaskStatusPresentation.formatScheduledSummary(isoTimestamp: current.scheduledUntil) ?? "设置定时",
@@ -996,8 +1030,8 @@ private struct KotoKanbanTaskDetailSheet: View {
 
             HStack {
                 Button(role: .destructive) {
+                    onRequestDelete(current)
                     dismiss()
-                    model.pendingKanbanTaskDeletion = current
                 } label: {
                     Label("删除", systemImage: "trash")
                 }
@@ -1047,11 +1081,20 @@ private struct KotoKanbanTaskScheduleSheet: View {
     let task: KotoKanbanTask
     @Environment(\.dismiss) private var dismiss
 
-    @State private var untilDate: Date = Date().addingTimeInterval(3600)
-    @State private var reason: String = ""
+    @State private var untilDate: Date
+    @State private var reason: String
+
+    init(model: KotoMacWorkbenchModel, task: KotoKanbanTask) {
+        self.model = model
+        self.task = task
+        let existingDate = KotoKanbanTaskStatusPresentation.parseISO8601(task.scheduledUntil)
+        _untilDate = State(initialValue: existingDate ?? Date().addingTimeInterval(3600))
+        _reason = State(initialValue: task.scheduleReason ?? "")
+    }
 
     var body: some View {
         let isBusy = model.inFlightKanbanTaskIds.contains(task.taskId)
+        let minimumSelectableDate = min(Date(), untilDate)
 
         VStack(alignment: .leading, spacing: 14) {
             Text("定时挂起 Task")
@@ -1081,7 +1124,7 @@ private struct KotoKanbanTaskScheduleSheet: View {
             DatePicker(
                 "唤醒时间",
                 selection: $untilDate,
-                in: Date()...,
+                in: minimumSelectableDate...,
                 displayedComponents: [.date, .hourAndMinute]
             )
             .datePickerStyle(.field)

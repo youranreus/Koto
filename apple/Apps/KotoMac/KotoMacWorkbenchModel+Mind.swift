@@ -172,9 +172,6 @@ extension KotoMacWorkbenchModel {
 
         if store.isHubConnected {
             refreshMindWorkbenchState()
-            if let sessionId = activeMindSessionId {
-                openMindSessionAndSubscribe(sessionId)
-            }
         }
     }
 
@@ -231,19 +228,30 @@ extension KotoMacWorkbenchModel {
 
     func refreshMindWorkbenchState() {
         guard store.isHubConnected else { return }
-        Task {
-            _ = try? await store.refreshMindSessions()
-            if selectedMindSessionId == nil || store.mindSessionsById[selectedMindSessionId ?? ""] == nil {
-                if let first = store.mindSessions.first {
-                    selectedMindSessionId = first.sessionId
-                    _ = try? await store.openMindSession(first.sessionId)
+        let requestedSessionIdBeforeRefresh = selectedMindSessionId
+        mindWorkbenchRefreshTask?.cancel()
+        mindWorkbenchRefreshTask = Task { [weak self] in
+            guard let self else { return }
+            _ = try? await self.store.refreshMindSessions()
+            guard !Task.isCancelled else { return }
+
+            if self.selectedMindSessionId == nil || self.store.mindSessionsById[self.selectedMindSessionId ?? ""] == nil {
+                if let first = self.store.mindSessions.first {
+                    self.selectedMindSessionId = first.sessionId
+                    self.openMindSessionSerialized(first.sessionId)
                 }
-            } else if let currentId = selectedMindSessionId {
-                _ = try? await store.openMindSession(currentId)
+            } else if let currentId = self.selectedMindSessionId,
+                      currentId == requestedSessionIdBeforeRefresh {
+                self.openMindSessionSerialized(currentId)
             }
-            _ = try? await store.refreshKanbanBoard(includeDone: true)
-            if let result = try? await store.fetchMindSettings(includeProviderKeys: true), !hasLoadedMindSettingsDraft {
-                applyMindSettingsToDrafts(result.settings)
+
+            _ = try? await self.store.refreshKanbanBoard(includeDone: true)
+            guard !Task.isCancelled else { return }
+
+            if let result = try? await self.store.fetchMindSettings(includeProviderKeys: true),
+               !Task.isCancelled,
+               !self.hasLoadedMindSettingsDraft {
+                self.applyMindSettingsToDrafts(result.settings)
             }
         }
     }
@@ -253,6 +261,10 @@ extension KotoMacWorkbenchModel {
     }
 
     func resetMindLocalStateAfterHubUnpair() {
+        mindSessionOpenTask?.cancel()
+        mindSessionOpenTask = nil
+        mindWorkbenchRefreshTask?.cancel()
+        mindWorkbenchRefreshTask = nil
         selectedMindSessionId = nil
         isKanbanFullscreen = false
         focusedKanbanTaskId = nil
@@ -285,24 +297,28 @@ extension KotoMacWorkbenchModel {
         mindMentionQuery = nil
         renamingMindSessionId = nil
 
-        Task {
-            if let previousId, previousId != sessionId {
-                await store.closeMindSession(previousId)
-            }
-            do {
-                _ = try await store.openMindSession(sessionId)
-            } catch {
-                mindInlineErrorMessage = error.localizedDescription
-            }
-        }
+        openMindSessionSerialized(sessionId, closingPreviousId: previousId)
     }
 
-    private func openMindSessionAndSubscribe(_ sessionId: String) {
-        Task {
+    private func openMindSessionSerialized(_ sessionId: String, closingPreviousId previousId: String? = nil) {
+        mindSessionOpenTask?.cancel()
+        mindSessionOpenTask = Task { [weak self] in
+            guard let self else { return }
+            if let previousId, previousId != sessionId {
+                await self.store.closeMindSession(previousId)
+            }
+            guard !Task.isCancelled, self.selectedMindSessionId == sessionId else { return }
             do {
-                _ = try await store.openMindSession(sessionId)
+                _ = try await self.store.openMindSession(sessionId)
+                if Task.isCancelled || self.selectedMindSessionId != sessionId {
+                    if self.selectedMindSessionId != sessionId {
+                        await self.store.closeMindSession(sessionId)
+                    }
+                    return
+                }
             } catch {
-                mindInlineErrorMessage = error.localizedDescription
+                guard !Task.isCancelled, self.selectedMindSessionId == sessionId else { return }
+                self.mindInlineErrorMessage = error.localizedDescription
             }
         }
     }
@@ -316,13 +332,10 @@ extension KotoMacWorkbenchModel {
             defer { isMutatingMindSession = false }
             do {
                 let result = try await store.createMindSession(title: title)
-                if let previousId, previousId != result.session.sessionId {
-                    await store.closeMindSession(previousId)
-                }
                 selectedMindSessionId = result.session.sessionId
                 isMindViewActive = true
                 isKanbanFullscreen = false
-                _ = try? await store.openMindSession(result.session.sessionId)
+                openMindSessionSerialized(result.session.sessionId, closingPreviousId: previousId)
                 showMindFeedback("已新建 Mind Session")
             } catch {
                 mindInlineErrorMessage = "新建 Mind Session 失败：\(error.localizedDescription)"
@@ -397,6 +410,7 @@ extension KotoMacWorkbenchModel {
         let gate = mindComposerGate
         guard gate.canSend else { return }
 
+        let existingSessionId = activeMindSessionId
         let draftKey = activeMindDraftKey
         let stagedRefs = mindStagedReferencesByKey[draftKey] ?? []
         let stagedAttachments = mindPendingAttachmentsByKey[draftKey] ?? []
@@ -414,40 +428,68 @@ extension KotoMacWorkbenchModel {
 
         let attachmentIds = stagedAttachments.isEmpty ? nil : stagedAttachments.map(\.attachmentId)
         let explicitRefs = stagedRefs.isEmpty ? nil : stagedRefs
+        let clientActionId = UUID().uuidString
 
-        // Clear staged items immediately; restore on failure
+        // Clear staged items immediately; restore on failure to the active draft key
         mindStagedReferencesByKey[draftKey] = []
         mindPendingAttachmentsByKey[draftKey] = []
-        if activeMindSessionId == nil {
+        if existingSessionId == nil {
             store.setComposerDraft("", for: draftKey)
         }
 
         Task {
             defer { isMindSubmitting = false }
+            var createdSessionId: String?
+            var targetSessionId: String? = existingSessionId
             do {
-                let targetSessionId: String
-                if let existingId = activeMindSessionId {
-                    targetSessionId = existingId
+                let resolvedSessionId: String
+                if let existingSessionId {
+                    resolvedSessionId = existingSessionId
                 } else {
                     let created = try await store.createMindSession()
-                    targetSessionId = created.session.sessionId
-                    selectedMindSessionId = targetSessionId
-                    _ = try? await store.openMindSession(targetSessionId)
+                    resolvedSessionId = created.session.sessionId
+                    createdSessionId = resolvedSessionId
+                    targetSessionId = resolvedSessionId
+                    selectedMindSessionId = resolvedSessionId
+                    mindSessionOpenTask?.cancel()
+                    _ = try? await store.openMindSession(resolvedSessionId)
                 }
 
                 _ = try await store.sendMindMessage(
-                    sessionId: targetSessionId,
+                    sessionId: resolvedSessionId,
                     text: outboundText,
                     attachmentIds: attachmentIds,
                     references: explicitRefs,
+                    clientActionId: clientActionId,
                     clearDraft: true
                 )
             } catch {
-                if (mindStagedReferencesByKey[draftKey] ?? []).isEmpty {
-                    mindStagedReferencesByKey[draftKey] = stagedRefs
+                let recoveryDraftKey = createdSessionId.map { "mind:\($0)" } ?? draftKey
+                let failedBubbleCapturedText: Bool
+                if let resolvedId = targetSessionId {
+                    let entries = store.mindSessionDetailsById[resolvedId]?.transcript ?? []
+                    failedBubbleCapturedText = entries.contains { entry in
+                        if case .userMessage(_, _, _, let actionId, let deliveryState) = entry.kind,
+                           actionId == clientActionId,
+                           case .failed = deliveryState {
+                            return true
+                        }
+                        return false
+                    }
+                } else {
+                    failedBubbleCapturedText = false
                 }
-                if (mindPendingAttachmentsByKey[draftKey] ?? []).isEmpty {
-                    mindPendingAttachmentsByKey[draftKey] = stagedAttachments
+
+                if !failedBubbleCapturedText {
+                    if store.composerDraft(for: recoveryDraftKey).isEmpty && !rawDraft.isEmpty {
+                        store.setComposerDraft(rawDraft, for: recoveryDraftKey)
+                    }
+                    if (mindStagedReferencesByKey[recoveryDraftKey] ?? []).isEmpty && !stagedRefs.isEmpty {
+                        mindStagedReferencesByKey[recoveryDraftKey] = stagedRefs
+                    }
+                }
+                if (mindPendingAttachmentsByKey[recoveryDraftKey] ?? []).isEmpty && !stagedAttachments.isEmpty {
+                    mindPendingAttachmentsByKey[recoveryDraftKey] = stagedAttachments
                 }
                 mindInlineErrorMessage = "发送消息失败：\(error.localizedDescription)"
             }
@@ -507,7 +549,9 @@ extension KotoMacWorkbenchModel {
                 if result.status == .unknownOutcome {
                     mindUnknownTurnErrorMessage = "Mind 内核仍在恢复中，请稍后重试确认。"
                 } else {
-                    _ = try? await store.openMindSession(unknown.sessionId)
+                    if selectedMindSessionId == unknown.sessionId {
+                        openMindSessionSerialized(unknown.sessionId)
+                    }
                     showMindFeedback("已确认恢复回合状态")
                 }
             } catch {
@@ -663,7 +707,7 @@ extension KotoMacWorkbenchModel {
                     )
                     targetSessionId = created.session.sessionId
                     selectedMindSessionId = targetSessionId
-                    _ = try? await store.openMindSession(targetSessionId)
+                    openMindSessionSerialized(targetSessionId)
                 }
                 showMindFeedback("已固定上下文到当前 Mind Session")
             } catch {
@@ -1196,11 +1240,8 @@ extension KotoMacWorkbenchModel {
                 isKanbanFullscreen = false
                 isMindViewActive = true
                 let previousId = selectedMindSessionId
-                if let previousId, previousId != result.session.sessionId {
-                    await store.closeMindSession(previousId)
-                }
                 selectedMindSessionId = result.session.sessionId
-                _ = try? await store.openMindSession(result.session.sessionId)
+                openMindSessionSerialized(result.session.sessionId, closingPreviousId: previousId)
                 // Stage the bidirectional koto://kanban/<taskId> chip in the Mind composer if not already pinned
                 let taskURI = result.link.taskUri
                 let alreadyPinned = activeMindPinnedFocus.contains(where: { $0.uri == taskURI })

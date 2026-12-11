@@ -248,6 +248,8 @@ final class KotoMacWorkbenchModel {
     var mindInlineErrorMessage: String?
     var mindTransientFeedback: String?
     @ObservationIgnored var mindFeedbackDismissTask: Task<Void, Never>?
+    @ObservationIgnored var mindSessionOpenTask: Task<Void, Never>?
+    @ObservationIgnored var mindWorkbenchRefreshTask: Task<Void, Never>?
     var isResolvingUnknownMindTurn: Bool = false
     var mindUnknownTurnErrorMessage: String?
     var inFlightMindPinURIs: Set<String> = []
