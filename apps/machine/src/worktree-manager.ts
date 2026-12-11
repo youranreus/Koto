@@ -748,18 +748,21 @@ export class WorktreeManager {
         KOTO_WORKTREE_PATH: worktreePath,
         KOTO_WORKTREE_BRANCH: branch,
       };
-      const shell = process.platform === "win32" ? "cmd.exe" : "/bin/sh";
-      const shellArgs = process.platform === "win32" ? ["/c", command] : ["-c", command];
+      const isWindows = process.platform === "win32";
+      const shell = isWindows ? "cmd.exe" : "/bin/sh";
+      const shellArgs = isWindows ? ["/c", command] : ["-c", command];
 
       const child = spawn(shell, shellArgs, {
         cwd: worktreePath,
         env,
         stdio: ["ignore", "pipe", "pipe"],
+        detached: !isWindows,
       });
 
       let output = "";
       let timedOut = false;
       let settled = false;
+      let killTimer: NodeJS.Timeout | undefined;
 
       const appendChunk = (chunk: Buffer) => {
         output = truncateTail(output + chunk.toString("utf8"), MAX_SETUP_OUTPUT_BYTES);
@@ -768,20 +771,43 @@ export class WorktreeManager {
       child.stdout?.on("data", appendChunk);
       child.stderr?.on("data", appendChunk);
 
+      const signalProcessTree = (signal: NodeJS.Signals) => {
+        if (!isWindows && child.pid !== undefined) {
+          try {
+            process.kill(-child.pid, signal);
+            return;
+          } catch (err) {
+            const code = (err as NodeJS.ErrnoException).code;
+            if (code === "ESRCH") {
+              return;
+            }
+          }
+        }
+        try {
+          child.kill(signal);
+        } catch {
+          // Process already exited
+        }
+      };
+
       const timer = setTimeout(() => {
         timedOut = true;
-        child.kill("SIGTERM");
-        setTimeout(() => {
+        signalProcessTree("SIGTERM");
+        killTimer = setTimeout(() => {
           if (!settled) {
-            child.kill("SIGKILL");
+            signalProcessTree("SIGKILL");
           }
-        }, 2_000).unref();
+        }, 2_000);
+        killTimer.unref();
       }, this.setupCommandTimeoutMs);
 
       const finish = (exitCode: number | null) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        if (killTimer !== undefined) {
+          clearTimeout(killTimer);
+        }
         resolvePromise({
           exitCode,
           timedOut,

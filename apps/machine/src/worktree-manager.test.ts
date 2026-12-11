@@ -245,10 +245,12 @@ describe("WorktreeManager on real Git repositories", () => {
       expect(retriedAfterFail.worktree.branch).toBe("feat/setup-fail");
       await manager.removeWorktree({ worktreeId: retriedAfterFail.worktree.worktreeId });
 
-      // Timeout should clean up worktree and newly created branch, then throw timeout error
+      // Timeout should clean up worktree and newly created branch, then throw timeout error.
+      // Use a compound command so shells that exec-optimize a single command still fork a child
+      // process, verifying that the entire process group is terminated on timeout.
       store.updateProject({
         projectId: project.projectId,
-        worktreeSetupCommand: "sleep 5",
+        worktreeSetupCommand: "sleep 5; echo should-not-run",
       });
 
       await expect(
