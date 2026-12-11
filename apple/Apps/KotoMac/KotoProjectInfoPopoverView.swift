@@ -21,31 +21,38 @@ struct KotoProjectInfoPopoverView: View {
     @State private var measuredContentHeight: CGFloat = 0
 
     var body: some View {
-        let clampedHeight = measuredContentHeight > 0
-            ? min(measuredContentHeight, maxHeight)
-            : nil
+        let needsScroll = measuredContentHeight > maxHeight
 
-        ScrollView(.vertical, showsIndicators: false) {
-            panelContent
-                .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self) { proxy in
-                    proxy.size.height
-                } action: { newHeight in
-                    if newHeight > 0 && abs(newHeight - measuredContentHeight) > 0.5 {
-                        measuredContentHeight = newHeight
-                    }
+        Group {
+            if needsScroll {
+                ScrollView(.vertical, showsIndicators: false) {
+                    measuredPanelContent
                 }
+                .frame(height: maxHeight, alignment: .top)
+            } else {
+                measuredPanelContent
+            }
         }
-        .scrollDisabled(measuredContentHeight > 0 && measuredContentHeight <= maxHeight)
-        .frame(width: KotoProjectInfoLayoutPolicy.panelWidth)
-        .frame(height: clampedHeight, alignment: .top)
-        .frame(maxHeight: maxHeight, alignment: .top)
+        .frame(width: KotoProjectInfoLayoutPolicy.panelWidth, alignment: .top)
         .modifier(PanelSurfaceModifier(mode: mode))
         .onChange(of: model.selectedSession?.sessionId) { _, _ in
             isBranchPanelExpanded = false
             isCommitFormExpanded = false
             newBranchName = ""
         }
+    }
+
+    private var measuredPanelContent: some View {
+        panelContent
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.height
+            } action: { newHeight in
+                if newHeight > 0 && abs(newHeight - measuredContentHeight) > 0.5 {
+                    measuredContentHeight = newHeight
+                }
+            }
     }
 
     private var panelContent: some View {

@@ -67,7 +67,7 @@ struct KotoSessionCanvasView: View {
                 }
                 .padding(.top, KotoProjectInfoLayoutPolicy.topHeaderClearance)
                 .padding(.trailing, 16)
-                .transition(.move(edge: .top).combined(with: .opacity))
+                .transition(.opacity)
             }
         }
         .modifier(
@@ -85,7 +85,7 @@ struct KotoSessionCanvasView: View {
         )
         .animation(.easeInOut(duration: 0.2), value: model.store.lastNotice)
         .animation(.easeInOut(duration: 0.2), value: model.settledUndoToast)
-        .animation(.spring(response: 0.26, dampingFraction: 0.86), value: model.isProjectInfoPopoverOpen)
+        .animation(.easeInOut(duration: 0.18), value: model.isProjectInfoPopoverOpen)
         .animation(.easeInOut(duration: 0.2), value: currentInfoMode)
         .onChange(of: model.store.connectionState.isConnected) { wasConnected, isConnected in
             if !wasConnected && isConnected {
