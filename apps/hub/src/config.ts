@@ -1,5 +1,13 @@
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { HUB_DRAIN_TIMEOUT_MS } from "@koto/protocol";
+import {
+  APNS_JWT_REFRESH_INTERVAL_MS,
+  type ApnsEnvironment,
+  apnsEnvironmentSchema,
+  HUB_DRAIN_TIMEOUT_MS,
+} from "@koto/protocol";
+import { DEFAULT_APNS_REQUEST_TIMEOUT_MS } from "./apns/client.ts";
+import { parseApnsPrivateKey } from "./apns/jwt.ts";
 import {
   type EnrollRateLimiterOptions,
   type IpCidrRule,
@@ -14,6 +22,41 @@ export const DEFAULT_HERMES_BIN = "hermes";
 export const DEFAULT_HERMES_HOME = "/data/hermes";
 export const DEFAULT_HERMES_MANAGED_DIR = "/opt/koto/hermes-managed";
 export const DEFAULT_HERMES_GATEWAY_SOCKET_PATH = "/run/koto/gateway.sock";
+export const DEFAULT_APNS_KEY_PATH = "/run/secrets/apns.p8";
+export const DEFAULT_APNS_ENVIRONMENT: ApnsEnvironment = "production";
+
+export interface HubApnsConfigInput {
+  readonly enabled?: boolean;
+  readonly teamId?: string;
+  readonly keyId?: string;
+  readonly bundleId?: string;
+  readonly environment?: ApnsEnvironment;
+  readonly privateKeyPath?: string;
+  readonly privateKeyBase64?: string;
+  readonly privateKeyPem?: string;
+  readonly endpoint?: string;
+  readonly ca?: string | Buffer;
+  readonly rejectUnauthorized?: boolean;
+  readonly jwtRefreshIntervalMs?: number;
+  readonly requestTimeoutMs?: number;
+}
+
+export interface ResolvedHubApnsConfig {
+  readonly enabled: boolean;
+  readonly configured: boolean;
+  readonly disabledReason?: string;
+  readonly teamId?: string;
+  readonly keyId?: string;
+  readonly bundleId?: string;
+  readonly environment: ApnsEnvironment;
+  readonly privateKeyPath?: string;
+  readonly privateKeyPem?: string;
+  readonly endpoint?: string;
+  readonly ca?: string | Buffer;
+  readonly rejectUnauthorized: boolean;
+  readonly jwtRefreshIntervalMs: number;
+  readonly requestTimeoutMs: number;
+}
 
 export interface HubConfigInput {
   readonly dataDir?: string;
@@ -40,6 +83,7 @@ export interface HubConfigInput {
   readonly hermesRestartMaxBackoffMs?: number;
   readonly hermesMaxRestartsInWindow?: number;
   readonly hermesEnv?: Readonly<Record<string, string | undefined>>;
+  readonly apns?: HubApnsConfigInput;
 }
 
 export interface ResolvedHubConfig {
@@ -69,6 +113,187 @@ export interface ResolvedHubConfig {
   readonly hermesRestartMaxBackoffMs?: number;
   readonly hermesMaxRestartsInWindow?: number;
   readonly hermesEnv?: Readonly<Record<string, string | undefined>>;
+  readonly apns: ResolvedHubApnsConfig;
+}
+
+function readTrimmedString(value: string | undefined): string | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+export function resolveApnsConfig(
+  input: HubApnsConfigInput | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): ResolvedHubApnsConfig {
+  const jwtRefreshIntervalMs = input?.jwtRefreshIntervalMs ?? APNS_JWT_REFRESH_INTERVAL_MS;
+  const requestTimeoutMs = input?.requestTimeoutMs ?? DEFAULT_APNS_REQUEST_TIMEOUT_MS;
+  const rejectUnauthorized = input?.rejectUnauthorized ?? true;
+  const baseTransport = {
+    ...(input?.endpoint !== undefined ? { endpoint: input.endpoint } : {}),
+    ...(input?.ca !== undefined ? { ca: input.ca } : {}),
+    rejectUnauthorized,
+    jwtRefreshIntervalMs,
+    requestTimeoutMs,
+  };
+
+  if (input?.enabled === false) {
+    return {
+      enabled: false,
+      configured: false,
+      disabledReason: "explicitly_disabled",
+      environment: DEFAULT_APNS_ENVIRONMENT,
+      ...baseTransport,
+    };
+  }
+
+  const teamId = readTrimmedString(input?.teamId ?? env.KOTO_APNS_TEAM_ID);
+  const keyId = readTrimmedString(input?.keyId ?? env.KOTO_APNS_KEY_ID);
+  const bundleId = readTrimmedString(input?.bundleId ?? env.KOTO_APNS_BUNDLE_ID);
+  const rawEnvironment = readTrimmedString(input?.environment ?? env.KOTO_APNS_ENVIRONMENT);
+  const rawKeyBase64 = readTrimmedString(
+    input?.privateKeyBase64 ?? env.KOTO_APNS_PRIVATE_KEY_BASE64 ?? env.KOTO_APNS_KEY_BASE64,
+  );
+  const rawKeyPath = readTrimmedString(
+    input?.privateKeyPath ?? env.KOTO_APNS_PRIVATE_KEY_PATH ?? env.KOTO_APNS_KEY_PATH,
+  );
+  const directPem = readTrimmedString(input?.privateKeyPem);
+
+  const anyConfigured =
+    teamId !== undefined ||
+    keyId !== undefined ||
+    bundleId !== undefined ||
+    rawKeyBase64 !== undefined ||
+    rawKeyPath !== undefined ||
+    directPem !== undefined;
+
+  if (!anyConfigured) {
+    return {
+      enabled: false,
+      configured: false,
+      environment: DEFAULT_APNS_ENVIRONMENT,
+      ...baseTransport,
+    };
+  }
+
+  let environment: ApnsEnvironment = DEFAULT_APNS_ENVIRONMENT;
+  if (rawEnvironment !== undefined) {
+    const parsedEnv = apnsEnvironmentSchema.safeParse(rawEnvironment.toLowerCase());
+    if (!parsedEnv.success) {
+      return {
+        enabled: false,
+        configured: true,
+        disabledReason: "invalid_apns_environment",
+        ...(teamId !== undefined ? { teamId } : {}),
+        ...(keyId !== undefined ? { keyId } : {}),
+        ...(bundleId !== undefined ? { bundleId } : {}),
+        environment: DEFAULT_APNS_ENVIRONMENT,
+        ...(rawKeyPath !== undefined ? { privateKeyPath: rawKeyPath } : {}),
+        ...baseTransport,
+      };
+    }
+    environment = parsedEnv.data;
+  }
+
+  if (teamId === undefined || keyId === undefined || bundleId === undefined) {
+    return {
+      enabled: false,
+      configured: true,
+      disabledReason: "incomplete_apns_config",
+      ...(teamId !== undefined ? { teamId } : {}),
+      ...(keyId !== undefined ? { keyId } : {}),
+      ...(bundleId !== undefined ? { bundleId } : {}),
+      environment,
+      ...(rawKeyPath !== undefined ? { privateKeyPath: rawKeyPath } : {}),
+      ...baseTransport,
+    };
+  }
+
+  let privateKeyPem: string | undefined;
+  let resolvedKeyPath: string | undefined = rawKeyPath;
+
+  if (directPem !== undefined) {
+    privateKeyPem = directPem;
+  } else if (rawKeyBase64 !== undefined) {
+    try {
+      privateKeyPem = Buffer.from(rawKeyBase64, "base64").toString("utf8");
+    } catch {
+      return {
+        enabled: false,
+        configured: true,
+        disabledReason: "invalid_apns_private_key",
+        teamId,
+        keyId,
+        bundleId,
+        environment,
+        ...baseTransport,
+      };
+    }
+  } else {
+    const candidatePath = rawKeyPath ?? DEFAULT_APNS_KEY_PATH;
+    if (existsSync(candidatePath)) {
+      try {
+        privateKeyPem = readFileSync(candidatePath, "utf8");
+        resolvedKeyPath = candidatePath;
+      } catch {
+        return {
+          enabled: false,
+          configured: true,
+          disabledReason: "unreadable_apns_private_key",
+          teamId,
+          keyId,
+          bundleId,
+          environment,
+          privateKeyPath: candidatePath,
+          ...baseTransport,
+        };
+      }
+    }
+  }
+
+  if (privateKeyPem === undefined || privateKeyPem.trim().length === 0) {
+    return {
+      enabled: false,
+      configured: true,
+      disabledReason: "missing_apns_private_key",
+      teamId,
+      keyId,
+      bundleId,
+      environment,
+      ...(resolvedKeyPath !== undefined ? { privateKeyPath: resolvedKeyPath } : {}),
+      ...baseTransport,
+    };
+  }
+
+  try {
+    parseApnsPrivateKey(privateKeyPem);
+  } catch {
+    return {
+      enabled: false,
+      configured: true,
+      disabledReason: "invalid_apns_private_key",
+      teamId,
+      keyId,
+      bundleId,
+      environment,
+      ...(resolvedKeyPath !== undefined ? { privateKeyPath: resolvedKeyPath } : {}),
+      ...baseTransport,
+    };
+  }
+
+  return {
+    enabled: true,
+    configured: true,
+    teamId,
+    keyId,
+    bundleId,
+    environment,
+    ...(resolvedKeyPath !== undefined ? { privateKeyPath: resolvedKeyPath } : {}),
+    privateKeyPem,
+    ...baseTransport,
+  };
 }
 
 export function resolveHubConfig(
@@ -174,5 +399,6 @@ export function resolveHubConfig(
       ? { hermesMaxRestartsInWindow: input.hermesMaxRestartsInWindow }
       : {}),
     ...(input?.hermesEnv !== undefined ? { hermesEnv: input.hermesEnv } : {}),
+    apns: resolveApnsConfig(input?.apns, env),
   };
 }

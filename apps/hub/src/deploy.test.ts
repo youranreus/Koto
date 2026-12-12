@@ -263,6 +263,11 @@ describe("Hub single-container deployment deliverables & ADR-0009 compliance (#5
     expect(compose).toContain("KOTO_TRUSTED_PROXIES");
     expect(compose).toContain("KOTO_PUBLIC_URL");
     expect(compose).toContain("KOTO_HUB_DRAIN_TIMEOUT_MS");
+    expect(compose).toContain("KOTO_APNS_TEAM_ID");
+    expect(compose).toContain("KOTO_APNS_KEY_ID");
+    expect(compose).toContain("KOTO_APNS_BUNDLE_ID");
+    expect(compose).toContain("KOTO_APNS_ENVIRONMENT");
+    expect(compose).toContain("/run/secrets/apns.p8");
 
     // Bounded stdout log rotation (separate from /data/hub/audit/)
     expect(compose).toContain("max-size:");
@@ -344,8 +349,19 @@ describe("Hub single-container deployment deliverables & ADR-0009 compliance (#5
     expect(envExample).toContain("KOTO_HERMES_ENABLED=true");
     expect(envExample).toContain("KOTO_MIND_PROVIDER");
     expect(envExample).toContain("KOTO_APNS_TEAM_ID");
+    expect(envExample).toContain("KOTO_APNS_KEY_ID");
+    expect(envExample).toContain("KOTO_APNS_BUNDLE_ID");
+    expect(envExample).toContain("KOTO_APNS_ENVIRONMENT");
+    expect(envExample).toContain("/run/secrets/apns.p8");
     expect(envExample).not.toMatch(/^\s*HUB_ADMIN_TOKEN=/m);
     expect(envExample).not.toMatch(/^\s*KOTO_ADMIN_PASSWORD=/m);
+
+    const deployReadme = readRepoFile("deploy/hub/README.md");
+    expect(deployReadme).toContain("KOTO_APNS_TEAM_ID");
+    expect(deployReadme).toContain("KOTO_APNS_ENVIRONMENT");
+    expect(deployReadme).toContain("/run/secrets/apns.p8");
+    expect(deployReadme).toContain("/api/v1/approvals/quick-decline");
+    expect(deployReadme).toContain("/api/v1/approvals/:kind/:id");
 
     const verifyScriptRel = "deploy/scripts/verify-container.sh";
     const verifyScriptPath = resolve(REPO_ROOT, verifyScriptRel);

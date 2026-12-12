@@ -6,6 +6,27 @@ export function createHubHandshake(capabilities: readonly string[] = []): HelloF
 }
 
 export {
+  APNS_PRODUCTION_ENDPOINT,
+  APNS_SANDBOX_ENDPOINT,
+  ApnsHttp2Client,
+  type ApnsHttp2ClientOptions,
+  type ApnsSendRequest,
+  type ApnsSendResult,
+  DEFAULT_APNS_REQUEST_TIMEOUT_MS,
+  resolveApnsEndpoint,
+} from "./apns/client.ts";
+export { buildApnsCollapseId } from "./apns/collapse-id.ts";
+export {
+  ApnsJwtProvider,
+  type ApnsJwtProviderOptions,
+  parseApnsPrivateKey,
+} from "./apns/jwt.ts";
+export {
+  ApnsPushService,
+  type ApnsPushServiceOptions,
+  type ApnsWithdrawApprovalInput,
+} from "./apns/service.ts";
+export {
   createTarBuffer,
   createTarZstBuffer,
   normalizeAndValidateArchivePath,
@@ -35,6 +56,8 @@ export {
 } from "./backup-restore.ts";
 export { type HubCliIo, runHubCli } from "./cli.ts";
 export {
+  DEFAULT_APNS_ENVIRONMENT,
+  DEFAULT_APNS_KEY_PATH,
   DEFAULT_HERMES_BIN,
   DEFAULT_HERMES_GATEWAY_SOCKET_PATH,
   DEFAULT_HERMES_HOME,
@@ -43,8 +66,11 @@ export {
   DEFAULT_HUB_HOST,
   DEFAULT_HUB_PORT,
   DEFAULT_HUB_VERSION,
+  type HubApnsConfigInput,
   type HubConfigInput,
+  type ResolvedHubApnsConfig,
   type ResolvedHubConfig,
+  resolveApnsConfig,
   resolveHubConfig,
 } from "./config.ts";
 export {
@@ -179,6 +205,7 @@ export {
   type HubEventRecord,
   HubStore,
   type HubStoreOptions,
+  type IndexedRuntimeRequestRecord,
   type IssuedEnrollCode,
   type IssueEnrollCodeInput,
   type RemoveMindSessionPinTarget,

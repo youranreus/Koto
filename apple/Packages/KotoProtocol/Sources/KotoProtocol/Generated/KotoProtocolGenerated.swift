@@ -61,6 +61,181 @@ public enum KotoJSONValue: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoApnsEnvironment: Codable, Sendable, Equatable {
+    case production
+    case sandbox
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "production":
+            self = .production
+        case "sandbox":
+            self = .sandbox
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .production:
+            try container.encode("production")
+        case .sandbox:
+            try container.encode("sandbox")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoApnsPushAction: Codable, Sendable, Equatable {
+    case notify
+    case withdraw
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "notify":
+            self = .notify
+        case "withdraw":
+            self = .withdraw
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .notify:
+            try container.encode("notify")
+        case .withdraw:
+            try container.encode("withdraw")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoApprovalKind: Codable, Sendable, Equatable {
+    case dispatchProposal
+    case runtimeRequest
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "dispatch_proposal":
+            self = .dispatchProposal
+        case "runtime_request":
+            self = .runtimeRequest
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .dispatchProposal:
+            try container.encode("dispatch_proposal")
+        case .runtimeRequest:
+            try container.encode("runtime_request")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoApprovalQuickDeclineOutcome: Codable, Sendable, Equatable {
+    case declined
+    case alreadyResolved
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "declined":
+            self = .declined
+        case "already_resolved":
+            self = .alreadyResolved
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .declined:
+            try container.encode("declined")
+        case .alreadyResolved:
+            try container.encode("already_resolved")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoApprovalSnapshotStatus: Codable, Sendable, Equatable {
+    case pending
+    case approved
+    case rejected
+    case resolved
+    case expired
+    case cancelled
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "pending":
+            self = .pending
+        case "approved":
+            self = .approved
+        case "rejected":
+            self = .rejected
+        case "resolved":
+            self = .resolved
+        case "expired":
+            self = .expired
+        case "cancelled":
+            self = .cancelled
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .pending:
+            try container.encode("pending")
+        case .approved:
+            try container.encode("approved")
+        case .rejected:
+            try container.encode("rejected")
+        case .resolved:
+            try container.encode("resolved")
+        case .expired:
+            try container.encode("expired")
+        case .cancelled:
+            try container.encode("cancelled")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoAttachmentKind: Codable, Sendable, Equatable {
     case image
     case text
@@ -3176,6 +3351,276 @@ public enum KotoWorktreeStatus: Codable, Sendable, Equatable {
         case .unknown(let rawValue):
             try container.encode(rawValue)
         }
+    }
+}
+
+public struct KotoApnsApprovalNotificationPayload: Codable, Sendable, Equatable {
+    public let action: KotoApnsPushAction
+    public let kind: KotoApprovalKind
+    public let approvalId: String
+    public let collapseId: String
+    public let machineId: String
+    public let machineName: String?
+    public let projectId: String?
+    public let projectName: String?
+    public let sessionId: String?
+    public let turnId: String?
+    public let category: String
+    public let status: KotoApprovalSnapshotStatus
+    public let summary: String?
+    public let expiresAt: String?
+    public let timestamp: String
+
+    public init(
+        action: KotoApnsPushAction,
+        kind: KotoApprovalKind,
+        approvalId: String,
+        collapseId: String,
+        machineId: String,
+        machineName: String? = nil,
+        projectId: String? = nil,
+        projectName: String? = nil,
+        sessionId: String? = nil,
+        turnId: String? = nil,
+        category: String,
+        status: KotoApprovalSnapshotStatus,
+        summary: String? = nil,
+        expiresAt: String? = nil,
+        timestamp: String
+    ) {
+        self.action = action
+        self.kind = kind
+        self.approvalId = approvalId
+        self.collapseId = collapseId
+        self.machineId = machineId
+        self.machineName = machineName
+        self.projectId = projectId
+        self.projectName = projectName
+        self.sessionId = sessionId
+        self.turnId = turnId
+        self.category = category
+        self.status = status
+        self.summary = summary
+        self.expiresAt = expiresAt
+        self.timestamp = timestamp
+    }
+}
+
+public struct KotoApnsDeviceRegisterParams: Codable, Sendable, Equatable {
+    public let deviceToken: String
+    public let environment: KotoApnsEnvironment?
+    public let bundleId: String?
+    public let appVersion: String?
+
+    public init(
+        deviceToken: String,
+        environment: KotoApnsEnvironment? = nil,
+        bundleId: String? = nil,
+        appVersion: String? = nil
+    ) {
+        self.deviceToken = deviceToken
+        self.environment = environment
+        self.bundleId = bundleId
+        self.appVersion = appVersion
+    }
+}
+
+public struct KotoApnsDeviceRegisterResult: Codable, Sendable, Equatable {
+    public let registered: Bool
+    public let apnsEnabled: Bool
+    public let registration: KotoApnsDeviceRegistration
+
+    public init(
+        registered: Bool,
+        apnsEnabled: Bool,
+        registration: KotoApnsDeviceRegistration
+    ) {
+        self.registered = registered
+        self.apnsEnabled = apnsEnabled
+        self.registration = registration
+    }
+}
+
+public struct KotoApnsDeviceRegistration: Codable, Sendable, Equatable {
+    public let deviceId: String
+    public let deviceToken: String
+    public let environment: KotoApnsEnvironment
+    public let bundleId: String?
+    public let appVersion: String?
+    public let registeredAt: String
+    public let updatedAt: String
+
+    public init(
+        deviceId: String,
+        deviceToken: String,
+        environment: KotoApnsEnvironment,
+        bundleId: String? = nil,
+        appVersion: String? = nil,
+        registeredAt: String,
+        updatedAt: String
+    ) {
+        self.deviceId = deviceId
+        self.deviceToken = deviceToken
+        self.environment = environment
+        self.bundleId = bundleId
+        self.appVersion = appVersion
+        self.registeredAt = registeredAt
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct KotoApnsDeviceUnregisterParams: Codable, Sendable, Equatable {
+    public let deviceToken: String?
+
+    public init(
+        deviceToken: String? = nil
+    ) {
+        self.deviceToken = deviceToken
+    }
+}
+
+public struct KotoApnsDeviceUnregisterResult: Codable, Sendable, Equatable {
+    public let unregistered: Bool
+    public let removedCount: Int
+
+    public init(
+        unregistered: Bool,
+        removedCount: Int
+    ) {
+        self.unregistered = unregistered
+        self.removedCount = removedCount
+    }
+}
+
+public struct KotoApprovalQuickDeclineRequest: Codable, Sendable, Equatable {
+    public let kind: KotoApprovalKind
+    public let approvalId: String
+    public let clientActionId: String
+    public let sessionId: String?
+    public let machineId: String?
+    public let reason: String?
+
+    public init(
+        kind: KotoApprovalKind,
+        approvalId: String,
+        clientActionId: String,
+        sessionId: String? = nil,
+        machineId: String? = nil,
+        reason: String? = nil
+    ) {
+        self.kind = kind
+        self.approvalId = approvalId
+        self.clientActionId = clientActionId
+        self.sessionId = sessionId
+        self.machineId = machineId
+        self.reason = reason
+    }
+}
+
+public struct KotoApprovalQuickDeclineResponse: Codable, Sendable, Equatable {
+    public let outcome: KotoApprovalQuickDeclineOutcome
+    public let code: KotoErrorCode?
+    public let kind: KotoApprovalKind
+    public let approvalId: String
+    public let status: KotoApprovalSnapshotStatus
+    public let collapseId: String
+    public let resolvedAt: String?
+    public let resolvedByClientActionId: String?
+    public let dispatchProposal: KotoDispatchProposal?
+    public let runtimeRequest: KotoRuntimeRequest?
+    public let epochId: String
+    public let hubSeq: Int
+
+    public init(
+        outcome: KotoApprovalQuickDeclineOutcome,
+        code: KotoErrorCode? = nil,
+        kind: KotoApprovalKind,
+        approvalId: String,
+        status: KotoApprovalSnapshotStatus,
+        collapseId: String,
+        resolvedAt: String? = nil,
+        resolvedByClientActionId: String? = nil,
+        dispatchProposal: KotoDispatchProposal? = nil,
+        runtimeRequest: KotoRuntimeRequest? = nil,
+        epochId: String,
+        hubSeq: Int
+    ) {
+        self.outcome = outcome
+        self.code = code
+        self.kind = kind
+        self.approvalId = approvalId
+        self.status = status
+        self.collapseId = collapseId
+        self.resolvedAt = resolvedAt
+        self.resolvedByClientActionId = resolvedByClientActionId
+        self.dispatchProposal = dispatchProposal
+        self.runtimeRequest = runtimeRequest
+        self.epochId = epochId
+        self.hubSeq = hubSeq
+    }
+}
+
+public struct KotoApprovalSnapshotResponse: Codable, Sendable, Equatable {
+    public let kind: KotoApprovalKind
+    public let approvalId: String
+    public let status: KotoApprovalSnapshotStatus
+    public let collapseId: String
+    public let remainingTtlMs: Int?
+    public let expiresAt: String?
+    public let machineId: String
+    public let machineName: String?
+    public let machineStatus: KotoMachineStatus
+    public let machineOnline: Bool
+    public let projectId: String?
+    public let projectName: String?
+    public let sessionId: String?
+    public let sessionTitle: String?
+    public let dispatchProposal: KotoDispatchProposal?
+    public let runtimeRequest: KotoRuntimeRequest?
+    public let epochId: String
+    public let hubSeq: Int
+    public let fetchedAt: String
+
+    public init(
+        kind: KotoApprovalKind,
+        approvalId: String,
+        status: KotoApprovalSnapshotStatus,
+        collapseId: String,
+        remainingTtlMs: Int? = nil,
+        expiresAt: String? = nil,
+        machineId: String,
+        machineName: String? = nil,
+        machineStatus: KotoMachineStatus,
+        machineOnline: Bool,
+        projectId: String? = nil,
+        projectName: String? = nil,
+        sessionId: String? = nil,
+        sessionTitle: String? = nil,
+        dispatchProposal: KotoDispatchProposal? = nil,
+        runtimeRequest: KotoRuntimeRequest? = nil,
+        epochId: String,
+        hubSeq: Int,
+        fetchedAt: String
+    ) {
+        self.kind = kind
+        self.approvalId = approvalId
+        self.status = status
+        self.collapseId = collapseId
+        self.remainingTtlMs = remainingTtlMs
+        self.expiresAt = expiresAt
+        self.machineId = machineId
+        self.machineName = machineName
+        self.machineStatus = machineStatus
+        self.machineOnline = machineOnline
+        self.projectId = projectId
+        self.projectName = projectName
+        self.sessionId = sessionId
+        self.sessionTitle = sessionTitle
+        self.dispatchProposal = dispatchProposal
+        self.runtimeRequest = runtimeRequest
+        self.epochId = epochId
+        self.hubSeq = hubSeq
+        self.fetchedAt = fetchedAt
     }
 }
 

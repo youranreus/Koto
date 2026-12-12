@@ -348,6 +348,25 @@ export async function runHubCli(
           : {}),
         hermesGatewaySocketPath: resolved.hermesGatewaySocketPath,
         hermesEnv: env,
+        ...(resolved.apns.configured
+          ? {
+              apns: {
+                enabled: resolved.apns.enabled,
+                ...(resolved.apns.teamId !== undefined ? { teamId: resolved.apns.teamId } : {}),
+                ...(resolved.apns.keyId !== undefined ? { keyId: resolved.apns.keyId } : {}),
+                ...(resolved.apns.bundleId !== undefined
+                  ? { bundleId: resolved.apns.bundleId }
+                  : {}),
+                environment: resolved.apns.environment,
+                ...(resolved.apns.privateKeyPath !== undefined
+                  ? { privateKeyPath: resolved.apns.privateKeyPath }
+                  : {}),
+                ...(resolved.apns.privateKeyPem !== undefined
+                  ? { privateKeyPem: resolved.apns.privateKeyPem }
+                  : {}),
+              },
+            }
+          : {}),
       });
 
       const listen = await daemon.start();

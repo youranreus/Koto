@@ -6,10 +6,22 @@ import {
 } from "node:http";
 import type { AddressInfo } from "node:net";
 import {
+  type ApnsDeviceRegisterParams,
+  type ApnsDeviceUnregisterParams,
+  type ApprovalSnapshotStatus,
+  apnsDeviceRegisterParamsSchema,
+  apnsDeviceRegisterResultSchema,
+  apnsDeviceUnregisterParamsSchema,
+  apnsDeviceUnregisterResultSchema,
+  approvalKindSchema,
+  approvalQuickDeclineRequestSchema,
+  approvalQuickDeclineResponseSchema,
+  approvalSnapshotResponseSchema,
   attachmentErrorResponseSchema,
   dispatchProposalGetParamsSchema,
   dispatchProposalListParamsSchema,
   dispatchProposalRespondParamsSchema,
+  dispatchProposalSchema,
   type EnrollRole,
   type EphemeralFrame,
   type EventFrame,
@@ -80,6 +92,7 @@ import {
   type ResFrame,
   resFrameSchema,
   type SubFrame,
+  sessionRuntimeRequestRespondResultSchema,
   type UnsubFrame,
 } from "@koto/protocol";
 import {
@@ -96,6 +109,8 @@ import {
   validateSubCursor,
   WssServerAdapter,
 } from "@koto/transport";
+import { buildApnsCollapseId } from "./apns/collapse-id.ts";
+import { ApnsPushService } from "./apns/service.ts";
 import { HubAttachmentManager } from "./attachment-manager.ts";
 import { HubAppendOnlyAuditLogger } from "./audit-logger.ts";
 import { type HubConfigInput, type ResolvedHubConfig, resolveHubConfig } from "./config.ts";
@@ -132,9 +147,12 @@ export const HUB_DAEMON_CAPABILITIES = [
   "hub-mcp-dispatch",
   "dispatch-proposals",
   "kanban-board",
+  "apns-push",
+  "approvals-quick-api",
 ] as const;
 
 const ENROLL_MAX_BODY_BYTES = 16 * 1024; // 16 KiB cap for enroll JSON payloads
+const APPROVAL_API_MAX_BODY_BYTES = 16 * 1024; // 16 KiB cap for APNs & quick-decline payloads
 const MAX_EPHEMERAL_ENROLL_CACHE_ENTRIES = 1_024;
 const MAX_DRAIN_EVENT_FLUSH_TIMEOUT_MS = 1_000;
 
@@ -258,9 +276,14 @@ function httpStatusForKotoError(code: string): number {
     case "not_found":
       return 404;
     case "conflict":
+    case "already_resolved":
       return 409;
     case "rate_limited":
       return 429;
+    case "machine_disconnected":
+      return 503;
+    case "timeout":
+      return 504;
     default:
       return 500;
   }
@@ -315,6 +338,7 @@ export class HubDaemon {
   private writerLock: HubWriterLock | null = null;
   private store: HubStore | null = null;
   private auditLogger: HubAppendOnlyAuditLogger | null = null;
+  private apnsService: ApnsPushService | null = null;
   private handoffOrchestrator: CrossMachineHandoffOrchestrator | null = null;
   private dispatchEngine: DispatchEngine | null = null;
   private attachmentManager: HubAttachmentManager | null = null;
@@ -418,6 +442,10 @@ export class HubDaemon {
       );
     }
     return this.dispatchEngine;
+  }
+
+  getApnsService(): ApnsPushService | null {
+    return this.apnsService;
   }
 
   /**
@@ -576,6 +604,12 @@ export class HubDaemon {
         now: this.now,
       });
 
+      this.apnsService = new ApnsPushService({
+        config: this.config.apns,
+        store: this.store,
+        now: this.now,
+      });
+
       this.handoffOrchestrator = new CrossMachineHandoffOrchestrator({
         store: this.store,
         proxyRouter: this.proxyRouter,
@@ -612,6 +646,7 @@ export class HubDaemon {
         resolveActiveMindTurnId: (mindSessionId) => this.resolveActiveMindTurnId(mindSessionId),
         onBroadcastEvent: (frame, machineId) => {
           void this.broadcastEvent(frame, machineId);
+          this.handleDispatchEngineApnsHook(frame);
         },
         onHubPanicStateChanged: () => {
           if (this.store === null || this.status === "offline") {
@@ -1017,6 +1052,16 @@ export class HubDaemon {
       this.attachmentManager = null;
     }
 
+    if (this.apnsService !== null) {
+      const apns = this.apnsService;
+      this.apnsService = null;
+      try {
+        await apns.close();
+      } catch {
+        // ignore
+      }
+    }
+
     this.handoffOrchestrator = null;
     if (this.store !== null) {
       const store = this.store;
@@ -1126,6 +1171,21 @@ export class HubDaemon {
       return;
     }
 
+    if (pathname === "/api/v1/apns/devices" || pathname.startsWith("/api/v1/apns/devices/")) {
+      await this.handleApnsDevicesHttp(req, res, pathname);
+      return;
+    }
+
+    if (pathname === "/api/v1/approvals/quick-decline") {
+      await this.handleApprovalsQuickDeclineHttp(req, res);
+      return;
+    }
+
+    if (pathname.startsWith("/api/v1/approvals/")) {
+      await this.handleApprovalSnapshotHttp(req, res, pathname);
+      return;
+    }
+
     res.writeHead(404, { "Cache-Control": "no-store" });
     res.end();
   }
@@ -1202,6 +1262,834 @@ export class HubDaemon {
         // Socket already closed/aborted; ignore secondary write error
       }
     }
+  }
+
+  private authenticateClientHttpRequest(
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): HubDeviceSummary | null {
+    if (this.store === null || this.status === "draining" || this.status === "offline") {
+      this.sendJson(res, 503, {
+        error: createKotoError("internal_error", "Hub is not accepting requests", true, {
+          reason: "hub_unavailable",
+        }),
+      });
+      return null;
+    }
+
+    const authHeader = req.headers.authorization;
+    const rawAuth = Array.isArray(authHeader) ? authHeader[0] : authHeader;
+    const bearerMatch =
+      typeof rawAuth === "string" ? /^Bearer\s+(.+)$/i.exec(rawAuth.trim()) : null;
+    const token = bearerMatch?.[1]?.trim();
+
+    if (token === undefined || token.length === 0) {
+      this.sendJson(res, 401, {
+        error: createKotoError("unauthorized", "Missing Bearer device credential", false),
+      });
+      return null;
+    }
+
+    const device = this.store.verifyDeviceCredential(token);
+    if (device === null) {
+      this.sendJson(res, 401, {
+        error: createKotoError("unauthorized", "Invalid or revoked device credential", false),
+      });
+      return null;
+    }
+
+    if (device.role !== "client") {
+      this.sendJson(res, 403, {
+        error: createKotoError(
+          "forbidden",
+          "Only paired client credentials may access this endpoint",
+          false,
+          { role: device.role },
+        ),
+      });
+      return null;
+    }
+
+    try {
+      this.store.touchDeviceLastSeen(device.deviceId, this.now());
+    } catch {
+      // Non-fatal telemetry update
+    }
+
+    return device;
+  }
+
+  private registerApnsDevice(device: HubDeviceSummary, params: ApnsDeviceRegisterParams) {
+    const store = this.getStore();
+    const environment = params.environment ?? this.config.apns.environment;
+    const bundleId = params.bundleId ?? this.config.apns.bundleId;
+    const registration = store.registerApnsDeviceToken({
+      deviceId: device.deviceId,
+      deviceToken: params.deviceToken,
+      environment,
+      ...(bundleId !== undefined ? { bundleId } : {}),
+      ...(params.appVersion !== undefined ? { appVersion: params.appVersion } : {}),
+      nowMs: this.now(),
+    });
+    return apnsDeviceRegisterResultSchema.parse({
+      registered: true,
+      apnsEnabled: this.apnsService?.isEnabled() ?? false,
+      registration,
+    });
+  }
+
+  private unregisterApnsDevice(device: HubDeviceSummary, params: ApnsDeviceUnregisterParams) {
+    const store = this.getStore();
+    const removedCount = store.unregisterApnsDeviceToken({
+      deviceId: device.deviceId,
+      ...(params.deviceToken !== undefined ? { deviceToken: params.deviceToken } : {}),
+    });
+    return apnsDeviceUnregisterResultSchema.parse({
+      unregistered: removedCount > 0,
+      removedCount,
+    });
+  }
+
+  private async handleApnsDevicesHttp(
+    req: IncomingMessage,
+    res: ServerResponse,
+    pathname: string,
+  ): Promise<void> {
+    const device = this.authenticateClientHttpRequest(req, res);
+    if (device === null) {
+      return;
+    }
+
+    const method = (req.method ?? "GET").toUpperCase();
+
+    if (pathname === "/api/v1/apns/devices" && method === "POST") {
+      try {
+        const rawBody = await readJsonBody(req, APPROVAL_API_MAX_BODY_BYTES);
+        const parsed = apnsDeviceRegisterParamsSchema.safeParse(rawBody);
+        if (!parsed.success) {
+          this.sendJson(res, 400, {
+            error: createKotoError(
+              "invalid_request",
+              parsed.error.issues[0]?.message ?? "Invalid APNs device registration payload",
+              false,
+            ),
+          });
+          return;
+        }
+        const result = this.registerApnsDevice(device, parsed.data);
+        this.sendJson(res, 200, result);
+      } catch (err) {
+        if (isKotoTransportError(err)) {
+          this.sendJson(res, httpStatusForKotoError(err.kotoError.code), { error: err.kotoError });
+          return;
+        }
+        this.sendJson(res, 500, {
+          error: createKotoError("internal_error", "Failed to register APNs device token", true),
+        });
+      }
+      return;
+    }
+
+    if (method === "DELETE") {
+      try {
+        let tokenFromPath: string | undefined;
+        if (pathname.startsWith("/api/v1/apns/devices/")) {
+          const encoded = pathname.slice("/api/v1/apns/devices/".length);
+          if (encoded.includes("/") || encoded.length === 0) {
+            this.sendJson(res, 400, {
+              error: createKotoError("invalid_request", "Invalid APNs device token path", false),
+            });
+            return;
+          }
+          try {
+            tokenFromPath = decodeURIComponent(encoded).trim();
+          } catch {
+            this.sendJson(res, 400, {
+              error: createKotoError(
+                "invalid_request",
+                "Malformed APNs device token encoding",
+                false,
+              ),
+            });
+            return;
+          }
+        }
+
+        let tokenFromBody: string | undefined;
+        if (tokenFromPath === undefined) {
+          const contentLength = Number.parseInt(String(req.headers["content-length"] ?? "0"), 10);
+          const hasTransferEncoding = req.headers["transfer-encoding"] !== undefined;
+          if ((Number.isFinite(contentLength) && contentLength > 0) || hasTransferEncoding) {
+            const rawBody = await readJsonBody(req, APPROVAL_API_MAX_BODY_BYTES);
+            const parsed = apnsDeviceUnregisterParamsSchema.safeParse(rawBody);
+            if (!parsed.success) {
+              this.sendJson(res, 400, {
+                error: createKotoError(
+                  "invalid_request",
+                  parsed.error.issues[0]?.message ?? "Invalid APNs unregister payload",
+                  false,
+                ),
+              });
+              return;
+            }
+            tokenFromBody = parsed.data.deviceToken;
+          }
+        }
+
+        const deviceToken = tokenFromPath ?? tokenFromBody;
+        const result = this.unregisterApnsDevice(device, {
+          ...(deviceToken !== undefined && deviceToken.length > 0 ? { deviceToken } : {}),
+        });
+        this.sendJson(res, 200, result);
+      } catch (err) {
+        if (isKotoTransportError(err)) {
+          this.sendJson(res, httpStatusForKotoError(err.kotoError.code), { error: err.kotoError });
+          return;
+        }
+        this.sendJson(res, 500, {
+          error: createKotoError("internal_error", "Failed to unregister APNs device token", true),
+        });
+      }
+      return;
+    }
+
+    this.sendJson(res, 405, {
+      error: createKotoError("invalid_request", "Method Not Allowed", false),
+    });
+  }
+
+  private async handleApprovalsQuickDeclineHttp(
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
+    const device = this.authenticateClientHttpRequest(req, res);
+    if (device === null) {
+      return;
+    }
+
+    if ((req.method ?? "").toUpperCase() !== "POST") {
+      this.sendJson(res, 405, {
+        error: createKotoError("invalid_request", "Method Not Allowed", false),
+      });
+      return;
+    }
+
+    try {
+      const rawBody = await readJsonBody(req, APPROVAL_API_MAX_BODY_BYTES);
+
+      // Invariant 9 / ADR-0005 hard red line: lock-screen quick-decline MUST NEVER approve!
+      if (
+        typeof rawBody === "object" &&
+        rawBody !== null &&
+        "decision" in rawBody &&
+        (rawBody as Record<string, unknown>).decision !== undefined &&
+        (rawBody as Record<string, unknown>).decision !== "decline" &&
+        (rawBody as Record<string, unknown>).decision !== "reject"
+      ) {
+        this.sendJson(res, 403, {
+          error: createKotoError(
+            "forbidden",
+            "Lock-screen quick-decline endpoint strictly forbids approving approvals (ADR-0005 / Invariant 9)",
+            false,
+          ),
+        });
+        return;
+      }
+
+      const parsed = approvalQuickDeclineRequestSchema.safeParse(rawBody);
+      if (!parsed.success) {
+        this.sendJson(res, 400, {
+          error: createKotoError(
+            "invalid_request",
+            parsed.error.issues[0]?.message ?? "Invalid quick-decline request payload",
+            false,
+          ),
+        });
+        return;
+      }
+
+      const input = parsed.data;
+      const store = this.getStore();
+      const collapseId = buildApnsCollapseId(input.kind, input.approvalId);
+
+      // Client-action idempotency check (same device + same clientActionId returns consistent result)
+      const cached = store.lookupClientAction(
+        device.deviceId,
+        input.clientActionId,
+        "approvals.quick_decline",
+        this.now(),
+      );
+      if (cached !== null) {
+        this.sendJson(res, 200, approvalQuickDeclineResponseSchema.parse(cached));
+        return;
+      }
+
+      const inFlightKey = `${device.deviceId}\0${input.clientActionId}`;
+      const existing = this.inFlightClientActions.get(inFlightKey);
+      if (existing !== undefined) {
+        if (existing.method !== "approvals.quick_decline") {
+          this.sendJson(res, 409, {
+            error: createKotoError(
+              "conflict",
+              `clientActionId "${input.clientActionId}" was already used for method "${existing.method}"`,
+              false,
+            ),
+          });
+          return;
+        }
+        const awaited = await existing.promise;
+        this.sendJson(res, 200, approvalQuickDeclineResponseSchema.parse(awaited));
+        return;
+      }
+
+      const runPromise = (async (): Promise<JsonObject> => {
+        const nowMs = this.now();
+
+        if (input.kind === "dispatch_proposal") {
+          const engine = this.getDispatchEngine();
+          try {
+            const respondRes = await engine.respondProposal(
+              {
+                proposalId: input.approvalId,
+                decision: "reject",
+                reason: input.reason ?? "Quick-declined from lock screen",
+              },
+              device.deviceId,
+              input.clientActionId,
+            );
+            const response = approvalQuickDeclineResponseSchema.parse({
+              outcome: "declined",
+              kind: "dispatch_proposal",
+              approvalId: respondRes.proposal.proposalId,
+              status: respondRes.proposal.status,
+              collapseId,
+              ...(respondRes.proposal.resolvedAt !== undefined
+                ? { resolvedAt: respondRes.proposal.resolvedAt }
+                : {}),
+              ...(respondRes.proposal.resolvedByClientActionId !== undefined
+                ? { resolvedByClientActionId: respondRes.proposal.resolvedByClientActionId }
+                : {}),
+              dispatchProposal: respondRes.proposal,
+              epochId: respondRes.epochId,
+              hubSeq: respondRes.hubSeq,
+            });
+            store.recordClientAction(
+              device.deviceId,
+              input.clientActionId,
+              "approvals.quick_decline",
+              response as unknown as JsonObject,
+              this.now(),
+            );
+            return response as unknown as JsonObject;
+          } catch (err) {
+            if (isKotoTransportError(err) && err.kotoError.code === "already_resolved") {
+              const latest = store.getDispatchProposal(input.approvalId);
+              const status: ApprovalSnapshotStatus = latest?.status ?? "rejected";
+              this.apnsService?.withdrawApproval({
+                kind: "dispatch_proposal",
+                approvalId: input.approvalId,
+                status,
+                machineId: latest?.targetMachineId ?? input.machineId ?? "unknown",
+                ...(latest !== undefined
+                  ? {
+                      machineName: latest.targetMachineName,
+                      projectId: latest.targetProjectId,
+                      projectName: latest.targetProjectName,
+                      ...(latest.targetSessionId !== undefined
+                        ? { sessionId: latest.targetSessionId }
+                        : {}),
+                    }
+                  : {}),
+                force: true,
+              });
+              const response = approvalQuickDeclineResponseSchema.parse({
+                outcome: "already_resolved",
+                code: "already_resolved",
+                kind: "dispatch_proposal",
+                approvalId: input.approvalId,
+                status,
+                collapseId,
+                ...(latest?.resolvedAt !== undefined ? { resolvedAt: latest.resolvedAt } : {}),
+                ...(latest?.resolvedByClientActionId !== undefined
+                  ? { resolvedByClientActionId: latest.resolvedByClientActionId }
+                  : {}),
+                ...(latest !== undefined ? { dispatchProposal: latest } : {}),
+                epochId: store.getEpochId(),
+                hubSeq: store.getLatestSeq(),
+              });
+              store.recordClientAction(
+                device.deviceId,
+                input.clientActionId,
+                "approvals.quick_decline",
+                response as unknown as JsonObject,
+                this.now(),
+              );
+              return response as unknown as JsonObject;
+            }
+            throw err;
+          }
+        }
+
+        // kind === "runtime_request"
+        const indexed = store.getIndexedRuntimeRequest(input.approvalId);
+        const sessionId = indexed?.sessionId ?? input.sessionId;
+        const machineId =
+          indexed?.machineId ??
+          input.machineId ??
+          (sessionId !== undefined ? store.getSessionMachineId(sessionId) : undefined);
+
+        if (machineId === undefined || sessionId === undefined) {
+          throw new KotoTransportError(
+            createKotoError("not_found", `Runtime Request "${input.approvalId}" not found`, false, {
+              approvalId: input.approvalId,
+              kind: "runtime_request",
+            }),
+          );
+        }
+
+        // Fast path if Hub already knows this Runtime Request is terminally resolved/cancelled
+        if (
+          indexed !== undefined &&
+          (indexed.request.status === "resolved" || indexed.request.status === "cancelled")
+        ) {
+          this.apnsService?.withdrawApproval({
+            kind: "runtime_request",
+            approvalId: indexed.requestId,
+            status: indexed.request.status,
+            machineId: indexed.machineId,
+            ...(indexed.projectId !== "unknown" ? { projectId: indexed.projectId } : {}),
+            sessionId: indexed.sessionId,
+            turnId: indexed.turnId,
+            force: true,
+          });
+          const response = approvalQuickDeclineResponseSchema.parse({
+            outcome: "already_resolved",
+            code: "already_resolved",
+            kind: "runtime_request",
+            approvalId: indexed.requestId,
+            status: indexed.request.status,
+            collapseId,
+            ...(indexed.request.resolvedAt !== undefined
+              ? { resolvedAt: indexed.request.resolvedAt }
+              : {}),
+            ...(indexed.request.resolvedByClientActionId !== undefined
+              ? { resolvedByClientActionId: indexed.request.resolvedByClientActionId }
+              : {}),
+            runtimeRequest: indexed.request,
+            epochId: store.getEpochId(),
+            hubSeq: store.getLatestSeq(),
+          });
+          store.recordClientAction(
+            device.deviceId,
+            input.clientActionId,
+            "approvals.quick_decline",
+            response as unknown as JsonObject,
+            this.now(),
+          );
+          return response as unknown as JsonObject;
+        }
+
+        try {
+          const rawRes = await this.proxyRouter.forwardRpc({
+            store,
+            machineId,
+            method: "session.runtime_request.respond",
+            params: {
+              sessionId,
+              requestId: input.approvalId,
+              decision: "decline",
+              actor: "user",
+            },
+            clientActionId: input.clientActionId,
+          });
+
+          const parsedRes = sessionRuntimeRequestRespondResultSchema.parse(rawRes);
+          const session = store.getSession(sessionId);
+          const projectId = indexed?.projectId ?? session?.projectId ?? "unknown";
+          store.upsertIndexedRuntimeRequest({
+            machineId,
+            projectId,
+            request: parsedRes.request,
+            nowMs,
+          });
+          this.apnsService?.withdrawApproval({
+            kind: "runtime_request",
+            approvalId: parsedRes.request.requestId,
+            status: parsedRes.request.status,
+            machineId,
+            ...(projectId !== "unknown" ? { projectId } : {}),
+            sessionId,
+            turnId: parsedRes.request.turnId,
+          });
+
+          const response = approvalQuickDeclineResponseSchema.parse({
+            outcome: "declined",
+            kind: "runtime_request",
+            approvalId: parsedRes.request.requestId,
+            status: parsedRes.request.status,
+            collapseId,
+            ...(parsedRes.request.resolvedAt !== undefined
+              ? { resolvedAt: parsedRes.request.resolvedAt }
+              : {}),
+            ...(parsedRes.request.resolvedByClientActionId !== undefined
+              ? { resolvedByClientActionId: parsedRes.request.resolvedByClientActionId }
+              : {}),
+            runtimeRequest: parsedRes.request,
+            epochId: store.getEpochId(),
+            hubSeq: store.getLatestSeq(),
+          });
+          store.recordClientAction(
+            device.deviceId,
+            input.clientActionId,
+            "approvals.quick_decline",
+            response as unknown as JsonObject,
+            this.now(),
+          );
+          return response as unknown as JsonObject;
+        } catch (err) {
+          if (isKotoTransportError(err) && err.kotoError.code === "already_resolved") {
+            const details = err.kotoError.details ?? {};
+            const detailStatus: "resolved" | "cancelled" =
+              details.status === "cancelled" ? "cancelled" : "resolved";
+            const detailResolvedAt =
+              typeof details.resolvedAt === "string" ? details.resolvedAt : undefined;
+            const detailResolvedBy =
+              typeof details.resolvedByClientActionId === "string"
+                ? details.resolvedByClientActionId
+                : undefined;
+
+            let updatedRequest = indexed?.request;
+            if (indexed !== undefined && indexed.request.status === "pending") {
+              const reconciled = {
+                ...indexed.request,
+                status: detailStatus,
+                ...(detailResolvedAt !== undefined ? { resolvedAt: detailResolvedAt } : {}),
+                ...(detailResolvedBy !== undefined
+                  ? { resolvedByClientActionId: detailResolvedBy }
+                  : {}),
+              };
+              const saved = store.upsertIndexedRuntimeRequest({
+                machineId: indexed.machineId,
+                projectId: indexed.projectId,
+                request: reconciled,
+                nowMs,
+              });
+              updatedRequest = saved?.request ?? reconciled;
+            }
+
+            this.apnsService?.withdrawApproval({
+              kind: "runtime_request",
+              approvalId: input.approvalId,
+              status: updatedRequest?.status ?? detailStatus,
+              machineId,
+              ...(indexed !== undefined && indexed.projectId !== "unknown"
+                ? { projectId: indexed.projectId }
+                : {}),
+              sessionId,
+              ...(updatedRequest !== undefined ? { turnId: updatedRequest.turnId } : {}),
+              force: true,
+            });
+
+            const response = approvalQuickDeclineResponseSchema.parse({
+              outcome: "already_resolved",
+              code: "already_resolved",
+              kind: "runtime_request",
+              approvalId: input.approvalId,
+              status: updatedRequest?.status ?? detailStatus,
+              collapseId,
+              ...(updatedRequest?.resolvedAt !== undefined
+                ? { resolvedAt: updatedRequest.resolvedAt }
+                : detailResolvedAt !== undefined
+                  ? { resolvedAt: detailResolvedAt }
+                  : {}),
+              ...(updatedRequest?.resolvedByClientActionId !== undefined
+                ? { resolvedByClientActionId: updatedRequest.resolvedByClientActionId }
+                : detailResolvedBy !== undefined
+                  ? { resolvedByClientActionId: detailResolvedBy }
+                  : {}),
+              ...(updatedRequest !== undefined ? { runtimeRequest: updatedRequest } : {}),
+              epochId: store.getEpochId(),
+              hubSeq: store.getLatestSeq(),
+            });
+            store.recordClientAction(
+              device.deviceId,
+              input.clientActionId,
+              "approvals.quick_decline",
+              response as unknown as JsonObject,
+              this.now(),
+            );
+            return response as unknown as JsonObject;
+          }
+          throw err;
+        }
+      })();
+
+      this.inFlightClientActions.set(inFlightKey, {
+        method: "approvals.quick_decline",
+        promise: runPromise,
+      });
+      try {
+        const result = await runPromise;
+        this.sendJson(res, 200, result);
+      } finally {
+        this.inFlightClientActions.delete(inFlightKey);
+      }
+    } catch (err) {
+      if (isKotoTransportError(err)) {
+        this.sendJson(res, httpStatusForKotoError(err.kotoError.code), {
+          error: err.kotoError,
+        });
+        return;
+      }
+      this.sendJson(res, 500, {
+        error: createKotoError("internal_error", "Quick-decline request failed", true),
+      });
+    }
+  }
+
+  private async handleApprovalSnapshotHttp(
+    req: IncomingMessage,
+    res: ServerResponse,
+    pathname: string,
+  ): Promise<void> {
+    const device = this.authenticateClientHttpRequest(req, res);
+    if (device === null) {
+      return;
+    }
+
+    if ((req.method ?? "").toUpperCase() !== "GET") {
+      this.sendJson(res, 405, {
+        error: createKotoError("invalid_request", "Method Not Allowed", false),
+      });
+      return;
+    }
+
+    const tail = pathname.slice("/api/v1/approvals/".length);
+    const segments = tail.split("/");
+    const [rawKind, rawApprovalId] = segments;
+    if (
+      segments.length !== 2 ||
+      rawKind === undefined ||
+      rawKind === "" ||
+      rawApprovalId === undefined ||
+      rawApprovalId === ""
+    ) {
+      this.sendJson(res, 404, {
+        error: createKotoError("not_found", "Approval route not found", false),
+      });
+      return;
+    }
+
+    let approvalId: string;
+    try {
+      approvalId = decodeURIComponent(rawApprovalId).trim();
+    } catch {
+      this.sendJson(res, 400, {
+        error: createKotoError("invalid_request", "Malformed approval ID encoding", false),
+      });
+      return;
+    }
+
+    const kindParsed = approvalKindSchema.safeParse(rawKind);
+    if (!kindParsed.success || approvalId.length === 0) {
+      this.sendJson(res, 400, {
+        error: createKotoError(
+          "invalid_request",
+          `Invalid approval kind "${rawKind}"; expected "dispatch_proposal" or "runtime_request"`,
+          false,
+        ),
+      });
+      return;
+    }
+
+    const store = this.getStore();
+    const nowMs = this.now();
+    const fetchedAt = new Date(nowMs).toISOString();
+    const kind = kindParsed.data;
+    const collapseId = buildApnsCollapseId(kind, approvalId);
+
+    if (kind === "dispatch_proposal") {
+      this.dispatchEngine?.expireDueProposals();
+      const proposal = store.getDispatchProposal(approvalId);
+      if (proposal === undefined) {
+        this.sendJson(res, 404, {
+          error: createKotoError("not_found", `Dispatch Proposal "${approvalId}" not found`, false),
+        });
+        return;
+      }
+
+      const machine = store.getMachine(proposal.targetMachineId);
+      const connected = this.proxyRouter.getConnectedMachine(proposal.targetMachineId);
+      const machineOnline =
+        connected !== undefined && connected.mux.state === "open" && connected.status !== "offline";
+      const machineStatus = machineOnline ? connected.status : (machine?.status ?? "offline");
+      const expiresAtMs = Date.parse(proposal.expiresAt);
+      const remainingTtlMs =
+        proposal.status === "pending" && Number.isFinite(expiresAtMs)
+          ? Math.max(0, expiresAtMs - nowMs)
+          : 0;
+      const targetSession =
+        proposal.targetSessionId !== undefined
+          ? store.getSession(proposal.targetSessionId)
+          : undefined;
+
+      const snapshot = approvalSnapshotResponseSchema.parse({
+        kind: "dispatch_proposal",
+        approvalId: proposal.proposalId,
+        status: proposal.status,
+        collapseId,
+        remainingTtlMs,
+        expiresAt: proposal.expiresAt,
+        machineId: proposal.targetMachineId,
+        machineName: machine?.name ?? proposal.targetMachineName,
+        machineStatus,
+        machineOnline,
+        projectId: proposal.targetProjectId,
+        projectName: proposal.targetProjectName,
+        ...(proposal.targetSessionId !== undefined ? { sessionId: proposal.targetSessionId } : {}),
+        ...(targetSession !== undefined ? { sessionTitle: targetSession.title } : {}),
+        dispatchProposal: proposal,
+        epochId: store.getEpochId(),
+        hubSeq: store.getLatestSeq(),
+        fetchedAt,
+      });
+
+      this.sendJson(res, 200, snapshot);
+      return;
+    }
+
+    // kind === "runtime_request"
+    const indexed = store.getIndexedRuntimeRequest(approvalId);
+    if (indexed === undefined) {
+      this.sendJson(res, 404, {
+        error: createKotoError("not_found", `Runtime Request "${approvalId}" not found`, false),
+      });
+      return;
+    }
+
+    const machine = store.getMachine(indexed.machineId);
+    const project =
+      indexed.projectId !== "unknown" ? store.getProject(indexed.projectId) : undefined;
+    const session = store.getSession(indexed.sessionId);
+    const connected = this.proxyRouter.getConnectedMachine(indexed.machineId);
+    const machineOnline =
+      connected !== undefined && connected.mux.state === "open" && connected.status !== "offline";
+    const machineStatus = machineOnline ? connected.status : (machine?.status ?? "offline");
+
+    const snapshot = approvalSnapshotResponseSchema.parse({
+      kind: "runtime_request",
+      approvalId: indexed.requestId,
+      status: indexed.request.status,
+      collapseId,
+      machineId: indexed.machineId,
+      ...(machine?.name !== undefined ? { machineName: machine.name } : {}),
+      machineStatus,
+      machineOnline,
+      ...(indexed.projectId !== "unknown" ? { projectId: indexed.projectId } : {}),
+      ...(project?.name !== undefined ? { projectName: project.name } : {}),
+      sessionId: indexed.sessionId,
+      ...(session?.title !== undefined ? { sessionTitle: session.title } : {}),
+      runtimeRequest: indexed.request,
+      epochId: store.getEpochId(),
+      hubSeq: store.getLatestSeq(),
+      fetchedAt,
+    });
+
+    this.sendJson(res, 200, snapshot);
+  }
+
+  private handleDispatchEngineApnsHook(frame: EventFrame): void {
+    if (this.apnsService === null) {
+      return;
+    }
+
+    if (frame.event === "dispatch.proposal.created") {
+      const parsed = dispatchProposalSchema.safeParse(frame.payload.proposal);
+      if (parsed.success) {
+        this.apnsService.notifyDispatchProposalCreated(parsed.data);
+      }
+      return;
+    }
+
+    if (
+      frame.event === "dispatch.proposal.resolved" ||
+      frame.event === "dispatch.proposal.expired"
+    ) {
+      const parsed = dispatchProposalSchema.safeParse(frame.payload.proposal);
+      if (parsed.success) {
+        this.apnsService.withdrawApproval({
+          kind: "dispatch_proposal",
+          approvalId: parsed.data.proposalId,
+          status: parsed.data.status,
+          machineId: parsed.data.targetMachineId,
+          machineName: parsed.data.targetMachineName,
+          projectId: parsed.data.targetProjectId,
+          projectName: parsed.data.targetProjectName,
+          ...(parsed.data.targetSessionId !== undefined
+            ? { sessionId: parsed.data.targetSessionId }
+            : {}),
+        });
+      }
+      return;
+    }
+
+    if (frame.event === "panic.triggered" && this.store !== null) {
+      const interruptedIds = Array.isArray(frame.payload.interruptedSessionIds)
+        ? frame.payload.interruptedSessionIds.filter(
+            (id): id is string => typeof id === "string" && id.length > 0,
+          )
+        : [];
+      for (const sessionId of interruptedIds) {
+        const pendingRequests = this.store.listPendingIndexedRuntimeRequestsBySession(sessionId);
+        for (const rec of pendingRequests) {
+          this.apnsService.withdrawApproval({
+            kind: "runtime_request",
+            approvalId: rec.requestId,
+            status: "cancelled",
+            machineId: rec.machineId,
+            ...(rec.projectId !== "unknown" ? { projectId: rec.projectId } : {}),
+            sessionId: rec.sessionId,
+            turnId: rec.turnId,
+          });
+        }
+      }
+    }
+  }
+
+  private recordRuntimeRequestResolutionFromProxy(
+    machineId: string,
+    proxiedResult: JsonValue | undefined,
+  ): void {
+    if (this.store === null) {
+      return;
+    }
+    const parsed = sessionRuntimeRequestRespondResultSchema.safeParse(proxiedResult);
+    if (!parsed.success) {
+      return;
+    }
+    const reqObj = parsed.data.request;
+    const existing = this.store.getIndexedRuntimeRequest(reqObj.requestId);
+    const session = this.store.getSession(reqObj.sessionId);
+    const projectId = existing?.projectId ?? session?.projectId ?? "unknown";
+    try {
+      this.store.upsertIndexedRuntimeRequest({
+        machineId,
+        projectId,
+        request: reqObj,
+        nowMs: this.now(),
+      });
+    } catch {
+      // Non-fatal index sync
+    }
+    this.apnsService?.withdrawApproval({
+      kind: "runtime_request",
+      approvalId: reqObj.requestId,
+      status: reqObj.status,
+      machineId,
+      ...(projectId !== "unknown" ? { projectId } : {}),
+      sessionId: reqObj.sessionId,
+      turnId: reqObj.turnId,
+    });
   }
 
   private handleHealthz(req: IncomingMessage, res: ServerResponse): void {
@@ -1795,6 +2683,22 @@ export class HubDaemon {
         for (const ev of outcome.broadcastEvents) {
           void this.broadcastEvent(ev, device.deviceId);
         }
+        if (params.priority === "live" && this.apnsService !== null) {
+          for (const createdReq of outcome.liveRuntimeRequestsCreated) {
+            this.apnsService.notifyRuntimeRequestCreated(createdReq);
+          }
+          for (const resolvedReq of outcome.liveRuntimeRequestsResolved) {
+            this.apnsService.withdrawApproval({
+              kind: "runtime_request",
+              approvalId: resolvedReq.requestId,
+              status: resolvedReq.request.status,
+              machineId: resolvedReq.machineId,
+              ...(resolvedReq.projectId !== "unknown" ? { projectId: resolvedReq.projectId } : {}),
+              sessionId: resolvedReq.sessionId,
+              turnId: resolvedReq.turnId,
+            });
+          }
+        }
         if (
           this.dispatchEngine !== null &&
           latestMachine !== undefined &&
@@ -1899,13 +2803,30 @@ export class HubDaemon {
             ),
           );
         }
-        return await this.proxyRouter.forwardRpc({
+        const proxied = await this.proxyRouter.forwardRpc({
           store: this.store,
           machineId: params.machineId,
           method: params.method,
           ...(params.params !== undefined ? { params: params.params } : {}),
           ...(req.clientActionId !== undefined ? { clientActionId: req.clientActionId } : {}),
         });
+        if (params.method === "session.runtime_request.respond") {
+          this.recordRuntimeRequestResolutionFromProxy(params.machineId, proxied);
+        }
+        return proxied;
+      }
+
+      // ---- APNs Device Token Registration & Unregistration (client-only, #55) ----
+      case "apns.device.register": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(apnsDeviceRegisterParamsSchema, req.params, req.method);
+        return this.registerApnsDevice(device, params) as unknown as JsonObject;
+      }
+
+      case "apns.device.unregister": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(apnsDeviceUnregisterParamsSchema, req.params, req.method);
+        return this.unregisterApnsDevice(device, params) as unknown as JsonObject;
       }
 
       // ---- Mind Sidecar, Sessions, prompt.resolve_unknown & Settings (client-only) ----
@@ -2364,6 +3285,9 @@ export class HubDaemon {
             params: forwardedParams,
             ...(req.clientActionId !== undefined ? { clientActionId: req.clientActionId } : {}),
           });
+          if (req.method === "session.runtime_request.respond") {
+            this.recordRuntimeRequestResolutionFromProxy(machineId, proxiedResult);
+          }
           if (
             req.method === "session.cancel" &&
             forwardedParams !== undefined &&

@@ -3,9 +3,13 @@ import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+  type ApnsDeviceRegistration,
+  type ApnsEnvironment,
+  type ApprovalKind,
   type AttachmentKind,
   type AttachmentMetadata,
   type AttachmentSource,
+  apnsDeviceRegistrationSchema,
   attachmentMetadataSchema,
   type CodingSession,
   codingSessionSchema,
@@ -71,6 +75,8 @@ import {
   type Project,
   panicLockStateSchema,
   projectSchema,
+  type RuntimeRequest,
+  runtimeRequestSchema,
   sessionDiffUpdatedPayloadSchema,
 } from "@koto/protocol";
 import {
@@ -82,7 +88,7 @@ import {
   parseLogicalChannel,
 } from "@koto/transport";
 
-export const HUB_DB_SCHEMA_VERSION = 9;
+export const HUB_DB_SCHEMA_VERSION = 10;
 export const HUB_CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 const SCRYPT_KEYLEN = 32;
@@ -313,6 +319,39 @@ function parseCredentialTokenId(credential: string): {
   return { rolePrefix, tokenId };
 }
 
+export interface IndexedRuntimeRequestRecord {
+  readonly requestId: string;
+  readonly machineId: string;
+  readonly projectId: string;
+  readonly sessionId: string;
+  readonly turnId: string;
+  readonly request: RuntimeRequest;
+  readonly updatedAt: string;
+}
+
+interface ApnsDeviceTokenRow {
+  device_token: string;
+  device_id: string;
+  environment: string;
+  bundle_id: string | null;
+  app_version: string | null;
+  registered_at: string;
+  updated_at: string;
+}
+
+interface IndexedRuntimeRequestRow {
+  request_id: string;
+  machine_id: string;
+  project_id: string;
+  session_id: string;
+  turn_id: string;
+  status: string;
+  request_json: string;
+  created_at: string;
+  resolved_at: string | null;
+  updated_at: string;
+}
+
 export interface MachineSyncHelloOutcome {
   readonly result: HubMachineSyncHelloResult;
   readonly broadcastEvents: readonly EventFrame[];
@@ -321,6 +360,8 @@ export interface MachineSyncHelloOutcome {
 export interface MachineSyncBatchOutcome {
   readonly result: HubMachineSyncBatchResult;
   readonly broadcastEvents: readonly EventFrame[];
+  readonly liveRuntimeRequestsCreated: readonly IndexedRuntimeRequestRecord[];
+  readonly liveRuntimeRequestsResolved: readonly IndexedRuntimeRequestRecord[];
 }
 
 interface MachineCursorRow {
@@ -977,6 +1018,53 @@ export class HubStore {
           `);
         }
 
+        if (currentVersion < 10) {
+          this.db.exec(`
+            CREATE TABLE IF NOT EXISTS apns_device_tokens (
+              device_token TEXT PRIMARY KEY,
+              device_id TEXT NOT NULL,
+              environment TEXT NOT NULL,
+              bundle_id TEXT,
+              app_version TEXT,
+              registered_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_apns_device_tokens_device_id
+              ON apns_device_tokens (device_id);
+
+            CREATE TABLE IF NOT EXISTS indexed_runtime_requests (
+              request_id TEXT PRIMARY KEY,
+              machine_id TEXT NOT NULL,
+              project_id TEXT NOT NULL,
+              session_id TEXT NOT NULL,
+              turn_id TEXT NOT NULL,
+              status TEXT NOT NULL,
+              request_json TEXT NOT NULL,
+              created_at TEXT NOT NULL,
+              resolved_at TEXT,
+              updated_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_indexed_runtime_requests_session_status
+              ON indexed_runtime_requests (session_id, status, created_at DESC);
+
+            CREATE INDEX IF NOT EXISTS idx_indexed_runtime_requests_machine_status
+              ON indexed_runtime_requests (machine_id, status, created_at DESC);
+
+            CREATE TABLE IF NOT EXISTS apns_approval_deliveries (
+              collapse_id TEXT PRIMARY KEY,
+              kind TEXT NOT NULL,
+              approval_id TEXT NOT NULL,
+              pushed_at_ms INTEGER NOT NULL,
+              withdrawn_at_ms INTEGER
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_apns_approval_deliveries_pushed_at
+              ON apns_approval_deliveries (pushed_at_ms);
+          `);
+        }
+
         this.db.exec(`PRAGMA user_version = ${HUB_DB_SCHEMA_VERSION};`);
       });
     }
@@ -1531,10 +1619,14 @@ export class HubStore {
   revokeDevice(deviceId: string, nowMs: number = Date.now()): boolean {
     this.assertOpen();
     const nowIso = new Date(nowMs).toISOString();
-    const res = this.db
-      .prepare("UPDATE devices SET status = 'revoked', revoked_at = ? WHERE device_id = ?")
-      .run(nowIso, deviceId);
-    return Number(res.changes) > 0;
+    return this.withTransaction(() => {
+      const res = this.db
+        .prepare("UPDATE devices SET status = 'revoked', revoked_at = ? WHERE device_id = ?")
+        .run(nowIso, deviceId);
+      // Automatically clean up all APNs device tokens bound to the revoked credential (#55)
+      this.db.prepare("DELETE FROM apns_device_tokens WHERE device_id = ?").run(deviceId);
+      return Number(res.changes) > 0;
+    });
   }
 
   listDevices(): HubDeviceSummary[] {
@@ -1921,6 +2013,8 @@ export class HubStore {
 
     const outcome = this.withTransaction(() => {
       const broadcastEvents: EventFrame[] = [];
+      const liveCreatedById = new Map<string, IndexedRuntimeRequestRecord>();
+      const liveResolvedById = new Map<string, IndexedRuntimeRequestRecord>();
       let acceptedCount = 0;
       let duplicateCount = 0;
 
@@ -2014,8 +2108,8 @@ export class HubStore {
           );
         } else if (parsedChannel.kind === "session") {
           const sessionId = parsedChannel.sessionId;
-          const applyStatus = this.applySessionEventInTx(machineId, sessionId, frame);
-          if (applyStatus === "rejected") {
+          const applyOutcome = this.applySessionEventInTx(machineId, sessionId, frame, nowMs);
+          if (applyOutcome.status === "rejected") {
             continue;
           }
 
@@ -2034,11 +2128,24 @@ export class HubStore {
             }
           }
 
-          if (applyStatus === "duplicate") {
+          if (applyOutcome.status === "duplicate") {
             duplicateCount += 1;
             continue;
           }
           acceptedCount += 1;
+
+          // Only live sync batches may trigger APNs push notifications or withdrawals (NEVER backfill!)
+          if (input.priority === "live" && applyOutcome.runtimeRequestEvent !== undefined) {
+            const rrEvent = applyOutcome.runtimeRequestEvent;
+            if (rrEvent.kind === "created" && rrEvent.record.request.status === "pending") {
+              if (!liveResolvedById.has(rrEvent.record.requestId)) {
+                liveCreatedById.set(rrEvent.record.requestId, rrEvent.record);
+              }
+            } else if (rrEvent.kind === "resolved") {
+              liveCreatedById.delete(rrEvent.record.requestId);
+              liveResolvedById.set(rrEvent.record.requestId, rrEvent.record);
+            }
+          }
         }
       }
 
@@ -2068,7 +2175,12 @@ export class HubStore {
         hubSeq: latestHubSeq,
       });
 
-      return { result, broadcastEvents };
+      return {
+        result,
+        broadcastEvents,
+        liveRuntimeRequestsCreated: [...liveCreatedById.values()],
+        liveRuntimeRequestsResolved: [...liveResolvedById.values()],
+      };
     });
 
     if (outcome.broadcastEvents.length > 0) {
@@ -2718,6 +2830,9 @@ export class HubStore {
     this.db
       .prepare("DELETE FROM context_fts WHERE session_id = ? AND machine_id = ?")
       .run(sessionId, machineId);
+    this.db
+      .prepare("DELETE FROM indexed_runtime_requests WHERE session_id = ? AND machine_id = ?")
+      .run(sessionId, machineId);
     return (
       Number(sessDel.changes) > 0 ||
       Number(transcriptDel.changes) > 0 ||
@@ -2951,16 +3066,23 @@ export class HubStore {
     machineId: string,
     sessionId: string,
     frame: EventFrame,
-  ): "inserted" | "duplicate" | "rejected" {
+    nowMs: number,
+  ): {
+    readonly status: "inserted" | "duplicate" | "rejected";
+    readonly runtimeRequestEvent?: {
+      readonly kind: "created" | "resolved";
+      readonly record: IndexedRuntimeRequestRecord;
+    };
+  } {
     const session = this.getSession(sessionId);
     if (session !== undefined && session.machineId !== machineId) {
-      return "rejected";
+      return { status: "rejected" };
     }
     const existingDiffOwner = this.db
       .prepare("SELECT machine_id FROM session_diff_summaries WHERE session_id = ?")
       .get(sessionId) as { machine_id: string } | undefined;
     if (existingDiffOwner !== undefined && existingDiffOwner.machine_id !== machineId) {
-      return "rejected";
+      return { status: "rejected" };
     }
     const foreignTranscript = this.db
       .prepare(
@@ -2968,7 +3090,7 @@ export class HubStore {
       )
       .get(sessionId, machineId);
     if (foreignTranscript !== undefined) {
-      return "rejected";
+      return { status: "rejected" };
     }
 
     const projectId =
@@ -2976,7 +3098,7 @@ export class HubStore {
       (typeof frame.payload.projectId === "string" ? frame.payload.projectId : "unknown");
     const project = projectId !== "unknown" ? this.getProject(projectId) : undefined;
     if (project !== undefined && project.machineId !== machineId) {
-      return "rejected";
+      return { status: "rejected" };
     }
     const repoIdentity = project?.repoIdentity ?? "";
     const meta = extractTranscriptMetadata(frame);
@@ -3003,7 +3125,7 @@ export class HubStore {
       );
 
     if (Number(insertRes.changes) === 0) {
-      return "duplicate";
+      return { status: "duplicate" };
     }
 
     if (meta.indexableText !== undefined && meta.indexableText.length > 0) {
@@ -3049,7 +3171,38 @@ export class HubStore {
       }
     }
 
-    return "inserted";
+    let runtimeRequestEvent:
+      | {
+          readonly kind: "created" | "resolved";
+          readonly record: IndexedRuntimeRequestRecord;
+        }
+      | undefined;
+
+    if (
+      frame.event === "session.runtime_request.created" ||
+      frame.event === "session.runtime_request.resolved"
+    ) {
+      const parsedReq = runtimeRequestSchema.safeParse(frame.payload.request);
+      if (parsedReq.success && parsedReq.data.sessionId === sessionId) {
+        const record = this.upsertIndexedRuntimeRequestInTx(
+          machineId,
+          projectId,
+          parsedReq.data,
+          nowMs,
+        );
+        if (record !== undefined) {
+          runtimeRequestEvent = {
+            kind: frame.event === "session.runtime_request.created" ? "created" : "resolved",
+            record,
+          };
+        }
+      }
+    }
+
+    return {
+      status: "inserted",
+      ...(runtimeRequestEvent !== undefined ? { runtimeRequestEvent } : {}),
+    };
   }
 
   buildDirectorySnapshot(
@@ -4477,6 +4630,288 @@ export class HubStore {
         .run(input.mindSessionId, input.mindTurnId, nextCount, nowMs);
       return { allowed: true, count: nextCount };
     });
+  }
+
+  // ---------------------------------------------------------------------------
+  // APNs Device Tokens, Indexed Runtime Requests & Delivery Deduplication (#55)
+  // ---------------------------------------------------------------------------
+
+  registerApnsDeviceToken(input: {
+    readonly deviceId: string;
+    readonly deviceToken: string;
+    readonly environment: ApnsEnvironment;
+    readonly bundleId?: string;
+    readonly appVersion?: string;
+    readonly nowMs?: number;
+  }): ApnsDeviceRegistration {
+    this.assertOpen();
+    const normalizedToken = input.deviceToken.trim().toLowerCase();
+    const nowIso = new Date(input.nowMs ?? Date.now()).toISOString();
+
+    return this.withTransaction(() => {
+      const existing = this.db
+        .prepare("SELECT registered_at FROM apns_device_tokens WHERE device_token = ?")
+        .get(normalizedToken) as { registered_at: string } | undefined;
+      const registeredAt = existing?.registered_at ?? nowIso;
+
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO apns_device_tokens (
+            device_token, device_id, environment, bundle_id, app_version, registered_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          normalizedToken,
+          input.deviceId,
+          input.environment,
+          input.bundleId ?? null,
+          input.appVersion ?? null,
+          registeredAt,
+          nowIso,
+        );
+
+      return apnsDeviceRegistrationSchema.parse({
+        deviceId: input.deviceId,
+        deviceToken: normalizedToken,
+        environment: input.environment,
+        ...(input.bundleId !== undefined ? { bundleId: input.bundleId } : {}),
+        ...(input.appVersion !== undefined ? { appVersion: input.appVersion } : {}),
+        registeredAt,
+        updatedAt: nowIso,
+      });
+    });
+  }
+
+  unregisterApnsDeviceToken(input: {
+    readonly deviceId: string;
+    readonly deviceToken?: string;
+  }): number {
+    this.assertOpen();
+    if (input.deviceToken !== undefined && input.deviceToken.trim().length > 0) {
+      const normalizedToken = input.deviceToken.trim().toLowerCase();
+      const res = this.db
+        .prepare("DELETE FROM apns_device_tokens WHERE device_id = ? AND device_token = ?")
+        .run(input.deviceId, normalizedToken);
+      return Number(res.changes);
+    }
+    const res = this.db
+      .prepare("DELETE FROM apns_device_tokens WHERE device_id = ?")
+      .run(input.deviceId);
+    return Number(res.changes);
+  }
+
+  deleteApnsDeviceToken(deviceToken: string): boolean {
+    this.assertOpen();
+    const normalizedToken = deviceToken.trim().toLowerCase();
+    const res = this.db
+      .prepare("DELETE FROM apns_device_tokens WHERE device_token = ?")
+      .run(normalizedToken);
+    return Number(res.changes) > 0;
+  }
+
+  listActiveApnsDeviceTokens(deviceId?: string): ApnsDeviceRegistration[] {
+    this.assertOpen();
+    const rows = (deviceId !== undefined
+      ? this.db
+          .prepare(
+            `SELECT t.device_token, t.device_id, t.environment, t.bundle_id, t.app_version, t.registered_at, t.updated_at
+               FROM apns_device_tokens t
+               INNER JOIN devices d ON d.device_id = t.device_id
+               WHERE d.status = 'active' AND d.role = 'client' AND t.device_id = ?
+               ORDER BY t.updated_at DESC, t.device_token ASC`,
+          )
+          .all(deviceId)
+      : this.db
+          .prepare(
+            `SELECT t.device_token, t.device_id, t.environment, t.bundle_id, t.app_version, t.registered_at, t.updated_at
+               FROM apns_device_tokens t
+               INNER JOIN devices d ON d.device_id = t.device_id
+               WHERE d.status = 'active' AND d.role = 'client'
+               ORDER BY t.updated_at DESC, t.device_token ASC`,
+          )
+          .all()) as unknown as ApnsDeviceTokenRow[];
+
+    return rows.map((row) =>
+      apnsDeviceRegistrationSchema.parse({
+        deviceId: row.device_id,
+        deviceToken: row.device_token,
+        environment: row.environment,
+        ...(row.bundle_id !== null ? { bundleId: row.bundle_id } : {}),
+        ...(row.app_version !== null ? { appVersion: row.app_version } : {}),
+        registeredAt: row.registered_at,
+        updatedAt: row.updated_at,
+      }),
+    );
+  }
+
+  upsertIndexedRuntimeRequest(input: {
+    readonly machineId: string;
+    readonly projectId: string;
+    readonly request: RuntimeRequest;
+    readonly nowMs?: number;
+  }): IndexedRuntimeRequestRecord | undefined {
+    this.assertOpen();
+    return this.withTransaction(() =>
+      this.upsertIndexedRuntimeRequestInTx(
+        input.machineId,
+        input.projectId,
+        input.request,
+        input.nowMs ?? Date.now(),
+      ),
+    );
+  }
+
+  getIndexedRuntimeRequest(requestId: string): IndexedRuntimeRequestRecord | undefined {
+    this.assertOpen();
+    const row = this.db
+      .prepare("SELECT * FROM indexed_runtime_requests WHERE request_id = ?")
+      .get(requestId) as unknown as IndexedRuntimeRequestRow | undefined;
+    return row !== undefined ? this.rowToIndexedRuntimeRequest(row) : undefined;
+  }
+
+  listPendingIndexedRuntimeRequestsBySession(sessionId: string): IndexedRuntimeRequestRecord[] {
+    this.assertOpen();
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM indexed_runtime_requests
+         WHERE session_id = ? AND status = 'pending'
+         ORDER BY created_at ASC, request_id ASC`,
+      )
+      .all(sessionId) as unknown as IndexedRuntimeRequestRow[];
+    return rows.map((row) => this.rowToIndexedRuntimeRequest(row));
+  }
+
+  markApnsApprovalPushed(
+    collapseId: string,
+    kind: ApprovalKind,
+    approvalId: string,
+    nowMs: number = Date.now(),
+  ): void {
+    this.assertOpen();
+    this.db
+      .prepare(
+        `INSERT INTO apns_approval_deliveries (
+          collapse_id, kind, approval_id, pushed_at_ms, withdrawn_at_ms
+        ) VALUES (?, ?, ?, ?, NULL)
+        ON CONFLICT(collapse_id) DO UPDATE SET
+          pushed_at_ms = excluded.pushed_at_ms`,
+      )
+      .run(collapseId, kind, approvalId, nowMs);
+  }
+
+  /**
+   * Atomically claims the right to emit a cross-device APNs withdrawal for `collapseId`.
+   * Returns true if a withdrawal should be sent (either first withdrawal after push, or `force=true`).
+   */
+  claimApnsApprovalWithdrawal(
+    collapseId: string,
+    kind: ApprovalKind,
+    approvalId: string,
+    options?: { readonly force?: boolean; readonly nowMs?: number },
+  ): boolean {
+    this.assertOpen();
+    const nowMs = options?.nowMs ?? Date.now();
+    const force = options?.force === true;
+
+    return this.withTransaction(() => {
+      const existing = this.db
+        .prepare("SELECT withdrawn_at_ms FROM apns_approval_deliveries WHERE collapse_id = ?")
+        .get(collapseId) as { withdrawn_at_ms: number | null } | undefined;
+
+      if (existing === undefined) {
+        if (!force) {
+          return false;
+        }
+        this.db
+          .prepare(
+            `INSERT INTO apns_approval_deliveries (
+              collapse_id, kind, approval_id, pushed_at_ms, withdrawn_at_ms
+            ) VALUES (?, ?, ?, ?, ?)`,
+          )
+          .run(collapseId, kind, approvalId, nowMs, nowMs);
+        return true;
+      }
+
+      if (existing.withdrawn_at_ms !== null && !force) {
+        return false;
+      }
+
+      this.db
+        .prepare("UPDATE apns_approval_deliveries SET withdrawn_at_ms = ? WHERE collapse_id = ?")
+        .run(nowMs, collapseId);
+      return true;
+    });
+  }
+
+  private upsertIndexedRuntimeRequestInTx(
+    machineId: string,
+    projectId: string,
+    request: RuntimeRequest,
+    nowMs: number,
+  ): IndexedRuntimeRequestRecord | undefined {
+    const parsed = runtimeRequestSchema.parse(request);
+    const existing = this.db
+      .prepare("SELECT * FROM indexed_runtime_requests WHERE request_id = ?")
+      .get(parsed.requestId) as unknown as IndexedRuntimeRequestRow | undefined;
+
+    if (existing !== undefined && existing.machine_id !== machineId) {
+      return undefined;
+    }
+
+    // Monotonic terminal state protection: never regress a resolved/cancelled request back to pending
+    if (
+      existing !== undefined &&
+      (existing.status === "resolved" || existing.status === "cancelled") &&
+      parsed.status === "pending"
+    ) {
+      return this.rowToIndexedRuntimeRequest(existing);
+    }
+
+    const nowIso = new Date(nowMs).toISOString();
+    const resolvedProjectId =
+      projectId !== "unknown" ? projectId : (existing?.project_id ?? "unknown");
+
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO indexed_runtime_requests (
+          request_id, machine_id, project_id, session_id, turn_id, status,
+          request_json, created_at, resolved_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        parsed.requestId,
+        machineId,
+        resolvedProjectId,
+        parsed.sessionId,
+        parsed.turnId,
+        parsed.status,
+        JSON.stringify(parsed),
+        parsed.createdAt,
+        parsed.resolvedAt ?? null,
+        nowIso,
+      );
+
+    return {
+      requestId: parsed.requestId,
+      machineId,
+      projectId: resolvedProjectId,
+      sessionId: parsed.sessionId,
+      turnId: parsed.turnId,
+      request: parsed,
+      updatedAt: nowIso,
+    };
+  }
+
+  private rowToIndexedRuntimeRequest(row: IndexedRuntimeRequestRow): IndexedRuntimeRequestRecord {
+    return {
+      requestId: row.request_id,
+      machineId: row.machine_id,
+      projectId: row.project_id,
+      sessionId: row.session_id,
+      turnId: row.turn_id,
+      request: runtimeRequestSchema.parse(JSON.parse(row.request_json)),
+      updatedAt: row.updated_at,
+    };
   }
 
   private rowToPanicLockState(row: PanicLockRow): PanicLockState {

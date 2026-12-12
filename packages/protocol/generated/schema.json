@@ -1,5 +1,433 @@
 {
   "$defs": {
+    "ApnsApprovalNotificationPayload": {
+      "$id": "#/$defs/ApnsApprovalNotificationPayload",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/ApnsPushAction"
+        },
+        "approvalId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "category": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "collapseId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ApprovalKind"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineName": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "projectName": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/ApprovalSnapshotStatus"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "timestamp": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "kind",
+        "approvalId",
+        "collapseId",
+        "machineId",
+        "category",
+        "status",
+        "timestamp"
+      ],
+      "type": "object"
+    },
+    "ApnsDeviceRegisterParams": {
+      "$id": "#/$defs/ApnsDeviceRegisterParams",
+      "additionalProperties": false,
+      "properties": {
+        "appVersion": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "bundleId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "deviceToken": {
+          "maxLength": 512,
+          "minLength": 32,
+          "pattern": "^[0-9a-fA-F]+$",
+          "type": "string"
+        },
+        "environment": {
+          "$ref": "#/$defs/ApnsEnvironment"
+        }
+      },
+      "required": [
+        "deviceToken"
+      ],
+      "type": "object"
+    },
+    "ApnsDeviceRegisterResult": {
+      "$id": "#/$defs/ApnsDeviceRegisterResult",
+      "additionalProperties": false,
+      "properties": {
+        "apnsEnabled": {
+          "type": "boolean"
+        },
+        "registered": {
+          "type": "boolean"
+        },
+        "registration": {
+          "$ref": "#/$defs/ApnsDeviceRegistration"
+        }
+      },
+      "required": [
+        "registered",
+        "apnsEnabled",
+        "registration"
+      ],
+      "type": "object"
+    },
+    "ApnsDeviceRegistration": {
+      "$id": "#/$defs/ApnsDeviceRegistration",
+      "additionalProperties": false,
+      "properties": {
+        "appVersion": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "bundleId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "deviceId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "deviceToken": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "environment": {
+          "$ref": "#/$defs/ApnsEnvironment"
+        },
+        "registeredAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "deviceId",
+        "deviceToken",
+        "environment",
+        "registeredAt",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "ApnsDeviceUnregisterParams": {
+      "$id": "#/$defs/ApnsDeviceUnregisterParams",
+      "additionalProperties": false,
+      "properties": {
+        "deviceToken": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ApnsDeviceUnregisterResult": {
+      "$id": "#/$defs/ApnsDeviceUnregisterResult",
+      "additionalProperties": false,
+      "properties": {
+        "removedCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unregistered": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "unregistered",
+        "removedCount"
+      ],
+      "type": "object"
+    },
+    "ApnsEnvironment": {
+      "$id": "#/$defs/ApnsEnvironment",
+      "enum": [
+        "production",
+        "sandbox"
+      ],
+      "type": "string"
+    },
+    "ApnsPushAction": {
+      "$id": "#/$defs/ApnsPushAction",
+      "enum": [
+        "notify",
+        "withdraw"
+      ],
+      "type": "string"
+    },
+    "ApprovalKind": {
+      "$id": "#/$defs/ApprovalKind",
+      "enum": [
+        "dispatch_proposal",
+        "runtime_request"
+      ],
+      "type": "string"
+    },
+    "ApprovalQuickDeclineOutcome": {
+      "$id": "#/$defs/ApprovalQuickDeclineOutcome",
+      "enum": [
+        "declined",
+        "already_resolved"
+      ],
+      "type": "string"
+    },
+    "ApprovalQuickDeclineRequest": {
+      "$id": "#/$defs/ApprovalQuickDeclineRequest",
+      "additionalProperties": false,
+      "properties": {
+        "approvalId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "clientActionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ApprovalKind"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "reason": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "approvalId",
+        "clientActionId"
+      ],
+      "type": "object"
+    },
+    "ApprovalQuickDeclineResponse": {
+      "$id": "#/$defs/ApprovalQuickDeclineResponse",
+      "additionalProperties": false,
+      "properties": {
+        "approvalId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "code": {
+          "$ref": "#/$defs/KotoErrorCode"
+        },
+        "collapseId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "dispatchProposal": {
+          "$ref": "#/$defs/DispatchProposal"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "hubSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/$defs/ApprovalKind"
+        },
+        "outcome": {
+          "$ref": "#/$defs/ApprovalQuickDeclineOutcome"
+        },
+        "resolvedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "resolvedByClientActionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "runtimeRequest": {
+          "$ref": "#/$defs/RuntimeRequest"
+        },
+        "status": {
+          "$ref": "#/$defs/ApprovalSnapshotStatus"
+        }
+      },
+      "required": [
+        "outcome",
+        "kind",
+        "approvalId",
+        "status",
+        "collapseId",
+        "epochId",
+        "hubSeq"
+      ],
+      "type": "object"
+    },
+    "ApprovalSnapshotResponse": {
+      "$id": "#/$defs/ApprovalSnapshotResponse",
+      "additionalProperties": false,
+      "properties": {
+        "approvalId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "collapseId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "dispatchProposal": {
+          "$ref": "#/$defs/DispatchProposal"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "fetchedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "hubSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/$defs/ApprovalKind"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineName": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineOnline": {
+          "type": "boolean"
+        },
+        "machineStatus": {
+          "$ref": "#/$defs/MachineStatus"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "projectName": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "remainingTtlMs": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "runtimeRequest": {
+          "$ref": "#/$defs/RuntimeRequest"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionTitle": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/ApprovalSnapshotStatus"
+        }
+      },
+      "required": [
+        "kind",
+        "approvalId",
+        "status",
+        "collapseId",
+        "machineId",
+        "machineStatus",
+        "machineOnline",
+        "epochId",
+        "hubSeq",
+        "fetchedAt"
+      ],
+      "type": "object"
+    },
+    "ApprovalSnapshotStatus": {
+      "$id": "#/$defs/ApprovalSnapshotStatus",
+      "enum": [
+        "pending",
+        "approved",
+        "rejected",
+        "resolved",
+        "expired",
+        "cancelled"
+      ],
+      "type": "string"
+    },
     "AttachmentErrorResponse": {
       "$id": "#/$defs/AttachmentErrorResponse",
       "additionalProperties": false,

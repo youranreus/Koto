@@ -266,12 +266,24 @@ function checkConfigBaseline(config: ResolvedHubConfig, env: NodeJS.ProcessEnv):
     );
   }
 
+  if (config.apns.configured && !config.apns.enabled) {
+    warnings.push(
+      `APNs push is partially or invalidly configured (${config.apns.disabledReason ?? "disabled"}); push notifications will be gracefully disabled`,
+    );
+  }
+
   const details = {
     host: config.host,
     port: config.port,
     publicUrl: config.publicUrl ?? null,
     drainTimeoutMs: config.drainTimeoutMs,
     staticAdminEnvDetected: forbiddenEnvPresent,
+    apnsEnabled: config.apns.enabled,
+    apnsConfigured: config.apns.configured,
+    apnsEnvironment: config.apns.environment,
+    ...(config.apns.disabledReason !== undefined
+      ? { apnsDisabledReason: config.apns.disabledReason }
+      : {}),
   };
 
   if (errors.length > 0) {

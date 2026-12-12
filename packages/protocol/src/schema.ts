@@ -1,5 +1,21 @@
 import { z } from "zod";
 import {
+  apnsApprovalNotificationPayloadSchema,
+  apnsDeviceRegisterParamsSchema,
+  apnsDeviceRegisterResultSchema,
+  apnsDeviceRegistrationSchema,
+  apnsDeviceUnregisterParamsSchema,
+  apnsDeviceUnregisterResultSchema,
+  apnsEnvironmentSchema,
+  apnsPushActionSchema,
+  approvalKindSchema,
+  approvalQuickDeclineOutcomeSchema,
+  approvalQuickDeclineRequestSchema,
+  approvalQuickDeclineResponseSchema,
+  approvalSnapshotResponseSchema,
+  approvalSnapshotStatusSchema,
+} from "./apns.ts";
+import {
   attachmentErrorResponseSchema,
   attachmentKindSchema,
   attachmentMetadataSchema,
@@ -767,6 +783,20 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(auditOutcomeSchema, { id: "AuditOutcome" });
   registry.add(auditEventTypeSchema, { id: "AuditEventType" });
   registry.add(auditLogEntrySchema, { id: "AuditLogEntry" });
+  registry.add(apnsEnvironmentSchema, { id: "ApnsEnvironment" });
+  registry.add(approvalKindSchema, { id: "ApprovalKind" });
+  registry.add(apnsPushActionSchema, { id: "ApnsPushAction" });
+  registry.add(approvalQuickDeclineOutcomeSchema, { id: "ApprovalQuickDeclineOutcome" });
+  registry.add(approvalSnapshotStatusSchema, { id: "ApprovalSnapshotStatus" });
+  registry.add(apnsDeviceRegisterParamsSchema, { id: "ApnsDeviceRegisterParams" });
+  registry.add(apnsDeviceRegistrationSchema, { id: "ApnsDeviceRegistration" });
+  registry.add(apnsDeviceRegisterResultSchema, { id: "ApnsDeviceRegisterResult" });
+  registry.add(apnsDeviceUnregisterParamsSchema, { id: "ApnsDeviceUnregisterParams" });
+  registry.add(apnsDeviceUnregisterResultSchema, { id: "ApnsDeviceUnregisterResult" });
+  registry.add(apnsApprovalNotificationPayloadSchema, { id: "ApnsApprovalNotificationPayload" });
+  registry.add(approvalQuickDeclineRequestSchema, { id: "ApprovalQuickDeclineRequest" });
+  registry.add(approvalQuickDeclineResponseSchema, { id: "ApprovalQuickDeclineResponse" });
+  registry.add(approvalSnapshotResponseSchema, { id: "ApprovalSnapshotResponse" });
 
   const exported = z.toJSONSchema(registry, {
     uri: (id) => `#/$defs/${id}`,
