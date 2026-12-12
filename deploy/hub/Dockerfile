@@ -5,7 +5,7 @@
 #   2. 0700 tmpfs /run/koto (transient IPC sockets such as gateway.sock)
 #   3. Single persistent volume /data (/data/hub + /data/hermes)
 
-FROM ghcr.io/astral-sh/uv:0.7.12 AS uv-bin
+FROM ghcr.io/astral-sh/uv:0.13.14 AS uv-bin
 
 # -----------------------------------------------------------------------------
 # Stage 1: Install @koto/hub production workspace directly at /opt/koto/app
@@ -51,8 +51,9 @@ ENV UV_PYTHON_INSTALL_DIR=/opt/koto/python \
     UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy
 
-RUN set -eu; \
-  eval "$(python3 - <<'PY'
+RUN <<'EOF'
+set -eu
+eval "$(python3 - <<'PY'
 import json, re, shlex, sys
 lock = json.load(open("/tmp/hermes-version.lock", encoding="utf-8"))
 checks = {
@@ -67,19 +68,20 @@ for name, (val, pattern) in checks.items():
         sys.exit(1)
     print(f"{name}={shlex.quote(val)}")
 PY
-)"; \
-  git clone --depth 1 --branch "${HERMES_TAG}" \
-    "https://github.com/${HERMES_REPO}.git" \
-    /opt/koto/hermes-src; \
-  actual_sha="$(git -C /opt/koto/hermes-src rev-parse HEAD)"; \
-  if [ "${actual_sha}" != "${HERMES_SHA}" ]; then \
-    echo "ERROR: hermes-version.lock commitSha mismatch (expected ${HERMES_SHA}, got ${actual_sha})" >&2; \
-    exit 1; \
-  fi; \
-  uv python install "${HERMES_PYTHON}"; \
-  uv sync --project /opt/koto/hermes-src --frozen --no-dev --python "${HERMES_PYTHON}"; \
-  rm -rf /opt/koto/hermes-src/.git /root/.cache /tmp/hermes-version.lock; \
-  /opt/koto/hermes-venv/bin/hermes --version
+)"
+git clone --depth 1 --branch "${HERMES_TAG}" \
+  "https://github.com/${HERMES_REPO}.git" \
+  /opt/koto/hermes-src
+actual_sha="$(git -C /opt/koto/hermes-src rev-parse HEAD)"
+if [ "${actual_sha}" != "${HERMES_SHA}" ]; then
+  echo "ERROR: hermes-version.lock commitSha mismatch (expected ${HERMES_SHA}, got ${actual_sha})" >&2
+  exit 1
+fi
+uv python install "${HERMES_PYTHON}"
+uv sync --project /opt/koto/hermes-src --frozen --no-dev --python "${HERMES_PYTHON}"
+rm -rf /opt/koto/hermes-src/.git /root/.cache /tmp/hermes-version.lock
+/opt/koto/hermes-venv/bin/hermes --version
+EOF
 
 # -----------------------------------------------------------------------------
 # Stage 3: Minimal hardened non-root runtime image (read-only /opt/koto)

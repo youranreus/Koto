@@ -54,6 +54,9 @@ prepare_serve_environment() {
   fi
 
   # 4. Sync read-only koto-context plugin into HERMES_HOME/plugins/koto-context
+  if [ -e "${HERMES_HOME_DIR}/plugins/koto-context" ]; then
+    chmod -R u+rwX "${HERMES_HOME_DIR}/plugins/koto-context" 2>/dev/null || true
+  fi
   rm -rf "${HERMES_HOME_DIR}/plugins/koto-context"
   cp -R "${HERMES_PLUGINS_SRC}/koto-context" "${HERMES_HOME_DIR}/plugins/koto-context"
   chmod -R u+rwX,go-rwx "${HERMES_HOME_DIR}/plugins/koto-context"

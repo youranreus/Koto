@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { MindSidecarHealth, MindSidecarStatus } from "@koto/protocol";
 import { createKotoError, isLoopbackHostname, KotoTransportError } from "@koto/transport";
@@ -117,6 +117,21 @@ function mergeLoopbackNoProxy(rawUpper: string | undefined, rawLower: string | u
   return merged.join(",");
 }
 
+function ensureOwnerWritableTree(rootPath: string): void {
+  if (!existsSync(rootPath)) {
+    return;
+  }
+  const st = statSync(rootPath);
+  if (st.isDirectory()) {
+    chmodSync(rootPath, 0o700);
+    for (const entry of readdirSync(rootPath)) {
+      ensureOwnerWritableTree(join(rootPath, entry));
+    }
+  } else {
+    chmodSync(rootPath, 0o600);
+  }
+}
+
 /**
  * Copy Koto-managed Hermes plugins (e.g., `koto-context`) from a read-only managed plugins
  * directory into `HERMES_HOME/plugins/<name>` without overwriting unrelated user plugins.
@@ -144,6 +159,7 @@ export function syncManagedPlugins(options: {
       );
     }
     const targetDir = join(targetPluginsRoot, pluginName);
+    ensureOwnerWritableTree(targetDir);
     rmSync(targetDir, { recursive: true, force: true });
     cpSync(sourceDir, targetDir, {
       recursive: true,
@@ -152,6 +168,7 @@ export function syncManagedPlugins(options: {
         return name !== "__pycache__" && !name.endsWith(".pyc") && !name.endsWith(".pyo");
       },
     });
+    ensureOwnerWritableTree(targetDir);
   }
 }
 
