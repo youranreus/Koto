@@ -27,6 +27,7 @@ final class KotoIOSModel {
 
     let store: KotoStore
     let lifecycleController: MobileConnectionLifecycleController
+    let apnsCoordinator: ApnsNotificationCoordinator
 
     // MARK: - Navigation & Global Sheets
 
@@ -130,14 +131,49 @@ final class KotoIOSModel {
     @ObservationIgnored private var feedbackClearTask: Task<Void, Never>?
     @ObservationIgnored var codingSessionOpenTask: Task<Void, Never>?
     @ObservationIgnored var handoffPreviewTask: Task<Void, Never>?
+    @ObservationIgnored var pendingWakeRuntimeSessionId: String?
 
     init(
         store: KotoStore,
-        lifecycleController: MobileConnectionLifecycleController
+        lifecycleController: MobileConnectionLifecycleController,
+        apnsCoordinator: ApnsNotificationCoordinator
     ) {
         self.store = store
         self.lifecycleController = lifecycleController
+        self.apnsCoordinator = apnsCoordinator
         self.selectedMindSessionId = store.mindSessions.first?.sessionId
+        configureApnsCoordinatorCallbacks()
+    }
+
+    private func configureApnsCoordinatorCallbacks() {
+        apnsCoordinator.onOpenApprovalSheetForWake = { [weak self] _ in
+            guard let self else { return }
+            self.isSettingsSheetPresented = false
+            self.isPanicSheetPresented = false
+            self.isSessionSettingsSheetPresented = false
+            self.isHandoffSheetPresented = false
+            self.isQRScannerPresented = false
+            // Avoid closing/reopening if already presented (zero flicker / no duplicate sheet)
+            if !self.isApprovalSheetPresented {
+                self.isApprovalSheetPresented = true
+            }
+        }
+
+        apnsCoordinator.onTriggerBackgroundCatchUp = { [weak self] target in
+            guard let self else { return }
+            if target.kind == .runtimeRequest, let sessionId = target.sessionId, !sessionId.isEmpty {
+                self.pendingWakeRuntimeSessionId = sessionId
+            }
+            self.lifecycleController.handleScenePhaseChange(.active)
+            if self.store.isHubConnected {
+                self.hydrateApprovalSheetData()
+                self.hydratePendingWakeRuntimeSessionIfNeeded()
+            }
+        }
+
+        apnsCoordinator.onQuickDeclineFeedback = { [weak self] message in
+            self?.showFeedback(message)
+        }
     }
 
     // MARK: - Lifecycle
@@ -146,6 +182,9 @@ final class KotoIOSModel {
         guard !hasStarted else { return }
         hasStarted = true
         lifecycleController.start()
+        Task {
+            await apnsCoordinator.bootstrap()
+        }
         if store.isHubConnected {
             refreshMindAndKanbanState()
         }
@@ -153,8 +192,13 @@ final class KotoIOSModel {
 
     func handleScenePhaseChange(_ phase: MobileScenePhase) {
         lifecycleController.handleScenePhaseChange(phase)
-        if phase == .active && store.isHubConnected {
-            refreshMindAndKanbanState()
+        if phase == .active {
+            Task {
+                await apnsCoordinator.refreshAuthorizationStatus()
+            }
+            if store.isHubConnected {
+                refreshMindAndKanbanState()
+            }
         }
     }
 
@@ -162,6 +206,59 @@ final class KotoIOSModel {
         lifecycleController.handlePairingStateChanged()
         if newState.isConnected {
             refreshMindAndKanbanState()
+            hydratePendingWakeRuntimeSessionIfNeeded()
+        }
+    }
+
+    // MARK: - APNs Push Controls & Two-Phase Wake Helpers
+
+    func setPushNotificationsEnabled(_ enabled: Bool) {
+        Task {
+            await apnsCoordinator.setPushEnabled(enabled)
+            if enabled {
+                if apnsCoordinator.authorizationStatus == .denied {
+                    showFeedback("通知权限已关闭，请前往系统设置开启（端内审批仍可用）")
+                } else {
+                    showFeedback("已开启审批推送通知")
+                }
+            } else {
+                showFeedback("已关闭推送并向 Hub 注销本机 Token")
+            }
+        }
+    }
+
+    func requestPushNotificationPermission() {
+        Task {
+            await apnsCoordinator.requestPermissionIfNeededAndRegister()
+        }
+    }
+
+    func openSystemNotificationSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url)
+    }
+
+    func clearFocusedApprovalWake() {
+        pendingWakeRuntimeSessionId = nil
+        apnsCoordinator.clearFocusedApproval()
+    }
+
+    private func hydratePendingWakeRuntimeSessionIfNeeded() {
+        guard store.isHubConnected,
+              let sessionId = pendingWakeRuntimeSessionId,
+              !sessionId.isEmpty else {
+            return
+        }
+        pendingWakeRuntimeSessionId = nil
+        Task { [weak self] in
+            guard let self else { return }
+            if self.store.sessionsById[sessionId] == nil {
+                await self.store.refreshDirectoryNow(includingSessionId: sessionId)
+            }
+            await self.store.hydratePendingRuntimeRequests()
+            if self.store.sessionsById[sessionId] != nil {
+                try? await self.store.openSession(sessionId)
+            }
         }
     }
 
@@ -468,6 +565,7 @@ final class KotoIOSModel {
                 pairingHubURLDraft = ""
                 pairingErrorMessage = nil
                 lifecycleController.handlePairingStateChanged()
+                await apnsCoordinator.handleHubPaired()
                 showFeedback("已配对自建 Hub")
             } catch {
                 pairingErrorMessage = error.localizedDescription
@@ -490,6 +588,8 @@ final class KotoIOSModel {
 
     func unpairHub() {
         Task {
+            // Unregister APNs Device Token BEFORE clearing Keychain credentials!
+            await apnsCoordinator.prepareForHubUnpair()
             await store.unpairHub()
             resetLocalStateAfterUnpair()
             lifecycleController.handlePairingStateChanged()
@@ -548,6 +648,7 @@ final class KotoIOSModel {
         inFlightRuntimeRequestIds.removeAll()
         runtimeRequestErrorById.removeAll()
         isHydratingApprovals = false
+        pendingWakeRuntimeSessionId = nil
     }
 
     // MARK: - Mind Session Operations

@@ -43,6 +43,7 @@ private final class UIApplicationBackgroundTaskAsserter: MobileBackgroundTaskAss
 
 @main
 struct KotoIOSApp: App {
+    @UIApplicationDelegateAdaptor(KotoIOSAppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var scenePhase
     @State private var model: KotoIOSModel
 
@@ -63,7 +64,19 @@ struct KotoIOSApp: App {
             drainGraceInterval: MobileConnectionLifecycleController.defaultDrainGraceInterval,
             backgroundTaskAsserter: UIApplicationBackgroundTaskAsserter()
         )
-        _model = State(initialValue: KotoIOSModel(store: store, lifecycleController: lifecycleController))
+        let approvalsHTTPClient = HubApprovalsHTTPClient(credentialStore: credentialStore)
+        let apnsCoordinator = ApnsNotificationCoordinator(
+            store: store,
+            httpClient: approvalsHTTPClient,
+            notificationCenter: UserNotificationCenterAdapter()
+        )
+        let iosModel = KotoIOSModel(
+            store: store,
+            lifecycleController: lifecycleController,
+            apnsCoordinator: apnsCoordinator
+        )
+        KotoIOSApnsBridgeRegistry.shared.attach(apnsCoordinator)
+        _model = State(initialValue: iosModel)
     }
 
     var body: some Scene {

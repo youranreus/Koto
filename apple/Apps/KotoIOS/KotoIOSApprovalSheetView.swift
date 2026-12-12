@@ -19,129 +19,194 @@ private enum KotoIOSApprovalFilter: String, CaseIterable, Identifiable {
     }
 }
 
-/// Global Stacked Approval Sheet opened directly from the floating Approval Orb (Issue #13, Issue #57, ADR-0005/0008).
+/// Global Stacked Approval Sheet opened from the floating Approval Orb OR directly via
+/// unlock "打开审阅" two-phase APNs wake (Issue #13, Issue #57, Issue #58, ADR-0005/0008).
 ///
 /// Aggregates ALL pending cross-machine **Dispatch Proposals** and **Runtime Requests** across every Machine/Session:
-/// - Auto-hydrates live Dispatch Proposals & pending Runtime Requests on open and manual refresh.
+/// - **Two-Phase Fast Wake (Issue #58)**:
+///   - Phase 1: Renders 1-RTT `GET /api/v1/approvals/:kind/:id` immediately on open — focusing the
+///     target card at the top or immediately presenting its authoritative terminal status (already
+///     approved/rejected/resolved on another device, 15m TTL expired, or cancelled) / offline gate
+///     BEFORE WebSocket handshake finishes.
+///   - Phase 2: Concurrently catches up `lastHubSeq` and target Coding Session detail in background
+///     with zero flicker or duplicate popup.
 /// - **Dispatch Proposals**: Machine online/offline gating (offline disables approve), Project/branch/dirty state,
 ///   managed Worktree path, live 1s 15m TTL countdown, pre-approval editable prompt, and one-step
 ///   `RuntimeMode × InteractionMode` capped by `mindMaxRuntimeMode`.
 /// - **Runtime Requests**: Full command/tool & reason, `批准本次` / `本会话允许` / `拒绝` (with optional supplemental
 ///   instruction), jump-to-session shortcut, and offline read-only gating.
-/// - Concurrent CAS `already_resolved` from another device silently collapses the resolved card and displays the
-///   lightweight `已在另一台设备处理` toast inside the sheet.
 struct KotoIOSApprovalSheetView: View {
     @Bindable var model: KotoIOSModel
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedFilter: KotoIOSApprovalFilter = .all
 
+    private var focusedTarget: KotoFocusedApprovalTarget? {
+        model.apnsCoordinator.activeFocusedTarget
+    }
+
+    private var wakePhase: KotoFocusedApprovalWakePhase {
+        model.apnsCoordinator.focusedApprovalWakePhase
+    }
+
     var body: some View {
         let stack = model.approvalStackPresentation
-        let hasProposals = !stack.proposals.isEmpty
-        let hasRuntimeItems = !stack.runtimeRequests.isEmpty || !stack.unloadedRuntimeRequestSessions.isEmpty
+        let orderedProposals = Self.prioritizeFocusedProposals(stack.proposals, focusedTarget: focusedTarget)
+        let orderedRuntimeRequests = Self.prioritizeFocusedRuntimeRequests(stack.runtimeRequests, focusedTarget: focusedTarget)
+        let hasProposals = !orderedProposals.isEmpty
+        let hasRuntimeItems = !orderedRuntimeRequests.isEmpty || !stack.unloadedRuntimeRequestSessions.isEmpty
         let showsFilterStrip = hasProposals && hasRuntimeItems
+        let hasFocusedPhaseCard = Self.hasDedicatedFocusedCard(
+            wakePhase: wakePhase,
+            proposals: orderedProposals,
+            runtimeRequests: orderedRuntimeRequests
+        )
 
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if let notice = model.store.lastNotice {
-                        KotoTransientNoticeToastView(notice: notice) {
-                            if model.store.lastNotice == notice {
-                                model.dismissTransientNotice()
-                            }
-                        }
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                    }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Color.clear
+                            .frame(height: 0)
+                            .id("focused-approval-anchor")
 
-                    if !model.store.isHubConnected {
-                        HStack(spacing: 8) {
-                            Image(systemName: "wifi.slash")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
-                            Text("Hub 当前离线 · 仅可查看缓存审批项，批复操作已禁用")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                        }
-                        .padding(11)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                                .fill(KotoDesignTokens.Colors.surfaceElevated)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                                .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
-                        )
-                    }
-
-                    if showsFilterStrip {
-                        approvalFilterBar(
-                            totalCount: stack.totalCount,
-                            proposalCount: stack.proposals.count,
-                            runtimeCount: model.store.pendingRuntimeRequestCount
-                        )
-                    }
-
-                    if stack.totalCount == 0 && !hasProposals && !hasRuntimeItems {
-                        emptyApprovalsCard
-                    } else {
-                        if (selectedFilter == .all || selectedFilter == .proposals), hasProposals {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text("跨机派发审批 · Dispatch Proposals (\(stack.proposals.count))")
-                                    .font(KotoDesignTokens.Typography.sectionLabel)
-                                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-
-                                ForEach(stack.proposals, id: \.proposalId) { proposal in
-                                    KotoIOSBoundDispatchProposalCardView(model: model, proposal: proposal)
+                        if let notice = model.store.lastNotice {
+                            KotoTransientNoticeToastView(notice: notice) {
+                                if model.store.lastNotice == notice {
+                                    model.dismissTransientNotice()
                                 }
                             }
+                            .transition(.move(edge: .top).combined(with: .opacity))
                         }
 
-                        if (selectedFilter == .all || selectedFilter == .runtimeRequests), hasRuntimeItems {
-                            VStack(alignment: .leading, spacing: 10) {
-                                HStack(spacing: 6) {
-                                    Text("会话内权限审批 · Runtime Requests (\(model.store.pendingRuntimeRequestCount))")
+                        // Focused two-phase wake status cards (loading skeleton, terminal status, or fallback notice)
+                        focusedWakeStatusBanner(
+                            proposals: orderedProposals,
+                            runtimeRequests: orderedRuntimeRequests
+                        )
+
+                        if !model.store.isHubConnected {
+                            connectionCatchUpBanner
+                        }
+
+                        if showsFilterStrip {
+                            approvalFilterBar(
+                                totalCount: stack.totalCount,
+                                proposalCount: orderedProposals.count,
+                                runtimeCount: model.store.pendingRuntimeRequestCount
+                            )
+                        }
+
+                        if stack.totalCount == 0 && !hasProposals && !hasRuntimeItems && !hasFocusedPhaseCard {
+                            emptyApprovalsCard
+                        } else {
+                            if (selectedFilter == .all || selectedFilter == .proposals), hasProposals {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Text("跨机派发审批 · Dispatch Proposals (\(orderedProposals.count))")
                                         .font(KotoDesignTokens.Typography.sectionLabel)
                                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                                    if model.isHydratingApprovals {
-                                        ProgressView()
-                                            .controlSize(.mini)
+
+                                    ForEach(orderedProposals, id: \.proposalId) { proposal in
+                                        let isFocused = (focusedTarget?.kind == .dispatchProposal && focusedTarget?.approvalId == proposal.proposalId)
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            if isFocused {
+                                                focusedBadgeStrip(title: "来自推送通知 · 已 1-RTT 定位")
+                                            }
+                                            KotoIOSBoundDispatchProposalCardView(model: model, proposal: proposal)
+                                        }
+                                        .padding(isFocused ? 8 : 0)
+                                        .background(
+                                            isFocused
+                                                ? RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl + 4, style: .continuous)
+                                                    .fill(KotoDesignTokens.accentColor.opacity(0.06))
+                                                : nil
+                                        )
+                                        .overlay(
+                                            isFocused
+                                                ? RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl + 4, style: .continuous)
+                                                    .strokeBorder(KotoDesignTokens.accentColor.opacity(0.45), lineWidth: 1)
+                                                : nil
+                                        )
                                     }
                                 }
+                            }
 
-                                ForEach(stack.runtimeRequests) { item in
-                                    KotoIOSRuntimeRequestCardView(
-                                        request: item.request,
-                                        contextTitle: item.sessionTitle,
-                                        contextSubtitle: "\(item.projectName) · \(item.machineName)",
-                                        harnessId: item.harnessId,
-                                        isTargetMachineOnline: item.isTargetMachineOnline,
-                                        isHubConnected: model.store.isHubConnected,
-                                        isSubmitting: model.inFlightRuntimeRequestIds.contains(item.request.requestId),
-                                        errorMessage: model.runtimeRequestErrorById[item.request.requestId],
-                                        onRespond: { decision, optionId, payload in
-                                            model.respondToRuntimeRequest(
-                                                item.request,
-                                                decision: decision,
-                                                selectedOptionId: optionId,
-                                                responsePayload: payload
-                                            )
-                                        },
-                                        onJumpToSession: {
-                                            model.jumpToCodingSession(item.request.sessionId)
+                            if (selectedFilter == .all || selectedFilter == .runtimeRequests), hasRuntimeItems {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    HStack(spacing: 6) {
+                                        Text("会话内权限审批 · Runtime Requests (\(max(model.store.pendingRuntimeRequestCount, orderedRuntimeRequests.count)))")
+                                            .font(KotoDesignTokens.Typography.sectionLabel)
+                                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                                        if model.isHydratingApprovals {
+                                            ProgressView()
+                                                .controlSize(.mini)
                                         }
-                                    )
-                                }
+                                    }
 
-                                ForEach(stack.unloadedRuntimeRequestSessions, id: \.sessionId) { session in
-                                    unloadedRuntimeRequestSessionCard(session)
+                                    ForEach(orderedRuntimeRequests) { item in
+                                        let isFocused = (focusedTarget?.kind == .runtimeRequest && focusedTarget?.approvalId == item.request.requestId)
+                                        let phase1MachineOnline = Self.phase1MachineOnlineOverride(
+                                            wakePhase: wakePhase,
+                                            requestId: item.request.requestId,
+                                            fallback: item.isTargetMachineOnline
+                                        )
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            if isFocused {
+                                                focusedBadgeStrip(title: "来自推送通知 · 已 1-RTT 定位")
+                                            }
+                                            KotoIOSRuntimeRequestCardView(
+                                                request: item.request,
+                                                contextTitle: item.sessionTitle,
+                                                contextSubtitle: "\(item.projectName) · \(item.machineName)",
+                                                harnessId: item.harnessId,
+                                                isTargetMachineOnline: phase1MachineOnline,
+                                                isHubConnected: model.store.isHubConnected,
+                                                isSubmitting: model.inFlightRuntimeRequestIds.contains(item.request.requestId),
+                                                errorMessage: model.runtimeRequestErrorById[item.request.requestId],
+                                                onRespond: { decision, optionId, payload in
+                                                    model.respondToRuntimeRequest(
+                                                        item.request,
+                                                        decision: decision,
+                                                        selectedOptionId: optionId,
+                                                        responsePayload: payload
+                                                    )
+                                                },
+                                                onJumpToSession: {
+                                                    model.jumpToCodingSession(item.request.sessionId)
+                                                }
+                                            )
+                                        }
+                                        .padding(isFocused ? 8 : 0)
+                                        .background(
+                                            isFocused
+                                                ? RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl + 4, style: .continuous)
+                                                    .fill(KotoDesignTokens.accentColor.opacity(0.06))
+                                                : nil
+                                        )
+                                        .overlay(
+                                            isFocused
+                                                ? RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl + 4, style: .continuous)
+                                                    .strokeBorder(KotoDesignTokens.accentColor.opacity(0.45), lineWidth: 1)
+                                                : nil
+                                        )
+                                    }
+
+                                    ForEach(stack.unloadedRuntimeRequestSessions, id: \.sessionId) { session in
+                                        unloadedRuntimeRequestSessionCard(session)
+                                    }
                                 }
                             }
                         }
                     }
+                    .padding(16)
                 }
-                .padding(16)
+                .onChange(of: focusedTarget?.id) { _, newId in
+                    guard newId != nil else { return }
+                    selectedFilter = .all
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        proxy.scrollTo("focused-approval-anchor", anchor: .top)
+                    }
+                }
             }
             .background(KotoDesignTokens.Colors.canvasBackground)
             .navigationTitle(stack.totalCount > 0 ? "审批中心 (\(stack.totalCount))" : "审批中心")
@@ -166,7 +231,13 @@ struct KotoIOSApprovalSheetView: View {
                 }
             }
             .onAppear {
+                if focusedTarget != nil {
+                    selectedFilter = .all
+                }
                 model.hydrateApprovalSheetData()
+            }
+            .onDisappear {
+                model.clearFocusedApprovalWake()
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let feedback = model.transientFeedback {
@@ -190,7 +261,198 @@ struct KotoIOSApprovalSheetView: View {
             .animation(.easeInOut(duration: 0.18), value: model.store.lastNotice)
             .animation(.easeInOut(duration: 0.18), value: model.transientFeedback)
             .animation(.easeInOut(duration: 0.18), value: stack.totalCount)
+            .animation(.easeInOut(duration: 0.18), value: wakePhase)
         }
+    }
+
+    // MARK: - Two-Phase Wake Banners & Focused Terminal Card
+
+    @ViewBuilder
+    private var connectionCatchUpBanner: some View {
+        let isWakingInParallel = (focusedTarget != nil && model.store.isHubConfigured)
+        HStack(spacing: 8) {
+            if isWakingInParallel {
+                ProgressView()
+                    .controlSize(.mini)
+                Text("已通过 1-RTT 优先拉取快照 · 正在后台并行追平 Hub 实时连接…")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+            } else {
+                Image(systemName: "wifi.slash")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                Text("Hub 当前离线 · 仅可查看缓存审批项，批复操作已禁用")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+            }
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
+                .fill(KotoDesignTokens.Colors.surfaceElevated)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
+                .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
+        )
+    }
+
+    @ViewBuilder
+    private func focusedWakeStatusBanner(
+        proposals: [KotoDispatchProposal],
+        runtimeRequests: [KotoIOSRuntimeRequestItem]
+    ) -> some View {
+        switch wakePhase {
+        case .idle:
+            EmptyView()
+
+        case .loadingSnapshot(let target):
+            let alreadyVisible = proposals.contains { $0.proposalId == target.approvalId }
+                || runtimeRequests.contains { $0.request.requestId == target.approvalId }
+            if !alreadyVisible {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("正在 1-RTT 获取最新审批快照…")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                    }
+                    if let summary = target.summary, !summary.isEmpty {
+                        Text(summary)
+                            .font(KotoDesignTokens.Typography.bodyCompact)
+                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                            .lineLimit(3)
+                    }
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
+                        .fill(KotoDesignTokens.Colors.surfaceElevated)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
+                        .strokeBorder(KotoDesignTokens.accentColor.opacity(0.4), lineWidth: 1)
+                )
+            }
+
+        case .snapshotReady(let snapshot):
+            if snapshot.status != .pending {
+                focusedTerminalSnapshotCard(snapshot)
+            } else if !snapshot.machineOnline {
+                HStack(spacing: 8) {
+                    Image(systemName: "desktopcomputer.trianglebadge.exclamationmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                    Text("目标 Machine「\(snapshot.machineName ?? snapshot.machineId)」当前离线，已禁用批准操作。")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                }
+                .padding(11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
+                        .fill(KotoDesignTokens.Colors.surfaceElevated)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
+                        .strokeBorder(KotoDesignTokens.Colors.statusAttention.opacity(0.4), lineWidth: 0.75)
+                )
+            }
+
+        case .failed(_, let message):
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                Text("1-RTT 快照拉取失败（正在通过 Hub 实时连接追平）：\(message)")
+                    .font(.system(size: 12))
+                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+            }
+            .padding(11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
+                    .fill(KotoDesignTokens.Colors.surfaceElevated)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
+                    .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
+            )
+        }
+    }
+
+    private func focusedTerminalSnapshotCard(_ snapshot: KotoApprovalSnapshotResponse) -> some View {
+        let info = Self.terminalPresentation(for: snapshot.status)
+        let targetSessionId = snapshot.dispatchProposal?.dispatchedSessionId ?? snapshot.sessionId
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: info.symbol)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(info.tint)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(info.title)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                    Text("\(snapshot.projectName ?? snapshot.projectId ?? "Project") · \(snapshot.machineName ?? snapshot.machineId)")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                }
+                Spacer(minLength: 4)
+                Button("知道了") {
+                    model.clearFocusedApprovalWake()
+                }
+                .font(.system(size: 12, weight: .semibold))
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            if let detailText = snapshot.dispatchProposal?.title
+                ?? snapshot.dispatchProposal?.prompt
+                ?? snapshot.runtimeRequest?.title,
+               !detailText.isEmpty {
+                Text(detailText)
+                    .font(KotoDesignTokens.Typography.bodyCompact)
+                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                    .lineLimit(3)
+            }
+
+            if let targetSessionId, !targetSessionId.isEmpty {
+                Button {
+                    model.jumpToCodingSession(targetSessionId)
+                } label: {
+                    Label("查看关联 Coding Session", systemImage: "arrow.up.right.square")
+                        .font(.system(size: 12.5, weight: .medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
+                .fill(KotoDesignTokens.Colors.surfaceElevated)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
+                .strokeBorder(info.tint.opacity(0.4), lineWidth: 1)
+        )
+    }
+
+    private func focusedBadgeStrip(title: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: "bell.badge.fill")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(KotoDesignTokens.accentColor)
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(KotoDesignTokens.accentColor)
+        }
+        .padding(.horizontal, 4)
     }
 
     // MARK: - Filter Pills
@@ -300,5 +562,87 @@ struct KotoIOSApprovalSheetView: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 48)
         .padding(.horizontal, 20)
+    }
+
+    // MARK: - Helpers
+
+    private static func prioritizeFocusedProposals(
+        _ proposals: [KotoDispatchProposal],
+        focusedTarget: KotoFocusedApprovalTarget?
+    ) -> [KotoDispatchProposal] {
+        guard let focusedTarget, focusedTarget.kind == .dispatchProposal else {
+            return proposals
+        }
+        return proposals.sorted { lhs, rhs in
+            let lMatch = (lhs.proposalId == focusedTarget.approvalId)
+            let rMatch = (rhs.proposalId == focusedTarget.approvalId)
+            if lMatch != rMatch { return lMatch }
+            return false
+        }
+    }
+
+    private static func prioritizeFocusedRuntimeRequests(
+        _ items: [KotoIOSRuntimeRequestItem],
+        focusedTarget: KotoFocusedApprovalTarget?
+    ) -> [KotoIOSRuntimeRequestItem] {
+        guard let focusedTarget, focusedTarget.kind == .runtimeRequest else {
+            return items
+        }
+        return items.sorted { lhs, rhs in
+            let lMatch = (lhs.request.requestId == focusedTarget.approvalId)
+            let rMatch = (rhs.request.requestId == focusedTarget.approvalId)
+            if lMatch != rMatch { return lMatch }
+            return false
+        }
+    }
+
+    private static func hasDedicatedFocusedCard(
+        wakePhase: KotoFocusedApprovalWakePhase,
+        proposals: [KotoDispatchProposal],
+        runtimeRequests: [KotoIOSRuntimeRequestItem]
+    ) -> Bool {
+        switch wakePhase {
+        case .idle:
+            return false
+        case .loadingSnapshot(let target):
+            return !proposals.contains { $0.proposalId == target.approvalId }
+                && !runtimeRequests.contains { $0.request.requestId == target.approvalId }
+        case .snapshotReady(let snapshot):
+            return snapshot.status != .pending
+        case .failed:
+            return true
+        }
+    }
+
+    private static func phase1MachineOnlineOverride(
+        wakePhase: KotoFocusedApprovalWakePhase,
+        requestId: String,
+        fallback: Bool
+    ) -> Bool {
+        if case .snapshotReady(let snapshot) = wakePhase,
+           snapshot.kind == .runtimeRequest,
+           snapshot.approvalId == requestId {
+            return snapshot.machineOnline
+        }
+        return fallback
+    }
+
+    private static func terminalPresentation(
+        for status: KotoApprovalSnapshotStatus
+    ) -> (symbol: String, title: String, tint: Color) {
+        switch status {
+        case .approved:
+            return ("checkmark.seal.fill", "该审批已在另一台设备批准", KotoDesignTokens.Colors.statusOnline)
+        case .rejected:
+            return ("xmark.seal.fill", "该审批已在另一台设备拒绝", KotoDesignTokens.Colors.statusDanger)
+        case .resolved:
+            return ("checkmark.circle.fill", "该会话权限请求已在另一台设备处理", KotoDesignTokens.Colors.statusOnline)
+        case .expired:
+            return ("clock.badge.exclamationmark.fill", "该审批已过期（15 分钟 TTL）", KotoDesignTokens.Colors.statusAttention)
+        case .cancelled:
+            return ("slash.circle.fill", "该审批已作废（Panic Stop / 会话取消）", KotoDesignTokens.Colors.statusDanger)
+        case .pending, .unknown:
+            return ("info.circle.fill", "审批状态已更新", KotoDesignTokens.accentColor)
+        }
     }
 }

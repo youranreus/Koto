@@ -80,6 +80,7 @@ extension KotoStore {
         hubEpochId = nil
         lastHubSeq = 0
         hubState = nil
+        approvalWatermarksByKey.removeAll()
         globalPanic = nil
         let localId = effectiveLocalMachineId
         for machineId in Array(machinePanicsById.keys) where machineId != localId {
@@ -600,6 +601,9 @@ extension KotoStore {
     ) {
         let localId = effectiveLocalMachineId
 
+        if let currentEpoch = hubEpochId, currentEpoch != snapshot.epochId {
+            approvalWatermarksByKey.removeAll()
+        }
         hubEpochId = snapshot.epochId
         lastHubSeq = snapshot.hubSeq
         hubState = snapshot.hub
@@ -625,7 +629,9 @@ extension KotoStore {
         }
         reconcileSnapshotPendingDispatchProposals(
             snapshot.pendingDispatchProposals,
-            pruneNonPending: markRemoteSessionDetailsStale
+            pruneNonPending: markRemoteSessionDetailsStale,
+            snapshotEpochId: snapshot.epochId,
+            snapshotHubSeq: snapshot.hubSeq
         )
 
         // Replace ONLY remote (non-local) machines

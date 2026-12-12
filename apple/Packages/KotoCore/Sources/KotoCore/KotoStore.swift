@@ -512,6 +512,8 @@ public final class KotoStore {
     @ObservationIgnored internal let remoteSessionRefreshDebounce: Duration
     @ObservationIgnored internal var localRuntimeRequestActionIds: Set<String> = []
     @ObservationIgnored internal var localDispatchProposalActionIds: Set<String> = []
+    @ObservationIgnored internal var approvalWatermarksByKey: [String: ApprovalResolutionWatermark] = [:]
+    @ObservationIgnored public var onApprovalTerminallyResolved: (@MainActor (_ kind: KotoApprovalKind, _ approvalId: String) -> Void)?
     @ObservationIgnored internal var diffPatchCache = DiffPatchCache()
 
     internal var effectiveLocalMachineId: String? {
@@ -1840,6 +1842,14 @@ public final class KotoStore {
             localRuntimeRequestActionIds.remove(clientActionId)
             if case .wire(let kotoErr) = error, kotoErr.code == .alreadyResolved {
                 removePendingRuntimeRequest(sessionId: sessionId, requestId: requestId)
+                recordApprovalWatermark(
+                    kind: .runtimeRequest,
+                    approvalId: requestId,
+                    epochId: hubEpochId,
+                    hubSeq: lastHubSeq,
+                    status: .resolved
+                )
+                onApprovalTerminallyResolved?(.runtimeRequest, requestId)
                 lastNotice = .alreadyResolvedOnAnotherDevice(requestId: requestId)
                 if case .hubProxy(let remoteMachineId) = executionRoute {
                     scheduleRemoteSessionRefresh(sessionId: sessionId, machineId: remoteMachineId, immediate: true)
@@ -2102,7 +2112,14 @@ public final class KotoStore {
         detail.lastSessionSeq = max(detail.lastSessionSeq, snapshot.sessionSeq)
         detail.activeTurn = snapshot.activeTurn
         detail.queuedTurns = snapshot.queuedTurns
-        detail.pendingRuntimeRequests = snapshot.pendingRuntimeRequests
+        detail.pendingRuntimeRequests = snapshot.pendingRuntimeRequests.filter { req in
+            !isApprovalTerminallyResolvedByWatermark(
+                kind: .runtimeRequest,
+                approvalId: req.requestId,
+                incomingEpochId: nil,
+                incomingHubSeq: nil
+            )
+        }
         detail.activeDraft = snapshot.draftSnapshot.map { ActiveTurnDraft(from: $0) }
         detail.isStale = false
 
@@ -2593,7 +2610,13 @@ public final class KotoStore {
                 return
             }
             let request = payload.request
-            if request.status == .pending {
+            let alreadyTerminated = isApprovalTerminallyResolvedByWatermark(
+                kind: .runtimeRequest,
+                approvalId: request.requestId,
+                incomingEpochId: nil,
+                incomingHubSeq: nil
+            )
+            if request.status == .pending && !alreadyTerminated {
                 if let idx = detail.pendingRuntimeRequests.firstIndex(where: { $0.requestId == request.requestId }) {
                     detail.pendingRuntimeRequests[idx] = request
                 } else {
@@ -2616,6 +2639,14 @@ public final class KotoStore {
             let request = payload.request
             let wasPending = detail.pendingRuntimeRequests.contains { $0.requestId == request.requestId }
             detail.pendingRuntimeRequests.removeAll { $0.requestId == request.requestId }
+            recordApprovalWatermark(
+                kind: .runtimeRequest,
+                approvalId: request.requestId,
+                epochId: hubEpochId,
+                hubSeq: lastHubSeq,
+                status: request.status == .cancelled ? .cancelled : .resolved
+            )
+            onApprovalTerminallyResolved?(.runtimeRequest, request.requestId)
             let resolvedActionId = request.resolvedByClientActionId ?? frame.clientActionId
             if let resolvedActionId, localRuntimeRequestActionIds.contains(resolvedActionId) {
                 localRuntimeRequestActionIds.remove(resolvedActionId)
@@ -3003,6 +3034,14 @@ public final class KotoStore {
 
     internal func resolveRuntimeRequestLocally(_ request: KotoRuntimeRequest) {
         removePendingRuntimeRequest(sessionId: request.sessionId, requestId: request.requestId)
+        recordApprovalWatermark(
+            kind: .runtimeRequest,
+            approvalId: request.requestId,
+            epochId: hubEpochId,
+            hubSeq: lastHubSeq,
+            status: request.status == .cancelled ? .cancelled : .resolved
+        )
+        onApprovalTerminallyResolved?(.runtimeRequest, request.requestId)
         if var detail = sessionDetailsById[request.sessionId] {
             let entryId = "req:\(request.requestId)"
             if let idx = detail.transcript.firstIndex(where: { $0.id == entryId }) {

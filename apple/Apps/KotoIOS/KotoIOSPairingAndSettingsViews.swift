@@ -278,6 +278,58 @@ struct KotoIOSSettingsSheet: View {
                     }
                 }
 
+                Section {
+                    Toggle(
+                        "开启审批推送通知",
+                        isOn: Binding(
+                            get: { model.apnsCoordinator.isPushEnabledByUser },
+                            set: { model.setPushNotificationsEnabled($0) }
+                        )
+                    )
+                    .disabled(!model.store.isHubConfigured || model.apnsCoordinator.isMutatingPushPreference)
+
+                    HStack {
+                        Text("系统通知权限")
+                        Spacer()
+                        Text(model.apnsCoordinator.authorizationStatus.displayLabel)
+                            .foregroundStyle(
+                                model.apnsCoordinator.authorizationStatus.isGranted
+                                    ? KotoDesignTokens.Colors.statusOnline
+                                    : KotoDesignTokens.Colors.textSecondary
+                            )
+                    }
+
+                    HStack {
+                        Text("Hub APNs 注册")
+                        Spacer()
+                        Text(model.apnsCoordinator.registrationStatus.displayLabel)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(apnsRegistrationTint)
+                            .multilineTextAlignment(.trailing)
+                    }
+
+                    if model.store.isHubConfigured && model.apnsCoordinator.isPushEnabledByUser {
+                        if model.apnsCoordinator.authorizationStatus == .notDetermined {
+                            Button {
+                                model.requestPushNotificationPermission()
+                            } label: {
+                                Label("申请远程通知权限", systemImage: "bell.badge")
+                            }
+                        } else if model.apnsCoordinator.authorizationStatus == .denied {
+                            Button {
+                                model.openSystemNotificationSettings()
+                            } label: {
+                                Label("前往系统设置开启通知", systemImage: "gear")
+                            }
+                        }
+                    }
+                } header: {
+                    Text("推送通知（APNs）")
+                } footer: {
+                    Text("仅推送待决审批（Dispatch Proposal 与 Runtime Request）。严守安全红线：锁屏通知仅提供「打开审阅」与「拒绝（1-RTT）」，批准写操作必须解锁进入端内审批 Sheet；未开启权限或 Hub 未配置 .p8 时自动优雅降级为端内实时审批。")
+                        .font(.system(size: 11.5))
+                }
+
                 if let cred = model.store.hubCredential {
                     Section("本机独立凭证（Keychain 非 iCloud 同步）") {
                         LabeledContent("Hub 地址", value: cred.hubUrl)
@@ -345,6 +397,19 @@ struct KotoIOSSettingsSheet: View {
                     }
                 )
             }
+        }
+    }
+
+    private var apnsRegistrationTint: Color {
+        switch model.apnsCoordinator.registrationStatus {
+        case .registered(let apnsEnabledOnHub, _, _):
+            return apnsEnabledOnHub ? KotoDesignTokens.Colors.statusOnline : KotoDesignTokens.Colors.statusAttention
+        case .registering:
+            return KotoDesignTokens.accentColor
+        case .permissionDenied, .degraded:
+            return KotoDesignTokens.Colors.statusAttention
+        case .unpaired, .disabledByUser, .permissionNotDetermined:
+            return KotoDesignTokens.Colors.textSecondary
         }
     }
 }
