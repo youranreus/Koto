@@ -175,6 +175,131 @@ extension KotoStore {
         return result
     }
 
+    /// Lightweight bounded background hydration of indexed diff summaries and recent session details
+    /// for unopened active remote Coding Sessions so list views (such as the iOS `会话` tab) show
+    /// real Diff `+add / -del` stats and latest summary text without hammering offline Machines.
+    ///
+    /// - Hub-indexed `hub.session.diff_summary` is queried directly from Hub SQLite (never proxied
+    ///   to target Machines), so both online and offline sessions receive indexed diff stats safely.
+    /// - Recent details use `session.snapshot` ONLY when the target Machine is explicitly `.online`;
+    ///   offline or unknown Machines are NEVER proxied and instead read Hub's indexed transcript.
+    public func hydrateActiveSessionOverviews(
+        sessionIds explicitSessionIds: [String]? = nil,
+        maxSessions: Int = 12,
+        force: Bool = false
+    ) async {
+        guard hubConnectionState.isConnected, let hubRouter, maxSessions > 0 else { return }
+        await syncLocalMachineIdFromDualRouter()
+        let localId = effectiveLocalMachineId
+
+        let candidates: [KotoCodingSession]
+        if let explicitSessionIds {
+            var seen = Set<String>()
+            var resolved: [KotoCodingSession] = []
+            for sessionId in explicitSessionIds {
+                guard seen.insert(sessionId).inserted,
+                      let session = sessionsById[sessionId],
+                      session.machineId != localId else {
+                    continue
+                }
+                resolved.append(session)
+                if resolved.count >= maxSessions {
+                    break
+                }
+            }
+            candidates = resolved
+        } else {
+            let activeRemote = sessionsById.values.filter { session in
+                guard session.machineId != localId else { return false }
+                return session.status != .settled && session.status != .archived
+            }
+            candidates = Array(
+                activeRemote
+                    .sorted { lhs, rhs in
+                        let lhsPriority = Self.overviewHydrationPriority(for: lhs)
+                        let rhsPriority = Self.overviewHydrationPriority(for: rhs)
+                        if lhsPriority != rhsPriority {
+                            return lhsPriority < rhsPriority
+                        }
+                        if lhs.lastActivityAt != rhs.lastActivityAt {
+                            return lhs.lastActivityAt > rhs.lastActivityAt
+                        }
+                        return lhs.sessionId < rhs.sessionId
+                    }
+                    .prefix(maxSessions)
+            )
+        }
+
+        for session in candidates {
+            guard !Task.isCancelled, hubConnectionState.isConnected else { break }
+            let sessionId = session.sessionId
+            guard !overviewHydrationInFlightSessionIds.contains(sessionId) else { continue }
+
+            let existingDetail = sessionDetailsById[sessionId]
+            let alreadyHydratedAtSeq = !force
+                && hydratedOverviewSeqBySessionId[sessionId] == session.sessionSeq
+                && (existingDetail == nil || existingDetail?.isStale == false)
+            if alreadyHydratedAtSeq {
+                continue
+            }
+
+            overviewHydrationInFlightSessionIds.insert(sessionId)
+            defer { overviewHydrationInFlightSessionIds.remove(sessionId) }
+
+            let needsDetail = force
+                || existingDetail == nil
+                || existingDetail?.isStale == true
+                || session.sessionSeq > (existingDetail?.lastSessionSeq ?? 0)
+            let isTargetOnline = machinesById[session.machineId]?.status == .online
+
+            if needsDetail {
+                if isTargetOnline {
+                    if let snapshot: KotoSessionSnapshot = try? await hubRouter.proxyMachineRequest(
+                        machineId: session.machineId,
+                        method: "session.snapshot",
+                        params: KotoSessionSnapshotParams(sessionId: sessionId)
+                    ) {
+                        applySessionSnapshot(snapshot)
+                    } else if let transcriptResult = try? await hubRouter.fetchSessionTranscript(
+                        KotoHubSessionTranscriptParams(sessionId: sessionId, machineId: session.machineId, limit: 20)
+                    ) {
+                        applyRemoteIndexedTranscript(transcriptResult)
+                    }
+                } else {
+                    if let transcriptResult = try? await hubRouter.fetchSessionTranscript(
+                        KotoHubSessionTranscriptParams(sessionId: sessionId, machineId: session.machineId, limit: 20)
+                    ) {
+                        applyRemoteIndexedTranscript(transcriptResult)
+                    }
+                }
+            }
+
+            guard !Task.isCancelled, hubConnectionState.isConnected else { break }
+
+            // Query Hub's local SQLite diff summary index (zero Machine proxy load)
+            if let diffResult = try? await hubRouter.fetchSessionDiffSummary(
+                KotoHubSessionDiffSummaryParams(sessionId: sessionId, machineId: session.machineId)
+            ), let summary = diffResult.summary {
+                remoteIndexedDiffSummariesBySessionId[sessionId] = summary
+            }
+
+            hydratedOverviewSeqBySessionId[sessionId] = sessionsById[sessionId]?.sessionSeq ?? session.sessionSeq
+        }
+    }
+
+    private static func overviewHydrationPriority(for session: KotoCodingSession) -> Int {
+        if session.pendingRuntimeRequestCount > 0 || session.status == .awaitingApproval {
+            return 0
+        }
+        if session.status == .running {
+            return 1
+        }
+        if session.status == .failed || session.status == .interrupted {
+            return 2
+        }
+        return 3
+    }
+
     // MARK: - Cross-Machine Handoff Preview & Execute
 
     public func previewCrossMachineHandoff(
@@ -551,6 +676,9 @@ extension KotoStore {
                 excludingLocalMachineId: localId
             )
             self.markRemoteSessionDetailsStale(excludingLocalMachineId: localId)
+            for sessionId in Array(hydratedOverviewSeqBySessionId.keys) where !localSessionIds.contains(sessionId) {
+                hydratedOverviewSeqBySessionId.removeValue(forKey: sessionId)
+            }
             markAllMindSessionDetailsStaleLocally()
         }
 
@@ -680,7 +808,11 @@ extension KotoStore {
         case .sessionUpdated:
             if let payload = try? KotoJSONCodec.decode(KotoSessionUpdatedPayload.self, from: frame.payload),
                payload.session.machineId != localId {
-                let previousPendingCount = sessionsById[payload.session.sessionId]?.pendingRuntimeRequestCount ?? 0
+                let previousSession = sessionsById[payload.session.sessionId]
+                let previousPendingCount = previousSession?.pendingRuntimeRequestCount ?? 0
+                if previousSession?.sessionSeq != payload.session.sessionSeq {
+                    hydratedOverviewSeqBySessionId.removeValue(forKey: payload.session.sessionId)
+                }
                 sessionsById[payload.session.sessionId] = payload.session
                 try? cache?.upsertSession(payload.session)
                 if activeSubscribedSessionIds.contains(payload.session.sessionId)
@@ -1250,6 +1382,8 @@ extension KotoStore {
         for sessionId in remoteSessionIds {
             activeSubscribedSessionIds.remove(sessionId)
             cancelRemoteSessionRefreshTask(for: sessionId)
+            overviewHydrationInFlightSessionIds.remove(sessionId)
+            hydratedOverviewSeqBySessionId.removeValue(forKey: sessionId)
             sessionsById.removeValue(forKey: sessionId)
             sessionDetailsById.removeValue(forKey: sessionId)
             diffSummariesBySessionId.removeValue(forKey: sessionId)

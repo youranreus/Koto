@@ -902,3 +902,36 @@ public enum KotoMetricsByteFormatter: Sendable {
         return String(format: "%.0f MB", mb)
     }
 }
+
+/// Shared Runtime Request option matching & response payload helpers used across `KotoMac` and `KotoIOS`.
+public enum KotoRuntimeRequestPolicy: Sendable {
+    public static func matchingOptionId(
+        in request: KotoRuntimeRequest,
+        for decision: KotoRuntimeRequestDecision
+    ) -> String? {
+        if let directMatch = request.options.first(where: { $0.decision == decision }) {
+            return directMatch.optionId
+        }
+        switch decision {
+        case .accept:
+            return request.options.first(where: { $0.kind == "allow_once" })?.optionId
+        case .acceptForSession:
+            return request.options.first(where: { $0.kind == "allow_session" || $0.kind == "allow_for_session" })?.optionId
+        case .acceptAlways:
+            return request.options.first(where: { $0.kind == "allow_always" })?.optionId
+        case .decline:
+            return request.options.first(where: { $0.kind == "reject_once" || $0.kind == "reject_always" })?.optionId
+        case .unknown:
+            return nil
+        }
+    }
+
+    /// Builds an optional structured response payload carrying a user's supplemental instruction on decline.
+    public static func declineResponsePayload(note: String?) -> [String: KotoJSONValue]? {
+        guard let trimmed = note?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        return ["note": .string(trimmed)]
+    }
+}

@@ -507,6 +507,8 @@ public final class KotoStore {
     @ObservationIgnored internal var remoteSessionRefreshTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored internal var remoteSessionRefreshInFlight: Set<String> = []
     @ObservationIgnored internal var remoteSessionRefreshNeedsRerun: [String: String] = [:]
+    @ObservationIgnored internal var overviewHydrationInFlightSessionIds: Set<String> = []
+    @ObservationIgnored internal var hydratedOverviewSeqBySessionId: [String: Int] = [:]
     @ObservationIgnored internal let remoteSessionRefreshDebounce: Duration
     @ObservationIgnored internal var localRuntimeRequestActionIds: Set<String> = []
     @ObservationIgnored internal var localDispatchProposalActionIds: Set<String> = []
@@ -3022,14 +3024,10 @@ public final class KotoStore {
         }
         if let existing = sessionsById[sessionId] {
             let nextCount = remainingPendingCount ?? max(0, existing.pendingRuntimeRequestCount - 1)
-            let nextStatus: KotoCodingSessionStatus
-            if existing.status == .awaitingApproval && nextCount == 0 {
-                nextStatus = existing.activeTurnId != nil ? .running : .idle
-            } else {
-                nextStatus = existing.status
-            }
-            if nextCount != existing.pendingRuntimeRequestCount || nextStatus != existing.status {
-                let updated = KotoCodingSession(
+            if nextCount != existing.pendingRuntimeRequestCount {
+                // Keep authoritative `status` untouched and avoid speculative GRDB overwrites;
+                // authoritative `session.updated` will converge both status and persisted cache.
+                sessionsById[sessionId] = KotoCodingSession(
                     sessionId: existing.sessionId,
                     projectId: existing.projectId,
                     machineId: existing.machineId,
@@ -3040,7 +3038,7 @@ public final class KotoStore {
                     worktreeId: existing.worktreeId,
                     worktreePath: existing.worktreePath,
                     branch: existing.branch,
-                    status: nextStatus,
+                    status: existing.status,
                     runtimeMode: existing.runtimeMode,
                     interactionMode: existing.interactionMode,
                     model: existing.model,
@@ -3061,8 +3059,6 @@ public final class KotoStore {
                     updatedAt: existing.updatedAt,
                     lastActivityAt: existing.lastActivityAt
                 )
-                sessionsById[sessionId] = updated
-                try? cache?.upsertSession(updated)
             }
         }
     }
@@ -3071,6 +3067,8 @@ public final class KotoStore {
         activeSubscribedSessionIds.remove(sessionId)
         cancelRemoteSessionRefreshTask(for: sessionId)
         sessionResyncInFlight.remove(sessionId)
+        overviewHydrationInFlightSessionIds.remove(sessionId)
+        hydratedOverviewSeqBySessionId.removeValue(forKey: sessionId)
         sessionsById.removeValue(forKey: sessionId)
         sessionDetailsById.removeValue(forKey: sessionId)
         diffSummariesBySessionId.removeValue(forKey: sessionId)

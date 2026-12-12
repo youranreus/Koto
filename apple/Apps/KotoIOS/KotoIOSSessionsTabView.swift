@@ -16,6 +16,16 @@ struct KotoIOSSessionsTabView: View {
 
     var body: some View {
         let presentation = model.sessionsListPresentation
+        let hydrationKey = SessionsOverviewHydrationKey(
+            isHubConnected: model.store.isHubConnected,
+            selectedMachineFilterId: model.selectedMachineFilterId,
+            isSettledSectionExpanded: model.isSettledSectionExpanded,
+            sessionRevisions: presentation.sections
+                .filter { !$0.group.isCollapsibleByDefault || model.isSettledSectionExpanded }
+                .flatMap(\.rows)
+                .prefix(12)
+                .map { SessionOverviewRevision(sessionId: $0.session.sessionId, sessionSeq: $0.session.sessionSeq) }
+        )
 
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -35,9 +45,11 @@ struct KotoIOSSessionsTabView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 20)
         }
+        .task(id: hydrationKey) {
+            await model.hydrateVisibleSessionsOverview()
+        }
         .refreshable {
-            await model.store.refreshDirectoryNow()
-            await model.store.hydratePendingRuntimeRequests()
+            await model.refreshSessionsTab()
         }
     }
 
@@ -354,4 +366,16 @@ struct KotoIOSSessionsTabView: View {
                 .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
         )
     }
+}
+
+private struct SessionOverviewRevision: Hashable {
+    let sessionId: String
+    let sessionSeq: Int
+}
+
+private struct SessionsOverviewHydrationKey: Hashable {
+    let isHubConnected: Bool
+    let selectedMachineFilterId: String?
+    let isSettledSectionExpanded: Bool
+    let sessionRevisions: [SessionOverviewRevision]
 }

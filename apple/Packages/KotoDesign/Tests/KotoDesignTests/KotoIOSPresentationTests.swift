@@ -491,14 +491,104 @@ struct KotoIOSPresentationTests {
         #expect(stack.unloadedRuntimeRequestSessions.map(\.sessionId) == ["s-2"])
 
         // Runtime Request option matching & supplemental decline instruction payload
-        #expect(KotoIOSRuntimeRequestPolicy.matchingOptionId(in: reqOnline, for: .accept) == "allow-1")
-        #expect(KotoIOSRuntimeRequestPolicy.matchingOptionId(in: reqOnline, for: .acceptForSession) == "allow-sess")
-        #expect(KotoIOSRuntimeRequestPolicy.matchingOptionId(in: reqOnline, for: .decline) == "deny-1")
-        #expect(KotoIOSRuntimeRequestPolicy.declineResponsePayload(note: "   ") == nil)
+        #expect(KotoRuntimeRequestPolicy.matchingOptionId(in: reqOnline, for: .accept) == "allow-1")
+        #expect(KotoRuntimeRequestPolicy.matchingOptionId(in: reqOnline, for: .acceptForSession) == "allow-sess")
+        #expect(KotoRuntimeRequestPolicy.matchingOptionId(in: reqOnline, for: .decline) == "deny-1")
+        #expect(KotoRuntimeRequestPolicy.declineResponsePayload(note: "   ") == nil)
         #expect(
-            KotoIOSRuntimeRequestPolicy.declineResponsePayload(note: "改用只读命令检查")
+            KotoRuntimeRequestPolicy.declineResponsePayload(note: "改用只读命令检查")
                 == ["note": .string("改用只读命令检查")]
         )
+    }
+
+    @Test func missingOrNonOnlineMachineFailsClosedAsOfflineReadOnly() {
+        let degradedMachine = makeMachine(id: "m-degraded", name: "Degraded Box", status: .degraded)
+        let projMissing = makeProject(id: "p-missing", machineId: "m-missing", name: "GhostRepo")
+        let projDegraded = makeProject(id: "p-degraded", machineId: "m-degraded", name: "DegradedRepo")
+
+        let sessionWithMissingMachine = makeCodingSession(
+            id: "s-missing-machine",
+            machineId: "m-missing",
+            projectId: "p-missing",
+            title: "Session on unindexed machine",
+            status: .awaitingApproval,
+            pendingRuntimeRequestCount: 1
+        )
+        let sessionWithDegradedMachine = makeCodingSession(
+            id: "s-degraded-machine",
+            machineId: "m-degraded",
+            projectId: "p-degraded",
+            title: "Session on degraded machine",
+            status: .running
+        )
+
+        let listPres = KotoIOSSessionsListPresentation.build(
+            sessions: [sessionWithMissingMachine, sessionWithDegradedMachine],
+            machines: [degradedMachine],
+            projectsById: ["p-missing": projMissing, "p-degraded": projDegraded],
+            sessionDetailsById: [:],
+            diffSummariesBySessionId: [:],
+            remoteIndexedDiffSummariesBySessionId: [:],
+            machinePanicsById: [:],
+            isGlobalPanicActive: false,
+            isHubConnected: true,
+            selectedMachineId: nil
+        )
+
+        // All filter and degraded machine filter fail closed when no machine is `.online`
+        #expect(listPres.machineFilters[0].isOnline == false)
+        #expect(listPres.machineFilters[1].isOnline == false)
+
+        let missingRow = listPres.sections.flatMap(\.rows).first { $0.session.sessionId == "s-missing-machine" }
+        #expect(missingRow != nil)
+        #expect(missingRow?.isTargetMachineOnline == false)
+        #expect(missingRow?.isWritable == false)
+
+        let degradedRow = listPres.sections.flatMap(\.rows).first { $0.session.sessionId == "s-degraded-machine" }
+        #expect(degradedRow != nil)
+        #expect(degradedRow?.isTargetMachineOnline == false)
+        #expect(degradedRow?.isWritable == false)
+
+        // Approval Stack also fails closed when session's machine == nil or non-online
+        let reqOnMissingMachine = KotoRuntimeRequest(
+            requestId: "rr-missing",
+            sessionId: "s-missing-machine",
+            turnId: "t-1",
+            kind: .permission,
+            status: .pending,
+            title: "Run command on missing machine",
+            options: [],
+            createdAt: "2026-12-12T10:01:00Z"
+        )
+        let reqOnDegradedMachine = KotoRuntimeRequest(
+            requestId: "rr-degraded",
+            sessionId: "s-degraded-machine",
+            turnId: "t-2",
+            kind: .permission,
+            status: .pending,
+            title: "Run command on degraded machine",
+            options: [],
+            createdAt: "2026-12-12T10:02:00Z"
+        )
+
+        let stack = KotoIOSApprovalStackPresentation.build(
+            pendingDispatchProposals: [],
+            pendingRuntimeRequests: [reqOnMissingMachine, reqOnDegradedMachine],
+            sessionsById: [
+                "s-missing-machine": sessionWithMissingMachine,
+                "s-degraded-machine": sessionWithDegradedMachine,
+            ],
+            projectsById: ["p-missing": projMissing, "p-degraded": projDegraded],
+            machinesById: ["m-degraded": degradedMachine],
+            isHubConnected: true,
+            totalPendingApprovalCount: 2
+        )
+
+        #expect(stack.runtimeRequests.count == 2)
+        for item in stack.runtimeRequests {
+            #expect(item.isTargetMachineOnline == false)
+            #expect(item.isActionable == false)
+        }
     }
 
     @Test func readOnlyDiffPresentationNormalizesLiveAndOfflineIndexedSummaries() {

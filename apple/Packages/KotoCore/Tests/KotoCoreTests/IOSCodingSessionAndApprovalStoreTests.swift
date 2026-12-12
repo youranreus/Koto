@@ -367,6 +367,7 @@ struct IOSCodingSessionAndApprovalStoreTests {
         #expect(store.diffPatchCacheHitCount >= 1)
 
         // Concurrent CAS `already_resolved` on Runtime Request silently collapses card, updates session badge & emits toast
+        // WITHOUT speculatively overwriting authoritative `session.status` before `session.updated` arrives!
         recorder.setReturnAlreadyResolved(true)
         try await store.respondToRuntimeRequest(
             sessionId: "sess-online-rr",
@@ -375,8 +376,263 @@ struct IOSCodingSessionAndApprovalStoreTests {
         )
         #expect(store.pendingRuntimeRequests.isEmpty)
         #expect(store.sessionsById["sess-online-rr"]?.pendingRuntimeRequestCount == 0)
+        #expect(store.sessionsById["sess-online-rr"]?.status == .awaitingApproval)
         #expect(store.lastNotice == TransientNotice.alreadyResolvedOnAnotherDevice(requestId: "rr-remote-1"))
+        #expect(store.lastNotice?.id == "already_resolved:rr-remote-1")
         #expect(store.lastNotice?.message == "已在另一台设备处理")
+
+        await store.stop()
+    }
+
+    @Test func hydrateActiveSessionOverviewsPopulatesDiffStatsAndSummariesWithoutHammeringOfflineMachines() async throws {
+        let recorder = HubProxyRecorder()
+        let onlineMachine = Self.makeMachine(id: "mac-online", name: "Mac Studio", status: .online)
+        let offlineMachine = Self.makeMachine(id: "mac-offline", name: "MacBook Air", status: .offline)
+
+        let projectOnline = TestFixtures.makeProject(projectId: "proj-online", machineId: "mac-online", name: "Koto")
+        let projectOffline = TestFixtures.makeProject(projectId: "proj-offline", machineId: "mac-offline", name: "Docs")
+
+        let activeOnlineSession = Self.makeSession(
+            id: "sess-active-online",
+            machineId: "mac-online",
+            projectId: "proj-online",
+            title: "Build iOS diff view",
+            status: .running
+        )
+        let activeOfflineSession = Self.makeSession(
+            id: "sess-active-offline",
+            machineId: "mac-offline",
+            projectId: "proj-offline",
+            title: "Offline architecture review",
+            status: .idle
+        )
+        let settledSession = Self.makeSession(
+            id: "sess-settled",
+            machineId: "mac-online",
+            projectId: "proj-online",
+            title: "Already finished",
+            status: .settled
+        )
+
+        let credential = HubCredential(
+            hubId: "hub-ios-overview-test",
+            deviceId: "ios-dev-2",
+            role: .client,
+            credential: "tok-ios-2",
+            hubUrl: "https://hub.koto.test",
+            wsUrl: "wss://hub.koto.test/ws",
+            epochId: "hub-epoch-1",
+            enrolledAt: "2026-12-12T06:00:00.000Z"
+        )
+        let credStore = InMemoryHubCredentialStore(initialCredential: credential)
+
+        final class HubRPCounter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var _diffSummaryCalls: [String] = []
+            private var _transcriptCalls: [String] = []
+
+            func recordDiffSummary(_ sessionId: String) {
+                lock.withLock { _diffSummaryCalls.append(sessionId) }
+            }
+
+            func recordTranscript(_ sessionId: String) {
+                lock.withLock { _transcriptCalls.append(sessionId) }
+            }
+
+            var diffSummaryCalls: [String] { lock.withLock { _diffSummaryCalls } }
+            var transcriptCalls: [String] { lock.withLock { _transcriptCalls } }
+        }
+        let hubCounter = HubRPCounter()
+
+        let hubDialer = MockLoopbackDialer { _, _, _ in
+            MockLoopbackConnection { frame, conn in
+                switch frame {
+                case .hello:
+                    let ack = KotoHelloAckFrame(
+                        protocolVersion: KotoProtocolMetadata.protocolVersion,
+                        role: .hub,
+                        capabilities: ["stream-mux", "hub-events"],
+                        epochId: "hub-epoch-1"
+                    )
+                    conn.pushServerFrame(.helloAck(ack))
+                case .sub(let sub):
+                    let ack = KotoHubSubscribeAckResult(
+                        status: "subscribed",
+                        mode: .upToDate,
+                        epochId: "hub-epoch-1",
+                        hubSeq: 5
+                    )
+                    if let obj = try? KotoJSONCodec.encodeToObject(ack) {
+                        conn.pushServerFrame(.res(KotoResFrame(id: sub.id, ok: true, result: .object(obj))))
+                    }
+                case .req(let req):
+                    switch req.method {
+                    case "hub.directory.snapshot":
+                        let snap = KotoHubDirectorySnapshot(
+                            epochId: "hub-epoch-1",
+                            hubSeq: 5,
+                            hub: KotoHubState(
+                                hubId: "hub-ios-overview-test",
+                                status: .ok,
+                                epochId: "hub-epoch-1",
+                                hubSeq: 5,
+                                protocolVersion: KotoProtocolMetadata.protocolVersion,
+                                connectedMachineCount: 1,
+                                connectedClientCount: 1,
+                                startedAt: "2026-12-12T06:00:00.000Z"
+                            ),
+                            machines: [onlineMachine, offlineMachine],
+                            projects: [projectOnline, projectOffline],
+                            sessions: [activeOnlineSession, activeOfflineSession, settledSession],
+                            generatedAt: "2026-12-12T06:05:00.000Z"
+                        )
+                        if let obj = try? KotoJSONCodec.encodeToObject(snap) {
+                            conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: .object(obj))))
+                        }
+                    case "hub.session.diff_summary":
+                        let sessionId: String
+                        if case .string(let sid) = req.params?["sessionId"] {
+                            sessionId = sid
+                        } else {
+                            sessionId = ""
+                        }
+                        hubCounter.recordDiffSummary(sessionId)
+                        let summary = KotoHubSessionDiffSummaryRecord(
+                            sessionId: sessionId,
+                            machineId: sessionId == "sess-active-offline" ? "mac-offline" : "mac-online",
+                            projectId: sessionId == "sess-active-offline" ? "proj-offline" : "proj-online",
+                            diffHash: "hash-\(sessionId)",
+                            branch: "feature/ios",
+                            files: [
+                                KotoSessionDiffFileSummary(
+                                    path: "Sources/File.swift",
+                                    status: .modified,
+                                    additions: sessionId == "sess-active-offline" ? 12 : 48,
+                                    deletions: sessionId == "sess-active-offline" ? 3 : 9
+                                ),
+                            ],
+                            totalAdditions: sessionId == "sess-active-offline" ? 12 : 48,
+                            totalDeletions: sessionId == "sess-active-offline" ? 3 : 9,
+                            updatedAt: "2026-12-12T06:05:00.000Z"
+                        )
+                        let isOffline = (sessionId == "sess-active-offline")
+                        let res = KotoHubSessionDiffSummaryResult(
+                            summary: summary,
+                            machineStatus: isOffline ? .offline : .online,
+                            stale: isOffline
+                        )
+                        if let obj = try? KotoJSONCodec.encodeToObject(res) {
+                            conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: .object(obj))))
+                        }
+                    case "hub.session.transcript":
+                        let sessionId: String
+                        if case .string(let sid) = req.params?["sessionId"] {
+                            sessionId = sid
+                        } else {
+                            sessionId = ""
+                        }
+                        hubCounter.recordTranscript(sessionId)
+                        let entry = KotoHubTranscriptEntry(
+                            sessionId: sessionId,
+                            machineId: "mac-offline",
+                            sessionSeq: 4,
+                            epochId: "epoch-mac-offline",
+                            event: "session.assistant_message",
+                            turnId: "turn-off-1",
+                            role: "assistant",
+                            text: "Cached offline summary from Hub SQLite index",
+                            payload: [
+                                "sessionId": .string(sessionId),
+                                "turnId": .string("turn-off-1"),
+                                "text": .string("Cached offline summary from Hub SQLite index"),
+                            ],
+                            timestamp: "2026-12-12T06:04:00.000Z"
+                        )
+                        let res = KotoHubSessionTranscriptResult(
+                            sessionId: sessionId,
+                            machineId: "mac-offline",
+                            entries: [entry],
+                            totalCount: 1,
+                            hasMore: false
+                        )
+                        if let obj = try? KotoJSONCodec.encodeToObject(res) {
+                            conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: .object(obj))))
+                        }
+                    case "hub.machine.proxy":
+                        guard case .string(let targetMachineId) = req.params?["machineId"],
+                              case .string(let proxiedMethod) = req.params?["method"] else {
+                            return
+                        }
+                        recorder.recordProxy(machineId: targetMachineId, method: proxiedMethod)
+                        if proxiedMethod == "session.snapshot" {
+                            let assistantEvent = KotoEventFrame(
+                                channel: "session:sess-active-online",
+                                event: "session.assistant_message",
+                                seq: 4,
+                                epochId: "epoch-mac-online",
+                                timestamp: "2026-12-12T06:05:00.000Z",
+                                payload: [
+                                    "sessionId": .string("sess-active-online"),
+                                    "turnId": .string("turn-1"),
+                                    "text": .string("Live online session summary"),
+                                ]
+                            )
+                            let snap = KotoSessionSnapshot(
+                                epochId: "epoch-mac-online",
+                                sessionSeq: 4,
+                                session: activeOnlineSession,
+                                queuedTurns: [],
+                                pendingRuntimeRequests: [],
+                                recentEvents: [assistantEvent],
+                                generatedAt: "2026-12-12T06:05:00.000Z"
+                            )
+                            if let obj = try? KotoJSONCodec.encodeToObject(snap) {
+                                conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: .object(obj))))
+                            }
+                        }
+                    default:
+                        conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: .object([:]))))
+                    }
+                default:
+                    break
+                }
+            }
+        }
+
+        let hubRouter = HubConnectionRouter(
+            credentialStore: credStore,
+            dialer: hubDialer,
+            configuration: HubConnectionRouterConfiguration(
+                backoffPolicy: ReconnectBackoffPolicy(initialDelay: .milliseconds(10), maxDelay: .milliseconds(20), jitterRatio: 0)
+            )
+        )
+        let store = KotoStore(hubRouter: hubRouter, cache: nil)
+        store.start()
+
+        await waitUntil { store.isHubConnected && store.sessionsById["sess-active-online"] != nil }
+
+        // Hydrate active unopened sessions (defaults skip settled sessions and never proxy to offline machines)
+        await store.hydrateActiveSessionOverviews(maxSessions: 10)
+
+        // Online active session hydrated via snapshot + Hub diff index
+        #expect(store.remoteIndexedDiffSummariesBySessionId["sess-active-online"]?.totalAdditions == 48)
+        #expect(store.sessionDetailsById["sess-active-online"]?.transcript.isEmpty == false)
+
+        // Offline active session hydrated strictly from Hub SQLite index (ZERO proxy calls to mac-offline!)
+        #expect(store.remoteIndexedDiffSummariesBySessionId["sess-active-offline"]?.totalAdditions == 12)
+        #expect(store.sessionDetailsById["sess-active-offline"]?.transcript.isEmpty == false)
+        #expect(recorder.proxiedMethods.filter { $0.machineId == "mac-offline" }.isEmpty)
+        #expect(hubCounter.transcriptCalls == ["sess-active-offline"])
+
+        // Settled session was not hydrated in default active-only mode
+        #expect(store.remoteIndexedDiffSummariesBySessionId["sess-settled"] == nil)
+
+        // Deduplication: repeating hydration with unchanged sessionSeq issues zero additional RPCs
+        let diffCallCountBefore = hubCounter.diffSummaryCalls.count
+        let proxyCountBefore = recorder.proxiedMethods.count
+        await store.hydrateActiveSessionOverviews(maxSessions: 10)
+        #expect(hubCounter.diffSummaryCalls.count == diffCallCountBefore)
+        #expect(recorder.proxiedMethods.count == proxyCountBefore)
 
         await store.stop()
     }

@@ -168,7 +168,27 @@ struct KotoIOSApprovalSheetView: View {
             .onAppear {
                 model.hydrateApprovalSheetData()
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let feedback = model.transientFeedback {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(KotoDesignTokens.accentColor)
+                        Text(feedback)
+                            .font(KotoDesignTokens.Typography.caption)
+                            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .kotoFloatingControlGlass(interactive: false)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 12)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
             .animation(.easeInOut(duration: 0.18), value: model.store.lastNotice)
+            .animation(.easeInOut(duration: 0.18), value: model.transientFeedback)
             .animation(.easeInOut(duration: 0.18), value: stack.totalCount)
         }
     }

@@ -401,7 +401,7 @@ public struct KotoIOSSessionsListPresentation: Sendable, Equatable {
             KotoIOSMachineFilterItem(
                 machineId: nil,
                 title: "全部",
-                isOnline: isHubConnected && machines.contains(where: { $0.status != .offline }),
+                isOnline: isHubConnected && machines.contains(where: { $0.status == .online }),
                 isPanicLocked: isGlobalPanicActive,
                 sessionCount: sessions.count,
                 attentionCount: totalAttention
@@ -409,7 +409,7 @@ public struct KotoIOSSessionsListPresentation: Sendable, Equatable {
         ]
 
         for machine in machines {
-            let online = isHubConnected && machine.status != .offline
+            let online = isHubConnected && machine.status == .online
             let panicLocked = isGlobalPanicActive
                 || machinePanicsById[machine.machineId]?.active == true
                 || machine.panicLocked == true
@@ -442,7 +442,7 @@ public struct KotoIOSSessionsListPresentation: Sendable, Equatable {
         let sections: [KotoIOSSessionsSectionPresentation] = grouped.map { section in
             let rows = section.sessions.map { session -> KotoIOSSessionRowPresentation in
                 let machine = machinesById[session.machineId]
-                let online = isHubConnected && (machine?.status != .offline)
+                let online = isHubConnected && (machine?.status == .online)
                 let panicLocked = isGlobalPanicActive
                     || machinePanicsById[session.machineId]?.active == true
                     || machine?.panicLocked == true
@@ -647,39 +647,7 @@ public enum KotoIOSCodingComposerActionButtonState: Sendable, Equatable {
     }
 }
 
-// MARK: - iOS Global Approval Stack Presentation & Runtime Request Policy (#57)
-
-public enum KotoIOSRuntimeRequestPolicy: Sendable {
-    public static func matchingOptionId(
-        in request: KotoRuntimeRequest,
-        for decision: KotoRuntimeRequestDecision
-    ) -> String? {
-        if let directMatch = request.options.first(where: { $0.decision == decision }) {
-            return directMatch.optionId
-        }
-        switch decision {
-        case .accept:
-            return request.options.first(where: { $0.kind == "allow_once" })?.optionId
-        case .acceptForSession:
-            return request.options.first(where: { $0.kind == "allow_session" || $0.kind == "allow_for_session" })?.optionId
-        case .acceptAlways:
-            return request.options.first(where: { $0.kind == "allow_always" })?.optionId
-        case .decline:
-            return request.options.first(where: { $0.kind == "reject_once" || $0.kind == "reject_always" })?.optionId
-        case .unknown:
-            return nil
-        }
-    }
-
-    /// Builds an optional structured response payload carrying a user's supplemental instruction on decline.
-    public static func declineResponsePayload(note: String?) -> [String: KotoJSONValue]? {
-        guard let trimmed = note?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !trimmed.isEmpty else {
-            return nil
-        }
-        return ["note": .string(trimmed)]
-    }
-}
+// MARK: - iOS Global Approval Stack Presentation (#57)
 
 public struct KotoIOSRuntimeRequestItem: Sendable, Equatable, Identifiable {
     public let request: KotoRuntimeRequest
@@ -760,7 +728,7 @@ public struct KotoIOSApprovalStackPresentation: Sendable, Equatable {
             let session = sessionsById[req.sessionId]
             let project = session.flatMap { projectsById[$0.projectId] }
             let machine = session.flatMap { machinesById[$0.machineId] }
-            let online = isHubConnected && (machine?.status != .offline)
+            let online = isHubConnected && (machine?.status == .online)
 
             return KotoIOSRuntimeRequestItem(
                 request: req,

@@ -192,7 +192,7 @@ struct KotoIOSRuntimeRequestCardView: View {
                 Button {
                     onRespond(
                         .accept,
-                        KotoIOSRuntimeRequestPolicy.matchingOptionId(in: request, for: .accept),
+                        KotoRuntimeRequestPolicy.matchingOptionId(in: request, for: .accept),
                         nil
                     )
                 } label: {
@@ -208,7 +208,7 @@ struct KotoIOSRuntimeRequestCardView: View {
                 Button {
                     onRespond(
                         .acceptForSession,
-                        KotoIOSRuntimeRequestPolicy.matchingOptionId(in: request, for: .acceptForSession),
+                        KotoRuntimeRequestPolicy.matchingOptionId(in: request, for: .acceptForSession),
                         nil
                     )
                 } label: {
@@ -224,10 +224,10 @@ struct KotoIOSRuntimeRequestCardView: View {
 
             HStack(spacing: 8) {
                 Button(role: .destructive) {
-                    let payload = KotoIOSRuntimeRequestPolicy.declineResponsePayload(note: supplementalNote)
+                    let payload = KotoRuntimeRequestPolicy.declineResponsePayload(note: supplementalNote)
                     onRespond(
                         .decline,
-                        KotoIOSRuntimeRequestPolicy.matchingOptionId(in: request, for: .decline),
+                        KotoRuntimeRequestPolicy.matchingOptionId(in: request, for: .decline),
                         payload
                     )
                 } label: {
@@ -321,7 +321,7 @@ struct KotoIOSRuntimeRequestCardView: View {
 
             HStack(spacing: 8) {
                 Button(role: .destructive) {
-                    let payload = KotoIOSRuntimeRequestPolicy.declineResponsePayload(note: supplementalNote)
+                    let payload = KotoRuntimeRequestPolicy.declineResponsePayload(note: supplementalNote)
                     onRespond(.decline, nil, payload)
                 } label: {
                     Text("拒绝")

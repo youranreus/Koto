@@ -91,7 +91,6 @@ final class KotoIOSModel {
     // MARK: - Multi-Machine Coding Sessions, Diff, Settings & Approvals State (#57)
 
     var selectedMachineFilterId: String?
-    var sessionSearchQuery: String = ""
     var isSettledSectionExpanded: Bool = false
     var activeCodingSessionId: String?
 
@@ -99,7 +98,7 @@ final class KotoIOSModel {
     var isLoadingCodingDiffSummary: Bool = false
     var codingDiffErrorMessage: String?
     var expandedDiffFilePaths: Set<String> = []
-    var diffPatchesByCacheKey: [String: KotoSessionDiffPatchResult] = [:]
+    var diffPatchesByCacheKey: [DiffPatchCacheKey: KotoSessionDiffPatchResult] = [:]
     var loadingDiffFilePaths: Set<String> = []
     var diffFileErrorByPath: [String: String] = [:]
 
@@ -109,6 +108,7 @@ final class KotoIOSModel {
     var codingInlineErrorMessage: String?
 
     var isSessionSettingsSheetPresented: Bool = false
+    var pendingOpenHandoffAfterSettingsDismiss: Bool = false
     var isUpdatingSessionSettings: Bool = false
     var sessionSettingsErrorMessage: String?
 
@@ -129,7 +129,6 @@ final class KotoIOSModel {
     @ObservationIgnored private var mindRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var feedbackClearTask: Task<Void, Never>?
     @ObservationIgnored var codingSessionOpenTask: Task<Void, Never>?
-    @ObservationIgnored var codingDiffRefreshTask: Task<Void, Never>?
     @ObservationIgnored var handoffPreviewTask: Task<Void, Never>?
 
     init(
@@ -384,6 +383,7 @@ final class KotoIOSModel {
 
         case .codingSession(_, _, let sessionId):
             isApprovalSheetPresented = false
+            pendingOpenHandoffAfterSettingsDismiss = false
             isSessionSettingsSheetPresented = false
             isHandoffSheetPresented = false
             selectedTab = .sessions
@@ -521,12 +521,9 @@ final class KotoIOSModel {
         pendingDeepLinkEnrollURI = nil
         codingSessionOpenTask?.cancel()
         codingSessionOpenTask = nil
-        codingDiffRefreshTask?.cancel()
-        codingDiffRefreshTask = nil
         handoffPreviewTask?.cancel()
         handoffPreviewTask = nil
         selectedMachineFilterId = nil
-        sessionSearchQuery = ""
         activeCodingSessionId = nil
         isCodingDiffViewActive = false
         isLoadingCodingDiffSummary = false
@@ -540,6 +537,7 @@ final class KotoIOSModel {
         isCodingSubmitting = false
         codingInlineErrorMessage = nil
         isSessionSettingsSheetPresented = false
+        pendingOpenHandoffAfterSettingsDismiss = false
         isUpdatingSessionSettings = false
         sessionSettingsErrorMessage = nil
         isHandoffSheetPresented = false
@@ -579,6 +577,9 @@ final class KotoIOSModel {
             guard !Task.isCancelled else { return }
 
             await self.store.hydratePendingRuntimeRequests()
+            guard !Task.isCancelled else { return }
+
+            await self.hydrateVisibleSessionsOverview()
         }
     }
 

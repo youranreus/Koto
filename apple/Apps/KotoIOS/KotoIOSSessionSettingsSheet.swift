@@ -19,6 +19,8 @@ struct KotoIOSSessionSettingsSheet: View {
     @State private var selectedRuntimeMode: KotoRuntimeMode = .approvalRequired
     @State private var selectedInteractionMode: KotoInteractionMode = .`default`
     @State private var didInitialize = false
+    @State private var hasUserModifiedModel = false
+    @State private var hasUserModifiedThinking = false
 
     private var session: KotoCodingSession? {
         model.activeCodingSession
@@ -78,19 +80,31 @@ struct KotoIOSSessionSettingsSheet: View {
                                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                             }
                         } else {
-                            Picker("模型", selection: $selectedModelId) {
+                            let modelBinding = Binding<String>(
+                                get: { selectedModelId },
+                                set: { newModelId in
+                                    hasUserModifiedModel = true
+                                    selectedModelId = newModelId
+                                    syncThinkingSelection(forModelId: newModelId)
+                                }
+                            )
+                            Picker("模型", selection: modelBinding) {
                                 ForEach(availableModels, id: \.id) { info in
                                     Text(info.name).tag(info.id)
                                 }
                             }
                             .disabled(isReadOnly || model.isUpdatingSessionSettings)
-                            .onChange(of: selectedModelId) { _, newModelId in
-                                syncThinkingSelection(forModelId: newModelId)
-                            }
                         }
 
                         if !availableThinkingLevels.isEmpty {
-                            Picker("Thinking Level", selection: $selectedThinkingLevel) {
+                            let thinkingBinding = Binding<String>(
+                                get: { selectedThinkingLevel },
+                                set: { newLevel in
+                                    hasUserModifiedThinking = true
+                                    selectedThinkingLevel = newLevel
+                                }
+                            )
+                            Picker("Thinking Level", selection: thinkingBinding) {
                                 ForEach(availableThinkingLevels, id: \.value) { opt in
                                     Text(opt.label).tag(opt.value)
                                 }
@@ -229,6 +243,12 @@ struct KotoIOSSessionSettingsSheet: View {
             .onAppear {
                 initializeFromActiveSession()
             }
+            .onChange(of: availableModels.map(\.id)) { _, _ in
+                syncCatalogDefaultsIfNeeded()
+            }
+            .onChange(of: availableThinkingLevels.map(\.value)) { _, _ in
+                syncCatalogDefaultsIfNeeded()
+            }
         }
         .presentationDetents([.medium, .large])
     }
@@ -246,13 +266,52 @@ struct KotoIOSSessionSettingsSheet: View {
         selectedInteractionMode = session.interactionMode
     }
 
+    /// Syncs `selectedModelId` and `selectedThinkingLevel` when the remote Harness catalog finishes
+    /// loading asynchronously after the sheet appears, without overwriting user selections.
+    private func syncCatalogDefaultsIfNeeded() {
+        guard didInitialize, let session else { return }
+        let pres = pickerPresentation
+
+        if !hasUserModifiedModel && !availableModels.isEmpty {
+            let currentMatchesCatalog = availableModels.contains(where: { $0.id == selectedModelId })
+            if selectedModelId.isEmpty || !currentMatchesCatalog {
+                let candidateModel = pres?.activeModelId ?? session.model ?? availableModels.first?.id ?? ""
+                if availableModels.contains(where: { $0.id == candidateModel }) {
+                    selectedModelId = candidateModel
+                } else if let firstModelId = availableModels.first?.id {
+                    selectedModelId = firstModelId
+                }
+            }
+        }
+
+        if !hasUserModifiedThinking && !availableThinkingLevels.isEmpty {
+            let levels = availableThinkingLevels
+            let currentMatchesLevels = levels.contains(where: { $0.value == selectedThinkingLevel })
+            if selectedThinkingLevel.isEmpty || !currentMatchesLevels {
+                let matchedModel = availableModels.first(where: { $0.id == selectedModelId })
+                let candidateThinking = pres?.activeThinkingLevel
+                    ?? session.thinkingLevel
+                    ?? matchedModel?.defaultThinkingLevel
+                    ?? levels.first?.value
+                    ?? ""
+                if levels.contains(where: { $0.value == candidateThinking }) {
+                    selectedThinkingLevel = candidateThinking
+                } else if let fallback = matchedModel?.defaultThinkingLevel ?? levels.first?.value {
+                    selectedThinkingLevel = fallback
+                }
+            }
+        }
+    }
+
     private func syncThinkingSelection(forModelId modelId: String) {
         guard let matched = availableModels.first(where: { $0.id == modelId }) else { return }
         let levels = matched.supportedThinkingLevels
         if levels.isEmpty {
             selectedThinkingLevel = ""
+            hasUserModifiedThinking = false
         } else if !levels.contains(where: { $0.value == selectedThinkingLevel }) {
             selectedThinkingLevel = matched.defaultThinkingLevel ?? levels.first?.value ?? ""
+            hasUserModifiedThinking = false
         }
     }
 

@@ -12,7 +12,7 @@ import UniformTypeIdentifiers
 ///   and right single Liquid Glass simplified Diff toggle button. NO terminal, NO file tree, NO stacked status pill bars.
 /// - **Diff view**: Per-file expandable read-only Unified Diff backed by `KotoDiffWeb` (`readOnly: true`, `viewMode: "unified"`)
 ///   fetched on-demand and cached by `diffHash`. Zero stage/unstage/discard/line-quote write actions.
-/// - **Conversation body**: Solid opaque surface (§5.3) with `✦ 由 Mind 跨机派发` user bubble annotation, Harness Markdown replies,
+/// - **Session timeline body**: Solid opaque surface (§5.3) with `✦ 由 Mind 跨机派发` user bubble annotation, Harness Markdown replies,
 ///   nested collapsible thinking & tool call rows, inline `KotoIOSRuntimeRequestCardView`, and smart stick-to-bottom scroll.
 /// - **Floating Liquid Glass composer**: `+` attachment picker (Photos/Files + `>32 KiB` auto-attachment), multiline input
 ///   (`steer` live injection or automatic next-turn queue fallback), Harness icon + `▾` (opens「会话设置」Sheet),
@@ -32,7 +32,7 @@ struct KotoIOSCodingSessionDetailView: View {
             if model.isCodingDiffViewActive {
                 simplifiedReadOnlyDiffView
             } else {
-                conversationTimelineView
+                sessionTimelineView
             }
 
             // Minimal Liquid Glass Top Bar (Back orb + 2-line Title/Subtitle + Simplified Diff button)
@@ -44,7 +44,12 @@ struct KotoIOSCodingSessionDetailView: View {
                 bottomComposerInset
             }
         }
-        .sheet(isPresented: $model.isSessionSettingsSheetPresented) {
+        .sheet(
+            isPresented: $model.isSessionSettingsSheetPresented,
+            onDismiss: {
+                model.handleSessionSettingsSheetDismissed()
+            }
+        ) {
             KotoIOSSessionSettingsSheet(model: model)
         }
         .sheet(isPresented: $model.isHandoffSheetPresented) {
@@ -72,13 +77,9 @@ struct KotoIOSCodingSessionDetailView: View {
 
         return KotoFloatingGlassGroup(spacing: 10) {
             HStack(spacing: 10) {
-                // Left circular Liquid Glass back button
+                // Left circular Liquid Glass back button (always closes back to `会话` list)
                 Button {
-                    if model.isCodingDiffViewActive {
-                        model.toggleCodingDiffView()
-                    } else {
-                        model.closeCodingSession()
-                    }
+                    model.closeCodingSession()
                 } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 16, weight: .semibold))
@@ -88,7 +89,7 @@ struct KotoIOSCodingSessionDetailView: View {
                 }
                 .buttonStyle(.plain)
                 .kotoFloatingOrbGlass(interactive: true)
-                .accessibilityLabel(model.isCodingDiffViewActive ? "返回对话流" : "返回会话列表")
+                .accessibilityLabel("返回会话列表")
 
                 // Center 2-line title / subtitle (`Session Title` / `Project · Machine`)
                 VStack(alignment: .center, spacing: 1) {
@@ -140,15 +141,15 @@ struct KotoIOSCodingSessionDetailView: View {
                     tint: model.isCodingDiffViewActive ? KotoDesignTokens.accentColor.opacity(0.2) : nil,
                     interactive: true
                 )
-                .accessibilityLabel(model.isCodingDiffViewActive ? "切回对话流" : "查看只读 Unified Diff")
+                .accessibilityLabel(model.isCodingDiffViewActive ? "切回会话流" : "查看只读 Unified Diff")
             }
             .padding(.horizontal, 16)
         }
     }
 
-    // MARK: - Conversation Timeline (Solid Opaque Content Surface)
+    // MARK: - Session Timeline (Solid Opaque Content Surface)
 
-    private var conversationTimelineView: some View {
+    private var sessionTimelineView: some View {
         let session = model.activeCodingSession
         let timeline = model.activeCodingTimeline
         let isMindOrigin = (session?.origin == .mind)
@@ -181,7 +182,7 @@ struct KotoIOSCodingSessionDetailView: View {
                     }
 
                     if timeline.items.isEmpty && timeline.activeStream == nil && timeline.pendingRuntimeRequests.isEmpty {
-                        emptyConversationPlaceholder(session: session)
+                        emptySessionTimelinePlaceholder(session: session)
                     } else {
                         ForEach(timeline.items) { item in
                             timelineItemRow(
@@ -528,7 +529,7 @@ struct KotoIOSCodingSessionDetailView: View {
         )
     }
 
-    private func emptyConversationPlaceholder(session: KotoCodingSession?) -> some View {
+    private func emptySessionTimelinePlaceholder(session: KotoCodingSession?) -> some View {
         VStack(spacing: 8) {
             if let harnessId = session?.harnessId {
                 KotoHarnessBadge(harnessId: harnessId, showsLabel: true, iconSize: 18)
@@ -694,6 +695,11 @@ struct KotoIOSCodingSessionDetailView: View {
         let isLoading = model.loadingDiffFilePaths.contains(file.path)
         let patchResult = model.cachedDiffPatch(for: file)
         let fileError = model.diffFileErrorByPath[file.path]
+        let patchTaskKey = DiffFilePatchTaskKey(
+            sessionId: model.activeCodingSessionId,
+            path: file.path,
+            diffHash: model.effectiveDiffHash(for: file)
+        )
 
         return VStack(alignment: .leading, spacing: 0) {
             Button {
@@ -755,11 +761,23 @@ struct KotoIOSCodingSessionDetailView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
                     } else if let fileError {
-                        Text(fileError)
-                            .font(.system(size: 12))
-                            .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(fileError)
+                                .font(.system(size: 12))
+                                .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                            if model.isActiveCodingSessionWritable {
+                                Button {
+                                    model.loadDiffPatchIfNeeded(for: file, forceReload: true)
+                                } label: {
+                                    Label("重新加载只读 Unified Diff", systemImage: "arrow.clockwise")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(KotoDesignTokens.accentColor)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
                     } else if let patchResult {
                         if patchResult.isBinary || file.isBinary {
                             Text("二进制文件，暂不支持文本 Diff 预览。")
@@ -792,10 +810,21 @@ struct KotoIOSCodingSessionDetailView: View {
                             }
                         }
                     } else {
-                        Text("点击重新加载该文件只读 Unified Diff。")
-                            .font(.system(size: 12))
-                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                            .padding(12)
+                        Button {
+                            model.loadDiffPatchIfNeeded(for: file, forceReload: true)
+                        } label: {
+                            Label("重新加载只读 Unified Diff", systemImage: "arrow.clockwise")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(KotoDesignTokens.accentColor)
+                        }
+                        .buttonStyle(.plain)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                    }
+                }
+                .task(id: patchTaskKey) {
+                    if model.cachedDiffPatch(for: file) == nil && !model.loadingDiffFilePaths.contains(file.path) {
+                        model.loadDiffPatchIfNeeded(for: file)
                     }
                 }
             }
@@ -887,6 +916,12 @@ struct KotoIOSCodingSessionDetailView: View {
             .allowsHitTesting(false)
         }
     }
+}
+
+private struct DiffFilePatchTaskKey: Hashable {
+    let sessionId: String?
+    let path: String
+    let diffHash: String?
 }
 
 // MARK: - Floating Liquid Glass Composer for Coding Session

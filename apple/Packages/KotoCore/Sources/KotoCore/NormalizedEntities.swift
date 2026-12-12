@@ -423,7 +423,7 @@ public struct WorktreeDirtyConflict: Sendable, Equatable {
     }
 }
 
-public enum TransientNotice: Sendable, Equatable {
+public enum TransientNotice: Sendable, Equatable, Identifiable {
     case alreadyResolvedOnAnotherDevice(requestId: String)
     case dispatchProposalExpired(proposalId: String)
     case dispatchProposalCancelled(proposalId: String)
@@ -432,6 +432,27 @@ public enum TransientNotice: Sendable, Equatable {
     case resyncedHubDirectory(reason: KotoResyncReason)
     case hubProtocolIncompatible(KotoError)
     case hubUnauthorized(KotoError)
+
+    public var id: String {
+        switch self {
+        case .alreadyResolvedOnAnotherDevice(let requestId):
+            return "already_resolved:\(requestId)"
+        case .dispatchProposalExpired(let proposalId):
+            return "dispatch_proposal_expired:\(proposalId)"
+        case .dispatchProposalCancelled(let proposalId):
+            return "dispatch_proposal_cancelled:\(proposalId)"
+        case .resyncedDirectory(let reason):
+            return "resynced_directory:\(reason)"
+        case .protocolIncompatible(let error):
+            return "protocol_incompatible:\(error.code):\(error.message)"
+        case .resyncedHubDirectory(let reason):
+            return "resynced_hub_directory:\(reason)"
+        case .hubProtocolIncompatible(let error):
+            return "hub_protocol_incompatible:\(error.code):\(error.message)"
+        case .hubUnauthorized(let error):
+            return "hub_unauthorized:\(error.code):\(error.message)"
+        }
+    }
 
     public var message: String {
         switch self {

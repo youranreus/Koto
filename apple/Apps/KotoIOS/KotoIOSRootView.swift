@@ -236,7 +236,9 @@ struct KotoIOSRootView: View {
         case .task:
             model.refreshKanbanBoard()
         case .sessions:
-            model.store.refreshDirectory()
+            Task {
+                await model.refreshSessionsTab()
+            }
         }
     }
 

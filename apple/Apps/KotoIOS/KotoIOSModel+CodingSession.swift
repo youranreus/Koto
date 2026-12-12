@@ -17,9 +17,35 @@ extension KotoIOSModel {
             machinePanicsById: store.machinePanicsById,
             isGlobalPanicActive: store.isGlobalPanicActive,
             isHubConnected: store.isHubConnected,
-            selectedMachineId: selectedMachineFilterId,
-            searchQuery: sessionSearchQuery
+            selectedMachineId: selectedMachineFilterId
         )
+    }
+
+    /// Hydrates bounded diff summaries & recent details for visible active sessions on the `会话` tab
+    /// without hammering offline Machines.
+    func hydrateVisibleSessionsOverview(force: Bool = false) async {
+        guard store.isHubConnected else { return }
+        let presentation = sessionsListPresentation
+        var visibleSessionIds: [String] = []
+        for section in presentation.sections {
+            if section.group.isCollapsibleByDefault && !isSettledSectionExpanded {
+                continue
+            }
+            for row in section.rows {
+                visibleSessionIds.append(row.session.sessionId)
+            }
+        }
+        await store.hydrateActiveSessionOverviews(
+            sessionIds: visibleSessionIds.isEmpty ? nil : visibleSessionIds,
+            maxSessions: 12,
+            force: force
+        )
+    }
+
+    func refreshSessionsTab() async {
+        await store.refreshDirectoryNow()
+        await store.hydratePendingRuntimeRequests()
+        await hydrateVisibleSessionsOverview(force: true)
     }
 
     // MARK: - Active Coding Session Derived State
@@ -243,10 +269,9 @@ extension KotoIOSModel {
         let closingId = activeCodingSessionId
         codingSessionOpenTask?.cancel()
         codingSessionOpenTask = nil
-        codingDiffRefreshTask?.cancel()
-        codingDiffRefreshTask = nil
         activeCodingSessionId = nil
         isCodingDiffViewActive = false
+        pendingOpenHandoffAfterSettingsDismiss = false
         isSessionSettingsSheetPresented = false
         isHandoffSheetPresented = false
         codingInlineErrorMessage = nil
@@ -286,7 +311,8 @@ extension KotoIOSModel {
     }
 
     /// Hands the active Coding Session back to Mind with a structured `@koto://` reference chip.
-    /// If the session originated from Mind (`sourceMindSessionId`), opens that Mind Session directly.
+    /// If the session originated from Mind (`sourceMindSessionId`), opens that Mind Session directly
+    /// (refreshing Hub Mind sessions first when not yet cached locally).
     func handBackCodingSessionToMind(_ session: KotoCodingSession) {
         let uri = KotoURIFormatter.session(
             machineId: session.machineId,
@@ -295,26 +321,44 @@ extension KotoIOSModel {
         )
         let refInput = KotoMindContextReferenceInput(uri: uri, label: session.title)
 
+        pendingOpenHandoffAfterSettingsDismiss = false
         isSessionSettingsSheetPresented = false
         closeCodingSession()
 
-        let targetMindId: String?
-        if let sourceMindId = session.sourceMindSessionId,
-           store.mindSessionsById[sourceMindId] != nil {
-            targetMindId = sourceMindId
-            selectMindSession(sourceMindId)
-        } else {
-            targetMindId = activeMindSessionId
-            selectedTab = .mind
+        func stageReferenceAndFeedback(targetMindId: String?) {
+            let draftKey = targetMindId.map { "mind:\($0)" } ?? Self.newMindDraftKey
+            var refs = mindStagedReferencesByKey[draftKey] ?? []
+            if !refs.contains(where: { $0.uri == uri }) {
+                refs.append(refInput)
+                mindStagedReferencesByKey[draftKey] = refs
+            }
+            showFeedback("已交回 Mind 接管并携带会话引用")
         }
 
-        let draftKey = targetMindId.map { "mind:\($0)" } ?? Self.newMindDraftKey
-        var refs = mindStagedReferencesByKey[draftKey] ?? []
-        if !refs.contains(where: { $0.uri == uri }) {
-            refs.append(refInput)
-            mindStagedReferencesByKey[draftKey] = refs
+        if let sourceMindId = session.sourceMindSessionId {
+            if store.mindSessionsById[sourceMindId] != nil {
+                selectMindSession(sourceMindId)
+                stageReferenceAndFeedback(targetMindId: sourceMindId)
+            } else if store.isHubConnected {
+                selectedTab = .mind
+                Task { [weak self] in
+                    guard let self else { return }
+                    _ = try? await self.store.refreshMindSessions()
+                    if self.store.mindSessionsById[sourceMindId] != nil {
+                        self.selectMindSession(sourceMindId)
+                        stageReferenceAndFeedback(targetMindId: sourceMindId)
+                    } else {
+                        stageReferenceAndFeedback(targetMindId: self.activeMindSessionId)
+                    }
+                }
+            } else {
+                selectedTab = .mind
+                stageReferenceAndFeedback(targetMindId: activeMindSessionId)
+            }
+        } else {
+            selectedTab = .mind
+            stageReferenceAndFeedback(targetMindId: activeMindSessionId)
         }
-        showFeedback("已交回 Mind 接管并携带会话引用")
     }
 
     // MARK: - Coding Session Composer (Steer / Queue / Interrupt / Attachments)
@@ -521,42 +565,68 @@ extension KotoIOSModel {
         }
     }
 
-    func diffPatchLookupKey(sessionId: String, diffHash: String?, path: String) -> String {
-        "\(sessionId)|\(diffHash ?? "latest")|\(path)"
+    func effectiveDiffHash(for file: KotoIOSDiffFileRow) -> String? {
+        file.fileDiffHash ?? activeCodingDiffPresentation.diffHash
     }
 
     func cachedDiffPatch(for file: KotoIOSDiffFileRow) -> KotoSessionDiffPatchResult? {
         guard let sessionId = activeCodingSessionId else { return nil }
-        let hash = activeCodingDiffPresentation.diffHash ?? file.fileDiffHash
-        let key = diffPatchLookupKey(sessionId: sessionId, diffHash: hash, path: file.path)
-        if let mem = diffPatchesByCacheKey[key] {
+        let preferredHash = effectiveDiffHash(for: file)
+        let primaryKey = DiffPatchCacheKey(
+            sessionId: sessionId,
+            diffHash: preferredHash ?? "latest",
+            path: file.path,
+            scope: .all
+        )
+        if let mem = diffPatchesByCacheKey[primaryKey] {
             return mem
         }
-        if let hash,
-           let cached = store.cachedDiffPatch(sessionId: sessionId, diffHash: hash, path: file.path, scope: .all) {
+        if let preferredHash,
+           let cached = store.cachedDiffPatch(sessionId: sessionId, diffHash: preferredHash, path: file.path, scope: .all) {
             return cached
         }
-        if let fileHash = file.fileDiffHash,
-           let cached = store.cachedDiffPatch(sessionId: sessionId, diffHash: fileHash, path: file.path, scope: .all) {
-            return cached
+        if let summaryHash = activeCodingDiffPresentation.diffHash,
+           summaryHash != preferredHash {
+            let summaryKey = DiffPatchCacheKey(
+                sessionId: sessionId,
+                diffHash: summaryHash,
+                path: file.path,
+                scope: .all
+            )
+            if let mem = diffPatchesByCacheKey[summaryKey] {
+                return mem
+            }
+            if let cached = store.cachedDiffPatch(sessionId: sessionId, diffHash: summaryHash, path: file.path, scope: .all) {
+                return cached
+            }
         }
         return nil
     }
 
     func toggleDiffFileExpanded(_ file: KotoIOSDiffFileRow) {
-        guard let sessionId = activeCodingSessionId else { return }
+        guard activeCodingSessionId != nil else { return }
         if expandedDiffFilePaths.contains(file.path) {
             expandedDiffFilePaths.remove(file.path)
             return
         }
         expandedDiffFilePaths.insert(file.path)
+        loadDiffPatchIfNeeded(for: file, forceReload: false)
+    }
+
+    func loadDiffPatchIfNeeded(for file: KotoIOSDiffFileRow, forceReload: Bool = false) {
+        guard let sessionId = activeCodingSessionId else { return }
         diffFileErrorByPath.removeValue(forKey: file.path)
 
-        let effectiveHash = activeCodingDiffPresentation.diffHash ?? file.fileDiffHash
-        let key = diffPatchLookupKey(sessionId: sessionId, diffHash: effectiveHash, path: file.path)
+        let preferredHash = effectiveDiffHash(for: file)
+        let primaryKey = DiffPatchCacheKey(
+            sessionId: sessionId,
+            diffHash: preferredHash ?? "latest",
+            path: file.path,
+            scope: .all
+        )
 
-        if let existing = cachedDiffPatch(for: file) {
-            diffPatchesByCacheKey[key] = existing
+        if !forceReload, let existing = cachedDiffPatch(for: file) {
+            diffPatchesByCacheKey[primaryKey] = existing
             return
         }
 
@@ -573,14 +643,31 @@ extension KotoIOSModel {
             do {
                 let result = try await store.fetchSessionDiffPatch(
                     sessionId: sessionId,
-                    diffHash: effectiveHash,
+                    diffHash: preferredHash,
                     path: file.path,
                     scope: .all
                 )
-                diffPatchesByCacheKey[key] = result
-                let canonicalKey = diffPatchLookupKey(sessionId: sessionId, diffHash: result.diffHash, path: file.path)
+                guard self.activeCodingSessionId == sessionId else { return }
+                diffPatchesByCacheKey[primaryKey] = result
+                let canonicalKey = DiffPatchCacheKey(
+                    sessionId: sessionId,
+                    diffHash: result.diffHash,
+                    path: file.path,
+                    scope: .all
+                )
                 diffPatchesByCacheKey[canonicalKey] = result
+                if let summaryHash = activeCodingDiffPresentation.diffHash,
+                   summaryHash != preferredHash && summaryHash != result.diffHash {
+                    let summaryKey = DiffPatchCacheKey(
+                        sessionId: sessionId,
+                        diffHash: summaryHash,
+                        path: file.path,
+                        scope: .all
+                    )
+                    diffPatchesByCacheKey[summaryKey] = result
+                }
             } catch {
+                guard self.activeCodingSessionId == sessionId else { return }
                 diffFileErrorByPath[file.path] = error.localizedDescription
             }
         }
@@ -638,10 +725,28 @@ extension KotoIOSModel {
     // MARK: - Handoff (Same-Machine or Cross-Machine)
 
     func openHandoffSheet() {
+        guard activeCodingSession != nil else { return }
+        handoffErrorMessage = nil
+        handoffPreview = nil
+        if isSessionSettingsSheetPresented {
+            // Defer presentation until the sibling Session Settings `.sheet` finishes dismissing
+            pendingOpenHandoffAfterSettingsDismiss = true
+            isSessionSettingsSheetPresented = false
+            return
+        }
+        presentHandoffSheetNow()
+    }
+
+    func handleSessionSettingsSheetDismissed() {
+        guard pendingOpenHandoffAfterSettingsDismiss else { return }
+        pendingOpenHandoffAfterSettingsDismiss = false
+        presentHandoffSheetNow()
+    }
+
+    private func presentHandoffSheetNow() {
         guard let session = activeCodingSession else { return }
         handoffErrorMessage = nil
         handoffPreview = nil
-        isSessionSettingsSheetPresented = false
         isHandoffSheetPresented = true
 
         handoffPreviewTask?.cancel()
@@ -754,6 +859,7 @@ extension KotoIOSModel {
 
         inFlightRuntimeRequestIds.insert(requestId)
         runtimeRequestErrorById.removeValue(forKey: requestId)
+        let previousNoticeId = store.lastNotice?.id
 
         Task {
             defer { inFlightRuntimeRequestIds.remove(requestId) }
@@ -765,7 +871,9 @@ extension KotoIOSModel {
                     selectedOptionId: selectedOptionId,
                     responsePayload: responsePayload
                 )
-                if store.lastNotice == nil {
+                let emittedNewNotice = store.lastNotice?.id != previousNoticeId
+                let resolvedElsewhere = store.lastNotice == .alreadyResolvedOnAnotherDevice(requestId: requestId)
+                if !emittedNewNotice && !resolvedElsewhere {
                     switch decision {
                     case .accept:
                         showFeedback("已批准本次执行")

@@ -86,37 +86,19 @@ struct KotoRuntimeRequestCardView: View {
             verticalSpacing: KotoDesignTokens.Spacing.xs
         ) {
             actionButton("允许本次", tint: KotoDesignTokens.accentColor, filled: true) {
-                onRespond(.accept, matchingOptionId(for: .accept), nil)
+                onRespond(.accept, KotoRuntimeRequestPolicy.matchingOptionId(in: request, for: .accept), nil)
             }
             actionButton("本次会话允许", tint: KotoDesignTokens.accentColor, filled: false) {
-                onRespond(.acceptForSession, matchingOptionId(for: .acceptForSession), nil)
+                onRespond(.acceptForSession, KotoRuntimeRequestPolicy.matchingOptionId(in: request, for: .acceptForSession), nil)
             }
             actionButton("始终允许", tint: KotoDesignTokens.Colors.statusOnline, filled: false) {
-                onRespond(.acceptAlways, matchingOptionId(for: .acceptAlways), nil)
+                onRespond(.acceptAlways, KotoRuntimeRequestPolicy.matchingOptionId(in: request, for: .acceptAlways), nil)
             }
             actionButton("拒绝", tint: KotoDesignTokens.Colors.statusDanger, filled: false) {
-                onRespond(.decline, matchingOptionId(for: .decline), nil)
+                onRespond(.decline, KotoRuntimeRequestPolicy.matchingOptionId(in: request, for: .decline), nil)
             }
         }
         .disabled(isDisabled)
-    }
-
-    private func matchingOptionId(for decision: KotoRuntimeRequestDecision) -> String? {
-        if let directMatch = request.options.first(where: { $0.decision == decision }) {
-            return directMatch.optionId
-        }
-        switch decision {
-        case .accept:
-            return request.options.first(where: { $0.kind == "allow_once" })?.optionId
-        case .acceptForSession:
-            return request.options.first(where: { $0.kind == "allow_session" || $0.kind == "allow_for_session" })?.optionId
-        case .acceptAlways:
-            return request.options.first(where: { $0.kind == "allow_always" })?.optionId
-        case .decline:
-            return request.options.first(where: { $0.kind == "reject_once" || $0.kind == "reject_always" })?.optionId
-        case .unknown:
-            return nil
-        }
     }
 
     // MARK: - Elicitation Controls (Option Selection + Free-Text Reply)
