@@ -114,6 +114,11 @@ describe("HermesConfigStore", () => {
       "OPENAI_API_KEY=sk-proj-user-key-9999",
     );
     expect(readFileSync(restarted.dotEnvPath, "utf8")).not.toContain("override-attempt");
+    const persistedYaml = readFileSync(restarted.configYamlPath, "utf8");
+    expect(persistedYaml).toContain('agent:\n  reasoning_effort: "high"');
+    expect(persistedYaml).not.toContain(
+      'model:\n  default: "gpt-5.4"\n  provider: "openai"\n  reasoning_effort:',
+    );
   });
 
   it("blocks access to HERMES_MANAGED_DIR locked keys and redacts short keys safely", () => {

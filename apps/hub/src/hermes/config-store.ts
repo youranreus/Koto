@@ -102,6 +102,7 @@ interface ParsedUserYaml {
   provider?: string;
   reasoningEffort?: string;
   modelOtherLines: string[];
+  agentOtherLines: string[];
   otherLines: string[];
 }
 
@@ -312,15 +313,16 @@ function unquoteYamlScalar(raw: string): string {
 }
 
 function parseUserConfigYaml(content: string): ParsedUserYaml {
-  const result: ParsedUserYaml = { modelOtherLines: [], otherLines: [] };
+  const result: ParsedUserYaml = { modelOtherLines: [], agentOtherLines: [], otherLines: [] };
   const lines = content.split(/\r?\n/);
-  let inModelBlock = false;
-  let modelSubIndent: number | null = null;
+  let currentBlock: "none" | "model" | "agent" = "none";
+  let blockSubIndent: number | null = null;
+  let legacyModelReasoningEffort: string | undefined;
 
   for (const rawLine of lines) {
     const trimmed = rawLine.trim();
     if (trimmed.length === 0) {
-      if (!inModelBlock) {
+      if (currentBlock === "none") {
         result.otherLines.push(rawLine);
       }
       continue;
@@ -328,16 +330,16 @@ function parseUserConfigYaml(content: string): ParsedUserYaml {
     const indent = rawLine.length - rawLine.trimStart().length;
     if (indent === 0) {
       if (trimmed.startsWith("#")) {
-        inModelBlock = false;
-        modelSubIndent = null;
+        currentBlock = "none";
+        blockSubIndent = null;
         result.otherLines.push(rawLine);
         continue;
       }
       const colonIdx = trimmed.indexOf(":");
       const topKey = colonIdx > 0 ? trimmed.slice(0, colonIdx).trim() : "";
       if (topKey === "model") {
-        inModelBlock = true;
-        modelSubIndent = null;
+        currentBlock = "model";
+        blockSubIndent = null;
         const rawInline = trimmed.slice(colonIdx + 1).trim();
         if (rawInline.length > 0 && !rawInline.startsWith("#")) {
           const scalar = unquoteYamlScalar(rawInline);
@@ -347,21 +349,26 @@ function parseUserConfigYaml(content: string): ParsedUserYaml {
         }
         continue;
       }
-      inModelBlock = false;
-      modelSubIndent = null;
+      if (topKey === "agent") {
+        currentBlock = "agent";
+        blockSubIndent = null;
+        continue;
+      }
+      currentBlock = "none";
+      blockSubIndent = null;
       result.otherLines.push(rawLine);
       continue;
     }
 
-    if (inModelBlock) {
+    if (currentBlock === "model") {
       if (trimmed.startsWith("#")) {
         result.modelOtherLines.push(rawLine);
         continue;
       }
-      if (modelSubIndent === null) {
-        modelSubIndent = indent;
+      if (blockSubIndent === null) {
+        blockSubIndent = indent;
       }
-      if (indent > modelSubIndent) {
+      if (indent > blockSubIndent) {
         // Nested item under an unknown sub-key inside model:
         result.modelOtherLines.push(rawLine);
         continue;
@@ -383,8 +390,10 @@ function parseUserConfigYaml(content: string): ParsedUserYaml {
           continue;
         }
         if (subKey === "reasoning_effort") {
+          // Legacy Koto placement: read as fallback if agent.reasoning_effort is absent,
+          // and migrate out of model: into agent.reasoning_effort on next write.
           if (subVal.length > 0) {
-            result.reasoningEffort = subVal;
+            legacyModelReasoningEffort = subVal;
           }
           continue;
         }
@@ -393,7 +402,38 @@ function parseUserConfigYaml(content: string): ParsedUserYaml {
       continue;
     }
 
+    if (currentBlock === "agent") {
+      if (trimmed.startsWith("#")) {
+        result.agentOtherLines.push(rawLine);
+        continue;
+      }
+      if (blockSubIndent === null) {
+        blockSubIndent = indent;
+      }
+      if (indent > blockSubIndent) {
+        result.agentOtherLines.push(rawLine);
+        continue;
+      }
+      const colonIdx = trimmed.indexOf(":");
+      if (colonIdx > 0) {
+        const subKey = trimmed.slice(0, colonIdx).trim();
+        const subVal = unquoteYamlScalar(trimmed.slice(colonIdx + 1));
+        if (subKey === "reasoning_effort") {
+          if (subVal.length > 0) {
+            result.reasoningEffort = subVal;
+          }
+          continue;
+        }
+      }
+      result.agentOtherLines.push(rawLine);
+      continue;
+    }
+
     result.otherLines.push(rawLine);
+  }
+
+  if (result.reasoningEffort === undefined && legacyModelReasoningEffort !== undefined) {
+    result.reasoningEffort = legacyModelReasoningEffort;
   }
 
   return result;
@@ -404,7 +444,6 @@ function serializeUserConfigYaml(parsed: ParsedUserYaml): string {
   const hasModelFields =
     (parsed.model !== undefined && parsed.model.length > 0) ||
     (parsed.provider !== undefined && parsed.provider.length > 0) ||
-    (parsed.reasoningEffort !== undefined && parsed.reasoningEffort.length > 0) ||
     parsed.modelOtherLines.length > 0;
 
   if (hasModelFields) {
@@ -415,10 +454,24 @@ function serializeUserConfigYaml(parsed: ParsedUserYaml): string {
     if (parsed.provider !== undefined && parsed.provider.length > 0) {
       out.push(`  provider: ${JSON.stringify(parsed.provider)}`);
     }
+    for (const extraLine of parsed.modelOtherLines) {
+      out.push(extraLine);
+    }
+  }
+
+  // Hermes v1.0.0 stores reasoning effort under `agent.reasoning_effort`.
+  const hasAgentFields =
+    (parsed.reasoningEffort !== undefined && parsed.reasoningEffort.length > 0) ||
+    parsed.agentOtherLines.length > 0;
+  if (hasAgentFields) {
+    if (out.length > 0) {
+      out.push("");
+    }
+    out.push("agent:");
     if (parsed.reasoningEffort !== undefined && parsed.reasoningEffort.length > 0) {
       out.push(`  reasoning_effort: ${JSON.stringify(parsed.reasoningEffort)}`);
     }
-    for (const extraLine of parsed.modelOtherLines) {
+    for (const extraLine of parsed.agentOtherLines) {
       out.push(extraLine);
     }
   }
@@ -764,7 +817,7 @@ export class HermesConfigStore {
 
   private readUserYaml(): ParsedUserYaml {
     if (!existsSync(this.configYamlPath)) {
-      return { modelOtherLines: [], otherLines: [] };
+      return { modelOtherLines: [], agentOtherLines: [], otherLines: [] };
     }
     return parseUserConfigYaml(readFileSync(this.configYamlPath, "utf8"));
   }

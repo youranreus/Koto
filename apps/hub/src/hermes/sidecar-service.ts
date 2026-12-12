@@ -166,8 +166,27 @@ function normalizeMindTurnStatus(raw: unknown): MindTurnStatus {
   if (raw === "unknown") {
     return "unknown_outcome";
   }
+  if (raw === "started") {
+    return "streaming";
+  }
+  if (raw === "terminal") {
+    return "complete";
+  }
   const parsed = mindTurnStatusSchema.safeParse(raw);
   return parsed.success ? parsed.data : "complete";
+}
+
+function normalizeMindSessionTitle(raw: unknown, fallback = "Mind Session"): string {
+  if (typeof raw === "string" && raw.trim().length > 0) {
+    return raw;
+  }
+  return fallback;
+}
+
+interface LiveSessionMeta {
+  revision: number;
+  executionGeneration: number;
+  subscriptionId?: string;
 }
 
 function normalizeMindRole(raw: unknown): MindMessageRole {
@@ -219,9 +238,11 @@ export class HermesSidecarService {
   private readonly unknownTurns = new Map<string, MindUnknownTurn>();
   private readonly storedToLiveSessionId = new Map<string, string>();
   private readonly liveToStoredSessionId = new Map<string, string>();
+  private readonly sessionMeta = new Map<string, LiveSessionMeta>();
   private readonly inFlightResumes = new Map<string, Promise<string>>();
   private readonly deltaCoalescer: MindDeltaCoalescer;
   private readonly kanbanTaskStatuses = new Map<string, KanbanTaskStatus>();
+  private envReloadPending = false;
   private kanbanSummarySynced = false;
   private latestKanbanEventId = 0;
   private unreadKanbanCount = 0;
@@ -372,43 +393,19 @@ export class HermesSidecarService {
   async updateMindSettings(params: MindSettingsUpdateParams): Promise<MindSettingsUpdateResult> {
     const updated = this.configStore.updateSettings(params);
 
-    // Best-effort live sync to running Hermes sidecar (user-configurable layer only).
-    if (this.supervisor.getHealth().status === "ready") {
-      try {
-        const gw = this.supervisor.getGatewayClient();
-        if (params.model !== undefined) {
-          await gw
-            .call("config.set", { key: "model.default", value: params.model })
-            .catch(() => {});
+    // Settings (config.yaml, .env, SOUL.md) are already durably persisted in HERMES_HOME.
+    // Sessions created with `follow_profile_config: true` re-read config.yaml automatically on each
+    // turn. For API key changes in `.env`, avoid legacy `model.save_key` (which runs a slow remote
+    // `build_models_payload` probe on Hermes's serial WS lane and can exceed client RPC timeouts).
+    // Instead, trigger fast local `reload.env` (~0.3s, zero network) if a live session is already
+    // attached, or defer it to the next session create/resume before `prompt.submit`.
+    if (params.apiKey !== undefined) {
+      this.envReloadPending = true;
+      if (this.supervisor.getHealth().status === "ready") {
+        const activeLiveSessionId = this.storedToLiveSessionId.values().next().value;
+        if (typeof activeLiveSessionId === "string" && activeLiveSessionId.length > 0) {
+          await this.reloadEnvForLiveSession(activeLiveSessionId, 3_000);
         }
-        if (params.provider !== undefined) {
-          await gw
-            .call("config.set", { key: "model.provider", value: params.provider })
-            .catch(() => {});
-        }
-        if (params.reasoningEffort !== undefined) {
-          await gw
-            .call("config.set", {
-              key: "model.reasoning_effort",
-              value: params.reasoningEffort,
-            })
-            .catch(() => {});
-        }
-        if (params.apiKey !== undefined) {
-          const trimmedKey = params.apiKey.trim();
-          if (trimmedKey.length > 0 && updated.changedApiKeyProvider !== undefined) {
-            await gw
-              .call("model.save_key", {
-                slug: updated.changedApiKeyProvider,
-                api_key: trimmedKey,
-              })
-              .catch(() => {});
-          }
-          // Always trigger reload.env, including when clearing apiKey: "".
-          await gw.call("reload.env", {}).catch(() => {});
-        }
-      } catch {
-        // Non-fatal: settings are already durably persisted in HERMES_HOME.
       }
     }
 
@@ -421,20 +418,36 @@ export class HermesSidecarService {
     });
   }
 
+  private async reloadEnvForLiveSession(liveSessionId: string, timeoutMs = 5_000): Promise<void> {
+    if (!this.envReloadPending || this.supervisor.getHealth().status !== "ready") {
+      return;
+    }
+    try {
+      const gw = this.supervisor.getGatewayClient();
+      await gw.call("reload.env", { session_id: liveSessionId }, timeoutMs);
+      this.envReloadPending = false;
+    } catch {
+      // Non-fatal: .env is durably persisted on disk; retry on next live session turn.
+    }
+  }
+
   // ---- Mind Sessions ----
 
-  async createMindSession(
-    params: MindSessionCreateParams,
-    seedMessages?: ReadonlyArray<{ readonly role: string; readonly content: string }>,
-  ): Promise<MindSessionCreateResult> {
+  async createMindSession(params: MindSessionCreateParams): Promise<MindSessionCreateResult> {
     const gw = this.supervisor.getGatewayClient();
+    // Strictly match Hermes v1.0.0 CanonicalCreateParams (`hermes-gateway-v1`):
+    // - `source` must be in {'cli', 'tui', 'gui', 'acp', 'tool', 'oneshot'} (never "koto")
+    // - reasoning effort field is `reasoning` (not `reasoning_effort`)
+    // - `follow_profile_config: true` makes sessions pick up live /data/hermes/config.yaml edits
     const createPayload: Record<string, unknown> = {
-      source: "koto",
+      source: "gui",
       ...(params.title !== undefined ? { title: params.title } : {}),
       ...(params.model !== undefined ? { model: params.model } : {}),
       ...(params.provider !== undefined ? { provider: params.provider } : {}),
-      ...(params.reasoningEffort !== undefined ? { reasoning_effort: params.reasoningEffort } : {}),
-      ...(seedMessages !== undefined && seedMessages.length > 0 ? { messages: seedMessages } : {}),
+      ...(params.reasoningEffort !== undefined ? { reasoning: params.reasoningEffort } : {}),
+      ...(params.model === undefined && params.provider === undefined
+        ? { follow_profile_config: true }
+        : {}),
     };
 
     const raw = await gw.call("session.create", createPayload);
@@ -446,6 +459,10 @@ export class HermesSidecarService {
       );
     }
     this.registerLiveSession(storedSessionId, liveSessionId);
+    this.updateSessionMetaFromRaw(storedSessionId, raw);
+
+    // Ensure any pending `.env` API key edit is loaded into Hermes before the first turn.
+    await this.reloadEnvForLiveSession(liveSessionId);
 
     if (params.linkedTaskId !== undefined) {
       this.store.upsertMindTaskLink({
@@ -475,7 +492,7 @@ export class HermesSidecarService {
         : {};
     const session = this.buildMindSession({
       sessionId: storedSessionId,
-      title: String(info.title ?? params.title ?? "Mind Session"),
+      title: normalizeMindSessionTitle(info.title, params.title ?? "Mind Session"),
       status: "idle",
       messageCount: typeof raw.message_count === "number" ? raw.message_count : messages.length,
       model: typeof info.model === "string" && info.model.length > 0 ? info.model : params.model,
@@ -513,16 +530,44 @@ export class HermesSidecarService {
 
   async listMindSessions(params: MindSessionListParams): Promise<MindSessionListResult> {
     const gw = this.supervisor.getGatewayClient();
-    const raw = await gw.call("session.list", {
-      ...(params.limit !== undefined ? { limit: params.limit } : {}),
-      ...(params.query !== undefined ? { title: params.query } : {}),
+    const limit = params.limit ?? 200;
+    const rawLive = await gw.call("session.list", {
+      scope: "live",
+      limit,
     });
+    const rawStored = await gw
+      .call("session.list", {
+        scope: "stored",
+        limit,
+        ...(params.query !== undefined ? { query: params.query } : {}),
+      })
+      .catch(() => ({ sessions: [] }));
 
     const nowIso = new Date(this.now()).toISOString();
-    const rawSessions = Array.isArray(raw.sessions) ? raw.sessions : [];
-    let sessions = rawSessions
-      .filter((s): s is Record<string, unknown> => typeof s === "object" && s !== null)
-      .map((row) => this.normalizeSessionRow(row, nowIso));
+    const mergedById = new Map<string, MindSession>();
+    const ingestRows = (rows: unknown, preferOverwrite: boolean): void => {
+      if (!Array.isArray(rows)) {
+        return;
+      }
+      for (const row of rows) {
+        if (typeof row !== "object" || row === null) {
+          continue;
+        }
+        const normalized = this.normalizeSessionRow(row as Record<string, unknown>, nowIso);
+        if (normalized.sessionId.length === 0) {
+          continue;
+        }
+        if (preferOverwrite || !mergedById.has(normalized.sessionId)) {
+          mergedById.set(normalized.sessionId, normalized);
+        }
+      }
+    };
+
+    // Stored feed first, then live feed overwrites with freshest running/message state.
+    ingestRows(rawStored.sessions, false);
+    ingestRows(rawLive.sessions, true);
+
+    let sessions = [...mergedById.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
     if (params.linkedTaskId !== undefined) {
       const linked = new Set(this.store.listLinkedMindSessionIds(params.linkedTaskId));
@@ -532,6 +577,10 @@ export class HermesSidecarService {
     if (params.query !== undefined) {
       const needle = params.query.toLowerCase();
       sessions = sessions.filter((s) => s.title.toLowerCase().includes(needle));
+    }
+
+    if (sessions.length > limit) {
+      sessions = sessions.slice(0, limit);
     }
 
     return mindSessionListResultSchema.parse({
@@ -611,6 +660,7 @@ export class HermesSidecarService {
     }
 
     const liveSessionId = await this.ensureLiveSession(params.sessionId);
+    await this.reloadEnvForLiveSession(liveSessionId);
 
     // Automatically resolve message-level explicit/inline @koto:// references and session-level pinned focus.
     const pinnedFocus = this.store.listMindSessionPins(params.sessionId);
@@ -638,13 +688,21 @@ export class HermesSidecarService {
         ? `${resolvedContext.contextBlock}\n\n${textWithAttachments}`
         : textWithAttachments;
 
+    // Canonical Hermes v1.0.0 `prompt.submit` strictly requires a non-empty `submission_id`.
     const raw = await gw.call("prompt.submit", {
       session_id: liveSessionId,
       text: promptText,
+      submission_id: `sub-${randomUUID()}`,
     });
+    this.updateSessionMetaFromRaw(params.sessionId, raw);
 
     const status = normalizeMindTurnStatus(raw.status ?? "streaming");
-    const turnId = typeof raw.turn_id === "string" ? raw.turn_id : undefined;
+    const turnId =
+      typeof raw.turn_id === "string"
+        ? raw.turn_id
+        : typeof raw.admission_id === "string"
+          ? raw.admission_id
+          : undefined;
     const admissionId = typeof raw.admission_id === "string" ? raw.admission_id : undefined;
 
     const existing = this.sessionCache.get(params.sessionId);
@@ -775,13 +833,33 @@ export class HermesSidecarService {
     const gw = this.supervisor.getGatewayClient();
     this.deltaCoalescer.flushSession(params.sessionId);
     const liveSessionId = await this.ensureLiveSession(params.sessionId);
-    const raw = await gw.call("session.interrupt", {
-      session_id: liveSessionId,
-    });
+    const meta = await this.requireSessionMeta(params.sessionId);
+    let raw: Record<string, unknown>;
+    try {
+      raw = await gw.call("session.interrupt", {
+        session_id: liveSessionId,
+        execution_generation: meta.executionGeneration,
+      });
+    } catch (err) {
+      if (this.tryRefreshMetaFromConflictError(params.sessionId, err)) {
+        const refreshed = this.sessionMeta.get(params.sessionId);
+        raw = await gw.call("session.interrupt", {
+          session_id: liveSessionId,
+          execution_generation: refreshed?.executionGeneration ?? meta.executionGeneration,
+        });
+      } else {
+        throw err;
+      }
+    }
+    this.updateSessionMetaFromRaw(params.sessionId, raw);
 
     const interrupted = raw.interrupted !== false;
     const status =
-      typeof raw.status === "string" && raw.status.length > 0 ? raw.status : "interrupted";
+      typeof raw.status === "string" && raw.status.length > 0
+        ? raw.status
+        : typeof raw.execution_state === "string" && raw.execution_state.length > 0
+          ? raw.execution_state
+          : "interrupted";
 
     const existing = this.sessionCache.get(params.sessionId);
     if (existing !== undefined) {
@@ -808,26 +886,27 @@ export class HermesSidecarService {
     const gw = this.supervisor.getGatewayClient();
     this.deltaCoalescer.flushSession(params.sessionId);
 
-    // Hermes v1.0.0 refuses `session.delete` while the session is live in this gateway;
-    // close the active runtime session first before deleting the stored session.
-    const liveSessionId = this.storedToLiveSessionId.get(params.sessionId);
-    if (liveSessionId !== undefined) {
-      try {
-        await gw.call("session.close", {
-          session_id: liveSessionId,
-        });
-      } catch (err) {
-        // Ignore if the live runtime session was already closed/reclaimed
-        if (!isKotoTransportError(err) || err.kotoError.code !== "not_found") {
-          throw err;
-        }
-      }
-      this.clearLiveSession(params.sessionId);
-    }
+    const liveSessionId = await this.ensureLiveSession(params.sessionId);
+    const meta = await this.requireSessionMeta(params.sessionId);
+    const subscriptionId = meta.subscriptionId;
 
-    await gw.call("session.delete", {
-      session_id: params.sessionId,
+    // Canonical Hermes v1.0.0 deletes sessions via `session.mutate(operation="delete")`
+    // fenced by `expected_revision` and `expected_generation`.
+    await this.callCanonicalSessionMutate({
+      storedSessionId: params.sessionId,
+      operation: "delete",
+      payload: {},
+      includeGeneration: true,
     });
+
+    if (subscriptionId !== undefined && subscriptionId.length > 0) {
+      await gw
+        .call("session.detach", {
+          session_id: liveSessionId,
+          subscription_id: subscriptionId,
+        })
+        .catch(() => {});
+    }
 
     this.clearLiveSession(params.sessionId);
     this.sessionCache.delete(params.sessionId);
@@ -849,15 +928,16 @@ export class HermesSidecarService {
   }
 
   async renameMindSession(params: MindSessionRenameParams): Promise<MindSessionRenameResult> {
-    const gw = this.supervisor.getGatewayClient();
-    const liveSessionId = await this.ensureLiveSession(params.sessionId);
-    const raw = await gw.call("session.title", {
-      session_id: liveSessionId,
-      title: params.title,
+    await this.ensureLiveSession(params.sessionId);
+    const raw = await this.callCanonicalSessionMutate({
+      storedSessionId: params.sessionId,
+      operation: "rename",
+      payload: { title: params.title },
+      includeGeneration: false,
     });
 
     const nowIso = new Date(this.now()).toISOString();
-    const title = typeof raw.title === "string" && raw.title.length > 0 ? raw.title : params.title;
+    const title = normalizeMindSessionTitle(raw.title, params.title);
     const existing = this.sessionCache.get(params.sessionId);
     const updated = this.buildMindSession({
       sessionId: params.sessionId,
@@ -1081,14 +1161,15 @@ export class HermesSidecarService {
       }
     }
 
+    const taskUri = formatKotoUri({ kind: "kanban", taskId: existingTask.taskId });
     if (session === undefined) {
-      const createdRes = await this.createMindSession(
-        {
-          title: `Task: ${existingTask.title}`,
-          linkedTaskId: existingTask.taskId,
-        },
-        [{ role: "system", content: injectedReference }],
-      );
+      // Pin `koto://kanban/<taskId>` on the new session instead of passing non-canonical
+      // `messages` to `session.create` (which Hermes v1.0.0 CanonicalCreateParams forbids).
+      const createdRes = await this.createMindSession({
+        title: `Task: ${existingTask.title}`,
+        linkedTaskId: existingTask.taskId,
+        pinnedFocus: [{ uri: taskUri, label: existingTask.title }],
+      });
       session = createdRes.session;
       created = true;
     }
@@ -1100,10 +1181,9 @@ export class HermesSidecarService {
       nowMs: this.now(),
     });
 
-    // If caller supplied an initialPrompt, avoid double-injecting the structured task reference:
-    // - newly created sessions already received `injectedReference` as their system seed message;
-    // - existing sessions pass a structured `koto://kanban/<taskId>` reference once so
-    //   `sendMindMessage` resolves & deduplicates it cleanly without duplicating a second block.
+    // If caller supplied an initialPrompt, sendMindMessage resolves either the newly pinned
+    // session focus (when `created`) or the explicit task reference (for existing sessions)
+    // without duplicating the reference block.
     if (params.initialPrompt !== undefined) {
       await this.sendMindMessage({
         sessionId: session.sessionId,
@@ -1113,7 +1193,7 @@ export class HermesSidecarService {
           ? {
               references: [
                 {
-                  uri: formatKotoUri({ kind: "kanban", taskId: existingTask.taskId }),
+                  uri: taskUri,
                   label: existingTask.title,
                 },
               ],
@@ -1175,13 +1255,121 @@ export class HermesSidecarService {
     if (liveId !== undefined) {
       this.liveToStoredSessionId.delete(liveId);
     }
+    this.sessionMeta.delete(storedSessionId);
     this.inFlightResumes.delete(storedSessionId);
   }
 
   private clearAllLiveSessions(): void {
     this.storedToLiveSessionId.clear();
     this.liveToStoredSessionId.clear();
+    this.sessionMeta.clear();
     this.inFlightResumes.clear();
+  }
+
+  private updateSessionMetaFromRaw(storedSessionId: string, raw: Record<string, unknown>): void {
+    const existing = this.sessionMeta.get(storedSessionId) ?? {
+      revision: 0,
+      executionGeneration: 0,
+    };
+    const next: LiveSessionMeta = { ...existing };
+    if (typeof raw.revision === "number" && Number.isInteger(raw.revision) && raw.revision >= 0) {
+      next.revision = raw.revision;
+    }
+    if (
+      typeof raw.execution_generation === "number" &&
+      Number.isInteger(raw.execution_generation) &&
+      raw.execution_generation >= 0
+    ) {
+      next.executionGeneration = raw.execution_generation;
+    }
+    if (typeof raw.subscription_id === "string" && raw.subscription_id.length > 0) {
+      next.subscriptionId = raw.subscription_id;
+    }
+    this.sessionMeta.set(storedSessionId, next);
+  }
+
+  private async requireSessionMeta(storedSessionId: string): Promise<LiveSessionMeta> {
+    const existing = this.sessionMeta.get(storedSessionId);
+    if (existing !== undefined) {
+      return existing;
+    }
+    await this.ensureLiveSession(storedSessionId);
+    return (
+      this.sessionMeta.get(storedSessionId) ?? {
+        revision: 0,
+        executionGeneration: 0,
+      }
+    );
+  }
+
+  private tryRefreshMetaFromConflictError(storedSessionId: string, err: unknown): boolean {
+    if (!isKotoTransportError(err) || err.kotoError.code !== "conflict") {
+      return false;
+    }
+    const details = err.kotoError.details;
+    if (details === undefined) {
+      return false;
+    }
+    const reason = details.hermesReason;
+    if (reason !== "revision_conflict" && reason !== "stale_generation") {
+      return false;
+    }
+    const existing = this.sessionMeta.get(storedSessionId) ?? {
+      revision: 0,
+      executionGeneration: 0,
+    };
+    const next: LiveSessionMeta = { ...existing };
+    let updated = false;
+    if (typeof details.hermesRevision === "number" && Number.isInteger(details.hermesRevision)) {
+      next.revision = details.hermesRevision;
+      updated = true;
+    }
+    if (
+      typeof details.hermesExecutionGeneration === "number" &&
+      Number.isInteger(details.hermesExecutionGeneration)
+    ) {
+      next.executionGeneration = details.hermesExecutionGeneration;
+      updated = true;
+    }
+    if (updated) {
+      this.sessionMeta.set(storedSessionId, next);
+    }
+    return updated;
+  }
+
+  private async callCanonicalSessionMutate(options: {
+    readonly storedSessionId: string;
+    readonly operation: string;
+    readonly payload: Record<string, unknown>;
+    readonly includeGeneration: boolean;
+  }): Promise<Record<string, unknown>> {
+    const gw = this.supervisor.getGatewayClient();
+    const attempt = async (meta: LiveSessionMeta): Promise<Record<string, unknown>> => {
+      const reqParams: Record<string, unknown> = {
+        session_id: options.storedSessionId,
+        request_id: `mut-${randomUUID()}`,
+        expected_revision: meta.revision,
+        operation: options.operation,
+        payload: options.payload,
+        ...(options.includeGeneration ? { expected_generation: meta.executionGeneration } : {}),
+      };
+      return await gw.call("session.mutate", reqParams);
+    };
+
+    const meta = await this.requireSessionMeta(options.storedSessionId);
+    let raw: Record<string, unknown>;
+    try {
+      raw = await attempt(meta);
+    } catch (err) {
+      if (this.tryRefreshMetaFromConflictError(options.storedSessionId, err)) {
+        const refreshed = await this.requireSessionMeta(options.storedSessionId);
+        raw = await attempt(refreshed);
+      } else {
+        throw err;
+      }
+    }
+    this.updateSessionMetaFromRaw(options.storedSessionId, raw);
+    return raw;
   }
 
   private resolveStoredSessionId(rawSessionId: string, payload?: Record<string, unknown>): string {
@@ -1237,6 +1425,8 @@ export class HermesSidecarService {
           : storedSessionId;
 
       this.registerLiveSession(resolvedStoredId, liveSessionId);
+      this.updateSessionMetaFromRaw(resolvedStoredId, raw);
+      await this.reloadEnvForLiveSession(liveSessionId);
 
       const nowIso = new Date(this.now()).toISOString();
       this.extractUnknownTurnFromRaw(resolvedStoredId, raw, nowIso, true);
@@ -1249,10 +1439,7 @@ export class HermesSidecarService {
       const unknownTurn = this.unknownTurns.get(resolvedStoredId);
       const resumedSession = this.buildMindSession({
         sessionId: resolvedStoredId,
-        title:
-          typeof info.title === "string" && info.title.length > 0
-            ? info.title
-            : (cached?.title ?? "Mind Session"),
+        title: normalizeMindSessionTitle(info.title, cached?.title ?? "Mind Session"),
         status:
           unknownTurn !== undefined
             ? "unknown_turn"
@@ -1392,6 +1579,20 @@ export class HermesSidecarService {
 
       const sessionId = this.resolveStoredSessionId(rawSessionId, payload);
       const nowIso = new Date(this.now()).toISOString();
+
+      if (notification.executionGeneration !== undefined || notification.revision !== undefined) {
+        const existingMeta = this.sessionMeta.get(sessionId) ?? {
+          revision: 0,
+          executionGeneration: 0,
+        };
+        this.sessionMeta.set(sessionId, {
+          ...existingMeta,
+          ...(notification.revision !== undefined ? { revision: notification.revision } : {}),
+          ...(notification.executionGeneration !== undefined
+            ? { executionGeneration: notification.executionGeneration }
+            : {}),
+        });
+      }
 
       if (type === "message.start") {
         const turnId = typeof payload.turn_id === "string" ? payload.turn_id : undefined;
@@ -1720,10 +1921,13 @@ export class HermesSidecarService {
     const status: MindSessionStatus =
       unknownTurn !== undefined ? "unknown_turn" : row.running === true ? "running" : "idle";
     const createdAt = normalizeIsoTimestamp(row.started_at ?? row.created_at, nowIso);
-    const updatedAt = normalizeIsoTimestamp(row.updated_at ?? row.started_at, createdAt);
+    const updatedAt = normalizeIsoTimestamp(
+      row.last_active_at ?? row.updated_at ?? row.started_at,
+      createdAt,
+    );
     const session = this.buildMindSession({
       sessionId,
-      title: String(row.title ?? "Mind Session"),
+      title: normalizeMindSessionTitle(row.title, "Mind Session"),
       status,
       messageCount: typeof row.message_count === "number" ? row.message_count : 0,
       ...(typeof row.model === "string" && row.model.length > 0 ? { model: row.model } : {}),

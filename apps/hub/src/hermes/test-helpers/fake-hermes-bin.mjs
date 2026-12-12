@@ -613,8 +613,12 @@ function runGatewayServer() {
         }
         const { id, method, params = {} } = msg;
         const reply = (result) => client.sendJson({ jsonrpc: "2.0", id, result });
-        const replyErr = (code, message) =>
-          client.sendJson({ jsonrpc: "2.0", id, error: { code, message } });
+        const replyErr = (code, message, data) =>
+          client.sendJson({
+            jsonrpc: "2.0",
+            id,
+            error: { code, message, ...(data !== undefined ? { data } : {}) },
+          });
 
         if (method === "client.capabilities") {
           reply({ server_requests: ["approval", "clarify"], declines_not_shown: true });
@@ -622,32 +626,70 @@ function runGatewayServer() {
         }
 
         if (method === "session.create") {
+          // Enforce real Hermes v1.0.0 CanonicalCreateParams contract:
+          // - source must be in {'cli', 'tui', 'gui', 'acp', 'tool', 'oneshot'}
+          // - reasoning_effort and messages are forbidden extra keys
+          const allowedCreateKeys = new Set([
+            "profile",
+            "request_id",
+            "source",
+            "cwd",
+            "row_cwd",
+            "project_id",
+            "model",
+            "provider",
+            "base_url",
+            "api_key",
+            "toolsets",
+            "reasoning",
+            "max_turns",
+            "ignore_rules",
+            "yolo",
+            "safe_mode",
+            "ignore_user_config",
+            "skills",
+            "checkpoints",
+            "accept_hooks",
+            "pass_session_id",
+            "editor",
+            "title",
+            "hidden",
+            "follow_profile_config",
+            "service_tier",
+            "cwd_explicit",
+            "run_budget",
+            "verbose",
+            "client_env",
+            "client",
+          ]);
+          const allowedSources = new Set(["cli", "tui", "gui", "acp", "tool", "oneshot"]);
+          const unknownKeys = Object.keys(params).filter((k) => !allowedCreateKeys.has(k));
+          if (unknownKeys.length > 0) {
+            replyErr(4001, "invalid_params", { reason: "invalid_params", fields: unknownKeys });
+            return;
+          }
+          if (params.source !== undefined && !allowedSources.has(params.source)) {
+            replyErr(4001, "invalid_params", { reason: "invalid_params", fields: ["source"] });
+            return;
+          }
           const storedId = `mind-${randomBytes(4).toString("hex")}`;
           const liveId = `live-${randomBytes(6).toString("hex")}`;
           const nowIso = new Date().toISOString();
-          const seedMsgs = Array.isArray(params.messages)
-            ? params.messages.map((m, idx) => ({
-                id: `${storedId}-seed-${idx + 1}`,
-                role: m.role || "system",
-                content: m.content ?? m.text ?? "",
-                timestamp: nowIso,
-              }))
-            : [];
           const session = {
             stored_session_id: storedId,
             session_id: storedId,
             id: storedId,
-            title: params.title || "Mind Session",
+            title: params.title || "",
             model: params.model || "claude-sonnet-4-6",
             provider: params.provider || "anthropic",
-            reasoning_effort: params.reasoning_effort || null,
+            reasoning_effort: params.reasoning || null,
             started_at: nowIso,
             updated_at: nowIso,
             running: false,
             last_sequence: 0,
             revision: 1,
             execution_generation: 1,
-            messages: seedMsgs,
+            messages: [],
             pending: [],
           };
           state.sessions[storedId] = session;
@@ -677,46 +719,133 @@ function runGatewayServer() {
           return;
         }
 
-        if (method === "session.close") {
+        if (method === "session.detach") {
           const liveId = String(params.session_id || "");
-          const storedId = liveSessions.get(liveId);
-          if (!storedId) {
-            replyErr(4004, `Live session not found: ${liveId}`);
+          const subId = String(params.subscription_id || "");
+          if (!liveId || !subId) {
+            replyErr(4001, "invalid_params", { reason: "invalid_params" });
             return;
           }
-          liveSessions.delete(liveId);
-          if (storedToLive.get(storedId) === liveId) {
-            storedToLive.delete(storedId);
+          const storedId = liveSessions.get(liveId);
+          if (storedId) {
+            liveSessions.delete(liveId);
+            if (storedToLive.get(storedId) === liveId) {
+              storedToLive.delete(storedId);
+            }
+            state.closeCalls.push({ liveId, storedId });
+            saveState();
           }
-          const active = runningTurns.get(storedId);
-          if (active) {
-            clearTimeout(active.timer);
-            runningTurns.delete(storedId);
-          }
+          reply({ session_id: liveId, subscription_id: subId, detached: true });
+          return;
+        }
+
+        if (method === "session.mutate") {
+          const storedId = String(params.session_id || "");
           const s = state.sessions[storedId];
-          if (s) {
-            s.running = false;
+          if (!s) {
+            replyErr(4004, `Session not found: ${storedId}`, { reason: "not_found" });
+            return;
           }
-          state.closeCalls.push({ liveId, storedId });
-          saveState();
-          reply({ closed: true, messages: [] });
+          if (
+            typeof params.request_id !== "string" ||
+            params.request_id.length === 0 ||
+            typeof params.expected_revision !== "number" ||
+            typeof params.operation !== "string" ||
+            typeof params.payload !== "object" ||
+            params.payload === null
+          ) {
+            replyErr(4001, "invalid_params", { reason: "invalid_params" });
+            return;
+          }
+          if (params.expected_revision !== (s.revision || 1)) {
+            replyErr(4001, "revision_conflict", {
+              reason: "revision_conflict",
+              revision: s.revision || 1,
+              execution_generation: s.execution_generation || 1,
+            });
+            return;
+          }
+          if (params.operation === "rename") {
+            const title = typeof params.payload.title === "string" ? params.payload.title : "";
+            if (!title) {
+              replyErr(4001, "invalid_params", { reason: "invalid_params" });
+              return;
+            }
+            s.title = title;
+            s.revision = (s.revision || 1) + 1;
+            s.updated_at = new Date().toISOString();
+            saveState();
+            broadcastInteractiveEvent("session.title", s.stored_session_id, {
+              session_id: s.stored_session_id,
+              title: s.title,
+            });
+            reply({
+              session_id: s.stored_session_id,
+              operation: "rename",
+              revision: s.revision,
+              title: s.title,
+            });
+            return;
+          }
+          if (params.operation === "delete") {
+            if (
+              typeof params.expected_generation !== "number" ||
+              params.expected_generation !== (s.execution_generation || 1)
+            ) {
+              replyErr(4001, "stale_generation", {
+                reason: "stale_generation",
+                revision: s.revision || 1,
+                execution_generation: s.execution_generation || 1,
+              });
+              return;
+            }
+            const active = runningTurns.get(storedId);
+            if (active) {
+              clearTimeout(active.timer);
+              runningTurns.delete(storedId);
+            }
+            const liveId = storedToLive.get(storedId);
+            if (liveId) {
+              liveSessions.delete(liveId);
+              storedToLive.delete(storedId);
+              state.closeCalls.push({ liveId, storedId });
+            }
+            delete state.sessions[storedId];
+            saveState();
+            reply({
+              session_id: storedId,
+              operation: "delete",
+              revision: (s.revision || 1) + 1,
+            });
+            return;
+          }
+          replyErr(4001, "invalid_params", { reason: "invalid_params" });
           return;
         }
 
         if (method === "session.list") {
+          const scope = params.scope || "live";
+          if (scope !== "live" && scope !== "stored") {
+            replyErr(4001, "invalid_params", { reason: "invalid_params", fields: ["scope"] });
+            return;
+          }
+          if ("title" in params && "scope" in params) {
+            replyErr(4001, "invalid_params", { reason: "invalid_params" });
+            return;
+          }
           const sessions = Object.values(state.sessions).map((s) => ({
             session_id: s.stored_session_id || s.session_id,
             id: s.stored_session_id || s.id,
             title: s.title,
             started_at: s.started_at,
-            updated_at: s.updated_at,
+            last_active_at: s.updated_at,
             message_count: s.messages.length,
             running: s.running,
             model: s.model,
             provider: s.provider,
             reasoning_effort: s.reasoning_effort,
           }));
-          reply({ sessions });
+          reply({ sessions, scope });
           return;
         }
 
@@ -733,47 +862,15 @@ function runGatewayServer() {
           return;
         }
 
-        if (method === "session.title") {
-          const liveId = String(params.session_id || "");
-          const storedId = liveSessions.get(liveId);
-          const s = storedId ? state.sessions[storedId] : null;
-          if (!s) {
-            replyErr(4004, `Live session not found: ${liveId}; call session.resume first`);
-            return;
-          }
-          s.title = params.title || s.title;
-          s.revision = (s.revision || 1) + 1;
-          s.updated_at = new Date().toISOString();
-          saveState();
-          // Per OpenRPC spec, session.title notification carries the stored session key.
-          broadcastInteractiveEvent("session.title", s.stored_session_id, {
-            session_id: s.stored_session_id,
-            title: s.title,
-          });
-          reply({ title: s.title, session_key: s.stored_session_id });
-          return;
-        }
-
-        if (method === "session.delete") {
-          const storedId = String(params.session_id || "");
-          const s = state.sessions[storedId];
-          if (!s) {
-            replyErr(4004, `Session not found: ${storedId}`);
-            return;
-          }
-          // Hermes v1.0.0 strictly refuses session.delete while the session is live here.
-          if (storedToLive.has(storedId)) {
-            replyErr(4009, `Session ${storedId} is currently live; call session.close first`);
-            return;
-          }
-          delete state.sessions[storedId];
-          saveState();
-          reply({ deleted: storedId });
-          return;
-        }
-
         if (method === "session.interrupt") {
           const liveId = String(params.session_id || "");
+          if (typeof params.execution_generation !== "number") {
+            replyErr(4001, "invalid_params", {
+              reason: "invalid_params",
+              fields: ["execution_generation"],
+            });
+            return;
+          }
           const storedId = liveSessions.get(liveId);
           const s = storedId ? state.sessions[storedId] : null;
           if (!s) {
@@ -793,12 +890,27 @@ function runGatewayServer() {
             status: "interrupted",
             text: "",
           });
-          reply({ status: "interrupted", interrupted: true });
+          reply({
+            ref: { profile_id: HERMES_HOME, session_id: storedId },
+            instance_id: instanceId,
+            authority_epoch: 1,
+            revision: s.revision || 1,
+            execution_generation: s.execution_generation || 1,
+            execution_state: "idle",
+          });
           return;
         }
 
         if (method === "prompt.submit") {
           const liveId = String(params.session_id || "");
+          const submissionId = params.submission_id || params.input_id;
+          if (typeof submissionId !== "string" || submissionId.length === 0) {
+            replyErr(4001, "invalid_params", {
+              reason: "invalid_params",
+              fields: ["submission_id"],
+            });
+            return;
+          }
           const storedId = liveSessions.get(liveId);
           const s = storedId ? state.sessions[storedId] : null;
           if (!s) {
@@ -826,7 +938,16 @@ function runGatewayServer() {
           s.updated_at = nowIso;
           saveState();
 
-          reply({ status: "streaming", turn_id: turnId, admission_id: admissionId });
+          reply({
+            admission_id: admissionId,
+            ref: { profile_id: HERMES_HOME, session_id: storedId },
+            sequence: s.last_sequence,
+            status: "started",
+            outcome: null,
+            authority_epoch: 1,
+            execution_generation: s.execution_generation || 1,
+            turn_id: turnId,
+          });
 
           if (text.includes("[TRIGGER_UNKNOWN]")) {
             s.running = false;
@@ -1210,7 +1331,22 @@ function runGatewayServer() {
           return;
         }
 
-        if (method === "config.set" || method === "model.save_key" || method === "reload.env") {
+        if (method === "reload.env") {
+          const liveId = String(params.session_id || "");
+          if (!liveId || !liveSessions.has(liveId)) {
+            replyErr(4001, "invalid_params", {
+              reason: "invalid_params",
+              fields: ["session_id"],
+            });
+            return;
+          }
+          state.configUpdates.push({ method, params });
+          saveState();
+          reply({ updated: 1 });
+          return;
+        }
+
+        if (method === "config.set" || method === "model.save_key") {
           state.configUpdates.push({ method, params });
           saveState();
           reply({ ok: true, key: params.key || method });

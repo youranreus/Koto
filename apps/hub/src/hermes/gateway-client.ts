@@ -1,3 +1,4 @@
+import type { JsonObject } from "@koto/protocol";
 import {
   createKotoError,
   dialLoopbackRawWebSocket,
@@ -9,6 +10,9 @@ import type { HermesControlSocketClient, HermesResolvedEndpoint } from "./contro
 export interface HermesGatewayNotification {
   readonly type: string;
   readonly sessionId?: string;
+  readonly executionGeneration?: number;
+  readonly revision?: number;
+  readonly sequence?: number;
   readonly payload: Record<string, unknown>;
 }
 
@@ -271,23 +275,89 @@ export class HermesGatewayClient {
       if (msg.error !== undefined && typeof msg.error === "object" && msg.error !== null) {
         const errObj = msg.error as Record<string, unknown>;
         const codeNum = typeof errObj.code === "number" ? errObj.code : -32000;
-        const message =
+        const rawMessage =
           typeof errObj.message === "string" ? errObj.message : "Hermes gateway RPC error";
-        const kotoCode =
-          codeNum === -32602
-            ? "invalid_request"
-            : codeNum === 4004 || /not[_\s]?found/i.test(message)
-              ? "not_found"
-              : /forbidden|permission/i.test(message)
-                ? "forbidden"
-                : /conflict|busy|already/i.test(message)
-                  ? "conflict"
+        const errData =
+          typeof errObj.data === "object" && errObj.data !== null && !Array.isArray(errObj.data)
+            ? (errObj.data as Record<string, unknown>)
+            : undefined;
+        const reason = typeof errData?.reason === "string" ? errData.reason : undefined;
+        const fields = Array.isArray(errData?.fields)
+          ? errData.fields.filter((f): f is string => typeof f === "string")
+          : [];
+        const detail = typeof errData?.detail === "string" ? errData.detail : undefined;
+        const fieldHint =
+          typeof errData?.field === "string" && errData.field.length > 0
+            ? errData.field
+            : undefined;
+
+        const messageParts = [rawMessage];
+        if (fields.length > 0) {
+          messageParts.push(`fields: ${fields.join(", ")}`);
+        } else if (fieldHint !== undefined) {
+          messageParts.push(`field: ${fieldHint}`);
+        }
+        if (detail !== undefined && detail.length > 0 && !rawMessage.includes(detail)) {
+          messageParts.push(detail);
+        }
+        const message =
+          messageParts.length > 1
+            ? `${messageParts[0]} (${messageParts.slice(1).join("; ")})`
+            : rawMessage;
+
+        const isInvalidParams =
+          codeNum === -32602 ||
+          codeNum === 4000 ||
+          reason === "invalid_params" ||
+          rawMessage === "invalid_params";
+        const isNotFound =
+          codeNum === 4004 ||
+          reason === "not_found" ||
+          reason === "session_not_found" ||
+          /not[_\s]?found/i.test(rawMessage);
+        const isForbidden =
+          codeNum === 4030 ||
+          reason === "permission_denied" ||
+          reason === "profile_mismatch" ||
+          /forbidden|permission/i.test(rawMessage);
+        const isConflict =
+          codeNum === 4009 ||
+          reason === "session_busy" ||
+          reason === "revision_conflict" ||
+          reason === "stale_generation" ||
+          /conflict|busy|already/i.test(rawMessage);
+
+        const kotoCode = isInvalidParams
+          ? "invalid_request"
+          : isNotFound
+            ? "not_found"
+            : isForbidden
+              ? "forbidden"
+              : isConflict
+                ? "conflict"
+                : codeNum === -32601
+                  ? "protocol_error"
                   : "internal_error";
+
+        const details: JsonObject = {
+          hermesErrorCode: codeNum,
+        };
+        if (reason !== undefined) {
+          details.hermesReason = reason;
+        }
+        if (fields.length > 0) {
+          details.hermesFields = fields;
+        }
+        if (typeof errData?.revision === "number") {
+          details.hermesRevision = errData.revision;
+        }
+        if (typeof errData?.execution_generation === "number") {
+          details.hermesExecutionGeneration = errData.execution_generation;
+        }
+
         entry.reject(
           new KotoTransportError(
-            createKotoError(kotoCode, message, kotoCode === "internal_error", {
-              hermesErrorCode: codeNum,
-            }),
+            createKotoError(kotoCode, message, kotoCode === "internal_error", details),
           ),
         );
         return;
@@ -337,6 +407,25 @@ export class HermesGatewayClient {
             ? payload.session_id
             : undefined;
 
+      const executionGeneration =
+        typeof params.execution_generation === "number" &&
+        Number.isInteger(params.execution_generation)
+          ? params.execution_generation
+          : typeof payload.execution_generation === "number" &&
+              Number.isInteger(payload.execution_generation)
+            ? payload.execution_generation
+            : undefined;
+      const revision =
+        typeof params.revision === "number" && Number.isInteger(params.revision)
+          ? params.revision
+          : typeof payload.revision === "number" && Number.isInteger(payload.revision)
+            ? payload.revision
+            : undefined;
+      const sequence =
+        typeof params.sequence === "number" && Number.isInteger(params.sequence)
+          ? params.sequence
+          : undefined;
+
       if (type === "gateway.ready" && onReady !== undefined) {
         onReady(payload);
       }
@@ -345,6 +434,9 @@ export class HermesGatewayClient {
         this.onEvent?.({
           type,
           ...(sessionId !== undefined ? { sessionId } : {}),
+          ...(executionGeneration !== undefined ? { executionGeneration } : {}),
+          ...(revision !== undefined ? { revision } : {}),
+          ...(sequence !== undefined ? { sequence } : {}),
           payload,
         });
       } catch {

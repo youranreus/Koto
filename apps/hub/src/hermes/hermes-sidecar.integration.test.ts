@@ -531,16 +531,58 @@ describe("Managed Hermes Sidecar, Mind Session & Primary Task Board integration 
     expect(initialSettings.settings.soulMarkdown).toBe("# Initial Seed Soul");
     expect(JSON.stringify(initialSettings)).not.toContain("first-boot-seed");
 
-    // Clearing apiKey: "" must trigger reload.env on the live Hermes sidecar
+    // Updating apiKey BEFORE any live session exists must succeed immediately (no slow model.save_key)
+    // and defer reload.env until the first live session is created/attached.
+    const updatedNoLiveSession = (await client1.mux.request("mind.settings.update", {
+      provider: "deepseek",
+      model: "deepseek-chat",
+      reasoningEffort: "high",
+      apiKey: "sk-ds-before-session-1234",
+    })) as unknown as MindSettingsUpdateResult;
+    expect(updatedNoLiveSession.settings.provider).toBe("deepseek");
+    expect(updatedNoLiveSession.settings.model).toBe("deepseek-chat");
+    expect(updatedNoLiveSession.settings.reasoningEffort).toBe("high");
+    expect(updatedNoLiveSession.settings.apiKeyMasked).toBe("sk-d****1234");
+
+    const stateBeforeSession = JSON.parse(
+      readFileSync(join(boot1.hermesHome, "fake-gateway-state.json"), "utf8"),
+    ) as { configUpdates: Array<{ method: string; params: Record<string, unknown> }> };
+    expect(stateBeforeSession.configUpdates.some((u) => u.method === "model.save_key")).toBe(false);
+    expect(stateBeforeSession.configUpdates.some((u) => u.method === "config.set")).toBe(false);
+
+    // Creating a Mind Session picks up the deferred reload.env with a valid live session_id.
+    const createdForReload = (await client1.mux.request("mind.session.create", {
+      title: "Reload Env Probe",
+    })) as unknown as MindSessionCreateResult;
+    expect(createdForReload.session.sessionId.length).toBeGreaterThan(0);
+
+    const stateAfterCreate = JSON.parse(
+      readFileSync(join(boot1.hermesHome, "fake-gateway-state.json"), "utf8"),
+    ) as { configUpdates: Array<{ method: string; params: Record<string, unknown> }> };
+    expect(
+      stateAfterCreate.configUpdates.some(
+        (u) => u.method === "reload.env" && typeof u.params.session_id === "string",
+      ),
+    ).toBe(true);
+
+    // Clearing apiKey: "" while a live session is active triggers reload.env immediately (no model.save_key).
+    const reloadCountBeforeClear = stateAfterCreate.configUpdates.filter(
+      (u) => u.method === "reload.env",
+    ).length;
     const cleared = (await client1.mux.request("mind.settings.update", {
       apiKey: "",
-      apiKeyProvider: "anthropic",
+      apiKeyProvider: "deepseek",
     })) as unknown as MindSettingsUpdateResult;
     expect(cleared.settings.apiKeyConfigured).toBe(false);
     const stateAfterClear = JSON.parse(
       readFileSync(join(boot1.hermesHome, "fake-gateway-state.json"), "utf8"),
-    ) as { configUpdates: Array<{ method: string }> };
-    expect(stateAfterClear.configUpdates.some((u) => u.method === "reload.env")).toBe(true);
+    ) as { configUpdates: Array<{ method: string; params: Record<string, unknown> }> };
+    expect(
+      stateAfterClear.configUpdates.filter(
+        (u) => u.method === "reload.env" && typeof u.params.session_id === "string",
+      ).length,
+    ).toBeGreaterThan(reloadCountBeforeClear);
+    expect(stateAfterClear.configUpdates.some((u) => u.method === "model.save_key")).toBe(false);
 
     // User edits settings via Client RPC
     const updated = (await client1.mux.request("mind.settings.update", {
@@ -793,14 +835,15 @@ describe("Managed Hermes Sidecar, Mind Session & Primary Task Board integration 
       sessionId: linked1.session.sessionId,
     })) as unknown as MindSessionGetResult;
     expect(mindDetail.session.linkedTaskIds).toContain(taskId);
-    const systemRefMsgs = mindDetail.messages.filter(
-      (m) => m.role === "system" && m.text.includes(`koto://kanban/${taskId}`),
-    );
+    expect(mindDetail.pinnedFocus?.some((p) => p.uri === `koto://kanban/${taskId}`)).toBe(true);
     const userMsgs = mindDetail.messages.filter((m) => m.role === "user");
-    expect(systemRefMsgs).toHaveLength(1);
     expect(userMsgs).toHaveLength(1);
-    expect(userMsgs[0]?.text).toBe("Summarize the WAL spike root cause");
-    expect(userMsgs[0]?.text).not.toContain("[Koto Kanban Task Reference]");
+    expect(userMsgs[0]?.text).toContain("Summarize the WAL spike root cause");
+    expect(userMsgs[0]?.text).toContain("[Koto Focused Context References]");
+    expect(userMsgs[0]?.text).toContain(`koto://kanban/${taskId}`);
+    expect((userMsgs[0]?.text.match(new RegExp(`koto://kanban/${taskId}`, "g")) ?? []).length).toBe(
+      1,
+    );
 
     // Verify bidirectional link persists on kanban.task.get
     const taskDetail = (await client.mux.request("kanban.task.get", {
