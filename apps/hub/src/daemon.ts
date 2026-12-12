@@ -8,6 +8,7 @@ import type { AddressInfo } from "node:net";
 import {
   type ApnsDeviceRegisterParams,
   type ApnsDeviceUnregisterParams,
+  type ApprovalQuickDeclineResponse,
   type ApprovalSnapshotStatus,
   apnsDeviceRegisterParamsSchema,
   apnsDeviceRegisterResultSchema,
@@ -67,6 +68,8 @@ import {
   kanbanTaskScheduleParamsSchema,
   kanbanTaskTransitionParamsSchema,
   kanbanTaskUpdateParamsSchema,
+  type MachineState,
+  type MachineStatus,
   type MindEphemeralEventType,
   machinePolicyUpdateParamsSchema,
   mindPromptResolveUnknownParamsSchema,
@@ -110,7 +113,7 @@ import {
   WssServerAdapter,
 } from "@koto/transport";
 import { buildApnsCollapseId } from "./apns/collapse-id.ts";
-import { ApnsPushService } from "./apns/service.ts";
+import { ApnsPushService, normalizeKnownProjectId } from "./apns/service.ts";
 import { HubAttachmentManager } from "./attachment-manager.ts";
 import { HubAppendOnlyAuditLogger } from "./audit-logger.ts";
 import { type HubConfigInput, type ResolvedHubConfig, resolveHubConfig } from "./config.ts";
@@ -1544,6 +1547,25 @@ export class HubDaemon {
 
       const runPromise = (async (): Promise<JsonObject> => {
         const nowMs = this.now();
+        const recordQuickDecline = (
+          payload: Omit<ApprovalQuickDeclineResponse, "collapseId" | "epochId" | "hubSeq">,
+          cursor?: { readonly epochId: string; readonly hubSeq: number },
+        ): JsonObject => {
+          const response = approvalQuickDeclineResponseSchema.parse({
+            ...payload,
+            collapseId,
+            epochId: cursor?.epochId ?? store.getEpochId(),
+            hubSeq: cursor?.hubSeq ?? store.getLatestSeq(),
+          });
+          store.recordClientAction(
+            device.deviceId,
+            input.clientActionId,
+            "approvals.quick_decline",
+            response as unknown as JsonObject,
+            this.now(),
+          );
+          return response as unknown as JsonObject;
+        };
 
         if (input.kind === "dispatch_proposal") {
           const engine = this.getDispatchEngine();
@@ -1557,30 +1579,22 @@ export class HubDaemon {
               device.deviceId,
               input.clientActionId,
             );
-            const response = approvalQuickDeclineResponseSchema.parse({
-              outcome: "declined",
-              kind: "dispatch_proposal",
-              approvalId: respondRes.proposal.proposalId,
-              status: respondRes.proposal.status,
-              collapseId,
-              ...(respondRes.proposal.resolvedAt !== undefined
-                ? { resolvedAt: respondRes.proposal.resolvedAt }
-                : {}),
-              ...(respondRes.proposal.resolvedByClientActionId !== undefined
-                ? { resolvedByClientActionId: respondRes.proposal.resolvedByClientActionId }
-                : {}),
-              dispatchProposal: respondRes.proposal,
-              epochId: respondRes.epochId,
-              hubSeq: respondRes.hubSeq,
-            });
-            store.recordClientAction(
-              device.deviceId,
-              input.clientActionId,
-              "approvals.quick_decline",
-              response as unknown as JsonObject,
-              this.now(),
+            return recordQuickDecline(
+              {
+                outcome: "declined",
+                kind: "dispatch_proposal",
+                approvalId: respondRes.proposal.proposalId,
+                status: respondRes.proposal.status,
+                ...(respondRes.proposal.resolvedAt !== undefined
+                  ? { resolvedAt: respondRes.proposal.resolvedAt }
+                  : {}),
+                ...(respondRes.proposal.resolvedByClientActionId !== undefined
+                  ? { resolvedByClientActionId: respondRes.proposal.resolvedByClientActionId }
+                  : {}),
+                dispatchProposal: respondRes.proposal,
+              },
+              { epochId: respondRes.epochId, hubSeq: respondRes.hubSeq },
             );
-            return response as unknown as JsonObject;
           } catch (err) {
             if (isKotoTransportError(err) && err.kotoError.code === "already_resolved") {
               const latest = store.getDispatchProposal(input.approvalId);
@@ -1602,29 +1616,18 @@ export class HubDaemon {
                   : {}),
                 force: true,
               });
-              const response = approvalQuickDeclineResponseSchema.parse({
+              return recordQuickDecline({
                 outcome: "already_resolved",
                 code: "already_resolved",
                 kind: "dispatch_proposal",
                 approvalId: input.approvalId,
                 status,
-                collapseId,
                 ...(latest?.resolvedAt !== undefined ? { resolvedAt: latest.resolvedAt } : {}),
                 ...(latest?.resolvedByClientActionId !== undefined
                   ? { resolvedByClientActionId: latest.resolvedByClientActionId }
                   : {}),
                 ...(latest !== undefined ? { dispatchProposal: latest } : {}),
-                epochId: store.getEpochId(),
-                hubSeq: store.getLatestSeq(),
               });
-              store.recordClientAction(
-                device.deviceId,
-                input.clientActionId,
-                "approvals.quick_decline",
-                response as unknown as JsonObject,
-                this.now(),
-              );
-              return response as unknown as JsonObject;
             }
             throw err;
           }
@@ -1652,23 +1655,21 @@ export class HubDaemon {
           indexed !== undefined &&
           (indexed.request.status === "resolved" || indexed.request.status === "cancelled")
         ) {
-          this.apnsService?.withdrawApproval({
-            kind: "runtime_request",
-            approvalId: indexed.requestId,
+          this.withdrawRuntimeRequestApproval({
+            requestId: indexed.requestId,
             status: indexed.request.status,
             machineId: indexed.machineId,
-            ...(indexed.projectId !== "unknown" ? { projectId: indexed.projectId } : {}),
+            projectId: indexed.projectId,
             sessionId: indexed.sessionId,
             turnId: indexed.turnId,
             force: true,
           });
-          const response = approvalQuickDeclineResponseSchema.parse({
+          return recordQuickDecline({
             outcome: "already_resolved",
             code: "already_resolved",
             kind: "runtime_request",
             approvalId: indexed.requestId,
             status: indexed.request.status,
-            collapseId,
             ...(indexed.request.resolvedAt !== undefined
               ? { resolvedAt: indexed.request.resolvedAt }
               : {}),
@@ -1676,17 +1677,7 @@ export class HubDaemon {
               ? { resolvedByClientActionId: indexed.request.resolvedByClientActionId }
               : {}),
             runtimeRequest: indexed.request,
-            epochId: store.getEpochId(),
-            hubSeq: store.getLatestSeq(),
           });
-          store.recordClientAction(
-            device.deviceId,
-            input.clientActionId,
-            "approvals.quick_decline",
-            response as unknown as JsonObject,
-            this.now(),
-          );
-          return response as unknown as JsonObject;
         }
 
         try {
@@ -1712,22 +1703,20 @@ export class HubDaemon {
             request: parsedRes.request,
             nowMs,
           });
-          this.apnsService?.withdrawApproval({
-            kind: "runtime_request",
-            approvalId: parsedRes.request.requestId,
+          this.withdrawRuntimeRequestApproval({
+            requestId: parsedRes.request.requestId,
             status: parsedRes.request.status,
             machineId,
-            ...(projectId !== "unknown" ? { projectId } : {}),
+            projectId,
             sessionId,
             turnId: parsedRes.request.turnId,
           });
 
-          const response = approvalQuickDeclineResponseSchema.parse({
+          return recordQuickDecline({
             outcome: "declined",
             kind: "runtime_request",
             approvalId: parsedRes.request.requestId,
             status: parsedRes.request.status,
-            collapseId,
             ...(parsedRes.request.resolvedAt !== undefined
               ? { resolvedAt: parsedRes.request.resolvedAt }
               : {}),
@@ -1735,17 +1724,7 @@ export class HubDaemon {
               ? { resolvedByClientActionId: parsedRes.request.resolvedByClientActionId }
               : {}),
             runtimeRequest: parsedRes.request,
-            epochId: store.getEpochId(),
-            hubSeq: store.getLatestSeq(),
           });
-          store.recordClientAction(
-            device.deviceId,
-            input.clientActionId,
-            "approvals.quick_decline",
-            response as unknown as JsonObject,
-            this.now(),
-          );
-          return response as unknown as JsonObject;
         } catch (err) {
           if (isKotoTransportError(err) && err.kotoError.code === "already_resolved") {
             const details = err.kotoError.details ?? {};
@@ -1777,48 +1756,29 @@ export class HubDaemon {
               updatedRequest = saved?.request ?? reconciled;
             }
 
-            this.apnsService?.withdrawApproval({
-              kind: "runtime_request",
-              approvalId: input.approvalId,
+            this.withdrawRuntimeRequestApproval({
+              requestId: input.approvalId,
               status: updatedRequest?.status ?? detailStatus,
               machineId,
-              ...(indexed !== undefined && indexed.projectId !== "unknown"
-                ? { projectId: indexed.projectId }
-                : {}),
+              projectId: indexed?.projectId,
               sessionId,
-              ...(updatedRequest !== undefined ? { turnId: updatedRequest.turnId } : {}),
+              turnId: updatedRequest?.turnId,
               force: true,
             });
 
-            const response = approvalQuickDeclineResponseSchema.parse({
+            const resolvedAt = updatedRequest?.resolvedAt ?? detailResolvedAt;
+            const resolvedByClientActionId =
+              updatedRequest?.resolvedByClientActionId ?? detailResolvedBy;
+            return recordQuickDecline({
               outcome: "already_resolved",
               code: "already_resolved",
               kind: "runtime_request",
               approvalId: input.approvalId,
               status: updatedRequest?.status ?? detailStatus,
-              collapseId,
-              ...(updatedRequest?.resolvedAt !== undefined
-                ? { resolvedAt: updatedRequest.resolvedAt }
-                : detailResolvedAt !== undefined
-                  ? { resolvedAt: detailResolvedAt }
-                  : {}),
-              ...(updatedRequest?.resolvedByClientActionId !== undefined
-                ? { resolvedByClientActionId: updatedRequest.resolvedByClientActionId }
-                : detailResolvedBy !== undefined
-                  ? { resolvedByClientActionId: detailResolvedBy }
-                  : {}),
+              ...(resolvedAt !== undefined ? { resolvedAt } : {}),
+              ...(resolvedByClientActionId !== undefined ? { resolvedByClientActionId } : {}),
               ...(updatedRequest !== undefined ? { runtimeRequest: updatedRequest } : {}),
-              epochId: store.getEpochId(),
-              hubSeq: store.getLatestSeq(),
             });
-            store.recordClientAction(
-              device.deviceId,
-              input.clientActionId,
-              "approvals.quick_decline",
-              response as unknown as JsonObject,
-              this.now(),
-            );
-            return response as unknown as JsonObject;
           }
           throw err;
         }
@@ -1918,11 +1878,10 @@ export class HubDaemon {
         return;
       }
 
-      const machine = store.getMachine(proposal.targetMachineId);
-      const connected = this.proxyRouter.getConnectedMachine(proposal.targetMachineId);
-      const machineOnline =
-        connected !== undefined && connected.mux.state === "open" && connected.status !== "offline";
-      const machineStatus = machineOnline ? connected.status : (machine?.status ?? "offline");
+      const { machine, machineOnline, machineStatus } = this.resolveMachineAvailability(
+        store,
+        proposal.targetMachineId,
+      );
       const expiresAtMs = Date.parse(proposal.expiresAt);
       const remainingTtlMs =
         proposal.status === "pending" && Number.isFinite(expiresAtMs)
@@ -1967,14 +1926,13 @@ export class HubDaemon {
       return;
     }
 
-    const machine = store.getMachine(indexed.machineId);
-    const project =
-      indexed.projectId !== "unknown" ? store.getProject(indexed.projectId) : undefined;
+    const { machine, machineOnline, machineStatus } = this.resolveMachineAvailability(
+      store,
+      indexed.machineId,
+    );
+    const knownProjectId = normalizeKnownProjectId(indexed.projectId);
+    const project = knownProjectId !== undefined ? store.getProject(knownProjectId) : undefined;
     const session = store.getSession(indexed.sessionId);
-    const connected = this.proxyRouter.getConnectedMachine(indexed.machineId);
-    const machineOnline =
-      connected !== undefined && connected.mux.state === "open" && connected.status !== "offline";
-    const machineStatus = machineOnline ? connected.status : (machine?.status ?? "offline");
 
     const snapshot = approvalSnapshotResponseSchema.parse({
       kind: "runtime_request",
@@ -1985,7 +1943,7 @@ export class HubDaemon {
       ...(machine?.name !== undefined ? { machineName: machine.name } : {}),
       machineStatus,
       machineOnline,
-      ...(indexed.projectId !== "unknown" ? { projectId: indexed.projectId } : {}),
+      ...(knownProjectId !== undefined ? { projectId: knownProjectId } : {}),
       ...(project?.name !== undefined ? { projectName: project.name } : {}),
       sessionId: indexed.sessionId,
       ...(session?.title !== undefined ? { sessionTitle: session.title } : {}),
@@ -1996,6 +1954,46 @@ export class HubDaemon {
     });
 
     this.sendJson(res, 200, snapshot);
+  }
+
+  private resolveMachineAvailability(
+    store: HubStore,
+    machineId: string,
+  ): {
+    readonly machine: MachineState | undefined;
+    readonly machineOnline: boolean;
+    readonly machineStatus: MachineStatus;
+  } {
+    const machine = store.getMachine(machineId);
+    const connected = this.proxyRouter.getConnectedMachine(machineId);
+    const machineOnline =
+      connected !== undefined && connected.mux.state === "open" && connected.status !== "offline";
+    const machineStatus: MachineStatus = machineOnline
+      ? connected.status
+      : (machine?.status ?? "offline");
+    return { machine, machineOnline, machineStatus };
+  }
+
+  private withdrawRuntimeRequestApproval(input: {
+    readonly requestId: string;
+    readonly status: ApprovalSnapshotStatus;
+    readonly machineId: string;
+    readonly projectId?: string | undefined;
+    readonly sessionId: string;
+    readonly turnId?: string | undefined;
+    readonly force?: boolean;
+  }): void {
+    const knownProjectId = normalizeKnownProjectId(input.projectId);
+    this.apnsService?.withdrawApproval({
+      kind: "runtime_request",
+      approvalId: input.requestId,
+      status: input.status,
+      machineId: input.machineId,
+      ...(knownProjectId !== undefined ? { projectId: knownProjectId } : {}),
+      sessionId: input.sessionId,
+      ...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
+      ...(input.force === true ? { force: true } : {}),
+    });
   }
 
   private handleDispatchEngineApnsHook(frame: EventFrame): void {
@@ -2042,12 +2040,11 @@ export class HubDaemon {
       for (const sessionId of interruptedIds) {
         const pendingRequests = this.store.listPendingIndexedRuntimeRequestsBySession(sessionId);
         for (const rec of pendingRequests) {
-          this.apnsService.withdrawApproval({
-            kind: "runtime_request",
-            approvalId: rec.requestId,
+          this.withdrawRuntimeRequestApproval({
+            requestId: rec.requestId,
             status: "cancelled",
             machineId: rec.machineId,
-            ...(rec.projectId !== "unknown" ? { projectId: rec.projectId } : {}),
+            projectId: rec.projectId,
             sessionId: rec.sessionId,
             turnId: rec.turnId,
           });
@@ -2081,12 +2078,11 @@ export class HubDaemon {
     } catch {
       // Non-fatal index sync
     }
-    this.apnsService?.withdrawApproval({
-      kind: "runtime_request",
-      approvalId: reqObj.requestId,
+    this.withdrawRuntimeRequestApproval({
+      requestId: reqObj.requestId,
       status: reqObj.status,
       machineId,
-      ...(projectId !== "unknown" ? { projectId } : {}),
+      projectId,
       sessionId: reqObj.sessionId,
       turnId: reqObj.turnId,
     });
@@ -2632,6 +2628,16 @@ export class HubDaemon {
         for (const ev of outcome.broadcastEvents) {
           void this.broadcastEvent(ev, device.deviceId);
         }
+        for (const deletedReq of outcome.deletedPendingRuntimeRequests) {
+          this.withdrawRuntimeRequestApproval({
+            requestId: deletedReq.requestId,
+            status: "cancelled",
+            machineId: deletedReq.machineId,
+            projectId: deletedReq.projectId,
+            sessionId: deletedReq.sessionId,
+            turnId: deletedReq.turnId,
+          });
+        }
         if (this.dispatchEngine !== null) {
           if (params.machine.panicLocked === true) {
             await this.dispatchEngine.reconcileMachinePanicState(params.machine);
@@ -2683,19 +2689,30 @@ export class HubDaemon {
         for (const ev of outcome.broadcastEvents) {
           void this.broadcastEvent(ev, device.deviceId);
         }
-        if (params.priority === "live" && this.apnsService !== null) {
-          for (const createdReq of outcome.liveRuntimeRequestsCreated) {
-            this.apnsService.notifyRuntimeRequestCreated(createdReq);
+        if (this.apnsService !== null) {
+          if (params.priority === "live") {
+            for (const createdReq of outcome.liveRuntimeRequestsCreated) {
+              this.apnsService.notifyRuntimeRequestCreated(createdReq);
+            }
           }
-          for (const resolvedReq of outcome.liveRuntimeRequestsResolved) {
-            this.apnsService.withdrawApproval({
-              kind: "runtime_request",
-              approvalId: resolvedReq.requestId,
+          for (const resolvedReq of outcome.runtimeRequestsResolved) {
+            this.withdrawRuntimeRequestApproval({
+              requestId: resolvedReq.requestId,
               status: resolvedReq.request.status,
               machineId: resolvedReq.machineId,
-              ...(resolvedReq.projectId !== "unknown" ? { projectId: resolvedReq.projectId } : {}),
+              projectId: resolvedReq.projectId,
               sessionId: resolvedReq.sessionId,
               turnId: resolvedReq.turnId,
+            });
+          }
+          for (const deletedReq of outcome.deletedPendingRuntimeRequests) {
+            this.withdrawRuntimeRequestApproval({
+              requestId: deletedReq.requestId,
+              status: "cancelled",
+              machineId: deletedReq.machineId,
+              projectId: deletedReq.projectId,
+              sessionId: deletedReq.sessionId,
+              turnId: deletedReq.turnId,
             });
           }
         }
@@ -2820,13 +2837,21 @@ export class HubDaemon {
       case "apns.device.register": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(apnsDeviceRegisterParamsSchema, req.params, req.method);
-        return this.registerApnsDevice(device, params) as unknown as JsonObject;
+        return await this.executeWithClientActionIdempotency(
+          device.deviceId,
+          req,
+          async () => this.registerApnsDevice(device, params) as unknown as JsonObject,
+        );
       }
 
       case "apns.device.unregister": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(apnsDeviceUnregisterParamsSchema, req.params, req.method);
-        return this.unregisterApnsDevice(device, params) as unknown as JsonObject;
+        return await this.executeWithClientActionIdempotency(
+          device.deviceId,
+          req,
+          async () => this.unregisterApnsDevice(device, params) as unknown as JsonObject,
+        );
       }
 
       // ---- Mind Sidecar, Sessions, prompt.resolve_unknown & Settings (client-only) ----

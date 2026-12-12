@@ -51,6 +51,9 @@ interface MockApnsHarness {
   readonly pushes: CapturedApnsPush[];
   setTokenResponse(token: string, response: { status: number; reason?: string }): void;
   clearTokenResponses(): void;
+  setPushInterceptor(
+    interceptor: ((push: CapturedApnsPush, proceed: () => void) => void) | null,
+  ): void;
   close(): Promise<void>;
 }
 
@@ -88,6 +91,7 @@ async function startMockApnsServer(tempDir: string): Promise<MockApnsHarness> {
 
   const pushes: CapturedApnsPush[] = [];
   const tokenResponses = new Map<string, { status: number; reason?: string }>();
+  let pushInterceptor: ((push: CapturedApnsPush, proceed: () => void) => void) | null = null;
 
   const server: Http2SecureServer = createSecureServer({ key, cert });
   server.on("stream", (stream: ServerHttp2Stream, headers) => {
@@ -101,7 +105,7 @@ async function startMockApnsServer(tempDir: string): Promise<MockApnsHarness> {
         koto: Record<string, unknown>;
       };
       const authorization = String(headers.authorization ?? "");
-      pushes.push({
+      const captured: CapturedApnsPush = {
         deviceToken,
         authorization,
         apnsTopic: String(headers["apns-topic"] ?? ""),
@@ -109,16 +113,25 @@ async function startMockApnsServer(tempDir: string): Promise<MockApnsHarness> {
         apnsPriority: String(headers["apns-priority"] ?? ""),
         apnsCollapseId: String(headers["apns-collapse-id"] ?? ""),
         body,
-      });
+      };
+      pushes.push(captured);
 
-      const override = tokenResponses.get(deviceToken);
-      if (override !== undefined && override.status !== 200) {
-        stream.respond({ ":status": override.status, "content-type": "application/json" });
-        stream.end(JSON.stringify({ reason: override.reason ?? "Error" }));
-        return;
+      const respondNow = (): void => {
+        const override = tokenResponses.get(deviceToken);
+        if (override !== undefined && override.status !== 200) {
+          stream.respond({ ":status": override.status, "content-type": "application/json" });
+          stream.end(JSON.stringify({ reason: override.reason ?? "Error" }));
+          return;
+        }
+        stream.respond({ ":status": 200, "apns-id": `mock-id-${pushes.length}` });
+        stream.end();
+      };
+
+      if (pushInterceptor !== null) {
+        pushInterceptor(captured, respondNow);
+      } else {
+        respondNow();
       }
-      stream.respond({ ":status": 200, "apns-id": `mock-id-${pushes.length}` });
-      stream.end();
     });
   });
 
@@ -137,6 +150,9 @@ async function startMockApnsServer(tempDir: string): Promise<MockApnsHarness> {
     pushes,
     setTokenResponse: (token, response) => tokenResponses.set(token.toLowerCase(), response),
     clearTokenResponses: () => tokenResponses.clear(),
+    setPushInterceptor: (interceptor) => {
+      pushInterceptor = interceptor;
+    },
     close: async () => {
       await new Promise<void>((resolve) => {
         server.close(() => resolve());
@@ -1356,5 +1372,546 @@ describe("Hub APNs Push, Collapse-ID Withdrawal & 1-RTT Approval APIs (#55)", ()
     expect(requireDefined(rrPushes[0], "rrPushes[0]").body.koto.action).toBe("notify");
     expect(requireDefined(rrPushes[1], "rrPushes[1]").body.koto.action).toBe("withdraw");
     expect(requireDefined(rrPushes[1], "rrPushes[1]").body.koto.status).toBe("resolved");
+  });
+
+  it("enforces 24h clientActionId idempotency on apns.device.register and apns.device.unregister WS RPCs", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "koto-hub-apns-idemp-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+
+    let nowMs = Date.parse("2026-12-12T06:00:00.000Z");
+    const daemon = new HubDaemon({
+      dataDir: dir,
+      host: "127.0.0.1",
+      port: 0,
+      hermesEnabled: false,
+      now: () => nowMs,
+    });
+    const listen = await daemon.start();
+    cleanups.push(() => daemon.shutdown({ drainTimeoutMs: 500 }).then(() => undefined));
+
+    const client = await enrollDevice(listen.httpUrl, daemon, "client", "iPhone 16 Pro");
+    const ws = await connectWsPeer({
+      wsUrl: listen.wsUrl,
+      role: "client",
+      deviceId: client.deviceId,
+      credential: client.credential,
+    });
+    cleanups.push(() => ws.adapter.close());
+
+    const token = "aa".repeat(32);
+
+    // 1. Register with clientActionId -> retrying after clock advance replays identical recorded result
+    const reg1 = (await ws.mux.request(
+      "apns.device.register",
+      { deviceToken: token, environment: "sandbox", appVersion: "1.0.0" },
+      { clientActionId: "act-apns-reg-1" },
+    )) as { registered: boolean; registration: { updatedAt: string; deviceToken: string } };
+    expect(reg1.registered).toBe(true);
+    expect(reg1.registration.deviceToken).toBe(token);
+
+    nowMs += 60_000;
+    const regReplay = (await ws.mux.request(
+      "apns.device.register",
+      { deviceToken: token, environment: "sandbox", appVersion: "1.0.0" },
+      { clientActionId: "act-apns-reg-1" },
+    )) as { registered: boolean; registration: { updatedAt: string; deviceToken: string } };
+    expect(regReplay).toEqual(reg1);
+
+    // 2. Unregister with clientActionId -> retrying replays { unregistered: true, removedCount: 1 }
+    const unreg1 = (await ws.mux.request(
+      "apns.device.unregister",
+      { deviceToken: token },
+      { clientActionId: "act-apns-unreg-1" },
+    )) as { unregistered: boolean; removedCount: number };
+    expect(unreg1).toEqual({ unregistered: true, removedCount: 1 });
+
+    nowMs += 60_000;
+    const unregReplay = (await ws.mux.request(
+      "apns.device.unregister",
+      { deviceToken: token },
+      { clientActionId: "act-apns-unreg-1" },
+    )) as { unregistered: boolean; removedCount: number };
+    expect(unregReplay).toEqual({ unregistered: true, removedCount: 1 });
+
+    // 3. New clientActionId on already-deleted token returns { unregistered: false, removedCount: 0 }
+    const unregFresh = (await ws.mux.request(
+      "apns.device.unregister",
+      { deviceToken: token },
+      { clientActionId: "act-apns-unreg-2" },
+    )) as { unregistered: boolean; removedCount: number };
+    expect(unregFresh).toEqual({ unregistered: false, removedCount: 0 });
+
+    // 4. Reusing same clientActionId on a different method returns conflict
+    await expect(
+      ws.mux.request(
+        "apns.device.register",
+        { deviceToken: token, environment: "sandbox" },
+        { clientActionId: "act-apns-unreg-1" },
+      ),
+    ).rejects.toThrow(/already used/i);
+  });
+
+  it("withdraws previously pushed live Runtime Requests resolved in a backfill batch without pushing unpushed backfill events", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "koto-hub-apns-backfill-resolve-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+
+    const mockApns = await startMockApnsServer(dir);
+    cleanups.push(() => mockApns.close());
+
+    const nowMs = Date.parse("2026-12-12T06:00:00.000Z");
+    const nowIso = new Date(nowMs).toISOString();
+    const daemon = new HubDaemon({
+      dataDir: dir,
+      host: "127.0.0.1",
+      port: 0,
+      hermesEnabled: false,
+      now: () => nowMs,
+      apns: {
+        teamId: "TEAM123456",
+        keyId: "KEY1234567",
+        bundleId: "dev.koto.ios",
+        environment: "sandbox",
+        privateKeyPem: mockApns.privateKeyPem,
+        endpoint: mockApns.endpoint,
+        ca: mockApns.ca,
+      },
+    });
+    const listen = await daemon.start();
+    cleanups.push(() => daemon.shutdown({ drainTimeoutMs: 500 }).then(() => undefined));
+
+    const clientIos = await enrollDevice(listen.httpUrl, daemon, "client", "iPhone");
+    const machine = await enrollDevice(listen.httpUrl, daemon, "machine", "Mac Studio");
+
+    await fetch(`${listen.httpUrl}/api/v1/apns/devices`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${clientIos.credential}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ deviceToken: "ee".repeat(32), environment: "sandbox" }),
+    });
+
+    const machineWs = await connectWsPeer({
+      wsUrl: listen.wsUrl,
+      role: "machine",
+      deviceId: machine.deviceId,
+      credential: machine.credential,
+    });
+    cleanups.push(() => machineWs.adapter.close());
+
+    const fixtures = makeFixtures(machine.deviceId, nowIso);
+    await machineWs.mux.request("hub.machine.sync.hello", {
+      machine: fixtures.machine as unknown as JsonObject,
+      epochId: fixtures.machine.epochId,
+      machineSeq: 1,
+      projects: [fixtures.project as unknown as JsonObject],
+      sessions: [fixtures.session as unknown as JsonObject],
+    });
+
+    // 1. Live creation -> pushed as APNs alert
+    const rrLive: RuntimeRequest = {
+      requestId: "rr_live_then_offline_resolved",
+      sessionId: fixtures.session.sessionId,
+      turnId: "turn-bf-1",
+      kind: "permission",
+      status: "pending",
+      title: "Run deploy script",
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once", decision: "accept" }],
+      createdAt: nowIso,
+    };
+    await machineWs.mux.request("hub.machine.sync.push", {
+      machineId: machine.deviceId,
+      epochId: fixtures.machine.epochId,
+      priority: "live",
+      batchId: "batch-live-rr-1",
+      events: [
+        {
+          type: "event",
+          channel: sessionChannel(fixtures.session.sessionId),
+          epochId: fixtures.machine.epochId,
+          seq: 10,
+          event: "session.runtime_request.created",
+          payload: {
+            sessionId: fixtures.session.sessionId,
+            turnId: "turn-bf-1",
+            request: rrLive as unknown as JsonObject,
+          },
+          timestamp: nowIso,
+        },
+      ],
+    });
+    await daemon.getApnsService()?.flushPending();
+    expect(mockApns.pushes).toHaveLength(1);
+    expect(requireDefined(mockApns.pushes[0], "live push").apnsPushType).toBe("alert");
+
+    // 2. Machine reconnects and sends a BACKFILL batch containing:
+    //    - an unpushed historical creation + resolution (must trigger ZERO APNs pushes)
+    //    - the offline resolution of rrLive (MUST trigger APNs background withdrawal!)
+    const rrHistorical: RuntimeRequest = {
+      requestId: "rr_historical_never_pushed",
+      sessionId: fixtures.session.sessionId,
+      turnId: "turn-bf-0",
+      kind: "permission",
+      status: "pending",
+      title: "Old historical permission",
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once", decision: "accept" }],
+      createdAt: nowIso,
+    };
+    await machineWs.mux.request("hub.machine.sync.push", {
+      machineId: machine.deviceId,
+      epochId: fixtures.machine.epochId,
+      priority: "backfill",
+      batchId: "batch-backfill-rr-2",
+      events: [
+        {
+          type: "event",
+          channel: sessionChannel(fixtures.session.sessionId),
+          epochId: fixtures.machine.epochId,
+          seq: 11,
+          event: "session.runtime_request.created",
+          payload: {
+            sessionId: fixtures.session.sessionId,
+            turnId: "turn-bf-0",
+            request: rrHistorical as unknown as JsonObject,
+          },
+          timestamp: nowIso,
+        },
+        {
+          type: "event",
+          channel: sessionChannel(fixtures.session.sessionId),
+          epochId: fixtures.machine.epochId,
+          seq: 12,
+          event: "session.runtime_request.resolved",
+          payload: {
+            sessionId: fixtures.session.sessionId,
+            turnId: "turn-bf-0",
+            request: {
+              ...rrHistorical,
+              status: "resolved",
+              decision: "accept",
+              resolvedAt: nowIso,
+            } as unknown as JsonObject,
+          },
+          timestamp: nowIso,
+        },
+        {
+          type: "event",
+          channel: sessionChannel(fixtures.session.sessionId),
+          epochId: fixtures.machine.epochId,
+          seq: 13,
+          event: "session.runtime_request.resolved",
+          payload: {
+            sessionId: fixtures.session.sessionId,
+            turnId: "turn-bf-1",
+            request: {
+              ...rrLive,
+              status: "resolved",
+              decision: "accept",
+              resolvedAt: nowIso,
+            } as unknown as JsonObject,
+          },
+          timestamp: nowIso,
+        },
+      ],
+    });
+    await daemon.getApnsService()?.flushPending();
+
+    // Unpushed historical request produced ZERO APNs pushes
+    const histCollapseId = buildApnsCollapseId("runtime_request", rrHistorical.requestId);
+    expect(mockApns.pushes.filter((p) => p.apnsCollapseId === histCollapseId)).toHaveLength(0);
+
+    // Previously pushed live request WAS withdrawn via background push with identical apns-collapse-id
+    const liveCollapseId = buildApnsCollapseId("runtime_request", rrLive.requestId);
+    const livePushes = mockApns.pushes.filter((p) => p.apnsCollapseId === liveCollapseId);
+    expect(livePushes).toHaveLength(2);
+    expect(requireDefined(livePushes[0], "livePushes[0]").apnsPushType).toBe("alert");
+    expect(requireDefined(livePushes[0], "livePushes[0]").body.koto.action).toBe("notify");
+    expect(requireDefined(livePushes[1], "livePushes[1]").apnsPushType).toBe("background");
+    expect(requireDefined(livePushes[1], "livePushes[1]").body.koto.action).toBe("withdraw");
+    expect(requireDefined(livePushes[1], "livePushes[1]").body.koto.status).toBe("resolved");
+  });
+
+  it("serializes notify and withdrawApproval per collapseId so background withdrawal never overtakes an in-flight alert push", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "koto-hub-apns-serialize-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+
+    const mockApns = await startMockApnsServer(dir);
+    cleanups.push(() => mockApns.close());
+
+    const timeline: string[] = [];
+    mockApns.setPushInterceptor((push, proceed) => {
+      if (push.apnsPushType === "alert") {
+        timeline.push("alert:start");
+        setTimeout(() => {
+          timeline.push("alert:end");
+          proceed();
+        }, 120);
+      } else {
+        timeline.push("withdraw:start");
+        timeline.push("withdraw:end");
+        proceed();
+      }
+    });
+
+    const nowMs = Date.parse("2026-12-12T06:00:00.000Z");
+    const nowIso = new Date(nowMs).toISOString();
+    const daemon = new HubDaemon({
+      dataDir: dir,
+      host: "127.0.0.1",
+      port: 0,
+      hermesEnabled: false,
+      now: () => nowMs,
+      apns: {
+        teamId: "TEAM123456",
+        keyId: "KEY1234567",
+        bundleId: "dev.koto.ios",
+        environment: "sandbox",
+        privateKeyPem: mockApns.privateKeyPem,
+        endpoint: mockApns.endpoint,
+        ca: mockApns.ca,
+      },
+    });
+    const listen = await daemon.start();
+    cleanups.push(() => daemon.shutdown({ drainTimeoutMs: 500 }).then(() => undefined));
+
+    const clientMac = await enrollDevice(listen.httpUrl, daemon, "client", "Mac");
+    const clientIos = await enrollDevice(listen.httpUrl, daemon, "client", "iPhone");
+    const machine = await enrollDevice(listen.httpUrl, daemon, "machine", "Mac Studio");
+
+    await fetch(`${listen.httpUrl}/api/v1/apns/devices`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${clientIos.credential}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ deviceToken: "ff".repeat(32), environment: "sandbox" }),
+    });
+
+    const machineWs = await connectWsPeer({
+      wsUrl: listen.wsUrl,
+      role: "machine",
+      deviceId: machine.deviceId,
+      credential: machine.credential,
+    });
+    cleanups.push(() => machineWs.adapter.close());
+
+    const fixtures = makeFixtures(machine.deviceId, nowIso);
+    await machineWs.mux.request("hub.machine.sync.hello", {
+      machine: fixtures.machine as unknown as JsonObject,
+      epochId: fixtures.machine.epochId,
+      machineSeq: 1,
+      projects: [fixtures.project as unknown as JsonObject],
+      sessions: [fixtures.session as unknown as JsonObject],
+    });
+
+    const macWs = await connectWsPeer({
+      wsUrl: listen.wsUrl,
+      role: "client",
+      deviceId: clientMac.deviceId,
+      credential: clientMac.credential,
+    });
+    cleanups.push(() => macWs.adapter.close());
+
+    // Create proposal -> fires delayed alert push; DO NOT flush before rejecting!
+    const dp = requireDefined(
+      (
+        await daemon.getDispatchEngine().requestCreateCodingSession({
+          sourceMindSessionId: "mind-serial-1",
+          machineId: machine.deviceId,
+          projectId: fixtures.project.projectId,
+          harnessId: "acp",
+          prompt: "Serialize alert before withdraw",
+        })
+      ).proposal,
+      "dp",
+    );
+
+    // Immediately reject on Mac while the alert HTTP/2 POST is still in-flight!
+    await macWs.mux.request(
+      "dispatch.proposal.respond",
+      { proposalId: dp.proposalId, decision: "reject", reason: "No longer needed" },
+      { clientActionId: "mac-reject-immediately" },
+    );
+
+    await daemon.getApnsService()?.flushPending();
+
+    expect(timeline).toEqual(["alert:start", "alert:end", "withdraw:start", "withdraw:end"]);
+    expect(mockApns.pushes).toHaveLength(2);
+    expect(requireDefined(mockApns.pushes[0], "push[0]").apnsPushType).toBe("alert");
+    expect(requireDefined(mockApns.pushes[1], "push[1]").apnsPushType).toBe("background");
+    expect(requireDefined(mockApns.pushes[0], "push[0]").apnsCollapseId).toBe(
+      requireDefined(mockApns.pushes[1], "push[1]").apnsCollapseId,
+    );
+  });
+
+  it("withdraws already-pushed pending Runtime Requests on session.deleted and sync.hello session removal", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "koto-hub-apns-session-del-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+
+    const mockApns = await startMockApnsServer(dir);
+    cleanups.push(() => mockApns.close());
+
+    const nowMs = Date.parse("2026-12-12T06:00:00.000Z");
+    const nowIso = new Date(nowMs).toISOString();
+    const daemon = new HubDaemon({
+      dataDir: dir,
+      host: "127.0.0.1",
+      port: 0,
+      hermesEnabled: false,
+      now: () => nowMs,
+      apns: {
+        teamId: "TEAM123456",
+        keyId: "KEY1234567",
+        bundleId: "dev.koto.ios",
+        environment: "sandbox",
+        privateKeyPem: mockApns.privateKeyPem,
+        endpoint: mockApns.endpoint,
+        ca: mockApns.ca,
+      },
+    });
+    const listen = await daemon.start();
+    cleanups.push(() => daemon.shutdown({ drainTimeoutMs: 500 }).then(() => undefined));
+
+    const clientIos = await enrollDevice(listen.httpUrl, daemon, "client", "iPhone");
+    const machine = await enrollDevice(listen.httpUrl, daemon, "machine", "Mac Studio");
+
+    await fetch(`${listen.httpUrl}/api/v1/apns/devices`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${clientIos.credential}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ deviceToken: "11".repeat(32), environment: "sandbox" }),
+    });
+
+    const machineWs = await connectWsPeer({
+      wsUrl: listen.wsUrl,
+      role: "machine",
+      deviceId: machine.deviceId,
+      credential: machine.credential,
+    });
+    cleanups.push(() => machineWs.adapter.close());
+
+    const fixtures = makeFixtures(machine.deviceId, nowIso);
+    const session2: CodingSession = {
+      ...fixtures.session,
+      sessionId: "sess-2",
+      title: "Second Session",
+    };
+    await machineWs.mux.request("hub.machine.sync.hello", {
+      machine: fixtures.machine as unknown as JsonObject,
+      epochId: fixtures.machine.epochId,
+      machineSeq: 1,
+      projects: [fixtures.project as unknown as JsonObject],
+      sessions: [fixtures.session as unknown as JsonObject, session2 as unknown as JsonObject],
+    });
+
+    // Push live pending Runtime Requests for both sessions
+    const rr1: RuntimeRequest = {
+      requestId: "rr_pending_on_deleted_sess1",
+      sessionId: fixtures.session.sessionId,
+      turnId: "turn-del-1",
+      kind: "permission",
+      status: "pending",
+      title: "Delete temp files",
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once", decision: "accept" }],
+      createdAt: nowIso,
+    };
+    const rr2: RuntimeRequest = {
+      requestId: "rr_pending_on_hello_removed_sess2",
+      sessionId: session2.sessionId,
+      turnId: "turn-del-2",
+      kind: "permission",
+      status: "pending",
+      title: "Run migration",
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once", decision: "accept" }],
+      createdAt: nowIso,
+    };
+    await machineWs.mux.request("hub.machine.sync.push", {
+      machineId: machine.deviceId,
+      epochId: fixtures.machine.epochId,
+      priority: "live",
+      batchId: "batch-rr-del-create",
+      events: [
+        {
+          type: "event",
+          channel: sessionChannel(fixtures.session.sessionId),
+          epochId: fixtures.machine.epochId,
+          seq: 1,
+          event: "session.runtime_request.created",
+          payload: {
+            sessionId: fixtures.session.sessionId,
+            turnId: "turn-del-1",
+            request: rr1 as unknown as JsonObject,
+          },
+          timestamp: nowIso,
+        },
+        {
+          type: "event",
+          channel: sessionChannel(session2.sessionId),
+          epochId: fixtures.machine.epochId,
+          seq: 1,
+          event: "session.runtime_request.created",
+          payload: {
+            sessionId: session2.sessionId,
+            turnId: "turn-del-2",
+            request: rr2 as unknown as JsonObject,
+          },
+          timestamp: nowIso,
+        },
+      ],
+    });
+    await daemon.getApnsService()?.flushPending();
+    expect(mockApns.pushes).toHaveLength(2);
+
+    // 1. session.deleted for sess-1 -> withdraws rr1 with status "cancelled"
+    await machineWs.mux.request("hub.machine.sync.push", {
+      machineId: machine.deviceId,
+      epochId: fixtures.machine.epochId,
+      priority: "live",
+      batchId: "batch-sess1-deleted",
+      events: [
+        {
+          type: "event",
+          channel: "events",
+          epochId: fixtures.machine.epochId,
+          seq: 2,
+          event: "session.deleted",
+          payload: {
+            sessionId: fixtures.session.sessionId,
+            projectId: fixtures.project.projectId,
+            machineId: machine.deviceId,
+          },
+          timestamp: nowIso,
+        },
+      ],
+    });
+    await daemon.getApnsService()?.flushPending();
+
+    const rr1CollapseId = buildApnsCollapseId("runtime_request", rr1.requestId);
+    const rr1Pushes = mockApns.pushes.filter((p) => p.apnsCollapseId === rr1CollapseId);
+    expect(rr1Pushes).toHaveLength(2);
+    expect(requireDefined(rr1Pushes[0], "rr1Pushes[0]").body.koto.action).toBe("notify");
+    expect(requireDefined(rr1Pushes[1], "rr1Pushes[1]").apnsPushType).toBe("background");
+    expect(requireDefined(rr1Pushes[1], "rr1Pushes[1]").body.koto.action).toBe("withdraw");
+    expect(requireDefined(rr1Pushes[1], "rr1Pushes[1]").body.koto.status).toBe("cancelled");
+
+    // 2. hub.machine.sync.hello omitting sess-2 -> withdraws rr2 with status "cancelled"
+    await machineWs.mux.request("hub.machine.sync.hello", {
+      machine: fixtures.machine as unknown as JsonObject,
+      epochId: fixtures.machine.epochId,
+      machineSeq: 3,
+      projects: [fixtures.project as unknown as JsonObject],
+      sessions: [],
+    });
+    await daemon.getApnsService()?.flushPending();
+
+    const rr2CollapseId = buildApnsCollapseId("runtime_request", rr2.requestId);
+    const rr2Pushes = mockApns.pushes.filter((p) => p.apnsCollapseId === rr2CollapseId);
+    expect(rr2Pushes).toHaveLength(2);
+    expect(requireDefined(rr2Pushes[0], "rr2Pushes[0]").body.koto.action).toBe("notify");
+    expect(requireDefined(rr2Pushes[1], "rr2Pushes[1]").apnsPushType).toBe("background");
+    expect(requireDefined(rr2Pushes[1], "rr2Pushes[1]").body.koto.action).toBe("withdraw");
+    expect(requireDefined(rr2Pushes[1], "rr2Pushes[1]").body.koto.status).toBe("cancelled");
   });
 });

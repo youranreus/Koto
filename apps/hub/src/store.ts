@@ -355,13 +355,15 @@ interface IndexedRuntimeRequestRow {
 export interface MachineSyncHelloOutcome {
   readonly result: HubMachineSyncHelloResult;
   readonly broadcastEvents: readonly EventFrame[];
+  readonly deletedPendingRuntimeRequests: readonly IndexedRuntimeRequestRecord[];
 }
 
 export interface MachineSyncBatchOutcome {
   readonly result: HubMachineSyncBatchResult;
   readonly broadcastEvents: readonly EventFrame[];
   readonly liveRuntimeRequestsCreated: readonly IndexedRuntimeRequestRecord[];
-  readonly liveRuntimeRequestsResolved: readonly IndexedRuntimeRequestRecord[];
+  readonly runtimeRequestsResolved: readonly IndexedRuntimeRequestRecord[];
+  readonly deletedPendingRuntimeRequests: readonly IndexedRuntimeRequestRecord[];
 }
 
 interface MachineCursorRow {
@@ -1782,6 +1784,7 @@ export class HubStore {
       this.upsertMachineInTx(updatedMachine, nowMs);
 
       const broadcastEvents: EventFrame[] = [];
+      const deletedPendingRuntimeRequests: IndexedRuntimeRequestRecord[] = [];
 
       // Reconcile projects strictly bound to (machineId, rootPath)
       const incomingProjectIds = new Set(input.projects.map((p) => p.projectId));
@@ -1823,7 +1826,7 @@ export class HubStore {
       }
       for (const [oldProjectId, oldProject] of existingProjectMap) {
         if (!incomingProjectIds.has(oldProjectId)) {
-          if (this.deleteProjectInTx(oldProjectId, machineId)) {
+          if (this.deleteProjectInTx(oldProjectId, machineId, deletedPendingRuntimeRequests)) {
             broadcastEvents.push(
               this.insertEventInTx(
                 "project.removed",
@@ -1883,7 +1886,7 @@ export class HubStore {
       }
       for (const [oldSessionId, oldSession] of existingSessionMap) {
         if (!incomingSessionIds.has(oldSessionId)) {
-          if (this.deleteSessionInTx(oldSessionId, machineId)) {
+          if (this.deleteSessionInTx(oldSessionId, machineId, deletedPendingRuntimeRequests)) {
             broadcastEvents.push(
               this.insertEventInTx(
                 "session.deleted",
@@ -1991,7 +1994,7 @@ export class HubStore {
         needsFullBackfill,
       });
 
-      return { result, broadcastEvents };
+      return { result, broadcastEvents, deletedPendingRuntimeRequests };
     });
 
     if (outcome.broadcastEvents.length > 0) {
@@ -2014,7 +2017,8 @@ export class HubStore {
     const outcome = this.withTransaction(() => {
       const broadcastEvents: EventFrame[] = [];
       const liveCreatedById = new Map<string, IndexedRuntimeRequestRecord>();
-      const liveResolvedById = new Map<string, IndexedRuntimeRequestRecord>();
+      const resolvedById = new Map<string, IndexedRuntimeRequestRecord>();
+      const deletedPendingById = new Map<string, IndexedRuntimeRequestRecord>();
       let acceptedCount = 0;
       let duplicateCount = 0;
 
@@ -2099,13 +2103,21 @@ export class HubStore {
           }
           acceptedCount += 1;
 
+          const deletedInEvent: IndexedRuntimeRequestRecord[] = [];
           this.applyGlobalMachineEventInTx(
             machineId,
             frame,
             nowMs,
             broadcastEvents,
             input.priority,
+            deletedInEvent,
           );
+          for (const deletedReq of deletedInEvent) {
+            liveCreatedById.delete(deletedReq.requestId);
+            if (!resolvedById.has(deletedReq.requestId)) {
+              deletedPendingById.set(deletedReq.requestId, deletedReq);
+            }
+          }
         } else if (parsedChannel.kind === "session") {
           const sessionId = parsedChannel.sessionId;
           const applyOutcome = this.applySessionEventInTx(machineId, sessionId, frame, nowMs);
@@ -2134,16 +2146,19 @@ export class HubStore {
           }
           acceptedCount += 1;
 
-          // Only live sync batches may trigger APNs push notifications or withdrawals (NEVER backfill!)
-          if (input.priority === "live" && applyOutcome.runtimeRequestEvent !== undefined) {
+          if (applyOutcome.runtimeRequestEvent !== undefined) {
             const rrEvent = applyOutcome.runtimeRequestEvent;
             if (rrEvent.kind === "created" && rrEvent.record.request.status === "pending") {
-              if (!liveResolvedById.has(rrEvent.record.requestId)) {
+              // Strictly gate APNs alert pushes to live batches (NEVER push backfill creations!)
+              if (input.priority === "live" && !resolvedById.has(rrEvent.record.requestId)) {
                 liveCreatedById.set(rrEvent.record.requestId, rrEvent.record);
               }
             } else if (rrEvent.kind === "resolved") {
+              // Collect resolutions across BOTH live and backfill batches so previously pushed
+              // live alerts resolved while offline are withdrawn via apns-collapse-id.
               liveCreatedById.delete(rrEvent.record.requestId);
-              liveResolvedById.set(rrEvent.record.requestId, rrEvent.record);
+              deletedPendingById.delete(rrEvent.record.requestId);
+              resolvedById.set(rrEvent.record.requestId, rrEvent.record);
             }
           }
         }
@@ -2179,7 +2194,8 @@ export class HubStore {
         result,
         broadcastEvents,
         liveRuntimeRequestsCreated: [...liveCreatedById.values()],
-        liveRuntimeRequestsResolved: [...liveResolvedById.values()],
+        runtimeRequestsResolved: [...resolvedById.values()],
+        deletedPendingRuntimeRequests: [...deletedPendingById.values()],
       };
     });
 
@@ -2721,7 +2737,11 @@ export class HubStore {
     return true;
   }
 
-  private deleteProjectInTx(projectId: string, machineId: string): boolean {
+  private deleteProjectInTx(
+    projectId: string,
+    machineId: string,
+    deletedPendingRuntimeRequests?: IndexedRuntimeRequestRecord[],
+  ): boolean {
     const existingOwner = this.db
       .prepare("SELECT machine_id FROM projects WHERE project_id = ?")
       .get(projectId) as { machine_id: string } | undefined;
@@ -2732,7 +2752,7 @@ export class HubStore {
       .prepare("SELECT session_id FROM coding_sessions WHERE project_id = ? AND machine_id = ?")
       .all(projectId, machineId) as unknown as Array<{ session_id: string }>;
     for (const row of sessionRows) {
-      this.deleteSessionInTx(row.session_id, machineId);
+      this.deleteSessionInTx(row.session_id, machineId, deletedPendingRuntimeRequests);
     }
     const res = this.db
       .prepare("DELETE FROM projects WHERE project_id = ? AND machine_id = ?")
@@ -2808,12 +2828,28 @@ export class HubStore {
     return true;
   }
 
-  private deleteSessionInTx(sessionId: string, machineId: string): boolean {
+  private deleteSessionInTx(
+    sessionId: string,
+    machineId: string,
+    deletedPendingRuntimeRequests?: IndexedRuntimeRequestRecord[],
+  ): boolean {
     const existingOwner = this.db
       .prepare("SELECT machine_id FROM coding_sessions WHERE session_id = ?")
       .get(sessionId) as { machine_id: string } | undefined;
     if (existingOwner !== undefined && existingOwner.machine_id !== machineId) {
       return false;
+    }
+    if (deletedPendingRuntimeRequests !== undefined) {
+      const pendingRows = this.db
+        .prepare(
+          `SELECT * FROM indexed_runtime_requests
+           WHERE session_id = ? AND machine_id = ? AND status = 'pending'
+           ORDER BY created_at ASC, request_id ASC`,
+        )
+        .all(sessionId, machineId) as unknown as IndexedRuntimeRequestRow[];
+      for (const row of pendingRows) {
+        deletedPendingRuntimeRequests.push(this.rowToIndexedRuntimeRequest(row));
+      }
     }
     const sessDel = this.db
       .prepare("DELETE FROM coding_sessions WHERE session_id = ? AND machine_id = ?")
@@ -2925,6 +2961,7 @@ export class HubStore {
     nowMs: number,
     broadcastEvents: EventFrame[],
     priority: HubMachineSyncBatchParams["priority"] = "live",
+    deletedPendingRuntimeRequests?: IndexedRuntimeRequestRecord[],
   ): void {
     const payload = frame.payload;
     switch (frame.event) {
@@ -2954,7 +2991,7 @@ export class HubStore {
         if (
           projectId !== undefined &&
           projectId.length > 0 &&
-          this.deleteProjectInTx(projectId, machineId)
+          this.deleteProjectInTx(projectId, machineId, deletedPendingRuntimeRequests)
         ) {
           broadcastEvents.push(
             this.insertEventInTx(
@@ -2995,7 +3032,7 @@ export class HubStore {
         if (
           sessionId !== undefined &&
           sessionId.length > 0 &&
-          this.deleteSessionInTx(sessionId, machineId)
+          this.deleteSessionInTx(sessionId, machineId, deletedPendingRuntimeRequests)
         ) {
           broadcastEvents.push(
             this.insertEventInTx(

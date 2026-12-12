@@ -18,6 +18,43 @@ const INVALID_TOKEN_REASONS = new Set<string>([
   "DeviceTokenNotForTopic",
 ]);
 
+const RETRYABLE_HTTP2_ERROR_CODES = new Set<string>([
+  "ERR_HTTP2_INVALID_SESSION",
+  "ERR_HTTP2_GOAWAY_SESSION",
+  "ERR_HTTP2_SESSION_ERROR",
+  "ERR_HTTP2_STREAM_CANCEL",
+  "ERR_HTTP2_STREAM_ERROR",
+  "ECONNRESET",
+  "EPIPE",
+]);
+
+interface SendAttemptOutcome {
+  readonly result: ApnsSendResult;
+  readonly retryableSessionError: boolean;
+  readonly endpoint: string;
+  readonly session: ClientHttp2Session | null;
+}
+
+function isRetryableSessionError(err: unknown, session: ClientHttp2Session | null): boolean {
+  if (session !== null && (session.closed || session.destroyed)) {
+    return true;
+  }
+  if (err instanceof Error) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (typeof code === "string" && RETRYABLE_HTTP2_ERROR_CODES.has(code)) {
+      return true;
+    }
+    if (
+      err.message.includes("GOAWAY") ||
+      err.message.includes("ERR_HTTP2_INVALID_SESSION") ||
+      err.message.includes("ERR_HTTP2_GOAWAY_SESSION")
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export interface ApnsHttp2ClientOptions {
   readonly teamId: string;
   readonly keyId: string;
@@ -81,6 +118,8 @@ export class ApnsHttp2Client {
   private readonly rejectUnauthorized: boolean;
   private readonly requestTimeoutMs: number;
   private readonly sessions = new Map<string, ClientHttp2Session>();
+  private readonly drainingSessions = new Set<ClientHttp2Session>();
+  private readonly activeStreamCounts = new WeakMap<ClientHttp2Session, number>();
   private closed = false;
 
   constructor(options: ApnsHttp2ClientOptions) {
@@ -115,18 +154,34 @@ export class ApnsHttp2Client {
       };
     }
 
-    const firstAttempt = await this.sendOnce(request);
-    if (firstAttempt.status === 403 && firstAttempt.reason === "ExpiredProviderToken") {
-      this.jwtProvider.invalidate();
-      return await this.sendOnce(request);
+    let attempt = await this.sendOnce(request);
+    if (attempt.retryableSessionError && !this.closed) {
+      this.teardownSession(attempt.endpoint, attempt.session);
+      attempt = await this.sendOnce(request);
     }
-    return firstAttempt;
+
+    if (
+      attempt.result.status === 403 &&
+      attempt.result.reason === "ExpiredProviderToken" &&
+      !this.closed
+    ) {
+      this.jwtProvider.invalidate();
+      let jwtRetry = await this.sendOnce(request);
+      if (jwtRetry.retryableSessionError && !this.closed) {
+        this.teardownSession(jwtRetry.endpoint, jwtRetry.session);
+        jwtRetry = await this.sendOnce(request);
+      }
+      return jwtRetry.result;
+    }
+
+    return attempt.result;
   }
 
   async close(): Promise<void> {
     this.closed = true;
-    const active = [...this.sessions.values()];
+    const active = [...new Set([...this.sessions.values(), ...this.drainingSessions])];
     this.sessions.clear();
+    this.drainingSessions.clear();
     await Promise.all(
       active.map(
         (session) =>
@@ -151,6 +206,41 @@ export class ApnsHttp2Client {
     );
   }
 
+  private evictSession(endpoint: string, session: ClientHttp2Session): void {
+    if (this.sessions.get(endpoint) === session) {
+      this.sessions.delete(endpoint);
+    }
+  }
+
+  private teardownSession(endpoint: string, session: ClientHttp2Session | null): void {
+    if (session === null) {
+      return;
+    }
+    this.evictSession(endpoint, session);
+    if (session.destroyed) {
+      this.drainingSessions.delete(session);
+      return;
+    }
+    if ((this.activeStreamCounts.get(session) ?? 0) === 0) {
+      this.drainingSessions.delete(session);
+      try {
+        session.destroy();
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    this.drainingSessions.add(session);
+    session.unref();
+    if (!session.closed) {
+      try {
+        session.close();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   private getOrCreateSession(endpoint: string): ClientHttp2Session {
     const existing = this.sessions.get(endpoint);
     if (existing !== undefined && !existing.closed && !existing.destroyed) {
@@ -163,15 +253,20 @@ export class ApnsHttp2Client {
     };
 
     const session = http2Connect(endpoint, sessionOptions);
+    session.setMaxListeners(0);
     this.sessions.set(endpoint, session);
 
     const removeIfCurrent = (): void => {
-      if (this.sessions.get(endpoint) === session) {
-        this.sessions.delete(endpoint);
-      }
+      this.evictSession(endpoint, session);
     };
-    session.on("close", removeIfCurrent);
-    session.on("goaway", removeIfCurrent);
+    session.on("close", () => {
+      removeIfCurrent();
+      this.drainingSessions.delete(session);
+    });
+    session.on("goaway", () => {
+      removeIfCurrent();
+      this.drainingSessions.add(session);
+    });
     session.on("error", () => {
       removeIfCurrent();
     });
@@ -179,7 +274,7 @@ export class ApnsHttp2Client {
     return session;
   }
 
-  private async sendOnce(request: ApnsSendRequest): Promise<ApnsSendResult> {
+  private async sendOnce(request: ApnsSendRequest): Promise<SendAttemptOutcome> {
     const environment = request.environment ?? this.defaultEnvironment;
     const endpoint = resolveApnsEndpoint(environment, this.endpointOverride);
     const topic = request.bundleId ?? this.defaultBundleId;
@@ -202,24 +297,107 @@ export class ApnsHttp2Client {
         : {}),
     };
 
+    let session: ClientHttp2Session | null = null;
     try {
-      const session = this.getOrCreateSession(endpoint);
-      return await new Promise<ApnsSendResult>((resolve) => {
+      session = this.getOrCreateSession(endpoint);
+      const activeSession = session;
+      return await new Promise<SendAttemptOutcome>((resolve) => {
         let settled = false;
+        let receivedResponse = false;
         let status = 0;
         let apnsId: string | undefined;
         const chunks: Buffer[] = [];
 
-        const finish = (result: ApnsSendResult): void => {
+        this.activeStreamCounts.set(
+          activeSession,
+          (this.activeStreamCounts.get(activeSession) ?? 0) + 1,
+        );
+
+        const stream = activeSession.request(headers);
+
+        const cleanupListeners = (): void => {
+          activeSession.off("goaway", onSessionGoaway);
+          activeSession.off("close", onSessionClose);
+          activeSession.off("error", onSessionError);
+        };
+
+        const finish = (result: ApnsSendResult, retryableSessionError: boolean): void => {
           if (settled) {
             return;
           }
           settled = true;
           clearTimeout(timer);
-          resolve(result);
+          cleanupListeners();
+          const remaining = Math.max(0, (this.activeStreamCounts.get(activeSession) ?? 1) - 1);
+          this.activeStreamCounts.set(activeSession, remaining);
+          if (remaining === 0 && this.drainingSessions.has(activeSession)) {
+            this.drainingSessions.delete(activeSession);
+            if (!activeSession.destroyed) {
+              try {
+                activeSession.destroy();
+              } catch {
+                // ignore
+              }
+            }
+          }
+          resolve({
+            result,
+            retryableSessionError,
+            endpoint,
+            session: activeSession,
+          });
         };
 
-        const stream = session.request(headers);
+        const onSessionGoaway = (errorCode: number, lastStreamID: number): void => {
+          this.evictSession(endpoint, activeSession);
+          const streamId = stream.id;
+          if (!receivedResponse && (streamId === undefined || lastStreamID < streamId)) {
+            try {
+              stream.close();
+            } catch {
+              // ignore
+            }
+            finish(
+              {
+                ok: false,
+                status: 0,
+                isInvalidToken: false,
+                networkError: `apns_session_goaway_${errorCode}`,
+              },
+              true,
+            );
+          }
+        };
+
+        const onSessionClose = (): void => {
+          this.evictSession(endpoint, activeSession);
+          finish(
+            {
+              ok: false,
+              status: 0,
+              isInvalidToken: false,
+              networkError: "apns_session_closed",
+            },
+            !receivedResponse,
+          );
+        };
+
+        const onSessionError = (err: Error): void => {
+          this.evictSession(endpoint, activeSession);
+          finish(
+            {
+              ok: false,
+              status: 0,
+              isInvalidToken: false,
+              networkError: err.message,
+            },
+            !receivedResponse && isRetryableSessionError(err, activeSession),
+          );
+        };
+
+        activeSession.on("goaway", onSessionGoaway);
+        activeSession.on("close", onSessionClose);
+        activeSession.on("error", onSessionError);
 
         const timer = setTimeout(() => {
           try {
@@ -227,16 +405,20 @@ export class ApnsHttp2Client {
           } catch {
             // ignore
           }
-          finish({
-            ok: false,
-            status: 0,
-            isInvalidToken: false,
-            networkError: "apns_request_timeout",
-          });
+          finish(
+            {
+              ok: false,
+              status: 0,
+              isInvalidToken: false,
+              networkError: "apns_request_timeout",
+            },
+            false,
+          );
         }, this.requestTimeoutMs);
         timer.unref();
 
         stream.on("response", (responseHeaders) => {
+          receivedResponse = true;
           const rawStatus = responseHeaders[":status"];
           status =
             typeof rawStatus === "number"
@@ -255,6 +437,24 @@ export class ApnsHttp2Client {
         });
 
         stream.on("end", () => {
+          if (!receivedResponse || stream.aborted || stream.rstCode !== 0) {
+            const rstCode = stream.rstCode;
+            finish(
+              {
+                ok: false,
+                status: 0,
+                isInvalidToken: false,
+                networkError:
+                  rstCode !== 0
+                    ? `apns_stream_rst_${rstCode}`
+                    : stream.aborted
+                      ? "apns_stream_aborted"
+                      : "apns_stream_ended_without_response",
+              },
+              !receivedResponse,
+            );
+            return;
+          }
           let reason: string | undefined;
           if (chunks.length > 0) {
             try {
@@ -269,32 +469,73 @@ export class ApnsHttp2Client {
             }
           }
           const ok = status === 200;
-          finish({
-            ok,
-            status,
-            ...(apnsId !== undefined ? { apnsId } : {}),
-            ...(reason !== undefined ? { reason } : {}),
-            isInvalidToken: !ok && classifyInvalidToken(status, reason),
-          });
+          finish(
+            {
+              ok,
+              status,
+              ...(apnsId !== undefined ? { apnsId } : {}),
+              ...(reason !== undefined ? { reason } : {}),
+              isInvalidToken: !ok && classifyInvalidToken(status, reason),
+            },
+            false,
+          );
+        });
+
+        stream.on("aborted", () => {
+          finish(
+            {
+              ok: false,
+              status: 0,
+              isInvalidToken: false,
+              networkError: "apns_stream_aborted",
+            },
+            !receivedResponse,
+          );
+        });
+
+        stream.on("close", () => {
+          const rstCode = stream.rstCode;
+          finish(
+            {
+              ok: false,
+              status: 0,
+              isInvalidToken: false,
+              networkError:
+                rstCode !== 0 ? `apns_stream_closed_rst_${rstCode}` : "apns_stream_closed",
+            },
+            !receivedResponse,
+          );
         });
 
         stream.on("error", (err) => {
-          finish({
-            ok: false,
-            status: 0,
-            isInvalidToken: false,
-            networkError: err.message,
-          });
+          finish(
+            {
+              ok: false,
+              status: 0,
+              isInvalidToken: false,
+              networkError: err.message,
+            },
+            !receivedResponse && isRetryableSessionError(err, activeSession),
+          );
         });
 
         stream.end(bodyBuffer);
       });
     } catch (err) {
+      if (session !== null) {
+        const remaining = Math.max(0, (this.activeStreamCounts.get(session) ?? 1) - 1);
+        this.activeStreamCounts.set(session, remaining);
+      }
       return {
-        ok: false,
-        status: 0,
-        isInvalidToken: false,
-        networkError: err instanceof Error ? err.message : String(err),
+        result: {
+          ok: false,
+          status: 0,
+          isInvalidToken: false,
+          networkError: err instanceof Error ? err.message : String(err),
+        },
+        retryableSessionError: isRetryableSessionError(err, session),
+        endpoint,
+        session,
       };
     }
   }

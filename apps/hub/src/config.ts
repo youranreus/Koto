@@ -41,10 +41,18 @@ export interface HubApnsConfigInput {
   readonly requestTimeoutMs?: number;
 }
 
+export type ApnsDisabledReason =
+  | "explicitly_disabled"
+  | "invalid_apns_environment"
+  | "incomplete_apns_config"
+  | "unreadable_apns_private_key"
+  | "missing_apns_private_key"
+  | "invalid_apns_private_key";
+
 export interface ResolvedHubApnsConfig {
   readonly enabled: boolean;
   readonly configured: boolean;
-  readonly disabledReason?: string;
+  readonly disabledReason?: ApnsDisabledReason;
   readonly teamId?: string;
   readonly keyId?: string;
   readonly bundleId?: string;
@@ -139,14 +147,30 @@ export function resolveApnsConfig(
     requestTimeoutMs,
   };
 
+  const disabledApnsConfig = (
+    disabledReason?: ApnsDisabledReason,
+    extra?: {
+      readonly configured?: boolean;
+      readonly teamId?: string | undefined;
+      readonly keyId?: string | undefined;
+      readonly bundleId?: string | undefined;
+      readonly environment?: ApnsEnvironment;
+      readonly privateKeyPath?: string | undefined;
+    },
+  ): ResolvedHubApnsConfig => ({
+    enabled: false,
+    configured: extra?.configured ?? false,
+    ...(disabledReason !== undefined ? { disabledReason } : {}),
+    ...(extra?.teamId !== undefined ? { teamId: extra.teamId } : {}),
+    ...(extra?.keyId !== undefined ? { keyId: extra.keyId } : {}),
+    ...(extra?.bundleId !== undefined ? { bundleId: extra.bundleId } : {}),
+    environment: extra?.environment ?? DEFAULT_APNS_ENVIRONMENT,
+    ...(extra?.privateKeyPath !== undefined ? { privateKeyPath: extra.privateKeyPath } : {}),
+    ...baseTransport,
+  });
+
   if (input?.enabled === false) {
-    return {
-      enabled: false,
-      configured: false,
-      disabledReason: "explicitly_disabled",
-      environment: DEFAULT_APNS_ENVIRONMENT,
-      ...baseTransport,
-    };
+    return disabledApnsConfig("explicitly_disabled");
   }
 
   const teamId = readTrimmedString(input?.teamId ?? env.KOTO_APNS_TEAM_ID);
@@ -170,45 +194,33 @@ export function resolveApnsConfig(
     directPem !== undefined;
 
   if (!anyConfigured) {
-    return {
-      enabled: false,
-      configured: false,
-      environment: DEFAULT_APNS_ENVIRONMENT,
-      ...baseTransport,
-    };
+    return disabledApnsConfig();
   }
 
   let environment: ApnsEnvironment = DEFAULT_APNS_ENVIRONMENT;
   if (rawEnvironment !== undefined) {
     const parsedEnv = apnsEnvironmentSchema.safeParse(rawEnvironment.toLowerCase());
     if (!parsedEnv.success) {
-      return {
-        enabled: false,
+      return disabledApnsConfig("invalid_apns_environment", {
         configured: true,
-        disabledReason: "invalid_apns_environment",
-        ...(teamId !== undefined ? { teamId } : {}),
-        ...(keyId !== undefined ? { keyId } : {}),
-        ...(bundleId !== undefined ? { bundleId } : {}),
-        environment: DEFAULT_APNS_ENVIRONMENT,
-        ...(rawKeyPath !== undefined ? { privateKeyPath: rawKeyPath } : {}),
-        ...baseTransport,
-      };
+        teamId,
+        keyId,
+        bundleId,
+        privateKeyPath: rawKeyPath,
+      });
     }
     environment = parsedEnv.data;
   }
 
   if (teamId === undefined || keyId === undefined || bundleId === undefined) {
-    return {
-      enabled: false,
+    return disabledApnsConfig("incomplete_apns_config", {
       configured: true,
-      disabledReason: "incomplete_apns_config",
-      ...(teamId !== undefined ? { teamId } : {}),
-      ...(keyId !== undefined ? { keyId } : {}),
-      ...(bundleId !== undefined ? { bundleId } : {}),
+      teamId,
+      keyId,
+      bundleId,
       environment,
-      ...(rawKeyPath !== undefined ? { privateKeyPath: rawKeyPath } : {}),
-      ...baseTransport,
-    };
+      privateKeyPath: rawKeyPath,
+    });
   }
 
   let privateKeyPem: string | undefined;
@@ -220,16 +232,13 @@ export function resolveApnsConfig(
     try {
       privateKeyPem = Buffer.from(rawKeyBase64, "base64").toString("utf8");
     } catch {
-      return {
-        enabled: false,
+      return disabledApnsConfig("invalid_apns_private_key", {
         configured: true,
-        disabledReason: "invalid_apns_private_key",
         teamId,
         keyId,
         bundleId,
         environment,
-        ...baseTransport,
-      };
+      });
     }
   } else {
     const candidatePath = rawKeyPath ?? DEFAULT_APNS_KEY_PATH;
@@ -238,49 +247,40 @@ export function resolveApnsConfig(
         privateKeyPem = readFileSync(candidatePath, "utf8");
         resolvedKeyPath = candidatePath;
       } catch {
-        return {
-          enabled: false,
+        return disabledApnsConfig("unreadable_apns_private_key", {
           configured: true,
-          disabledReason: "unreadable_apns_private_key",
           teamId,
           keyId,
           bundleId,
           environment,
           privateKeyPath: candidatePath,
-          ...baseTransport,
-        };
+        });
       }
     }
   }
 
   if (privateKeyPem === undefined || privateKeyPem.trim().length === 0) {
-    return {
-      enabled: false,
+    return disabledApnsConfig("missing_apns_private_key", {
       configured: true,
-      disabledReason: "missing_apns_private_key",
       teamId,
       keyId,
       bundleId,
       environment,
-      ...(resolvedKeyPath !== undefined ? { privateKeyPath: resolvedKeyPath } : {}),
-      ...baseTransport,
-    };
+      privateKeyPath: resolvedKeyPath,
+    });
   }
 
   try {
     parseApnsPrivateKey(privateKeyPem);
   } catch {
-    return {
-      enabled: false,
+    return disabledApnsConfig("invalid_apns_private_key", {
       configured: true,
-      disabledReason: "invalid_apns_private_key",
       teamId,
       keyId,
       bundleId,
       environment,
-      ...(resolvedKeyPath !== undefined ? { privateKeyPath: resolvedKeyPath } : {}),
-      ...baseTransport,
-    };
+      privateKeyPath: resolvedKeyPath,
+    });
   }
 
   return {

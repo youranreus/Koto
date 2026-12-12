@@ -32,6 +32,10 @@ export interface ApnsWithdrawApprovalInput {
   readonly force?: boolean;
 }
 
+export function normalizeKnownProjectId(projectId: string | undefined): string | undefined {
+  return projectId !== undefined && projectId !== "unknown" ? projectId : undefined;
+}
+
 function truncateText(value: string, maxChars: number): string {
   const normalized = value.replace(/\s+/g, " ").trim();
   if (normalized.length <= maxChars) {
@@ -62,6 +66,7 @@ export class ApnsPushService {
   private readonly now: () => number;
   private readonly client: ApnsHttp2Client | null;
   private readonly inFlight = new Set<Promise<void>>();
+  private readonly collapseQueues = new Map<string, Promise<void>>();
 
   constructor(options: ApnsPushServiceOptions) {
     this.config = options.config;
@@ -104,7 +109,10 @@ export class ApnsPushService {
     if (this.client === null || proposal.status !== "pending") {
       return;
     }
-    this.track(this.sendDispatchProposalCreated(proposal));
+    const collapseId = buildApnsCollapseId("dispatch_proposal", proposal.proposalId);
+    this.enqueueByCollapseId(collapseId, () =>
+      this.sendDispatchProposalCreated(proposal, collapseId),
+    );
   }
 
   /**
@@ -114,7 +122,8 @@ export class ApnsPushService {
     if (this.client === null || record.request.status !== "pending") {
       return;
     }
-    this.track(this.sendRuntimeRequestCreated(record));
+    const collapseId = buildApnsCollapseId("runtime_request", record.requestId);
+    this.enqueueByCollapseId(collapseId, () => this.sendRuntimeRequestCreated(record, collapseId));
   }
 
   /**
@@ -125,7 +134,8 @@ export class ApnsPushService {
     if (this.client === null) {
       return;
     }
-    this.track(this.sendWithdrawal(input));
+    const collapseId = buildApnsCollapseId(input.kind, input.approvalId);
+    this.enqueueByCollapseId(collapseId, () => this.sendWithdrawal(input, collapseId));
   }
 
   async flushPending(): Promise<void> {
@@ -141,24 +151,40 @@ export class ApnsPushService {
     }
   }
 
-  private track(promise: Promise<void>): void {
-    const safe = promise.catch(() => {
-      // Never propagate APNs network/push errors into Hub RPC/sync critical paths.
-    });
-    this.inFlight.add(safe);
-    void safe.finally(() => {
-      this.inFlight.delete(safe);
+  /**
+   * Strictly serializes notify and withdrawal pushes sharing the same `apns-collapse-id`
+   * in FIFO order so a silent withdrawal can never overtake an in-flight alert push.
+   */
+  private enqueueByCollapseId(collapseId: string, task: () => Promise<void>): void {
+    const previous = this.collapseQueues.get(collapseId) ?? Promise.resolve();
+    const run = previous
+      .then(async () => {
+        await task();
+      })
+      .catch(() => {
+        // Never propagate APNs network/push errors into Hub RPC/sync critical paths.
+      });
+
+    this.collapseQueues.set(collapseId, run);
+    this.inFlight.add(run);
+    void run.finally(() => {
+      this.inFlight.delete(run);
+      if (this.collapseQueues.get(collapseId) === run) {
+        this.collapseQueues.delete(collapseId);
+      }
     });
   }
 
-  private async sendDispatchProposalCreated(proposal: DispatchProposal): Promise<void> {
+  private async sendDispatchProposalCreated(
+    proposal: DispatchProposal,
+    collapseId: string,
+  ): Promise<void> {
     const tokens = this.listActiveTokensSafe();
     if (tokens.length === 0) {
       return;
     }
 
     const nowMs = this.now();
-    const collapseId = buildApnsCollapseId("dispatch_proposal", proposal.proposalId);
     try {
       this.store.markApnsApprovalPushed(
         collapseId,
@@ -224,14 +250,16 @@ export class ApnsPushService {
     });
   }
 
-  private async sendRuntimeRequestCreated(record: IndexedRuntimeRequestRecord): Promise<void> {
+  private async sendRuntimeRequestCreated(
+    record: IndexedRuntimeRequestRecord,
+    collapseId: string,
+  ): Promise<void> {
     const tokens = this.listActiveTokensSafe();
     if (tokens.length === 0) {
       return;
     }
 
     const nowMs = this.now();
-    const collapseId = buildApnsCollapseId("runtime_request", record.requestId);
     try {
       this.store.markApnsApprovalPushed(collapseId, "runtime_request", record.requestId, nowMs);
     } catch {
@@ -239,7 +267,8 @@ export class ApnsPushService {
     }
 
     const machine = this.getMachineSafe(record.machineId);
-    const project = this.getProjectSafe(record.projectId);
+    const knownProjectId = normalizeKnownProjectId(record.projectId);
+    const project = knownProjectId !== undefined ? this.getProjectSafe(knownProjectId) : undefined;
     const machineName = machine?.name ?? record.machineId;
     const projectName = project?.name;
     const summary = truncateText(
@@ -256,7 +285,7 @@ export class ApnsPushService {
       collapseId,
       machineId: record.machineId,
       machineName,
-      ...(record.projectId !== "unknown" ? { projectId: record.projectId } : {}),
+      ...(knownProjectId !== undefined ? { projectId: knownProjectId } : {}),
       ...(projectName !== undefined ? { projectName } : {}),
       sessionId: record.sessionId,
       turnId: record.turnId,
@@ -290,9 +319,11 @@ export class ApnsPushService {
     });
   }
 
-  private async sendWithdrawal(input: ApnsWithdrawApprovalInput): Promise<void> {
+  private async sendWithdrawal(
+    input: ApnsWithdrawApprovalInput,
+    collapseId: string,
+  ): Promise<void> {
     const nowMs = this.now();
-    const collapseId = buildApnsCollapseId(input.kind, input.approvalId);
 
     let shouldWithdraw = false;
     try {
@@ -395,11 +426,12 @@ export class ApnsPushService {
   }
 
   private getProjectSafe(projectId: string) {
-    if (projectId === "unknown") {
+    const knownProjectId = normalizeKnownProjectId(projectId);
+    if (knownProjectId === undefined) {
       return undefined;
     }
     try {
-      return this.store.getProject(projectId);
+      return this.store.getProject(knownProjectId);
     } catch {
       return undefined;
     }

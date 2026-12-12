@@ -1,7 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync, type KeyObject, verify } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createSecureServer, type Http2SecureServer, type ServerHttp2Stream } from "node:http2";
+import {
+  createSecureServer,
+  type Http2SecureServer,
+  constants as http2Constants,
+  type ServerHttp2Stream,
+} from "node:http2";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -388,5 +393,182 @@ describe("APNs ES256 JWT, Config Resolution, Collapse ID & HTTP/2 Client", () =>
     expect(res400.status).toBe(400);
     expect(res400.reason).toBe("BadDeviceToken");
     expect(res400.isInvalidToken).toBe(true);
+  });
+
+  it("recovers from HTTP/2 GOAWAY by tearing down the stale session and retrying once on a fresh session", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "koto-apns-goaway-"));
+    tempDirs.push(dir);
+    const tls = generateSelfSignedCert(dir);
+    const { privateKeyPem } = generateTestApnsKeyPair();
+
+    let sessionCount = 0;
+    let firstSessionStreamCount = 0;
+    let secondSessionStreamCount = 0;
+
+    const server = createSecureServer({ key: tls.key, cert: tls.cert });
+    servers.push(server);
+
+    server.on("session", (serverSession) => {
+      serverSession.on("error", () => {});
+      sessionCount += 1;
+      const currentSessionNum = sessionCount;
+      serverSession.on("stream", (stream: ServerHttp2Stream) => {
+        stream.on("error", () => {});
+        stream.resume();
+        if (currentSessionNum === 1) {
+          firstSessionStreamCount += 1;
+          if (firstSessionStreamCount === 1) {
+            stream.on("end", () => {
+              stream.respond({ ":status": 200, "apns-id": "goaway-s1-ok" });
+              stream.end();
+            });
+          } else {
+            // Simulate APNs sending GOAWAY with lastStreamID=1 (stream 3 was NOT processed)
+            serverSession.goaway(http2Constants.NGHTTP2_NO_ERROR, 1);
+          }
+          return;
+        }
+
+        secondSessionStreamCount += 1;
+        stream.on("end", () => {
+          stream.respond({ ":status": 200, "apns-id": "goaway-s2-recovered" });
+          stream.end();
+        });
+      });
+    });
+
+    const port = await new Promise<number>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", () => {
+        resolve((server.address() as AddressInfo).port);
+      });
+    });
+
+    const client = new ApnsHttp2Client({
+      teamId: "TEAM123456",
+      keyId: "KEY1234567",
+      bundleId: "dev.koto.ios",
+      environment: "sandbox",
+      privateKeyPem,
+      endpoint: `https://127.0.0.1:${port}`,
+      ca: tls.cert,
+      requestTimeoutMs: 5_000,
+    });
+    clients.push(client);
+
+    // Warm up pooled session #1
+    const first = await client.send({
+      deviceToken: "a".repeat(64),
+      pushType: "alert",
+      priority: 10,
+      collapseId: "koto-dp-goaway-1",
+      payload: { aps: { alert: "first" } },
+    });
+    expect(first.ok).toBe(true);
+    expect(first.apnsId).toBe("goaway-s1-ok");
+    expect(sessionCount).toBe(1);
+
+    // Second request hits GOAWAY on session #1 -> tears down stale session and retries ONCE on session #2
+    const startedAt = Date.now();
+    const second = await client.send({
+      deviceToken: "a".repeat(64),
+      pushType: "background",
+      priority: 5,
+      collapseId: "koto-dp-goaway-1",
+      payload: { aps: { "content-available": 1 } },
+    });
+    const elapsedMs = Date.now() - startedAt;
+
+    expect(second.ok).toBe(true);
+    expect(second.status).toBe(200);
+    expect(second.apnsId).toBe("goaway-s2-recovered");
+    expect(sessionCount).toBe(2);
+    expect(firstSessionStreamCount).toBe(2);
+    expect(secondSessionStreamCount).toBe(1);
+    expect(elapsedMs).toBeLessThan(2_000);
+  });
+
+  it("fails fast on RST_STREAM / aborted HTTP/2 streams instead of hanging until the 10s request timeout", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "koto-apns-rst-"));
+    tempDirs.push(dir);
+    const tls = generateSelfSignedCert(dir);
+    const { privateKeyPem } = generateTestApnsKeyPair();
+
+    let mode: "rst_before_headers" | "rst_after_headers" = "rst_before_headers";
+    let receivedStreams = 0;
+
+    const server = createSecureServer({ key: tls.key, cert: tls.cert });
+    servers.push(server);
+
+    server.on("session", (serverSession) => {
+      serverSession.on("error", () => {});
+    });
+    server.on("stream", (stream: ServerHttp2Stream) => {
+      stream.on("error", () => {});
+      receivedStreams += 1;
+      stream.resume();
+      if (mode === "rst_before_headers") {
+        stream.close(http2Constants.NGHTTP2_CANCEL);
+      } else {
+        stream.respond({ ":status": 200 }, { endStream: false });
+        stream.write('{"partial":');
+        stream.destroy(new Error("abrupt_rst_after_headers"));
+      }
+    });
+
+    const port = await new Promise<number>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", () => {
+        resolve((server.address() as AddressInfo).port);
+      });
+    });
+
+    const client = new ApnsHttp2Client({
+      teamId: "TEAM123456",
+      keyId: "KEY1234567",
+      bundleId: "dev.koto.ios",
+      environment: "sandbox",
+      privateKeyPem,
+      endpoint: `https://127.0.0.1:${port}`,
+      ca: tls.cert,
+      requestTimeoutMs: 10_000,
+    });
+    clients.push(client);
+
+    // 1. Abrupt RST_STREAM before headers -> retries at most once, fails fast (never waits 10s)
+    const start1 = Date.now();
+    const res1 = await client.send({
+      deviceToken: "d".repeat(64),
+      pushType: "alert",
+      priority: 10,
+      collapseId: "koto-rr-rst-1",
+      payload: { aps: { alert: "rst" } },
+    });
+    const elapsed1 = Date.now() - start1;
+    expect(res1.ok).toBe(false);
+    expect(res1.status).toBe(0);
+    expect(res1.networkError).toBeDefined();
+    expect(res1.networkError).not.toBe("apns_request_timeout");
+    expect(elapsed1).toBeLessThan(2_000);
+    expect(receivedStreams).toBeLessThanOrEqual(2);
+
+    // 2. RST_STREAM AFTER response headers -> fails fast immediately with NO duplicate retry
+    mode = "rst_after_headers";
+    const beforeAfterHeaders = receivedStreams;
+    const start2 = Date.now();
+    const res2 = await client.send({
+      deviceToken: "e".repeat(64),
+      pushType: "alert",
+      priority: 10,
+      collapseId: "koto-rr-rst-2",
+      payload: { aps: { alert: "rst-after-headers" } },
+    });
+    const elapsed2 = Date.now() - start2;
+    expect(res2.ok).toBe(false);
+    expect(res2.status).toBe(0);
+    expect(res2.networkError).toBeDefined();
+    expect(res2.networkError).not.toBe("apns_request_timeout");
+    expect(elapsed2).toBeLessThan(2_000);
+    expect(receivedStreams - beforeAfterHeaders).toBe(1);
   });
 });
