@@ -194,17 +194,22 @@ import {
 import {
   authorizationLevelSchema,
   daemonDiscoveryInfoSchema,
+  daemonManagedBySchema,
   machineConfigGetResultSchema,
   machineConfigUpdateParamsSchema,
   machineConfigUpdateResultSchema,
   machineConfigViewSchema,
   machineDirectorySnapshotSchema,
+  machineEnrollParamsSchema,
+  machineEnrollResultSchema,
   machineEphemeralEventTypeSchema,
   machineEventTypeSchema,
   machineMetricsSnapshotSchema,
   machineMetricsSubscribeParamsSchema,
   machineMetricsSubscribeResultSchema,
   machineMetricsUnsubscribeResultSchema,
+  machineShutdownParamsSchema,
+  machineShutdownResultSchema,
   machineStateSchema,
   machineStatusChangedPayloadSchema,
   machineStatusResultSchema,
@@ -433,7 +438,12 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(projectSchema, { id: "Project" });
   registry.add(machineDirectorySnapshotSchema, { id: "MachineDirectorySnapshot" });
   registry.add(resyncRequiredPayloadSchema, { id: "ResyncRequiredPayload" });
+  registry.add(daemonManagedBySchema, { id: "DaemonManagedBy" });
   registry.add(daemonDiscoveryInfoSchema, { id: "DaemonDiscoveryInfo" });
+  registry.add(machineEnrollParamsSchema, { id: "MachineEnrollParams" });
+  registry.add(machineEnrollResultSchema, { id: "MachineEnrollResult" });
+  registry.add(machineShutdownParamsSchema, { id: "MachineShutdownParams" });
+  registry.add(machineShutdownResultSchema, { id: "MachineShutdownResult" });
   registry.add(projectRegisteredPayloadSchema, { id: "ProjectRegisteredPayload" });
   registry.add(projectUpdatedPayloadSchema, { id: "ProjectUpdatedPayload" });
   registry.add(projectRemovedPayloadSchema, { id: "ProjectRemovedPayload" });

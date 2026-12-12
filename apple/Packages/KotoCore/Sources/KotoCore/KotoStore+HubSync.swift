@@ -110,6 +110,38 @@ extension KotoStore {
         )
     }
 
+    /// One-click local Machine enrollment with the currently paired Hub over local loopback RPC (no terminal needed).
+    @discardableResult
+    public func enrollLocalMachineWithActiveHub(
+        deviceName: String? = nil,
+        force: Bool = true
+    ) async throws -> KotoMachineEnrollResult {
+        let issued = try await issueMachineEnrollCode(label: deviceName)
+        let localRouter = try requireWritableRouter()
+        return try await localRouter.enrollLocalMachine(
+            KotoMachineEnrollParams(
+                enrollUri: issued.enrollUri,
+                deviceName: deviceName,
+                force: force
+            )
+        )
+    }
+
+    /// Requests the local `koto-machine` daemon to perform a graceful drain (up to 60s) and exit.
+    @discardableResult
+    public func requestLocalMachineShutdown(
+        reason: String = "client_managed_stop",
+        drainTimeoutMs: Int? = nil
+    ) async throws -> KotoMachineShutdownResult {
+        let localRouter = try requireWritableRouter()
+        return try await localRouter.requestLocalMachineShutdown(
+            KotoMachineShutdownParams(
+                reason: reason,
+                drainTimeoutMs: drainTimeoutMs
+            )
+        )
+    }
+
     // MARK: - Hub Cross-Machine Read-Only & Deep-Read RPCs
 
     public func searchHubContext(

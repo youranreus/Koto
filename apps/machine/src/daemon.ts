@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import {
   type DaemonDiscoveryInfo,
+  type DaemonManagedBy,
   daemonDiscoveryInfoSchema,
   type EphemeralFrame,
   type EventFrame,
@@ -20,9 +21,13 @@ import {
   machineConfigGetResultSchema,
   machineConfigUpdateResultSchema,
   machineDirectorySnapshotSchema,
+  machineEnrollParamsSchema,
+  machineEnrollResultSchema,
   machineMetricsSubscribeParamsSchema,
   machinePolicyUpdateParamsSchema,
   machinePolicyUpdateResultSchema,
+  machineShutdownParamsSchema,
+  machineShutdownResultSchema,
   machineStateSchema,
   machineStatusResultSchema,
   machineSubscribeAckResultSchema,
@@ -135,7 +140,11 @@ import {
 } from "./harness/claude-adapter.ts";
 import { CodexHarnessAdapter, type CodexHarnessAdapterOptions } from "./harness/codex-adapter.ts";
 import { MachineHubAttachmentBridge } from "./hub-attachment-bridge.ts";
-import { loadHubCredentials } from "./hub-credentials.ts";
+import {
+  enrollMachineWithHub,
+  loadHubCredentials,
+  type MachineHubCredentials,
+} from "./hub-credentials.ts";
 import { MachineHubSyncClient } from "./hub-sync-client.ts";
 import { SingleInstanceLock } from "./instance-lock.ts";
 import { MachineMetricsMonitor } from "./metrics-monitor.ts";
@@ -218,6 +227,10 @@ export interface MachineDaemonOptions {
     request: Parameters<HarnessPermissionHandler>[0],
   ) => ReturnType<HarnessPermissionHandler>;
   readonly version?: string;
+  readonly managedBy?: DaemonManagedBy;
+  readonly executablePath?: string;
+  readonly enrollFetchFn?: typeof fetch;
+  readonly onShutdownRequested?: (reason: string) => void;
   readonly watchdogIntervalMs?: number;
   readonly onDrainTimeout?: (pendingTurnIds: readonly string[]) => Promise<void> | void;
   readonly autoConnectHub?: boolean;
@@ -1087,6 +1100,11 @@ export class MachineDaemon {
         epochId: this.store.getEpochId(),
         protocolVersion: PROTOCOL_VERSION,
         startedAt: this.startedAt,
+        managedBy: this.options.managedBy ?? "cli",
+        ...(this.options.executablePath !== undefined
+          ? { executablePath: this.options.executablePath }
+          : {}),
+        version: this.version,
       });
 
       writeFileAtomic(this.paths.daemonJsonPath, `${JSON.stringify(discovery, null, 2)}\n`, {
@@ -1100,57 +1118,8 @@ export class MachineDaemon {
       if (this.options.autoConnectHub !== false) {
         try {
           const hubCreds = loadHubCredentials(this.paths.hubCredentialsPath);
-          if (hubCreds !== null && this.store !== null) {
-            this.hubAttachmentBridge = new MachineHubAttachmentBridge({
-              credentials: hubCreds,
-              store: this.store,
-              storageDir: this.paths.tmpAttachmentsDir,
-              isHubConnected: () => this.hubSyncClient?.isSynced ?? false,
-              ...(this.options.attachmentMaxFileBytes !== undefined
-                ? { maxFileBytes: this.options.attachmentMaxFileBytes }
-                : {}),
-              ...(this.options.attachmentTtlMs !== undefined
-                ? { ttlMs: this.options.attachmentTtlMs }
-                : {}),
-              ...(this.options.hubAttachmentBackupYieldMs !== undefined
-                ? { backupYieldMs: this.options.hubAttachmentBackupYieldMs }
-                : {}),
-              ...(this.options.hubAttachmentBackupRetryDelayMs !== undefined
-                ? { backupRetryDelayMs: this.options.hubAttachmentBackupRetryDelayMs }
-                : {}),
-              ...(this.options.attachmentNow !== undefined
-                ? { now: this.options.attachmentNow }
-                : {}),
-              ...(this.options.hubAttachmentFetchFn !== undefined
-                ? { fetchFn: this.options.hubAttachmentFetchFn }
-                : {}),
-              diskSpaceCheck,
-            });
-            this.attachmentManager?.setHubBridge(this.hubAttachmentBridge);
-
-            this.hubSyncClient = new MachineHubSyncClient({
-              credentials: hubCreds,
-              store: this.store,
-              capabilities: [...MACHINE_DAEMON_CAPABILITIES],
-              getMachineState: () => this.getMachineState(),
-              attachRemoteConnection: (conn) => this.attachConnection(conn),
-              onSynced: () => {
-                this.hubAttachmentBridge?.notifyHubConnected();
-              },
-              ...(this.options.hubBackoff !== undefined
-                ? { backoff: this.options.hubBackoff }
-                : {}),
-              ...(this.options.hubBackfillYieldMs !== undefined
-                ? { backfillYieldMs: this.options.hubBackfillYieldMs }
-                : {}),
-              ...(this.options.hubBackfillMaxBatchEvents !== undefined
-                ? { backfillMaxBatchEvents: this.options.hubBackfillMaxBatchEvents }
-                : {}),
-              ...(this.options.hubBackfillMaxBatchBytes !== undefined
-                ? { backfillMaxBatchBytes: this.options.hubBackfillMaxBatchBytes }
-                : {}),
-            });
-            this.hubSyncClient.start();
+          if (hubCreds !== null) {
+            await this.connectHubFromCredentials(hubCreds);
           }
         } catch {
           // Do not block local loopback ADE startup if hub-credentials.json is unreadable
@@ -1165,6 +1134,75 @@ export class MachineDaemon {
       await this.cleanupResources();
       throw err;
     }
+  }
+
+  private async connectHubFromCredentials(hubCreds: MachineHubCredentials): Promise<void> {
+    if (this.store === null) {
+      return;
+    }
+
+    if (this.hubSyncClient !== null) {
+      const prevSync = this.hubSyncClient;
+      this.hubSyncClient = null;
+      try {
+        await prevSync.close();
+      } catch {
+        // ignore previous hub connection close errors
+      }
+    }
+    if (this.hubAttachmentBridge !== null) {
+      this.hubAttachmentBridge.stop();
+      this.hubAttachmentBridge = null;
+      this.attachmentManager?.setHubBridge(null);
+    }
+
+    const diskSpaceCheck = this.getDiskSpaceCheckOptions();
+    this.hubAttachmentBridge = new MachineHubAttachmentBridge({
+      credentials: hubCreds,
+      store: this.store,
+      storageDir: this.paths.tmpAttachmentsDir,
+      isHubConnected: () => this.hubSyncClient?.isSynced ?? false,
+      ...(this.options.attachmentMaxFileBytes !== undefined
+        ? { maxFileBytes: this.options.attachmentMaxFileBytes }
+        : {}),
+      ...(this.options.attachmentTtlMs !== undefined
+        ? { ttlMs: this.options.attachmentTtlMs }
+        : {}),
+      ...(this.options.hubAttachmentBackupYieldMs !== undefined
+        ? { backupYieldMs: this.options.hubAttachmentBackupYieldMs }
+        : {}),
+      ...(this.options.hubAttachmentBackupRetryDelayMs !== undefined
+        ? { backupRetryDelayMs: this.options.hubAttachmentBackupRetryDelayMs }
+        : {}),
+      ...(this.options.attachmentNow !== undefined ? { now: this.options.attachmentNow } : {}),
+      ...(this.options.hubAttachmentFetchFn !== undefined
+        ? { fetchFn: this.options.hubAttachmentFetchFn }
+        : {}),
+      diskSpaceCheck,
+    });
+    this.attachmentManager?.setHubBridge(this.hubAttachmentBridge);
+
+    this.hubSyncClient = new MachineHubSyncClient({
+      credentials: hubCreds,
+      store: this.store,
+      capabilities: [...MACHINE_DAEMON_CAPABILITIES],
+      getMachineState: () => this.getMachineState(),
+      attachRemoteConnection: (conn) => this.attachConnection(conn),
+      onSynced: () => {
+        this.hubAttachmentBridge?.notifyHubConnected();
+      },
+      ...(this.options.hubBackoff !== undefined ? { backoff: this.options.hubBackoff } : {}),
+      ...(this.options.hubBackfillYieldMs !== undefined
+        ? { backfillYieldMs: this.options.hubBackfillYieldMs }
+        : {}),
+      ...(this.options.hubBackfillMaxBatchEvents !== undefined
+        ? { backfillMaxBatchEvents: this.options.hubBackfillMaxBatchEvents }
+        : {}),
+      ...(this.options.hubBackfillMaxBatchBytes !== undefined
+        ? { backfillMaxBatchBytes: this.options.hubBackfillMaxBatchBytes }
+        : {}),
+    });
+    this.hubSyncClient.start();
   }
 
   /**
@@ -1429,6 +1467,74 @@ export class MachineDaemon {
         case "machine.status": {
           return machineStatusResultSchema.parse({
             machine: this.getMachineState(),
+          }) as unknown as JsonObject;
+        }
+
+        case "machine.enroll": {
+          this.assertAcceptingMutations();
+          if (!connection.isLocal) {
+            throw new KotoTransportError(
+              createKotoError(
+                "forbidden",
+                "Machine enrollment is only permitted over local loopback connections",
+                false,
+              ),
+            );
+          }
+          const params = machineEnrollParamsSchema.parse(req.params ?? {});
+          const enrolled = await enrollMachineWithHub({
+            enrollUri: params.enrollUri,
+            paths: this.paths,
+            ...(params.deviceName !== undefined ? { deviceName: params.deviceName } : {}),
+            ...(params.force !== undefined ? { force: params.force } : {}),
+            ...(this.options.enrollFetchFn !== undefined
+              ? { fetchFn: this.options.enrollFetchFn }
+              : {}),
+            diskSpaceCheck: this.getDiskSpaceCheckOptions(),
+          });
+          if (this.options.autoConnectHub !== false) {
+            const hubCreds = loadHubCredentials(this.paths.hubCredentialsPath);
+            if (hubCreds !== null) {
+              await this.connectHubFromCredentials(hubCreds);
+            }
+          }
+          return machineEnrollResultSchema.parse({
+            machineId: enrolled.machineId,
+            deviceName: enrolled.deviceName,
+            hubId: enrolled.hubId,
+            hubUrl: enrolled.hubUrl,
+            wsUrl: enrolled.wsUrl,
+            epochId: enrolled.epochId,
+            enrolledAt: enrolled.enrolledAt,
+          }) as unknown as JsonObject;
+        }
+
+        case "machine.shutdown": {
+          if (!connection.isLocal) {
+            throw new KotoTransportError(
+              createKotoError(
+                "forbidden",
+                "Machine shutdown is only permitted over local loopback connections",
+                false,
+              ),
+            );
+          }
+          const params = machineShutdownParamsSchema.parse(req.params ?? {});
+          const activeTurnCount = this.activeTurns.size;
+          const reason = params.reason ?? "rpc_shutdown";
+          const timer = setTimeout(() => {
+            this.options.onShutdownRequested?.(reason);
+            void this.shutdown({
+              reason,
+              ...(params.drainTimeoutMs !== undefined
+                ? { drainTimeoutMs: params.drainTimeoutMs }
+                : {}),
+            });
+          }, 10);
+          timer.unref();
+          return machineShutdownResultSchema.parse({
+            accepted: true,
+            activeTurnCount,
           }) as unknown as JsonObject;
         }
 

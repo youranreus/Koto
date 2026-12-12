@@ -274,13 +274,23 @@ export async function runMachineCli(
 
       const port = readIntFlag(portRaw, "port");
       const drainTimeoutMs = readIntFlag(drainTimeoutRaw, "drain-timeout-ms");
+      const managedBy = env.KOTO_MACHINE_MANAGED_BY === "app" ? "app" : "cli";
+      const executablePath = readStringFlag(env.KOTO_MACHINE_EXECUTABLE_PATH) ?? process.argv[1];
+      const version = readStringFlag(env.KOTO_MACHINE_VERSION);
 
+      let resolveExitFromRpc: ((code: number) => void) | null = null;
       const daemon = new MachineDaemon({
         ...(baseDir !== undefined ? { baseDir } : {}),
         ...(port !== undefined ? { port } : {}),
         ...(drainTimeoutMs !== undefined ? { drainTimeoutMs } : {}),
         ...(skipShellRefresh ? { shellCapturer: async () => ({}) } : {}),
         autoProbeHarnessesOnStart: !skipHarnessProbe,
+        managedBy,
+        ...(executablePath !== undefined ? { executablePath } : {}),
+        ...(version !== undefined ? { version } : {}),
+        onShutdownRequested: () => {
+          resolveExitFromRpc?.(0);
+        },
       });
 
       const discovery = await daemon.start();
@@ -288,6 +298,21 @@ export async function runMachineCli(
 
       return await new Promise<number>((resolveExit) => {
         let exiting = false;
+        const finish = (code: number): void => {
+          if (exiting) {
+            return;
+          }
+          exiting = true;
+          process.off("SIGTERM", onTerm);
+          process.off("SIGINT", onInt);
+          resolveExit(code);
+        };
+        resolveExitFromRpc = (code: number) => {
+          void daemon
+            .shutdown({ reason: "rpc_shutdown" })
+            .then(() => finish(code))
+            .catch(() => finish(1));
+        };
         const handleSignal = (signal: NodeJS.Signals): void => {
           if (exiting) {
             return;

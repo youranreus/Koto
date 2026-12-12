@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>dev.koto.machine.service</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__KOTO_BIN__</string>
+    <string>serve</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>KOTO_HOME</key>
+    <string>__KOTO_HOME__</string>
+    <key>KOTO_MACHINE_MANAGED_BY</key>
+    <string>cli</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+    <key>Crashed</key>
+    <true/>
+  </dict>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+  <key>ThrottleInterval</key>
+  <integer>5</integer>
+  <key>ExitTimeOut</key>
+  <integer>90</integer>
+  <key>StandardOutPath</key>
+  <string>__KOTO_HOME__/logs/koto-machine.stdout.log</string>
+  <key>StandardErrorPath</key>
+  <string>__KOTO_HOME__/logs/koto-machine.stderr.log</string>
+</dict>
+</plist>

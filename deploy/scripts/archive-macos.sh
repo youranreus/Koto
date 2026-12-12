@@ -26,12 +26,15 @@ CONFIGURATION="${KOTO_BUILD_CONFIGURATION:-Release}"
 DERIVED_DATA="${KOTO_DERIVED_DATA:-${REPO_ROOT}/apple/DerivedData}"
 ENTITLEMENTS_FILE="${REPO_ROOT}/apple/Apps/KotoMac/KotoMac.entitlements"
 EXPORT_TEMPLATE="${REPO_ROOT}/deploy/apple/ExportOptions-macOS-DeveloperID.plist.template"
+MACHINE_PLIST_TEMPLATE="${REPO_ROOT}/deploy/apple/dev.koto.machine.plist.template"
+NODE_ENTITLEMENTS_FILE="${REPO_ROOT}/deploy/apple/NodeRuntime.entitlements"
 
 DRY_RUN=0
 KEEP_ARTIFACTS=0
 CREATE_DMG=0
 SKIP_NOTARIZE=0
 OUTPUT_DIR=""
+MACHINE_PAYLOAD_DIR=""
 
 usage() {
   cat <<'EOF'
@@ -46,6 +49,11 @@ Options:
   --keep-artifacts      Preserve temporary directory in --dry-run mode.
   --create-dmg          Also package a distributable .dmg (KotoMac.app + /Applications symlink)
                         alongside the notarized .zip.
+  --machine-payload-dir <dir>
+                        Inject a prebuilt self-contained koto-machine + Node 26 payload
+                        (built by deploy/scripts/build-machine-payload.sh) into
+                        KotoMac.app/Contents/Resources/koto-machine/ and register
+                        Contents/Library/LaunchAgents/dev.koto.machine.plist.
   --skip-notarize       Export & codesign-verify without submitting to xcrun notarytool.
   -h, --help            Show this help message.
 EOF
@@ -73,6 +81,15 @@ while [[ "$#" -gt 0 ]]; do
     --create-dmg)
       CREATE_DMG=1
       shift
+      ;;
+    --machine-payload-dir)
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "ERROR: --machine-payload-dir requires a non-empty directory argument" >&2
+        usage >&2
+        exit 2
+      fi
+      MACHINE_PAYLOAD_DIR="$2"
+      shift 2
       ;;
     --skip-notarize)
       SKIP_NOTARIZE=1
@@ -245,6 +262,60 @@ verify_archive_bundle() {
   echo "Verified KotoMac.app: id=${bundle_id}, version=${version}, scheme=${url_scheme}://, icon=${icon_file}"
 }
 
+inject_machine_payload() {
+  local app_path="$1"
+  if [[ -z "${MACHINE_PAYLOAD_DIR}" ]]; then
+    return 0
+  fi
+  if [[ ! -d "${MACHINE_PAYLOAD_DIR}" ]]; then
+    echo "ERROR: --machine-payload-dir does not exist: ${MACHINE_PAYLOAD_DIR}" >&2
+    exit 1
+  fi
+  if [[ ! -x "${MACHINE_PAYLOAD_DIR}/bin/node" || ! -x "${MACHINE_PAYLOAD_DIR}/koto-machine-launcher" ]]; then
+    echo "ERROR: Invalid machine payload at ${MACHINE_PAYLOAD_DIR}: missing bin/node or koto-machine-launcher" >&2
+    exit 1
+  fi
+
+  local helper_dest="${app_path}/Contents/Resources/koto-machine"
+  local plist_dest="${app_path}/Contents/Library/LaunchAgents/dev.koto.machine.plist"
+  echo "=== Injecting self-contained koto-machine payload into ${app_path} ==="
+  rm -rf "${helper_dest}"
+  mkdir -p "${app_path}/Contents/Resources" "${app_path}/Contents/Library/LaunchAgents"
+  ditto "${MACHINE_PAYLOAD_DIR}" "${helper_dest}"
+  cp "${MACHINE_PLIST_TEMPLATE}" "${plist_dest}"
+  plutil -lint "${plist_dest}" >/dev/null
+  plutil -lint "${NODE_ENTITLEMENTS_FILE}" >/dev/null
+  echo "Injected embedded koto-machine helper + SMAppService LaunchAgent plist."
+}
+
+sign_embedded_machine_payload() {
+  local app_path="$1"
+  local identity="$2"
+  local helper_root="${app_path}/Contents/Resources/koto-machine"
+  if [[ ! -d "${helper_root}" ]]; then
+    return 0
+  fi
+
+  echo "=== Bottom-up Hardened Runtime signing of embedded koto-machine payload ==="
+  while IFS= read -r -d '' bin_file; do
+    codesign --force --sign "${identity}" --timestamp --options=runtime "${bin_file}"
+  done < <(find "${helper_root}" -type f \( -name "*.node" -o -name "*.dylib" -o -name "*.so" \) -print0)
+
+  codesign --force --sign "${identity}" --timestamp --options=runtime \
+    --entitlements "${NODE_ENTITLEMENTS_FILE}" \
+    "${helper_root}/bin/node"
+
+  codesign --force --sign "${identity}" --timestamp --options=runtime \
+    "${helper_root}/bin/koto-machine"
+  codesign --force --sign "${identity}" --timestamp --options=runtime \
+    "${helper_root}/koto-machine-launcher"
+
+  # Re-seal outer KotoMac.app after injecting & signing embedded helpers
+  codesign --force --sign "${identity}" --timestamp --options=runtime \
+    --entitlements "${ENTITLEMENTS_FILE}" \
+    "${app_path}"
+}
+
 verify_macos_entitlements_and_settings
 
 if [[ "${DRY_RUN}" -eq 1 ]]; then
@@ -264,6 +335,7 @@ if [[ "${DRY_RUN}" -eq 1 ]]; then
     archive
 
   verify_archive_bundle
+  inject_machine_payload "${ARCHIVE_PATH}/Products/Applications/KotoMac.app"
   echo "=== [DRY RUN] KotoMac archive & delivery configuration verified cleanly ==="
   exit 0
 fi
@@ -313,6 +385,9 @@ if [[ ! -d "${EXPORTED_APP}" ]]; then
   echo "ERROR: Exported KotoMac.app missing at ${EXPORTED_APP}" >&2
   exit 1
 fi
+
+inject_machine_payload "${EXPORTED_APP}"
+sign_embedded_machine_payload "${EXPORTED_APP}" "${SIGNING_IDENTITY}"
 
 echo "=== Verifying Hardened Runtime code signature ==="
 codesign --verify --deep --strict --verbose=2 "${EXPORTED_APP}"

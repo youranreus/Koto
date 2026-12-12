@@ -5,7 +5,7 @@
 
 ## 1. 安全与工程前提
 
-- **零 Node.js 依赖**：所有 Apple 构建、测试与归档脚本均在 `PATH="/usr/bin:/bin:/usr/sbin:/sbin"` 下运行，不依赖 Node/pnpm。
+- **Apple 日常构建零 Node.js 依赖，Release 阶段支持注入预构建 `koto-machine` 载荷**：所有日常 Xcode 编译、`swift test` 与无签名干跑脚本均在 `PATH="/usr/bin:/bin:/usr/sbin:/sbin"` 下运行，不依赖 Node/pnpm（Debug 构建默认回退连接外部 `~/.koto/userdata/daemon.json`）；仅在打 macOS 正式 Release 分发包时，通过预先构建的 `koto-machine` + 私有 Node.js 26 载荷目录注入 `KotoMac.app/Contents/Resources/koto-machine/` 与 `Contents/Library/LaunchAgents/dev.koto.machine.plist`，并随主包统一完成 Hardened Runtime 深度签名与公证。
 - **严禁提交证书或私钥**：Apple Developer Team ID、Developer ID 签名身份、`notarytool` 凭证与 App Store Connect API Key（`.p8`）均仅在发布时通过环境变量或本机 Keychain 注入。
 - **版本基线**：`MARKETING_VERSION = 1.0.0`，最低部署目标锁定 `macOS 26.0` / `iOS 26.0`（零 `#available` 历史兼容分支）。
 
@@ -13,7 +13,7 @@
 
 | 目标端 | Bundle ID | 权限配置（Entitlements） | 关键 `Info.plist` 元数据 |
 |---|---|---|---|
-| `KotoMac` | `dev.koto.mac` | [`apple/Apps/KotoMac/KotoMac.entitlements`](../../apple/Apps/KotoMac/KotoMac.entitlements)：显式 `com.apple.security.app-sandbox = false`（保障读取 `~/.koto/userdata/daemon.json` 本机回环与唤起外部编辑器/终端）+ `ENABLE_HARDENED_RUNTIME = YES` | `koto://` URL Scheme（`dev.koto.mac.url`）、`LSApplicationCategoryType = public.app-category.developer-tools`、`AppIcon` |
+| `KotoMac` | `dev.koto.mac` | [`apple/Apps/KotoMac/KotoMac.entitlements`](../../apple/Apps/KotoMac/KotoMac.entitlements)：显式 `com.apple.security.app-sandbox = false`（保障读取 `~/.koto/userdata/daemon.json` 本机回环、通过 `SMAppService.agent` 托管内嵌 `koto-machine` 与唤起外部编辑器/终端）+ `ENABLE_HARDENED_RUNTIME = YES` | `koto://` URL Scheme（`dev.koto.mac.url`）、`LSApplicationCategoryType = public.app-category.developer-tools`、`AppIcon`、Release 载荷 `Contents/Library/LaunchAgents/dev.koto.machine.plist` |
 | `KotoIOS` | `dev.koto.ios` | Debug：[`KotoIOS.entitlements`](../../apple/Apps/KotoIOS/KotoIOS.entitlements)（`aps-environment = development`）<br>Release / TestFlight：[`KotoIOS.Release.entitlements`](../../apple/Apps/KotoIOS/KotoIOS.Release.entitlements)（`aps-environment = production`） | `koto://` URL Scheme（`dev.koto.ios.url`）、`UIBackgroundModes = [remote-notification]`、`NSCameraUsageDescription`、`ITSAppUsesNonExemptEncryption = false`、`AppIcon` |
 
 ## 3. 无证书本地 / CI 归档干跑验证（Dry Run）
@@ -54,7 +54,7 @@ bash deploy/scripts/archive-macos.sh --output-dir ./dist/macos --create-dmg
 
 脚本自动完成：
 1. 通过 `python3` `plistlib` 从 [`deploy/apple/ExportOptions-macOS-DeveloperID.plist.template`](../../deploy/apple/ExportOptions-macOS-DeveloperID.plist.template) 安全渲染导出配置（`manual` 模式注入 `DEVELOPER_ID_APPLICATION`，`automatic` 模式自动省略 `signingCertificate`）并用 `plutil -lint` 校验；
-2. 以 `Release` + `ENABLE_HARDENED_RUNTIME=YES` + `CODE_SIGN_STYLE=Manual|Automatic` + `--timestamp --options=runtime` 执行 `xcodebuild archive` 与 `-exportArchive`；
+2. 以 `Release` + `ENABLE_HARDENED_RUNTIME=YES` + `CODE_SIGN_STYLE=Manual|Automatic` + `--timestamp --options=runtime` 执行 `xcodebuild archive` 与 `-exportArchive`；若传入预构建 `koto-machine` + 私有 Node.js 26 载荷，则注入 `KotoMac.app/Contents/Resources/koto-machine/` 与 `Contents/Library/LaunchAgents/dev.koto.machine.plist`，按自底向上顺序对内嵌 Node 二进制、原生 `.node` 模块及外层 `KotoMac.app` 补齐 Hardened Runtime 签名（Node 运行时需附带 JIT / 未签名可执行内存最小必要 entitlement）；
 3. 执行 `codesign --verify --deep --strict --verbose=2` 校验签名与 Hardened Runtime；
 4. 使用 `xcrun notarytool submit --wait` 提交公证，使用 `xcrun stapler staple` 装订公证票据，并在装订后执行 `spctl --assess --type execute --verbose=4` 校验 Gatekeeper 放行；
 5. 输出可直接分发的 `KotoMac-1.0.0.zip`（以及可选已公证 `KotoMac-1.0.0.dmg`，内含 `KotoMac.app` 与 `/Applications` 拖拽软链）。

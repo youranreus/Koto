@@ -639,6 +639,37 @@ public enum KotoCodingSessionStatus: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoDaemonManagedBy: Codable, Sendable, Equatable {
+    case app
+    case cli
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "app":
+            self = .app
+        case "cli":
+            self = .cli
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .app:
+            try container.encode("app")
+        case .cli:
+            try container.encode("cli")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoDeviceStatus: Codable, Sendable, Equatable {
     case active
     case revoked
@@ -3874,6 +3905,9 @@ public struct KotoDaemonDiscoveryInfo: Codable, Sendable, Equatable {
     public let epochId: String
     public let protocolVersion: Int
     public let startedAt: String
+    public let managedBy: KotoDaemonManagedBy?
+    public let executablePath: String?
+    public let version: String?
 
     public init(
         ownerId: String,
@@ -3885,7 +3919,10 @@ public struct KotoDaemonDiscoveryInfo: Codable, Sendable, Equatable {
         loopbackToken: String,
         epochId: String,
         protocolVersion: Int = KotoProtocolMetadata.protocolVersion,
-        startedAt: String
+        startedAt: String,
+        managedBy: KotoDaemonManagedBy? = nil,
+        executablePath: String? = nil,
+        version: String? = nil
     ) {
         self.ownerId = ownerId
         self.machineId = machineId
@@ -3897,6 +3934,9 @@ public struct KotoDaemonDiscoveryInfo: Codable, Sendable, Equatable {
         self.epochId = epochId
         self.protocolVersion = protocolVersion
         self.startedAt = startedAt
+        self.managedBy = managedBy
+        self.executablePath = executablePath
+        self.version = version
     }
 }
 
@@ -6336,6 +6376,50 @@ public struct KotoMachineDirectorySnapshot: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoMachineEnrollParams: Codable, Sendable, Equatable {
+    public let enrollUri: String
+    public let deviceName: String?
+    public let force: Bool?
+
+    public init(
+        enrollUri: String,
+        deviceName: String? = nil,
+        force: Bool? = nil
+    ) {
+        self.enrollUri = enrollUri
+        self.deviceName = deviceName
+        self.force = force
+    }
+}
+
+public struct KotoMachineEnrollResult: Codable, Sendable, Equatable {
+    public let machineId: String
+    public let deviceName: String
+    public let hubId: String
+    public let hubUrl: String
+    public let wsUrl: String
+    public let epochId: String
+    public let enrolledAt: String
+
+    public init(
+        machineId: String,
+        deviceName: String,
+        hubId: String,
+        hubUrl: String,
+        wsUrl: String,
+        epochId: String,
+        enrolledAt: String
+    ) {
+        self.machineId = machineId
+        self.deviceName = deviceName
+        self.hubId = hubId
+        self.hubUrl = hubUrl
+        self.wsUrl = wsUrl
+        self.epochId = epochId
+        self.enrolledAt = enrolledAt
+    }
+}
+
 public struct KotoMachineMetricsSnapshot: Codable, Sendable, Equatable {
     public let machineId: String
     public let cpuUsagePercent: Double
@@ -6465,6 +6549,32 @@ public struct KotoMachinePolicyUpdateResult: Codable, Sendable, Equatable {
         self.machine = machine
         self.epochId = epochId
         self.seq = seq
+    }
+}
+
+public struct KotoMachineShutdownParams: Codable, Sendable, Equatable {
+    public let reason: String?
+    public let drainTimeoutMs: Int?
+
+    public init(
+        reason: String? = nil,
+        drainTimeoutMs: Int? = nil
+    ) {
+        self.reason = reason
+        self.drainTimeoutMs = drainTimeoutMs
+    }
+}
+
+public struct KotoMachineShutdownResult: Codable, Sendable, Equatable {
+    public let accepted: Bool
+    public let activeTurnCount: Int
+
+    public init(
+        accepted: Bool,
+        activeTurnCount: Int
+    ) {
+        self.accepted = accepted
+        self.activeTurnCount = activeTurnCount
     }
 }
 

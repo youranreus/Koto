@@ -1403,6 +1403,10 @@ struct KotoSettingsModalView: View {
 
     private var generalTabContent: some View {
         VStack(alignment: .leading, spacing: 14) {
+            sectionHeader("本机 Machine 后台服务")
+
+            localMachineServiceSettingsCard
+
             sectionHeader("本机偏好")
 
             KotoSettingsCard {
@@ -1602,6 +1606,244 @@ struct KotoSettingsModalView: View {
                         .padding(.vertical, 10)
                 }
             }
+        }
+        .alert("确认重置本机 Machine 数据？", isPresented: $model.isResetLocalMachineDataConfirmPresented) {
+            Button("取消", role: .cancel) {}
+            Button("停止服务并清空数据", role: .destructive) {
+                model.resetLocalMachineData()
+            }
+        } message: {
+            Text("该操作将停止本机 koto-machine 后台服务并删除 \(model.localMachineSnapshot.userdataDirectoryPath) 中的本地数据库、配置与 Hub 配对凭证，且不可恢复。")
+        }
+    }
+
+    private var localMachineServiceSettingsCard: some View {
+        let snapshot = model.localMachineSnapshot
+        return KotoSettingsCard {
+            VStack(alignment: .leading, spacing: 0) {
+                // Row 1: Enable / Disable Local Machine (Client-Only Mode toggle)
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("启用本机 Machine（后台常驻）")
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                            Text(localMachineStatusBadgeText(snapshot.state))
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(localMachineStatusBadgeColor(snapshot.state))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(localMachineStatusBadgeColor(snapshot.state).opacity(0.12))
+                                .clipShape(Capsule())
+                        }
+                        Text(localMachineStatusSubtitle(snapshot.state))
+                            .font(.system(size: 11))
+                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    Toggle(
+                        "",
+                        isOn: Binding(
+                            get: { snapshot.preferenceEnabled },
+                            set: { model.setLocalMachineEnabled($0) }
+                        )
+                    )
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .labelsHidden()
+                    .disabled(model.isUpdatingLocalMachineService)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+
+                // Contextual action row: External CLI takeover / System Settings approval / One-click Hub enroll
+                if snapshot.state.isExternalCLI
+                    || snapshot.state == .requiresApproval
+                    || (snapshot.state.isLocalMachineAvailable && model.store.isHubConnected) {
+                    settingsHairline
+
+                    HStack(spacing: 8) {
+                        if snapshot.state.isExternalCLI && snapshot.hasEmbeddedPayload {
+                            Button("一键切换为 App 托管") {
+                                model.takeOverExternalCLILocalMachine()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(model.isUpdatingLocalMachineService)
+                        }
+
+                        if snapshot.state == .requiresApproval {
+                            Button("打开系统设置 → 登录项与扩展") {
+                                model.openSystemSettingsLoginItems()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        }
+
+                        if snapshot.state.isLocalMachineAvailable && model.store.isHubConnected {
+                            Button(model.isEnrollingLocalMachine ? "正在配对本机…" : "一键配对当前 Hub") {
+                                model.enrollLocalMachineWithActiveHub()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(model.isEnrollingLocalMachine)
+                        }
+
+                        Spacer(minLength: 0)
+
+                        Button("刷新状态") {
+                            model.refreshLocalMachineServiceStatus()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                        .kotoPointerCursor()
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9.5)
+                }
+
+                // Optional CLI symlink row when embedded payload is present
+                if snapshot.hasEmbeddedPayload {
+                    settingsHairline
+
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("命令行工具软链（koto-machine）")
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                            Text(snapshot.cliSymlinkPath)
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                        }
+
+                        Spacer(minLength: 8)
+
+                        Button(snapshot.cliSymlinkInstalled ? "移除软链" : "安装到 ~/.local/bin") {
+                            model.toggleCLISymlink()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+
+                settingsHairline
+
+                // Optional menu bar status icon toggle
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("在菜单栏显示后台状态图标")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                        Text("默认关闭；Cmd+Q 退出 KotoMac 时本机 Machine 仍会在后台常驻")
+                            .font(.system(size: 11))
+                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    Toggle(
+                        "",
+                        isOn: Binding(
+                            get: { model.showMenuBarStatusItem },
+                            set: { model.setShowMenuBarStatusItem($0) }
+                        )
+                    )
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .labelsHidden()
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+
+                settingsHairline
+
+                // Explicit dangerous action: Reset ~/.koto/userdata/
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("重置本机 Machine 数据")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                        Text("关闭开关或卸载 App 默认保留 ~/.koto/userdata/；仅在此处可手动清空")
+                            .font(.system(size: 11))
+                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    Button("重置本机数据…", role: .destructive) {
+                        model.isResetLocalMachineDataConfirmPresented = true
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(model.isUpdatingLocalMachineService)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+            }
+        }
+    }
+
+    private func localMachineStatusBadgeText(_ state: LocalMachineServiceState) -> String {
+        switch state {
+        case .appManagedRunning(let version):
+            return version.map { "App 托管 · v\($0)" } ?? "App 托管运行中"
+        case .externalCLI(let version, _):
+            return version.map { "外部 CLI 托管 · v\($0)" } ?? "外部 CLI 托管"
+        case .appManagedStarting:
+            return "启动中"
+        case .requiresApproval:
+            return "需系统批准"
+        case .needsMoveToApplications:
+            return "需移入应用程序"
+        case .disabled:
+            return "纯远程 Client"
+        case .unavailableInDevelopmentBuild:
+            return "开发回退模式"
+        case .draining(let turns):
+            return "排空中（\(turns) 回合）"
+        case .error:
+            return "异常"
+        }
+    }
+
+    private func localMachineStatusBadgeColor(_ state: LocalMachineServiceState) -> Color {
+        switch state {
+        case .appManagedRunning, .externalCLI:
+            return KotoDesignTokens.Colors.statusOnline
+        case .appManagedStarting, .requiresApproval, .needsMoveToApplications, .draining:
+            return KotoDesignTokens.Colors.statusAttention
+        case .disabled, .unavailableInDevelopmentBuild:
+            return KotoDesignTokens.Colors.textTertiary
+        case .error:
+            return KotoDesignTokens.Colors.statusDanger
+        }
+    }
+
+    private func localMachineStatusSubtitle(_ state: LocalMachineServiceState) -> String {
+        switch state {
+        case .appManagedRunning:
+            return "由 SMAppService 后台常驻托管；退出 KotoMac 后继续保持本机与 iOS/Mind 联通。"
+        case .externalCLI(_, let path):
+            return path.map { "已温和复用外部运行的 CLI 实例（\($0)）。" } ?? "已温和复用外部运行的 CLI 实例。"
+        case .appManagedStarting:
+            return "正在等待本机 loopback daemon.json 就绪…"
+        case .requiresApproval:
+            return "请在「系统设置 → 通用 → 登录项与扩展」中允许 Koto 后台运行。"
+        case .needsMoveToApplications(let path):
+            return "请将 KotoMac.app 从 \(path) 移入 /Applications 后再启用托管。"
+        case .disabled:
+            return "本机不运行 daemon，仅作为远程客户端访问自建 Hub 上的其他 Machine。"
+        case .unavailableInDevelopmentBuild:
+            return "当前为 Xcode 零 Node 开发构建，请外部运行 koto-machine 或使用 Release 归档包。"
+        case .draining:
+            return "正在优雅等待活跃 Coding Session 回合排空（最长 60 秒）…"
+        case .error(let msg):
+            return msg
         }
     }
 

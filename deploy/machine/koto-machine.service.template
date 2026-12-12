@@ -1,0 +1,20 @@
+[Unit]
+Description=Koto Machine User Daemon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=KOTO_HOME=__KOTO_HOME__
+Environment=KOTO_MACHINE_MANAGED_BY=cli
+EnvironmentFile=-__KOTO_HOME__/service.env
+ExecStart=__KOTO_BIN__ serve
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=78
+TimeoutStopSec=90
+KillMode=mixed
+OOMPolicy=continue
+
+[Install]
+WantedBy=default.target

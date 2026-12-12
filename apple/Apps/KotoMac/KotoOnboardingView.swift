@@ -162,9 +162,106 @@ struct KotoOnboardingView: View {
 
     private var stepOneProvidersContent: some View {
         VStack(alignment: .leading, spacing: 8) {
+            onboardingLocalMachineBanner
+
             ForEach(model.orderedHarnessEntries, id: \.kotoStableKey) { entry in
                 onboardingProviderRow(entry)
             }
+        }
+    }
+
+    private var onboardingLocalMachineBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: model.localMachineSnapshot.state.isLocalMachineAvailable ? "desktopcomputer" : "network")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(
+                    model.localMachineSnapshot.state.isLocalMachineAvailable
+                        ? KotoDesignTokens.Colors.statusOnline
+                        : KotoDesignTokens.Colors.textSecondary
+                )
+                .frame(width: 26, height: 26)
+                .background(KotoDesignTokens.Colors.surfaceElevated)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(onboardingLocalMachineTitle)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                Text(onboardingLocalMachineSubtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    .lineLimit(2)
+            }
+
+            Spacer(minLength: 8)
+
+            if case .requiresApproval = model.localMachineSnapshot.state {
+                Button("前往批准") {
+                    model.openSystemSettingsLoginItems()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            } else if model.localMachineSnapshot.preferenceEnabled {
+                Button("仅用远程模式") {
+                    model.setLocalMachineEnabled(false)
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                .kotoPointerCursor()
+            } else {
+                Button("启用本机 Machine") {
+                    model.setLocalMachineEnabled(true)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(KotoDesignTokens.Colors.surfaceSubtle.opacity(0.6))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(KotoDesignTokens.Colors.borderSubtle.opacity(0.85), lineWidth: 0.5)
+        )
+    }
+
+    private var onboardingLocalMachineTitle: String {
+        switch model.localMachineSnapshot.state {
+        case .appManagedRunning:
+            return "本机 Machine 已就绪（KotoMac 后台常驻）"
+        case .externalCLI:
+            return "本机 Machine 已就绪（复用外部 CLI 实例）"
+        case .appManagedStarting:
+            return "正在启动本机 Machine 后台服务…"
+        case .requiresApproval:
+            return "需要在系统设置中允许 Koto 后台运行"
+        case .needsMoveToApplications:
+            return "请将 KotoMac.app 移入「应用程序」文件夹"
+        case .disabled:
+            return "纯远程 Client 模式（本机 Machine 已关闭）"
+        case .unavailableInDevelopmentBuild:
+            return "本地开发构建模式（连接外部 koto-machine）"
+        case .draining:
+            return "正在优雅排空本机 Machine…"
+        case .error:
+            return "本机 Machine 启动异常"
+        }
+    }
+
+    private var onboardingLocalMachineSubtitle: String {
+        switch model.localMachineSnapshot.state {
+        case .appManagedRunning, .externalCLI:
+            return "退出 KotoMac 后仍在后台保持在线，不中断 iOS、Mind 与活跃会话。"
+        case .disabled:
+            return "仅连接自建 Hub 上的远端 Machine，随时可在「设置 → 通用」重新开启。"
+        case .needsMoveToApplications(let path):
+            return "当前位置：\(path)。移入 /Applications 后即可启用 SMAppService 后台常驻。"
+        case .error(let msg):
+            return msg
+        default:
+            return "本地优先启动，无需先部署 Hub 即可直接使用本机 Coding Session。"
         }
     }
 

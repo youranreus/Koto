@@ -145,6 +145,10 @@ export const resyncRequiredPayloadSchema = z.object({
 });
 export type ResyncRequiredPayload = z.infer<typeof resyncRequiredPayloadSchema>;
 
+export const DAEMON_MANAGED_BY_VALUES = ["app", "cli"] as const;
+export const daemonManagedBySchema = z.enum(DAEMON_MANAGED_BY_VALUES);
+export type DaemonManagedBy = z.infer<typeof daemonManagedBySchema>;
+
 export const daemonDiscoveryInfoSchema = z.object({
   ownerId: nonEmptyString,
   machineId: nonEmptyString,
@@ -156,6 +160,9 @@ export const daemonDiscoveryInfoSchema = z.object({
   epochId: nonEmptyString,
   protocolVersion: positiveInt,
   startedAt: isoTimestamp,
+  managedBy: daemonManagedBySchema.optional(),
+  executablePath: nonEmptyString.optional(),
+  version: nonEmptyString.optional(),
 });
 export type DaemonDiscoveryInfo = z.infer<typeof daemonDiscoveryInfoSchema>;
 
@@ -423,3 +430,33 @@ export const projectGitStatusResultSchema = z.object({
   generatedAt: isoTimestamp,
 });
 export type ProjectGitStatusResult = z.infer<typeof projectGitStatusResultSchema>;
+
+export const machineEnrollParamsSchema = z.object({
+  enrollUri: nonEmptyString,
+  deviceName: nonEmptyString.optional(),
+  force: z.boolean().optional(),
+});
+export type MachineEnrollParams = z.infer<typeof machineEnrollParamsSchema>;
+
+export const machineEnrollResultSchema = z.object({
+  machineId: nonEmptyString,
+  deviceName: nonEmptyString,
+  hubId: nonEmptyString,
+  hubUrl: nonEmptyString,
+  wsUrl: nonEmptyString,
+  epochId: nonEmptyString,
+  enrolledAt: isoTimestamp,
+});
+export type MachineEnrollResult = z.infer<typeof machineEnrollResultSchema>;
+
+export const machineShutdownParamsSchema = z.object({
+  reason: nonEmptyString.optional(),
+  drainTimeoutMs: positiveInt.optional(),
+});
+export type MachineShutdownParams = z.infer<typeof machineShutdownParamsSchema>;
+
+export const machineShutdownResultSchema = z.object({
+  accepted: z.boolean(),
+  activeTurnCount: nonNegativeInt,
+});
+export type MachineShutdownResult = z.infer<typeof machineShutdownResultSchema>;

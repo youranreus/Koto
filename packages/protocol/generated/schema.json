@@ -882,6 +882,10 @@
           "minLength": 1,
           "type": "string"
         },
+        "executablePath": {
+          "minLength": 1,
+          "type": "string"
+        },
         "host": {
           "minLength": 1,
           "type": "string"
@@ -893,6 +897,9 @@
         "machineId": {
           "minLength": 1,
           "type": "string"
+        },
+        "managedBy": {
+          "$ref": "#/$defs/DaemonManagedBy"
         },
         "ownerId": {
           "minLength": 1,
@@ -918,6 +925,10 @@
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
         },
+        "version": {
+          "minLength": 1,
+          "type": "string"
+        },
         "wsUrl": {
           "minLength": 1,
           "type": "string"
@@ -936,6 +947,14 @@
         "startedAt"
       ],
       "type": "object"
+    },
+    "DaemonManagedBy": {
+      "$id": "#/$defs/DaemonManagedBy",
+      "enum": [
+        "app",
+        "cli"
+      ],
+      "type": "string"
     },
     "DeviceStatus": {
       "$id": "#/$defs/DeviceStatus",
@@ -4883,6 +4902,72 @@
       ],
       "type": "object"
     },
+    "MachineEnrollParams": {
+      "$id": "#/$defs/MachineEnrollParams",
+      "additionalProperties": false,
+      "properties": {
+        "deviceName": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "enrollUri": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "force": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enrollUri"
+      ],
+      "type": "object"
+    },
+    "MachineEnrollResult": {
+      "$id": "#/$defs/MachineEnrollResult",
+      "additionalProperties": false,
+      "properties": {
+        "deviceName": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "enrolledAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "hubId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "hubUrl": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "wsUrl": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "machineId",
+        "deviceName",
+        "hubId",
+        "hubUrl",
+        "wsUrl",
+        "epochId",
+        "enrolledAt"
+      ],
+      "type": "object"
+    },
     "MachineEphemeralEventType": {
       "$id": "#/$defs/MachineEphemeralEventType",
       "enum": [
@@ -5104,6 +5189,41 @@
         "effectiveMindMaxRuntimeMode",
         "epochId",
         "seq"
+      ],
+      "type": "object"
+    },
+    "MachineShutdownParams": {
+      "$id": "#/$defs/MachineShutdownParams",
+      "additionalProperties": false,
+      "properties": {
+        "drainTimeoutMs": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "reason": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "MachineShutdownResult": {
+      "$id": "#/$defs/MachineShutdownResult",
+      "additionalProperties": false,
+      "properties": {
+        "accepted": {
+          "type": "boolean"
+        },
+        "activeTurnCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "accepted",
+        "activeTurnCount"
       ],
       "type": "object"
     },

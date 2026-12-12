@@ -341,6 +341,13 @@ final class KotoMacWorkbenchModel {
     var isTogglingMachineMetrics: Bool = false
     var metricsErrorMessage: String?
 
+    @ObservationIgnored let localMachineService = LocalMachineServiceController()
+    var localMachineSnapshot: LocalMachineServiceSnapshot
+    var isUpdatingLocalMachineService: Bool = false
+    var isEnrollingLocalMachine: Bool = false
+    var showMenuBarStatusItem: Bool = false
+    var isResetLocalMachineDataConfirmPresented: Bool = false
+
     @ObservationIgnored private let externalEditorCatalog = KotoCachedExternalEditorCatalog { editor in
         guard let bundleIdentifier = editor.bundleIdentifier else { return nil }
         return NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier)
@@ -348,6 +355,8 @@ final class KotoMacWorkbenchModel {
 
     init(store: KotoStore) {
         self.store = store
+        self.localMachineSnapshot = localMachineService.snapshot
+        self.showMenuBarStatusItem = localMachineService.showMenuBarStatusItem
         if let rawEditor = UserDefaults.standard.string(forKey: Self.defaultExternalEditorKey) {
             self.preferredExternalEditorId = KotoExternalEditorId(rawValue: rawEditor)
         }
@@ -813,10 +822,151 @@ final class KotoMacWorkbenchModel {
 
     func start() {
         store.start()
+        bootstrapLocalMachineIfEnabled()
         if let selectedSessionId {
             Task {
                 try? await store.openSession(selectedSessionId)
             }
+        }
+    }
+
+    // MARK: - Local Machine SMAppService Lifecycle
+
+    var hasActiveLocalCodingSessions: Bool {
+        store.sessions.contains { session in
+            store.isLocalMachine(session.machineId) && session.status == .running
+        }
+    }
+
+    var shouldShowBackgroundQuitNotice: Bool {
+        guard localMachineSnapshot.state.isLocalMachineAvailable else { return false }
+        return !localMachineService.hasShownBackgroundQuitNotice || hasActiveLocalCodingSessions
+    }
+
+    func markBackgroundQuitNoticeShown() {
+        localMachineService.hasShownBackgroundQuitNotice = true
+    }
+
+    func bootstrapLocalMachineIfEnabled() {
+        localMachineSnapshot = localMachineService.refresh()
+        guard localMachineSnapshot.preferenceEnabled else { return }
+        Task {
+            isUpdatingLocalMachineService = true
+            let snap = await localMachineService.enableLocalMachine()
+            localMachineSnapshot = snap
+            isUpdatingLocalMachineService = false
+            if snap.state.isLocalMachineAvailable {
+                store.refreshDirectory(includingSessionId: selectedSession?.sessionId)
+            }
+        }
+    }
+
+    func refreshLocalMachineServiceStatus() {
+        localMachineSnapshot = localMachineService.refresh()
+    }
+
+    func setLocalMachineEnabled(_ enabled: Bool) {
+        Task {
+            isUpdatingLocalMachineService = true
+            settingsErrorMessage = nil
+            let snap: LocalMachineServiceSnapshot
+            if enabled {
+                snap = await localMachineService.enableLocalMachine()
+            } else {
+                snap = await localMachineService.disableLocalMachine { [store] in
+                    try? await store.requestLocalMachineShutdown(reason: "client_disabled")
+                }
+            }
+            localMachineSnapshot = snap
+            isUpdatingLocalMachineService = false
+            if enabled && snap.state.isLocalMachineAvailable {
+                store.refreshDirectory(includingSessionId: selectedSession?.sessionId)
+                showSettingsFeedback("本机 Machine 后台服务已启用")
+            } else if !enabled {
+                showSettingsFeedback("已切换为纯远程 Client 模式（已保留 ~/.koto/userdata 数据）")
+            }
+        }
+    }
+
+    func takeOverExternalCLILocalMachine() {
+        Task {
+            isUpdatingLocalMachineService = true
+            settingsErrorMessage = nil
+            let snap = await localMachineService.takeOverExternalCLI { [store] in
+                try? await store.requestLocalMachineShutdown(reason: "app_takeover")
+            }
+            localMachineSnapshot = snap
+            isUpdatingLocalMachineService = false
+            if case .error(let msg) = snap.state {
+                settingsErrorMessage = msg
+            } else {
+                store.refreshDirectory(includingSessionId: selectedSession?.sessionId)
+                showSettingsFeedback("已切换为 KotoMac 托管的本机 Machine 服务")
+            }
+        }
+    }
+
+    func toggleCLISymlink() {
+        settingsErrorMessage = nil
+        do {
+            if localMachineSnapshot.cliSymlinkInstalled {
+                localMachineSnapshot = try localMachineService.uninstallCLISymlink()
+                showSettingsFeedback("已移除 ~/.local/bin/koto-machine 软链")
+            } else {
+                localMachineSnapshot = try localMachineService.installCLISymlink()
+                showSettingsFeedback("已安装命令行软链至 \(localMachineSnapshot.cliSymlinkPath)")
+            }
+        } catch {
+            settingsErrorMessage = error.localizedDescription
+        }
+    }
+
+    func setShowMenuBarStatusItem(_ enabled: Bool) {
+        localMachineService.showMenuBarStatusItem = enabled
+        showMenuBarStatusItem = enabled
+    }
+
+    func openSystemSettingsLoginItems() {
+        localMachineService.openSystemSettingsLoginItems()
+    }
+
+    func enrollLocalMachineWithActiveHub() {
+        guard store.isHubConnected else {
+            settingsErrorMessage = "请先在「Hub 与远程」中连接你的自建 Hub。"
+            return
+        }
+        Task {
+            isEnrollingLocalMachine = true
+            settingsErrorMessage = nil
+            do {
+                let hostName = Host.current().localizedName
+                let result = try await store.enrollLocalMachineWithActiveHub(
+                    deviceName: hostName,
+                    force: true
+                )
+                showSettingsFeedback("本机 Machine 已一键配对至 Hub（\(result.hubId)）")
+                store.refreshDirectory(includingSessionId: selectedSession?.sessionId)
+            } catch {
+                settingsErrorMessage = "本机 Machine 一键配对失败：\(error.localizedDescription)"
+            }
+            isEnrollingLocalMachine = false
+        }
+    }
+
+    func resetLocalMachineData() {
+        Task {
+            isUpdatingLocalMachineService = true
+            settingsErrorMessage = nil
+            do {
+                let snap = try await localMachineService.resetLocalMachineData { [store] in
+                    try? await store.requestLocalMachineShutdown(reason: "user_reset_data")
+                }
+                localMachineSnapshot = snap
+                showSettingsFeedback("已停止本机服务并重置 ~/.koto/userdata 数据")
+            } catch {
+                settingsErrorMessage = "重置本机数据失败：\(error.localizedDescription)"
+            }
+            isUpdatingLocalMachineService = false
         }
     }
 

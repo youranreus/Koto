@@ -1,10 +1,41 @@
+import AppKit
 import Foundation
 import KotoCore
 import KotoDesign
 import SwiftUI
 
+@MainActor
+final class KotoMacAppDelegate: NSObject, NSApplicationDelegate {
+    weak var workbenchModel: KotoMacWorkbenchModel?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let model = workbenchModel, model.shouldShowBackgroundQuitNotice else {
+            return .terminateNow
+        }
+
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = "本机 Machine 将继续在后台运行"
+        if model.hasActiveLocalCodingSessions {
+            alert.informativeText = "退出 KotoMac 窗口不会中断正在进行的 Coding Session，iOS 端与 Mind 仍可正常访问本机。如需停止本机服务，可在「设置 → 通用」中关闭本机 Machine。"
+        } else {
+            alert.informativeText = "退出 KotoMac 后，本机 koto-machine 守护进程仍会在后台保持在线，以便 iOS 端与 Mind 随时连接。"
+        }
+        alert.addButton(withTitle: "退出 KotoMac")
+        alert.addButton(withTitle: "取消")
+
+        let response = alert.runModal()
+        if response == .alertFirstButtonReturn {
+            model.markBackgroundQuitNoticeShown()
+            return .terminateNow
+        }
+        return .terminateCancel
+    }
+}
+
 @main
 struct KotoMacApp: App {
+    @NSApplicationDelegateAdaptor(KotoMacAppDelegate.self) private var appDelegate
     @State private var workbenchModel: KotoMacWorkbenchModel
 
     init() {
@@ -33,6 +64,9 @@ struct KotoMacApp: App {
         WindowGroup("Koto") {
             KotoMacWorkbenchView(model: workbenchModel)
                 .frame(minWidth: 960, minHeight: 640)
+                .onAppear {
+                    appDelegate.workbenchModel = workbenchModel
+                }
                 .onOpenURL { url in
                     workbenchModel.handleIncomingURL(url)
                 }
@@ -103,6 +137,32 @@ struct KotoMacApp: App {
                 }
                 .keyboardShortcut("r", modifiers: .command)
                 .disabled(workbenchModel.isWorkbenchModalBlockingShortcuts)
+            }
+        }
+
+        MenuBarExtra(
+            "Koto",
+            systemImage: workbenchModel.localMachineSnapshot.state.isLocalMachineAvailable ? "sparkles" : "sparkles.rectangle.stack",
+            isInserted: Binding(
+                get: { workbenchModel.showMenuBarStatusItem },
+                set: { workbenchModel.setShowMenuBarStatusItem($0) }
+            )
+        ) {
+            Text(
+                workbenchModel.localMachineSnapshot.state.isLocalMachineAvailable
+                    ? "本机 Machine 运行中"
+                    : "本机 Machine 未运行"
+            )
+            Divider()
+            Button("打开 KotoMac") {
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            Button("隐藏菜单栏图标") {
+                workbenchModel.setShowMenuBarStatusItem(false)
+            }
+            Divider()
+            Button("退出 KotoMac") {
+                NSApp.terminate(nil)
             }
         }
     }

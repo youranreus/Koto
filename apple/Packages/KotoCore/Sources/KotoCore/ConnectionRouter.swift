@@ -366,6 +366,18 @@ public actor ConnectionRouter {
         try await sendRequest(method: "machine.status")
     }
 
+    public func enrollLocalMachine(
+        _ params: KotoMachineEnrollParams
+    ) async throws -> KotoMachineEnrollResult {
+        try await sendRequest(method: "machine.enroll", params: params)
+    }
+
+    public func requestLocalMachineShutdown(
+        _ params: KotoMachineShutdownParams = KotoMachineShutdownParams()
+    ) async throws -> KotoMachineShutdownResult {
+        try await sendRequest(method: "machine.shutdown", params: params)
+    }
+
     public func fetchMachineConfig() async throws -> KotoMachineConfigGetResult {
         try await sendRequest(method: "machine.config.get")
     }
