@@ -31,6 +31,19 @@ public extension View {
             .glassEffect(interactive ? .regular.interactive() : .regular, in: Capsule())
     }
 
+    /// Applies interactive native Liquid Glass to a circular floating orb (e.g. iOS 26 Approval Orb
+    /// or compact floating circular topbar actions).
+    @ViewBuilder
+    func kotoFloatingOrbGlass(tint: Color? = nil, interactive: Bool = true) -> some View {
+        if let tint {
+            self
+                .glassEffect(interactive ? .regular.tint(tint).interactive() : .regular.tint(tint), in: Circle())
+        } else {
+            self
+                .glassEffect(interactive ? .regular.interactive() : .regular, in: Circle())
+        }
+    }
+
     /// Applies macOS 26 HIG-calibrated restrained system material (`.regularMaterial` + 0.5pt semantic border)
     /// for multi-row floating info popovers. Explicitly avoids high-refraction `.glassEffect`.
     func kotoInfoPopoverSurface(cornerRadius: CGFloat = KotoDesignTokens.Radius.xl) -> some View {

@@ -1,27 +1,108 @@
+import Foundation
 import KotoCore
 import KotoDesign
-import KotoDiffWeb
-import KotoProtocol
 import SwiftUI
+import UIKit
+
+/// Bridges `UIApplication.beginBackgroundTask` / `endBackgroundTask` into `KotoCore`'s
+/// `MobileConnectionLifecycleController` so iOS grants up to 10 seconds to drain in-flight
+/// Hub requests cleanly when moving to background.
+private final class UIApplicationBackgroundTaskAsserter: MobileBackgroundTaskAsserting, @unchecked Sendable {
+    private let lock = NSLock()
+    private var taskIdsByToken: [UUID: UIBackgroundTaskIdentifier] = [:]
+
+    @MainActor
+    func beginBackgroundTask(
+        name: String,
+        expirationHandler: @escaping @MainActor @Sendable () -> Void
+    ) -> UUID? {
+        let token = UUID()
+        let taskId = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            Task { @MainActor in
+                expirationHandler()
+                self?.endBackgroundTask(token)
+            }
+        }
+        guard taskId != .invalid else { return nil }
+        lock.withLock {
+            taskIdsByToken[token] = taskId
+        }
+        return token
+    }
+
+    @MainActor
+    func endBackgroundTask(_ token: UUID) {
+        let taskId: UIBackgroundTaskIdentifier? = lock.withLock {
+            taskIdsByToken.removeValue(forKey: token)
+        }
+        if let taskId, taskId != .invalid {
+            UIApplication.shared.endBackgroundTask(taskId)
+        }
+    }
+}
 
 @main
 struct KotoIOSApp: App {
-    private let bootstrap = KotoClientBootstrap()
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var model: KotoIOSModel
+
+    init() {
+        let cache = Self.openPersistentCache()
+        let credentialStore = KotoKeychainStore()
+        let hubRouter = HubConnectionRouter(credentialStore: credentialStore)
+        let enrollmentClient = HubEnrollmentClient(credentialStore: credentialStore)
+        let store = KotoStore(
+            hubRouter: hubRouter,
+            credentialStore: credentialStore,
+            enrollmentClient: enrollmentClient,
+            cache: cache
+        )
+        let lifecycleController = MobileConnectionLifecycleController(
+            store: store,
+            networkMonitor: NWPathMonitorAdapter(),
+            drainGraceInterval: MobileConnectionLifecycleController.defaultDrainGraceInterval,
+            backgroundTaskAsserter: UIApplicationBackgroundTaskAsserter()
+        )
+        _model = State(initialValue: KotoIOSModel(store: store, lifecycleController: lifecycleController))
+    }
 
     var body: some Scene {
         WindowGroup {
-            VStack(spacing: 12) {
-                Text("Koto iOS Client")
-                    .font(.title2.weight(.semibold))
-                Text("Protocol v\(KotoProtocolMetadata.protocolVersion) • Role: \(String(describing: bootstrap.helloFrame.role))")
-                    .foregroundStyle(.secondary)
-                if let manifest = try? KotoDiffWebBundle.loadManifest() {
-                    Text("Diff Island: \(manifest.bundleVersion)")
-                        .font(.caption)
-                        .foregroundStyle(KotoDesignTokens.accentColor)
+            KotoIOSRootView(model: model)
+                .onOpenURL { url in
+                    model.handleIncomingURL(url)
                 }
-            }
-            .padding(24)
+                .onChange(of: scenePhase) { _, newPhase in
+                    model.handleScenePhaseChange(Self.mapScenePhase(newPhase))
+                }
+                .task {
+                    model.startIfNeeded()
+                }
         }
+    }
+
+    private static func mapScenePhase(_ phase: ScenePhase) -> MobileScenePhase {
+        switch phase {
+        case .active:
+            return .active
+        case .inactive:
+            return .inactive
+        case .background:
+            return .background
+        @unknown default:
+            return .inactive
+        }
+    }
+
+    private static func openPersistentCache() -> KotoCacheDatabase? {
+        if let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+            let dbURL = appSupport
+                .appendingPathComponent("KotoIOS", isDirectory: true)
+                .appendingPathComponent("cache.sqlite", isDirectory: false)
+            if let db = try? KotoCacheDatabase(path: dbURL.path) {
+                return db
+            }
+        }
+        return try? KotoCacheDatabase(inMemory: true)
     }
 }

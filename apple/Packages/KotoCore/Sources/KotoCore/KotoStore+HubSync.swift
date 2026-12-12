@@ -790,6 +790,44 @@ extension KotoStore {
         )
     }
 
+    // MARK: - Mobile Background Drain & Immediate Reconnect Helpers
+
+    /// Returns the number of currently in-flight Hub RPC / subscribe requests.
+    public func hubInFlightRequestCount() async -> Int {
+        guard let hubRouter else { return 0 }
+        return await hubRouter.inFlightRequestCount
+    }
+
+    /// Waits for all currently in-flight Hub requests to complete before background disconnect.
+    public func waitForHubInFlightRequestsToDrain() async {
+        guard let hubRouter else { return }
+        await hubRouter.waitForInFlightRequestsToDrain()
+    }
+
+    /// Gracefully disconnects the Hub WebSocket for mobile background suspension while preserving
+    /// device credentials, `hubEpochId`, `lastHubSeq`, GRDB cache, and the Hub event consumer loop
+    /// so returning to foreground seamlessly resumes with `lastHubSeq` catchup.
+    public func disconnectHubForBackground() async {
+        cancelAllRemoteSessionRefreshTasks()
+        ephemeralBatcher?.flushNow()
+        if let hubRouter {
+            await hubRouter.stop(preserveTerminalError: true)
+        }
+        markAllMindSubscriptionsInactive()
+    }
+
+    /// Immediately (re-)connects the Hub WebSocket, bypassing any sleeping reconnect backoff timer
+    /// (e.g. upon foreground return or `NWPathMonitor` network interface switch).
+    /// Does NOT override terminal `.incompatible` or `.unauthorized` states.
+    public func reconnectHubImmediately() async {
+        guard isHubConfigured, let hubRouter else { return }
+        let currentState = await hubRouter.state
+        if case .incompatible = currentState { return }
+        if case .unauthorized = currentState { return }
+        startHubEventConsumerIfNeeded()
+        await hubRouter.restart(initialEpochId: hubEpochId)
+    }
+
     // MARK: - Internal Hub Lifecycle & Remote Session Hydration
 
     internal func startHubIfConfigured() {

@@ -1,0 +1,1158 @@
+import Foundation
+import KotoCore
+import KotoDesign
+import KotoProtocol
+import Observation
+import UIKit
+import UniformTypeIdentifiers
+
+enum KotoIOSPairingInputMode: String, CaseIterable, Identifiable, Sendable {
+    case uri
+    case manual
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .uri: return "配对 URI"
+        case .manual: return "手动输入"
+        }
+    }
+}
+
+@MainActor
+@Observable
+final class KotoIOSModel {
+    static let newMindDraftKey = "mind:__new__"
+
+    let store: KotoStore
+    let lifecycleController: MobileConnectionLifecycleController
+
+    // MARK: - Navigation & Global Sheets
+
+    var selectedTab: KotoIOSTab = .mind
+    var isSettingsSheetPresented: Bool = false
+    var isPanicSheetPresented: Bool = false
+    var isApprovalSheetPresented: Bool = false
+    var isMindSessionSwitcherPresented: Bool = false
+    var isReferencePickerPresented: Bool = false
+    var isQRScannerPresented: Bool = false
+
+    var highlightedSessionId: String?
+    var transientFeedback: String?
+
+    // MARK: - Hub Pairing Draft State
+
+    var pairingInputMode: KotoIOSPairingInputMode = .uri
+    var pairingURIDraft: String = ""
+    var pairingHubURLDraft: String = ""
+    var pairingCodeDraft: String = ""
+    var isEnrollingHub: Bool = false
+    var pairingErrorMessage: String?
+    var isConfirmingUnpair: Bool = false
+    var pendingDeepLinkEnrollURI: KotoEnrollURI?
+
+    // MARK: - Mind Session State
+
+    var selectedMindSessionId: String?
+    var mindStagedReferencesByKey: [String: [KotoMindContextReferenceInput]] = [:]
+    var mindPendingAttachmentsByKey: [String: [KotoAttachmentMetadata]] = [:]
+    var mindMentionQuery: KotoMindMentionQuery?
+    var mindPendingUploadCount: Int = 0
+    var isMindSubmitting: Bool = false
+    var isMutatingMindSession: Bool = false
+    var isResolvingUnknownMindTurn: Bool = false
+    var mindInlineErrorMessage: String?
+    var mindUnknownTurnErrorMessage: String?
+    var pendingMindSessionDeletion: KotoMindSession?
+    var renamingMindSession: KotoMindSession?
+    var renameMindSessionDraft: String = ""
+
+    // MARK: - Dispatch Proposal & Panic State
+
+    var inFlightDispatchProposalIds: Set<String> = []
+    var dispatchProposalErrorById: [String: String] = [:]
+    var globalPanicReasonDraft: String = ""
+    var isMutatingGlobalPanic: Bool = false
+    var inFlightPanicMachineIds: Set<String> = []
+    var panicActionErrorMessage: String?
+
+    // MARK: - Task Board State
+
+    var selectedTaskFilter: KotoIOSTaskFilter = .all
+    var taskSearchQuery: String = ""
+    var inFlightTaskIds: Set<String> = []
+    var taskInlineErrorMessage: String?
+    var selectedTaskIdForDetail: String?
+    var isCreateTaskSheetPresented: Bool = false
+    var editingTask: KotoKanbanTask?
+    var pendingTaskDeletion: KotoKanbanTask?
+
+    // MARK: - Internal Tasks
+
+    @ObservationIgnored private var hasStarted: Bool = false
+    @ObservationIgnored private var mindSessionOpenTask: Task<Void, Never>?
+    @ObservationIgnored private var mindRefreshTask: Task<Void, Never>?
+    @ObservationIgnored private var feedbackClearTask: Task<Void, Never>?
+
+    init(
+        store: KotoStore,
+        lifecycleController: MobileConnectionLifecycleController
+    ) {
+        self.store = store
+        self.lifecycleController = lifecycleController
+        self.selectedMindSessionId = store.mindSessions.first?.sessionId
+    }
+
+    // MARK: - Lifecycle
+
+    func startIfNeeded() {
+        guard !hasStarted else { return }
+        hasStarted = true
+        lifecycleController.start()
+        if store.isHubConnected {
+            refreshMindAndKanbanState()
+        }
+    }
+
+    func handleScenePhaseChange(_ phase: MobileScenePhase) {
+        lifecycleController.handleScenePhaseChange(phase)
+        if phase == .active && store.isHubConnected {
+            refreshMindAndKanbanState()
+        }
+    }
+
+    func handleHubConnectionStateChange(_ newState: HubConnectionState) {
+        lifecycleController.handlePairingStateChanged()
+        if newState.isConnected {
+            refreshMindAndKanbanState()
+        }
+    }
+
+    // MARK: - Derived Presentations
+
+    /// Shows the dedicated unpaired onboarding flow only when Hub is not paired AND there is no
+    /// cached Hub content in GRDB to browse read-only.
+    var showsUnpairedOnboarding: Bool {
+        !store.isHubConfigured
+            && store.mindSessions.isEmpty
+            && store.kanbanTasks.isEmpty
+            && store.sessions.isEmpty
+            && store.dispatchProposals.isEmpty
+    }
+
+    var approvalOrbPresentation: KotoIOSApprovalOrbPresentation {
+        KotoIOSApprovalOrbPresentation(
+            pendingDispatchProposalCount: store.pendingDispatchProposalCount,
+            pendingRuntimeRequestCount: store.pendingRuntimeRequestCount
+        )
+    }
+
+    var hubConnectionSummary: (label: String, tintColorName: String, isConnected: Bool) {
+        let summary = KotoHubConnectionPresentation.summary(for: store.hubConnectionState)
+        return (summary.label, "", summary.isConnected)
+    }
+
+    var activeMindSession: KotoMindSession? {
+        if let selectedMindSessionId, let session = store.mindSessionsById[selectedMindSessionId] {
+            return session
+        }
+        return store.mindSessions.first
+    }
+
+    var activeMindSessionId: String? {
+        activeMindSession?.sessionId
+    }
+
+    var activeMindSessionDetail: MindSessionDetailState? {
+        guard let sessionId = activeMindSessionId else { return nil }
+        return store.mindSessionDetailsById[sessionId]
+    }
+
+    var activeMindDraftKey: String {
+        if let sessionId = activeMindSessionId {
+            return "mind:\(sessionId)"
+        }
+        return Self.newMindDraftKey
+    }
+
+    var currentMindDraftText: String {
+        get { store.composerDraft(for: activeMindDraftKey) }
+        set {
+            store.setComposerDraft(newValue, for: activeMindDraftKey)
+            mindMentionQuery = KotoMindMentionAutocompleteEngine.detectActiveMention(in: newValue)
+        }
+    }
+
+    var currentMindStagedReferences: [KotoMindContextReferenceInput] {
+        get { mindStagedReferencesByKey[activeMindDraftKey] ?? [] }
+        set { mindStagedReferencesByKey[activeMindDraftKey] = newValue }
+    }
+
+    var currentMindPendingAttachments: [KotoAttachmentMetadata] {
+        get { mindPendingAttachmentsByKey[activeMindDraftKey] ?? [] }
+        set { mindPendingAttachmentsByKey[activeMindDraftKey] = newValue }
+    }
+
+    var activeMindPinnedFocus: [KotoMindPinnedFocusItem] {
+        if let detailPins = activeMindSessionDetail?.pinnedFocus, !detailPins.isEmpty {
+            return detailPins
+        }
+        return activeMindSession?.pinnedFocus ?? []
+    }
+
+    var activeMindUnknownTurn: KotoMindUnknownTurn? {
+        activeMindSessionDetail?.unknownTurn ?? activeMindSession?.unknownTurn
+    }
+
+    var activeMindUnknownTurnPresentation: KotoMindUnknownTurnPresentation? {
+        guard let unknown = activeMindUnknownTurn else { return nil }
+        return KotoMindUnknownTurnPresentation.build(
+            from: unknown,
+            isResolving: isResolvingUnknownMindTurn,
+            errorMessage: mindUnknownTurnErrorMessage,
+            isHubConnected: store.isHubConnected
+        )
+    }
+
+    var isActiveMindSessionRunning: Bool {
+        if activeMindSession?.status == .running {
+            return true
+        }
+        return activeMindSessionDetail?.activeDraft != nil
+    }
+
+    var mindComposerGate: KotoMindComposerGateState {
+        KotoMindComposerGateState.evaluate(
+            hubConnectionState: store.hubConnectionState,
+            sidecarStatus: store.mindSidecar?.status,
+            hasUnknownTurn: activeMindUnknownTurn != nil,
+            draftText: currentMindDraftText,
+            pendingAttachmentCount: currentMindPendingAttachments.count,
+            stagedReferenceCount: currentMindStagedReferences.count,
+            isSubmitting: isMindSubmitting,
+            isUploadingAttachments: mindPendingUploadCount > 0
+        )
+    }
+
+    var mindMentionCandidates: [KotoMindMentionCandidate] {
+        guard let query = mindMentionQuery else { return [] }
+        let stagedURIs = Set(currentMindStagedReferences.map(\.uri))
+        return KotoMindMentionAutocompleteEngine.candidates(
+            query: query.query,
+            machines: store.machines,
+            projects: store.projects,
+            sessions: store.sessions,
+            tasks: store.kanbanTasks,
+            excludingURIs: stagedURIs,
+            limit: 8
+        )
+    }
+
+    var allReferencePickerCandidates: [KotoMindMentionCandidate] {
+        let stagedURIs = Set(currentMindStagedReferences.map(\.uri))
+        return KotoMindMentionAutocompleteEngine.candidates(
+            query: "",
+            machines: store.machines,
+            projects: store.projects,
+            sessions: store.sessions,
+            tasks: store.kanbanTasks,
+            excludingURIs: stagedURIs,
+            limit: 40
+        )
+    }
+
+    var activeMindSessionDispatchProposals: [KotoDispatchProposal] {
+        guard let sessionId = activeMindSessionId else { return [] }
+        return store.dispatchProposals(forMindSessionId: sessionId)
+    }
+
+    var taskBoardPresentation: KotoIOSTaskBoardPresentation {
+        KotoIOSTaskBoardPresentation.build(
+            tasks: store.kanbanTasks,
+            filter: selectedTaskFilter,
+            searchQuery: taskSearchQuery
+        )
+    }
+
+    var selectedTaskForDetail: KotoKanbanTask? {
+        guard let selectedTaskIdForDetail else { return nil }
+        return store.kanbanTasksById[selectedTaskIdForDetail]
+    }
+
+    var machinePostureItems: [KotoMindMachinePostureItem] {
+        var pendingByMachine: [String: Int] = [:]
+        for proposal in store.pendingDispatchProposals {
+            pendingByMachine[proposal.targetMachineId, default: 0] += 1
+        }
+        return KotoMindMachinePosturePresentation.build(
+            machines: store.machines,
+            projects: store.projects,
+            sessions: store.sessions,
+            localMachineId: nil,
+            isLocalConnected: false,
+            isHubConnected: store.isHubConnected,
+            globalPanicActive: store.isGlobalPanicActive,
+            machinePanicsById: store.machinePanicsById,
+            pendingDispatchProposalsByMachineId: pendingByMachine
+        )
+    }
+
+    var onlineMachineCount: Int {
+        store.machines.filter { store.isMachineWritable($0.machineId) }.count
+    }
+
+    // MARK: - Deep Link Handling (`koto://enroll`, `koto://kanban/...`, `koto://machine/...`)
+
+    func handleIncomingURL(_ url: URL) {
+        do {
+            let link = try KotoIOSDeepLink.parse(url)
+            switch link {
+            case .enroll(let enrollURI):
+                pairingErrorMessage = nil
+                pairingInputMode = .uri
+                pairingURIDraft = enrollURI.formattedString
+                pairingHubURLDraft = enrollURI.hubURL.absoluteString
+                pairingCodeDraft = enrollURI.code
+                if store.isHubConfigured {
+                    // Already paired: confirm before replacing credential in Settings
+                    pendingDeepLinkEnrollURI = enrollURI
+                    isSettingsSheetPresented = true
+                } else {
+                    // Unpaired first launch: enroll immediately from deep link!
+                    enrollHub(using: enrollURI)
+                }
+
+            case .contextReference(let target):
+                navigateToContextReference(target)
+            }
+        } catch {
+            pairingErrorMessage = error.localizedDescription
+            showFeedback("无法解析链接：\(error.localizedDescription)")
+        }
+    }
+
+    func navigateToContextReference(_ target: KotoContextReferenceTarget) {
+        switch target {
+        case .kanbanTask(let taskId):
+            selectedTab = .task
+            if store.kanbanTasksById[taskId] != nil {
+                selectedTaskIdForDetail = taskId
+            } else {
+                showFeedback("Task \(taskId) 暂未同步至本地")
+            }
+
+        case .codingSession(_, _, let sessionId):
+            selectedTab = .sessions
+            highlightedSessionId = sessionId
+
+        case .project(_, let projectId):
+            selectedTab = .sessions
+            if let firstSession = store.sessions.first(where: { $0.projectId == projectId }) {
+                highlightedSessionId = firstSession.sessionId
+            }
+
+        case .machine(let machineId):
+            selectedTab = .sessions
+            if let firstSession = store.sessions.first(where: { $0.machineId == machineId }) {
+                highlightedSessionId = firstSession.sessionId
+            }
+        }
+    }
+
+    // MARK: - Hub Pairing & Unpair
+
+    func enrollHubFromCurrentDraft() {
+        guard !isEnrollingHub else { return }
+        pairingErrorMessage = nil
+
+        switch pairingInputMode {
+        case .uri:
+            let trimmed = pairingURIDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            do {
+                let parsed = try KotoEnrollURI.parseClient(trimmed)
+                enrollHub(using: parsed)
+            } catch {
+                pairingErrorMessage = error.localizedDescription
+            }
+
+        case .manual:
+            let rawHub = pairingHubURLDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            let code = pairingCodeDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let url = URL(string: rawHub) else {
+                pairingErrorMessage = "请输入有效的 https:// Hub 地址"
+                return
+            }
+            guard !code.isEmpty else {
+                pairingErrorMessage = "请输入一次性配对码"
+                return
+            }
+            do {
+                try HubEnrollmentClient.validateHubHTTPURL(url)
+                enrollHub(using: KotoEnrollURI(hubURL: url, code: code, role: .client))
+            } catch {
+                pairingErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func enrollHub(using uri: KotoEnrollURI) {
+        guard !isEnrollingHub else { return }
+        isEnrollingHub = true
+        pairingErrorMessage = nil
+        let deviceName = UIDevice.current.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedName = deviceName.isEmpty ? "Koto iOS" : deviceName
+
+        Task {
+            defer { isEnrollingHub = false }
+            do {
+                _ = try await store.enrollHub(
+                    uriString: uri.formattedString,
+                    deviceName: resolvedName
+                )
+                pendingDeepLinkEnrollURI = nil
+                pairingURIDraft = ""
+                pairingCodeDraft = ""
+                pairingHubURLDraft = ""
+                pairingErrorMessage = nil
+                lifecycleController.handlePairingStateChanged()
+                showFeedback("已配对自建 Hub")
+            } catch {
+                pairingErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func handleScannedQRCode(_ payload: String) {
+        isQRScannerPresented = false
+        let trimmed = payload.trimmingCharacters(in: .whitespacesAndNewlines)
+        pairingInputMode = .uri
+        pairingURIDraft = trimmed
+        do {
+            let parsed = try KotoEnrollURI.parseClient(trimmed)
+            enrollHub(using: parsed)
+        } catch {
+            pairingErrorMessage = error.localizedDescription
+        }
+    }
+
+    func unpairHub() {
+        Task {
+            await store.unpairHub()
+            resetLocalStateAfterUnpair()
+            lifecycleController.handlePairingStateChanged()
+            isSettingsSheetPresented = false
+            isConfirmingUnpair = false
+            showFeedback("已解绑自建 Hub 并清除本机凭证")
+        }
+    }
+
+    private func resetLocalStateAfterUnpair() {
+        mindSessionOpenTask?.cancel()
+        mindSessionOpenTask = nil
+        mindRefreshTask?.cancel()
+        mindRefreshTask = nil
+        selectedMindSessionId = nil
+        mindStagedReferencesByKey.removeAll()
+        mindPendingAttachmentsByKey.removeAll()
+        mindMentionQuery = nil
+        mindInlineErrorMessage = nil
+        mindUnknownTurnErrorMessage = nil
+        pendingMindSessionDeletion = nil
+        renamingMindSession = nil
+        inFlightDispatchProposalIds.removeAll()
+        dispatchProposalErrorById.removeAll()
+        selectedTaskIdForDetail = nil
+        editingTask = nil
+        pendingTaskDeletion = nil
+        highlightedSessionId = nil
+        pendingDeepLinkEnrollURI = nil
+    }
+
+    // MARK: - Mind Session Operations
+
+    func refreshMindAndKanbanState() {
+        guard store.isHubConnected else { return }
+        let previousSelected = selectedMindSessionId
+        mindRefreshTask?.cancel()
+        mindRefreshTask = Task { [weak self] in
+            guard let self else { return }
+            _ = try? await self.store.refreshMindSessions()
+            guard !Task.isCancelled else { return }
+
+            if self.selectedMindSessionId == nil || self.store.mindSessionsById[self.selectedMindSessionId ?? ""] == nil {
+                if let first = self.store.mindSessions.first {
+                    self.selectedMindSessionId = first.sessionId
+                    self.openMindSessionSerialized(first.sessionId)
+                }
+            } else if let currentId = self.selectedMindSessionId, currentId == previousSelected {
+                self.openMindSessionSerialized(currentId)
+            }
+
+            _ = try? await self.store.refreshKanbanBoard(includeDone: true)
+            guard !Task.isCancelled else { return }
+
+            _ = try? await self.store.refreshDispatchProposals(limit: 100)
+        }
+    }
+
+    func selectMindSession(_ sessionId: String) {
+        let previousId = selectedMindSessionId
+        selectedMindSessionId = sessionId
+        selectedTab = .mind
+        mindInlineErrorMessage = nil
+        mindUnknownTurnErrorMessage = nil
+        mindMentionQuery = nil
+        isMindSessionSwitcherPresented = false
+        openMindSessionSerialized(sessionId, closingPreviousId: previousId)
+    }
+
+    private func openMindSessionSerialized(_ sessionId: String, closingPreviousId previousId: String? = nil) {
+        mindSessionOpenTask?.cancel()
+        mindSessionOpenTask = Task { [weak self] in
+            guard let self else { return }
+            if let previousId, previousId != sessionId {
+                await self.store.closeMindSession(previousId)
+            }
+            guard !Task.isCancelled, self.selectedMindSessionId == sessionId else { return }
+            do {
+                _ = try await self.store.openMindSession(sessionId)
+            } catch {
+                guard !Task.isCancelled, self.selectedMindSessionId == sessionId else { return }
+                self.mindInlineErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func createNewMindSession(title: String? = nil) {
+        guard store.isHubConnected, !isMutatingMindSession else { return }
+        mindInlineErrorMessage = nil
+        isMutatingMindSession = true
+        let previousId = selectedMindSessionId
+        Task {
+            defer { isMutatingMindSession = false }
+            do {
+                let result = try await store.createMindSession(title: title)
+                selectedMindSessionId = result.session.sessionId
+                selectedTab = .mind
+                isMindSessionSwitcherPresented = false
+                openMindSessionSerialized(result.session.sessionId, closingPreviousId: previousId)
+                showFeedback("已新建 Mind Session")
+            } catch {
+                mindInlineErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func beginRenamingMindSession(_ session: KotoMindSession) {
+        renamingMindSession = session
+        renameMindSessionDraft = session.title
+    }
+
+    func commitRenameMindSession() {
+        guard let session = renamingMindSession, store.isHubConnected else {
+            renamingMindSession = nil
+            return
+        }
+        let trimmed = renameMindSessionDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        renamingMindSession = nil
+        guard !trimmed.isEmpty, trimmed != session.title else { return }
+
+        Task {
+            do {
+                _ = try await store.renameMindSession(sessionId: session.sessionId, title: trimmed)
+                showFeedback("已重命名 Mind Session")
+            } catch {
+                mindInlineErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func confirmDeleteMindSession() {
+        guard let session = pendingMindSessionDeletion, store.isHubConnected else {
+            pendingMindSessionDeletion = nil
+            return
+        }
+        pendingMindSessionDeletion = nil
+        let deletingActive = (selectedMindSessionId == session.sessionId)
+
+        Task {
+            do {
+                _ = try await store.deleteMindSession(sessionId: session.sessionId)
+                if deletingActive {
+                    selectedMindSessionId = store.mindSessions.first?.sessionId
+                    if let nextId = selectedMindSessionId {
+                        openMindSessionSerialized(nextId)
+                    }
+                }
+                showFeedback("已删除 Mind Session")
+            } catch {
+                mindInlineErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func resolveUnknownMindTurn() {
+        guard store.isHubConnected,
+              let unknown = activeMindUnknownTurn,
+              !isResolvingUnknownMindTurn else {
+            return
+        }
+        isResolvingUnknownMindTurn = true
+        mindUnknownTurnErrorMessage = nil
+
+        Task {
+            defer { isResolvingUnknownMindTurn = false }
+            do {
+                _ = try await store.resolveUnknownMindPrompt(
+                    sessionId: unknown.sessionId,
+                    admissionId: unknown.admissionId,
+                    executionGeneration: unknown.executionGeneration
+                )
+                showFeedback("已确认恢复中断回合状态")
+            } catch {
+                mindUnknownTurnErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func sendMindMessage() {
+        guard mindComposerGate.canSend else { return }
+        let draftKey = activeMindDraftKey
+        let draftText = store.composerDraft(for: draftKey)
+        let stagedRefs = mindStagedReferencesByKey[draftKey] ?? []
+        let pendingAttachments = mindPendingAttachmentsByKey[draftKey] ?? []
+
+        guard let outboundText = KotoMindComposerGateState.resolvedOutboundText(
+            draftText: draftText,
+            attachmentCount: pendingAttachments.count,
+            referenceCount: stagedRefs.count
+        ) else {
+            return
+        }
+
+        mindInlineErrorMessage = nil
+        isMindSubmitting = true
+        let attachmentIds = pendingAttachments.isEmpty ? nil : pendingAttachments.map(\.attachmentId)
+        let referencesParam = stagedRefs.isEmpty ? nil : stagedRefs
+        let linkedTaskId: String? = stagedRefs.compactMap { ref in
+            if case .kanbanTask(let taskId) = KotoMindReferenceParser.parse(uri: ref.uri) {
+                return taskId
+            }
+            return nil
+        }.first
+
+        Task {
+            defer { isMindSubmitting = false }
+            do {
+                let targetSessionId: String
+                if let existingId = activeMindSessionId {
+                    targetSessionId = existingId
+                } else {
+                    let created = try await store.createMindSession(
+                        linkedTaskId: linkedTaskId,
+                        references: referencesParam
+                    )
+                    targetSessionId = created.session.sessionId
+                    selectedMindSessionId = targetSessionId
+                    _ = try? await store.openMindSession(targetSessionId)
+                }
+
+                // Clear staged items only once Hub accepts the message or starts delivery
+                mindStagedReferencesByKey[draftKey] = []
+                mindPendingAttachmentsByKey[draftKey] = []
+                mindMentionQuery = nil
+
+                _ = try await store.sendMindMessage(
+                    sessionId: targetSessionId,
+                    text: outboundText,
+                    attachmentIds: attachmentIds,
+                    linkedTaskId: linkedTaskId,
+                    references: referencesParam,
+                    clearDraft: true
+                )
+                if draftKey != "mind:\(targetSessionId)" {
+                    store.setComposerDraft("", for: draftKey)
+                }
+            } catch {
+                // Restore staged refs/attachments on failure so user loses nothing
+                mindStagedReferencesByKey[draftKey] = stagedRefs
+                mindPendingAttachmentsByKey[draftKey] = pendingAttachments
+                mindInlineErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func interruptActiveMindSession() {
+        guard store.isHubConnected, let sessionId = activeMindSessionId else { return }
+        Task {
+            do {
+                _ = try await store.interruptMindSession(sessionId: sessionId)
+                showFeedback("已中断当前 Mind 回复")
+            } catch {
+                mindInlineErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    // MARK: - Mind References, Pins & Attachments
+
+    func stageReference(_ candidate: KotoMindMentionCandidate, removeInlineTrigger: Bool = false) {
+        let key = activeMindDraftKey
+        if removeInlineTrigger, let query = mindMentionQuery {
+            let current = store.composerDraft(for: key)
+            let updated = KotoMindMentionAutocompleteEngine.stripMentionToken(from: current, mention: query)
+            store.setComposerDraft(updated, for: key)
+        }
+        mindMentionQuery = nil
+
+        var list = mindStagedReferencesByKey[key] ?? []
+        guard list.count < KotoMindReferenceParser.maxReferencesPerMessage else {
+            showFeedback("单条消息最多引用 \(KotoMindReferenceParser.maxReferencesPerMessage) 项上下文")
+            return
+        }
+        if !list.contains(where: { $0.uri == candidate.uri }) {
+            list.append(KotoMindContextReferenceInput(uri: candidate.uri, label: candidate.title))
+            mindStagedReferencesByKey[key] = list
+        }
+    }
+
+    func removeStagedReference(uri: String) {
+        let key = activeMindDraftKey
+        mindStagedReferencesByKey[key]?.removeAll { $0.uri == uri }
+    }
+
+    func pinReferenceToActiveMindSession(uri: String, label: String?) {
+        guard store.isHubConnected, let sessionId = activeMindSessionId else { return }
+        Task {
+            do {
+                _ = try await store.addMindSessionPin(sessionId: sessionId, uri: uri, label: label)
+                showFeedback("已 Pin 至当前 Mind 会话")
+            } catch {
+                mindInlineErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func unpinReferenceFromActiveMindSession(uri: String) {
+        guard store.isHubConnected, let sessionId = activeMindSessionId else { return }
+        Task {
+            do {
+                _ = try await store.removeMindSessionPin(sessionId: sessionId, uri: uri)
+            } catch {
+                mindInlineErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func uploadMindAttachment(data: Data, filename: String, mimeType: String) {
+        guard store.isHubConnected else {
+            mindInlineErrorMessage = "Hub 离线，暂不可上传附件"
+            return
+        }
+        let key = activeMindDraftKey
+        let existing = mindPendingAttachmentsByKey[key] ?? []
+        guard existing.count < KotoAttachmentLimits.maxPerMessage else {
+            mindInlineErrorMessage = "单条消息最多附加 \(KotoAttachmentLimits.maxPerMessage) 个文件"
+            return
+        }
+        guard data.count <= KotoAttachmentLimits.maxFileBytes else {
+            mindInlineErrorMessage = "附件超过 10 MiB 大小限制"
+            return
+        }
+
+        mindPendingUploadCount += 1
+        mindInlineErrorMessage = nil
+        Task {
+            defer { mindPendingUploadCount = max(0, mindPendingUploadCount - 1) }
+            do {
+                let metadata = try await store.uploadAttachment(
+                    data: data,
+                    filename: filename,
+                    mimeType: mimeType,
+                    source: .upload,
+                    target: .mindSession
+                )
+                var current = mindPendingAttachmentsByKey[key] ?? []
+                current.append(metadata)
+                mindPendingAttachmentsByKey[key] = current
+            } catch {
+                mindInlineErrorMessage = "附件上传失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func removePendingAttachment(attachmentId: String) {
+        let key = activeMindDraftKey
+        mindPendingAttachmentsByKey[key]?.removeAll { $0.attachmentId == attachmentId }
+    }
+
+    // MARK: - Dispatch Proposal Approval (Inline & Approval Orb)
+
+    func resolvedWorktreePath(for proposal: KotoDispatchProposal) -> String? {
+        if let worktreeId = proposal.workspace.worktreeId,
+           let wt = store.worktreesById[worktreeId] {
+            return wt.path
+        }
+        if let targetSessionId = proposal.targetSessionId,
+           let session = store.sessionsById[targetSessionId],
+           let wtPath = session.worktreePath, !wtPath.isEmpty {
+            return wtPath
+        }
+        if proposal.workspace.target == .newWorktree {
+            let slug = proposal.workspace.createWorktree?.branch?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let slug, !slug.isEmpty {
+                return "~/.koto/worktrees/\(proposal.targetProjectId)/\(slug)"
+            }
+            return "~/.koto/worktrees/\(proposal.targetProjectId)/<auto-slug>"
+        }
+        if proposal.workspace.target == .main,
+           let project = store.projectsById[proposal.targetProjectId] {
+            return project.rootPath
+        }
+        return nil
+    }
+
+    func approveDispatchProposal(
+        _ proposal: KotoDispatchProposal,
+        editedPrompt: String?,
+        runtimeMode: KotoRuntimeMode,
+        interactionMode: KotoInteractionMode
+    ) {
+        let proposalId = proposal.proposalId
+        guard !inFlightDispatchProposalIds.contains(proposalId) else { return }
+
+        let clampedRuntime = KotoStrategyPolicy.clamped(runtimeMode, ceiling: proposal.mindMaxRuntimeMode)
+        let normalizedEditedPrompt: String?
+        if proposal.action == .interruptCodingSession {
+            normalizedEditedPrompt = nil
+        } else if let editedPrompt {
+            let trimmed = editedPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty && trimmed != proposal.prompt.trimmingCharacters(in: .whitespacesAndNewlines) {
+                normalizedEditedPrompt = editedPrompt
+            } else {
+                normalizedEditedPrompt = nil
+            }
+        } else {
+            normalizedEditedPrompt = nil
+        }
+
+        inFlightDispatchProposalIds.insert(proposalId)
+        dispatchProposalErrorById.removeValue(forKey: proposalId)
+
+        Task {
+            defer { inFlightDispatchProposalIds.remove(proposalId) }
+            do {
+                let result = try await store.respondToDispatchProposal(
+                    proposalId: proposalId,
+                    decision: .approve,
+                    prompt: normalizedEditedPrompt,
+                    runtimeMode: proposal.action == .interruptCodingSession ? nil : clampedRuntime,
+                    interactionMode: proposal.action == .interruptCodingSession ? nil : interactionMode
+                )
+                if let result {
+                    showFeedback(result.dispatched ? "已批准并派发至「\(proposal.targetMachineName)」" : "审批单已处理")
+                }
+            } catch {
+                dispatchProposalErrorById[proposalId] = error.localizedDescription
+            }
+        }
+    }
+
+    func rejectDispatchProposal(_ proposal: KotoDispatchProposal, reason: String? = nil) {
+        let proposalId = proposal.proposalId
+        guard !inFlightDispatchProposalIds.contains(proposalId) else { return }
+        inFlightDispatchProposalIds.insert(proposalId)
+        dispatchProposalErrorById.removeValue(forKey: proposalId)
+
+        Task {
+            defer { inFlightDispatchProposalIds.remove(proposalId) }
+            do {
+                let result = try await store.respondToDispatchProposal(
+                    proposalId: proposalId,
+                    decision: .reject,
+                    reason: reason
+                )
+                if result != nil {
+                    showFeedback("已拒绝跨机派发审批单")
+                }
+            } catch {
+                dispatchProposalErrorById[proposalId] = error.localizedDescription
+            }
+        }
+    }
+
+    func jumpToSession(from proposal: KotoDispatchProposal) {
+        guard let sessionId = proposal.dispatchedSessionId ?? proposal.targetSessionId,
+              !sessionId.isEmpty else {
+            return
+        }
+        isApprovalSheetPresented = false
+        selectedTab = .sessions
+        highlightedSessionId = sessionId
+    }
+
+    // MARK: - Task Board Operations (Quick Toggle & Hand Off to Mind)
+
+    func refreshKanbanBoard() {
+        guard store.isHubConnected else { return }
+        Task {
+            _ = try? await store.refreshKanbanBoard(includeDone: true)
+        }
+    }
+
+    func toggleTaskCompletion(_ task: KotoKanbanTask) {
+        guard store.isHubConnected, !inFlightTaskIds.contains(task.taskId) else { return }
+        let nextStatus = KotoIOSTaskBoardPresentation.nextToggleStatus(for: task.status)
+        transitionTask(task, to: nextStatus)
+    }
+
+    func transitionTask(_ task: KotoKanbanTask, to status: KotoKanbanTaskStatus) {
+        guard store.isHubConnected, !inFlightTaskIds.contains(task.taskId) else { return }
+        inFlightTaskIds.insert(task.taskId)
+        taskInlineErrorMessage = nil
+
+        Task {
+            defer { inFlightTaskIds.remove(task.taskId) }
+            do {
+                _ = try await store.transitionKanbanTask(taskId: task.taskId, status: status)
+                let label = KotoKanbanTaskStatusPresentation.label(for: status)
+                showFeedback("已将「\(task.title)」更新为\(label)")
+            } catch {
+                taskInlineErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func createTask(
+        title: String,
+        description: String,
+        status: KotoKanbanTaskStatus,
+        priority: KotoKanbanTaskPriority,
+        labels: [String]
+    ) {
+        guard store.isHubConnected else { return }
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTitle.isEmpty else { return }
+        taskInlineErrorMessage = nil
+
+        Task {
+            do {
+                _ = try await store.createKanbanTask(
+                    title: trimmedTitle,
+                    description: description.trimmingCharacters(in: .whitespacesAndNewlines),
+                    status: status,
+                    priority: priority,
+                    labels: labels
+                )
+                isCreateTaskSheetPresented = false
+                showFeedback("已创建 Task")
+            } catch {
+                taskInlineErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func updateTask(
+        taskId: String,
+        title: String,
+        description: String,
+        status: KotoKanbanTaskStatus,
+        priority: KotoKanbanTaskPriority,
+        labels: [String]
+    ) {
+        guard store.isHubConnected else { return }
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTitle.isEmpty else { return }
+        taskInlineErrorMessage = nil
+
+        Task {
+            do {
+                _ = try await store.updateKanbanTask(
+                    taskId: taskId,
+                    title: trimmedTitle,
+                    description: description.trimmingCharacters(in: .whitespacesAndNewlines),
+                    status: status,
+                    priority: priority,
+                    labels: labels
+                )
+                editingTask = nil
+                showFeedback("已更新 Task")
+            } catch {
+                taskInlineErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func addComment(to taskId: String, body: String) {
+        guard store.isHubConnected else { return }
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        Task {
+            do {
+                _ = try await store.addKanbanTaskComment(taskId: taskId, body: trimmed)
+                showFeedback("已添加评论")
+            } catch {
+                taskInlineErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func confirmDeleteTask() {
+        guard let task = pendingTaskDeletion, store.isHubConnected else {
+            pendingTaskDeletion = nil
+            return
+        }
+        pendingTaskDeletion = nil
+        Task {
+            do {
+                _ = try await store.deleteKanbanTask(taskId: task.taskId)
+                if selectedTaskIdForDetail == task.taskId {
+                    selectedTaskIdForDetail = nil
+                }
+                showFeedback("已删除 Task")
+            } catch {
+                taskInlineErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    /// One-tap transition from a Kanban Task into the Mind tab composer carrying
+    /// the structured `koto://kanban/<taskId>` context reference chip.
+    func handOffTaskToMind(_ task: KotoKanbanTask) {
+        let taskURI = KotoURIFormatter.kanban(taskId: task.taskId)
+        let refInput = KotoMindContextReferenceInput(uri: taskURI, label: task.title)
+        selectedTaskIdForDetail = nil
+
+        func attachChipAndFocusMind(sessionId: String?) {
+            if let sessionId {
+                selectedMindSessionId = sessionId
+                openMindSessionSerialized(sessionId)
+            }
+            let key = sessionId.map { "mind:\($0)" } ?? Self.newMindDraftKey
+            var refs = mindStagedReferencesByKey[key] ?? []
+            if !refs.contains(where: { $0.uri == taskURI }) {
+                refs.append(refInput)
+                mindStagedReferencesByKey[key] = refs
+            }
+            selectedTab = .mind
+            showFeedback("已携带 \(taskURI) 转入 Mind 追问")
+        }
+
+        // If offline, still attach the koto://kanban/<taskId> chip locally as a preserved draft
+        guard store.isHubConnected else {
+            attachChipAndFocusMind(sessionId: activeMindSessionId)
+            return
+        }
+
+        if let existingLinkedId = task.linkedMindSessionIds.first(where: { store.mindSessionsById[$0] != nil }) {
+            attachChipAndFocusMind(sessionId: existingLinkedId)
+            return
+        }
+
+        inFlightTaskIds.insert(task.taskId)
+        Task {
+            defer { inFlightTaskIds.remove(task.taskId) }
+            do {
+                let result = try await store.openMindSessionForTask(
+                    taskId: task.taskId,
+                    mindSessionId: activeMindSessionId
+                )
+                attachChipAndFocusMind(sessionId: result.session.sessionId)
+            } catch {
+                // Fallback: still switch to Mind with the chip attached so user isn't blocked
+                attachChipAndFocusMind(sessionId: activeMindSessionId)
+            }
+        }
+    }
+
+    // MARK: - Panic Stop Controls
+
+    func triggerGlobalPanicStop() {
+        guard store.isHubConnected, !isMutatingGlobalPanic else { return }
+        let trimmed = globalPanicReasonDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let reason = trimmed.isEmpty ? "ios_manual_global_panic" : trimmed
+
+        isMutatingGlobalPanic = true
+        panicActionErrorMessage = nil
+        Task {
+            defer { isMutatingGlobalPanic = false }
+            do {
+                let result = try await store.triggerPanicStop(scope: .global, reason: reason)
+                globalPanicReasonDraft = ""
+                showFeedback("全局 Panic Stop 已触发（作废 \(result.cancelledProposalIds.count) 项提案）")
+            } catch {
+                panicActionErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func clearGlobalPanicStop() {
+        guard store.isHubConnected, !isMutatingGlobalPanic else { return }
+        isMutatingGlobalPanic = true
+        panicActionErrorMessage = nil
+        Task {
+            defer { isMutatingGlobalPanic = false }
+            do {
+                _ = try await store.clearPanicStop(scope: .global, reason: "ios_manual_clear")
+                showFeedback("已解除全局 Panic Stop")
+            } catch {
+                panicActionErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func triggerMachinePanicStop(machineId: String) {
+        guard store.isHubConnected, !inFlightPanicMachineIds.contains(machineId) else { return }
+        inFlightPanicMachineIds.insert(machineId)
+        panicActionErrorMessage = nil
+        Task {
+            defer { inFlightPanicMachineIds.remove(machineId) }
+            do {
+                _ = try await store.triggerPanicStop(
+                    scope: .machine,
+                    machineId: machineId,
+                    reason: "ios_manual_machine_panic"
+                )
+                showFeedback("已触发单机 Panic Stop")
+            } catch {
+                panicActionErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func clearMachinePanicStop(machineId: String) {
+        guard store.isHubConnected, !inFlightPanicMachineIds.contains(machineId) else { return }
+        inFlightPanicMachineIds.insert(machineId)
+        panicActionErrorMessage = nil
+        Task {
+            defer { inFlightPanicMachineIds.remove(machineId) }
+            do {
+                _ = try await store.clearPanicStop(
+                    scope: .machine,
+                    machineId: machineId,
+                    reason: "ios_manual_machine_clear"
+                )
+                showFeedback("已解除单机 Panic Stop")
+            } catch {
+                panicActionErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    // MARK: - Transient Feedback
+
+    func showFeedback(_ message: String) {
+        transientFeedback = message
+        feedbackClearTask?.cancel()
+        feedbackClearTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3.2))
+            guard !Task.isCancelled else { return }
+            self?.transientFeedback = nil
+        }
+    }
+
+    func dismissTransientNotice() {
+        store.clearNotice()
+    }
+}
