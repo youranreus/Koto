@@ -1759,6 +1759,47 @@ public final class KotoStore {
         return result
     }
 
+    /// Hydrates full `KotoRuntimeRequest` records for every online Coding Session reporting
+    /// `pendingRuntimeRequestCount > 0` whose detail snapshot is missing, stale, or behind.
+    ///
+    /// Offline Machines are cleanly skipped so a single disconnected Machine never blocks
+    /// the global Approval Sheet from displaying pending approvals from online Machines.
+    public func hydratePendingRuntimeRequests() async {
+        await syncLocalMachineIdFromDualRouter()
+        let candidates = sessionsById.values.filter { session in
+            guard session.pendingRuntimeRequestCount > 0 else { return false }
+            if let detail = sessionDetailsById[session.sessionId],
+               !detail.isStale,
+               detail.pendingRuntimeRequests.filter({ $0.status == .pending }).count >= session.pendingRuntimeRequestCount {
+                return false
+            }
+            return true
+        }
+
+        for session in candidates {
+            if isLocalMachine(session.machineId) {
+                if connectionState.isConnected, let router {
+                    try? await syncAndSubscribeSession(session.sessionId, via: router)
+                }
+                continue
+            }
+
+            guard hubConnectionState.isConnected,
+                  let hubRouter,
+                  machinesById[session.machineId]?.status != .offline else {
+                continue
+            }
+
+            if let snapshot: KotoSessionSnapshot = try? await hubRouter.proxyMachineRequest(
+                machineId: session.machineId,
+                method: "session.snapshot",
+                params: KotoSessionSnapshotParams(sessionId: session.sessionId)
+            ) {
+                applySessionSnapshot(snapshot)
+            }
+        }
+    }
+
     /// Responds to a pending RuntimeRequest via Machine atomic CAS (First-Response-Wins).
     ///
     /// - Does NOT optimistically remove the card before the Machine responds.
@@ -2972,10 +3013,57 @@ public final class KotoStore {
 
     internal func removePendingRuntimeRequest(sessionId: String, requestId: String) {
         pendingRuntimeRequestsById.removeValue(forKey: requestId)
+        var remainingPendingCount: Int?
         if var detail = sessionDetailsById[sessionId] {
             detail.pendingRuntimeRequests.removeAll { $0.requestId == requestId }
+            remainingPendingCount = detail.pendingRuntimeRequests.filter { $0.status == .pending }.count
             sessionDetailsById[sessionId] = detail
             try? cache?.saveSessionDetail(detail, machineId: sessionsById[sessionId]?.machineId)
+        }
+        if let existing = sessionsById[sessionId] {
+            let nextCount = remainingPendingCount ?? max(0, existing.pendingRuntimeRequestCount - 1)
+            let nextStatus: KotoCodingSessionStatus
+            if existing.status == .awaitingApproval && nextCount == 0 {
+                nextStatus = existing.activeTurnId != nil ? .running : .idle
+            } else {
+                nextStatus = existing.status
+            }
+            if nextCount != existing.pendingRuntimeRequestCount || nextStatus != existing.status {
+                let updated = KotoCodingSession(
+                    sessionId: existing.sessionId,
+                    projectId: existing.projectId,
+                    machineId: existing.machineId,
+                    harnessId: existing.harnessId,
+                    harnessSessionId: existing.harnessSessionId,
+                    title: existing.title,
+                    cwd: existing.cwd,
+                    worktreeId: existing.worktreeId,
+                    worktreePath: existing.worktreePath,
+                    branch: existing.branch,
+                    status: nextStatus,
+                    runtimeMode: existing.runtimeMode,
+                    interactionMode: existing.interactionMode,
+                    model: existing.model,
+                    thinkingLevel: existing.thinkingLevel,
+                    availableThinkingLevels: existing.availableThinkingLevels,
+                    origin: existing.origin,
+                    sourceMindSessionId: existing.sourceMindSessionId,
+                    sourceDispatchProposalId: existing.sourceDispatchProposalId,
+                    handoffFromSessionId: existing.handoffFromSessionId,
+                    handoffSource: existing.handoffSource,
+                    capabilities: existing.capabilities,
+                    sessionSeq: existing.sessionSeq,
+                    activeTurnId: existing.activeTurnId,
+                    queuedTurnCount: existing.queuedTurnCount,
+                    pendingRuntimeRequestCount: nextCount,
+                    harnessLoaded: existing.harnessLoaded,
+                    createdAt: existing.createdAt,
+                    updatedAt: existing.updatedAt,
+                    lastActivityAt: existing.lastActivityAt
+                )
+                sessionsById[sessionId] = updated
+                try? cache?.upsertSession(updated)
+            }
         }
     }
 

@@ -1,0 +1,787 @@
+import Foundation
+import KotoCore
+import KotoDesign
+import KotoProtocol
+
+extension KotoIOSModel {
+    // MARK: - Multi-Machine Sessions List Presentation
+
+    var sessionsListPresentation: KotoIOSSessionsListPresentation {
+        KotoIOSSessionsListPresentation.build(
+            sessions: store.sessions,
+            machines: store.machines,
+            projectsById: store.projectsById,
+            sessionDetailsById: store.sessionDetailsById,
+            diffSummariesBySessionId: store.diffSummariesBySessionId,
+            remoteIndexedDiffSummariesBySessionId: store.remoteIndexedDiffSummariesBySessionId,
+            machinePanicsById: store.machinePanicsById,
+            isGlobalPanicActive: store.isGlobalPanicActive,
+            isHubConnected: store.isHubConnected,
+            selectedMachineId: selectedMachineFilterId,
+            searchQuery: sessionSearchQuery
+        )
+    }
+
+    // MARK: - Active Coding Session Derived State
+
+    var activeCodingSession: KotoCodingSession? {
+        guard let activeCodingSessionId else { return nil }
+        return store.sessionsById[activeCodingSessionId]
+    }
+
+    var activeCodingSessionDetail: SessionDetailState? {
+        guard let activeCodingSessionId else { return nil }
+        return store.sessionDetailsById[activeCodingSessionId]
+    }
+
+    var activeCodingProject: KotoProject? {
+        guard let projectId = activeCodingSession?.projectId else { return nil }
+        return store.projectsById[projectId]
+    }
+
+    var activeCodingMachine: KotoMachineState? {
+        guard let machineId = activeCodingSession?.machineId else { return nil }
+        return store.machinesById[machineId]
+    }
+
+    var activeCodingSubtitle: String {
+        let projectName = activeCodingProject?.name ?? activeCodingSession?.projectId ?? "Project"
+        let machineName = activeCodingMachine?.name ?? activeCodingSession?.machineId ?? "Machine"
+        return "\(projectName) · \(machineName)"
+    }
+
+    var isActiveCodingSessionWritable: Bool {
+        guard let sessionId = activeCodingSessionId else { return false }
+        return store.isSessionWritable(sessionId)
+    }
+
+    var isActiveCodingTurnRunning: Bool {
+        if activeCodingSession?.status == .running {
+            return true
+        }
+        if activeCodingSessionDetail?.activeTurn != nil {
+            return true
+        }
+        return false
+    }
+
+    var activeCodingTimeline: KotoTimelinePresentation {
+        KotoTimelinePresentation.build(
+            from: activeCodingSessionDetail,
+            session: activeCodingSession
+        )
+    }
+
+    var activeCodingDraftText: String {
+        get {
+            guard let sessionId = activeCodingSessionId else { return "" }
+            return store.composerDraft(for: sessionId)
+        }
+        set {
+            guard let sessionId = activeCodingSessionId else { return }
+            store.setComposerDraft(newValue, for: sessionId)
+        }
+    }
+
+    var activeCodingPendingAttachments: [KotoAttachmentMetadata] {
+        get {
+            guard let sessionId = activeCodingSessionId else { return [] }
+            return codingPendingAttachmentsBySessionId[sessionId] ?? []
+        }
+        set {
+            guard let sessionId = activeCodingSessionId else { return }
+            codingPendingAttachmentsBySessionId[sessionId] = newValue
+        }
+    }
+
+    var activeCodingComposerGate: KotoComposerGateState {
+        guard let session = activeCodingSession else {
+            return KotoComposerGateState(
+                canSend: false,
+                isReadOnly: true,
+                offlineNotice: "当前会话尚未同步完成",
+                placeholder: "加载会话中…"
+            )
+        }
+        return KotoComposerGateState.evaluateForTargetMachine(
+            isTargetLocalMachine: false,
+            localConnectionState: .disconnected,
+            hubConnectionState: store.hubConnectionState,
+            targetMachineName: activeCodingMachine?.name ?? session.machineId,
+            targetMachineStatus: activeCodingMachine?.status,
+            draftText: activeCodingDraftText,
+            target: .existingSession(sessionId: session.sessionId),
+            isSubmitting: isCodingSubmitting,
+            isRunningTurn: isActiveCodingTurnRunning,
+            supportsSteerTurn: session.capabilities.steerTurn,
+            queuedTurnCount: max(session.queuedTurnCount, activeCodingSessionDetail?.queuedTurns.count ?? 0),
+            pendingAttachmentCount: activeCodingPendingAttachments.count,
+            isUploadingAttachments: codingPendingUploadCount > 0
+        )
+    }
+
+    var activeCodingActionButtonState: KotoIOSCodingComposerActionButtonState {
+        KotoIOSCodingComposerActionButtonState.evaluate(
+            isRunningTurn: isActiveCodingTurnRunning,
+            draftText: activeCodingDraftText,
+            pendingAttachmentCount: activeCodingPendingAttachments.count,
+            isWritable: isActiveCodingSessionWritable,
+            isSubmitting: isCodingSubmitting,
+            isUploadingAttachments: codingPendingUploadCount > 0,
+            supportsSteerTurn: activeCodingSession?.capabilities.steerTurn ?? false
+        )
+    }
+
+    var activeCodingDiffPresentation: KotoIOSReadOnlyDiffPresentation {
+        guard let sessionId = activeCodingSessionId else {
+            return KotoIOSReadOnlyDiffPresentation(
+                diffHash: nil,
+                branch: nil,
+                isGitRepository: true,
+                files: [],
+                totalAdditions: 0,
+                totalDeletions: 0,
+                isOfflineIndexOnly: true
+            )
+        }
+        return KotoIOSReadOnlyDiffPresentation.build(
+            liveSummary: store.diffSummariesBySessionId[sessionId],
+            liveEventDiff: store.sessionDetailsById[sessionId]?.latestDiff,
+            remoteIndexedSummary: store.remoteIndexedDiffSummariesBySessionId[sessionId],
+            isTargetMachineOnline: isActiveCodingSessionWritable
+        )
+    }
+
+    var activeSessionModelPickerPresentation: KotoComposerModelPickerPresentation? {
+        guard let session = activeCodingSession else { return nil }
+        let entries = store.harnessCatalogEntries(forMachineId: session.machineId)
+        return KotoComposerModelPickerPresentation.buildForExistingSession(
+            session: session,
+            catalogEntries: entries
+        )
+    }
+
+    var activeSessionEffectiveMaxRuntimeMode: KotoRuntimeMode {
+        guard let session = activeCodingSession else { return .approvalRequired }
+        let machine = store.machinesById[session.machineId]
+        let project = store.projectsById[session.projectId]
+        return KotoStrategyPolicy.effectiveMaxRuntimeMode(
+            machineMax: machine?.maxRuntimeMode,
+            projectMax: project?.maxRuntimeMode,
+            origin: session.origin,
+            mindMax: machine?.effectiveMindMaxRuntimeMode ?? machine?.mindMaxRuntimeMode
+        )
+    }
+
+    // MARK: - Global Approval Stack Derived State
+
+    var approvalStackPresentation: KotoIOSApprovalStackPresentation {
+        KotoIOSApprovalStackPresentation.build(
+            pendingDispatchProposals: store.pendingDispatchProposals,
+            pendingRuntimeRequests: store.pendingRuntimeRequests,
+            sessionsById: store.sessionsById,
+            projectsById: store.projectsById,
+            machinesById: store.machinesById,
+            isHubConnected: store.isHubConnected,
+            totalPendingApprovalCount: store.totalPendingApprovalCount
+        )
+    }
+
+    // MARK: - Coding Session Open / Close / Navigation
+
+    func openCodingSession(_ sessionId: String, refreshDirectoryIfMissing: Bool = false) {
+        let previousId = activeCodingSessionId
+        activeCodingSessionId = sessionId
+        highlightedSessionId = sessionId
+        selectedTab = .sessions
+
+        if previousId != sessionId {
+            isCodingDiffViewActive = false
+            codingInlineErrorMessage = nil
+            codingDiffErrorMessage = nil
+            expandedDiffFilePaths.removeAll()
+            loadingDiffFilePaths.removeAll()
+            diffFileErrorByPath.removeAll()
+            sessionSettingsErrorMessage = nil
+        }
+
+        codingSessionOpenTask?.cancel()
+        codingSessionOpenTask = Task { [weak self] in
+            guard let self else { return }
+            if let previousId, previousId != sessionId {
+                await self.store.closeSession(previousId)
+            }
+            guard !Task.isCancelled, self.activeCodingSessionId == sessionId else { return }
+
+            if refreshDirectoryIfMissing && self.store.sessionsById[sessionId] == nil && self.store.isHubConnected {
+                await self.store.refreshDirectoryNow(includingSessionId: sessionId)
+                guard !Task.isCancelled, self.activeCodingSessionId == sessionId else { return }
+            }
+
+            do {
+                try await self.store.openSession(sessionId)
+            } catch {
+                guard !Task.isCancelled, self.activeCodingSessionId == sessionId else { return }
+                self.codingInlineErrorMessage = error.localizedDescription
+            }
+
+            guard !Task.isCancelled, self.activeCodingSessionId == sessionId else { return }
+
+            // Fetch remote Harness catalog lazily for Session Settings (Model & Thinking Level)
+            if let machineId = self.store.sessionsById[sessionId]?.machineId,
+               self.store.isMachineWritable(machineId),
+               self.store.harnessCatalog(forMachineId: machineId) == nil {
+                _ = try? await self.store.fetchHarnessCatalog(machineId: machineId)
+            }
+
+            // Refresh compact diff summary in background so topbar Diff badge & list stay live
+            await self.refreshActiveCodingDiffSummary()
+        }
+    }
+
+    func closeCodingSession() {
+        let closingId = activeCodingSessionId
+        codingSessionOpenTask?.cancel()
+        codingSessionOpenTask = nil
+        codingDiffRefreshTask?.cancel()
+        codingDiffRefreshTask = nil
+        activeCodingSessionId = nil
+        isCodingDiffViewActive = false
+        isSessionSettingsSheetPresented = false
+        isHandoffSheetPresented = false
+        codingInlineErrorMessage = nil
+        codingDiffErrorMessage = nil
+        expandedDiffFilePaths.removeAll()
+        loadingDiffFilePaths.removeAll()
+        diffFileErrorByPath.removeAll()
+
+        if let closingId {
+            Task {
+                await store.closeSession(closingId)
+            }
+        }
+    }
+
+    func jumpToCodingSession(_ sessionId: String) {
+        isApprovalSheetPresented = false
+        openCodingSession(sessionId, refreshDirectoryIfMissing: true)
+    }
+
+    func jumpToSourceMindSession(_ mindSessionId: String) {
+        closeCodingSession()
+        isApprovalSheetPresented = false
+        if store.mindSessionsById[mindSessionId] != nil {
+            selectMindSession(mindSessionId)
+        } else {
+            selectedTab = .mind
+            Task {
+                _ = try? await store.refreshMindSessions()
+                if store.mindSessionsById[mindSessionId] != nil {
+                    selectMindSession(mindSessionId)
+                } else {
+                    showFeedback("未找到源 Mind Session（\(mindSessionId)）")
+                }
+            }
+        }
+    }
+
+    /// Hands the active Coding Session back to Mind with a structured `@koto://` reference chip.
+    /// If the session originated from Mind (`sourceMindSessionId`), opens that Mind Session directly.
+    func handBackCodingSessionToMind(_ session: KotoCodingSession) {
+        let uri = KotoURIFormatter.session(
+            machineId: session.machineId,
+            projectId: session.projectId,
+            sessionId: session.sessionId
+        )
+        let refInput = KotoMindContextReferenceInput(uri: uri, label: session.title)
+
+        isSessionSettingsSheetPresented = false
+        closeCodingSession()
+
+        let targetMindId: String?
+        if let sourceMindId = session.sourceMindSessionId,
+           store.mindSessionsById[sourceMindId] != nil {
+            targetMindId = sourceMindId
+            selectMindSession(sourceMindId)
+        } else {
+            targetMindId = activeMindSessionId
+            selectedTab = .mind
+        }
+
+        let draftKey = targetMindId.map { "mind:\($0)" } ?? Self.newMindDraftKey
+        var refs = mindStagedReferencesByKey[draftKey] ?? []
+        if !refs.contains(where: { $0.uri == uri }) {
+            refs.append(refInput)
+            mindStagedReferencesByKey[draftKey] = refs
+        }
+        showFeedback("已交回 Mind 接管并携带会话引用")
+    }
+
+    // MARK: - Coding Session Composer (Steer / Queue / Interrupt / Attachments)
+
+    func handleCodingDraftChange(_ newValue: String) {
+        let previous = activeCodingDraftText
+        if let split = KotoAttachmentComposerPolicy.extractLargeTextForAttachment(
+            previous: previous,
+            new: newValue
+        ) {
+            let data = Data(split.attachmentText.utf8)
+            guard isActiveCodingSessionWritable else {
+                activeCodingDraftText = newValue
+                showFeedback("目标 Machine 离线，超过 32 KiB 的文本已保留在草稿中")
+                return
+            }
+            let existing = activeCodingPendingAttachments
+            if let validationError = KotoAttachmentComposerPolicy.validateAddition(
+                currentCount: existing.count,
+                byteSize: data.count
+            ) {
+                codingInlineErrorMessage = validationError
+                return
+            }
+            activeCodingDraftText = split.retainedDraftText
+            let formattedSize = KotoAttachmentComposerPolicy.formatByteSize(data.count)
+            uploadCodingAttachment(
+                data: data,
+                filename: KotoAttachmentComposerPolicy.makePastedTextFilename(),
+                mimeType: "text/plain",
+                source: .pasteText,
+                successFeedback: "文本超过 32 KiB（\(formattedSize)），已自动转为文本附件"
+            )
+            return
+        }
+        activeCodingDraftText = newValue
+    }
+
+    func uploadCodingAttachment(
+        data: Data,
+        filename: String,
+        mimeType: String,
+        source: KotoAttachmentSource = .upload,
+        successFeedback: String? = nil
+    ) {
+        guard let sessionId = activeCodingSessionId, isActiveCodingSessionWritable else {
+            codingInlineErrorMessage = "目标 Machine 离线，暂不可上传附件"
+            return
+        }
+        let existing = codingPendingAttachmentsBySessionId[sessionId] ?? []
+        if let validationError = KotoAttachmentComposerPolicy.validateAddition(
+            currentCount: existing.count,
+            byteSize: data.count
+        ) {
+            codingInlineErrorMessage = validationError
+            return
+        }
+
+        codingPendingUploadCount += 1
+        codingInlineErrorMessage = nil
+        let target = store.attachmentTarget(forSessionId: sessionId)
+
+        Task {
+            defer { codingPendingUploadCount = max(0, codingPendingUploadCount - 1) }
+            do {
+                let metadata = try await store.uploadAttachment(
+                    data: data,
+                    filename: filename,
+                    mimeType: mimeType,
+                    source: source,
+                    target: target
+                )
+                var current = codingPendingAttachmentsBySessionId[sessionId] ?? []
+                current.append(metadata)
+                codingPendingAttachmentsBySessionId[sessionId] = current
+                if let successFeedback {
+                    showFeedback(successFeedback)
+                }
+            } catch {
+                codingInlineErrorMessage = "附件上传失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func removeCodingPendingAttachment(attachmentId: String) {
+        guard let sessionId = activeCodingSessionId else { return }
+        codingPendingAttachmentsBySessionId[sessionId]?.removeAll { $0.attachmentId == attachmentId }
+    }
+
+    func sendCodingPrompt() {
+        guard let sessionId = activeCodingSessionId,
+              activeCodingComposerGate.canSend else {
+            return
+        }
+
+        let rawText = store.composerDraft(for: sessionId)
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let attachments = codingPendingAttachmentsBySessionId[sessionId] ?? []
+        let promptText: String
+        if !trimmed.isEmpty {
+            promptText = rawText
+        } else if !attachments.isEmpty {
+            promptText = "请查看附件。"
+        } else {
+            return
+        }
+
+        isCodingSubmitting = true
+        codingInlineErrorMessage = nil
+        codingPendingAttachmentsBySessionId[sessionId] = []
+
+        Task {
+            defer { isCodingSubmitting = false }
+            do {
+                let result = try await store.sendPrompt(
+                    sessionId: sessionId,
+                    prompt: promptText,
+                    attachments: attachments,
+                    clearDraft: true
+                )
+                if result.steered == true {
+                    showFeedback("已实时注入当前执行回合（steer）")
+                } else if result.queued {
+                    showFeedback("已自动排队为下一轮发送")
+                }
+            } catch {
+                codingPendingAttachmentsBySessionId[sessionId] = attachments
+                codingInlineErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func interruptActiveCodingTurn() {
+        guard let sessionId = activeCodingSessionId,
+              isActiveCodingSessionWritable,
+              !isCodingSubmitting else {
+            return
+        }
+        isCodingSubmitting = true
+        codingInlineErrorMessage = nil
+        let activeTurnId = activeCodingSessionDetail?.activeTurn?.turnId ?? activeCodingSession?.activeTurnId
+
+        Task {
+            defer { isCodingSubmitting = false }
+            do {
+                _ = try await store.cancelTurn(sessionId: sessionId, turnId: activeTurnId)
+                showFeedback("已发送中断请求")
+            } catch {
+                codingInlineErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func retryFailedCodingUserMessage(entryId: String) {
+        guard let sessionId = activeCodingSessionId, isActiveCodingSessionWritable else { return }
+        codingInlineErrorMessage = nil
+        Task {
+            do {
+                _ = try await store.retryFailedUserMessage(sessionId: sessionId, entryId: entryId)
+            } catch {
+                codingInlineErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    // MARK: - Read-Only Unified Diff (On-Demand by diffHash with Local Cache)
+
+    func toggleCodingDiffView() {
+        isCodingDiffViewActive.toggle()
+        if isCodingDiffViewActive {
+            codingDiffErrorMessage = nil
+            Task {
+                await refreshActiveCodingDiffSummary()
+            }
+        }
+    }
+
+    func refreshActiveCodingDiffSummary() async {
+        guard let sessionId = activeCodingSessionId,
+              let session = store.sessionsById[sessionId] else {
+            return
+        }
+        isLoadingCodingDiffSummary = true
+        defer { isLoadingCodingDiffSummary = false }
+        codingDiffErrorMessage = nil
+
+        if store.isSessionWritable(sessionId) {
+            do {
+                _ = try await store.refreshSessionDiffSummary(sessionId: sessionId)
+                return
+            } catch let error as KotoCoreError where error.kotoError?.code == .machineDisconnected {
+                // Fall back to Hub indexed summary below
+            } catch {
+                codingDiffErrorMessage = error.localizedDescription
+                return
+            }
+        }
+
+        if store.isHubConnected {
+            _ = try? await store.fetchRemoteSessionDiffSummary(
+                sessionId: sessionId,
+                machineId: session.machineId
+            )
+        }
+    }
+
+    func diffPatchLookupKey(sessionId: String, diffHash: String?, path: String) -> String {
+        "\(sessionId)|\(diffHash ?? "latest")|\(path)"
+    }
+
+    func cachedDiffPatch(for file: KotoIOSDiffFileRow) -> KotoSessionDiffPatchResult? {
+        guard let sessionId = activeCodingSessionId else { return nil }
+        let hash = activeCodingDiffPresentation.diffHash ?? file.fileDiffHash
+        let key = diffPatchLookupKey(sessionId: sessionId, diffHash: hash, path: file.path)
+        if let mem = diffPatchesByCacheKey[key] {
+            return mem
+        }
+        if let hash,
+           let cached = store.cachedDiffPatch(sessionId: sessionId, diffHash: hash, path: file.path, scope: .all) {
+            return cached
+        }
+        if let fileHash = file.fileDiffHash,
+           let cached = store.cachedDiffPatch(sessionId: sessionId, diffHash: fileHash, path: file.path, scope: .all) {
+            return cached
+        }
+        return nil
+    }
+
+    func toggleDiffFileExpanded(_ file: KotoIOSDiffFileRow) {
+        guard let sessionId = activeCodingSessionId else { return }
+        if expandedDiffFilePaths.contains(file.path) {
+            expandedDiffFilePaths.remove(file.path)
+            return
+        }
+        expandedDiffFilePaths.insert(file.path)
+        diffFileErrorByPath.removeValue(forKey: file.path)
+
+        let effectiveHash = activeCodingDiffPresentation.diffHash ?? file.fileDiffHash
+        let key = diffPatchLookupKey(sessionId: sessionId, diffHash: effectiveHash, path: file.path)
+
+        if let existing = cachedDiffPatch(for: file) {
+            diffPatchesByCacheKey[key] = existing
+            return
+        }
+
+        guard store.isSessionWritable(sessionId) else {
+            diffFileErrorByPath[file.path] = "目标 Machine 离线且本地无此 diffHash 缓存，仅可查看变更文件统计"
+            return
+        }
+
+        guard !loadingDiffFilePaths.contains(file.path) else { return }
+        loadingDiffFilePaths.insert(file.path)
+
+        Task {
+            defer { loadingDiffFilePaths.remove(file.path) }
+            do {
+                let result = try await store.fetchSessionDiffPatch(
+                    sessionId: sessionId,
+                    diffHash: effectiveHash,
+                    path: file.path,
+                    scope: .all
+                )
+                diffPatchesByCacheKey[key] = result
+                let canonicalKey = diffPatchLookupKey(sessionId: sessionId, diffHash: result.diffHash, path: file.path)
+                diffPatchesByCacheKey[canonicalKey] = result
+            } catch {
+                diffFileErrorByPath[file.path] = error.localizedDescription
+            }
+        }
+    }
+
+    // MARK: - Session Settings Sheet (Model, Thinking Level, Dual-Axis Strategy)
+
+    func openSessionSettingsSheet() {
+        sessionSettingsErrorMessage = nil
+        isSessionSettingsSheetPresented = true
+        if let session = activeCodingSession,
+           store.isMachineWritable(session.machineId),
+           store.harnessCatalog(forMachineId: session.machineId) == nil {
+            Task {
+                _ = try? await store.fetchHarnessCatalog(machineId: session.machineId)
+            }
+        }
+    }
+
+    func applySessionSettings(
+        model: String?,
+        thinkingLevel: String?,
+        runtimeMode: KotoRuntimeMode,
+        interactionMode: KotoInteractionMode,
+        onSuccess: @escaping () -> Void
+    ) {
+        guard let session = activeCodingSession,
+              isActiveCodingSessionWritable,
+              !isUpdatingSessionSettings else {
+            return
+        }
+
+        let clampedRuntime = KotoStrategyPolicy.clamped(runtimeMode, ceiling: activeSessionEffectiveMaxRuntimeMode)
+        isUpdatingSessionSettings = true
+        sessionSettingsErrorMessage = nil
+
+        Task {
+            defer { isUpdatingSessionSettings = false }
+            do {
+                _ = try await store.updateSessionStrategy(
+                    sessionId: session.sessionId,
+                    runtimeMode: clampedRuntime,
+                    interactionMode: interactionMode,
+                    model: model,
+                    thinkingLevel: thinkingLevel
+                )
+                showFeedback("已更新会话设置")
+                onSuccess()
+            } catch {
+                sessionSettingsErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    // MARK: - Handoff (Same-Machine or Cross-Machine)
+
+    func openHandoffSheet() {
+        guard let session = activeCodingSession else { return }
+        handoffErrorMessage = nil
+        handoffPreview = nil
+        isSessionSettingsSheetPresented = false
+        isHandoffSheetPresented = true
+
+        handoffPreviewTask?.cancel()
+        guard store.isHubConnected else { return }
+        isLoadingHandoffPreview = true
+        handoffPreviewTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.isLoadingHandoffPreview = false }
+            if let preview = try? await self.store.previewCrossMachineHandoff(
+                sourceSessionId: session.sessionId,
+                sourceMachineId: session.machineId
+            ) {
+                guard !Task.isCancelled else { return }
+                self.handoffPreview = preview
+            }
+        }
+    }
+
+    func executeHandoff(
+        targetProject: KotoProject,
+        targetHarnessId: KotoHarnessId,
+        useMainWorkspace: Bool,
+        worktreeBranch: String?,
+        note: String?
+    ) {
+        guard let sourceSession = activeCodingSession,
+              !isExecutingHandoff else {
+            return
+        }
+        guard store.isMachineWritable(targetProject.machineId) else {
+            handoffErrorMessage = "目标 Machine 离线，无法发起 Handoff"
+            return
+        }
+
+        let trimmedNote = note?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedNote = (trimmedNote?.isEmpty == false) ? trimmedNote : nil
+        let trimmedBranch = worktreeBranch?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let createWorktreeSpec: KotoSessionCreateWorktreeSpec? = useMainWorkspace
+            ? nil
+            : KotoSessionCreateWorktreeSpec(branch: (trimmedBranch?.isEmpty == false) ? trimmedBranch : nil)
+
+        isExecutingHandoff = true
+        handoffErrorMessage = nil
+
+        Task {
+            defer { isExecutingHandoff = false }
+            do {
+                let newSessionId: String
+                if targetProject.machineId != sourceSession.machineId {
+                    let result = try await store.executeCrossMachineHandoff(
+                        sourceSessionId: sourceSession.sessionId,
+                        sourceMachineId: sourceSession.machineId,
+                        targetMachineId: targetProject.machineId,
+                        targetProjectId: targetProject.projectId,
+                        targetHarnessId: targetHarnessId,
+                        createWorktree: createWorktreeSpec,
+                        useMainWorkspace: useMainWorkspace ? true : nil,
+                        note: normalizedNote,
+                        autoStartTurn: false
+                    )
+                    newSessionId = result.session.sessionId
+                } else {
+                    let result = try await store.handoffSession(
+                        sourceSessionId: sourceSession.sessionId,
+                        targetHarnessId: targetHarnessId,
+                        targetProjectId: targetProject.projectId,
+                        createWorktree: createWorktreeSpec,
+                        useMainWorkspace: useMainWorkspace ? true : nil,
+                        note: normalizedNote,
+                        autoStartTurn: false
+                    )
+                    newSessionId = result.session.sessionId
+                }
+
+                isHandoffSheetPresented = false
+                showFeedback("已完成 Handoff 并切换至新会话")
+                openCodingSession(newSessionId, refreshDirectoryIfMissing: true)
+            } catch {
+                handoffErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    // MARK: - Global Approval Sheet & Runtime Request Approval
+
+    func hydrateApprovalSheetData() {
+        guard store.isHubConnected else { return }
+        guard !isHydratingApprovals else { return }
+        isHydratingApprovals = true
+
+        Task {
+            defer { isHydratingApprovals = false }
+            _ = try? await store.refreshDispatchProposals(limit: 100)
+            await store.hydratePendingRuntimeRequests()
+        }
+    }
+
+    func respondToRuntimeRequest(
+        _ request: KotoRuntimeRequest,
+        decision: KotoRuntimeRequestDecision,
+        selectedOptionId: String?,
+        responsePayload: [String: KotoJSONValue]?
+    ) {
+        let requestId = request.requestId
+        guard !inFlightRuntimeRequestIds.contains(requestId) else { return }
+        guard store.isSessionWritable(request.sessionId) else {
+            runtimeRequestErrorById[requestId] = "目标 Machine 离线，暂不可批复该审批"
+            return
+        }
+
+        inFlightRuntimeRequestIds.insert(requestId)
+        runtimeRequestErrorById.removeValue(forKey: requestId)
+
+        Task {
+            defer { inFlightRuntimeRequestIds.remove(requestId) }
+            do {
+                try await store.respondToRuntimeRequest(
+                    sessionId: request.sessionId,
+                    requestId: requestId,
+                    decision: decision,
+                    selectedOptionId: selectedOptionId,
+                    responsePayload: responsePayload
+                )
+                if store.lastNotice == nil {
+                    switch decision {
+                    case .accept:
+                        showFeedback("已批准本次执行")
+                    case .acceptForSession:
+                        showFeedback("已设为本会话允许")
+                    case .acceptAlways:
+                        showFeedback("已设为始终允许")
+                    case .decline:
+                        showFeedback("已拒绝本次请求")
+                    case .unknown:
+                        showFeedback("已提交审批结果")
+                    }
+                }
+            } catch {
+                runtimeRequestErrorById[requestId] = error.localizedDescription
+            }
+        }
+    }
+}

@@ -667,7 +667,8 @@ extension KotoStore {
                payload.session.machineId != localId {
                 sessionsById[payload.session.sessionId] = payload.session
                 try? cache?.upsertSession(payload.session)
-                if activeSubscribedSessionIds.contains(payload.session.sessionId) {
+                if activeSubscribedSessionIds.contains(payload.session.sessionId)
+                    || payload.session.pendingRuntimeRequestCount > 0 {
                     scheduleRemoteSessionRefresh(
                         sessionId: payload.session.sessionId,
                         machineId: payload.session.machineId,
@@ -679,9 +680,12 @@ extension KotoStore {
         case .sessionUpdated:
             if let payload = try? KotoJSONCodec.decode(KotoSessionUpdatedPayload.self, from: frame.payload),
                payload.session.machineId != localId {
+                let previousPendingCount = sessionsById[payload.session.sessionId]?.pendingRuntimeRequestCount ?? 0
                 sessionsById[payload.session.sessionId] = payload.session
                 try? cache?.upsertSession(payload.session)
-                if activeSubscribedSessionIds.contains(payload.session.sessionId) {
+                if activeSubscribedSessionIds.contains(payload.session.sessionId)
+                    || payload.session.pendingRuntimeRequestCount > 0
+                    || (previousPendingCount > 0 && payload.session.pendingRuntimeRequestCount == 0) {
                     scheduleRemoteSessionRefresh(
                         sessionId: payload.session.sessionId,
                         machineId: payload.session.machineId,

@@ -88,12 +88,49 @@ final class KotoIOSModel {
     var editingTask: KotoKanbanTask?
     var pendingTaskDeletion: KotoKanbanTask?
 
+    // MARK: - Multi-Machine Coding Sessions, Diff, Settings & Approvals State (#57)
+
+    var selectedMachineFilterId: String?
+    var sessionSearchQuery: String = ""
+    var isSettledSectionExpanded: Bool = false
+    var activeCodingSessionId: String?
+
+    var isCodingDiffViewActive: Bool = false
+    var isLoadingCodingDiffSummary: Bool = false
+    var codingDiffErrorMessage: String?
+    var expandedDiffFilePaths: Set<String> = []
+    var diffPatchesByCacheKey: [String: KotoSessionDiffPatchResult] = [:]
+    var loadingDiffFilePaths: Set<String> = []
+    var diffFileErrorByPath: [String: String] = [:]
+
+    var codingPendingAttachmentsBySessionId: [String: [KotoAttachmentMetadata]] = [:]
+    var codingPendingUploadCount: Int = 0
+    var isCodingSubmitting: Bool = false
+    var codingInlineErrorMessage: String?
+
+    var isSessionSettingsSheetPresented: Bool = false
+    var isUpdatingSessionSettings: Bool = false
+    var sessionSettingsErrorMessage: String?
+
+    var isHandoffSheetPresented: Bool = false
+    var handoffPreview: KotoHubSessionHandoffPreviewResult?
+    var isLoadingHandoffPreview: Bool = false
+    var isExecutingHandoff: Bool = false
+    var handoffErrorMessage: String?
+
+    var inFlightRuntimeRequestIds: Set<String> = []
+    var runtimeRequestErrorById: [String: String] = [:]
+    var isHydratingApprovals: Bool = false
+
     // MARK: - Internal Tasks
 
     @ObservationIgnored private var hasStarted: Bool = false
     @ObservationIgnored private var mindSessionOpenTask: Task<Void, Never>?
     @ObservationIgnored private var mindRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var feedbackClearTask: Task<Void, Never>?
+    @ObservationIgnored var codingSessionOpenTask: Task<Void, Never>?
+    @ObservationIgnored var codingDiffRefreshTask: Task<Void, Never>?
+    @ObservationIgnored var handoffPreviewTask: Task<Void, Never>?
 
     init(
         store: KotoStore,
@@ -346,17 +383,29 @@ final class KotoIOSModel {
             }
 
         case .codingSession(_, _, let sessionId):
+            isApprovalSheetPresented = false
+            isSessionSettingsSheetPresented = false
+            isHandoffSheetPresented = false
             selectedTab = .sessions
             highlightedSessionId = sessionId
+            openCodingSession(sessionId, refreshDirectoryIfMissing: true)
 
-        case .project(_, let projectId):
+        case .project(let machineId, let projectId):
+            isApprovalSheetPresented = false
             selectedTab = .sessions
+            if let machineId, store.machinesById[machineId] != nil {
+                selectedMachineFilterId = machineId
+            }
             if let firstSession = store.sessions.first(where: { $0.projectId == projectId }) {
                 highlightedSessionId = firstSession.sessionId
             }
 
         case .machine(let machineId):
+            isApprovalSheetPresented = false
             selectedTab = .sessions
+            if store.machinesById[machineId] != nil {
+                selectedMachineFilterId = machineId
+            }
             if let firstSession = store.sessions.first(where: { $0.machineId == machineId }) {
                 highlightedSessionId = firstSession.sessionId
             }
@@ -470,6 +519,37 @@ final class KotoIOSModel {
         pendingTaskDeletion = nil
         highlightedSessionId = nil
         pendingDeepLinkEnrollURI = nil
+        codingSessionOpenTask?.cancel()
+        codingSessionOpenTask = nil
+        codingDiffRefreshTask?.cancel()
+        codingDiffRefreshTask = nil
+        handoffPreviewTask?.cancel()
+        handoffPreviewTask = nil
+        selectedMachineFilterId = nil
+        sessionSearchQuery = ""
+        activeCodingSessionId = nil
+        isCodingDiffViewActive = false
+        isLoadingCodingDiffSummary = false
+        codingDiffErrorMessage = nil
+        expandedDiffFilePaths.removeAll()
+        diffPatchesByCacheKey.removeAll()
+        loadingDiffFilePaths.removeAll()
+        diffFileErrorByPath.removeAll()
+        codingPendingAttachmentsBySessionId.removeAll()
+        codingPendingUploadCount = 0
+        isCodingSubmitting = false
+        codingInlineErrorMessage = nil
+        isSessionSettingsSheetPresented = false
+        isUpdatingSessionSettings = false
+        sessionSettingsErrorMessage = nil
+        isHandoffSheetPresented = false
+        handoffPreview = nil
+        isLoadingHandoffPreview = false
+        isExecutingHandoff = false
+        handoffErrorMessage = nil
+        inFlightRuntimeRequestIds.removeAll()
+        runtimeRequestErrorById.removeAll()
+        isHydratingApprovals = false
     }
 
     // MARK: - Mind Session Operations
@@ -496,6 +576,9 @@ final class KotoIOSModel {
             guard !Task.isCancelled else { return }
 
             _ = try? await self.store.refreshDispatchProposals(limit: 100)
+            guard !Task.isCancelled else { return }
+
+            await self.store.hydratePendingRuntimeRequests()
         }
     }
 
@@ -939,6 +1022,7 @@ final class KotoIOSModel {
         isApprovalSheetPresented = false
         selectedTab = .sessions
         highlightedSessionId = sessionId
+        openCodingSession(sessionId, refreshDirectoryIfMissing: true)
     }
 
     // MARK: - Task Board Operations (Quick Toggle & Hand Off to Mind)

@@ -21,10 +21,14 @@ struct KotoIOSRootView: View {
         Group {
             if model.showsUnpairedOnboarding {
                 KotoIOSOnboardingView(model: model)
+            } else if model.activeCodingSessionId != nil {
+                KotoIOSCodingSessionDetailView(model: model)
+                    .transition(.move(edge: .trailing))
             } else {
                 mainShell
             }
         }
+        .animation(.spring(response: 0.28, dampingFraction: 0.88), value: model.activeCodingSessionId != nil)
         .onChange(of: model.store.hubConnectionState) { _, newState in
             model.handleHubConnectionStateChange(newState)
         }

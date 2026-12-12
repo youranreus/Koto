@@ -257,3 +257,701 @@ public enum KotoIOSDeepLink: Sendable, Equatable {
         throw KotoCoreError.invalidEnrollURI("Unsupported koto:// deep link: \(trimmed)")
     }
 }
+
+// MARK: - iOS Multi-Machine Sessions Tab Presentation (#57)
+
+public struct KotoIOSMachineFilterItem: Sendable, Equatable, Identifiable {
+    public let machineId: String?
+    public let title: String
+    public let isOnline: Bool
+    public let isPanicLocked: Bool
+    public let sessionCount: Int
+    public let attentionCount: Int
+
+    public var id: String { machineId ?? "__all__" }
+
+    public init(
+        machineId: String?,
+        title: String,
+        isOnline: Bool,
+        isPanicLocked: Bool,
+        sessionCount: Int,
+        attentionCount: Int
+    ) {
+        self.machineId = machineId
+        self.title = title
+        self.isOnline = isOnline
+        self.isPanicLocked = isPanicLocked
+        self.sessionCount = sessionCount
+        self.attentionCount = attentionCount
+    }
+}
+
+public struct KotoIOSSessionDiffStats: Sendable, Equatable {
+    public let additions: Int
+    public let deletions: Int
+    public let fileCount: Int
+    public let diffHash: String?
+
+    public var hasChanges: Bool {
+        fileCount > 0 || additions > 0 || deletions > 0
+    }
+
+    public init(additions: Int, deletions: Int, fileCount: Int, diffHash: String?) {
+        self.additions = additions
+        self.deletions = deletions
+        self.fileCount = fileCount
+        self.diffHash = diffHash
+    }
+}
+
+public struct KotoIOSSessionRowPresentation: Sendable, Equatable, Identifiable {
+    public let session: KotoCodingSession
+    public let projectName: String
+    public let machineName: String
+    public let isTargetMachineOnline: Bool
+    public let isTargetMachinePanicLocked: Bool
+    public let isWritable: Bool
+    public let liveSummary: String?
+    public let diffStats: KotoIOSSessionDiffStats?
+    public let sourceMindSessionId: String?
+
+    public var id: String { session.sessionId }
+
+    public init(
+        session: KotoCodingSession,
+        projectName: String,
+        machineName: String,
+        isTargetMachineOnline: Bool,
+        isTargetMachinePanicLocked: Bool,
+        isWritable: Bool,
+        liveSummary: String?,
+        diffStats: KotoIOSSessionDiffStats?,
+        sourceMindSessionId: String?
+    ) {
+        self.session = session
+        self.projectName = projectName
+        self.machineName = machineName
+        self.isTargetMachineOnline = isTargetMachineOnline
+        self.isTargetMachinePanicLocked = isTargetMachinePanicLocked
+        self.isWritable = isWritable
+        self.liveSummary = liveSummary
+        self.diffStats = diffStats
+        self.sourceMindSessionId = sourceMindSessionId
+    }
+}
+
+public struct KotoIOSSessionsSectionPresentation: Sendable, Equatable, Identifiable {
+    public let group: KotoSessionSidebarGroup
+    public let rows: [KotoIOSSessionRowPresentation]
+
+    public var id: String { group.id }
+
+    public init(group: KotoSessionSidebarGroup, rows: [KotoIOSSessionRowPresentation]) {
+        self.group = group
+        self.rows = rows
+    }
+}
+
+public struct KotoIOSSessionsListPresentation: Sendable, Equatable {
+    public let machineFilters: [KotoIOSMachineFilterItem]
+    public let sections: [KotoIOSSessionsSectionPresentation]
+    public let totalSessionCount: Int
+    public let filteredSessionCount: Int
+
+    public init(
+        machineFilters: [KotoIOSMachineFilterItem],
+        sections: [KotoIOSSessionsSectionPresentation],
+        totalSessionCount: Int,
+        filteredSessionCount: Int
+    ) {
+        self.machineFilters = machineFilters
+        self.sections = sections
+        self.totalSessionCount = totalSessionCount
+        self.filteredSessionCount = filteredSessionCount
+    }
+
+    public static func build(
+        sessions: [KotoCodingSession],
+        machines: [KotoMachineState],
+        projectsById: [String: KotoProject],
+        sessionDetailsById: [String: SessionDetailState],
+        diffSummariesBySessionId: [String: KotoSessionDiffSummaryResult],
+        remoteIndexedDiffSummariesBySessionId: [String: KotoHubSessionDiffSummaryRecord],
+        machinePanicsById: [String: KotoPanicLockState],
+        isGlobalPanicActive: Bool,
+        isHubConnected: Bool,
+        selectedMachineId: String?,
+        searchQuery: String = ""
+    ) -> KotoIOSSessionsListPresentation {
+        let machinesById = Dictionary(uniqueKeysWithValues: machines.map { ($0.machineId, $0) })
+
+        var countsByMachine: [String: Int] = [:]
+        var attentionByMachine: [String: Int] = [:]
+        var totalAttention = 0
+        for session in sessions {
+            countsByMachine[session.machineId, default: 0] += 1
+            if KotoSessionSidebarGrouper.group(for: session) == .needsAttention {
+                attentionByMachine[session.machineId, default: 0] += 1
+                totalAttention += 1
+            }
+        }
+
+        var filters: [KotoIOSMachineFilterItem] = [
+            KotoIOSMachineFilterItem(
+                machineId: nil,
+                title: "全部",
+                isOnline: isHubConnected && machines.contains(where: { $0.status != .offline }),
+                isPanicLocked: isGlobalPanicActive,
+                sessionCount: sessions.count,
+                attentionCount: totalAttention
+            ),
+        ]
+
+        for machine in machines {
+            let online = isHubConnected && machine.status != .offline
+            let panicLocked = isGlobalPanicActive
+                || machinePanicsById[machine.machineId]?.active == true
+                || machine.panicLocked == true
+            filters.append(
+                KotoIOSMachineFilterItem(
+                    machineId: machine.machineId,
+                    title: machine.name,
+                    isOnline: online,
+                    isPanicLocked: panicLocked,
+                    sessionCount: countsByMachine[machine.machineId] ?? 0,
+                    attentionCount: attentionByMachine[machine.machineId] ?? 0
+                )
+            )
+        }
+
+        let machineScopedSessions: [KotoCodingSession]
+        if let selectedMachineId {
+            machineScopedSessions = sessions.filter { $0.machineId == selectedMachineId }
+        } else {
+            machineScopedSessions = sessions
+        }
+
+        let grouped = KotoSessionSidebarGrouper.sections(
+            sessions: machineScopedSessions,
+            projectsById: projectsById,
+            machinesById: machinesById,
+            searchQuery: searchQuery
+        )
+
+        let sections: [KotoIOSSessionsSectionPresentation] = grouped.map { section in
+            let rows = section.sessions.map { session -> KotoIOSSessionRowPresentation in
+                let machine = machinesById[session.machineId]
+                let online = isHubConnected && (machine?.status != .offline)
+                let panicLocked = isGlobalPanicActive
+                    || machinePanicsById[session.machineId]?.active == true
+                    || machine?.panicLocked == true
+                let projectName = projectsById[session.projectId]?.name ?? session.projectId
+                let machineName = machine?.name ?? session.machineId
+                let detail = sessionDetailsById[session.sessionId]
+
+                let summary = extractLiveSummary(session: session, detail: detail)
+                let diffStats = extractDiffStats(
+                    liveSummary: diffSummariesBySessionId[session.sessionId],
+                    liveEvent: detail?.latestDiff,
+                    indexedSummary: remoteIndexedDiffSummariesBySessionId[session.sessionId]
+                )
+
+                return KotoIOSSessionRowPresentation(
+                    session: session,
+                    projectName: projectName,
+                    machineName: machineName,
+                    isTargetMachineOnline: online,
+                    isTargetMachinePanicLocked: panicLocked,
+                    isWritable: online,
+                    liveSummary: summary,
+                    diffStats: diffStats,
+                    sourceMindSessionId: session.origin == .mind ? session.sourceMindSessionId : nil
+                )
+            }
+            return KotoIOSSessionsSectionPresentation(group: section.group, rows: rows)
+        }
+
+        let filteredCount = sections.reduce(0) { $0 + $1.rows.count }
+
+        return KotoIOSSessionsListPresentation(
+            machineFilters: filters,
+            sections: sections,
+            totalSessionCount: sessions.count,
+            filteredSessionCount: filteredCount
+        )
+    }
+
+    public static func extractLiveSummary(
+        session: KotoCodingSession,
+        detail: SessionDetailState?
+    ) -> String? {
+        if let draft = detail?.activeDraft {
+            if let text = compactSingleLine(draft.text) {
+                return text
+            }
+            if let runningTool = draft.toolCalls.last {
+                return "正在执行：\(runningTool.title)"
+            }
+            if let thinking = compactSingleLine(draft.thinking) {
+                return "思考：\(thinking)"
+            }
+        }
+
+        if let pendingReq = detail?.pendingRuntimeRequests.first(where: { $0.status == .pending }) {
+            return "待审批：\(pendingReq.title)"
+        }
+
+        if let transcript = detail?.transcript {
+            for entry in transcript.reversed() {
+                switch entry.kind {
+                case .assistantMessage(let text):
+                    if let compact = compactSingleLine(text) {
+                        return compact
+                    }
+                case .toolCall(let summary):
+                    return "工具：\(summary.title)"
+                case .userMessage(let text, _, _, _):
+                    if let compact = compactSingleLine(text) {
+                        return compact
+                    }
+                case .turnStatus(_, _, let errorMessage):
+                    if let compact = compactSingleLine(errorMessage ?? "") {
+                        return compact
+                    }
+                default:
+                    continue
+                }
+            }
+        }
+
+        if session.pendingRuntimeRequestCount > 0 {
+            return "等待审批（\(session.pendingRuntimeRequestCount) 项 Runtime Request）"
+        }
+        if session.status == .running {
+            return "Harness 正在执行当前回合…"
+        }
+        if session.status == .interrupted {
+            return "回合已中断"
+        }
+        if session.status == .failed {
+            return "最近回合执行失败"
+        }
+        return nil
+    }
+
+    public static func extractDiffStats(
+        liveSummary: KotoSessionDiffSummaryResult?,
+        liveEvent: KotoSessionDiffUpdatedPayload?,
+        indexedSummary: KotoHubSessionDiffSummaryRecord?
+    ) -> KotoIOSSessionDiffStats? {
+        if let liveSummary, liveSummary.isGitRepository,
+           (!liveSummary.files.isEmpty || liveSummary.totalAdditions > 0 || liveSummary.totalDeletions > 0) {
+            return KotoIOSSessionDiffStats(
+                additions: liveSummary.totalAdditions,
+                deletions: liveSummary.totalDeletions,
+                fileCount: liveSummary.files.count,
+                diffHash: liveSummary.diffHash
+            )
+        }
+        if let liveEvent,
+           (!liveEvent.files.isEmpty || liveEvent.totalAdditions > 0 || liveEvent.totalDeletions > 0) {
+            return KotoIOSSessionDiffStats(
+                additions: liveEvent.totalAdditions,
+                deletions: liveEvent.totalDeletions,
+                fileCount: liveEvent.files.count,
+                diffHash: liveEvent.diffHash
+            )
+        }
+        if let indexedSummary,
+           (!indexedSummary.files.isEmpty || indexedSummary.totalAdditions > 0 || indexedSummary.totalDeletions > 0) {
+            return KotoIOSSessionDiffStats(
+                additions: indexedSummary.totalAdditions,
+                deletions: indexedSummary.totalDeletions,
+                fileCount: indexedSummary.files.count,
+                diffHash: indexedSummary.diffHash
+            )
+        }
+        return nil
+    }
+
+    private static func compactSingleLine(_ raw: String, limit: Int = 110) -> String? {
+        let collapsed = raw
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .split(whereSeparator: { $0.isWhitespace })
+            .joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !collapsed.isEmpty else { return nil }
+        if collapsed.count <= limit {
+            return collapsed
+        }
+        return String(collapsed.prefix(limit)) + "…"
+    }
+}
+
+// MARK: - iOS Smart Coding Composer Action Button (Interrupt vs Steer/Queue Send) (#57)
+
+public enum KotoIOSCodingSendMode: Sendable, Equatable {
+    case normal
+    case steer
+    case queue
+}
+
+/// Deterministic state machine for the smart Send / Interrupt circular button in `KotoIOSCodingSessionDetailView`.
+/// - When running AND input is empty (no text, no attachments) -> red square Interrupt button `■`.
+/// - The instant the user enters text (or stages an attachment) -> Send button `↑` (`steer` or `queue` fallback).
+/// - When offline / read-only -> disabled cleanly without losing draft text.
+public enum KotoIOSCodingComposerActionButtonState: Sendable, Equatable {
+    case interrupt(isEnabled: Bool)
+    case send(mode: KotoIOSCodingSendMode, isEnabled: Bool)
+
+    public static func evaluate(
+        isRunningTurn: Bool,
+        draftText: String,
+        pendingAttachmentCount: Int,
+        isWritable: Bool,
+        isSubmitting: Bool,
+        isUploadingAttachments: Bool,
+        supportsSteerTurn: Bool
+    ) -> KotoIOSCodingComposerActionButtonState {
+        let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasPayload = !trimmed.isEmpty || pendingAttachmentCount > 0
+
+        if isRunningTurn && !hasPayload {
+            return .interrupt(isEnabled: isWritable && !isSubmitting)
+        }
+
+        let mode: KotoIOSCodingSendMode
+        if isRunningTurn {
+            mode = supportsSteerTurn ? .steer : .queue
+        } else {
+            mode = .normal
+        }
+
+        let canSend = isWritable && !isSubmitting && !isUploadingAttachments && hasPayload
+        return .send(mode: mode, isEnabled: canSend)
+    }
+
+    public var accessibilityLabel: String {
+        switch self {
+        case .interrupt:
+            return "中断当前执行回合"
+        case .send(let mode, _):
+            switch mode {
+            case .normal: return "发送指令"
+            case .steer: return "实时注入当前回合"
+            case .queue: return "排队为下一轮发送"
+            }
+        }
+    }
+}
+
+// MARK: - iOS Global Approval Stack Presentation & Runtime Request Policy (#57)
+
+public enum KotoIOSRuntimeRequestPolicy: Sendable {
+    public static func matchingOptionId(
+        in request: KotoRuntimeRequest,
+        for decision: KotoRuntimeRequestDecision
+    ) -> String? {
+        if let directMatch = request.options.first(where: { $0.decision == decision }) {
+            return directMatch.optionId
+        }
+        switch decision {
+        case .accept:
+            return request.options.first(where: { $0.kind == "allow_once" })?.optionId
+        case .acceptForSession:
+            return request.options.first(where: { $0.kind == "allow_session" || $0.kind == "allow_for_session" })?.optionId
+        case .acceptAlways:
+            return request.options.first(where: { $0.kind == "allow_always" })?.optionId
+        case .decline:
+            return request.options.first(where: { $0.kind == "reject_once" || $0.kind == "reject_always" })?.optionId
+        case .unknown:
+            return nil
+        }
+    }
+
+    /// Builds an optional structured response payload carrying a user's supplemental instruction on decline.
+    public static func declineResponsePayload(note: String?) -> [String: KotoJSONValue]? {
+        guard let trimmed = note?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        return ["note": .string(trimmed)]
+    }
+}
+
+public struct KotoIOSRuntimeRequestItem: Sendable, Equatable, Identifiable {
+    public let request: KotoRuntimeRequest
+    public let sessionTitle: String
+    public let projectName: String
+    public let machineId: String?
+    public let machineName: String
+    public let harnessId: KotoHarnessId?
+    public let isTargetMachineOnline: Bool
+    public let isActionable: Bool
+
+    public var id: String { request.requestId }
+
+    public init(
+        request: KotoRuntimeRequest,
+        sessionTitle: String,
+        projectName: String,
+        machineId: String?,
+        machineName: String,
+        harnessId: KotoHarnessId?,
+        isTargetMachineOnline: Bool,
+        isActionable: Bool
+    ) {
+        self.request = request
+        self.sessionTitle = sessionTitle
+        self.projectName = projectName
+        self.machineId = machineId
+        self.machineName = machineName
+        self.harnessId = harnessId
+        self.isTargetMachineOnline = isTargetMachineOnline
+        self.isActionable = isActionable
+    }
+}
+
+public struct KotoIOSApprovalStackPresentation: Sendable, Equatable {
+    public let proposals: [KotoDispatchProposal]
+    public let runtimeRequests: [KotoIOSRuntimeRequestItem]
+    public let unloadedRuntimeRequestSessions: [KotoCodingSession]
+    public let totalCount: Int
+
+    public init(
+        proposals: [KotoDispatchProposal],
+        runtimeRequests: [KotoIOSRuntimeRequestItem],
+        unloadedRuntimeRequestSessions: [KotoCodingSession],
+        totalCount: Int
+    ) {
+        self.proposals = proposals
+        self.runtimeRequests = runtimeRequests
+        self.unloadedRuntimeRequestSessions = unloadedRuntimeRequestSessions
+        self.totalCount = totalCount
+    }
+
+    public static func build(
+        pendingDispatchProposals: [KotoDispatchProposal],
+        pendingRuntimeRequests: [KotoRuntimeRequest],
+        sessionsById: [String: KotoCodingSession],
+        projectsById: [String: KotoProject],
+        machinesById: [String: KotoMachineState],
+        isHubConnected: Bool,
+        totalPendingApprovalCount: Int
+    ) -> KotoIOSApprovalStackPresentation {
+        let sortedProposals = pendingDispatchProposals.sorted { lhs, rhs in
+            if lhs.expiresAt != rhs.expiresAt { return lhs.expiresAt < rhs.expiresAt }
+            if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
+            return lhs.proposalId < rhs.proposalId
+        }
+
+        let sortedRequests = pendingRuntimeRequests
+            .filter { $0.status == .pending }
+            .sorted { lhs, rhs in
+                if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
+                return lhs.requestId < rhs.requestId
+            }
+
+        var loadedSessionIds = Set<String>()
+        let requestItems: [KotoIOSRuntimeRequestItem] = sortedRequests.map { req in
+            loadedSessionIds.insert(req.sessionId)
+            let session = sessionsById[req.sessionId]
+            let project = session.flatMap { projectsById[$0.projectId] }
+            let machine = session.flatMap { machinesById[$0.machineId] }
+            let online = isHubConnected && (machine?.status != .offline)
+
+            return KotoIOSRuntimeRequestItem(
+                request: req,
+                sessionTitle: session?.title ?? req.sessionId,
+                projectName: project?.name ?? session?.projectId ?? "Project",
+                machineId: session?.machineId,
+                machineName: machine?.name ?? session?.machineId ?? "Machine",
+                harnessId: session?.harnessId,
+                isTargetMachineOnline: online,
+                isActionable: online
+            )
+        }
+
+        let unloadedSessions = sessionsById.values
+            .filter { $0.pendingRuntimeRequestCount > 0 && !loadedSessionIds.contains($0.sessionId) }
+            .sorted { lhs, rhs in
+                if lhs.lastActivityAt != rhs.lastActivityAt { return lhs.lastActivityAt > rhs.lastActivityAt }
+                return lhs.sessionId < rhs.sessionId
+            }
+
+        return KotoIOSApprovalStackPresentation(
+            proposals: sortedProposals,
+            runtimeRequests: requestItems,
+            unloadedRuntimeRequestSessions: unloadedSessions,
+            totalCount: max(totalPendingApprovalCount, sortedProposals.count + requestItems.count)
+        )
+    }
+}
+
+// MARK: - iOS Read-Only Per-File Unified Diff Presentation (#57)
+
+public struct KotoIOSDiffFileRow: Sendable, Equatable, Identifiable {
+    public let path: String
+    public let previousPath: String?
+    public let status: KotoDiffFileStatus
+    public let additions: Int
+    public let deletions: Int
+    public let isBinary: Bool
+    public let fileDiffHash: String?
+
+    public var id: String { path }
+
+    public var statusBadge: String {
+        switch status {
+        case .added: return "A"
+        case .modified: return "M"
+        case .deleted: return "D"
+        case .renamed: return "R"
+        case .unknown(let raw): return String(raw.prefix(1)).uppercased()
+        }
+    }
+
+    public var statusTint: Color {
+        switch status {
+        case .added: return KotoDesignTokens.Colors.statusOnline
+        case .modified: return KotoDesignTokens.Colors.statusAttention
+        case .deleted: return KotoDesignTokens.Colors.statusDanger
+        case .renamed: return KotoDesignTokens.accentColor
+        case .unknown: return KotoDesignTokens.Colors.textSecondary
+        }
+    }
+
+    public init(
+        path: String,
+        previousPath: String? = nil,
+        status: KotoDiffFileStatus,
+        additions: Int,
+        deletions: Int,
+        isBinary: Bool = false,
+        fileDiffHash: String? = nil
+    ) {
+        self.path = path
+        self.previousPath = previousPath
+        self.status = status
+        self.additions = additions
+        self.deletions = deletions
+        self.isBinary = isBinary
+        self.fileDiffHash = fileDiffHash
+    }
+}
+
+public struct KotoIOSReadOnlyDiffPresentation: Sendable, Equatable {
+    public let diffHash: String?
+    public let branch: String?
+    public let isGitRepository: Bool
+    public let files: [KotoIOSDiffFileRow]
+    public let totalAdditions: Int
+    public let totalDeletions: Int
+    public let isOfflineIndexOnly: Bool
+
+    public var isEmpty: Bool {
+        files.isEmpty
+    }
+
+    public init(
+        diffHash: String?,
+        branch: String?,
+        isGitRepository: Bool,
+        files: [KotoIOSDiffFileRow],
+        totalAdditions: Int,
+        totalDeletions: Int,
+        isOfflineIndexOnly: Bool
+    ) {
+        self.diffHash = diffHash
+        self.branch = branch
+        self.isGitRepository = isGitRepository
+        self.files = files
+        self.totalAdditions = totalAdditions
+        self.totalDeletions = totalDeletions
+        self.isOfflineIndexOnly = isOfflineIndexOnly
+    }
+
+    public static func build(
+        liveSummary: KotoSessionDiffSummaryResult?,
+        liveEventDiff: KotoSessionDiffUpdatedPayload?,
+        remoteIndexedSummary: KotoHubSessionDiffSummaryRecord?,
+        isTargetMachineOnline: Bool
+    ) -> KotoIOSReadOnlyDiffPresentation {
+        if let liveSummary {
+            let rows = liveSummary.files.map { file in
+                KotoIOSDiffFileRow(
+                    path: file.path,
+                    previousPath: file.previousPath,
+                    status: file.status,
+                    additions: file.additions,
+                    deletions: file.deletions,
+                    isBinary: file.binary == true,
+                    fileDiffHash: file.diffHash
+                )
+            }
+            return KotoIOSReadOnlyDiffPresentation(
+                diffHash: liveSummary.diffHash,
+                branch: liveSummary.branch,
+                isGitRepository: liveSummary.isGitRepository,
+                files: rows,
+                totalAdditions: liveSummary.totalAdditions,
+                totalDeletions: liveSummary.totalDeletions,
+                isOfflineIndexOnly: !isTargetMachineOnline
+            )
+        }
+
+        if let liveEventDiff {
+            let rows = liveEventDiff.files.map { file in
+                KotoIOSDiffFileRow(
+                    path: file.path,
+                    previousPath: file.previousPath,
+                    status: file.status,
+                    additions: file.additions,
+                    deletions: file.deletions
+                )
+            }
+            return KotoIOSReadOnlyDiffPresentation(
+                diffHash: liveEventDiff.diffHash,
+                branch: nil,
+                isGitRepository: true,
+                files: rows,
+                totalAdditions: liveEventDiff.totalAdditions,
+                totalDeletions: liveEventDiff.totalDeletions,
+                isOfflineIndexOnly: !isTargetMachineOnline
+            )
+        }
+
+        if let remoteIndexedSummary {
+            let rows = remoteIndexedSummary.files.map { file in
+                KotoIOSDiffFileRow(
+                    path: file.path,
+                    previousPath: file.previousPath,
+                    status: file.status,
+                    additions: file.additions,
+                    deletions: file.deletions
+                )
+            }
+            return KotoIOSReadOnlyDiffPresentation(
+                diffHash: remoteIndexedSummary.diffHash,
+                branch: remoteIndexedSummary.branch,
+                isGitRepository: true,
+                files: rows,
+                totalAdditions: remoteIndexedSummary.totalAdditions,
+                totalDeletions: remoteIndexedSummary.totalDeletions,
+                isOfflineIndexOnly: !isTargetMachineOnline
+            )
+        }
+
+        return KotoIOSReadOnlyDiffPresentation(
+            diffHash: nil,
+            branch: nil,
+            isGitRepository: true,
+            files: [],
+            totalAdditions: 0,
+            totalDeletions: 0,
+            isOfflineIndexOnly: !isTargetMachineOnline
+        )
+    }
+}
