@@ -105,7 +105,7 @@ struct KotoMindReferenceChipButton: View {
         case .session: return KotoDesignTokens.accentColor
         case .kanban: return KotoDesignTokens.Colors.statusAttention
         case .project: return KotoDesignTokens.Colors.statusOnline
-        case .machine: return KotoDesignTokens.Colors.hex(0x7C3AED)
+        case .machine: return KotoDesignTokens.Colors.statusHandoffText
         case .unknown: return KotoDesignTokens.Colors.textTertiary
         }
     }
@@ -510,7 +510,7 @@ struct KotoMindComposerView: View {
         case .session: return KotoDesignTokens.accentColor
         case .kanban: return KotoDesignTokens.Colors.statusAttention
         case .project: return KotoDesignTokens.Colors.statusOnline
-        case .machine: return KotoDesignTokens.Colors.hex(0x7C3AED)
+        case .machine: return KotoDesignTokens.Colors.statusHandoffText
         case .unknown: return KotoDesignTokens.Colors.textTertiary
         }
     }

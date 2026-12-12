@@ -38,15 +38,16 @@ jobs:
       - name: Test
         run: pnpm test
 
-      - name: Run protocol codegen and diff-web build
+      - name: Run protocol codegen, design-tokens codegen, and diff-web build
         run: |
           pnpm protocol:codegen
+          pnpm design-tokens:codegen
           pnpm diff-web:build
 
       - name: Verify zero drift on generated artifacts
         run: |
           git diff --exit-code
-          untracked="$(git status --porcelain packages/protocol/generated apple/Packages/KotoProtocol/Sources/KotoProtocol/Generated apple/Packages/KotoDiffWeb/Resources)"
+          untracked="$(git status --porcelain packages/protocol/generated apple/Packages/KotoProtocol/Sources/KotoProtocol/Generated packages/design-tokens/generated apple/Packages/KotoDesign/Sources/KotoDesign/Generated apple/Packages/KotoDiffWeb/Resources)"
           if [ -n "$untracked" ]; then
             echo "Untracked generated files detected:"
             echo "$untracked"

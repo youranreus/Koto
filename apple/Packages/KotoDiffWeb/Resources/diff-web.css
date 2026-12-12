@@ -1,23 +1,317 @@
+/* AUTO-GENERATED from packages/design-tokens/tokens.json — DO NOT EDIT DIRECTLY. */
+/* Run `pnpm design-tokens:codegen` after modifying tokens.json. */
+
 :root {
   color-scheme: light dark;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-  --koto-bg: #ffffff;
-  --koto-surface: #f7f7f8;
-  --koto-surface-elevated: #f0f1f3;
-  --koto-text-primary: #141416;
-  --koto-text-secondary: #686b73;
-  --koto-accent: #1680f3;
-  --koto-accent-fg: #ffffff;
+  --koto-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", sans-serif;
+  --koto-font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --koto-hairline-width: 0.5px;
+  --koto-radius-xs: 2px;
+  --koto-radius-sm: 4px;
+  --koto-radius-md: 6px;
+  --koto-radius-base: 8px;
+  --koto-radius-menu-row: 10px;
+  --koto-radius-lg: 12px;
+  --koto-radius-xl: 14px;
+  --koto-radius-xxl: 16px;
+  --koto-radius-bubble: 18px;
+  --koto-radius-pill: 20px;
+  --koto-radius-modal: 20px;
+  --koto-radius-composer: 22px;
+  --koto-radius-settings-card: 24px;
+  --koto-radius-full: 9999px;
+  --koto-spacing-xxs: 4px;
+  --koto-spacing-xs: 6px;
+  --koto-spacing-sm: 8px;
+  --koto-spacing-md: 12px;
+  --koto-spacing-lg: 16px;
+  --koto-spacing-xl: 24px;
+  --koto-spacing-xxl: 32px;
+  --koto-font-size-xxs: 11px;
+  --koto-line-height-xxs: 16px;
+  --koto-font-size-xs: 12px;
+  --koto-line-height-xs: 16px;
+  --koto-font-size-sm: 13px;
+  --koto-line-height-sm: 18px;
+  --koto-font-size-base: 14px;
+  --koto-line-height-base: 20px;
+  --koto-font-size-lg: 15px;
+  --koto-line-height-lg: 22px;
+  --koto-font-size-xl: 17px;
+  --koto-line-height-xl: 24px;
+  --koto-font-size-xxl: 22px;
+  --koto-line-height-xxl: 28px;
+  --koto-font-size-xxxl: 26px;
+  --koto-line-height-xxxl: 32px;
+
+  --koto-bg-sidebar: #F5F5F5;
+  --koto-bg-canvas: #FCFCFC;
+  --koto-bg-pane: #FFFFFF;
+  --koto-bg-elevated: #FFFFFF;
+  --koto-bg-elevated-hover: #F1F1F1;
+  --koto-bg-scrim: #00000080;
+  --koto-bg-scrim-heavy: #000000E5;
+  --koto-fill-hover: #1C1C1C0F;
+  --koto-fill-active: #1C1C1C14;
+  --koto-fill-primary: #1C1C1C;
+  --koto-fill-primary-hover: #363636;
+  --koto-fill-primary-disabled: #1C1C1C26;
+  --koto-fill-secondary: #1C1C1C0F;
+  --koto-fill-secondary-hover: #1C1C1C1A;
+  --koto-fill-secondary-active: #1C1C1C2E;
+  --koto-fill-secondary-disabled: #1C1C1C0A;
+  --koto-fill-tertiary: #1C1C1C0F;
+  --koto-fill-quaternary: #1C1C1C0A;
+  --koto-bubble-agent: #1C1C1C0F;
+  --koto-bubble-user-mono: #1C1C1C;
+  --koto-bubble-user-accent: #126FD4;
+  --koto-text-primary: #1C1C1C;
+  --koto-text-secondary: #1C1C1CAD;
+  --koto-text-tertiary: #1C1C1C8F;
+  --koto-text-quaternary: #1C1C1C66;
+  --koto-text-on-primary: #FFFFFF;
+  --koto-text-inverted: #FCFCFC;
+  --koto-icon-primary: #1C1C1CEB;
+  --koto-icon-secondary: #1C1C1CA8;
+  --koto-icon-tertiary: #1C1C1C85;
+  --koto-icon-quaternary: #1C1C1C52;
+  --koto-icon-official: #1680F3;
+  --koto-border-primary: #1C1C1C3D;
+  --koto-border-secondary: #1C1C1C1F;
+  --koto-border-tertiary: #1C1C1C14;
+  --koto-border-quaternary: #1C1C1C0F;
+  --koto-border-focus: #1E86FC;
+  --koto-specular-primary: #FFFFFF8F;
+  --koto-specular-secondary: #FFFFFF29;
+  --koto-specular-tertiary: #FFFFFF1F;
+  --koto-specular-quaternary: #FFFFFF0F;
+  --koto-elevation-ring: #1C1C1C0A;
+  --koto-elevation-control-shadow: #1C1C1C1F;
+  --koto-elevation-inline-ambient: #1C1C1C14;
+  --koto-elevation-inline-key: #1C1C1C0F;
+  --koto-elevation-popover-ambient: #1C1C1C1A;
+  --koto-elevation-popover-key: #1C1C1C1A;
+  --koto-elevation-modal-ambient: #1C1C1C1F;
+  --koto-elevation-modal-key: #1C1C1C1A;
+  --koto-accent-bright: #1E86FC;
+  --koto-accent-fill: #1680F3;
+  --koto-accent-hover: #126FD4;
+  --koto-accent-text: #0B6DD3;
+  --koto-accent-pressed: #0D5EB6;
+  --koto-accent-tint: #1E86FC17;
+  --koto-status-online: #10AB61;
+  --koto-status-online-hover: #0D9655;
+  --koto-status-online-text: #00854A;
+  --koto-status-online-tint: #14C16F17;
+  --koto-status-attention: #DA830E;
+  --koto-status-attention-hover: #C2730B;
+  --koto-status-attention-text: #AA6300;
+  --koto-status-attention-tint: #F5931217;
+  --koto-status-danger: #E72E3B;
+  --koto-status-danger-hover: #C82532;
+  --koto-status-danger-text: #CD2834;
+  --koto-status-danger-tint: #FB2B3E17;
+  --koto-status-handoff: #8351E4;
+  --koto-status-handoff-hover: #7442D1;
+  --koto-status-handoff-text: #7547D0;
+  --koto-status-handoff-tint: #8F59F917;
+  --koto-status-offline: #1C1C1C8F;
+  --koto-dv-series0: #1084FE;
+  --koto-dv-series1: #C24E00;
+  --koto-dv-series2: #9159FE;
+  --koto-dv-series3: #009957;
+  --koto-dv-series4: #FF309B;
+  --koto-dv-series5: #C27400;
+  --koto-dv-series6: #008F7E;
+  --koto-dv-series7: #97683D;
+  --koto-dv-other: #777777;
+  --koto-dv-negative: #C21D2E;
+  --koto-dv-area: #1084FE24;
+  --koto-hue-red-bright: #FB2B3E;
+  --koto-hue-red-fill: #E72E3B;
+  --koto-hue-red-hover: #C82532;
+  --koto-hue-red-text: #CD2834;
+  --koto-hue-red-pressed: #AB1E29;
+  --koto-hue-orange-bright: #FD690F;
+  --koto-hue-orange-fill: #EE620D;
+  --koto-hue-orange-hover: #D2550A;
+  --koto-hue-orange-text: #C14C00;
+  --koto-hue-orange-pressed: #B64907;
+  --koto-hue-yellow-bright: #F59312;
+  --koto-hue-yellow-fill: #DA830E;
+  --koto-hue-yellow-hover: #C2730B;
+  --koto-hue-yellow-text: #AA6300;
+  --koto-hue-yellow-pressed: #AA6409;
+  --koto-hue-green-bright: #14C16F;
+  --koto-hue-green-fill: #10AB61;
+  --koto-hue-green-hover: #0D9655;
+  --koto-hue-green-text: #00854A;
+  --koto-hue-green-pressed: #098249;
+  --koto-hue-cyan-bright: #13B7A2;
+  --koto-hue-cyan-fill: #10A693;
+  --koto-hue-cyan-hover: #0D9381;
+  --koto-hue-cyan-text: #008273;
+  --koto-hue-cyan-pressed: #0A7F70;
+  --koto-hue-blue-bright: #1E86FC;
+  --koto-hue-blue-fill: #1680F3;
+  --koto-hue-blue-hover: #126FD4;
+  --koto-hue-blue-text: #0B6DD3;
+  --koto-hue-blue-pressed: #0D5EB6;
+  --koto-hue-purple-bright: #8F59F9;
+  --koto-hue-purple-fill: #8351E4;
+  --koto-hue-purple-hover: #7442D1;
+  --koto-hue-purple-text: #7547D0;
+  --koto-hue-purple-pressed: #6539B7;
+  --koto-hue-magenta-bright: #F93498;
+  --koto-hue-magenta-fill: #E52F8B;
+  --koto-hue-magenta-hover: #C82779;
+  --koto-hue-magenta-text: #C62378;
+  --koto-hue-magenta-pressed: #AB2067;
+  --koto-hue-brown-bright: #A06B39;
+  --koto-hue-brown-fill: #9D6937;
+  --koto-hue-brown-hover: #86592E;
+  --koto-hue-brown-text: #996B42;
+  --koto-hue-brown-pressed: #714A25;
 }
 
 :root[data-theme="dark"] {
-  --koto-bg: #16171a;
-  --koto-surface: #1e2024;
-  --koto-surface-elevated: #262930;
-  --koto-text-primary: #f2f3f5;
-  --koto-text-secondary: #989da6;
-  --koto-accent: #2c8ff8;
-  --koto-accent-fg: #ffffff;
+  --koto-bg-sidebar: #0E0E0E;
+  --koto-bg-canvas: #121212;
+  --koto-bg-pane: #161616;
+  --koto-bg-elevated: #1F1F1F;
+  --koto-bg-elevated-hover: #2C2C2C;
+  --koto-bg-scrim: #000000B2;
+  --koto-bg-scrim-heavy: #000000F2;
+  --koto-fill-hover: #F5F5F50F;
+  --koto-fill-active: #F5F5F514;
+  --koto-fill-primary: #F5F5F5;
+  --koto-fill-primary-hover: #DBDBDB;
+  --koto-fill-primary-disabled: #F5F5F521;
+  --koto-fill-secondary: #F5F5F50A;
+  --koto-fill-secondary-hover: #F5F5F514;
+  --koto-fill-secondary-active: #F5F5F533;
+  --koto-fill-secondary-disabled: #F5F5F505;
+  --koto-fill-tertiary: #F5F5F50A;
+  --koto-fill-quaternary: #F5F5F505;
+  --koto-bubble-agent: #F5F5F50A;
+  --koto-bubble-user-mono: #F5F5F52E;
+  --koto-bubble-user-accent: #116DD2;
+  --koto-text-primary: #F5F5F5;
+  --koto-text-secondary: #F5F5F5A8;
+  --koto-text-tertiary: #F5F5F58A;
+  --koto-text-quaternary: #F5F5F561;
+  --koto-text-on-primary: #F5F5F5;
+  --koto-text-inverted: #121212;
+  --koto-icon-primary: #F5F5F5E6;
+  --koto-icon-secondary: #F5F5F5A3;
+  --koto-icon-tertiary: #F5F5F580;
+  --koto-icon-quaternary: #F5F5F54D;
+  --koto-icon-official: #4D9BFF;
+  --koto-border-primary: #F5F5F538;
+  --koto-border-secondary: #F5F5F51A;
+  --koto-border-tertiary: #F5F5F50F;
+  --koto-border-quaternary: #F5F5F50A;
+  --koto-border-focus: #1884FC;
+  --koto-specular-primary: #FFFFFF1F;
+  --koto-specular-secondary: #FFFFFF08;
+  --koto-specular-tertiary: #FFFFFF05;
+  --koto-specular-quaternary: #FFFFFF03;
+  --koto-elevation-ring: #F5F5F51F;
+  --koto-elevation-control-shadow: #00000052;
+  --koto-elevation-inline-ambient: #0000005C;
+  --koto-elevation-inline-key: #0000003D;
+  --koto-elevation-popover-ambient: #0000007A;
+  --koto-elevation-popover-key: #00000052;
+  --koto-elevation-modal-ambient: #0000008F;
+  --koto-elevation-modal-key: #0000005C;
+  --koto-accent-bright: #1884FC;
+  --koto-accent-fill: #116DD2;
+  --koto-accent-hover: #1784FB;
+  --koto-accent-text: #4D9BFF;
+  --koto-accent-pressed: #0C58AA;
+  --koto-accent-tint: #1884FC12;
+  --koto-status-online: #0E9F5A;
+  --koto-status-online-hover: #13BB6B;
+  --koto-status-online-text: #00BA69;
+  --koto-status-online-tint: #14C37012;
+  --koto-status-attention: #C8770C;
+  --koto-status-attention-hover: #EA8C10;
+  --koto-status-attention-text: #E28600;
+  --koto-status-attention-tint: #F6941212;
+  --koto-status-danger: #CF2B35;
+  --koto-status-danger-hover: #F73643;
+  --koto-status-danger-text: #FF6463;
+  --koto-status-danger-tint: #FC2C3E12;
+  --koto-status-handoff: #7845D7;
+  --koto-status-handoff-hover: #8E59F8;
+  --koto-status-handoff-text: #A582FF;
+  --koto-status-handoff-tint: #905AFB14;
+  --koto-status-offline: #F5F5F58A;
+  --koto-dv-series0: #1084FE;
+  --koto-dv-series1: #FF6700;
+  --koto-dv-series2: #9159FE;
+  --koto-dv-series3: #00C972;
+  --koto-dv-series4: #FF309B;
+  --koto-dv-series5: #FF9800;
+  --koto-dv-series6: #00BCA6;
+  --koto-dv-series7: #97683D;
+  --koto-dv-other: #777777;
+  --koto-dv-negative: #FF263C;
+  --koto-dv-area: #1084FE24;
+  --koto-hue-red-bright: #FC2C3E;
+  --koto-hue-red-fill: #CF2B35;
+  --koto-hue-red-hover: #F73643;
+  --koto-hue-red-text: #FF6463;
+  --koto-hue-red-pressed: #A8222A;
+  --koto-hue-orange-bright: #F9670E;
+  --koto-hue-orange-fill: #CD5309;
+  --koto-hue-orange-hover: #F4650E;
+  --koto-hue-orange-text: #FE6600;
+  --koto-hue-orange-pressed: #A84306;
+  --koto-hue-yellow-bright: #F69412;
+  --koto-hue-yellow-fill: #C8770C;
+  --koto-hue-yellow-hover: #EA8C10;
+  --koto-hue-yellow-text: #E28600;
+  --koto-hue-yellow-pressed: #A76308;
+  --koto-hue-green-bright: #14C370;
+  --koto-hue-green-fill: #0E9F5A;
+  --koto-hue-green-hover: #13BB6B;
+  --koto-hue-green-text: #00BA69;
+  --koto-hue-green-pressed: #0A844A;
+  --koto-hue-cyan-bright: #13B8A3;
+  --koto-hue-cyan-fill: #0E9886;
+  --koto-hue-cyan-hover: #12B39F;
+  --koto-hue-cyan-text: #00B7A2;
+  --koto-hue-cyan-pressed: #097D6E;
+  --koto-hue-blue-bright: #1884FC;
+  --koto-hue-blue-fill: #116DD2;
+  --koto-hue-blue-hover: #1784FB;
+  --koto-hue-blue-text: #4D9BFF;
+  --koto-hue-blue-pressed: #0C58AA;
+  --koto-hue-purple-bright: #905AFB;
+  --koto-hue-purple-fill: #7845D7;
+  --koto-hue-purple-hover: #8E59F8;
+  --koto-hue-purple-text: #A582FF;
+  --koto-hue-purple-pressed: #6036AF;
+  --koto-hue-magenta-bright: #FB3499;
+  --koto-hue-magenta-fill: #CF297E;
+  --koto-hue-magenta-hover: #F63397;
+  --koto-hue-magenta-text: #FF55A4;
+  --koto-hue-magenta-pressed: #AA2066;
+  --koto-hue-brown-bright: #A16B39;
+  --koto-hue-brown-fill: #8C5D31;
+  --koto-hue-brown-hover: #AA723D;
+  --koto-hue-brown-text: #C59E7D;
+  --koto-hue-brown-pressed: #704925;
+}
+
+:root {
+  font-family: var(--koto-font-sans);
+  --koto-bg: var(--koto-bg-canvas);
+  --koto-surface: var(--koto-bg-pane);
+  --koto-surface-elevated: var(--koto-bg-elevated);
+  --koto-accent: var(--koto-accent-fill);
+  --koto-accent-fg: var(--koto-text-on-primary);
 }
 
 * {
@@ -35,24 +329,25 @@ body {
 }
 
 #koto-diff-root {
-  padding: 12px;
+  padding: var(--koto-spacing-md);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--koto-spacing-md);
 }
 
 .koto-selection-bar {
   position: sticky;
-  top: 8px;
+  top: var(--koto-spacing-sm);
   z-index: 20;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: 12px;
+  gap: var(--koto-spacing-sm);
+  padding: var(--koto-spacing-sm) var(--koto-spacing-md);
+  border-radius: var(--koto-radius-lg);
+  border: var(--koto-hairline-width) solid var(--koto-border-secondary);
   background: var(--koto-surface-elevated);
   color: var(--koto-text-primary);
-  font-size: 12px;
+  font-size: var(--koto-font-size-xs);
 }
 
 .koto-selection-bar[hidden] {
@@ -61,7 +356,7 @@ body {
 
 .koto-selection-label {
   flex: 1;
-  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-family: var(--koto-font-mono);
   font-size: 11.5px;
   color: var(--koto-text-secondary);
   overflow: hidden;
@@ -72,34 +367,44 @@ body {
 .koto-selection-quote-btn {
   appearance: none;
   border: none;
-  border-radius: 8px;
-  padding: 5px 10px;
-  font-size: 12px;
-  font-weight: 600;
+  border-radius: var(--koto-radius-full);
+  padding: 5px 12px;
+  font-size: var(--koto-font-size-xs);
+  font-weight: 500;
   background: var(--koto-accent);
   color: var(--koto-accent-fg);
   cursor: pointer;
 }
 
+.koto-selection-quote-btn:hover {
+  background: var(--koto-accent-hover);
+}
+
 .koto-selection-clear-btn {
   appearance: none;
   border: none;
-  border-radius: 8px;
-  padding: 5px 8px;
-  font-size: 12px;
+  border-radius: var(--koto-radius-full);
+  padding: 5px 10px;
+  font-size: var(--koto-font-size-xs);
   background: transparent;
   color: var(--koto-text-secondary);
   cursor: pointer;
 }
 
+.koto-selection-clear-btn:hover {
+  background: var(--koto-fill-hover);
+  color: var(--koto-text-primary);
+}
+
 .koto-diff-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--koto-spacing-md);
 }
 
 .koto-diff-file-card {
-  border-radius: 12px;
+  border-radius: var(--koto-radius-lg);
+  border: var(--koto-hairline-width) solid var(--koto-border-secondary);
   overflow: hidden;
   background: var(--koto-surface);
 }
@@ -109,9 +414,9 @@ body {
 }
 
 .koto-diff-empty {
-  padding: 40px 16px;
+  padding: 40px var(--koto-spacing-lg);
   text-align: center;
-  font-size: 13px;
+  font-size: var(--koto-font-size-sm);
   color: var(--koto-text-secondary);
 }
 

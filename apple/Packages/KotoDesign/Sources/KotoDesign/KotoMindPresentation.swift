@@ -1048,7 +1048,7 @@ public enum KotoKanbanTaskStatusPresentation: Sendable {
         case .blocked:
             return KotoDesignTokens.Colors.statusDanger
         case .scheduled:
-            return KotoDesignTokens.Colors.hex(0x7C3AED)
+            return KotoDesignTokens.Colors.statusHandoffText
         case .triage, .todo, .ready, .cancelled, .unknown:
             return KotoDesignTokens.Colors.textSecondary
         }

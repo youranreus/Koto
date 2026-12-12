@@ -1,3 +1,4 @@
+import { KOTO_TOKENS_CSS } from "@koto/design-tokens/generated";
 import { DIFF_WEB_BUNDLE_VERSION } from "./version.ts";
 
 export {
@@ -44,26 +45,14 @@ export function createDiffWebAssets(bundledJs: string): DiffWebAssetBundle {
   </body>
 </html>
 `,
-    "diff-web.css": `:root {
-  color-scheme: light dark;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-  --koto-bg: #ffffff;
-  --koto-surface: #f7f7f8;
-  --koto-surface-elevated: #f0f1f3;
-  --koto-text-primary: #141416;
-  --koto-text-secondary: #686b73;
-  --koto-accent: #1680f3;
-  --koto-accent-fg: #ffffff;
-}
-
-:root[data-theme="dark"] {
-  --koto-bg: #16171a;
-  --koto-surface: #1e2024;
-  --koto-surface-elevated: #262930;
-  --koto-text-primary: #f2f3f5;
-  --koto-text-secondary: #989da6;
-  --koto-accent: #2c8ff8;
-  --koto-accent-fg: #ffffff;
+    "diff-web.css": `${KOTO_TOKENS_CSS}
+:root {
+  font-family: var(--koto-font-sans);
+  --koto-bg: var(--koto-bg-canvas);
+  --koto-surface: var(--koto-bg-pane);
+  --koto-surface-elevated: var(--koto-bg-elevated);
+  --koto-accent: var(--koto-accent-fill);
+  --koto-accent-fg: var(--koto-text-on-primary);
 }
 
 * {
@@ -81,24 +70,25 @@ body {
 }
 
 #koto-diff-root {
-  padding: 12px;
+  padding: var(--koto-spacing-md);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--koto-spacing-md);
 }
 
 .koto-selection-bar {
   position: sticky;
-  top: 8px;
+  top: var(--koto-spacing-sm);
   z-index: 20;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: 12px;
+  gap: var(--koto-spacing-sm);
+  padding: var(--koto-spacing-sm) var(--koto-spacing-md);
+  border-radius: var(--koto-radius-lg);
+  border: var(--koto-hairline-width) solid var(--koto-border-secondary);
   background: var(--koto-surface-elevated);
   color: var(--koto-text-primary);
-  font-size: 12px;
+  font-size: var(--koto-font-size-xs);
 }
 
 .koto-selection-bar[hidden] {
@@ -107,7 +97,7 @@ body {
 
 .koto-selection-label {
   flex: 1;
-  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-family: var(--koto-font-mono);
   font-size: 11.5px;
   color: var(--koto-text-secondary);
   overflow: hidden;
@@ -118,34 +108,44 @@ body {
 .koto-selection-quote-btn {
   appearance: none;
   border: none;
-  border-radius: 8px;
-  padding: 5px 10px;
-  font-size: 12px;
-  font-weight: 600;
+  border-radius: var(--koto-radius-full);
+  padding: 5px 12px;
+  font-size: var(--koto-font-size-xs);
+  font-weight: 500;
   background: var(--koto-accent);
   color: var(--koto-accent-fg);
   cursor: pointer;
 }
 
+.koto-selection-quote-btn:hover {
+  background: var(--koto-accent-hover);
+}
+
 .koto-selection-clear-btn {
   appearance: none;
   border: none;
-  border-radius: 8px;
-  padding: 5px 8px;
-  font-size: 12px;
+  border-radius: var(--koto-radius-full);
+  padding: 5px 10px;
+  font-size: var(--koto-font-size-xs);
   background: transparent;
   color: var(--koto-text-secondary);
   cursor: pointer;
 }
 
+.koto-selection-clear-btn:hover {
+  background: var(--koto-fill-hover);
+  color: var(--koto-text-primary);
+}
+
 .koto-diff-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--koto-spacing-md);
 }
 
 .koto-diff-file-card {
-  border-radius: 12px;
+  border-radius: var(--koto-radius-lg);
+  border: var(--koto-hairline-width) solid var(--koto-border-secondary);
   overflow: hidden;
   background: var(--koto-surface);
 }
@@ -155,9 +155,9 @@ body {
 }
 
 .koto-diff-empty {
-  padding: 40px 16px;
+  padding: 40px var(--koto-spacing-lg);
   text-align: center;
-  font-size: 13px;
+  font-size: var(--koto-font-size-sm);
   color: var(--koto-text-secondary);
 }
 

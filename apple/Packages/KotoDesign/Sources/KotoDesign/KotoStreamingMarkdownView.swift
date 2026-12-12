@@ -42,7 +42,7 @@ public struct KotoCodeBlockStyle: StructuredText.CodeBlockStyle {
         )
         .overlay(
             RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.75)
+                .strokeBorder(KotoDesignTokens.Colors.borderSecondary, lineWidth: KotoDesignTokens.hairlineWidth)
         )
         .textual.blockSpacing(.init(top: 4, bottom: 12))
     }
@@ -63,14 +63,14 @@ public struct KotoStreamingMarkdownView: View {
         VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.xs) {
             if !markdown.isEmpty {
                 StructuredText(markdown: markdown)
-                    .font(KotoDesignTokens.Typography.body)
+                    .font(KotoDesignTokens.Typography.messageBody)
                     .lineSpacing(KotoDesignTokens.Typography.LineSpacing.body)
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                     .textual.structuredTextStyle(.gitHub)
                     .textual.codeBlockStyle(KotoCodeBlockStyle())
                     .textual.overflowMode(.scroll)
                     .textual.textSelection(.enabled)
-                    .tint(KotoDesignTokens.accentColor)
+                    .tint(KotoDesignTokens.Colors.accentText)
             }
 
             if isStreaming {

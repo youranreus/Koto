@@ -80,13 +80,9 @@ struct KotoOnboardingView: View {
                 .padding(.vertical, 14)
                 .background(KotoDesignTokens.Colors.sidebarBackground.opacity(0.85))
         }
-        .background(KotoDesignTokens.Colors.modalCardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(KotoDesignTokens.Colors.borderSubtle.opacity(0.95), lineWidth: 0.5)
-        )
-        .shadow(color: Color.black.opacity(0.08), radius: 22, x: 0, y: 10)
+        .background(KotoDesignTokens.Colors.modalBackground)
+        .clipShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.modal, style: .continuous))
+        .kotoElevation(.modal, cornerRadius: KotoDesignTokens.Radius.modal)
     }
 
     private var measuredStepBody: some View {

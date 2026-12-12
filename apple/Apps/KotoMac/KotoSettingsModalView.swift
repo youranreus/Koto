@@ -43,16 +43,12 @@ struct KotoSettingsModalView: View {
                 }
                 .frame(width: modalWidth, height: modalHeight)
                 .background(KotoDesignTokens.Colors.modalBackground)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(KotoDesignTokens.Colors.borderSubtle.opacity(0.95), lineWidth: 0.5)
-                )
-                .shadow(color: Color.black.opacity(0.24), radius: 32, x: 0, y: 14)
+                .clipShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.modal, style: .continuous))
+                .kotoElevation(.modal, cornerRadius: KotoDesignTokens.Radius.modal)
                 .overlay(alignment: .topTrailing) {
                     closeButton
-                        .padding(.top, 14)
-                        .padding(.trailing, 14)
+                        .padding(.top, 10)
+                        .padding(.trailing, 10)
                 }
                 .overlay(alignment: .bottom) {
                     if let feedback = model.settingsFeedbackMessage {
@@ -2349,15 +2345,30 @@ struct KotoFeedbackToastPill: View {
                 .foregroundStyle(KotoDesignTokens.Colors.statusOnline)
             Text(message)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Color.white)
+                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .background(
             Capsule()
-                .fill(Color(red: 0.10, green: 0.11, blue: 0.14).opacity(0.94))
+                .fill(KotoDesignTokens.Colors.surfaceElevated)
         )
-        .shadow(color: Color.black.opacity(0.22), radius: 14, y: 6)
+        .overlay(
+            Capsule()
+                .strokeBorder(KotoDesignTokens.Colors.shadowRing, lineWidth: 1)
+        )
+        .shadow(
+            color: KotoDesignTokens.Colors.adaptive(KotoGeneratedTokens.Elevation.popoverKey),
+            radius: 4,
+            x: 0,
+            y: 4
+        )
+        .shadow(
+            color: KotoDesignTokens.Colors.adaptive(KotoGeneratedTokens.Elevation.popoverAmbient),
+            radius: 14,
+            x: 0,
+            y: 10
+        )
     }
 }
 
@@ -2367,10 +2378,10 @@ struct KotoSettingsCard<Content: View>: View {
     var body: some View {
         content()
             .background(KotoDesignTokens.Colors.modalCardBackground)
-            .clipShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.settingsCard, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                    .strokeBorder(KotoDesignTokens.Colors.borderSubtle.opacity(0.9), lineWidth: 0.5)
+                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.settingsCard, style: .continuous)
+                    .strokeBorder(KotoDesignTokens.Colors.borderSecondary, lineWidth: KotoDesignTokens.hairlineWidth)
             )
     }
 }
@@ -2577,41 +2588,29 @@ private struct SettingsNavTabButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: 9) {
                 Image(systemName: tab.systemImage)
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(
                         isSelected
-                            ? KotoDesignTokens.Colors.textPrimary
-                            : KotoDesignTokens.Colors.textSecondary
+                            ? KotoDesignTokens.Colors.iconPrimary
+                            : KotoDesignTokens.Colors.iconSecondary
                     )
-                    .frame(width: 16, alignment: .center)
+                    .frame(width: 18, alignment: .center)
 
                 Text(tab.title)
-                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(
-                        isSelected
-                            ? KotoDesignTokens.Colors.textPrimary
-                            : KotoDesignTokens.Colors.textSecondary
-                    )
+                    .font(.system(size: 14, weight: isSelected ? .medium : .regular))
+                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                     .lineLimit(1)
 
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7.5)
+            .padding(.horizontal, 9)
+            .frame(height: 36)
             .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
                     .fill(backgroundColor)
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(
-                        isSelected ? KotoDesignTokens.Colors.borderSubtle.opacity(0.9) : Color.clear,
-                        lineWidth: 0.5
-                    )
-            )
-            .shadow(color: isSelected ? Color.black.opacity(0.05) : Color.clear, radius: 2, y: 1)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -2623,10 +2622,10 @@ private struct SettingsNavTabButton: View {
 
     private var backgroundColor: Color {
         if isSelected {
-            return KotoDesignTokens.Colors.modalCardBackground
+            return KotoDesignTokens.Colors.fillActive
         }
         if isHovered {
-            return KotoDesignTokens.Colors.surfaceHover
+            return KotoDesignTokens.Colors.fillHover
         }
         return .clear
     }

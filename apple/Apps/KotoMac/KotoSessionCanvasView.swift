@@ -1259,16 +1259,9 @@ private struct KotoUserMessageRowView<AttachmentsContent: View>: View {
 
                 if hasCopyableText {
                     Text(text)
-                        .font(KotoDesignTokens.Typography.body)
-                        .lineSpacing(KotoDesignTokens.Typography.LineSpacing.body)
-                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                         .textSelection(.enabled)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(
-                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xxl, style: .continuous)
-                                .fill(KotoDesignTokens.Colors.surfaceElevated)
-                        )
+                        .kotoUserBubble(accented: false)
+                        .frame(maxWidth: 560, alignment: .trailing)
                 }
 
                 HStack(spacing: 8) {

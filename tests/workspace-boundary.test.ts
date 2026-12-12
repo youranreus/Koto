@@ -52,7 +52,12 @@ describe("monorepo workspace boundaries (ADR-0007)", () => {
     const packageDirs = listWorkspaceDirs("packages");
 
     expect(appDirs).toEqual(["apps/hub", "apps/machine"]);
-    expect(packageDirs).toEqual(["packages/diff-web", "packages/protocol", "packages/transport"]);
+    expect(packageDirs).toEqual([
+      "packages/design-tokens",
+      "packages/diff-web",
+      "packages/protocol",
+      "packages/transport",
+    ]);
 
     for (const dir of [...appDirs, ...packageDirs]) {
       const manifest = readJson<PackageManifest>(`${dir}/package.json`);
@@ -62,8 +67,9 @@ describe("monorepo workspace boundaries (ADR-0007)", () => {
 
   it("enforces strict unidirectional workspace dependencies with no cycles", () => {
     const allowedDeps: Record<string, string[]> = {
+      "@koto/design-tokens": [],
       "@koto/protocol": [],
-      "@koto/diff-web": [],
+      "@koto/diff-web": ["@koto/design-tokens"],
       "@koto/transport": ["@koto/protocol"],
       "@koto/hub": ["@koto/protocol", "@koto/transport"],
       "@koto/machine": ["@koto/protocol", "@koto/transport"],

@@ -12,6 +12,7 @@
     "lint:fix": "biome check --write .",
     "test": "vitest run",
     "protocol:codegen": "pnpm --filter @koto/protocol run codegen",
+    "design-tokens:codegen": "pnpm --filter @koto/design-tokens run codegen",
     "diff-web:build": "pnpm --filter @koto/diff-web run build"
   },
   "devDependencies": {

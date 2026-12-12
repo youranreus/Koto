@@ -19,6 +19,7 @@ RUN npm install -g pnpm@12.29.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json tsconfig.json ./
 COPY packages/protocol/package.json packages/protocol/tsconfig.json ./packages/protocol/
 COPY packages/transport/package.json packages/transport/tsconfig.json ./packages/transport/
+COPY packages/design-tokens/package.json ./packages/design-tokens/
 COPY packages/diff-web/package.json ./packages/diff-web/
 COPY apps/hub/package.json apps/hub/tsconfig.json ./apps/hub/
 COPY apps/machine/package.json ./apps/machine/

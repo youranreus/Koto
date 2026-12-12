@@ -75,16 +75,16 @@ struct KotoProjectInfoPopoverView: View {
                 machinePerformanceGroup
             }
         }
-        .padding(.vertical, 8)
-        .padding(.horizontal, 8)
+        .padding(.vertical, KotoDesignTokens.Spacing.xs)
+        .padding(.horizontal, KotoDesignTokens.Spacing.xs)
     }
 
     private var groupDivider: some View {
         Rectangle()
-            .fill(KotoDesignTokens.Colors.borderSubtle.opacity(0.65))
-            .frame(height: 0.5)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 6)
+            .fill(KotoDesignTokens.Colors.borderSecondary)
+            .frame(height: KotoDesignTokens.hairlineWidth)
+            .padding(.horizontal, KotoDesignTokens.Spacing.sm)
+            .padding(.vertical, KotoDesignTokens.Spacing.xxs)
     }
 
     // MARK: - 1. Environment & Actions
@@ -802,9 +802,9 @@ private struct PanelSurfaceModifier: ViewModifier {
     func body(content: Content) -> some View {
         switch mode {
         case .inline:
-            content.kotoInfoInlineCardSurface(cornerRadius: KotoDesignTokens.Radius.xl)
+            content.kotoInfoInlineCardSurface(cornerRadius: KotoDesignTokens.Radius.xxl)
         case .popover:
-            content.kotoInfoPopoverSurface(cornerRadius: KotoDesignTokens.Radius.xl)
+            content.kotoInfoPopoverSurface(cornerRadius: KotoDesignTokens.Radius.xxl)
         }
     }
 }
@@ -859,7 +859,7 @@ private struct FlatRowButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(
-                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.menuRow, style: .continuous)
                     .fill(backgroundColor(isPressed: configuration.isPressed))
             )
             .onHover { hovering in
@@ -870,10 +870,10 @@ private struct FlatRowButtonStyle: ButtonStyle {
     private func backgroundColor(isPressed: Bool) -> Color {
         guard isEnabled else { return .clear }
         if isPressed {
-            return KotoDesignTokens.Colors.surfaceSelected.opacity(0.85)
+            return KotoDesignTokens.Colors.fillActive
         }
         if isHovered {
-            return KotoDesignTokens.Colors.surfaceHover.opacity(0.75)
+            return KotoDesignTokens.Colors.fillHover
         }
         return .clear
     }
@@ -885,11 +885,11 @@ private struct HoverIconButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(
-                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
                     .fill(
                         configuration.isPressed
-                            ? KotoDesignTokens.Colors.surfaceSelected.opacity(0.85)
-                            : (isHovered ? KotoDesignTokens.Colors.surfaceHover.opacity(0.8) : .clear)
+                            ? KotoDesignTokens.Colors.fillActive
+                            : (isHovered ? KotoDesignTokens.Colors.fillHover : .clear)
                     )
             )
             .onHover { hovering in
@@ -907,12 +907,12 @@ private struct CompactMetricBar: View {
             let clamped = min(1.0, max(0.0, fraction))
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(KotoDesignTokens.Colors.borderSubtle.opacity(0.65))
+                    .fill(KotoDesignTokens.Colors.fillSecondaryHover)
                 Capsule()
                     .fill(tint)
                     .frame(width: max(clamped > 0 ? 3 : 0, proxy.size.width * clamped))
             }
         }
-        .frame(height: 4)
+        .frame(height: 5)
     }
 }

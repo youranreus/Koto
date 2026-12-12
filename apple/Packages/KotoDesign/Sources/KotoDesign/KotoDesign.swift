@@ -7,146 +7,388 @@ import UIKit
 #endif
 
 public enum KotoDesignTokens: Sendable {
-    public static let accentHex: String = "#1680F3"
-    public static let cornerRadii: [CGFloat] = [2, 4, 6, 8, 12, 14, 16, 20]
+    public static let accentHex: String = KotoGeneratedTokens.accentHex
+    public static let cornerRadii: [CGFloat] = [
+        Radius.xs,
+        Radius.sm,
+        Radius.md,
+        Radius.base,
+        Radius.lg,
+        Radius.xl,
+        Radius.xxl,
+        Radius.pill,
+    ]
+    /// Complete radius ladder including concentric menu row, bubble, composer, and settings card radii.
+    public static let extendedCornerRadii: [CGFloat] = [
+        Radius.xs,
+        Radius.sm,
+        Radius.md,
+        Radius.base,
+        Radius.menuRow,
+        Radius.lg,
+        Radius.xl,
+        Radius.xxl,
+        Radius.bubble,
+        Radius.modal,
+        Radius.composer,
+        Radius.settingsCard,
+    ]
     /// Canonical 0.5pt semantic hairline stroke width (§5.3 visual restraint contract).
-    public static let hairlineWidth: CGFloat = 0.5
+    public static let hairlineWidth: CGFloat = KotoGeneratedTokens.hairlineWidth
 
     public static var accentColor: Color {
-        Colors.hex(0x1680F3)
+        Colors.accentFill
     }
 
     public enum Radius: Sendable {
-        public static let xs: CGFloat = 2
-        public static let sm: CGFloat = 4
-        public static let md: CGFloat = 6
-        public static let base: CGFloat = 8
-        public static let lg: CGFloat = 12
-        public static let xl: CGFloat = 14
-        public static let xxl: CGFloat = 16
-        public static let pill: CGFloat = 20
+        public static let xs: CGFloat = KotoGeneratedTokens.Radius.xs
+        public static let sm: CGFloat = KotoGeneratedTokens.Radius.sm
+        public static let md: CGFloat = KotoGeneratedTokens.Radius.md
+        public static let base: CGFloat = KotoGeneratedTokens.Radius.base
+        /// Concentric row radius inside 16pt popover menus (`16 - 6 = 10`) and 22pt composer attachments (`22 - 12 = 10`).
+        public static let menuRow: CGFloat = KotoGeneratedTokens.Radius.menuRow
+        public static let lg: CGFloat = KotoGeneratedTokens.Radius.lg
+        public static let xl: CGFloat = KotoGeneratedTokens.Radius.xl
+        public static let xxl: CGFloat = KotoGeneratedTokens.Radius.xxl
+        /// Single-line message bubble radius (`18pt`, yielding a full capsule at 36pt single-line height).
+        public static let bubble: CGFloat = KotoGeneratedTokens.Radius.bubble
+        /// Shared inner-side corner radius for consecutive grouped message bubbles (`6pt`).
+        public static let bubbleGrouped: CGFloat = KotoGeneratedTokens.Radius.md
+        public static let pill: CGFloat = KotoGeneratedTokens.Radius.pill
+        public static let modal: CGFloat = KotoGeneratedTokens.Radius.modal
+        public static let composer: CGFloat = KotoGeneratedTokens.Radius.composer
+        public static let settingsCard: CGFloat = KotoGeneratedTokens.Radius.settingsCard
     }
 
     public enum Spacing: Sendable {
-        public static let xxs: CGFloat = 4
-        public static let xs: CGFloat = 6
-        public static let sm: CGFloat = 8
-        public static let md: CGFloat = 12
-        public static let lg: CGFloat = 16
-        public static let xl: CGFloat = 24
-        public static let xxl: CGFloat = 32
+        public static let xxs: CGFloat = KotoGeneratedTokens.Spacing.xxs
+        public static let xs: CGFloat = KotoGeneratedTokens.Spacing.xs
+        public static let sm: CGFloat = KotoGeneratedTokens.Spacing.sm
+        public static let md: CGFloat = KotoGeneratedTokens.Spacing.md
+        public static let lg: CGFloat = KotoGeneratedTokens.Spacing.lg
+        public static let xl: CGFloat = KotoGeneratedTokens.Spacing.xl
+        public static let xxl: CGFloat = KotoGeneratedTokens.Spacing.xxl
     }
 
-    /// Grok-inspired restrained solid surface hierarchy (light & dark).
-    /// Content layers (sidebar, message stream, code blocks) MUST use these solid tokens
+    /// Zero-tint neutral surface, translucent fill, hairline border, and semantic color tokens
+    /// generated from `packages/design-tokens/tokens.json` (Grok Bot v1.11.1 baseline).
+    /// Content layers (sidebar, message stream, code blocks, settings modal) MUST use these solid tokens
     /// rather than Liquid Glass.
     public enum Colors: Sendable {
-        public static var canvasBackground: Color {
-            adaptive(light: 0xFFFFFF, dark: 0x111317)
-        }
+        // MARK: - Surfaces (Monotonic Z-Axis: sidebar -> canvas -> pane -> elevated)
 
         public static var sidebarBackground: Color {
-            adaptive(light: 0xF7F8FA, dark: 0x16181E)
+            adaptive(KotoGeneratedTokens.Surfaces.sidebar)
+        }
+
+        public static var canvasBackground: Color {
+            adaptive(KotoGeneratedTokens.Surfaces.canvas)
+        }
+
+        public static var paneBackground: Color {
+            adaptive(KotoGeneratedTokens.Surfaces.pane)
         }
 
         public static var surfaceElevated: Color {
-            adaptive(light: 0xF2F3F5, dark: 0x1D2129)
+            adaptive(KotoGeneratedTokens.Surfaces.elevated)
+        }
+
+        public static var surfaceElevatedHover: Color {
+            adaptive(KotoGeneratedTokens.Surfaces.elevatedHover)
         }
 
         public static var surfaceSubtle: Color {
-            adaptive(light: 0xEFEFF1, dark: 0x1C1F26)
+            adaptive(KotoGeneratedTokens.Fills.secondary)
         }
 
         public static var surfaceHover: Color {
-            adaptive(light: 0xECEEF1, dark: 0x222630)
+            adaptive(KotoGeneratedTokens.Fills.hover)
         }
 
         public static var surfaceSelected: Color {
-            adaptive(light: 0xE7EBF1, dark: 0x282D3A)
+            adaptive(KotoGeneratedTokens.Fills.active)
         }
 
         public static var cardSelected: Color {
-            adaptive(light: 0xFFFFFF, dark: 0x1D2129)
+            adaptive(KotoGeneratedTokens.Surfaces.elevated)
         }
 
         public static var modalBackground: Color {
-            adaptive(light: 0xF6F7F9, dark: 0x14171D)
+            adaptive(KotoGeneratedTokens.Surfaces.canvas)
         }
 
         public static var modalNavBackground: Color {
-            adaptive(light: 0xF1F2F5, dark: 0x111318)
+            adaptive(KotoGeneratedTokens.Surfaces.canvas)
         }
 
         public static var modalCardBackground: Color {
-            adaptive(light: 0xFFFFFF, dark: 0x1A1D24)
+            adaptive(KotoGeneratedTokens.Surfaces.elevated)
         }
 
         public static var modalScrim: Color {
-            #if canImport(AppKit)
-            let nsColor = NSColor(name: nil) { appearance in
-                let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                return NSColor(srgbRed: 0.05, green: 0.06, blue: 0.09, alpha: isDark ? 0.62 : 0.42)
-            }
-            return Color(nsColor: nsColor)
-            #elseif canImport(UIKit)
-            let uiColor = UIColor { traits in
-                let isDark = (traits.userInterfaceStyle == .dark)
-                return UIColor(red: 0.05, green: 0.06, blue: 0.09, alpha: isDark ? 0.62 : 0.42)
-            }
-            return Color(uiColor: uiColor)
-            #else
-            return Color.black.opacity(0.45)
-            #endif
+            adaptive(KotoGeneratedTokens.Surfaces.scrim)
+        }
+
+        public static var modalScrimHeavy: Color {
+            adaptive(KotoGeneratedTokens.Surfaces.scrimHeavy)
         }
 
         public static var codeBlockBackground: Color {
-            adaptive(light: 0xF5F6F8, dark: 0x16181D)
+            adaptive(KotoGeneratedTokens.Surfaces.pane)
         }
 
+        // MARK: - Interactive Fills & Bubbles
+
+        public static var fillHover: Color {
+            adaptive(KotoGeneratedTokens.Fills.hover)
+        }
+
+        public static var fillActive: Color {
+            adaptive(KotoGeneratedTokens.Fills.active)
+        }
+
+        public static var fillPrimary: Color {
+            adaptive(KotoGeneratedTokens.Fills.primary)
+        }
+
+        public static var fillPrimaryHover: Color {
+            adaptive(KotoGeneratedTokens.Fills.primaryHover)
+        }
+
+        public static var fillPrimaryDisabled: Color {
+            adaptive(KotoGeneratedTokens.Fills.primaryDisabled)
+        }
+
+        public static var fillSecondary: Color {
+            adaptive(KotoGeneratedTokens.Fills.secondary)
+        }
+
+        public static var fillSecondaryHover: Color {
+            adaptive(KotoGeneratedTokens.Fills.secondaryHover)
+        }
+
+        public static var fillSecondaryActive: Color {
+            adaptive(KotoGeneratedTokens.Fills.secondaryActive)
+        }
+
+        public static var fillTertiary: Color {
+            adaptive(KotoGeneratedTokens.Fills.tertiary)
+        }
+
+        public static var fillQuaternary: Color {
+            adaptive(KotoGeneratedTokens.Fills.quaternary)
+        }
+
+        public static var bubbleAgent: Color {
+            adaptive(KotoGeneratedTokens.Bubbles.agent)
+        }
+
+        public static var bubbleUserMono: Color {
+            adaptive(KotoGeneratedTokens.Bubbles.userMono)
+        }
+
+        public static var bubbleUserAccent: Color {
+            adaptive(KotoGeneratedTokens.Bubbles.userAccent)
+        }
+
+        // MARK: - Translucent Hairline Borders & Specular Glaze
+
+        public static var borderPrimary: Color {
+            adaptive(KotoGeneratedTokens.Borders.primary)
+        }
+
+        public static var borderSecondary: Color {
+            adaptive(KotoGeneratedTokens.Borders.secondary)
+        }
+
+        public static var borderTertiary: Color {
+            adaptive(KotoGeneratedTokens.Borders.tertiary)
+        }
+
+        public static var borderQuaternary: Color {
+            adaptive(KotoGeneratedTokens.Borders.quaternary)
+        }
+
+        public static var borderFocus: Color {
+            adaptive(KotoGeneratedTokens.Borders.focus)
+        }
+
+        /// Canonical translucent hairline border for cards, popovers, and modal containers.
         public static var borderSubtle: Color {
-            adaptive(light: 0xE2E5EB, dark: 0x2C313B)
+            borderSecondary
         }
 
-        /// Stronger semantic border used under Reduce Transparency or elevated opaque fallback surfaces.
+        /// Stronger semantic border used under Reduce Transparency or focused input controls.
         public static var borderStrong: Color {
-            adaptive(light: 0xC6CCD6, dark: 0x424959)
+            borderPrimary
         }
+
+        public static var specularPrimary: Color {
+            adaptive(KotoGeneratedTokens.Specular.primary)
+        }
+
+        public static var specularSecondary: Color {
+            adaptive(KotoGeneratedTokens.Specular.secondary)
+        }
+
+        public static var specularQuaternary: Color {
+            adaptive(KotoGeneratedTokens.Specular.quaternary)
+        }
+
+        public static var shadowRing: Color {
+            adaptive(KotoGeneratedTokens.Elevation.ring)
+        }
+
+        // MARK: - Text & Icon Hierarchy
 
         public static var textPrimary: Color {
-            adaptive(light: 0x111214, dark: 0xF2F4F7)
+            adaptive(KotoGeneratedTokens.Text.primary)
         }
 
         public static var textSecondary: Color {
-            adaptive(light: 0x525866, dark: 0xA5ACB9)
+            adaptive(KotoGeneratedTokens.Text.secondary)
         }
 
         public static var textTertiary: Color {
-            adaptive(light: 0x6E7584, dark: 0x828A9B)
+            adaptive(KotoGeneratedTokens.Text.tertiary)
+        }
+
+        public static var textQuaternary: Color {
+            adaptive(KotoGeneratedTokens.Text.quaternary)
+        }
+
+        public static var textOnPrimary: Color {
+            adaptive(KotoGeneratedTokens.Text.onPrimary)
+        }
+
+        public static var textInverted: Color {
+            adaptive(KotoGeneratedTokens.Text.inverted)
+        }
+
+        public static var iconPrimary: Color {
+            adaptive(KotoGeneratedTokens.Icons.primary)
+        }
+
+        public static var iconSecondary: Color {
+            adaptive(KotoGeneratedTokens.Icons.secondary)
+        }
+
+        public static var iconTertiary: Color {
+            adaptive(KotoGeneratedTokens.Icons.tertiary)
+        }
+
+        public static var iconQuaternary: Color {
+            adaptive(KotoGeneratedTokens.Icons.quaternary)
+        }
+
+        // MARK: - Accent & Semantic Status
+
+        public static var accentFill: Color {
+            adaptive(KotoGeneratedTokens.Accent.fill)
+        }
+
+        public static var accentHover: Color {
+            adaptive(KotoGeneratedTokens.Accent.hover)
+        }
+
+        public static var accentText: Color {
+            adaptive(KotoGeneratedTokens.Accent.text)
+        }
+
+        public static var accentTint: Color {
+            adaptive(KotoGeneratedTokens.Accent.tint)
         }
 
         public static var statusOnline: Color {
-            adaptive(light: 0x1F9D55, dark: 0x34C759)
+            adaptive(KotoGeneratedTokens.Status.online)
+        }
+
+        public static var statusOnlineText: Color {
+            adaptive(KotoGeneratedTokens.Status.onlineText)
+        }
+
+        public static var statusOnlineTint: Color {
+            adaptive(KotoGeneratedTokens.Status.onlineTint)
         }
 
         public static var statusRunning: Color {
-            KotoDesignTokens.accentColor
+            accentFill
         }
 
         public static var statusAttention: Color {
-            adaptive(light: 0xD97706, dark: 0xF59E0B)
+            adaptive(KotoGeneratedTokens.Status.attention)
+        }
+
+        public static var statusAttentionText: Color {
+            adaptive(KotoGeneratedTokens.Status.attentionText)
+        }
+
+        public static var statusAttentionTint: Color {
+            adaptive(KotoGeneratedTokens.Status.attentionTint)
         }
 
         public static var statusDanger: Color {
-            adaptive(light: 0xDC2626, dark: 0xF87171)
+            adaptive(KotoGeneratedTokens.Status.danger)
+        }
+
+        public static var statusDangerText: Color {
+            adaptive(KotoGeneratedTokens.Status.dangerText)
+        }
+
+        public static var statusDangerTint: Color {
+            adaptive(KotoGeneratedTokens.Status.dangerTint)
+        }
+
+        public static var statusHandoff: Color {
+            adaptive(KotoGeneratedTokens.Status.handoff)
+        }
+
+        public static var statusHandoffText: Color {
+            adaptive(KotoGeneratedTokens.Status.handoffText)
+        }
+
+        public static var statusHandoffTint: Color {
+            adaptive(KotoGeneratedTokens.Status.handoffTint)
         }
 
         public static var statusOffline: Color {
-            adaptive(light: 0x6B7280, dark: 0x8E95A5)
+            adaptive(KotoGeneratedTokens.Status.offline)
         }
 
         public static func hex(_ rgb: UInt32, alpha: Double = 1.0) -> Color {
             let components = rgbComponents(rgb)
             return Color(red: components.red, green: components.green, blue: components.blue, opacity: alpha)
+        }
+
+        public static func adaptive(_ pair: KotoTokenAdaptiveColor) -> Color {
+            #if canImport(AppKit)
+            let nsColor = NSColor(name: nil) { appearance in
+                let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                let token = isDark ? pair.dark : pair.light
+                let components = rgbComponents(token.rgb)
+                return NSColor(
+                    srgbRed: components.red,
+                    green: components.green,
+                    blue: components.blue,
+                    alpha: token.alpha
+                )
+            }
+            return Color(nsColor: nsColor)
+            #elseif canImport(UIKit)
+            let uiColor = UIColor { traits in
+                let token = traits.userInterfaceStyle == .dark ? pair.dark : pair.light
+                let components = rgbComponents(token.rgb)
+                return UIColor(
+                    red: components.red,
+                    green: components.green,
+                    blue: components.blue,
+                    alpha: token.alpha
+                )
+            }
+            return Color(uiColor: uiColor)
+            #else
+            return hex(pair.light.rgb, alpha: pair.light.alpha)
+            #endif
         }
 
         private static func rgbComponents(_ hex: UInt32) -> (red: Double, green: Double, blue: Double) {
@@ -156,56 +398,362 @@ public enum KotoDesignTokens: Sendable {
                 blue: Double(hex & 0xFF) / 255.0
             )
         }
+    }
 
-        private static func adaptive(light: UInt32, dark: UInt32) -> Color {
-            #if canImport(AppKit)
-            let nsColor = NSColor(name: nil) { appearance in
-                let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                let components = rgbComponents(isDark ? dark : light)
-                return NSColor(
-                    srgbRed: components.red,
-                    green: components.green,
-                    blue: components.blue,
-                    alpha: 1.0
-                )
+    /// SF Pro & SF Mono typographic hierarchy calibrated to the 8-step Sand scale (11..26pt).
+    public enum Typography: Sendable {
+        public enum LineSpacing: Sendable {
+            public static let body: CGFloat = KotoGeneratedTokens.LineSpacing.body
+            public static let compact: CGFloat = KotoGeneratedTokens.LineSpacing.compact
+            public static let code: CGFloat = KotoGeneratedTokens.LineSpacing.code
+        }
+
+        public static let displayMetric: Font = .system(
+            size: KotoGeneratedTokens.TypographyScale.xxxl.size,
+            weight: .medium,
+            design: .default
+        )
+        public static let settingsTitle: Font = .system(
+            size: KotoGeneratedTokens.TypographyScale.xxl.size,
+            weight: .medium,
+            design: .default
+        )
+        public static let pageTitle: Font = .system(
+            size: KotoGeneratedTokens.TypographyScale.xl.size,
+            weight: .semibold,
+            design: .default
+        )
+        public static let messageBody: Font = .system(
+            size: KotoGeneratedTokens.TypographyScale.lg.size,
+            weight: .regular,
+            design: .default
+        )
+        public static let headerCapsuleTitle: Font = .system(
+            size: KotoGeneratedTokens.TypographyScale.base.size,
+            weight: .semibold,
+            design: .default
+        )
+        public static let headerCapsuleSubtitle: Font = .system(
+            size: KotoGeneratedTokens.TypographyScale.sm.size,
+            weight: .medium,
+            design: .default
+        )
+        public static let sectionLabel: Font = .system(
+            size: KotoGeneratedTokens.TypographyScale.xxs.size,
+            weight: .semibold,
+            design: .default
+        )
+        public static let rowTitle: Font = .system(
+            size: KotoGeneratedTokens.TypographyScale.sm.size,
+            weight: .medium,
+            design: .default
+        )
+        public static let rowMeta: Font = .system(
+            size: KotoGeneratedTokens.TypographyScale.xs.size,
+            weight: .regular,
+            design: .default
+        )
+        public static let body: Font = .system(
+            size: KotoGeneratedTokens.TypographyScale.base.size,
+            weight: .regular,
+            design: .default
+        )
+        public static let bodyCompact: Font = .system(
+            size: KotoGeneratedTokens.TypographyScale.sm.size,
+            weight: .regular,
+            design: .default
+        )
+        public static let caption: Font = .system(
+            size: KotoGeneratedTokens.TypographyScale.xs.size,
+            weight: .medium,
+            design: .default
+        )
+        public static let monoCode: Font = .system(
+            size: KotoGeneratedTokens.TypographyScale.sm.size,
+            weight: .regular,
+            design: .monospaced
+        )
+        public static let monoCaption: Font = .system(
+            size: KotoGeneratedTokens.TypographyScale.xs.size,
+            weight: .regular,
+            design: .monospaced
+        )
+    }
+}
+
+/// Multi-layer elevation levels matching Grok Bot's shadow & Dark 12% luminous ring system.
+public enum KotoElevationLevel: String, CaseIterable, Sendable {
+    case control
+    case inline
+    case popover
+    case modal
+}
+
+public extension View {
+    /// Applies Grok Bot-calibrated elevation: ambient shadow + key shadow + hairline/luminous ring stroke.
+    @ViewBuilder
+    func kotoElevation(
+        _ level: KotoElevationLevel,
+        cornerRadius: CGFloat = KotoDesignTokens.Radius.xxl
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        switch level {
+        case .control:
+            self
+                .overlay(shape.strokeBorder(KotoDesignTokens.Colors.borderTertiary, lineWidth: KotoDesignTokens.hairlineWidth))
+                .shadow(color: KotoDesignTokens.Colors.adaptive(KotoGeneratedTokens.Elevation.controlShadow), radius: 2, x: 0, y: 1)
+        case .inline:
+            self
+                .overlay(shape.strokeBorder(KotoDesignTokens.Colors.shadowRing, lineWidth: 1))
+                .shadow(color: KotoDesignTokens.Colors.adaptive(KotoGeneratedTokens.Elevation.inlineKey), radius: 2, x: 0, y: 2)
+                .shadow(color: KotoDesignTokens.Colors.adaptive(KotoGeneratedTokens.Elevation.inlineAmbient), radius: 8, x: 0, y: 4)
+        case .popover:
+            self
+                .overlay(shape.strokeBorder(KotoDesignTokens.Colors.shadowRing, lineWidth: 1))
+                .shadow(color: KotoDesignTokens.Colors.adaptive(KotoGeneratedTokens.Elevation.popoverKey), radius: 4, x: 0, y: 4)
+                .shadow(color: KotoDesignTokens.Colors.adaptive(KotoGeneratedTokens.Elevation.popoverAmbient), radius: 14, x: 0, y: 10)
+        case .modal:
+            self
+                .overlay(shape.strokeBorder(KotoDesignTokens.Colors.borderSecondary, lineWidth: KotoDesignTokens.hairlineWidth))
+                .shadow(color: KotoDesignTokens.Colors.adaptive(KotoGeneratedTokens.Elevation.modalKey), radius: 8, x: 0, y: 8)
+                .shadow(color: KotoDesignTokens.Colors.adaptive(KotoGeneratedTokens.Elevation.modalAmbient), radius: 22, x: 0, y: 20)
+        }
+    }
+}
+
+/// Grouped message bubble corner radii (`18pt` outer, `6pt` on consecutive same-sender edges).
+public enum KotoBubbleCornerRadii: Sendable {
+    public static func radii(
+        isUser: Bool,
+        continuedFromPrevious: Bool,
+        continuedToNext: Bool
+    ) -> RectangleCornerRadii {
+        let full = KotoDesignTokens.Radius.bubble
+        let grouped = KotoDesignTokens.Radius.bubbleGrouped
+        if isUser {
+            return RectangleCornerRadii(
+                topLeading: full,
+                bottomLeading: full,
+                bottomTrailing: continuedToNext ? grouped : full,
+                topTrailing: continuedFromPrevious ? grouped : full
+            )
+        } else {
+            return RectangleCornerRadii(
+                topLeading: continuedFromPrevious ? grouped : full,
+                bottomLeading: continuedToNext ? grouped : full,
+                bottomTrailing: full,
+                topTrailing: full
+            )
+        }
+    }
+}
+
+public extension View {
+    /// Applies Grok Bot-calibrated user message bubble styling (`15pt`, `7×12pt` padding, `18pt / 6pt` continuous corners,
+    /// top specular glaze, and Koto Blue accent or neutral monochrome fill).
+    func kotoUserBubble(
+        accented: Bool,
+        continuedFromPrevious: Bool = false,
+        continuedToNext: Bool = false
+    ) -> some View {
+        let shape = UnevenRoundedRectangle(
+            cornerRadii: KotoBubbleCornerRadii.radii(
+                isUser: true,
+                continuedFromPrevious: continuedFromPrevious,
+                continuedToNext: continuedToNext
+            ),
+            style: .continuous
+        )
+        return self
+            .font(KotoDesignTokens.Typography.messageBody)
+            .lineSpacing(KotoDesignTokens.Typography.LineSpacing.body)
+            .foregroundStyle(KotoDesignTokens.Colors.textOnPrimary)
+            .padding(.horizontal, KotoDesignTokens.Spacing.md)
+            .padding(.vertical, 7)
+            .background {
+                ZStack {
+                    shape.fill(accented ? KotoDesignTokens.Colors.bubbleUserAccent : KotoDesignTokens.Colors.bubbleUserMono)
+                    shape.fill(
+                        LinearGradient(
+                            colors: [KotoDesignTokens.Colors.specularQuaternary, .clear],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                }
             }
-            return Color(nsColor: nsColor)
-            #elseif canImport(UIKit)
-            let uiColor = UIColor { traits in
-                let components = rgbComponents(traits.userInterfaceStyle == .dark ? dark : light)
-                return UIColor(
-                    red: components.red,
-                    green: components.green,
-                    blue: components.blue,
-                    alpha: 1.0
-                )
+            .clipShape(shape)
+    }
+
+    /// Applies Grok Bot-calibrated assistant message bubble styling (`15pt`, `7×12pt` padding, `18pt / 6pt` continuous corners,
+    /// translucent neutral fill, top specular glaze, and `0.5pt` quaternary inner stroke).
+    func kotoAssistantBubble(
+        continuedFromPrevious: Bool = false,
+        continuedToNext: Bool = false
+    ) -> some View {
+        let shape = UnevenRoundedRectangle(
+            cornerRadii: KotoBubbleCornerRadii.radii(
+                isUser: false,
+                continuedFromPrevious: continuedFromPrevious,
+                continuedToNext: continuedToNext
+            ),
+            style: .continuous
+        )
+        return self
+            .font(KotoDesignTokens.Typography.messageBody)
+            .lineSpacing(KotoDesignTokens.Typography.LineSpacing.body)
+            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+            .padding(.horizontal, KotoDesignTokens.Spacing.md)
+            .padding(.vertical, 7)
+            .background {
+                ZStack {
+                    shape.fill(KotoDesignTokens.Colors.bubbleAgent)
+                    shape.fill(
+                        LinearGradient(
+                            colors: [KotoDesignTokens.Colors.specularSecondary, .clear],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                }
             }
-            return Color(uiColor: uiColor)
-            #else
-            return hex(light)
-            #endif
+            .overlay(
+                shape.strokeBorder(
+                    KotoDesignTokens.Colors.borderQuaternary,
+                    lineWidth: KotoDesignTokens.hairlineWidth
+                )
+            )
+            .clipShape(shape)
+    }
+}
+
+/// Canonical capsule button variants matching Grok Bot's `@sand/primitives` button matrix.
+public enum KotoCapsuleButtonVariant: Sendable {
+    case accent
+    case primary
+    case secondary
+    case outline
+    case ghost
+    case danger
+    case dangerSoft
+}
+
+public enum KotoCapsuleButtonSize: Sendable {
+    case sm
+    case compact
+    case md
+    case lg
+}
+
+public struct KotoCapsuleButtonStyle: ButtonStyle {
+    private let variant: KotoCapsuleButtonVariant
+    private let size: KotoCapsuleButtonSize
+
+    @State private var isHovered = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    public init(
+        variant: KotoCapsuleButtonVariant = .secondary,
+        size: KotoCapsuleButtonSize = .md
+    ) {
+        self.variant = variant
+        self.size = size
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(font)
+            .foregroundStyle(foregroundColor)
+            .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, verticalPadding)
+            .frame(minHeight: minHeight)
+            .background(Capsule().fill(backgroundColor(isPressed: configuration.isPressed)))
+            .overlay(
+                Capsule().strokeBorder(borderColor, lineWidth: variant == .outline ? KotoDesignTokens.hairlineWidth : 0)
+            )
+            .scaleEffect(configuration.isPressed && isEnabled ? 0.98 : 1.0)
+            .opacity(isEnabled ? 1.0 : 0.45)
+            .animation(.easeOut(duration: 0.12), value: isHovered)
+            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
+            .onHover { hovering in
+                isHovered = hovering
+            }
+    }
+
+    private var font: Font {
+        switch size {
+        case .sm:
+            return KotoDesignTokens.Typography.caption
+        case .compact, .md:
+            return KotoDesignTokens.Typography.rowTitle
+        case .lg:
+            return .system(size: KotoGeneratedTokens.TypographyScale.base.size, weight: .medium)
         }
     }
 
-    /// SF Pro & SF Mono typographic hierarchy.
-    public enum Typography: Sendable {
-        public enum LineSpacing: Sendable {
-            public static let body: CGFloat = 4
-            public static let compact: CGFloat = 2.5
-            public static let code: CGFloat = 3
+    private var horizontalPadding: CGFloat {
+        switch size {
+        case .sm: return 8
+        case .compact: return 10
+        case .md: return 12
+        case .lg: return 16
         }
+    }
 
-        public static let pageTitle: Font = .system(size: 18, weight: .semibold, design: .default)
-        public static let headerCapsuleTitle: Font = .system(size: 14, weight: .semibold, design: .default)
-        public static let headerCapsuleSubtitle: Font = .system(size: 13, weight: .medium, design: .default)
-        public static let sectionLabel: Font = .system(size: 11, weight: .semibold, design: .default)
-        public static let rowTitle: Font = .system(size: 13, weight: .medium, design: .default)
-        public static let rowMeta: Font = .system(size: 11.5, weight: .regular, design: .default)
-        public static let body: Font = .system(size: 14, weight: .regular, design: .default)
-        public static let bodyCompact: Font = .system(size: 13, weight: .regular, design: .default)
-        public static let caption: Font = .system(size: 11.5, weight: .medium, design: .default)
-        public static let monoCode: Font = .system(size: 12.5, weight: .regular, design: .monospaced)
-        public static let monoCaption: Font = .system(size: 11.5, weight: .regular, design: .monospaced)
+    private var verticalPadding: CGFloat {
+        switch size {
+        case .sm: return 4
+        case .compact: return 0
+        case .md: return 6
+        case .lg: return 8
+        }
+    }
+
+    private var minHeight: CGFloat? {
+        switch size {
+        case .compact: return 28
+        default: return nil
+        }
+    }
+
+    private var foregroundColor: Color {
+        switch variant {
+        case .accent, .danger:
+            return KotoDesignTokens.Colors.textOnPrimary
+        case .primary:
+            return KotoDesignTokens.Colors.textInverted
+        case .secondary, .outline:
+            return KotoDesignTokens.Colors.textPrimary
+        case .ghost:
+            return isHovered ? KotoDesignTokens.Colors.textPrimary : KotoDesignTokens.Colors.textSecondary
+        case .dangerSoft:
+            return KotoDesignTokens.Colors.statusDangerText
+        }
+    }
+
+    private var borderColor: Color {
+        variant == .outline ? KotoDesignTokens.Colors.borderSecondary : .clear
+    }
+
+    private func backgroundColor(isPressed: Bool) -> Color {
+        switch variant {
+        case .accent:
+            return isHovered || isPressed ? KotoDesignTokens.Colors.accentHover : KotoDesignTokens.Colors.accentFill
+        case .primary:
+            return isHovered || isPressed ? KotoDesignTokens.Colors.fillPrimaryHover : KotoDesignTokens.Colors.fillPrimary
+        case .secondary, .outline:
+            if isPressed { return KotoDesignTokens.Colors.fillSecondaryActive }
+            return isHovered ? KotoDesignTokens.Colors.fillSecondaryHover : KotoDesignTokens.Colors.fillSecondary
+        case .ghost:
+            if isPressed { return KotoDesignTokens.Colors.fillSecondaryHover }
+            return isHovered ? KotoDesignTokens.Colors.fillSecondary : .clear
+        case .danger:
+            return isHovered || isPressed
+                ? KotoDesignTokens.Colors.adaptive(KotoGeneratedTokens.Status.dangerHover)
+                : KotoDesignTokens.Colors.statusDanger
+        case .dangerSoft:
+            return KotoDesignTokens.Colors.statusDangerTint
+        }
     }
 }
 
@@ -226,7 +774,7 @@ public enum KotoMotion: Sendable {
     public static func quick(reduceMotion: Bool) -> Animation {
         reduceMotion
             ? .linear(duration: 0.08)
-            : .easeInOut(duration: 0.16)
+            : .easeInOut(duration: 0.12)
     }
 
     public static func allowsContinuousPulse(reduceMotion: Bool) -> Bool {

@@ -219,8 +219,13 @@ importers:
         specifier: workspace:*
         version: link:../../packages/transport
 
+  packages/design-tokens: {}
+
   packages/diff-web:
     dependencies:
+      '@koto/design-tokens':
+        specifier: workspace:*
+        version: link:../design-tokens
       '@pierre/diffs':
         specifier: ^1.7.3
         version: 1.7.3(@shikijs/themes@4.6.1)

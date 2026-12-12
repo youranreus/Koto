@@ -291,15 +291,27 @@ private struct KotoInfoSurfaceModifier: ViewModifier {
 
         if spec.usesTranslucentMaterial {
             content
-                .background(.regularMaterial, in: shape)
+                .background {
+                    ZStack {
+                        shape.fill(KotoDesignTokens.Colors.surfaceElevated.opacity(0.92))
+                        shape.fill(.regularMaterial).opacity(0.35)
+                    }
+                }
+                .clipShape(shape)
                 .overlay(
                     shape.strokeBorder(
-                        borderColor.opacity(spec.borderOpacity),
-                        lineWidth: spec.borderLineWidth
+                        KotoDesignTokens.Colors.shadowRing,
+                        lineWidth: 1
                     )
                 )
                 .shadow(
-                    color: Color.black.opacity(0.14),
+                    color: KotoDesignTokens.Colors.adaptive(KotoGeneratedTokens.Elevation.popoverKey),
+                    radius: 4,
+                    x: 0,
+                    y: 4
+                )
+                .shadow(
+                    color: KotoDesignTokens.Colors.adaptive(KotoGeneratedTokens.Elevation.popoverAmbient),
                     radius: spec.shadowRadius,
                     x: 0,
                     y: spec.shadowYOffset
@@ -310,7 +322,7 @@ private struct KotoInfoSurfaceModifier: ViewModifier {
                     in: shape,
                     spec: spec,
                     borderColor: borderColor,
-                    shadowOpacity: role == .infoPopover ? 0.14 : 0.06
+                    shadowOpacity: role == .infoPopover ? 0.24 : 0.08
                 )
         }
     }
@@ -332,7 +344,7 @@ public extension View {
 
     /// Applies native Liquid Glass to the bottom floating minimalist composer shell,
     /// with a 0.5pt hairline semantic border so the edge remains crisp in light mode.
-    func kotoFloatingComposerGlass(cornerRadius: CGFloat = KotoDesignTokens.Radius.xxl) -> some View {
+    func kotoFloatingComposerGlass(cornerRadius: CGFloat = KotoDesignTokens.Radius.composer) -> some View {
         modifier(KotoRoundedGlassSurfaceModifier(role: .floatingComposerGlass, cornerRadius: cornerRadius))
     }
 
@@ -347,16 +359,15 @@ public extension View {
         modifier(KotoOrbGlassModifier(tint: tint, interactive: interactive))
     }
 
-    /// Applies macOS 26 HIG-calibrated restrained system material (`.regularMaterial` + 0.5pt semantic border)
-    /// for multi-row floating info popovers. Explicitly avoids high-refraction `.glassEffect`, and falls back
-    /// to an opaque high-contrast surface under Reduce Transparency.
-    func kotoInfoPopoverSurface(cornerRadius: CGFloat = KotoDesignTokens.Radius.xl) -> some View {
+    /// Applies calibrated neutral elevated popover surface (`16pt` continuous squircle + Dark 12% luminous ring
+    /// + multi-layer popover shadow) for multi-row floating info popovers.
+    func kotoInfoPopoverSurface(cornerRadius: CGFloat = KotoDesignTokens.Radius.xxl) -> some View {
         modifier(KotoInfoSurfaceModifier(role: .infoPopover, cornerRadius: cornerRadius))
     }
 
-    /// Applies macOS 26 HIG-calibrated quiet solid floating card styling (solid surface + 0.5pt semantic border
-    /// + subtle shadow) for wide-screen inline docked info panels that sit beside the conversation stream.
-    func kotoInfoInlineCardSurface(cornerRadius: CGFloat = KotoDesignTokens.Radius.xl) -> some View {
+    /// Applies quiet solid floating card styling (solid surface + 0.5pt semantic border + subtle shadow)
+    /// for wide-screen inline docked info panels that sit beside the conversation stream.
+    func kotoInfoInlineCardSurface(cornerRadius: CGFloat = KotoDesignTokens.Radius.xxl) -> some View {
         modifier(KotoInfoSurfaceModifier(role: .infoInlineCard, cornerRadius: cornerRadius))
     }
 }

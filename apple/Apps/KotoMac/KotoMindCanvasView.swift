@@ -633,7 +633,7 @@ struct KotoMindCanvasView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                .strokeBorder(KotoDesignTokens.Colors.statusDanger.opacity(0.35), lineWidth: 0.75)
+                .strokeBorder(KotoDesignTokens.Colors.statusDanger.opacity(0.35), lineWidth: KotoDesignTokens.hairlineWidth)
         )
     }
 
@@ -715,17 +715,9 @@ private struct KotoMindUserMessageRow: View {
                 }
 
                 Text(text)
-                    .font(KotoDesignTokens.Typography.body)
-                    .lineSpacing(KotoDesignTokens.Typography.LineSpacing.body)
-                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                     .textSelection(.enabled)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(
-                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
-                            .fill(KotoDesignTokens.Colors.surfaceElevated)
-                    )
-                    .frame(maxWidth: 540, alignment: .trailing)
+                    .kotoUserBubble(accented: true)
+                    .frame(maxWidth: 560, alignment: .trailing)
 
                 HStack(spacing: 8) {
                     if case .pending = deliveryState {
@@ -803,6 +795,8 @@ private struct KotoMindReplyRow: View {
 
             if !text.isEmpty {
                 KotoStreamingMarkdownView(markdown: text, isStreaming: false)
+                    .kotoAssistantBubble()
+                    .frame(maxWidth: 560, alignment: .leading)
             }
 
             if !chips.isEmpty {

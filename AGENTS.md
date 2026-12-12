@@ -11,3 +11,7 @@
 ### Domain docs
 
 单上下文（single-context）结构：根目录 `GLOSSARY.md` 与 `docs/adr/`。详见 `docs/agents/domain.md`。
+
+### Design system
+
+修改 `apple/` SwiftUI 界面、`packages/diff-web/` 样式或 `packages/design-tokens/` 令牌前，先读 `docs/agents/design-system.md`（事实源为 `packages/design-tokens/tokens.json`，交互预览见 `docs/design/design-system-demo.html`）。

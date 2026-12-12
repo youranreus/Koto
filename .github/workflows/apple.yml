@@ -9,6 +9,7 @@ on:
       - "deploy/apple/**"
       - "deploy/scripts/archive-*.sh"
       - "packages/protocol/**"
+      - "packages/design-tokens/**"
       - "packages/diff-web/**"
       - ".github/workflows/apple.yml"
   pull_request:
@@ -17,6 +18,7 @@ on:
       - "deploy/apple/**"
       - "deploy/scripts/archive-*.sh"
       - "packages/protocol/**"
+      - "packages/design-tokens/**"
       - "packages/diff-web/**"
       - ".github/workflows/apple.yml"
 

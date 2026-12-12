@@ -1,0 +1,3293 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-accent="blue" data-glass="on" data-inspect="off">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Koto Design System — Grok Bot v1.11.1 Token 基线与交互 Demo</title>
+<style>
+/* ==========================================================================
+   KOTO DESIGN SYSTEM — GROK BOT v1.11.1 EXACT FORENSIC TOKENS
+   Source: docs/research/grokbot-design-system.md
+   Typography: macOS/iOS compliant SF Pro / PingFang SC / SF Mono
+   ========================================================================== */
+
+:where(*), :where(*)::before, :where(*)::after {
+  box-sizing: border-box;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+:root {
+  /* Fonts (Koto compliant native stacks) */
+  --koto-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Segoe UI", sans-serif;
+  --koto-font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* 8-Step Type Scale (Exact Sand Scale) */
+  --koto-fs-xxs: 11px;  --koto-lh-xxs: 16px;  --koto-ls-xxs: 0.005em;
+  --koto-fs-xs:  12px;  --koto-lh-xs:  16px;  --koto-ls-xs:  0em;
+  --koto-fs-sm:  13px;  --koto-lh-sm:  18px;  --koto-ls-sm:  0em;
+  --koto-fs-base:14px;  --koto-lh-base:20px;  --koto-ls-base:0em;
+  --koto-fs-lg:  15px;  --koto-lh-lg:  22px;  --koto-ls-lg:  0em;
+  --koto-fs-xl:  17px;  --koto-lh-xl:  24px;  --koto-ls-xl:  -0.008em;
+  --koto-fs-xxl: 22px;  --koto-lh-xxl: 28px;  --koto-ls-xxl: -0.012em;
+  --koto-fs-xxxl:26px;  --koto-lh-xxxl:32px;  --koto-ls-xxxl:-0.015em;
+
+  /* Radius Scale & Semantic Concentric Pairs */
+  --koto-r-xs: 2px;
+  --koto-r-sm: 4px;
+  --koto-r-base: 6px;
+  --koto-r-lg: 8px;
+  --koto-r-menu-row: 10px;
+  --koto-r-xl: 12px;
+  --koto-r-2xl: 14px;
+  --koto-r-3xl: 16px;
+  --koto-r-bubble: 18px;
+  --koto-r-4xl: 20px;
+  --koto-r-composer: 22px;
+  --koto-r-card-lg: 24px;
+  --koto-r-full: 9999px;
+
+  /* Motion Curves & Durations */
+  --koto-dur-instant: 50ms;
+  --koto-dur-fast: 100ms;
+  --koto-dur-hover: 120ms;
+  --koto-dur-normal: 150ms;
+  --koto-dur-slow: 200ms;
+  --koto-dur-msg: 240ms;
+  --koto-ease-sharp: cubic-bezier(0.165, 0.84, 0.44, 1);
+  --koto-ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
+  --koto-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --koto-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --koto-press-scale: 0.98;
+}
+
+/* ==================== DARK THEME (sand-dark) ==================== */
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Neutral Surfaces */
+  --koto-bg-sidebar: #0E0E0E;
+  --koto-bg-chrome: #121212;
+  --koto-bg-pane: #161616;
+  --koto-bg-elevated: #1F1F1F;
+  --koto-bg-elevated-hover: #2C2C2C;
+  --koto-bg-scrim: #000000B2;
+  --koto-bg-scrim-heavy: #000000F2;
+
+  /* Interactive Fills */
+  --koto-bg-hover: #F5F5F50F;            /* 6% */
+  --koto-bg-active: #F5F5F514;           /* 8% */
+  --koto-bg-primary: #F5F5F5;
+  --koto-bg-primary-hover: #DBDBDB;
+  --koto-bg-primary-disabled: #F5F5F521; /* 13% */
+  --koto-bg-secondary: #F5F5F50A;        /* 4% */
+  --koto-bg-secondary-hover: #F5F5F514;  /* 8% */
+  --koto-bg-secondary-active: #F5F5F533; /* 20% */
+  --koto-bg-secondary-disabled: #F5F5F505; /* 2% */
+  --koto-bg-tertiary: #F5F5F50A;         /* 4% */
+  --koto-bg-quaternary: #F5F5F505;       /* 2% */
+
+  /* Bubbles (Mono Default) */
+  --koto-fill-bubble-agent: #F5F5F50A;   /* 4% over #121212 -> #1B1B1B */
+  --koto-fill-bubble-user-mono: #F5F5F52E; /* 18% over #121212 -> #3B3B3B */
+
+  /* Text Hierarchy */
+  --koto-text-primary: #F5F5F5;
+  --koto-text-secondary: #F5F5F5A8;      /* 66% */
+  --koto-text-tertiary: #F5F5F58A;       /* 54% */
+  --koto-text-quaternary: #F5F5F561;     /* 38% */
+  --koto-text-on-primary: #F5F5F5;
+  --koto-text-inverted: #121212;
+
+  /* Icon Hierarchy */
+  --koto-icon-primary: #F5F5F5E6;        /* 90% */
+  --koto-icon-secondary: #F5F5F5A3;      /* 64% */
+  --koto-icon-tertiary: #F5F5F580;       /* 50% */
+  --koto-icon-quaternary: #F5F5F54D;     /* 30% */
+
+  /* Translucent Hairline Borders */
+  --koto-border-primary: #F5F5F538;      /* 22% */
+  --koto-border-secondary: #F5F5F51A;    /* 10% */
+  --koto-border-tertiary: #F5F5F50F;     /* 6% */
+  --koto-border-quaternary: #F5F5F50A;   /* 4% */
+  --koto-border-focus: #1884FC;
+
+  /* Specular Glaze */
+  --koto-specular-primary: #FFFFFF1F;    /* 12% */
+  --koto-specular-secondary: #FFFFFF08;  /* 3% */
+  --koto-specular-tertiary: #FFFFFF05;   /* 2% */
+  --koto-specular-quaternary: #FFFFFF03; /* 1% */
+
+  /* 9-Hue Semantic Primitives (Dark) */
+  --koto-blue-0: #1884FC; --koto-blue-1: #116DD2; --koto-blue-2: #1784FB; --koto-blue-3: #4D9BFF; --koto-blue-7: #0C58AA; --koto-blue-tint: #1884FC12;
+  --koto-red-0: #FC2C3E; --koto-red-1: #CF2B35; --koto-red-2: #F73643; --koto-red-3: #FF6463; --koto-red-7: #A8222A; --koto-red-tint: #FC2C3E12;
+  --koto-green-0: #14C370; --koto-green-1: #0E9F5A; --koto-green-2: #13BB6B; --koto-green-3: #00BA69; --koto-green-7: #0A844A; --koto-green-tint: #14C37012;
+  --koto-yellow-0: #F69412; --koto-yellow-1: #C8770C; --koto-yellow-2: #EA8C10; --koto-yellow-3: #E28600; --koto-yellow-7: #A76308; --koto-yellow-tint: #F6941212;
+  --koto-orange-0: #F9670E; --koto-orange-1: #CD5309; --koto-orange-2: #F4650E; --koto-orange-3: #FE6600; --koto-orange-7: #A84306;
+  --koto-cyan-0: #13B8A3; --koto-cyan-1: #0E9886; --koto-cyan-2: #12B39F; --koto-cyan-3: #00B7A2; --koto-cyan-7: #097D6E;
+  --koto-purple-0: #905AFB; --koto-purple-1: #7845D7; --koto-purple-2: #8E59F8; --koto-purple-3: #A582FF; --koto-purple-7: #6036AF; --koto-purple-tint: #905AFB14;
+  --koto-magenta-0: #FB3499; --koto-magenta-1: #CF297E; --koto-magenta-2: #F63397; --koto-magenta-3: #FF55A4; --koto-magenta-7: #AA2066;
+  --koto-brown-0: #A16B39; --koto-brown-1: #8C5D31; --koto-brown-2: #AA723D; --koto-brown-3: #C59E7D; --koto-brown-7: #704925;
+
+  /* DataViz */
+  --koto-dv-0: #1084FE;
+  --koto-dv-1: #FF6700;
+  --koto-dv-2: #9159FE;
+  --koto-dv-3: #00C972;
+  --koto-dv-4: #FF309B;
+  --koto-dv-area: #1084FE24;
+
+  /* 5-Tier Elevation Shadows (with Dark 12% Luminous Ring) */
+  --koto-shadow-ring: #F5F5F51F; /* 12% */
+  --koto-shadow-control: 0 1px 3px 0 #00000052;
+  --koto-shadow-inline: 0 4px 12px -1px #0000005C, 0 2px 4px -2px #0000003D, 0 0 0 1px var(--koto-shadow-ring);
+  --koto-shadow-popover: 0 10px 20px -3px #0000007A, 0 4px 6px -4px #00000052, 0 0 0 1px var(--koto-shadow-ring);
+  --koto-shadow-modal: 0 0 0 0.5px var(--koto-border-secondary), 0 20px 32px -5px #0000008F, 0 8px 12px -6px #0000005C;
+  --koto-shadow-window: 0 22px 70px 4px #000000B8, 0 0 0 0.5px #F5F5F524;
+
+  /* Liquid Glass Simulated Surface (for macOS 26 functional chrome annotation) */
+  --koto-glass-bg: rgba(34, 34, 34, 0.72);
+  --koto-glass-border: rgba(255, 255, 255, 0.16);
+  --koto-glass-highlight: inset 0 0.5px 0 rgba(255, 255, 255, 0.24), inset 0 -0.5px 0 rgba(255, 255, 255, 0.05);
+}
+
+/* ==================== LIGHT THEME (sand-light) ==================== */
+[data-theme="light"] {
+  color-scheme: light;
+
+  --koto-bg-sidebar: #F5F5F5;
+  --koto-bg-chrome: #FCFCFC;
+  --koto-bg-pane: #FFFFFF;
+  --koto-bg-elevated: #FFFFFF;
+  --koto-bg-elevated-hover: #F1F1F1;
+  --koto-bg-scrim: #00000080;
+  --koto-bg-scrim-heavy: #000000E5;
+
+  --koto-bg-hover: #1C1C1C0F;            /* 6% */
+  --koto-bg-active: #1C1C1C14;           /* 8% */
+  --koto-bg-primary: #1C1C1C;
+  --koto-bg-primary-hover: #363636;
+  --koto-bg-primary-disabled: #1C1C1C26; /* 15% */
+  --koto-bg-secondary: #1C1C1C0F;        /* 6% */
+  --koto-bg-secondary-hover: #1C1C1C1A;  /* 10% */
+  --koto-bg-secondary-active: #1C1C1C2E; /* 18% */
+  --koto-bg-secondary-disabled: #1C1C1C0A; /* 4% */
+  --koto-bg-tertiary: #1C1C1C0F;         /* 6% */
+  --koto-bg-quaternary: #1C1C1C0A;       /* 4% */
+
+  --koto-fill-bubble-agent: #1C1C1C0F;   /* 6% */
+  --koto-fill-bubble-user-mono: #1C1C1C; /* 100% */
+
+  --koto-text-primary: #1C1C1C;
+  --koto-text-secondary: #1C1C1CAD;      /* 68% */
+  --koto-text-tertiary: #1C1C1C8F;       /* 56% */
+  --koto-text-quaternary: #1C1C1C66;     /* 40% */
+  --koto-text-on-primary: #FFFFFF;
+  --koto-text-inverted: #FCFCFC;
+
+  --koto-icon-primary: #1C1C1CEB;        /* 92% */
+  --koto-icon-secondary: #1C1C1CA8;      /* 66% */
+  --koto-icon-tertiary: #1C1C1C85;       /* 52% */
+  --koto-icon-quaternary: #1C1C1C52;     /* 32% */
+
+  --koto-border-primary: #1C1C1C3D;      /* 24% */
+  --koto-border-secondary: #1C1C1C1F;    /* 12% */
+  --koto-border-tertiary: #1C1C1C14;     /* 8% */
+  --koto-border-quaternary: #1C1C1C0F;   /* 6% */
+  --koto-border-focus: #1E86FC;
+
+  --koto-specular-primary: #FFFFFF8F;    /* 56% */
+  --koto-specular-secondary: #FFFFFF29;  /* 16% */
+  --koto-specular-tertiary: #FFFFFF1F;   /* 12% */
+  --koto-specular-quaternary: #FFFFFF0F; /* 6% */
+
+  /* 9-Hue Semantic Primitives (Light) */
+  --koto-blue-0: #1E86FC; --koto-blue-1: #1680F3; --koto-blue-2: #126FD4; --koto-blue-3: #0B6DD3; --koto-blue-7: #0D5EB6; --koto-blue-tint: #1E86FC17;
+  --koto-red-0: #FB2B3E; --koto-red-1: #E72E3B; --koto-red-2: #C82532; --koto-red-3: #CD2834; --koto-red-7: #AB1E29; --koto-red-tint: #FB2B3E17;
+  --koto-green-0: #14C16F; --koto-green-1: #10AB61; --koto-green-2: #0D9655; --koto-green-3: #00854A; --koto-green-7: #098249; --koto-green-tint: #14C16F17;
+  --koto-yellow-0: #F59312; --koto-yellow-1: #DA830E; --koto-yellow-2: #C2730B; --koto-yellow-3: #AA6300; --koto-yellow-7: #AA6409; --koto-yellow-tint: #F5931217;
+  --koto-orange-0: #FD690F; --koto-orange-1: #EE620D; --koto-orange-2: #D2550A; --koto-orange-3: #C14C00; --koto-orange-7: #B64907;
+  --koto-cyan-0: #13B7A2; --koto-cyan-1: #10A693; --koto-cyan-2: #0D9381; --koto-cyan-3: #008273; --koto-cyan-7: #0A7F70;
+  --koto-purple-0: #8F59F9; --koto-purple-1: #8351E4; --koto-purple-2: #7442D1; --koto-purple-3: #7547D0; --koto-purple-7: #6539B7; --koto-purple-tint: #8F59F917;
+  --koto-magenta-0: #F93498; --koto-magenta-1: #E52F8B; --koto-magenta-2: #C82779; --koto-magenta-3: #C62378; --koto-magenta-7: #AB2067;
+  --koto-brown-0: #A06B39; --koto-brown-1: #9D6937; --koto-brown-2: #86592E; --koto-brown-3: #996B42; --koto-brown-7: #714A25;
+
+  --koto-dv-0: #1084FE;
+  --koto-dv-1: #C24E00;
+  --koto-dv-2: #9159FE;
+  --koto-dv-3: #009957;
+  --koto-dv-4: #FF309B;
+  --koto-dv-area: #1084FE24;
+
+  --koto-shadow-ring: #1C1C1C0A;
+  --koto-shadow-control: 0 1px 3px 0 #1C1C1C1F;
+  --koto-shadow-inline: 0 4px 12px -1px #1C1C1C14, 0 2px 4px -2px #1C1C1C0F, 0 0 0 1px #1C1C1C14;
+  --koto-shadow-popover: 0 10px 20px -3px #1C1C1C1A, 0 4px 6px -4px #1C1C1C1A, 0 0 0 1px #1C1C1C14;
+  --koto-shadow-modal: 0 0 0 0.5px var(--koto-border-secondary), 0 20px 32px -5px #1C1C1C1F, 0 8px 12px -6px #1C1C1C1A;
+  --koto-shadow-window: 0 22px 70px 4px #1C1C1C8F, 0 0 0 0.5px #1C1C1C1A;
+
+  --koto-glass-bg: rgba(255, 255, 255, 0.72);
+  --koto-glass-border: rgba(28, 28, 28, 0.10);
+  --koto-glass-highlight: inset 0 0.5px 0 rgba(255, 255, 255, 0.9), inset 0 -0.5px 0 rgba(28, 28, 28, 0.04);
+}
+
+/* ==================== ACCENT MODES ==================== */
+[data-accent="blue"] {
+  --koto-accent-fill: var(--koto-blue-1);
+  --koto-accent-hover: var(--koto-blue-2);
+  --koto-accent-text: var(--koto-blue-3);
+  --koto-accent-tint: var(--koto-blue-tint);
+  --koto-bubble-user-fill: var(--koto-blue-1);
+  --koto-bubble-user-text: var(--koto-text-on-primary);
+  --koto-composer-cta-fill: var(--koto-blue-1);
+  --koto-composer-cta-hover: var(--koto-blue-2);
+  --koto-composer-cta-text: var(--koto-text-on-primary);
+}
+[data-theme="light"][data-accent="blue"] {
+  --koto-bubble-user-fill: var(--koto-blue-2); /* Light user bubble uses blue/2 (#126FD4) */
+}
+
+[data-accent="mono"] {
+  --koto-accent-fill: var(--koto-blue-1); /* System controls (Switch/Focus) remain blue */
+  --koto-accent-hover: var(--koto-blue-2);
+  --koto-accent-text: var(--koto-blue-3);
+  --koto-accent-tint: var(--koto-blue-tint);
+  --koto-bubble-user-fill: var(--koto-fill-bubble-user-mono);
+  --koto-bubble-user-text: var(--koto-text-on-primary);
+  --koto-composer-cta-fill: var(--koto-bg-primary);
+  --koto-composer-cta-hover: var(--koto-bg-primary-hover);
+  --koto-composer-cta-text: var(--koto-text-inverted);
+}
+
+/* Reduce Transparency Fallback (ADR-0006 contract) */
+[data-glass="off"] {
+  --koto-glass-bg: var(--koto-bg-elevated);
+  --koto-glass-border: var(--koto-border-secondary);
+  --koto-glass-highlight: none;
+}
+
+/* ==================== BASE LAYOUT ==================== */
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--koto-bg-chrome);
+  color: var(--koto-text-primary);
+  font-family: var(--koto-font-sans);
+  font-size: var(--koto-fs-base);
+  line-height: var(--koto-lh-base);
+  font-feature-settings: "case" 1, "calt" 1;
+}
+
+button, input, select, textarea {
+  font-family: inherit;
+  font-size: var(--koto-fs-sm);
+  line-height: var(--koto-lh-sm);
+  color: inherit;
+}
+
+.tabular { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--koto-font-mono); }
+
+/* ==================== FLOATING INSPECTION BAR ==================== */
+.inspector-bar {
+  position: sticky;
+  top: 0;
+  z-index: 90;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 16px;
+  background: var(--koto-bg-sidebar);
+  border-bottom: 0.5px solid var(--koto-border-secondary);
+}
+
+.inspector-left, .inspector-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.brand-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--koto-fs-base);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin-right: 6px;
+}
+
+.brand-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: var(--koto-bg-primary);
+  color: var(--koto-text-inverted);
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.brand-badge {
+  font-size: var(--koto-fs-xxs);
+  font-weight: 500;
+  color: var(--koto-text-tertiary);
+  padding: 2px 7px;
+  border-radius: var(--koto-r-full);
+  background: var(--koto-bg-secondary);
+  border: 0.5px solid var(--koto-border-tertiary);
+}
+
+/* ==================== SEGMENTED CONTROL (Exact Grok Bot) ==================== */
+.seg {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--koto-r-full);
+  background: var(--koto-bg-tertiary);
+  border: 0.5px solid var(--koto-border-tertiary);
+  user-select: none;
+}
+
+.seg-btn {
+  position: relative;
+  z-index: 1;
+  border: none;
+  background: transparent;
+  color: var(--koto-text-secondary);
+  padding: 4px 11px;
+  height: 24px;
+  border-radius: var(--koto-r-full);
+  font-size: var(--koto-fs-xs);
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: color var(--koto-dur-normal) ease, background-color var(--koto-dur-normal) ease;
+  white-space: nowrap;
+}
+
+.seg-btn:hover { color: var(--koto-text-primary); }
+
+.seg-btn.is-active {
+  color: var(--koto-text-primary);
+  background: var(--koto-bg-elevated);
+  box-shadow: var(--koto-shadow-control);
+}
+
+.seg--md .seg-btn {
+  height: 28px;
+  padding: 5px 12px;
+  font-size: var(--koto-fs-sm);
+}
+
+/* ==================== BUTTONS (Exact @sand/primitives Matrix) ==================== */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: none;
+  border-radius: var(--koto-r-full);
+  font-size: var(--koto-fs-sm);
+  line-height: var(--koto-lh-sm);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  text-decoration: none;
+  transition: background-color var(--koto-dur-hover) ease-out, color var(--koto-dur-hover) ease-out, transform 80ms ease;
+}
+
+.btn:active:not(:disabled) { transform: scale(var(--koto-press-scale)); }
+.btn:focus-visible { outline: 2px solid var(--koto-border-focus); outline-offset: 1px; }
+.btn:disabled { cursor: not-allowed; opacity: 0.45; }
+
+/* Sizes + Optical Leading/Trailing Icon Padding Compensation */
+.btn--sm      { padding: 4px 8px;  font-size: var(--koto-fs-xs); line-height: var(--koto-lh-xs); }
+.btn--compact { height: 28px; padding: 0 10px; }
+.btn--md      { padding: 6px 12px; }
+.btn--lg      { padding: 8px 16px; font-size: var(--koto-fs-base); line-height: var(--koto-lh-base); }
+.btn--full    { width: 100%; }
+
+.btn--md[data-leading-icon]  { padding-inline-start: 8px; }
+.btn--md[data-trailing-icon] { padding-inline-end: 8px; }
+.btn--lg[data-leading-icon]  { padding-inline-start: 12px; }
+.btn--lg[data-trailing-icon] { padding-inline-end: 12px; }
+.btn--compact[data-leading-icon]  { padding-inline-start: 8px; }
+.btn--compact[data-trailing-icon] { padding-inline-end: 8px; }
+
+/* Semantic Variants */
+.btn--accent {
+  background: var(--koto-accent-fill);
+  color: var(--koto-text-on-primary);
+}
+.btn--accent:hover:not(:disabled) { background: var(--koto-accent-hover); }
+
+.btn--primary {
+  background: var(--koto-bg-primary);
+  color: var(--koto-text-inverted);
+}
+.btn--primary:hover:not(:disabled) { background: var(--koto-bg-primary-hover); }
+
+.btn--secondary {
+  background: var(--koto-bg-secondary);
+  color: var(--koto-text-primary);
+}
+.btn--secondary:hover:not(:disabled) { background: var(--koto-bg-secondary-hover); }
+
+.btn--outline {
+  background: var(--koto-bg-secondary);
+  color: var(--koto-text-primary);
+  box-shadow: inset 0 0 0 0.5px var(--koto-border-secondary);
+}
+.btn--outline:hover:not(:disabled) { background: var(--koto-bg-secondary-hover); }
+
+.btn--ghost {
+  background: transparent;
+  color: var(--koto-text-secondary);
+}
+.btn--ghost:hover:not(:disabled) {
+  background: var(--koto-bg-secondary);
+  color: var(--koto-text-primary);
+}
+
+.btn--danger {
+  background: var(--koto-red-1);
+  color: var(--koto-text-on-primary);
+}
+.btn--danger:hover:not(:disabled) { background: var(--koto-red-2); }
+
+.btn--danger-soft {
+  background: var(--koto-red-tint);
+  color: var(--koto-red-3);
+}
+.btn--danger-soft:hover:not(:disabled) { background: color-mix(in srgb, var(--koto-red-0) 16%, transparent); }
+
+/* Icon Buttons */
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  border-radius: var(--koto-r-full);
+  background: transparent;
+  color: var(--koto-icon-secondary);
+  transition: background-color var(--koto-dur-hover) ease-out, color var(--koto-dur-hover) ease-out, transform 80ms ease;
+}
+.icon-btn:active { transform: scale(var(--koto-press-scale)); }
+.icon-btn:focus-visible { outline: 2px solid var(--koto-border-focus); outline-offset: 1px; }
+.icon-btn--xs { width: 20px; height: 20px; }
+.icon-btn--sm { width: 24px; height: 24px; }
+.icon-btn--md { width: 28px; height: 28px; }
+.icon-btn--lg { width: 32px; height: 32px; }
+.icon-btn--xl { width: 36px; height: 36px; }
+.icon-btn--square { border-radius: var(--koto-r-base); }
+
+.icon-btn--ghost:hover {
+  background: var(--koto-bg-secondary);
+  color: var(--koto-icon-primary);
+}
+
+.icon-btn--secondary {
+  background: var(--koto-bg-secondary);
+  color: var(--koto-icon-secondary);
+}
+.icon-btn--secondary:hover {
+  background: var(--koto-bg-secondary-hover);
+  color: var(--koto-icon-primary);
+}
+
+.icon-btn--elevated {
+  background: var(--koto-bg-elevated);
+  color: var(--koto-icon-primary);
+  border: 0.5px solid var(--koto-border-tertiary);
+  box-shadow: var(--koto-shadow-control);
+}
+.icon-btn--elevated:hover {
+  background: var(--koto-bg-elevated-hover);
+}
+
+/* ==================== LIQUID GLASS FUNCTIONAL CHROME (ADR-0006) ==================== */
+.liquid-glass {
+  background: var(--koto-glass-bg);
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  border: 0.5px solid var(--koto-glass-border);
+  box-shadow: var(--koto-glass-highlight), var(--koto-shadow-inline);
+}
+
+[data-glass="off"] .liquid-glass {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: var(--koto-shadow-inline);
+}
+
+.glass-pill-tag {
+  display: none;
+  position: absolute;
+  top: -10px;
+  right: 8px;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: var(--koto-r-full);
+  background: var(--koto-blue-1);
+  color: #fff;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+  z-index: 5;
+}
+[data-inspect="on"] .glass-pill-tag { display: inline-block; }
+
+/* Token Spec Badge (visible when Inspect Mode is ON) */
+.spec-tag {
+  display: none;
+  font-family: var(--koto-font-mono);
+  font-size: 10px;
+  line-height: 14px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--koto-purple-tint);
+  color: var(--koto-purple-3);
+  border: 0.5px solid color-mix(in srgb, var(--koto-purple-0) 35%, transparent);
+  vertical-align: middle;
+}
+[data-inspect="on"] .spec-tag { display: inline-block; }
+
+/* ==================== VIEW CONTAINERS ==================== */
+.view-panel { display: none; }
+.view-panel.is-visible { display: block; }
+
+/* ==================== VIEW 1: KITCHEN SINK ==================== */
+.ks-container {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 28px 24px 80px;
+  display: flex;
+  flex-direction: column;
+  gap: 36px;
+}
+
+.ks-hero {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 16px;
+  padding-bottom: 20px;
+  border-bottom: 0.5px solid var(--koto-border-secondary);
+}
+
+.ks-hero h1 {
+  margin: 0 0 6px;
+  font-size: var(--koto-fs-xxl);
+  line-height: var(--koto-lh-xxl);
+  letter-spacing: var(--koto-ls-xxl);
+  font-weight: 600;
+}
+
+.ks-hero p {
+  margin: 0;
+  font-size: var(--koto-fs-base);
+  color: var(--koto-text-secondary);
+  max-width: 720px;
+}
+
+.ks-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ks-sec-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ks-sec-head h2 {
+  margin: 0;
+  font-size: var(--koto-fs-xl);
+  line-height: var(--koto-lh-xl);
+  letter-spacing: var(--koto-ls-xl);
+  font-weight: 600;
+}
+
+.ks-sec-head span {
+  font-size: var(--koto-fs-xs);
+  color: var(--koto-text-tertiary);
+}
+
+.ks-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.ks-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.ks-grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+
+@media (max-width: 900px) {
+  .ks-grid-2, .ks-grid-3, .ks-grid-4 { grid-template-columns: 1fr; }
+}
+
+.ks-panel {
+  background: var(--koto-bg-elevated);
+  border-radius: var(--koto-r-3xl);
+  outline: 0.5px solid var(--koto-border-secondary);
+  outline-offset: -0.5px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  position: relative;
+}
+
+.ks-panel--chrome {
+  background: var(--koto-bg-chrome);
+}
+
+.ks-panel-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--koto-fs-sm);
+  font-weight: 500;
+  color: var(--koto-text-secondary);
+}
+
+/* Color Swatches */
+.swatch-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.swatch {
+  border-radius: var(--koto-r-xl);
+  overflow: hidden;
+  border: 0.5px solid var(--koto-border-secondary);
+  background: var(--koto-bg-chrome);
+  cursor: pointer;
+  transition: transform 100ms ease, border-color 120ms ease;
+}
+.swatch:hover { border-color: var(--koto-border-primary); transform: translateY(-1px); }
+
+.swatch-chip {
+  height: 52px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 6px 8px;
+  font-family: var(--koto-font-mono);
+  font-size: 11px;
+}
+
+.swatch-meta {
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.swatch-name { font-size: var(--koto-fs-xs); font-weight: 500; color: var(--koto-text-primary); }
+.swatch-token { font-family: var(--koto-font-mono); font-size: 10.5px; color: var(--koto-text-tertiary); }
+
+/* 9-Hue Matrix */
+.hue-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--koto-fs-xs);
+}
+.hue-table th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--koto-text-tertiary);
+  padding: 6px 8px;
+  border-bottom: 0.5px solid var(--koto-border-secondary);
+}
+.hue-table td {
+  padding: 6px 8px;
+  border-bottom: 0.5px solid var(--koto-border-tertiary);
+  vertical-align: middle;
+}
+.hue-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--koto-font-mono);
+  font-size: 11px;
+}
+.hue-dot i {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  display: inline-block;
+  box-shadow: inset 0 0 0 0.5px var(--koto-border-secondary);
+}
+
+/* Concentric Radius Visualizer */
+.concentric-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px;
+  border-radius: var(--koto-r-xl);
+  background: var(--koto-bg-chrome);
+  border: 0.5px solid var(--koto-border-tertiary);
+}
+.concentric-outer {
+  width: 68px;
+  height: 52px;
+  flex-shrink: 0;
+  background: var(--koto-bg-elevated);
+  border: 1px solid var(--koto-border-primary);
+  display: flex;
+}
+.concentric-inner {
+  flex: 1;
+  background: var(--koto-accent-tint);
+  border: 1px solid var(--koto-accent-text);
+}
+
+/* Elevation Cards */
+.elev-card {
+  background: var(--koto-bg-elevated);
+  border-radius: var(--koto-r-3xl);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* ==================== MESSAGE BUBBLES (Exact Grok Bot) ==================== */
+.transcript-stream {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.ts-sep {
+  align-self: center;
+  font-size: var(--koto-fs-xs);
+  line-height: 1;
+  font-weight: 500;
+  color: var(--koto-text-tertiary);
+  margin: 12px 0 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.msg-row {
+  display: flex;
+  flex-direction: column;
+  padding-block: 2px; /* 4px visual gap between consecutive bubbles */
+}
+.msg-row.is-group-start {
+  margin-top: 12px; /* total 16px between sender groups */
+}
+.msg-row--user { align-items: flex-end; }
+.msg-row--agent { align-items: flex-start; }
+
+.bubble {
+  max-width: min(80%, 560px, calc(100% - 64px));
+  padding: 7px 12px;
+  font-size: var(--koto-fs-lg);
+  line-height: var(--koto-lh-lg);
+  font-weight: 400;
+  border-radius: var(--koto-r-bubble); /* 18px: single line 36px = perfect pill */
+  position: relative;
+  word-break: break-word;
+}
+
+.bubble--agent {
+  background: linear-gradient(to bottom, var(--koto-specular-secondary), transparent), var(--koto-fill-bubble-agent);
+  color: var(--koto-text-primary);
+  box-shadow:
+    inset 0 0.5px 0 var(--koto-specular-secondary),
+    inset 0 -0.5px 0 var(--koto-specular-secondary),
+    inset 0 0 0 0.5px var(--koto-border-quaternary);
+}
+
+.bubble--user {
+  background: linear-gradient(to bottom, var(--koto-specular-quaternary), transparent), var(--koto-bubble-user-fill);
+  color: var(--koto-bubble-user-text);
+}
+
+/* Consecutive Grouped Corner Radii (6px on shared inner side) */
+.bubble--agent.cont-next { border-bottom-left-radius: 6px; }
+.bubble--agent.cont-prev { border-top-left-radius: 6px; }
+.bubble--user.cont-next  { border-bottom-right-radius: 6px; }
+.bubble--user.cont-prev  { border-top-right-radius: 6px; }
+
+/* Prose inside Agent Bubble */
+.prose {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.prose p { margin: 0; }
+.prose ul {
+  margin: 0;
+  padding-inline-start: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.prose strong { font-weight: 600; }
+.prose code.inline-code {
+  font-family: var(--koto-font-mono);
+  font-size: 13px;
+  background: var(--koto-bg-secondary-hover);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.prose a.accent-link {
+  color: var(--koto-accent-text);
+  text-decoration: none;
+}
+.prose a.accent-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* Inline Citation Chip (16px, 5px radius) & Entity Pill (18px, full) */
+.citation-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 5px;
+  background: var(--koto-bg-secondary-hover);
+  color: var(--koto-text-secondary);
+  font-size: 11px;
+  vertical-align: -2px;
+  margin: 0 2px;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.citation-chip:hover { background: var(--koto-bg-secondary-active); color: var(--koto-text-primary); }
+
+.entity-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px 0 4px;
+  border-radius: var(--koto-r-full);
+  box-shadow: inset 0 0 0 1px var(--koto-border-secondary);
+  font-size: 12px;
+  color: var(--koto-text-primary);
+  vertical-align: -3px;
+  margin: 0 2px;
+  cursor: pointer;
+}
+.entity-pill:hover { box-shadow: inset 0 0 0 1px var(--koto-border-primary); }
+
+/* CodeBlock Card (12px radius, 13px/20px mono) */
+.code-card {
+  border-radius: var(--koto-r-xl);
+  border: 0.5px solid var(--koto-border-secondary);
+  background: var(--koto-bg-pane);
+  overflow: hidden;
+}
+.code-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-bottom: 0.5px solid var(--koto-border-tertiary);
+  font-size: var(--koto-fs-xs);
+  color: var(--koto-text-tertiary);
+}
+.code-card pre {
+  margin: 0;
+  padding: 8px 12px;
+  font-family: var(--koto-font-mono);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-x: auto;
+  color: var(--koto-text-primary);
+}
+.tok-kw { color: var(--koto-purple-3); }
+.tok-fn { color: var(--koto-blue-3); }
+.tok-str { color: var(--koto-green-3); }
+.tok-num { color: var(--koto-orange-3); }
+.tok-cm { color: var(--koto-text-tertiary); }
+
+/* ==================== FLOATING POPOVER MENU (16px / 6px / 10px Concentric) ==================== */
+.menu-surface {
+  width: 248px;
+  background: var(--koto-bg-elevated);
+  border-radius: var(--koto-r-3xl); /* 16px */
+  padding: 6px;
+  box-shadow: var(--koto-shadow-popover);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  user-select: none;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 6px 8px;
+  border-radius: var(--koto-r-menu-row); /* 10px = 16 - 6 */
+  font-size: var(--koto-fs-base);
+  line-height: var(--koto-lh-base);
+  color: var(--koto-text-primary);
+  cursor: pointer;
+  border: none;
+  background: transparent;
+  width: 100%;
+  text-align: left;
+  transition: background-color var(--koto-dur-hover) ease-out;
+}
+.menu-item:hover { background: var(--koto-bg-hover); }
+.menu-item svg { width: 18px; height: 18px; color: var(--koto-icon-secondary); flex-shrink: 0; }
+.menu-item-meta {
+  margin-left: auto;
+  font-size: var(--koto-fs-sm);
+  color: var(--koto-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.menu-divider {
+  height: 0.5px;
+  background: var(--koto-border-secondary);
+  margin: 4px 8px;
+}
+
+/* ==================== SELECT TRIGGER & DROPDOWN ==================== */
+.select-wrap {
+  position: relative;
+  display: inline-block;
+}
+
+.select-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 5px 8px 5px 10px;
+  border-radius: var(--koto-r-lg); /* 8px */
+  background: var(--koto-bg-elevated);
+  border: 0.5px solid var(--koto-border-secondary);
+  color: var(--koto-text-primary);
+  font-size: var(--koto-fs-sm);
+  cursor: pointer;
+  transition: border-color var(--koto-dur-hover) ease, background-color var(--koto-dur-hover) ease;
+}
+.select-trigger:hover { background: var(--koto-bg-hover); }
+.select-trigger:focus-visible, .select-trigger.is-open {
+  border-color: var(--koto-border-primary);
+  outline: none;
+}
+.select-trigger svg { width: 14px; height: 14px; color: var(--koto-icon-tertiary); }
+
+.select-popup {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 180px;
+  z-index: 60;
+  display: none;
+  animation: popIn 140ms var(--koto-ease-enter);
+}
+.select-popup.is-open { display: flex; }
+
+@keyframes popIn {
+  from { opacity: 0; transform: translateY(-4px) scale(0.98); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* ==================== TOGGLE SWITCH (4 Sizes, 50ms Sharp) ==================== */
+.switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  border: none;
+  padding: 2px;
+  border-radius: var(--koto-r-full);
+  background: var(--koto-bg-secondary-hover);
+  box-shadow: inset 0 0 0 0.5px var(--koto-border-secondary);
+  cursor: pointer;
+  transition: background-color 100ms ease;
+  flex-shrink: 0;
+}
+.switch[aria-checked="true"] {
+  background: var(--koto-accent-fill);
+  box-shadow: none;
+}
+.switch[aria-checked="true"]:hover { background: var(--koto-accent-hover); }
+.switch-thumb {
+  border-radius: 50%;
+  background: #FFFFFF;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+  transition: transform 50ms var(--koto-ease-sharp);
+}
+
+.switch--sm      { width: 26px; height: 16px; }
+.switch--sm .switch-thumb      { width: 12px; height: 12px; }
+.switch--sm[aria-checked="true"] .switch-thumb { transform: translateX(10px); }
+
+.switch--regular { width: 30px; height: 18px; }
+.switch--regular .switch-thumb { width: 14px; height: 14px; }
+.switch--regular[aria-checked="true"] .switch-thumb { transform: translateX(12px); }
+
+.switch--md      { width: 32px; height: 20px; }
+.switch--md .switch-thumb      { width: 16px; height: 16px; }
+.switch--md[aria-checked="true"] .switch-thumb { transform: translateX(12px); }
+
+.switch--lg      { width: 38px; height: 24px; }
+.switch--lg .switch-thumb      { width: 20px; height: 20px; }
+.switch--lg[aria-checked="true"] .switch-thumb { transform: translateX(14px); }
+
+/* ==================== KEYCAPS (20px / 6px Radius) ==================== */
+.kbd-group { display: inline-flex; align-items: center; gap: 4px; }
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  min-width: 20px;
+  padding: 0 5px;
+  border-radius: var(--koto-r-base); /* 6px */
+  border: 0.5px solid var(--koto-border-quaternary);
+  background: var(--koto-bg-secondary);
+  color: var(--koto-text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==================== SEARCH PILL & FILTER TABS ==================== */
+.search-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  min-width: 150px;
+  padding: 0 10px 0 8px;
+  border-radius: var(--koto-r-full);
+  background: var(--koto-bg-quaternary);
+  border: 1px solid var(--koto-border-secondary);
+  transition: border-color var(--koto-dur-hover) ease;
+}
+.search-pill:focus-within {
+  border-color: var(--koto-border-primary);
+  outline: 2px solid var(--koto-border-focus);
+  outline-offset: -1px;
+}
+.search-pill svg { width: 15px; height: 15px; color: var(--koto-icon-tertiary); flex-shrink: 0; }
+.search-pill input {
+  border: none;
+  background: transparent;
+  outline: none;
+  width: 100%;
+  font-size: var(--koto-fs-sm);
+  color: var(--koto-text-primary);
+}
+.search-pill input::placeholder { color: var(--koto-text-secondary); }
+
+.filter-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.filter-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--koto-r-full);
+  border: none;
+  background: transparent;
+  color: var(--koto-text-secondary);
+  font-size: var(--koto-fs-sm);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.filter-tab:hover { background: var(--koto-bg-hover); color: var(--koto-text-primary); }
+.filter-tab.is-active { background: var(--koto-bg-secondary-hover); color: var(--koto-text-primary); }
+.filter-tab .cnt {
+  color: var(--koto-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--koto-fs-xs);
+}
+
+/* ==================== SETTINGS GROUPED CARD (24px Radius, 60px Row) ==================== */
+.settings-group-label {
+  padding-inline-start: 16px;
+  margin: 0 0 8px;
+  font-size: var(--koto-fs-sm);
+  font-weight: 500;
+  color: var(--koto-text-secondary);
+}
+
+.settings-card {
+  border-radius: var(--koto-r-card-lg); /* 24px */
+  background: var(--koto-bg-elevated);
+  outline: 0.5px solid var(--koto-border-secondary);
+  outline-offset: -0.5px;
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  min-height: 60px;
+  margin-inline: 16px;
+  padding: 12px 0;
+  border-top: 0.5px solid var(--koto-border-tertiary);
+}
+.settings-row:first-child { border-top: none; }
+
+.settings-row-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.settings-row-title {
+  font-size: var(--koto-fs-base);
+  line-height: var(--koto-lh-base);
+  font-weight: 500;
+  color: var(--koto-text-primary);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.settings-row-desc {
+  font-size: var(--koto-fs-sm);
+  line-height: var(--koto-lh-sm);
+  color: var(--koto-text-secondary);
+}
+
+/* Usage Bars */
+.progress-track {
+  width: 120px;
+  height: 6px;
+  border-radius: var(--koto-r-full);
+  background: color-mix(in srgb, var(--koto-text-primary) 10%, transparent);
+  overflow: hidden;
+}
+.progress-fill {
+  height: 100%;
+  border-radius: var(--koto-r-full);
+  background: var(--koto-text-primary);
+}
+.share-bar {
+  display: flex;
+  height: 8px;
+  gap: 2px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+/* ==================== KOTO DOMAIN COMPONENTS ==================== */
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--koto-r-full);
+  font-size: var(--koto-fs-xs);
+  font-weight: 500;
+}
+.status-pill i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+.status-pill--online { background: var(--koto-green-tint); color: var(--koto-green-3); }
+.status-pill--online i { background: var(--koto-green-1); }
+.status-pill--running { background: var(--koto-blue-tint); color: var(--koto-blue-3); }
+.status-pill--running i { background: var(--koto-blue-1); }
+.status-pill--warn { background: var(--koto-yellow-tint); color: var(--koto-yellow-3); }
+.status-pill--warn i { background: var(--koto-yellow-1); }
+.status-pill--danger { background: var(--koto-red-tint); color: var(--koto-red-3); }
+.status-pill--danger i { background: var(--koto-red-1); }
+.status-pill--handoff { background: var(--koto-purple-tint); color: var(--koto-purple-3); }
+.status-pill--handoff i { background: var(--koto-purple-1); }
+
+/* Collapsible Tool Step Row (26px) */
+.tool-step {
+  border-radius: var(--koto-r-lg);
+  transition: background-color 120ms ease;
+}
+.tool-step-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: none;
+  background: transparent;
+  color: var(--koto-text-secondary);
+  font-size: var(--koto-fs-sm);
+  cursor: pointer;
+  border-radius: var(--koto-r-lg);
+  text-align: left;
+}
+.tool-step-trigger:hover { background: var(--koto-bg-hover); color: var(--koto-text-primary); }
+.tool-step-body {
+  display: none;
+  margin: 4px 0 6px 24px;
+  padding: 8px 10px;
+  border-radius: var(--koto-r-lg);
+  background: var(--koto-bg-pane);
+  border: 0.5px solid var(--koto-border-tertiary);
+  font-family: var(--koto-font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--koto-text-secondary);
+}
+.tool-step.is-open .tool-step-body { display: block; }
+
+/* Runtime Request Approval Card */
+.approval-card {
+  border-radius: var(--koto-r-3xl);
+  background: var(--koto-bg-elevated);
+  border: 0.5px solid color-mix(in srgb, var(--koto-yellow-0) 40%, var(--koto-border-secondary));
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 560px;
+}
+
+/* ==================== VIEW 2: ASSEMBLED KOTO MACOS CLIENT ==================== */
+.app-stage {
+  padding: 20px 24px 40px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.app-subbar {
+  width: 100%;
+  max-width: 1280px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mac-window {
+  width: 100%;
+  max-width: 1280px;
+  height: 780px;
+  border-radius: 16px;
+  background: var(--koto-bg-chrome);
+  box-shadow: var(--koto-shadow-window);
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  position: relative;
+}
+
+@media (max-width: 960px) {
+  .mac-window { grid-template-columns: 220px minmax(0, 1fr); }
+}
+
+/* Left Sidebar (#0E0E0E / #F5F5F5) */
+.mac-sidebar {
+  background: var(--koto-bg-sidebar);
+  border-right: 0.5px solid var(--koto-border-tertiary);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  position: relative;
+}
+
+.sidebar-chrome {
+  height: 52px;
+  padding: 0 12px 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+
+.traffic-lights {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.tl { width: 12px; height: 12px; border-radius: 50%; }
+.tl--red { background: #FF5F57; }
+.tl--yel { background: #FEBC2E; }
+.tl--grn { background: #28C840; }
+
+.sidebar-chrome-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sidebar-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* Pinned Mind Tile */
+.pinned-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px 0 8px;
+}
+
+.pinned-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 6px 6px;
+  border-radius: var(--koto-r-xl); /* 12px */
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.pinned-tile:hover { background: var(--koto-bg-hover); }
+.pinned-tile.is-active { background: var(--koto-bg-active); }
+
+.bot-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--koto-blue-1);
+  color: #FFFFFF;
+  display: grid;
+  place-items: center;
+  font-weight: 600;
+  font-size: 16px;
+  position: relative;
+}
+.bot-avatar--purple { background: var(--koto-purple-1); }
+.bot-avatar-badge {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--koto-yellow-0);
+  box-shadow: 0 0 0 2px var(--koto-bg-sidebar);
+  display: grid;
+  place-items: center;
+  font-size: 8px;
+  color: #121212;
+  font-weight: 700;
+}
+.pinned-tile-name {
+  font-size: var(--koto-fs-xs);
+  font-weight: 500;
+  color: var(--koto-text-primary);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-divider {
+  height: 0.5px;
+  background: var(--koto-border-secondary);
+  margin: 4px 6px 8px;
+}
+
+.sidebar-sec-label {
+  padding: 4px 8px 2px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--koto-text-tertiary);
+}
+
+.session-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  min-height: 54px;
+  border-radius: var(--koto-r-xl); /* 12px */
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  width: 100%;
+  text-align: left;
+  transition: background-color 120ms ease;
+}
+.session-row:hover { background: var(--koto-bg-hover); }
+.session-row.is-active { background: var(--koto-bg-active); }
+
+.session-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--koto-bg-elevated);
+  border: 0.5px solid var(--koto-border-secondary);
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 600;
+  flex-shrink: 0;
+  position: relative;
+}
+.online-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--koto-green-1);
+  box-shadow: 0 0 0 2px var(--koto-bg-sidebar);
+}
+.online-dot--warn { background: var(--koto-yellow-0); }
+
+.session-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.session-top { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+.session-title {
+  font-size: var(--koto-fs-sm);
+  font-weight: 500;
+  color: var(--koto-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-time { font-size: 11px; color: var(--koto-text-tertiary); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.session-preview {
+  font-size: var(--koto-fs-xs);
+  color: var(--koto-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Promo Card (Bottom Left, Exact Screenshot 1) */
+.promo-card {
+  margin: 0 10px 8px;
+  padding: 14px;
+  border-radius: var(--koto-r-3xl);
+  background: var(--koto-bg-elevated);
+  box-shadow: 0 0 0 0.5px var(--koto-border-secondary);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.promo-card h4 { margin: 0; font-size: var(--koto-fs-sm); font-weight: 600; padding-right: 22px; }
+.promo-card p { margin: 0; font-size: var(--koto-fs-xs); line-height: 16px; color: var(--koto-text-secondary); }
+.promo-stage {
+  height: 72px;
+  border-radius: var(--koto-r-lg);
+  background: var(--koto-bg-chrome);
+  border: 0.5px solid var(--koto-border-tertiary);
+  display: grid;
+  place-items: center;
+  position: relative;
+  overflow: hidden;
+}
+.promo-pill {
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 11px;
+  background: var(--koto-blue-1);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  box-shadow: 0 2px 8px rgba(17, 109, 210, 0.45);
+}
+
+/* Sidebar Footer */
+.sidebar-footer {
+  padding: 8px 10px 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  position: relative;
+}
+
+.user-avatar-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 0.5px solid var(--koto-border-secondary);
+  background: linear-gradient(135deg, #2B59C3, #8F59F9);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+
+.profile-popover-anchor {
+  position: absolute;
+  bottom: 52px;
+  left: 10px;
+  z-index: 70;
+  display: none;
+  animation: popIn 140ms var(--koto-ease-enter);
+}
+.profile-popover-anchor.is-open { display: flex; }
+
+/* Main Canvas */
+.mac-main {
+  background: var(--koto-bg-chrome);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  position: relative;
+}
+
+.canvas-topbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 56px;
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  z-index: 20;
+  pointer-events: none;
+  background: linear-gradient(to bottom, var(--koto-bg-chrome) 40%, transparent);
+}
+.canvas-topbar > * { pointer-events: auto; }
+
+.floating-identity-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px 6px 6px;
+  border-radius: var(--koto-r-full);
+  font-size: var(--koto-fs-sm);
+  font-weight: 500;
+  cursor: pointer;
+}
+.floating-identity-pill .mini-av {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--koto-blue-1);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.glass-toolbar {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--koto-r-full);
+}
+
+.canvas-body-wrap {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.canvas-body-wrap.has-side {
+  grid-template-columns: minmax(0, 1fr) 288px;
+}
+
+.canvas-scroll {
+  overflow-y: auto;
+  padding: 64px 24px 20px;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Composer Dock (Max 768px, 22px Radius Shell) */
+.composer-dock {
+  padding: 8px max(20px, calc(50% - 360px)) 14px;
+  background: linear-gradient(to top, var(--koto-bg-chrome) 82%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.composer-shell {
+  position: relative;
+  border-radius: var(--koto-r-composer); /* 22px */
+  padding: 8px 10px 8px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transition: border-color 120ms ease;
+}
+
+.composer-shell--two-layer {
+  flex-direction: column;
+  align-items: stretch;
+  padding: 12px 12px 8px;
+  gap: 8px;
+}
+
+.composer-input {
+  flex: 1;
+  border: none;
+  background: transparent;
+  outline: none;
+  font-size: var(--koto-fs-lg);
+  line-height: var(--koto-lh-lg);
+  color: var(--koto-text-primary);
+}
+.composer-input::placeholder { color: var(--koto-text-quaternary); }
+
+.composer-cta {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: none;
+  background: var(--koto-composer-cta-fill);
+  color: var(--koto-composer-cta-text);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 120ms ease, transform 80ms ease;
+}
+.composer-cta:hover { background: var(--koto-composer-cta-hover); }
+.composer-cta:active { transform: scale(0.95); }
+
+.context-strip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  font-size: var(--koto-fs-xs);
+  color: var(--koto-text-tertiary);
+}
+.context-strip-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+.context-strip-item:hover { color: var(--koto-text-primary); }
+
+/* Floating Session Info Popover (288px, anchored under top-right toolbar — matches real Koto client) */
+.info-popover {
+  position: absolute;
+  top: 56px;
+  right: 16px;
+  width: 288px;
+  z-index: 40;
+  background: var(--koto-bg-elevated);
+  border-radius: var(--koto-r-3xl); /* 16px */
+  padding: 6px;
+  box-shadow: var(--koto-shadow-popover);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: popIn 140ms var(--koto-ease-enter);
+}
+.info-popover.is-hidden { display: none; }
+.info-pop-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 5px 8px;
+  border-radius: var(--koto-r-menu-row); /* 10px concentric */
+  font-size: var(--koto-fs-sm);
+  color: var(--koto-text-primary);
+  border: none;
+  background: transparent;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.info-pop-row:hover { background: var(--koto-bg-hover); }
+.info-pop-row--static { cursor: default; }
+.info-pop-row--static:hover { background: transparent; }
+.info-pop-meta {
+  margin-left: auto;
+  font-size: var(--koto-fs-xs);
+  color: var(--koto-text-tertiary);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.perf-row {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 8px;
+  font-size: var(--koto-fs-xs);
+  color: var(--koto-text-secondary);
+}
+.perf-bar {
+  height: 5px;
+  border-radius: var(--koto-r-full);
+  background: var(--koto-bg-secondary-hover);
+  overflow: hidden;
+}
+.perf-bar-fill {
+  height: 100%;
+  border-radius: var(--koto-r-full);
+  background: var(--koto-text-tertiary);
+}
+
+/* ==================== SETTINGS MODAL (900 x 700, 20px Radius, Exact Screenshots 3-5) ==================== */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: var(--koto-bg-scrim);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  animation: fadeIn 180ms var(--koto-ease-enter);
+}
+.modal-backdrop.is-open { display: flex; }
+
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+.settings-modal {
+  width: min(900px, calc(100% - 32px));
+  height: min(700px, calc(100% - 48px));
+  border-radius: var(--koto-r-4xl); /* 20px */
+  background: var(--koto-bg-chrome);
+  box-shadow: var(--koto-shadow-modal);
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: 216.5px minmax(0, 1fr);
+  position: relative;
+  animation: modalIn 200ms var(--koto-ease-enter);
+}
+
+@keyframes modalIn {
+  from { opacity: 0; transform: scale(0.97); }
+  to   { opacity: 1; transform: scale(1); }
+}
+
+.modal-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 10;
+}
+
+.settings-nav {
+  padding: 12px;
+  border-right: 0.5px solid var(--koto-border-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 36px;
+  padding: 0 9px;
+  border-radius: var(--koto-r-lg); /* 8px */
+  border: none;
+  background: transparent;
+  color: var(--koto-text-primary);
+  font-size: var(--koto-fs-base);
+  line-height: var(--koto-lh-base);
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 120ms ease;
+}
+.settings-nav-item:hover { background: var(--koto-bg-hover); }
+.settings-nav-item.is-active { background: var(--koto-bg-active); font-weight: 500; }
+.settings-nav-item svg { width: 18px; height: 18px; color: var(--koto-icon-secondary); }
+.settings-nav-item.is-active svg { color: var(--koto-icon-primary); }
+
+.settings-pane-wrap {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  position: relative;
+}
+
+.settings-sticky-bar {
+  height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--koto-fs-base);
+  font-weight: 500;
+  border-bottom: 0.5px solid transparent;
+  flex-shrink: 0;
+  transition: border-color 150ms ease, opacity 150ms ease;
+}
+.settings-sticky-bar.is-scrolled {
+  border-bottom-color: var(--koto-border-secondary);
+}
+.settings-sticky-bar span { opacity: 0; transition: opacity 150ms ease; }
+.settings-sticky-bar.is-scrolled span { opacity: 1; }
+
+.settings-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 32px 36px;
+}
+
+.settings-pane { display: none; flex-direction: column; gap: 22px; }
+.settings-pane.is-active { display: flex; }
+
+.settings-page-title {
+  margin: 0;
+  font-size: var(--koto-fs-xxl);
+  line-height: var(--koto-lh-xxl);
+  letter-spacing: var(--koto-ls-xxl);
+  font-weight: 500;
+}
+
+.empty-state {
+  flex: 1;
+  min-height: 220px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 6px;
+}
+.empty-state h4 { margin: 0; font-size: var(--koto-fs-base); font-weight: 500; color: var(--koto-text-primary); }
+.empty-state p { margin: 0; font-size: var(--koto-fs-sm); color: var(--koto-text-secondary); }
+
+/* ==================== UNDO TOAST ==================== */
+.toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%) translateY(16px);
+  z-index: 300;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 8px 14px;
+  border-radius: var(--koto-r-full);
+  background: var(--koto-bg-elevated);
+  box-shadow: var(--koto-shadow-popover);
+  font-size: var(--koto-fs-sm);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms var(--koto-ease-enter), transform 180ms var(--koto-ease-enter);
+}
+.toast.is-open { opacity: 1; pointer-events: auto; transform: translateX(-50%) translateY(0); }
+
+/* Small SVG Helper */
+svg.ic {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+</style>
+</head>
+<body>
+
+<!-- ==================== TOP FLOATING INSPECTION BAR ==================== -->
+<header class="inspector-bar">
+  <div class="inspector-left">
+    <div class="brand-mark">
+      <span class="brand-dot">K</span>
+      <span>Koto Design System</span>
+      <span class="brand-badge">Grok Bot v1.11.1 基线</span>
+    </div>
+
+    <div class="seg" role="tablist" aria-label="视图切换">
+      <button class="seg-btn is-active" data-view-switch="kitchen" role="tab">Token &amp; 组件实验室</button>
+      <button class="seg-btn" data-view-switch="workbench" role="tab">Koto 实景工作台</button>
+    </div>
+  </div>
+
+  <div class="inspector-right">
+    <div class="seg" aria-label="主题">
+      <button class="seg-btn is-active" data-set-theme="dark">Dark</button>
+      <button class="seg-btn" data-set-theme="light">Light</button>
+    </div>
+
+    <div class="seg" aria-label="强调色">
+      <button class="seg-btn is-active" data-set-accent="blue">Koto 蓝</button>
+      <button class="seg-btn" data-set-accent="mono">纯黑白</button>
+    </div>
+
+    <div class="seg" aria-label="材质分层">
+      <button class="seg-btn is-active" data-set-glass="on">Liquid Glass</button>
+      <button class="seg-btn" data-set-glass="off">降透明实色</button>
+    </div>
+
+    <button class="btn btn--outline btn--compact" id="toggleInspectBtn">Token 标注: 关</button>
+    <button class="btn btn--primary btn--compact" id="openSettingsGlobalBtn">打开设置浮窗 ⌘,</button>
+  </div>
+</header>
+
+<!-- ========================================================================
+     VIEW 1: DESIGN TOKENS & COMPONENT KITCHEN SINK
+     ======================================================================== -->
+<main class="view-panel is-visible" id="view-kitchen">
+  <div class="ks-container">
+
+    <div class="ks-hero">
+      <div>
+        <h1>Koto 设计语言基线 Demo</h1>
+        <p>100% 忠实还原 Grok Bot v1.11.1 实机取证 Token（纯中性无色相灰阶、同心圆角、0.5px 语义细边、暗色 12% 发光外环、顶部微高光），并叠加 ADR-0006 紧凑功能层 Liquid Glass 分层与 Koto 领域组件。</p>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn btn--secondary btn--md" onclick="showToast('已模拟 5s Undo Toast · 点击撤销恢复会话')">触发 Undo Toast</button>
+        <button class="btn btn--accent btn--md" onclick="openSettingsModal('general')">体验设置浮窗</button>
+      </div>
+    </div>
+
+    <!-- SECTION 1: COLOR SYSTEM -->
+    <section class="ks-section">
+      <div class="ks-sec-head">
+        <h2>1. 色彩系统：纯中性无色相灰阶与 9 色相原语</h2>
+        <span>点击色卡复制 Token 名 · 切换顶部 Dark / Light 查看双端映射</span>
+      </div>
+
+      <div class="ks-panel">
+        <div class="ks-panel-title">
+          <span>表面层级（Z 轴单调递增：Sidebar 最沉 → Chrome 画布 → Pane 面板 → Elevated 浮起）</span>
+          <span class="spec-tag">Zero-Tint Neutral</span>
+        </div>
+        <div class="swatch-row">
+          <div class="swatch" onclick="copyToken('--koto-bg-sidebar')">
+            <div class="swatch-chip" style="background:var(--koto-bg-sidebar);color:var(--koto-text-secondary);">#0E0E0E / #F5F5F5</div>
+            <div class="swatch-meta"><span class="swatch-name">Sidebar 侧栏底色</span><span class="swatch-token">--koto-bg-sidebar</span></div>
+          </div>
+          <div class="swatch" onclick="copyToken('--koto-bg-chrome')">
+            <div class="swatch-chip" style="background:var(--koto-bg-chrome);color:var(--koto-text-secondary);">#121212 / #FCFCFC</div>
+            <div class="swatch-meta"><span class="swatch-name">Chrome 画布/弹窗</span><span class="swatch-token">--koto-bg-chrome</span></div>
+          </div>
+          <div class="swatch" onclick="copyToken('--koto-bg-pane')">
+            <div class="swatch-chip" style="background:var(--koto-bg-pane);color:var(--koto-text-secondary);">#161616 / #FFFFFF</div>
+            <div class="swatch-meta"><span class="swatch-name">Pane 代码块/输入面</span><span class="swatch-token">--koto-bg-pane</span></div>
+          </div>
+          <div class="swatch" onclick="copyToken('--koto-bg-elevated')">
+            <div class="swatch-chip" style="background:var(--koto-bg-elevated);color:var(--koto-text-secondary);">#1F1F1F / #FFFFFF</div>
+            <div class="swatch-meta"><span class="swatch-name">Elevated 卡片/浮层</span><span class="swatch-token">--koto-bg-elevated</span></div>
+          </div>
+          <div class="swatch" onclick="copyToken('--koto-bg-hover')">
+            <div class="swatch-chip" style="background:var(--koto-bg-hover);color:var(--koto-text-primary);">6% base</div>
+            <div class="swatch-meta"><span class="swatch-name">Hover 悬停填充</span><span class="swatch-token">--koto-bg-hover</span></div>
+          </div>
+          <div class="swatch" onclick="copyToken('--koto-bg-active')">
+            <div class="swatch-chip" style="background:var(--koto-bg-active);color:var(--koto-text-primary);">8% base</div>
+            <div class="swatch-meta"><span class="swatch-name">Active 选中填充</span><span class="swatch-token">--koto-bg-active</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="ks-grid-2">
+        <div class="ks-panel">
+          <div class="ks-panel-title"><span>文字与半透明描边阶梯</span><span class="spec-tag">0.5px hairline</span></div>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <div style="display:flex;justify-content:space-between;"><span>Primary 正文与标题</span><span class="mono" style="font-size:12px;color:var(--koto-text-tertiary);">100%</span></div>
+            <div style="display:flex;justify-content:space-between;color:var(--koto-text-secondary);"><span>Secondary 分组标题 / 副文案</span><span class="mono" style="font-size:12px;">66% / 68%</span></div>
+            <div style="display:flex;justify-content:space-between;color:var(--koto-text-tertiary);"><span>Tertiary 时间戳 / 3% 已用</span><span class="mono" style="font-size:12px;">54% / 56%</span></div>
+            <div style="display:flex;justify-content:space-between;color:var(--koto-text-quaternary);"><span>Quaternary 占位符 / 禁用文字</span><span class="mono" style="font-size:12px;">38% / 40%</span></div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px;margin-top:6px;">
+            <div style="padding:8px 12px;border-radius:8px;border:0.5px solid var(--koto-border-primary);font-size:12px;">border-primary (22% / 24%) — 聚焦输入框</div>
+            <div style="padding:8px 12px;border-radius:8px;border:0.5px solid var(--koto-border-secondary);font-size:12px;">border-secondary (10% / 12%) — 卡片/弹窗/菜单分隔线</div>
+            <div style="padding:8px 12px;border-radius:8px;border:0.5px solid var(--koto-border-tertiary);font-size:12px;">border-tertiary (6% / 8%) — 卡片内部行分隔线</div>
+            <div style="padding:8px 12px;border-radius:8px;border:0.5px solid var(--koto-border-quaternary);font-size:12px;">border-quaternary (4% / 6%) — 气泡内描边 / 键帽</div>
+          </div>
+        </div>
+
+        <div class="ks-panel">
+          <div class="ks-panel-title"><span>核心语义色阶（Light 悬停变深 · Dark 悬停提亮）</span><span class="spec-tag">9-Hue Engine</span></div>
+          <table class="hue-table">
+            <thead>
+              <tr><th>语义角色</th><th>Fill</th><th>Hover</th><th>Text</th><th>Koto 用途</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Blue (Accent)</strong></td>
+                <td><span class="hue-dot"><i style="background:var(--koto-blue-1)"></i>1</span></td>
+                <td><span class="hue-dot"><i style="background:var(--koto-blue-2)"></i>2</span></td>
+                <td><span class="hue-dot" style="color:var(--koto-blue-3)"><i style="background:var(--koto-blue-3)"></i>3</span></td>
+                <td style="color:var(--koto-text-secondary);">主交互 / 运行态</td>
+              </tr>
+              <tr>
+                <td><strong>Green (Success)</strong></td>
+                <td><span class="hue-dot"><i style="background:var(--koto-green-1)"></i>1</span></td>
+                <td><span class="hue-dot"><i style="background:var(--koto-green-2)"></i>2</span></td>
+                <td><span class="hue-dot" style="color:var(--koto-green-3)"><i style="background:var(--koto-green-3)"></i>3</span></td>
+                <td style="color:var(--koto-text-secondary);">在线 / 已通过</td>
+              </tr>
+              <tr>
+                <td><strong>Yellow (Warn)</strong></td>
+                <td><span class="hue-dot"><i style="background:var(--koto-yellow-1)"></i>1</span></td>
+                <td><span class="hue-dot"><i style="background:var(--koto-yellow-2)"></i>2</span></td>
+                <td><span class="hue-dot" style="color:var(--koto-yellow-3)"><i style="background:var(--koto-yellow-3)"></i>3</span></td>
+                <td style="color:var(--koto-text-secondary);">待审批 / 关注</td>
+              </tr>
+              <tr>
+                <td><strong>Red (Danger)</strong></td>
+                <td><span class="hue-dot"><i style="background:var(--koto-red-1)"></i>1</span></td>
+                <td><span class="hue-dot"><i style="background:var(--koto-red-2)"></i>2</span></td>
+                <td><span class="hue-dot" style="color:var(--koto-red-3)"><i style="background:var(--koto-red-3)"></i>3</span></td>
+                <td style="color:var(--koto-text-secondary);">高危 / 熔断 / 删除</td>
+              </tr>
+              <tr>
+                <td><strong>Purple</strong></td>
+                <td><span class="hue-dot"><i style="background:var(--koto-purple-1)"></i>1</span></td>
+                <td><span class="hue-dot"><i style="background:var(--koto-purple-2)"></i>2</span></td>
+                <td><span class="hue-dot" style="color:var(--koto-purple-3)"><i style="background:var(--koto-purple-3)"></i>3</span></td>
+                <td style="color:var(--koto-text-secondary);">Handoff 血缘</td>
+              </tr>
+              <tr>
+                <td><strong>Orange / Cyan</strong></td>
+                <td><span class="hue-dot"><i style="background:var(--koto-orange-1)"></i><i style="background:var(--koto-cyan-1)"></i></span></td>
+                <td><span class="hue-dot"><i style="background:var(--koto-orange-2)"></i><i style="background:var(--koto-cyan-2)"></i></span></td>
+                <td><span class="hue-dot"><i style="background:var(--koto-orange-3)"></i><i style="background:var(--koto-cyan-3)"></i></span></td>
+                <td style="color:var(--koto-text-secondary);">例行任务 / DataViz</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 2: TYPOGRAPHY & MESSAGE BUBBLES -->
+    <section class="ks-section">
+      <div class="ks-sec-head">
+        <h2>2. 排版尺度、消息气泡与回复 Prose（对照截图 1）</h2>
+        <span>正文 15px/22px · 气泡 padding 7px 12px · 单条 18px 圆角 · 连续分组内侧 6px</span>
+      </div>
+
+      <div class="ks-grid-2">
+        <!-- Type Scale -->
+        <div class="ks-panel">
+          <div class="ks-panel-title"><span>8 阶字号体系（SF Pro / PingFang SC + tabular-nums）</span><span class="spec-tag">11–26px</span></div>
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;">
+              <span class="tabular" style="font-size:26px;line-height:32px;letter-spacing:-0.015em;font-weight:500;">3% · 大数字展示</span>
+              <span class="mono" style="font-size:11px;color:var(--koto-text-tertiary);">xxxl 26/32</span>
+            </div>
+            <div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;">
+              <span style="font-size:22px;line-height:28px;letter-spacing:-0.012em;font-weight:500;">通用 · 设置页主标题</span>
+              <span class="mono" style="font-size:11px;color:var(--koto-text-tertiary);">xxl 22/28</span>
+            </div>
+            <div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;">
+              <span style="font-size:17px;line-height:24px;letter-spacing:-0.008em;font-weight:600;">Markdown H2 / 弹窗标题</span>
+              <span class="mono" style="font-size:11px;color:var(--koto-text-tertiary);">xl 17/24</span>
+            </div>
+            <div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;">
+              <span style="font-size:15px;line-height:22px;">聊天消息正文与 Composer 输入</span>
+              <span class="mono" style="font-size:11px;color:var(--koto-text-tertiary);">lg 15/22</span>
+            </div>
+            <div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;">
+              <span style="font-size:14px;line-height:20px;">菜单项、设置行标题与左栏导航</span>
+              <span class="mono" style="font-size:11px;color:var(--koto-text-tertiary);">base 14/20</span>
+            </div>
+            <div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;">
+              <span style="font-size:13px;line-height:18px;">按钮默认字号、代码块与说明文案</span>
+              <span class="mono" style="font-size:11px;color:var(--koto-text-tertiary);">sm 13/18</span>
+            </div>
+            <div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;">
+              <span style="font-size:12px;line-height:16px;color:var(--koto-text-tertiary);">昨天 15:47 · 时间戳与辅助标签</span>
+              <span class="mono" style="font-size:11px;color:var(--koto-text-tertiary);">xs 12/16</span>
+            </div>
+            <div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;">
+              <span style="font-size:11px;line-height:16px;letter-spacing:0.005em;color:var(--koto-text-tertiary);">SECTION · 微型状态标签</span>
+              <span class="mono" style="font-size:11px;color:var(--koto-text-tertiary);">xxs 11/16</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Bubble Specimen -->
+        <div class="ks-panel ks-panel--chrome">
+          <div class="ks-panel-title"><span>消息气泡分组 + 顶部微高光 + 来源芯片</span><span class="spec-tag">r:18px / inner:6px</span></div>
+          <div class="transcript-stream">
+            <div class="ts-sep">昨天 15:47</div>
+            <div class="msg-row msg-row--user">
+              <div class="bubble bubble--user">或者我们不需要瞄着客户端的方向，给我来点好评率高一点的</div>
+            </div>
+
+            <div class="msg-row msg-row--agent is-group-start">
+              <div class="bubble bubble--agent cont-next">好，不限定客户端了。我去 X 上找口碑更好、讨论更多的 AI 设计 skill。</div>
+            </div>
+            <div class="msg-row msg-row--agent">
+              <div class="bubble bubble--agent cont-prev">
+                <div class="prose">
+                  <p>不限定客户端的话，口碑最好的设计 skill 是 <strong>Impeccable</strong> 和 <strong>Taste Skill</strong>，支持 <code class="inline-code">KotoDesign</code> 无缝映射：</p>
+                  <ul>
+                    <li><span class="citation-chip">⊕</span> <strong>Impeccable</strong>，GitHub 约 12.5 万 star，适合先定视觉方向。</li>
+                    <li><span class="entity-pill"><span>K</span>koto-hub</span> 跨机上下文与 <a class="accent-link" href="javascript:void(0)">ADR-0006 规范</a> 保持一致。</li>
+                  </ul>
+                  <div class="code-card">
+                    <div class="code-card-head">
+                      <span>KotoDesignTokens.swift</span>
+                      <button class="btn btn--ghost btn--sm" onclick="showToast('已复制代码片段')">复制</button>
+                    </div>
+                    <pre><span class="tok-kw">enum</span> <span class="tok-fn">Surface</span> {
+  <span class="tok-kw">static let</span> sidebar = <span class="tok-fn">hex</span>(<span class="tok-num">0x0E0E0E</span>)
+  <span class="tok-kw">static let</span> chrome  = <span class="tok-fn">hex</span>(<span class="tok-num">0x121212</span>)
+  <span class="tok-kw">static let</span> elevated = <span class="tok-fn">hex</span>(<span class="tok-num">0x1F1F1F</span>)
+}</pre>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 3: RADIUS & 5-TIER ELEVATION -->
+    <section class="ks-section">
+      <div class="ks-sec-head">
+        <h2>3. 同心圆角公式与 5 级阴影（暗色 12% 发光外环）</h2>
+        <span>R_inner = R_outer - Padding · 暗色悬浮框外环为 #F5F5F5 @ 12%</span>
+      </div>
+
+      <div class="ks-grid-4">
+        <div class="concentric-card">
+          <div class="concentric-outer" style="border-radius:16px;padding:6px;"><div class="concentric-inner" style="border-radius:10px;"></div></div>
+          <div><div style="font-size:13px;font-weight:500;">弹出菜单</div><div class="mono" style="font-size:11px;color:var(--koto-text-tertiary);">16 - 6 = 10px</div></div>
+        </div>
+        <div class="concentric-card">
+          <div class="concentric-outer" style="border-radius:14px;padding:6px;"><div class="concentric-inner" style="border-radius:8px;"></div></div>
+          <div><div style="font-size:13px;font-weight:500;">搜索菜单</div><div class="mono" style="font-size:11px;color:var(--koto-text-tertiary);">14 - 6 = 8px</div></div>
+        </div>
+        <div class="concentric-card">
+          <div class="concentric-outer" style="border-radius:22px;padding:12px;"><div class="concentric-inner" style="border-radius:10px;"></div></div>
+          <div><div style="font-size:13px;font-weight:500;">Composer 缩略图</div><div class="mono" style="font-size:11px;color:var(--koto-text-tertiary);">22 - 12 = 10px</div></div>
+        </div>
+        <div class="concentric-card">
+          <div class="concentric-outer" style="border-radius:24px;padding:8px;"><div class="concentric-inner" style="border-radius:16px;"></div></div>
+          <div><div style="font-size:13px;font-weight:500;">设置分组卡</div><div class="mono" style="font-size:11px;color:var(--koto-text-tertiary);">outer 24px</div></div>
+        </div>
+      </div>
+
+      <div class="ks-grid-4">
+        <div class="elev-card" style="box-shadow:var(--koto-shadow-control);border:0.5px solid var(--koto-border-tertiary);">
+          <strong style="font-size:13px;">control</strong>
+          <span class="mono" style="font-size:11px;color:var(--koto-text-tertiary);">0 1px 3px</span>
+          <span style="font-size:12px;color:var(--koto-text-secondary);">浮起小图标按钮</span>
+        </div>
+        <div class="elev-card" style="box-shadow:var(--koto-shadow-inline);">
+          <strong style="font-size:13px;">inline</strong>
+          <span class="mono" style="font-size:11px;color:var(--koto-text-tertiary);">ambient + key + 12% ring</span>
+          <span style="font-size:12px;color:var(--koto-text-secondary);">悬浮胶囊 / Tooltip</span>
+        </div>
+        <div class="elev-card" style="box-shadow:var(--koto-shadow-popover);">
+          <strong style="font-size:13px;">popover</strong>
+          <span class="mono" style="font-size:11px;color:var(--koto-text-tertiary);">10px 20px + 12% ring</span>
+          <span style="font-size:12px;color:var(--koto-text-secondary);">菜单 / Select 下拉</span>
+        </div>
+        <div class="elev-card" style="box-shadow:var(--koto-shadow-modal);">
+          <strong style="font-size:13px;">modal</strong>
+          <span class="mono" style="font-size:11px;color:var(--koto-text-tertiary);">20px 32px + 0.5px edge</span>
+          <span style="font-size:12px;color:var(--koto-text-secondary);">设置居中弹窗</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 4: BUTTONS & ICON BUTTONS -->
+    <section class="ks-section">
+      <div class="ks-sec-head">
+        <h2>4. 按钮与图标按钮矩阵（全胶囊 9999px + 图标光学内边距补偿）</h2>
+        <span>gap: 4px · transition: 120ms ease-out · press scale: 0.98</span>
+      </div>
+
+      <div class="ks-panel">
+        <div class="ks-panel-title"><span>全部语义变体（直接对应截图 1–5 按钮）</span><span class="spec-tag">r:9999px · pad:6px 12px</span></div>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;">
+          <button class="btn btn--accent btn--lg">管理计划</button>
+          <button class="btn btn--primary btn--md">试试看</button>
+          <button class="btn btn--primary btn--md" data-trailing-icon>
+            添加项目
+            <svg class="ic" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <button class="btn btn--secondary btn--md">分享</button>
+          <button class="btn btn--outline btn--md" data-trailing-icon>
+            在 Web 上管理
+            <svg class="ic" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M7 17 17 7M7 7h10v10"/></svg>
+          </button>
+          <button class="btn btn--outline btn--md">连接应用</button>
+          <button class="btn btn--ghost btn--md">取消</button>
+          <button class="btn btn--danger btn--md">重置本机数据</button>
+          <button class="btn btn--danger-soft btn--md">拒绝</button>
+          <button class="btn btn--primary btn--md" disabled>禁用态</button>
+        </div>
+
+        <div style="height:0.5px;background:var(--koto-border-tertiary);"></div>
+
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span style="font-size:12px;color:var(--koto-text-tertiary);">尺寸阶梯:</span>
+            <button class="btn btn--secondary btn--sm">sm (4×8)</button>
+            <button class="btn btn--secondary btn--compact">compact (28px)</button>
+            <button class="btn btn--secondary btn--md">md (6×12)</button>
+            <button class="btn btn--secondary btn--lg">lg (8×16)</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="font-size:12px;color:var(--koto-text-tertiary);">图标与关闭按钮:</span>
+            <button class="icon-btn icon-btn--lg icon-btn--elevated" title="搜索 (elevated)">
+              <svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            </button>
+            <button class="icon-btn icon-btn--lg icon-btn--elevated" title="新建 (elevated)">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+            <button class="icon-btn icon-btn--lg icon-btn--secondary" title="附件 (secondary)">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+            <button class="icon-btn icon-btn--lg icon-btn--ghost" title="弹窗关闭 × (32×32 ghost)">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+            <button class="icon-btn icon-btn--md icon-btn--ghost icon-btn--square" title="方形工具栏按钮 (r:6px)">
+              <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 5: POPOVERS, DROPDOWNS & FORM CONTROLS -->
+    <section class="ks-section">
+      <div class="ks-sec-head">
+        <h2>5. 悬浮菜单、Select 下拉、开关、分段与搜索栏（对照截图 2–5）</h2>
+        <span>全部控件可直接点击交互 · 严格遵循 16/6/10 同心圆角与 0.5px 细边</span>
+      </div>
+
+      <div class="ks-grid-3">
+        <!-- Profile Popover (Exact Screenshot 2) -->
+        <div class="ks-panel ks-panel--chrome" style="align-items:center;">
+          <div class="ks-panel-title" style="width:100%;"><span>个人菜单 Popover（截图 2）</span><span class="spec-tag">16/6/10 · row 32px</span></div>
+          <div class="menu-surface">
+            <button class="btn btn--accent btn--lg btn--full" style="margin-bottom:4px;">管理计划</button>
+            <button class="menu-item">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
+              <span>每周用量</span>
+              <span class="menu-item-meta">3% 已用</span>
+            </button>
+            <div class="menu-divider"></div>
+            <button class="menu-item">
+              <svg class="ic" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></svg>
+              <span>获取 iOS 应用</span>
+            </button>
+            <button class="menu-item">
+              <svg class="ic" viewBox="0 0 24 24"><path d="m12 3 1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2Z"/></svg>
+              <span>更新日志</span>
+            </button>
+            <button class="menu-item">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+              <span>支持</span>
+              <span class="menu-item-meta">›</span>
+            </button>
+            <button class="menu-item" onclick="openSettingsModal('general')">
+              <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z"/></svg>
+              <span>设置</span>
+            </button>
+            <div class="menu-divider"></div>
+            <button class="menu-item">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></svg>
+              <span>添加账户</span>
+            </button>
+            <button class="menu-item">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/></svg>
+              <span>退出登录</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Switches, Select, Keycaps -->
+        <div class="ks-panel">
+          <div class="ks-panel-title"><span>Select、4 档 Switch 与键帽（截图 3）</span><span class="spec-tag">50ms sharp</span></div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <span style="font-size:13px;">强调色 Select（点击展开）</span>
+            <div class="select-wrap" data-select>
+              <button class="select-trigger" data-select-trigger>
+                <span data-select-value>Koto 蓝</span>
+                <svg class="ic" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div class="menu-surface select-popup" data-select-popup>
+                <button class="menu-item" data-select-opt="纯黑白"><span>纯黑白</span><span class="menu-item-meta" data-check style="opacity:0">✓</span></button>
+                <button class="menu-item" data-select-opt="Koto 蓝"><span>Koto 蓝</span><span class="menu-item-meta" data-check>✓</span></button>
+              </div>
+            </div>
+          </div>
+
+          <div style="height:0.5px;background:var(--koto-border-tertiary);"></div>
+
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <span style="font-size:13px;color:var(--koto-text-secondary);">sm (26×16)</span>
+              <button class="switch switch--sm" role="switch" aria-checked="true"><span class="switch-thumb"></span></button>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <span style="font-size:13px;color:var(--koto-text-secondary);">regular (30×18)</span>
+              <button class="switch switch--regular" role="switch" aria-checked="false"><span class="switch-thumb"></span></button>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <span style="font-size:13px;color:var(--koto-text-secondary);">md (32×20)</span>
+              <button class="switch switch--md" role="switch" aria-checked="true"><span class="switch-thumb"></span></button>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <span style="font-size:13px;">lg (38×24 · 设置页默认)</span>
+              <button class="switch switch--lg" role="switch" aria-checked="true"><span class="switch-thumb"></span></button>
+            </div>
+          </div>
+
+          <div style="height:0.5px;background:var(--koto-border-tertiary);"></div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <span style="font-size:13px;">发送消息快捷键</span>
+            <span class="kbd-group"><span class="kbd">⌘</span><span class="kbd">↵</span></span>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <span style="font-size:13px;">快捷唤起组合</span>
+            <span class="kbd-group"><span class="kbd">⌥</span><span class="kbd">Space</span></span>
+          </div>
+        </div>
+
+        <!-- Segmented, Vault Search, DataViz -->
+        <div class="ks-panel">
+          <div class="ks-panel-title"><span>Switch Tab、搜索胶囊与用量条（截图 4/5）</span><span class="spec-tag">r:9999px</span></div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <span style="font-size:13px;">Segmented Control</span>
+            <div class="seg seg--md" data-seg-demo>
+              <button class="seg-btn is-active">按来源</button>
+              <button class="seg-btn">按 Machine</button>
+            </div>
+          </div>
+
+          <div class="filter-tabs" data-filter-demo>
+            <button class="filter-tab is-active">全部 <span class="cnt">4</span></button>
+            <button class="filter-tab">登录信息 <span class="cnt">2</span></button>
+            <button class="filter-tab">密钥 <span class="cnt">2</span></button>
+          </div>
+
+          <div class="search-pill" style="width:100%;">
+            <svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input type="text" placeholder="搜索保险库或 Session…" />
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:8px;padding-top:4px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <span style="font-size:12px;color:var(--koto-text-secondary);">每周用量进度</span>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <div class="progress-track"><div class="progress-fill" style="width:28%;"></div></div>
+                <span class="tabular" style="font-size:12px;color:var(--koto-text-secondary);">28%</span>
+              </div>
+            </div>
+            <div class="share-bar">
+              <div style="width:82%;background:var(--koto-dv-0);"></div>
+              <div style="width:18%;background:var(--koto-dv-1);"></div>
+            </div>
+            <div style="display:flex;gap:16px;font-size:12px;color:var(--koto-text-secondary);">
+              <span style="display:inline-flex;align-items:center;gap:6px;"><i style="width:8px;height:8px;border-radius:50%;background:var(--koto-dv-0);display:inline-block;"></i>你 <strong class="tabular" style="color:var(--koto-text-primary);font-weight:500;">3.2%</strong></span>
+              <span style="display:inline-flex;align-items:center;gap:6px;"><i style="width:8px;height:8px;border-radius:50%;background:var(--koto-dv-1);display:inline-block;"></i>例行任务 <strong class="tabular" style="color:var(--koto-text-primary);font-weight:500;">0.2%</strong></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 6: KOTO DOMAIN PATTERNS -->
+    <section class="ks-section">
+      <div class="ks-sec-head">
+        <h2>6. Koto 领域组件映射（ADR-0006 + GLOSSARY 语义）</h2>
+        <span>语义状态徽章 · 28px 轻单行工具调用 · Runtime Request 审批卡</span>
+      </div>
+
+      <div class="ks-grid-2">
+        <div class="ks-panel ks-panel--chrome">
+          <div class="ks-panel-title"><span>状态徽章与轻单行可折叠工具流</span><span class="spec-tag">Coding Session</span></div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;">
+            <span class="status-pill status-pill--online"><i></i>Machine 在线</span>
+            <span class="status-pill status-pill--running"><i></i>Harness 运行中</span>
+            <span class="status-pill status-pill--warn"><i></i>Runtime Request 待批</span>
+            <span class="status-pill status-pill--danger"><i></i>Panic Stop</span>
+            <span class="status-pill status-pill--handoff"><i></i>Handoff 接力</span>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:2px;">
+            <div class="tool-step is-open">
+              <button class="tool-step-trigger" onclick="this.parentElement.classList.toggle('is-open')">
+                <svg class="ic" viewBox="0 0 24 24" style="width:14px;height:14px;color:var(--koto-icon-tertiary);"><path d="m9 18 6-6-6-6"/></svg>
+                <span>读取 <code class="mono" style="font-size:12px;">apple/Packages/KotoDesign/Sources/KotoDesign.swift</code></span>
+                <span class="tabular" style="margin-left:auto;font-size:11px;color:var(--koto-text-tertiary);">42ms</span>
+              </button>
+              <div class="tool-step-body">Read 235 lines · 检测到 6 处偏冷蓝灰表面与不透明边框待校准</div>
+            </div>
+            <div class="tool-step">
+              <button class="tool-step-trigger" onclick="this.parentElement.classList.toggle('is-open')">
+                <svg class="ic" viewBox="0 0 24 24" style="width:14px;height:14px;color:var(--koto-icon-tertiary);"><path d="m9 18 6-6-6-6"/></svg>
+                <span>运行 <code class="mono" style="font-size:12px;">pnpm design-tokens:codegen</code></span>
+                <span class="tabular" style="margin-left:auto;font-size:11px;color:var(--koto-green-3);">✓ 0.3s</span>
+              </button>
+              <div class="tool-step-body">Generated KotoDesignTokens.generated.swift &amp; koto-tokens.css (0 drift)</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="ks-panel ks-panel--chrome">
+          <div class="ks-panel-title"><span>会话内 Runtime Request 审批卡</span><span class="spec-tag">warn tint + 0.5px</span></div>
+          <div class="approval-card">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <span class="status-pill status-pill--warn"><i></i>Runtime Request · 需审批</span>
+              <span class="tabular" style="font-size:11px;color:var(--koto-text-tertiary);">MacBook Pro · Codex</span>
+            </div>
+            <div style="font-size:14px;font-weight:500;">执行命令并写入生成产物</div>
+            <div class="mono" style="font-size:12px;padding:8px 10px;border-radius:8px;background:var(--koto-bg-pane);border:0.5px solid var(--koto-border-tertiary);color:var(--koto-text-secondary);">pnpm --filter @koto/design-tokens run codegen &amp;&amp; swift test</div>
+            <div style="display:flex;align-items:center;justify-content:flex-end;gap:8px;">
+              <button class="btn btn--danger-soft btn--compact" onclick="showToast('已拒绝该 Runtime Request')">拒绝</button>
+              <button class="btn btn--primary btn--compact" onclick="showToast('已批准，Harness 继续执行')">批准并运行</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </div>
+</main>
+
+<!-- ========================================================================
+     VIEW 2: ASSEMBLED KOTO MACOS WORKBENCH
+     ======================================================================== -->
+<main class="view-panel" id="view-workbench">
+  <div class="app-stage">
+    <div class="app-subbar">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <span style="font-size:13px;color:var(--koto-text-secondary);">当前演示场景：</span>
+        <div class="seg seg--md" id="sceneSwitch">
+          <button class="seg-btn is-active" data-scene="mind">Mind Session（对照截图 1）</button>
+          <button class="seg-btn" data-scene="coding">Coding Session（ADE 工作台）</button>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <span style="font-size:12px;color:var(--koto-text-tertiary);">可点击左下角头像弹菜单、齿轮开设置浮窗、或发送测试消息</span>
+      </div>
+    </div>
+
+    <div class="mac-window">
+      <!-- LEFT SOLID SIDEBAR (#0E0E0E / #F5F5F5) -->
+      <aside class="mac-sidebar">
+        <div class="sidebar-chrome">
+          <div class="traffic-lights">
+            <span class="tl tl--red"></span>
+            <span class="tl tl--yel"></span>
+            <span class="tl tl--grn"></span>
+          </div>
+          <div class="sidebar-chrome-actions">
+            <button class="icon-btn icon-btn--md icon-btn--ghost icon-btn--square" title="收起侧栏">
+              <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>
+            </button>
+            <button class="icon-btn icon-btn--lg icon-btn--elevated" title="搜索 Session" onclick="showToast('快捷键 ⌘K 打开全局搜索')">
+              <svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            </button>
+            <button class="icon-btn icon-btn--lg icon-btn--elevated" title="新建 Coding Session" onclick="switchScene('coding')">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="sidebar-body">
+          <!-- Pinned Mind Anchor -->
+          <div class="pinned-grid">
+            <button class="pinned-tile is-active" data-sidebar-scene="mind">
+              <div class="bot-avatar">
+                K
+                <span class="bot-avatar-badge">★</span>
+              </div>
+              <span class="pinned-tile-name">Mind</span>
+            </button>
+            <button class="pinned-tile" data-sidebar-scene="coding">
+              <div class="bot-avatar bot-avatar--purple">C</div>
+              <span class="pinned-tile-name">Koto</span>
+            </button>
+          </div>
+
+          <div class="sidebar-divider"></div>
+          <div class="sidebar-sec-label">需要关注</div>
+
+          <button class="session-row" data-sidebar-scene="coding">
+            <div class="session-avatar">
+              K
+              <span class="online-dot online-dot--warn"></span>
+            </div>
+            <div class="session-info">
+              <div class="session-top">
+                <span class="session-title">重构 KotoDesign 色阶</span>
+                <span class="session-time">刚刚</span>
+              </div>
+              <span class="session-preview">待审批 · MacBook Pro · Codex</span>
+            </div>
+          </button>
+
+          <div class="sidebar-sec-label" style="margin-top:6px;">进行中</div>
+
+          <button class="session-row is-active" data-sidebar-scene="mind">
+            <div class="session-avatar">
+              M
+              <span class="online-dot"></span>
+            </div>
+            <div class="session-info">
+              <div class="session-top">
+                <span class="session-title">Mind · 设计语言基线调研</span>
+                <span class="session-time">15:47</span>
+              </div>
+              <span class="session-preview">不限定客户端的话，口碑最好的…</span>
+            </div>
+          </button>
+
+          <button class="session-row" data-sidebar-scene="coding">
+            <div class="session-avatar">
+              H
+              <span class="online-dot"></span>
+            </div>
+            <div class="session-info">
+              <div class="session-top">
+                <span class="session-title">Hub WSS 增量同步修复</span>
+                <span class="session-time">昨天</span>
+              </div>
+              <span class="session-preview">koto-hub · 云主机 · Claude Code</span>
+            </div>
+          </button>
+        </div>
+
+        <!-- Dismissible Promo Card (Exact Screenshot 1) -->
+        <div class="promo-card" id="promoCard">
+          <button class="icon-btn icon-btn--sm icon-btn--ghost" style="position:absolute;top:8px;right:8px;" onclick="document.getElementById('promoCard').style.display='none'" title="关闭">
+            <svg class="ic" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+          <h4>跨机上下文一键直达</h4>
+          <p>用 @koto:// 将任意 Machine 的 Session 上下文引用给 Mind。</p>
+          <div class="promo-stage">
+            <span class="promo-pill">Koto Mind</span>
+          </div>
+          <div style="display:flex;justify-content:flex-end;">
+            <button class="btn btn--primary btn--compact" onclick="showToast('已插入 @koto:// 引用提示')">试试看</button>
+          </div>
+        </div>
+
+        <!-- Sidebar Footer + Live Profile Popover -->
+        <div class="sidebar-footer">
+          <div class="menu-surface profile-popover-anchor" id="profilePopover">
+            <button class="btn btn--accent btn--lg btn--full" style="margin-bottom:4px;" onclick="openSettingsModal('usage');toggleProfilePopover(false);">管理本机与 Hub</button>
+            <button class="menu-item" onclick="openSettingsModal('usage');toggleProfilePopover(false);">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
+              <span>每周用量</span>
+              <span class="menu-item-meta">3% 已用</span>
+            </button>
+            <div class="menu-divider"></div>
+            <button class="menu-item" onclick="openSettingsModal('general');toggleProfilePopover(false);">
+              <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z"/></svg>
+              <span>设置</span>
+              <span class="menu-item-meta">⌘,</span>
+            </button>
+            <button class="menu-item" onclick="openSettingsModal('vault');toggleProfilePopover(false);">
+              <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              <span>保险库与凭据</span>
+            </button>
+            <div class="menu-divider"></div>
+            <button class="menu-item" onclick="showToast('已断开 Hub 连接（本地 Machine 照常运行）');toggleProfilePopover(false);">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/></svg>
+              <span>退出登录</span>
+            </button>
+          </div>
+
+          <button class="user-avatar-btn" id="profilePopoverBtn" title="点击打开个人菜单">Y</button>
+          <button class="btn btn--outline btn--md" style="flex:1;justify-content:center;" onclick="openSettingsModal('harness')">连接 Harness</button>
+          <button class="icon-btn icon-btn--lg icon-btn--ghost" title="设置 (⌘,)" onclick="openSettingsModal('general')">
+            <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z"/></svg>
+          </button>
+        </div>
+      </aside>
+
+      <!-- MAIN CANVAS: SCENE 1 (MIND SESSION) -->
+      <section class="mac-main" id="scene-mind">
+        <div class="canvas-topbar">
+          <div style="width:64px;"></div>
+          <div class="floating-identity-pill liquid-glass" onclick="showToast('点击顶部 Mind 胶囊滑出右侧 Mind 状态与 Task 看板抽屉')">
+            <span class="glass-pill-tag">Liquid Glass</span>
+            <span class="mini-av">K</span>
+            <span>Mind</span>
+          </div>
+          <button class="btn btn--outline btn--md" onclick="showToast('已复制 Session 分享链接')">分享</button>
+        </div>
+
+        <div class="canvas-body-wrap">
+          <div class="canvas-scroll" id="mindStreamScroll">
+            <div class="transcript-stream" id="mindStream">
+              <div class="ts-sep">昨天 15:47</div>
+              <div class="msg-row msg-row--user">
+                <div class="bubble bubble--user">帮我整理一下 Grok Bot 桌面端的视觉质感核心，作为 Koto 的设计底座</div>
+              </div>
+              <div class="msg-row msg-row--agent is-group-start">
+                <div class="bubble bubble--agent cont-next">已核验本机 Grok Bot v1.11.1 的 CSS 与 StyleX 主题引擎，最关键的不是炫酷特效，而是极度克制的纯中性灰阶与精细几何规则。</div>
+              </div>
+              <div class="msg-row msg-row--agent">
+                <div class="bubble bubble--agent cont-prev">
+                  <div class="prose">
+                    <p>落地到 <strong>Koto</strong> 时，直接抓住这 4 条主干就能立竿见影：</p>
+                    <ul>
+                      <li><span class="citation-chip">1</span> <strong>纯中性四阶表面</strong>：侧栏 <code class="inline-code">#0E0E0E</code> → 画布 <code class="inline-code">#121212</code> → 面板 <code class="inline-code">#161616</code> → 浮层 <code class="inline-code">#1F1F1F</code>，消除冷蓝灰偏色。</li>
+                      <li><span class="citation-chip">2</span> <strong>同心圆角 + 0.5px 细边</strong>：菜单 <code class="inline-code">16/6/10</code>、气泡 <code class="inline-code">18/6</code>、设置卡片 <code class="inline-code">24px</code>，浮层在暗色叠加 12% 发光细环。</li>
+                      <li><span class="citation-chip">3</span> <strong>材质分层边界</strong>：内容区 100% 实色，仅顶栏胶囊与 Composer 外壳在 macOS 26 启用 Liquid Glass。</li>
+                    </ul>
+                    <p>你可以在左上角切到「Coding Session」或点击左下角齿轮打开 <code class="inline-code">900×700</code> 设置浮窗逐项核对交互手感。</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="composer-dock">
+          <div class="composer-shell liquid-glass">
+            <span class="glass-pill-tag">Liquid Glass</span>
+            <button class="icon-btn icon-btn--lg icon-btn--secondary" title="添加附件或 @koto:// 引用">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+            <input class="composer-input" id="mindInput" placeholder="给 Mind 发消息（回车可实时发送测试气泡）" />
+            <button class="icon-btn icon-btn--lg icon-btn--ghost" title="语音输入">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></svg>
+            </button>
+            <button class="composer-cta" id="mindSendBtn" title="发送">
+              <svg class="ic" viewBox="0 0 24 24" style="width:16px;height:16px;"><path d="m12 19V5M5 12l7-7 7 7"/></svg>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- MAIN CANVAS: SCENE 2 (CODING SESSION — ADE WORKBENCH) -->
+      <section class="mac-main" id="scene-coding" style="display:none;">
+        <div class="canvas-topbar">
+          <div class="floating-identity-pill liquid-glass" style="padding:6px 14px;">
+            <span class="glass-pill-tag">Liquid Glass</span>
+            <span style="color:var(--koto-text-secondary);">Koto</span>
+            <span style="color:var(--koto-text-quaternary);">/</span>
+            <span>重构 KotoDesign 色阶</span>
+          </div>
+          <div class="glass-toolbar liquid-glass">
+            <span class="glass-pill-tag">Liquid Glass</span>
+            <button class="icon-btn icon-btn--md icon-btn--ghost" id="codingInfoBtn" title="会话信息浮窗" style="background:var(--koto-blue-tint);color:var(--koto-blue-3);" onclick="const p=document.getElementById('codingInfoPopover');p.classList.toggle('is-hidden');const open=!p.classList.contains('is-hidden');this.style.background=open?'var(--koto-blue-tint)':'transparent';this.style.color=open?'var(--koto-blue-3)':'var(--koto-icon-secondary)';">
+              <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+            </button>
+            <button class="icon-btn icon-btn--md icon-btn--ghost" title="底栏终端" onclick="showToast('切换 SwiftTerm 交互式 PTY 终端')">
+              <svg class="ic" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6M12 19h8"/></svg>
+            </button>
+            <button class="icon-btn icon-btn--md icon-btn--ghost" title="右侧 Diff 审阅栏" onclick="showToast('展开 @pierre/diffs 离线审阅岛')">
+              <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Floating Session Info Popover (16/6/10 concentric + 12% dark luminous ring) -->
+        <div class="info-popover" id="codingInfoPopover">
+          <div class="info-pop-row info-pop-row--static" style="font-weight:500;">
+            <span style="width:7px;height:7px;border-radius:50%;background:var(--koto-yellow-0);display:inline-block;"></span>
+            <span>virtues.local</span>
+            <button class="icon-btn icon-btn--sm icon-btn--ghost" style="margin-left:auto;" title="在 Finder 中打开" onclick="showToast('在 Finder 中打开 ~/Code/Koto')">
+              <svg class="ic" viewBox="0 0 24 24" style="width:15px;height:15px;"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            </button>
+          </div>
+          <button class="info-pop-row" onclick="showToast('在 Cursor 中打开项目')">
+            <svg class="ic" viewBox="0 0 24 24" style="color:var(--koto-icon-secondary);"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+            <span>在 Cursor 中打开</span>
+            <span class="info-pop-meta"><svg class="ic" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="m6 9 6 6 6-6"/></svg></span>
+          </button>
+          <button class="info-pop-row" onclick="showToast('发起跨机 / 跨 Harness Handoff')">
+            <svg class="ic" viewBox="0 0 24 24" style="color:var(--koto-icon-secondary);"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+            <span>跨机 / 跨 Harness Handoff</span>
+            <span class="info-pop-meta">›</span>
+          </button>
+          <div class="menu-divider"></div>
+          <button class="info-pop-row" onclick="showToast('切换分支 / Worktree')">
+            <svg class="ic" viewBox="0 0 24 24" style="color:var(--koto-icon-secondary);"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+            <span class="mono" style="font-size:12.5px;">feat/design-tokens</span>
+            <span class="info-pop-meta"><svg class="ic" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="m6 9 6 6 6-6"/></svg></span>
+          </button>
+          <button class="info-pop-row" style="color:var(--koto-text-tertiary);" onclick="showToast('当前工作区无待提交暂存')">
+            <svg class="ic" viewBox="0 0 24 24" style="color:var(--koto-icon-tertiary);"><circle cx="12" cy="12" r="9"/><path d="m12 8-4 4m4-4 4 4m-4-4v8"/></svg>
+            <span>提交</span>
+            <span class="info-pop-meta">无改动</span>
+          </button>
+          <button class="info-pop-row" onclick="showToast('打开 @pierre/diffs 审阅改动')">
+            <svg class="ic" viewBox="0 0 24 24" style="color:var(--koto-icon-secondary);"><path d="M12 5v10M7 10h10M7 19h10"/></svg>
+            <span>改动</span>
+            <span class="info-pop-meta mono tabular"><span style="color:var(--koto-green-3);">+184</span> <span style="color:var(--koto-red-3);">-42</span> ›</span>
+          </button>
+          <div class="menu-divider"></div>
+          <div class="info-pop-row info-pop-row--static">
+            <span style="font-size:12.5px;color:var(--koto-text-secondary);">本机性能</span>
+            <button class="switch switch--md" role="switch" aria-checked="true" style="margin-left:auto;" onclick="document.getElementById('perfMeters').style.display=this.getAttribute('aria-checked')==='true'?'none':'block'"><span class="switch-thumb"></span></button>
+          </div>
+          <div id="perfMeters" style="padding-bottom:4px;">
+            <div class="perf-row">
+              <span>CPU</span>
+              <div class="perf-bar"><div class="perf-bar-fill" style="width:17%;"></div></div>
+              <span class="tabular" style="color:var(--koto-text-primary);">17%</span>
+            </div>
+            <div class="perf-row">
+              <span>内存</span>
+              <div class="perf-bar"><div class="perf-bar-fill" style="width:74%;"></div></div>
+              <span class="tabular" style="color:var(--koto-text-primary);">11.9 / 16.0 GB</span>
+            </div>
+            <div class="perf-row">
+              <span>磁盘</span>
+              <div class="perf-bar"><div class="perf-bar-fill" style="width:54%;"></div></div>
+              <span class="tabular" style="color:var(--koto-text-primary);">248 / 460 GB</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="canvas-body-wrap" id="codingBodyWrap">
+          <div class="canvas-scroll">
+            <div class="transcript-stream">
+              <div class="msg-row msg-row--user">
+                <div class="bubble bubble--user">把 KotoDesign.swift 的暗色底板校准成纯中性灰，再补上 0.5pt 半透明描边</div>
+              </div>
+
+              <div class="msg-row msg-row--agent is-group-start" style="width:100%;max-width:560px;gap:4px;">
+                <div class="tool-step">
+                  <button class="tool-step-trigger" onclick="this.parentElement.classList.toggle('is-open')">
+                    <svg class="ic" viewBox="0 0 24 24" style="width:14px;height:14px;color:var(--koto-icon-tertiary);"><path d="m9 18 6-6-6-6"/></svg>
+                    <span>分析 <code class="mono" style="font-size:12px;">KotoDesign.swift</code> 与 <code class="mono" style="font-size:12px;">diff-web</code></span>
+                    <span class="tabular" style="margin-left:auto;font-size:11px;color:var(--koto-green-3);">✓ 118ms</span>
+                  </button>
+                  <div class="tool-step-body">定位 14 处硬编码冷蓝灰 hex（0x16181E / 0x111317 / 0x1D2129）</div>
+                </div>
+
+                <div class="bubble bubble--agent">
+                  <div class="prose">
+                    <p>已生成新的 JSON Token 源与 Swift 映射预览，准备运行代码生成与单元测试验证零漂移：</p>
+                  </div>
+                </div>
+
+                <div class="approval-card" style="margin-top:6px;">
+                  <div style="display:flex;align-items:center;justify-content:space-between;">
+                    <span class="status-pill status-pill--warn"><i></i>Runtime Request</span>
+                    <span class="tabular" style="font-size:11px;color:var(--koto-text-tertiary);">Codex · macbook-pro</span>
+                  </div>
+                  <div class="mono" style="font-size:12px;padding:8px 10px;border-radius:8px;background:var(--koto-bg-pane);border:0.5px solid var(--koto-border-tertiary);color:var(--koto-text-secondary);">pnpm design-tokens:codegen &amp;&amp; swift test --package-path apple/Packages/KotoDesign</div>
+                  <div style="display:flex;justify-content:flex-end;gap:8px;">
+                    <button class="btn btn--danger-soft btn--compact" onclick="showToast('已拒绝执行')">拒绝</button>
+                    <button class="btn btn--primary btn--compact" onclick="showToast('已批准，测试通过 ✓')">批准</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="composer-dock">
+          <div class="composer-shell composer-shell--two-layer liquid-glass">
+            <span class="glass-pill-tag">Liquid Glass</span>
+            <input class="composer-input" placeholder="向 Codex 发送指令… (Enter 发送 / Shift+Enter 换行)" />
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <div style="display:flex;align-items:center;gap:6px;">
+                <button class="icon-btn icon-btn--md icon-btn--secondary"><svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+                <button class="btn btn--ghost btn--compact" data-trailing-icon>Codex · GPT-5.4 · High <svg class="ic" viewBox="0 0 24 24" style="width:12px;height:12px;"><path d="m6 9 6 6 6-6"/></svg></button>
+              </div>
+              <button class="composer-cta" onclick="showToast('Coding Session 消息已入队')"><svg class="ic" viewBox="0 0 24 24" style="width:16px;height:16px;"><path d="m12 19V5M5 12l7-7 7 7"/></svg></button>
+            </div>
+          </div>
+          <div class="context-strip">
+            <span class="context-strip-item">受管 Worktree · <strong style="color:var(--koto-text-secondary);font-weight:500;">feat/design-tokens</strong></span>
+            <span class="context-strip-item">审批策略: <strong style="color:var(--koto-text-secondary);font-weight:500;">按需确认</strong></span>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</main>
+
+<!-- ========================================================================
+     INTERACTIVE SETTINGS MODAL (900 × 700, 20px Radius, Exact Screenshots 3–5)
+     ======================================================================== -->
+<div class="modal-backdrop" id="settingsBackdrop" role="dialog" aria-modal="true" aria-label="设置">
+  <div class="settings-modal">
+    <button class="icon-btn icon-btn--lg icon-btn--ghost modal-close" id="closeSettingsBtn" title="关闭 (Esc)">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </button>
+
+    <nav class="settings-nav" id="settingsNav">
+      <button class="settings-nav-item is-active" data-pane="general">
+        <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z"/></svg>
+        <span>通用</span>
+      </button>
+      <button class="settings-nav-item" data-pane="harness">
+        <svg class="ic" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h.01M15 9h.01M9 15h6"/></svg>
+        <span>Harness 与模型</span>
+      </button>
+      <button class="settings-nav-item" data-pane="usage">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M18 20V10M12 20V4M6 20v-6"/></svg>
+        <span>用量</span>
+      </button>
+      <button class="settings-nav-item" data-pane="vault">
+        <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        <span>保险库</span>
+      </button>
+    </nav>
+
+    <div class="settings-pane-wrap">
+      <div class="settings-sticky-bar" id="settingsStickyBar"><span id="settingsStickyTitle">通用</span></div>
+
+      <div class="settings-scroll" id="settingsScroll">
+        <!-- PANE 1: 通用 (Exact Screenshot 3) -->
+        <div class="settings-pane is-active" id="pane-general" data-title="通用">
+          <h2 class="settings-page-title">通用</h2>
+
+          <div>
+            <p class="settings-group-label">外观</p>
+            <div class="settings-card">
+              <div class="settings-row">
+                <div class="settings-row-info"><div class="settings-row-title">主题</div></div>
+                <div class="select-wrap" data-select data-sync-theme>
+                  <button class="select-trigger" data-select-trigger><span data-select-value>深色</span><svg class="ic" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+                  <div class="menu-surface select-popup" data-select-popup>
+                    <button class="menu-item" data-select-opt="深色" data-theme-val="dark"><span>深色</span><span class="menu-item-meta" data-check>✓</span></button>
+                    <button class="menu-item" data-select-opt="浅色" data-theme-val="light"><span>浅色</span><span class="menu-item-meta" data-check style="opacity:0">✓</span></button>
+                  </div>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-info"><div class="settings-row-title">强调色</div></div>
+                <div class="select-wrap" data-select data-sync-accent>
+                  <button class="select-trigger" data-select-trigger><span data-select-value>Koto 蓝</span><svg class="ic" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+                  <div class="menu-surface select-popup" data-select-popup>
+                    <button class="menu-item" data-select-opt="纯黑白" data-accent-val="mono"><span>纯黑白</span><span class="menu-item-meta" data-check style="opacity:0">✓</span></button>
+                    <button class="menu-item" data-select-opt="Koto 蓝" data-accent-val="blue"><span>Koto 蓝</span><span class="menu-item-meta" data-check>✓</span></button>
+                  </div>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-info"><div class="settings-row-title">语言</div></div>
+                <div class="select-wrap" data-select>
+                  <button class="select-trigger" data-select-trigger><span data-select-value>简体中文</span><svg class="ic" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+                  <div class="menu-surface select-popup" data-select-popup>
+                    <button class="menu-item" data-select-opt="简体中文"><span>简体中文</span><span class="menu-item-meta" data-check>✓</span></button>
+                    <button class="menu-item" data-select-opt="English"><span>English</span><span class="menu-item-meta" data-check style="opacity:0">✓</span></button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <p class="settings-group-label">输入与本机托管</p>
+            <div class="settings-card">
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <div class="settings-row-title">托管本机 Machine 守护进程</div>
+                  <div class="settings-row-desc">退出窗口后继续在后台运行本地编码任务</div>
+                </div>
+                <button class="switch switch--lg" role="switch" aria-checked="true"><span class="switch-thumb"></span></button>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <div class="settings-row-title">发送消息快捷键 <span class="kbd-group"><span class="kbd">⌘</span><span class="kbd">↵</span></span></div>
+                </div>
+                <button class="switch switch--lg" role="switch" aria-checked="false"><span class="switch-thumb"></span></button>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <div class="settings-row-title">全局快捷唤起</div>
+                </div>
+                <span class="kbd-group"><span class="kbd">⌥</span><span class="kbd">Space</span></span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- PANE 2: Harness 与模型 (Koto Native) -->
+        <div class="settings-pane" id="pane-harness" data-title="Harness 与模型">
+          <h2 class="settings-page-title">Harness 与模型</h2>
+          <div>
+            <p class="settings-group-label">本机已探测的执行器</p>
+            <div class="settings-card">
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <div class="settings-row-title">Antigravity (ACP) <span class="status-pill status-pill--online"><i></i>已就绪</span></div>
+                  <div class="settings-row-desc">主力一等编码执行器 · 支持跨机 Handoff</div>
+                </div>
+                <button class="switch switch--lg" role="switch" aria-checked="true"><span class="switch-thumb"></span></button>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <div class="settings-row-title">Codex App Server <span class="status-pill status-pill--online"><i></i>已就绪</span></div>
+                  <div class="settings-row-desc">原生双轨适配 · 支持 Worktree 并发</div>
+                </div>
+                <button class="switch switch--lg" role="switch" aria-checked="true"><span class="switch-thumb"></span></button>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <div class="settings-row-title">Claude Code</div>
+                  <div class="settings-row-desc">Agent SDK 原生接入</div>
+                </div>
+                <button class="switch switch--lg" role="switch" aria-checked="true"><span class="switch-thumb"></span></button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- PANE 3: 用量 (Exact Screenshot 4) -->
+        <div class="settings-pane" id="pane-usage" data-title="用量">
+          <h2 class="settings-page-title">用量</h2>
+
+          <div class="settings-card">
+            <div class="settings-row">
+              <div class="settings-row-info">
+                <div class="settings-row-title">每周用量</div>
+                <div class="settings-row-desc">2 天后重置</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:10px;">
+                <div class="progress-track"><div class="progress-fill" style="width:12%;"></div></div>
+                <span class="tabular" style="font-size:14px;color:var(--koto-text-secondary);">3%</span>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <p class="settings-group-label">管理计划</p>
+            <div class="settings-card">
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <div class="settings-row-title">当前状态：自建 Hub 已连接</div>
+                  <div class="settings-row-desc">用量统计将于 12 月 14 日重置。</div>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <div class="settings-row-title">账单与远端控制台</div>
+                  <div class="settings-row-desc">Web 上的按需支出与 Machine 审计日志</div>
+                </div>
+                <button class="btn btn--outline btn--md" data-trailing-icon onclick="showToast('打开 Web 控制台 ↗')">
+                  在 Web 上管理
+                  <svg class="ic" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M7 17 17 7M7 7h10v10"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <p class="settings-group-label">Koto 用量明细</p>
+            <div class="settings-card" style="padding:18px 20px;display:flex;flex-direction:column;gap:14px;">
+              <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;">
+                <div>
+                  <div class="tabular" style="font-size:26px;line-height:32px;font-weight:500;">3%</div>
+                  <div style="font-size:12px;color:var(--koto-text-secondary);">（占每周上限）· 12 月 7 日 – 12 月 14 日</div>
+                </div>
+                <div class="seg seg--md" data-seg-demo>
+                  <button class="seg-btn is-active">按来源</button>
+                  <button class="seg-btn">按 Machine</button>
+                </div>
+              </div>
+
+              <div class="share-bar">
+                <div style="width:94%;background:var(--koto-dv-0);"></div>
+                <div style="width:6%;background:var(--koto-dv-1);"></div>
+              </div>
+
+              <div style="display:flex;gap:24px;font-size:13px;">
+                <div>
+                  <div style="display:flex;align-items:center;gap:6px;color:var(--koto-text-secondary);"><i style="width:8px;height:8px;border-radius:50%;background:var(--koto-dv-0);display:inline-block;"></i>你</div>
+                  <div class="tabular" style="padding-left:14px;font-weight:500;">3.2%</div>
+                </div>
+                <div>
+                  <div style="display:flex;align-items:center;gap:6px;color:var(--koto-text-secondary);"><i style="width:8px;height:8px;border-radius:50%;background:var(--koto-dv-1);display:inline-block;"></i>例行任务</div>
+                  <div class="tabular" style="padding-left:14px;font-weight:500;">0.2%</div>
+                </div>
+              </div>
+
+              <!-- Crisp SVG Area/Line Chart -->
+              <svg viewBox="0 0 560 120" style="width:100%;height:120px;overflow:visible;">
+                <line x1="28" y1="20" x2="560" y2="20" stroke="var(--koto-border-tertiary)" stroke-width="0.5"/>
+                <line x1="28" y1="60" x2="560" y2="60" stroke="var(--koto-border-tertiary)" stroke-width="0.5"/>
+                <line x1="28" y1="100" x2="560" y2="100" stroke="var(--koto-border-tertiary)" stroke-width="0.5"/>
+                <text x="0" y="24" fill="var(--koto-text-tertiary)" font-size="11">4%</text>
+                <text x="0" y="64" fill="var(--koto-text-tertiary)" font-size="11">2%</text>
+                <text x="0" y="104" fill="var(--koto-text-tertiary)" font-size="11">0%</text>
+                <path d="M 32 100 L 180 100 L 290 92 L 380 44 L 460 36 L 555 28 L 555 100 Z" fill="var(--koto-dv-area)"/>
+                <path d="M 32 100 L 180 100 L 290 92 L 380 44 L 460 36 L 555 28" fill="none" stroke="var(--koto-dv-0)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M 32 100 L 340 100 L 420 96 L 555 94" fill="none" stroke="var(--koto-dv-1)" stroke-width="1.75" stroke-linecap="round"/>
+              </svg>
+            </div>
+          </div>
+        </div>
+
+        <!-- PANE 4: 保险库 (Exact Screenshot 5) -->
+        <div class="settings-pane" id="pane-vault" data-title="保险库">
+          <h2 class="settings-page-title">保险库</h2>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <div class="filter-tabs" data-filter-demo>
+              <button class="filter-tab is-active">全部 <span class="cnt">0</span></button>
+              <button class="filter-tab">登录信息 <span class="cnt">0</span></button>
+              <button class="filter-tab">支付 <span class="cnt">0</span></button>
+              <button class="filter-tab">联系信息 <span class="cnt">0</span></button>
+            </div>
+
+            <div style="display:flex;align-items:center;gap:8px;">
+              <div class="search-pill" style="width:176px;">
+                <svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                <input type="text" placeholder="搜索保险库" />
+              </div>
+              <button class="btn btn--primary btn--md" data-trailing-icon onclick="showToast('打开添加项目菜单')">
+                添加项目
+                <svg class="ic" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="empty-state">
+            <h4>还没有保存任何内容</h4>
+            <p>通过“添加项目”添加登录信息、卡片或联系信息</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- UNDO TOAST -->
+<div class="toast" id="toast">
+  <span id="toastText">已复制 Token</span>
+  <button class="btn btn--ghost btn--sm" onclick="hideToast()">撤销</button>
+</div>
+
+<script>
+(() => {
+  const root = document.documentElement;
+
+  /* ---- Top Inspector Controls ---- */
+  document.querySelectorAll('[data-view-switch]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.viewSwitch;
+      document.querySelectorAll('[data-view-switch]').forEach(b => b.classList.toggle('is-active', b === btn));
+      document.querySelectorAll('.view-panel').forEach(p => p.classList.toggle('is-visible', p.id === 'view-' + target));
+    });
+  });
+
+  function setTheme(theme) {
+    root.setAttribute('data-theme', theme);
+    document.querySelectorAll('[data-set-theme]').forEach(b => b.classList.toggle('is-active', b.dataset.setTheme === theme));
+  }
+  function setAccent(accent) {
+    root.setAttribute('data-accent', accent);
+    document.querySelectorAll('[data-set-accent]').forEach(b => b.classList.toggle('is-active', b.dataset.setAccent === accent));
+  }
+
+  document.querySelectorAll('[data-set-theme]').forEach(b => b.addEventListener('click', () => setTheme(b.dataset.setTheme)));
+  document.querySelectorAll('[data-set-accent]').forEach(b => b.addEventListener('click', () => setAccent(b.dataset.setAccent)));
+  document.querySelectorAll('[data-set-glass]').forEach(b => b.addEventListener('click', () => {
+    root.setAttribute('data-glass', b.dataset.setGlass);
+    document.querySelectorAll('[data-set-glass]').forEach(x => x.classList.toggle('is-active', x === b));
+  }));
+
+  const inspectBtn = document.getElementById('toggleInspectBtn');
+  inspectBtn.addEventListener('click', () => {
+    const next = root.getAttribute('data-inspect') === 'on' ? 'off' : 'on';
+    root.setAttribute('data-inspect', next);
+    inspectBtn.textContent = 'Token 标注: ' + (next === 'on' ? '开' : '关');
+  });
+
+  /* ---- Interactive Switches ---- */
+  document.querySelectorAll('.switch').forEach(sw => {
+    sw.addEventListener('click', () => {
+      const checked = sw.getAttribute('aria-checked') === 'true';
+      sw.setAttribute('aria-checked', String(!checked));
+    });
+  });
+
+  /* ---- Generic Segmented Controls & Filter Tabs ---- */
+  document.querySelectorAll('[data-seg-demo]').forEach(seg => {
+    seg.querySelectorAll('.seg-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        seg.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('is-active', b === btn));
+      });
+    });
+  });
+
+  document.querySelectorAll('[data-filter-demo]').forEach(group => {
+    group.querySelectorAll('.filter-tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        group.querySelectorAll('.filter-tab').forEach(b => b.classList.toggle('is-active', b === btn));
+      });
+    });
+  });
+
+  /* ---- Custom Select Dropdowns ---- */
+  function closeAllSelects(except) {
+    document.querySelectorAll('[data-select]').forEach(wrap => {
+      if (wrap === except) return;
+      wrap.querySelector('[data-select-trigger]')?.classList.remove('is-open');
+      wrap.querySelector('[data-select-popup]')?.classList.remove('is-open');
+    });
+  }
+
+  document.querySelectorAll('[data-select]').forEach(wrap => {
+    const trigger = wrap.querySelector('[data-select-trigger]');
+    const popup = wrap.querySelector('[data-select-popup]');
+    const valueEl = wrap.querySelector('[data-select-value]');
+
+    trigger.addEventListener('click', e => {
+      e.stopPropagation();
+      const willOpen = !popup.classList.contains('is-open');
+      closeAllSelects(wrap);
+      trigger.classList.toggle('is-open', willOpen);
+      popup.classList.toggle('is-open', willOpen);
+    });
+
+    popup.querySelectorAll('[data-select-opt]').forEach(opt => {
+      opt.addEventListener('click', e => {
+        e.stopPropagation();
+        valueEl.textContent = opt.dataset.selectOpt;
+        popup.querySelectorAll('[data-check]').forEach(c => c.style.opacity = '0');
+        opt.querySelector('[data-check]').style.opacity = '1';
+        if (opt.dataset.themeVal) setTheme(opt.dataset.themeVal);
+        if (opt.dataset.accentVal) setAccent(opt.dataset.accentVal);
+        closeAllSelects();
+      });
+    });
+  });
+
+  /* ---- Profile Popover ---- */
+  const profilePopover = document.getElementById('profilePopover');
+  const profileBtn = document.getElementById('profilePopoverBtn');
+  window.toggleProfilePopover = (force) => {
+    const next = typeof force === 'boolean' ? force : !profilePopover.classList.contains('is-open');
+    profilePopover.classList.toggle('is-open', next);
+  };
+  profileBtn?.addEventListener('click', e => { e.stopPropagation(); window.toggleProfilePopover(); });
+
+  document.addEventListener('click', () => {
+    closeAllSelects();
+    window.toggleProfilePopover(false);
+  });
+
+  /* ---- Workbench Scene Switching ---- */
+  window.switchScene = (scene) => {
+    document.getElementById('scene-mind').style.display = scene === 'mind' ? 'flex' : 'none';
+    document.getElementById('scene-coding').style.display = scene === 'coding' ? 'flex' : 'none';
+    document.querySelectorAll('#sceneSwitch .seg-btn').forEach(b => b.classList.toggle('is-active', b.dataset.scene === scene));
+  };
+  document.querySelectorAll('#sceneSwitch .seg-btn').forEach(b => b.addEventListener('click', () => window.switchScene(b.dataset.scene)));
+  document.querySelectorAll('[data-sidebar-scene]').forEach(el => {
+    el.addEventListener('click', () => {
+      window.switchScene(el.dataset.sidebarScene);
+      document.querySelectorAll('.pinned-tile, .session-row').forEach(x => x.classList.remove('is-active'));
+      el.classList.add('is-active');
+    });
+  });
+
+  /* ---- Live Chat Send in Mind Scene ---- */
+  const mindInput = document.getElementById('mindInput');
+  const mindStream = document.getElementById('mindStream');
+  const mindScroll = document.getElementById('mindStreamScroll');
+  function sendMindMessage() {
+    const text = mindInput.value.trim();
+    if (!text) return;
+    const row = document.createElement('div');
+    row.className = 'msg-row msg-row--user is-group-start';
+    const b = document.createElement('div');
+    b.className = 'bubble bubble--user';
+    b.textContent = text;
+    row.appendChild(b);
+    mindStream.appendChild(row);
+    mindInput.value = '';
+    mindScroll.scrollTop = mindScroll.scrollHeight;
+  }
+  document.getElementById('mindSendBtn')?.addEventListener('click', sendMindMessage);
+  mindInput?.addEventListener('keydown', e => { if (e.key === 'Enter') sendMindMessage(); });
+
+  /* ---- Settings Modal ---- */
+  const backdrop = document.getElementById('settingsBackdrop');
+  const settingsScroll = document.getElementById('settingsScroll');
+  const stickyBar = document.getElementById('settingsStickyBar');
+  const stickyTitle = document.getElementById('settingsStickyTitle');
+
+  function activateSettingsPane(paneId) {
+    document.querySelectorAll('#settingsNav .settings-nav-item').forEach(b => b.classList.toggle('is-active', b.dataset.pane === paneId));
+    document.querySelectorAll('.settings-pane').forEach(p => {
+      const active = p.id === 'pane-' + paneId;
+      p.classList.toggle('is-active', active);
+      if (active) stickyTitle.textContent = p.dataset.title || '';
+    });
+    settingsScroll.scrollTop = 0;
+    stickyBar.classList.remove('is-scrolled');
+  }
+
+  window.openSettingsModal = (pane = 'general') => {
+    activateSettingsPane(pane);
+    backdrop.classList.add('is-open');
+  };
+  function closeSettingsModal() { backdrop.classList.remove('is-open'); }
+
+  document.getElementById('openSettingsGlobalBtn').addEventListener('click', () => window.openSettingsModal('general'));
+  document.getElementById('closeSettingsBtn').addEventListener('click', closeSettingsModal);
+  backdrop.addEventListener('click', e => { if (e.target === backdrop) closeSettingsModal(); });
+  document.querySelectorAll('#settingsNav .settings-nav-item').forEach(btn => {
+    btn.addEventListener('click', () => activateSettingsPane(btn.dataset.pane));
+  });
+  settingsScroll.addEventListener('scroll', () => {
+    stickyBar.classList.toggle('is-scrolled', settingsScroll.scrollTop > 28);
+  });
+
+  /* ---- Keyboard Shortcuts (⌘, & Esc) ---- */
+  document.addEventListener('keydown', e => {
+    if ((e.metaKey || e.ctrlKey) && e.key === ',') { e.preventDefault(); window.openSettingsModal('general'); }
+    if (e.key === 'Escape') { closeSettingsModal(); closeAllSelects(); window.toggleProfilePopover(false); }
+  });
+
+  /* ---- Toast & Copy Token ---- */
+  let toastTimer = null;
+  window.showToast = (msg) => {
+    document.getElementById('toastText').textContent = msg;
+    document.getElementById('toast').classList.add('is-open');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(window.hideToast, 4000);
+  };
+  window.hideToast = () => document.getElementById('toast').classList.remove('is-open');
+  window.copyToken = (name) => {
+    navigator.clipboard?.writeText(`var(${name})`).catch(() => {});
+    window.showToast(`已复制 var(${name})`);
+  };
+})();
+</script>
+</body>
+</html>

@@ -72,10 +72,34 @@ private func makeTestSession(
     #expect(KotoDesignTokens.Radius.sm == 4)
     #expect(KotoDesignTokens.Radius.md == 6)
     #expect(KotoDesignTokens.Radius.base == 8)
+    #expect(KotoDesignTokens.Radius.menuRow == 10)
     #expect(KotoDesignTokens.Radius.lg == 12)
     #expect(KotoDesignTokens.Radius.xl == 14)
     #expect(KotoDesignTokens.Radius.xxl == 16)
+    #expect(KotoDesignTokens.Radius.bubble == 18)
+    #expect(KotoDesignTokens.Radius.bubbleGrouped == 6)
     #expect(KotoDesignTokens.Radius.pill == 20)
+    #expect(KotoDesignTokens.Radius.modal == 20)
+    #expect(KotoDesignTokens.Radius.composer == 22)
+    #expect(KotoDesignTokens.Radius.settingsCard == 24)
+    // Concentric radius rule: menu outer (16) - inner padding (6) == menuRow (10)
+    #expect(KotoDesignTokens.Radius.xxl - KotoDesignTokens.Spacing.xs == KotoDesignTokens.Radius.menuRow)
+    #expect(KotoDesignTokens.Radius.composer - KotoDesignTokens.Spacing.md == KotoDesignTokens.Radius.menuRow)
+    // Monotonic zero-tint dark surface hierarchy: sidebar < canvas < pane < elevated
+    #expect(KotoGeneratedTokens.Surfaces.sidebar.dark.rgb == 0x0E0E0E)
+    #expect(KotoGeneratedTokens.Surfaces.canvas.dark.rgb == 0x121212)
+    #expect(KotoGeneratedTokens.Surfaces.pane.dark.rgb == 0x161616)
+    #expect(KotoGeneratedTokens.Surfaces.elevated.dark.rgb == 0x1F1F1F)
+    // Grouped bubble radii tighten shared inner corners to 6pt
+    let middleAgent = KotoBubbleCornerRadii.radii(
+        isUser: false,
+        continuedFromPrevious: true,
+        continuedToNext: true
+    )
+    #expect(middleAgent.topLeading == 6)
+    #expect(middleAgent.bottomLeading == 6)
+    #expect(middleAgent.topTrailing == 18)
+    #expect(middleAgent.bottomTrailing == 18)
 }
 
 @Test func harnessDescriptorsCoverAllHarnesses() {

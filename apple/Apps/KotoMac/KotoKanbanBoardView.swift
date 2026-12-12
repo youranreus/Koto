@@ -431,11 +431,11 @@ private struct KotoKanbanTaskTile: View {
                         Text(scheduledSummary)
                     }
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(KotoDesignTokens.Colors.hex(0x7C3AED))
+                    .foregroundStyle(KotoDesignTokens.Colors.statusHandoffText)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(
-                        Capsule().fill(KotoDesignTokens.Colors.hex(0x7C3AED).opacity(0.12))
+                        Capsule().fill(KotoDesignTokens.Colors.statusHandoffTint)
                     )
                 }
 
