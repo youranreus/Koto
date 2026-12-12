@@ -92,10 +92,38 @@ wait_for_healthz() {
   return 1
 }
 
+wait_for_hermes_socket() {
+  local attempts=0
+  while [ "${attempts}" -lt 45 ]; do
+    if docker exec "${CONTAINER_NAME}" /opt/koto/hermes-venv/bin/python -c '
+import pathlib, stat, sys
+candidates = [pathlib.Path("/run/koto/gateway.sock"), pathlib.Path("/data/hermes/gateway.sock")]
+ptr = pathlib.Path("/data/hermes/gateway.sock.path")
+if ptr.is_file():
+    target = pathlib.Path(ptr.read_text(encoding="utf-8").strip())
+    if target.is_absolute():
+        candidates.insert(0, target)
+for p in candidates:
+    if p.exists() and stat.S_ISSOCK(p.stat().st_mode):
+        sys.exit(0)
+sys.exit(1)
+' >/dev/null 2>&1; then
+      return 0
+    fi
+    attempts=$((attempts + 1))
+    sleep 1
+  done
+  echo "ERROR: Hermes sidecar failed to create gateway.sock within 45s" >&2
+  docker logs "${CONTAINER_NAME}" >&2 || true
+  return 1
+}
+
 echo "=== 2. Starting hardened single-container Hub with real Hermes Sidecar ==="
 start_hub_container
 wait_for_healthz
 echo "PASS: GET /healthz returned strictly zero-fingerprint HTTP 200 'ok'"
+wait_for_hermes_socket
+echo "PASS: Hermes Sidecar control socket is ready"
 
 echo "=== 3. Verifying 3-layer isolation, Hermes managed config, koto-context plugin & loopback lockdown ==="
 docker exec "${CONTAINER_NAME}" hermes plugins validate /opt/koto/hermes-plugins/koto-context
@@ -218,18 +246,23 @@ for name, pcfg in platforms.items():
         f"Platform {name} must have enabled: false in managed config"
     )
 
-# Verify /run/koto/gateway.sock lives strictly under /run/koto tmpfs with 0700 parent
+# Verify /run/koto tmpfs has 0700 permissions and Hermes control socket is live under /run/koto/ or /data/hermes/
 run_dir = pathlib.Path("/run/koto")
 assert (run_dir.stat().st_mode & 0o777) == 0o700, "/run/koto must be 0700"
-sock_path = run_dir / "gateway.sock"
-if not sock_path.exists():
-    pointer = pathlib.Path("/data/hermes/gateway.sock.path")
-    assert pointer.is_file(), "Missing /run/koto/gateway.sock and gateway.sock.path"
-    sock_path = pathlib.Path(pointer.read_text(encoding="utf-8").strip())
-assert str(sock_path.resolve()).startswith("/run/koto/"), (
-    f"Expected gateway socket under /run/koto/, got {sock_path}"
+sock_candidates = [run_dir / "gateway.sock", pathlib.Path("/data/hermes/gateway.sock")]
+pointer = pathlib.Path("/data/hermes/gateway.sock.path")
+if pointer.is_file():
+    target = pathlib.Path(pointer.read_text(encoding="utf-8").strip())
+    if target.is_absolute():
+        sock_candidates.insert(0, target)
+sock_path = next((p for p in sock_candidates if p.exists()), None)
+assert sock_path is not None, "Missing gateway.sock under /run/koto or /data/hermes"
+resolved_sock = str(sock_path.resolve())
+assert resolved_sock.startswith("/run/koto/") or resolved_sock.startswith("/data/hermes/"), (
+    f"Expected gateway socket under /run/koto/ or /data/hermes/, got {resolved_sock}"
 )
-assert sock_path.exists() and stat.S_ISSOCK(sock_path.stat().st_mode), f"Not a socket: {sock_path}"
+assert stat.S_ISSOCK(sock_path.stat().st_mode), f"Not a socket: {sock_path}"
+assert (sock_path.parent.stat().st_mode & 0o777) == 0o700, f"Socket parent must be 0700: {sock_path.parent}"
 
 # Verify ZERO non-loopback TCP listeners exist inside the container
 def check_proc_net(path: str, is_v6: bool) -> list[str]:

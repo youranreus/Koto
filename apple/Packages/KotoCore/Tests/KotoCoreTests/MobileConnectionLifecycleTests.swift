@@ -870,13 +870,19 @@ struct MobileConnectionLifecycleTests {
 
         controller.start()
         monitor.emit(NetworkPathSnapshot(isSatisfied: true, primaryInterface: .wifi))
-        _ = await waitUntilMain { store.isHubConnected && dialer.attempts.count == 1 }
+        let initiallySynced = await waitUntilMain {
+            store.isHubConnected && dialer.attempts.count == 1 && store.lastHubSeq == 15
+        }
+        #expect(initiallySynced)
 
         // 1. Wi-Fi -> Cellular switch in foreground immediately replaces socket and re-subscribes with lastHubSeq
         monitor.emit(NetworkPathSnapshot(isSatisfied: true, primaryInterface: .cellular, isExpensive: true))
 
         let reconnectedAfterSwitch = await waitUntilMain {
-            dialer.attempts.count == 2 && store.isHubConnected && controller.lastReconnectReason == .networkInterfaceChanged
+            dialer.attempts.count == 2
+                && store.isHubConnected
+                && controller.lastReconnectReason == .networkInterfaceChanged
+                && server.subscribeRequests.count >= 2
         }
         #expect(reconnectedAfterSwitch)
         #expect(server.subscribeRequests.last?.afterSeq == 15)
