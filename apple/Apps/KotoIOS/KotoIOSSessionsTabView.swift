@@ -102,7 +102,7 @@ struct KotoIOSSessionsTabView: View {
                     }
                 }
             }
-            .padding(.top, model.store.isGlobalPanicActive || !model.store.isHubConnected ? 104 : 60)
+            .padding(.top, model.topChromeContentInset)
             .padding(.horizontal, 16)
             .padding(.bottom, 20)
         }

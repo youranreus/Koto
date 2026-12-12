@@ -165,6 +165,7 @@ final class MockLoopbackConnection: LoopbackWebSocketConnection, @unchecked Send
     private var _sentBinaryFrames: [Data] = []
     private var _closed = false
     private var _onClientFrame: (@Sendable (KotoWireFrame, MockLoopbackConnection) async -> Void)?
+    private var _onBeforeClose: (@Sendable () async -> Void)?
 
     var sentFrames: [KotoWireFrame] {
         lock.withLock { _sentFrames }
@@ -178,8 +179,12 @@ final class MockLoopbackConnection: LoopbackWebSocketConnection, @unchecked Send
         lock.withLock { _closed }
     }
 
-    init(onClientFrame: (@Sendable (KotoWireFrame, MockLoopbackConnection) async -> Void)? = nil) {
+    init(
+        onClientFrame: (@Sendable (KotoWireFrame, MockLoopbackConnection) async -> Void)? = nil,
+        onBeforeClose: (@Sendable () async -> Void)? = nil
+    ) {
         self._onClientFrame = onClientFrame
+        self._onBeforeClose = onBeforeClose
         var captured: AsyncThrowingStream<LoopbackTransportMessage, Error>.Continuation?
         self.incomingMessages = AsyncThrowingStream { cont in
             captured = cont
@@ -214,6 +219,10 @@ final class MockLoopbackConnection: LoopbackWebSocketConnection, @unchecked Send
     }
 
     func close(code: Int, reason: String?) async {
+        let beforeClose = lock.withLock { _onBeforeClose }
+        if let beforeClose {
+            await beforeClose()
+        }
         let shouldFinish = lock.withLock { () -> Bool in
             if _closed { return false }
             _closed = true

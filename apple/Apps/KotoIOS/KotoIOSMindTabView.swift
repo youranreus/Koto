@@ -21,38 +21,6 @@ struct KotoIOSMindTabView: View {
             .sheet(isPresented: $model.isReferencePickerPresented) {
                 KotoIOSReferencePickerSheet(model: model)
             }
-            .alert(
-                "重命名 Mind Session",
-                isPresented: Binding(
-                    get: { model.renamingMindSession != nil },
-                    set: { if !$0 { model.renamingMindSession = nil } }
-                )
-            ) {
-                TextField("会话名称", text: $model.renameMindSessionDraft)
-                Button("取消", role: .cancel) {
-                    model.renamingMindSession = nil
-                }
-                Button("保存") {
-                    model.commitRenameMindSession()
-                }
-            }
-            .alert(
-                "删除 Mind Session",
-                isPresented: Binding(
-                    get: { model.pendingMindSessionDeletion != nil },
-                    set: { if !$0 { model.pendingMindSessionDeletion = nil } }
-                ),
-                presenting: model.pendingMindSessionDeletion
-            ) { _ in
-                Button("取消", role: .cancel) {
-                    model.pendingMindSessionDeletion = nil
-                }
-                Button("删除", role: .destructive) {
-                    model.confirmDeleteMindSession()
-                }
-            } message: { session in
-                Text("确定永久删除「\(session.title)」？")
-            }
     }
 
     private var mindTimelineScrollView: some View {
@@ -133,7 +101,7 @@ struct KotoIOSMindTabView: View {
         historicalProposals: [KotoDispatchProposal],
         pendingProposals: [KotoDispatchProposal]
     ) -> some View {
-        let topPadding: CGFloat = (model.store.isGlobalPanicActive || !model.store.isHubConnected) ? 104 : 60
+        let topPadding = model.topChromeContentInset
         let isEmpty = entries.isEmpty
             && historicalProposals.isEmpty
             && pendingProposals.isEmpty
@@ -559,29 +527,7 @@ struct KotoIOSMindTabView: View {
     }
 
     private func dispatchProposalCard(_ proposal: KotoDispatchProposal) -> some View {
-        KotoIOSDispatchProposalCardView(
-            proposal: proposal,
-            isHubConnected: model.store.isHubConnected,
-            isTargetMachineOnline: model.store.isTargetMachineOnlineForDispatch(proposal.targetMachineId),
-            isTargetMachinePanicLocked: model.store.isMachinePanicLocked(proposal.targetMachineId),
-            worktreePath: model.resolvedWorktreePath(for: proposal),
-            isSubmitting: model.inFlightDispatchProposalIds.contains(proposal.proposalId),
-            errorMessage: model.dispatchProposalErrorById[proposal.proposalId],
-            onApprove: { editedPrompt, runtimeMode, interactionMode in
-                model.approveDispatchProposal(
-                    proposal,
-                    editedPrompt: editedPrompt,
-                    runtimeMode: runtimeMode,
-                    interactionMode: interactionMode
-                )
-            },
-            onReject: {
-                model.rejectDispatchProposal(proposal)
-            },
-            onJumpToSession: {
-                model.jumpToSession(from: proposal)
-            }
-        )
+        KotoIOSBoundDispatchProposalCardView(model: model, proposal: proposal)
     }
 }
 
@@ -674,11 +620,6 @@ struct KotoIOSMindFloatingComposer: View {
                         } label: {
                             Label("选择文件附件", systemImage: "doc")
                         }
-                        Button {
-                            model.isReferencePickerPresented = true
-                        } label: {
-                            Label("引用 @koto:// 上下文", systemImage: "at")
-                        }
                     } label: {
                         Image(systemName: "plus")
                             .font(.system(size: 16, weight: .semibold))
@@ -698,17 +639,22 @@ struct KotoIOSMindFloatingComposer: View {
                     } label: {
                         Image(systemName: "at")
                             .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                            .foregroundStyle(
+                                gate.isReadOnly
+                                    ? KotoDesignTokens.Colors.textTertiary
+                                    : KotoDesignTokens.Colors.textSecondary
+                            )
                             .frame(width: 28, height: 32)
                     }
                     .buttonStyle(.plain)
+                    .disabled(gate.isReadOnly)
 
-                    // Multi-line text input (always editable so offline drafts are preserved!)
+                    // Multi-line text input (always editable so offline drafts are preserved; >32 KiB auto-converts to text/plain attachment)
                     TextField(
                         gate.placeholder,
                         text: Binding(
                             get: { model.currentMindDraftText },
-                            set: { model.currentMindDraftText = $0 }
+                            set: { model.handleMindDraftChange($0) }
                         ),
                         axis: .vertical
                     )
@@ -898,6 +844,38 @@ struct KotoIOSMindSessionSwitcherSheet: View {
                     .disabled(!model.store.isHubConnected || model.isMutatingMindSession)
                 }
             }
+            .alert(
+                "重命名 Mind Session",
+                isPresented: Binding(
+                    get: { model.renamingMindSession != nil },
+                    set: { if !$0 { model.renamingMindSession = nil } }
+                )
+            ) {
+                TextField("会话名称", text: $model.renameMindSessionDraft)
+                Button("取消", role: .cancel) {
+                    model.renamingMindSession = nil
+                }
+                Button("保存") {
+                    model.commitRenameMindSession()
+                }
+            }
+            .alert(
+                "删除 Mind Session",
+                isPresented: Binding(
+                    get: { model.pendingMindSessionDeletion != nil },
+                    set: { if !$0 { model.pendingMindSessionDeletion = nil } }
+                ),
+                presenting: model.pendingMindSessionDeletion
+            ) { _ in
+                Button("取消", role: .cancel) {
+                    model.pendingMindSessionDeletion = nil
+                }
+                Button("删除", role: .destructive) {
+                    model.confirmDeleteMindSession()
+                }
+            } message: { session in
+                Text("确定永久删除「\(session.title)」？")
+            }
         }
     }
 }
@@ -910,16 +888,10 @@ struct KotoIOSReferencePickerSheet: View {
     @State private var searchQuery: String = ""
 
     private var candidates: [KotoMindMentionCandidate] {
-        let stagedURIs = Set(model.currentMindStagedReferences.map(\.uri))
-        return KotoMindMentionAutocompleteEngine.candidates(
-            query: searchQuery,
-            machines: model.store.machines,
-            projects: model.store.projects,
-            sessions: model.store.sessions,
-            tasks: model.store.kanbanTasks,
-            excludingURIs: stagedURIs,
-            limit: 40
-        )
+        if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return model.allReferencePickerCandidates
+        }
+        return model.referencePickerCandidates(query: searchQuery)
     }
 
     var body: some View {

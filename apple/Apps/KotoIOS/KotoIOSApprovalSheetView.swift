@@ -42,29 +42,7 @@ struct KotoIOSApprovalSheetView: View {
                                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
 
                                 ForEach(pendingProposals, id: \.proposalId) { proposal in
-                                    KotoIOSDispatchProposalCardView(
-                                        proposal: proposal,
-                                        isHubConnected: model.store.isHubConnected,
-                                        isTargetMachineOnline: model.store.isTargetMachineOnlineForDispatch(proposal.targetMachineId),
-                                        isTargetMachinePanicLocked: model.store.isMachinePanicLocked(proposal.targetMachineId),
-                                        worktreePath: model.resolvedWorktreePath(for: proposal),
-                                        isSubmitting: model.inFlightDispatchProposalIds.contains(proposal.proposalId),
-                                        errorMessage: model.dispatchProposalErrorById[proposal.proposalId],
-                                        onApprove: { editedPrompt, runtimeMode, interactionMode in
-                                            model.approveDispatchProposal(
-                                                proposal,
-                                                editedPrompt: editedPrompt,
-                                                runtimeMode: runtimeMode,
-                                                interactionMode: interactionMode
-                                            )
-                                        },
-                                        onReject: {
-                                            model.rejectDispatchProposal(proposal)
-                                        },
-                                        onJumpToSession: {
-                                            model.jumpToSession(from: proposal)
-                                        }
-                                    )
+                                    KotoIOSBoundDispatchProposalCardView(model: model, proposal: proposal)
                                 }
                             }
                         }

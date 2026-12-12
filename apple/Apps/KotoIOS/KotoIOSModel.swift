@@ -148,9 +148,8 @@ final class KotoIOSModel {
         )
     }
 
-    var hubConnectionSummary: (label: String, tintColorName: String, isConnected: Bool) {
-        let summary = KotoHubConnectionPresentation.summary(for: store.hubConnectionState)
-        return (summary.label, "", summary.isConnected)
+    var topChromeContentInset: CGFloat {
+        (store.isGlobalPanicActive || !store.isHubConnected) ? 104 : 60
     }
 
     var activeMindSession: KotoMindSession? {
@@ -250,9 +249,13 @@ final class KotoIOSModel {
     }
 
     var allReferencePickerCandidates: [KotoMindMentionCandidate] {
+        referencePickerCandidates(query: "")
+    }
+
+    func referencePickerCandidates(query: String) -> [KotoMindMentionCandidate] {
         let stagedURIs = Set(currentMindStagedReferences.map(\.uri))
         return KotoMindMentionAutocompleteEngine.candidates(
-            query: "",
+            query: query,
             machines: store.machines,
             projects: store.projects,
             sessions: store.sessions,
@@ -745,19 +748,62 @@ final class KotoIOSModel {
         }
     }
 
-    func uploadMindAttachment(data: Data, filename: String, mimeType: String) {
+    func handleMindDraftChange(_ newValue: String) {
+        let previous = currentMindDraftText
+        if let split = KotoAttachmentComposerPolicy.extractLargeTextForAttachment(
+            previous: previous,
+            new: newValue
+        ) {
+            let data = Data(split.attachmentText.utf8)
+            guard store.isHubConnected else {
+                // Offline: preserve text in the GRDB draft rather than discarding user content.
+                currentMindDraftText = newValue
+                showFeedback("Hub 离线，超过 32 KiB 的文本已暂存在草稿中")
+                return
+            }
+
+            let existing = currentMindPendingAttachments
+            if let validationError = KotoAttachmentComposerPolicy.validateAddition(
+                currentCount: existing.count,
+                byteSize: data.count
+            ) {
+                mindInlineErrorMessage = validationError
+                return
+            }
+
+            currentMindDraftText = split.retainedDraftText
+            let formattedSize = KotoAttachmentComposerPolicy.formatByteSize(data.count)
+            uploadMindAttachment(
+                data: data,
+                filename: KotoAttachmentComposerPolicy.makePastedTextFilename(),
+                mimeType: "text/plain",
+                source: .pasteText,
+                successFeedback: "文本超过 32 KiB（\(formattedSize)），已自动转为文本附件"
+            )
+            return
+        }
+
+        currentMindDraftText = newValue
+    }
+
+    func uploadMindAttachment(
+        data: Data,
+        filename: String,
+        mimeType: String,
+        source: KotoAttachmentSource = .upload,
+        successFeedback: String? = nil
+    ) {
         guard store.isHubConnected else {
             mindInlineErrorMessage = "Hub 离线，暂不可上传附件"
             return
         }
         let key = activeMindDraftKey
         let existing = mindPendingAttachmentsByKey[key] ?? []
-        guard existing.count < KotoAttachmentLimits.maxPerMessage else {
-            mindInlineErrorMessage = "单条消息最多附加 \(KotoAttachmentLimits.maxPerMessage) 个文件"
-            return
-        }
-        guard data.count <= KotoAttachmentLimits.maxFileBytes else {
-            mindInlineErrorMessage = "附件超过 10 MiB 大小限制"
+        if let validationError = KotoAttachmentComposerPolicy.validateAddition(
+            currentCount: existing.count,
+            byteSize: data.count
+        ) {
+            mindInlineErrorMessage = validationError
             return
         }
 
@@ -770,12 +816,15 @@ final class KotoIOSModel {
                     data: data,
                     filename: filename,
                     mimeType: mimeType,
-                    source: .upload,
+                    source: source,
                     target: .mindSession
                 )
                 var current = mindPendingAttachmentsByKey[key] ?? []
                 current.append(metadata)
                 mindPendingAttachmentsByKey[key] = current
+                if let successFeedback {
+                    showFeedback(successFeedback)
+                }
             } catch {
                 mindInlineErrorMessage = "附件上传失败：\(error.localizedDescription)"
             }

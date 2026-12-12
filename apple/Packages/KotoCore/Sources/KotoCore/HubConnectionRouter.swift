@@ -188,8 +188,14 @@ public actor HubConnectionRouter {
     }
 
     public func stop(preserveTerminalError: Bool = true) async {
+        _ = await stopInternal(preserveTerminalError: preserveTerminalError)
+    }
+
+    @discardableResult
+    private func stopInternal(preserveTerminalError: Bool) async -> UInt64 {
         isStopped = true
         runGeneration &+= 1
+        let stopGeneration = runGeneration
         let previousLoop = loopTask
         loopTask = nil
         previousLoop?.cancel()
@@ -207,20 +213,21 @@ public actor HubConnectionRouter {
             await previousLoop.value
         }
 
-        // Guard in case start() was invoked concurrently while awaiting previousLoop
-        guard isStopped else { return }
+        // Guard in case start() or another stop()/restart() ran concurrently while awaiting previousLoop
+        guard isStopped, runGeneration == stopGeneration else { return stopGeneration }
 
         if preserveTerminalError {
             if case .incompatible = state {
-                return
+                return stopGeneration
             }
             if case .unauthorized = state {
-                return
+                return stopGeneration
             }
         }
 
         let hasCredential = (try? credentialStore.loadCredential()) != nil
         transitionState(hasCredential ? .disconnected : .unconfigured)
+        return stopGeneration
     }
 
     /// Number of currently in-flight Hub RPC / subscribe requests awaiting a server response.
@@ -265,7 +272,9 @@ public actor HubConnectionRouter {
 
     /// Re-reads credentials (e.g. after fresh `enroll`) and restarts the Hub connection loop.
     public func restart(initialEpochId: String? = nil) async {
-        await stop(preserveTerminalError: false)
+        let stopGeneration = await stopInternal(preserveTerminalError: false)
+        // Do not restart if a newer stop/start superseded this restart while awaiting stopInternal.
+        guard isStopped, runGeneration == stopGeneration else { return }
         start(initialEpochId: initialEpochId)
     }
 

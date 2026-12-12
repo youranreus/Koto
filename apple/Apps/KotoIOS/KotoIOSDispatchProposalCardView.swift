@@ -134,6 +134,15 @@ struct KotoIOSDispatchProposalCardView: View {
                     Text(proposal.targetMachineName)
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                    if isTargetMachinePanicLocked {
+                        Text("熔断锁定")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                    } else if !isTargetMachineOnline {
+                        Text("离线")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(KotoDesignTokens.Colors.statusOffline)
+                    }
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
@@ -151,6 +160,16 @@ struct KotoIOSDispatchProposalCardView: View {
                     Text(proposal.targetProjectName)
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                    if let branch = proposal.workspace.branch, !branch.isEmpty {
+                        Text(branch)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                    }
+                    if let dirty = proposal.workspace.dirty {
+                        Text(dirty ? "dirty\(proposal.workspace.changedFilesCount.map { $0 > 0 ? " (\($0))" : "" } ?? "")" : "clean")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(dirty ? KotoDesignTokens.Colors.statusAttention : KotoDesignTokens.Colors.statusOnline)
+                    }
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
@@ -170,10 +189,21 @@ struct KotoIOSDispatchProposalCardView: View {
                 }
             }
 
-            Text(KotoDispatchProposalPresentation.workspaceSummary(for: proposal.workspace, worktreePath: worktreePath))
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                .lineLimit(2)
+            HStack(spacing: 5) {
+                Image(systemName: proposal.workspace.target == .main ? "folder" : "arrow.triangle.branch")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                Text(KotoDispatchProposalPresentation.workspaceSummary(for: proposal.workspace, worktreePath: worktreePath))
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                    .lineLimit(2)
+            }
+
+            if let reason = proposal.reason, !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text("触发原因：\(reason)")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+            }
 
             if isPending {
                 if isInterrupt {
@@ -211,72 +241,88 @@ struct KotoIOSDispatchProposalCardView: View {
                     }
 
                     // One-step RuntimeMode × InteractionMode selectors capped by mindMaxRuntimeMode
-                    HStack(spacing: 8) {
-                        Menu {
-                            ForEach(Array(allowedRuntimeModes.enumerated()), id: \.offset) { _, mode in
-                                Button {
-                                    selectedRuntimeMode = mode
-                                } label: {
-                                    HStack {
-                                        Text(KotoStrategyPolicy.displayName(for: mode))
-                                        if mode == selectedRuntimeMode {
-                                            Image(systemName: "checkmark")
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Text("一步定档执行策略")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                            Spacer(minLength: 4)
+                            HStack(spacing: 3) {
+                                Image(systemName: "lock.fill")
+                                    .font(.system(size: 9))
+                                Text("Mind 上限：\(KotoStrategyPolicy.displayName(for: proposal.mindMaxRuntimeMode))")
+                                    .font(.system(size: 10.5, weight: .medium))
+                            }
+                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                        }
+
+                        HStack(spacing: 8) {
+                            Menu {
+                                ForEach(Array(allowedRuntimeModes.enumerated()), id: \.offset) { _, mode in
+                                    Button {
+                                        selectedRuntimeMode = mode
+                                    } label: {
+                                        HStack {
+                                            Text(KotoStrategyPolicy.displayName(for: mode))
+                                            if mode == selectedRuntimeMode {
+                                                Image(systemName: "checkmark")
+                                            }
                                         }
                                     }
                                 }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "shield")
+                                        .font(.system(size: 11))
+                                    Text(KotoStrategyPolicy.displayName(for: selectedRuntimeMode))
+                                        .font(.system(size: 11.5, weight: .medium))
+                                    Image(systemName: "chevron.up.chevron.down")
+                                        .font(.system(size: 9))
+                                }
+                                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 6)
+                                .background(
+                                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                                        .fill(KotoDesignTokens.Colors.surfaceSubtle)
+                                )
                             }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "shield")
-                                    .font(.system(size: 11))
-                                Text(KotoStrategyPolicy.displayName(for: selectedRuntimeMode))
-                                    .font(.system(size: 11.5, weight: .medium))
-                                Image(systemName: "chevron.up.chevron.down")
-                                    .font(.system(size: 9))
-                            }
-                            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 6)
-                            .background(
-                                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                                    .fill(KotoDesignTokens.Colors.surfaceSubtle)
-                            )
-                        }
-                        .disabled(controlsDisabled)
+                            .disabled(controlsDisabled)
 
-                        Menu {
-                            ForEach(Array(KotoStrategyPolicy.allInteractionModes.enumerated()), id: \.offset) { _, mode in
-                                Button {
-                                    selectedInteractionMode = mode
-                                } label: {
-                                    HStack {
-                                        Text(KotoStrategyPolicy.displayName(for: mode))
-                                        if mode == selectedInteractionMode {
-                                            Image(systemName: "checkmark")
+                            Menu {
+                                ForEach(Array(KotoStrategyPolicy.allInteractionModes.enumerated()), id: \.offset) { _, mode in
+                                    Button {
+                                        selectedInteractionMode = mode
+                                    } label: {
+                                        HStack {
+                                            Text(KotoStrategyPolicy.displayName(for: mode))
+                                            if mode == selectedInteractionMode {
+                                                Image(systemName: "checkmark")
+                                            }
                                         }
                                     }
                                 }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "slider.horizontal.3")
+                                        .font(.system(size: 11))
+                                    Text(KotoStrategyPolicy.displayName(for: selectedInteractionMode))
+                                        .font(.system(size: 11.5, weight: .medium))
+                                    Image(systemName: "chevron.up.chevron.down")
+                                        .font(.system(size: 9))
+                                }
+                                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 6)
+                                .background(
+                                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                                        .fill(KotoDesignTokens.Colors.surfaceSubtle)
+                                )
                             }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "slider.horizontal.3")
-                                    .font(.system(size: 11))
-                                Text(KotoStrategyPolicy.displayName(for: selectedInteractionMode))
-                                    .font(.system(size: 11.5, weight: .medium))
-                                Image(systemName: "chevron.up.chevron.down")
-                                    .font(.system(size: 9))
-                            }
-                            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 6)
-                            .background(
-                                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                                    .fill(KotoDesignTokens.Colors.surfaceSubtle)
-                            )
-                        }
-                        .disabled(controlsDisabled)
+                            .disabled(controlsDisabled)
 
-                        Spacer(minLength: 0)
+                            Spacer(minLength: 0)
+                        }
                     }
                 }
 
@@ -374,6 +420,39 @@ struct KotoIOSDispatchProposalCardView: View {
                         : KotoDesignTokens.Colors.borderSubtle,
                     lineWidth: isPending ? 1.0 : 0.5
                 )
+        )
+    }
+}
+
+/// Reusable `KotoIOSModel`-bound wrapper around `KotoIOSDispatchProposalCardView`
+/// shared by `KotoIOSMindTabView` and `KotoIOSApprovalSheetView`.
+struct KotoIOSBoundDispatchProposalCardView: View {
+    let model: KotoIOSModel
+    let proposal: KotoDispatchProposal
+
+    var body: some View {
+        KotoIOSDispatchProposalCardView(
+            proposal: proposal,
+            isHubConnected: model.store.isHubConnected,
+            isTargetMachineOnline: model.store.isTargetMachineOnlineForDispatch(proposal.targetMachineId),
+            isTargetMachinePanicLocked: model.store.isMachinePanicLocked(proposal.targetMachineId),
+            worktreePath: model.resolvedWorktreePath(for: proposal),
+            isSubmitting: model.inFlightDispatchProposalIds.contains(proposal.proposalId),
+            errorMessage: model.dispatchProposalErrorById[proposal.proposalId],
+            onApprove: { editedPrompt, runtimeMode, interactionMode in
+                model.approveDispatchProposal(
+                    proposal,
+                    editedPrompt: editedPrompt,
+                    runtimeMode: runtimeMode,
+                    interactionMode: interactionMode
+                )
+            },
+            onReject: {
+                model.rejectDispatchProposal(proposal)
+            },
+            onJumpToSession: {
+                model.jumpToSession(from: proposal)
+            }
         )
     }
 }

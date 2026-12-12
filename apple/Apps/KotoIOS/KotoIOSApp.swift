@@ -14,12 +14,12 @@ private final class UIApplicationBackgroundTaskAsserter: MobileBackgroundTaskAss
     @MainActor
     func beginBackgroundTask(
         name: String,
-        expirationHandler: @escaping @MainActor @Sendable () -> Void
+        expirationHandler: @escaping @MainActor @Sendable () async -> Void
     ) -> UUID? {
         let token = UUID()
         let taskId = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
             Task { @MainActor in
-                expirationHandler()
+                await expirationHandler()
                 self?.endBackgroundTask(token)
             }
         }

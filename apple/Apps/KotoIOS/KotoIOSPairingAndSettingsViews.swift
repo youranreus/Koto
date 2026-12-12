@@ -55,6 +55,16 @@ struct KotoIOSOnboardingView: View {
             }
             .background(KotoDesignTokens.Colors.canvasBackground)
             .navigationBarHidden(true)
+            .sheet(isPresented: $model.isQRScannerPresented) {
+                KotoIOSQRCodeScannerSheet(
+                    onScanned: { code in
+                        model.handleScannedQRCode(code)
+                    },
+                    onCancel: {
+                        model.isQRScannerPresented = false
+                    }
+                )
+            }
         }
     }
 }
@@ -325,6 +335,16 @@ struct KotoIOSSettingsSheet: View {
             } message: {
                 Text("将断开 Hub 连接、删除本机 Keychain 凭证并清空本地只读缓存。")
             }
+            .sheet(isPresented: $model.isQRScannerPresented) {
+                KotoIOSQRCodeScannerSheet(
+                    onScanned: { code in
+                        model.handleScannedQRCode(code)
+                    },
+                    onCancel: {
+                        model.isQRScannerPresented = false
+                    }
+                )
+            }
         }
     }
 }
@@ -439,11 +459,14 @@ struct KotoIOSPanicStopSheet: View {
     }
 }
 
-// MARK: - QR Code Scanner Sheet (Gracefully Guarded for Simulator)
+// MARK: - QR Code Scanner Sheet (Proper Camera Permission & Simulator Fallback)
 
 struct KotoIOSQRCodeScannerSheet: View {
     let onScanned: (String) -> Void
     let onCancel: () -> Void
+
+    @State private var authorizationStatus: AVAuthorizationStatus = AVCaptureDevice.authorizationStatus(for: .video)
+    @State private var isRequestingPermission: Bool = false
 
     private var hasCameraHardware: Bool {
         AVCaptureDevice.default(for: .video) != nil
@@ -452,24 +475,70 @@ struct KotoIOSQRCodeScannerSheet: View {
     var body: some View {
         NavigationStack {
             Group {
-                if hasCameraHardware {
-                    KotoIOSCameraQRPreview(onScanned: onScanned)
-                        .ignoresSafeArea(edges: .bottom)
+                if !hasCameraHardware {
+                    cameraStatusPlaceholder(
+                        symbol: "camera.metering.unknown",
+                        title: "当前设备无可用相机",
+                        message: "在 iOS 模拟器或无相机环境中，请返回使用「从剪贴板粘贴」或「手动输入」完成 Hub 配对。",
+                        actionTitle: nil,
+                        action: nil
+                    )
                 } else {
-                    VStack(spacing: 12) {
-                        Image(systemName: "camera.metering.unknown")
-                            .font(.system(size: 36))
-                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                        Text("当前设备无可用相机")
-                            .font(.headline)
-                        Text("在 iOS 模拟器或无相机环境中，请返回使用「从剪贴板粘贴」或「手动输入」完成 Hub 配对。")
-                            .font(KotoDesignTokens.Typography.bodyCompact)
-                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 28)
+                    switch authorizationStatus {
+                    case .authorized:
+                        KotoIOSCameraQRPreview(onScanned: onScanned)
+                            .ignoresSafeArea(edges: .bottom)
+
+                    case .notDetermined:
+                        VStack(spacing: 14) {
+                            if isRequestingPermission {
+                                ProgressView()
+                                    .controlSize(.large)
+                                Text("正在请求相机权限…")
+                                    .font(KotoDesignTokens.Typography.bodyCompact)
+                                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                            } else {
+                                cameraStatusPlaceholder(
+                                    symbol: "camera.viewfinder",
+                                    title: "需要相机权限以扫描二维码",
+                                    message: "授权后仅用于识别自建 Hub 签发的 koto://enroll 配对二维码。",
+                                    actionTitle: "允许使用相机",
+                                    action: {
+                                        Task { await requestCameraAccessIfNeeded() }
+                                    }
+                                )
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(KotoDesignTokens.Colors.canvasBackground)
+
+                    case .denied:
+                        cameraStatusPlaceholder(
+                            symbol: "camera.fill",
+                            title: "未开启相机权限",
+                            message: "请在系统「设置 → Koto → 相机」中开启权限后再扫码，或返回使用「从剪贴板粘贴」/「手动输入」完成配对。",
+                            actionTitle: "前往系统设置开启权限",
+                            action: openAppSettings
+                        )
+
+                    case .restricted:
+                        cameraStatusPlaceholder(
+                            symbol: "lock.shield",
+                            title: "相机访问受系统限制",
+                            message: "当前设备受家长控制或设备管理策略限制，无法调用相机。请返回使用「从剪贴板粘贴」或「手动输入」完成配对。",
+                            actionTitle: nil,
+                            action: nil
+                        )
+
+                    @unknown default:
+                        cameraStatusPlaceholder(
+                            symbol: "camera.metering.unknown",
+                            title: "无法访问相机",
+                            message: "请返回使用「从剪贴板粘贴」或「手动输入」完成 Hub 配对。",
+                            actionTitle: nil,
+                            action: nil
+                        )
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(KotoDesignTokens.Colors.canvasBackground)
                 }
             }
             .navigationTitle("扫描配对二维码")
@@ -479,7 +548,59 @@ struct KotoIOSQRCodeScannerSheet: View {
                     Button("取消") { onCancel() }
                 }
             }
+            .task {
+                await requestCameraAccessIfNeeded()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+                authorizationStatus = AVCaptureDevice.authorizationStatus(for: .video)
+            }
         }
+    }
+
+    @MainActor
+    private func requestCameraAccessIfNeeded() async {
+        let current = AVCaptureDevice.authorizationStatus(for: .video)
+        authorizationStatus = current
+        guard hasCameraHardware, current == .notDetermined, !isRequestingPermission else { return }
+        isRequestingPermission = true
+        defer { isRequestingPermission = false }
+        let granted = await AVCaptureDevice.requestAccess(for: .video)
+        authorizationStatus = granted ? .authorized : AVCaptureDevice.authorizationStatus(for: .video)
+    }
+
+    private func openAppSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url)
+    }
+
+    private func cameraStatusPlaceholder(
+        symbol: String,
+        title: String,
+        message: String,
+        actionTitle: String?,
+        action: (() -> Void)?
+    ) -> some View {
+        VStack(spacing: 14) {
+            Image(systemName: symbol)
+                .font(.system(size: 36))
+                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+            Text(message)
+                .font(KotoDesignTokens.Typography.bodyCompact)
+                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 28)
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .buttonStyle(.borderedProminent)
+                    .tint(KotoDesignTokens.accentColor)
+                    .padding(.top, 4)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(KotoDesignTokens.Colors.canvasBackground)
     }
 }
 

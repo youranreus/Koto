@@ -515,6 +515,24 @@ private func makeTestSession(
     #expect(KotoAttachmentComposerPolicy.shouldConvertPastedTextToAttachment(atThreshold) == false)
     #expect(KotoAttachmentComposerPolicy.shouldConvertPastedTextToAttachment(overThreshold) == true)
 
+    // Large-text > 32 KiB auto-attachment split policy
+    #expect(KotoAttachmentComposerPolicy.extractLargeTextForAttachment(previous: "", new: atThreshold) == nil)
+    #expect(
+        KotoAttachmentComposerPolicy.extractLargeTextForAttachment(previous: "", new: overThreshold)
+            == KotoLargeTextAttachmentSplit(attachmentText: overThreshold, retainedDraftText: "")
+    )
+    let prefix = "请帮我分析这段日志：\n"
+    #expect(
+        KotoAttachmentComposerPolicy.extractLargeTextForAttachment(previous: prefix, new: prefix + overThreshold)
+            == KotoLargeTextAttachmentSplit(attachmentText: overThreshold, retainedDraftText: prefix)
+    )
+    // Gradual entry crossing 32 KiB converts the whole draft cleanly
+    let halfPlus = String(repeating: "b", count: (KotoAttachmentLimits.pasteTextThresholdBytes / 2) + 100)
+    #expect(
+        KotoAttachmentComposerPolicy.extractLargeTextForAttachment(previous: halfPlus, new: halfPlus + halfPlus)
+            == KotoLargeTextAttachmentSplit(attachmentText: halfPlus + halfPlus, retainedDraftText: "")
+    )
+
     #expect(KotoAttachmentComposerPolicy.validateAddition(currentCount: 0, byteSize: 1024) == nil)
     #expect(KotoAttachmentComposerPolicy.validateAddition(currentCount: 5, byteSize: 1024) != nil)
     #expect(KotoAttachmentComposerPolicy.validateAddition(currentCount: 0, byteSize: 0) != nil)

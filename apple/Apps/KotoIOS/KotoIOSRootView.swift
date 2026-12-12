@@ -37,16 +37,6 @@ struct KotoIOSRootView: View {
         .sheet(isPresented: $model.isApprovalSheetPresented) {
             KotoIOSApprovalSheetView(model: model)
         }
-        .sheet(isPresented: $model.isQRScannerPresented) {
-            KotoIOSQRCodeScannerSheet(
-                onScanned: { code in
-                    model.handleScannedQRCode(code)
-                },
-                onCancel: {
-                    model.isQRScannerPresented = false
-                }
-            )
-        }
     }
 
     // MARK: - Main Tab Shell

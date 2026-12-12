@@ -196,7 +196,7 @@ public struct ContinuousMobileLifecycleClock: MobileLifecycleClock, Sendable {
 public protocol MobileBackgroundTaskAsserting: Sendable {
     @MainActor func beginBackgroundTask(
         name: String,
-        expirationHandler: @escaping @MainActor @Sendable () -> Void
+        expirationHandler: @escaping @MainActor @Sendable () async -> Void
     ) -> UUID?
 
     @MainActor func endBackgroundTask(_ token: UUID)
@@ -205,14 +205,15 @@ public protocol MobileBackgroundTaskAsserting: Sendable {
 /// Mobile connection lifecycle controller for `KotoIOS` (ADR-0008 / Issue #56).
 ///
 /// Architectural invariants:
-/// 1. Entering `.background` keeps the Hub WebSocket open for up to `drainGraceInterval` (10s)
-///    to drain in-flight RPCs, then gracefully disconnects while preserving credentials, `hubEpochId`,
-///    `lastHubSeq`, GRDB cache, and Composer drafts.
-/// 2. Returning to `.active` BEFORE the 10s grace timer fires cancels the pending disconnect
-///    without tearing down the active WebSocket.
-/// 3. Returning to `.active` AFTER background disconnect immediately reconnects Hub (bypassing
-///    any backoff delay) and catches up incrementally via `lastHubSeq` (falling back to
-///    `resync_required` snapshot on gap or `epochId` rotation).
+/// 1. Entering `.background` drains any in-flight Hub RPCs for up to `drainGraceInterval` (10s max):
+///    - If `inFlightCount == 0`, disconnects gracefully right away without needlessly holding the socket for 10s.
+///    - If `inFlightCount > 0`, waits until EITHER all in-flight RPCs drain OR `drainGraceInterval` elapses,
+///      then disconnects gracefully while preserving credentials, `hubEpochId`, `lastHubSeq`, GRDB cache, and drafts.
+/// 2. Returning to `.active` BEFORE the drain disconnects cancels the pending disconnect without
+///    tearing down the active WebSocket.
+/// 3. Returning to `.active` DURING or AFTER background disconnect serializes behind any in-flight
+///    `disconnectHubForBackground()` (never racing `hubRouter.stop()` against `hubRouter.restart()`),
+///    then immediately reconnects Hub and catches up incrementally via `lastHubSeq` (or `resync_required`).
 /// 4. While in `.active`, `NWPathMonitor` network restoration (offline → online) or interface
 ///    switches (e.g. Wi-Fi ↔ Cellular) immediately trigger Hub reconnect + `lastHubSeq` catchup;
 ///    network changes while in `.background` never wake/reconnect the socket prematurely.
@@ -239,9 +240,14 @@ public final class MobileConnectionLifecycleController {
     @ObservationIgnored private var isStarted: Bool = false
     @ObservationIgnored private var networkMonitorTask: Task<Void, Never>?
     @ObservationIgnored private var backgroundDrainTask: Task<Void, Never>?
-    @ObservationIgnored private var reconnectTask: Task<Void, Never>?
+    @ObservationIgnored private var activeTransitionTask: Task<Void, Never>?
     @ObservationIgnored private var activeBackgroundTaskToken: UUID?
-    @ObservationIgnored private var drainGeneration: UInt64 = 0
+    @ObservationIgnored private var transitionEpoch: UInt64 = 0
+    @ObservationIgnored private var pendingDisconnectCount: Int = 0
+
+    private var isDisconnectInFlight: Bool {
+        pendingDisconnectCount > 0
+    }
 
     public init(
         store: KotoStore,
@@ -279,17 +285,21 @@ public final class MobileConnectionLifecycleController {
         } else {
             phase = .unpaired
         }
+        startObservingStoreConnectionState()
     }
 
     public func stop() async {
         isStarted = false
+        transitionEpoch &+= 1
         networkMonitorTask?.cancel()
         networkMonitorTask = nil
         networkMonitor.stop()
 
         cancelBackgroundDrain()
-        reconnectTask?.cancel()
-        reconnectTask = nil
+        if let pending = activeTransitionTask {
+            await pending.value
+        }
+        activeTransitionTask = nil
 
         await store.stop()
         phase = store.isHubConfigured ? .idle : .unpaired
@@ -298,9 +308,8 @@ public final class MobileConnectionLifecycleController {
     /// Notifies the controller when the user completes Hub pairing or unpairing at runtime.
     public func handlePairingStateChanged() {
         if !store.isHubConfigured {
+            transitionEpoch &+= 1
             cancelBackgroundDrain()
-            reconnectTask?.cancel()
-            reconnectTask = nil
             phase = .unpaired
             return
         }
@@ -322,6 +331,7 @@ public final class MobileConnectionLifecycleController {
         switch newPhase {
         case .active:
             let wasDraining = isBackgroundDrainScheduled
+            let disconnectWasInFlight = isDisconnectInFlight
             cancelBackgroundDrain()
 
             guard store.isHubConfigured else {
@@ -334,13 +344,13 @@ public final class MobileConnectionLifecycleController {
                 return
             }
 
-            if store.isHubConnected {
-                // Returned before 10s drain fired — keep existing healthy WebSocket alive!
+            if store.isHubConnected && !disconnectWasInFlight {
+                // Returned before disconnect began — keep existing healthy WebSocket alive!
                 phase = .foregroundConnected
                 return
             }
 
-            if !wasDraining || !store.isHubConnected {
+            if disconnectWasInFlight || !wasDraining || !store.isHubConnected {
                 triggerImmediateReconnect(reason: .foregroundActivated)
             }
 
@@ -350,7 +360,7 @@ public final class MobileConnectionLifecycleController {
             break
 
         case .background:
-            guard previousPhase != .background || (!isBackgroundDrainScheduled && phase != .suspendedInBackground) else {
+            guard previousPhase != .background || (!isBackgroundDrainScheduled && !isDisconnectInFlight && phase != .suspendedInBackground) else {
                 return
             }
             scheduleBackgroundDrain()
@@ -400,14 +410,18 @@ public final class MobileConnectionLifecycleController {
         }
 
         // Network is satisfied with no interface change: reconnect if currently disconnected/backing off.
-        if !store.isHubConnected {
+        if !store.isHubConnected || isDisconnectInFlight {
             switch store.hubConnectionState {
             case .disconnected, .reconnecting:
                 triggerImmediateReconnect(reason: .networkRestored)
             case .connecting:
                 phase = .foregroundConnecting
             case .connected:
-                phase = .foregroundConnected
+                if isDisconnectInFlight {
+                    triggerImmediateReconnect(reason: .networkRestored)
+                } else {
+                    phase = .foregroundConnected
+                }
             case .unconfigured, .incompatible, .unauthorized:
                 break
             }
@@ -427,17 +441,27 @@ public final class MobileConnectionLifecycleController {
     }
 
     /// Invoked if the OS background task assertion expires before the 10-second drain completes.
-    public func handleBackgroundTaskExpired() {
-        guard scenePhase == .background else { return }
-        drainGeneration &+= 1
+    /// Awaits the graceful disconnect before returning so the OS background task assertion is ended
+    /// ONLY after `disconnectHubForBackground()` finishes.
+    public func handleBackgroundTaskExpired() async {
+        guard scenePhase == .background else {
+            endBackgroundTaskAssertionIfNeeded()
+            return
+        }
+
+        if isDisconnectInFlight {
+            await activeTransitionTask?.value
+            endBackgroundTaskAssertionIfNeeded()
+            return
+        }
+
+        transitionEpoch &+= 1
+        let epoch = transitionEpoch
         backgroundDrainTask?.cancel()
         backgroundDrainTask = nil
         isBackgroundDrainScheduled = false
 
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            await self.performBackgroundDisconnect()
-        }
+        await performBackgroundDisconnect(expectedEpoch: epoch)
     }
 
     // MARK: - Internal Drain & Reconnect Mechanics
@@ -448,59 +472,77 @@ public final class MobileConnectionLifecycleController {
             return
         }
 
-        reconnectTask?.cancel()
-        reconnectTask = nil
+        transitionEpoch &+= 1
+        let epoch = transitionEpoch
 
         backgroundDrainTask?.cancel()
-        drainGeneration &+= 1
-        let generation = drainGeneration
+        backgroundDrainTask = nil
         isBackgroundDrainScheduled = true
 
         endBackgroundTaskAssertionIfNeeded()
         activeBackgroundTaskToken = backgroundTaskAsserter?.beginBackgroundTask(
             name: "dev.koto.ios.hub-background-drain"
         ) { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.handleBackgroundTaskExpired()
-            }
+            await self?.handleBackgroundTaskExpired()
         }
 
         backgroundDrainTask = Task { @MainActor [weak self] in
             guard let self else { return }
             let inFlightCount = await self.store.hubInFlightRequestCount()
-            guard !Task.isCancelled, self.drainGeneration == generation, self.scenePhase == .background else {
+            guard !Task.isCancelled, self.transitionEpoch == epoch, self.scenePhase == .background else {
                 return
             }
             self.phase = .drainingForBackground(inFlightCount: inFlightCount)
 
-            do {
-                try await self.clock.sleep(for: self.drainGraceInterval)
-            } catch {
-                // Cancelled because the app returned to foreground before the 10s deadline.
+            if inFlightCount > 0 {
+                // Bound waiting for in-flight RPCs by the 10s max grace interval:
+                // disconnect immediately as soon as either all RPCs drain OR the 10s deadline fires.
+                let store = self.store
+                let clock = self.clock
+                let graceInterval = self.drainGraceInterval
+                await withTaskGroup(of: Void.self) { group in
+                    group.addTask {
+                        await store.waitForHubInFlightRequestsToDrain()
+                    }
+                    group.addTask {
+                        try? await clock.sleep(for: graceInterval)
+                    }
+                    _ = await group.next()
+                    group.cancelAll()
+                }
+            }
+
+            guard !Task.isCancelled, self.transitionEpoch == epoch, self.scenePhase == .background else {
                 return
             }
 
-            guard !Task.isCancelled, self.drainGeneration == generation, self.scenePhase == .background else {
-                return
-            }
-
-            await self.performBackgroundDisconnect()
+            await self.performBackgroundDisconnect(expectedEpoch: epoch)
         }
     }
 
-    private func performBackgroundDisconnect() async {
+    private func performBackgroundDisconnect(expectedEpoch: UInt64) async {
         isBackgroundDrainScheduled = false
         backgroundDrainTask = nil
-        await store.disconnectHubForBackground()
-        if scenePhase == .background {
-            backgroundDisconnectCount += 1
-            phase = .suspendedInBackground
+
+        pendingDisconnectCount += 1
+        let transition = enqueueHubTransition(expectedEpoch: expectedEpoch, onExit: { [weak self] in
+            guard let self else { return }
+            self.pendingDisconnectCount = max(0, self.pendingDisconnectCount - 1)
+        }) { [weak self] in
+            guard let self else { return }
+            await self.store.disconnectHubForBackground()
+            if self.transitionEpoch == expectedEpoch && self.scenePhase == .background {
+                self.backgroundDisconnectCount += 1
+                self.phase = .suspendedInBackground
+            }
+            self.endBackgroundTaskAssertionIfNeeded()
         }
-        endBackgroundTaskAssertionIfNeeded()
+
+        await transition.value
     }
 
     private func cancelBackgroundDrain() {
-        drainGeneration &+= 1
+        transitionEpoch &+= 1
         backgroundDrainTask?.cancel()
         backgroundDrainTask = nil
         isBackgroundDrainScheduled = false
@@ -519,18 +561,72 @@ public final class MobileConnectionLifecycleController {
         if case .incompatible = store.hubConnectionState { return }
         if case .unauthorized = store.hubConnectionState { return }
 
+        transitionEpoch &+= 1
+        let epoch = transitionEpoch
+
         lastReconnectReason = reason
         reconnectTriggerCount += 1
         phase = .foregroundConnecting
 
-        reconnectTask?.cancel()
-        reconnectTask = Task { @MainActor [weak self] in
-            guard let self, !Task.isCancelled else { return }
+        _ = enqueueHubTransition(expectedEpoch: epoch) { [weak self] in
+            guard let self else { return }
             await self.store.reconnectHubImmediately()
-            guard !Task.isCancelled, self.scenePhase == .active else { return }
+            guard self.transitionEpoch == epoch, self.scenePhase == .active else { return }
             if self.store.isHubConnected {
                 self.phase = .foregroundConnected
             }
+        }
+    }
+
+    /// Serializes Hub disconnect (`stop`) and reconnect (`restart`) transitions on `@MainActor`
+    /// so returning to `.active` mid-disconnect NEVER races `hubRouter.stop()` against `hubRouter.restart()`.
+    private func enqueueHubTransition(
+        expectedEpoch: UInt64,
+        onExit: (@MainActor () -> Void)? = nil,
+        operation: @escaping @MainActor () async -> Void
+    ) -> Task<Void, Never> {
+        let previous = activeTransitionTask
+        let next = Task { @MainActor [weak self] in
+            defer { onExit?() }
+            if let previous {
+                await previous.value
+            }
+            guard let self, self.transitionEpoch == expectedEpoch else {
+                return
+            }
+            await operation()
+        }
+        activeTransitionTask = next
+        return next
+    }
+
+    private func startObservingStoreConnectionState() {
+        guard isStarted else { return }
+        withObservationTracking {
+            _ = store.hubConnectionState
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.isStarted else { return }
+                self.syncPhaseWithStoreConnectionState()
+                self.startObservingStoreConnectionState()
+            }
+        }
+    }
+
+    private func syncPhaseWithStoreConnectionState() {
+        guard store.isHubConfigured else {
+            phase = .unpaired
+            return
+        }
+        guard scenePhase == .active, !isDisconnectInFlight else { return }
+        if networkPath?.isSatisfied == false {
+            phase = .foregroundOffline
+            return
+        }
+        if store.isHubConnected {
+            phase = .foregroundConnected
+        } else if case .connecting = store.hubConnectionState {
+            phase = .foregroundConnecting
         }
     }
 }

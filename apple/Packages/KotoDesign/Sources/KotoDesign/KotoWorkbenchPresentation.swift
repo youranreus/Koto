@@ -550,9 +550,44 @@ public enum KotoDraftProjectGrouper: Sendable {
 
 // MARK: - Attachment Composer Policy & Formatting
 
+public struct KotoLargeTextAttachmentSplit: Sendable, Equatable {
+    public let attachmentText: String
+    public let retainedDraftText: String
+
+    public init(attachmentText: String, retainedDraftText: String) {
+        self.attachmentText = attachmentText
+        self.retainedDraftText = retainedDraftText
+    }
+}
+
 public enum KotoAttachmentComposerPolicy: Sendable {
     public static func shouldConvertPastedTextToAttachment(_ text: String) -> Bool {
         text.utf8.count > KotoAttachmentLimits.pasteTextThresholdBytes
+    }
+
+    /// Detects when entering or pasting text exceeds the 32 KiB inline threshold and returns
+    /// the text payload to convert into a `text/plain` attachment alongside any retained draft prefix.
+    public static func extractLargeTextForAttachment(
+        previous: String,
+        new: String
+    ) -> KotoLargeTextAttachmentSplit? {
+        let addedBytes = new.utf8.count - previous.utf8.count
+        if addedBytes > KotoAttachmentLimits.pasteTextThresholdBytes,
+           !previous.isEmpty,
+           new.hasPrefix(previous) {
+            let pasted = String(new.dropFirst(previous.count))
+            if shouldConvertPastedTextToAttachment(pasted) {
+                return KotoLargeTextAttachmentSplit(
+                    attachmentText: pasted,
+                    retainedDraftText: previous
+                )
+            }
+        }
+        guard shouldConvertPastedTextToAttachment(new) else { return nil }
+        return KotoLargeTextAttachmentSplit(
+            attachmentText: new,
+            retainedDraftText: ""
+        )
     }
 
     public static func validateAddition(currentCount: Int, byteSize: Int) -> String? {

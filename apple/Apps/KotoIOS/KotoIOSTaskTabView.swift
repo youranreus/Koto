@@ -165,7 +165,7 @@ struct KotoIOSTaskTabView: View {
                     )
                 }
             }
-            .padding(.top, model.store.isGlobalPanicActive || !model.store.isHubConnected ? 104 : 60)
+            .padding(.top, model.topChromeContentInset)
             .padding(.horizontal, 16)
             .padding(.bottom, 20)
         }
@@ -186,21 +186,6 @@ struct KotoIOSTaskTabView: View {
                 }
             )
         }
-        .sheet(item: $model.editingTask) { task in
-            KotoIOSTaskEditorSheet(
-                existingTask: task,
-                onSave: { title, desc, status, priority, labels in
-                    model.updateTask(
-                        taskId: task.taskId,
-                        title: title,
-                        description: desc,
-                        status: status,
-                        priority: priority,
-                        labels: labels
-                    )
-                }
-            )
-        }
         .sheet(
             isPresented: Binding(
                 get: { model.selectedTaskForDetail != nil },
@@ -210,23 +195,6 @@ struct KotoIOSTaskTabView: View {
             if let task = model.selectedTaskForDetail {
                 KotoIOSTaskDetailSheet(model: model, task: task)
             }
-        }
-        .alert(
-            "删除 Task",
-            isPresented: Binding(
-                get: { model.pendingTaskDeletion != nil },
-                set: { if !$0 { model.pendingTaskDeletion = nil } }
-            ),
-            presenting: model.pendingTaskDeletion
-        ) { _ in
-            Button("取消", role: .cancel) {
-                model.pendingTaskDeletion = nil
-            }
-            Button("删除", role: .destructive) {
-                model.confirmDeleteTask()
-            }
-        } message: { task in
-            Text("确定永久删除 Task「\(task.title)」？")
         }
     }
 
@@ -444,7 +412,6 @@ struct KotoIOSTaskDetailSheet: View {
                     .disabled(!model.store.isHubConnected)
 
                     Button {
-                        dismiss()
                         model.editingTask = task
                     } label: {
                         Label("编辑 Task", systemImage: "pencil")
@@ -452,7 +419,6 @@ struct KotoIOSTaskDetailSheet: View {
                     .disabled(!model.store.isHubConnected)
 
                     Button(role: .destructive) {
-                        dismiss()
                         model.pendingTaskDeletion = task
                     } label: {
                         Label("删除 Task", systemImage: "trash")
@@ -495,6 +461,38 @@ struct KotoIOSTaskDetailSheet: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("关闭") { dismiss() }
                 }
+            }
+            .sheet(item: $model.editingTask) { editing in
+                KotoIOSTaskEditorSheet(
+                    existingTask: editing,
+                    onSave: { title, desc, status, priority, labels in
+                        model.updateTask(
+                            taskId: editing.taskId,
+                            title: title,
+                            description: desc,
+                            status: status,
+                            priority: priority,
+                            labels: labels
+                        )
+                    }
+                )
+            }
+            .alert(
+                "删除 Task",
+                isPresented: Binding(
+                    get: { model.pendingTaskDeletion != nil },
+                    set: { if !$0 { model.pendingTaskDeletion = nil } }
+                ),
+                presenting: model.pendingTaskDeletion
+            ) { _ in
+                Button("取消", role: .cancel) {
+                    model.pendingTaskDeletion = nil
+                }
+                Button("删除", role: .destructive) {
+                    model.confirmDeleteTask()
+                }
+            } message: { target in
+                Text("确定永久删除 Task「\(target.title)」？")
             }
         }
     }
