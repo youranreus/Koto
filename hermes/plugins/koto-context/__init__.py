@@ -108,6 +108,28 @@ def _format_situation_snapshot(payload: dict[str, Any]) -> Optional[str]:
     offline_machines = [m for m in machines if str(m.get("status", "")).lower() != "online"]
 
     lines: list[str] = ["[Koto Live Situation]"]
+    panic_block = payload.get("panic")
+    if isinstance(panic_block, dict):
+        global_active = bool(panic_block.get("globalActive", False))
+        locked_raw = panic_block.get("lockedMachineIds")
+        locked_ids = (
+            [str(mid) for mid in locked_raw if isinstance(mid, str) and mid]
+            if isinstance(locked_raw, list)
+            else []
+        )
+        if global_active:
+            reason = str(panic_block.get("globalReason") or "").strip()
+            reason_suffix = f" ({reason})" if reason else ""
+            lines.append(
+                f"Panic Stop: GLOBAL ACTIVE{reason_suffix} — all cross-machine writes locked to read-only"
+            )
+        elif locked_ids:
+            listed = ", ".join(locked_ids[:8])
+            suffix = f" +{len(locked_ids) - 8} more" if len(locked_ids) > 8 else ""
+            lines.append(
+                f"Panic Stop: active on machines ({listed}{suffix}) — writes locked to read-only"
+            )
+
     if machines:
         machine_segments: list[str] = []
         if online_machines:

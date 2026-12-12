@@ -184,6 +184,25 @@ export {
   type UndiciDispatcherLike,
 } from "./outbound-stability.ts";
 export {
+  type MachinePanicClearCliOptions,
+  type MachinePanicClearCliResult,
+  type MachinePanicStatusCliOptions,
+  type MachinePanicStatusCliResult,
+  type MachinePanicTriggerCliOptions,
+  type MachinePanicTriggerCliResult,
+  runMachinePanicClear,
+  runMachinePanicStatus,
+  runMachinePanicTrigger,
+} from "./panic-cli.ts";
+export {
+  clearPanicLockAtomic,
+  type MachinePanicLockFile,
+  readPanicLock,
+  toPanicLockState,
+  type WritePanicLockInput,
+  writePanicLockAtomic,
+} from "./panic-lock.ts";
+export {
   ensureMachineDirectories,
   KOTO_EXIT_CODE_LOCK_OR_CONFIG,
   type MachinePaths,

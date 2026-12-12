@@ -50,6 +50,18 @@ import {
   machinePolicyUpdateResultSchema,
   mindDispatchMetadataSchema,
   mindDispatchOutcomeStatusSchema,
+  panicClearedPayloadSchema,
+  panicClearParamsSchema,
+  panicClearResultSchema,
+  panicLockStateSchema,
+  panicMachineInterruptionSummarySchema,
+  panicScopeSchema,
+  panicSourceSchema,
+  panicStatusParamsSchema,
+  panicStatusResultSchema,
+  panicTriggeredPayloadSchema,
+  panicTriggerParamsSchema,
+  panicTriggerResultSchema,
   projectPolicyUpdateParamsSchema,
   projectPolicyUpdateResultSchema,
   rpcActorKindSchema,
@@ -739,6 +751,18 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(dispatchProposalResolvedPayloadSchema, { id: "DispatchProposalResolvedPayload" });
   registry.add(dispatchProposalExpiredPayloadSchema, { id: "DispatchProposalExpiredPayload" });
   registry.add(dispatchPolicyUpdatedPayloadSchema, { id: "DispatchPolicyUpdatedPayload" });
+  registry.add(panicScopeSchema, { id: "PanicScope" });
+  registry.add(panicSourceSchema, { id: "PanicSource" });
+  registry.add(panicLockStateSchema, { id: "PanicLockState" });
+  registry.add(panicMachineInterruptionSummarySchema, { id: "PanicMachineInterruptionSummary" });
+  registry.add(panicTriggerParamsSchema, { id: "PanicTriggerParams" });
+  registry.add(panicTriggerResultSchema, { id: "PanicTriggerResult" });
+  registry.add(panicStatusParamsSchema, { id: "PanicStatusParams" });
+  registry.add(panicStatusResultSchema, { id: "PanicStatusResult" });
+  registry.add(panicClearParamsSchema, { id: "PanicClearParams" });
+  registry.add(panicClearResultSchema, { id: "PanicClearResult" });
+  registry.add(panicTriggeredPayloadSchema, { id: "PanicTriggeredPayload" });
+  registry.add(panicClearedPayloadSchema, { id: "PanicClearedPayload" });
   registry.add(auditSideSchema, { id: "AuditSide" });
   registry.add(auditOutcomeSchema, { id: "AuditOutcome" });
   registry.add(auditEventTypeSchema, { id: "AuditEventType" });

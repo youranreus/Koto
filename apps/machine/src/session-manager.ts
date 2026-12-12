@@ -1722,15 +1722,57 @@ export class SessionManager {
       }
     }
 
-    // Case 2: Cancel the active running turn
+    // Case 2: Force-cancel all queued turns if params.force === true (Level 1 single-session force interrupt / Panic Stop)
+    const cancelReason = params.reason ?? (params.force ? "force_interrupted" : "turn_cancelled");
+    let cancelledAnyQueued = false;
+    if (params.force === true && params.turnId === undefined) {
+      const queuedTurns = this.store.listQueuedTurns(session.sessionId);
+      if (queuedTurns.length > 0) {
+        const nowIso = new Date().toISOString();
+        for (const qt of queuedTurns) {
+          this.store.updateTurn(qt.turnId, {
+            status: "cancelled",
+            stopReason: cancelReason,
+            completedAt: nowIso,
+          });
+          const cancelEv = this.store.appendSessionEvent(
+            session.sessionId,
+            "session.turn.cancelled",
+            {
+              sessionId: session.sessionId,
+              turnId: qt.turnId,
+              status: "cancelled",
+              stopReason: cancelReason,
+              completedAt: nowIso,
+            },
+            { ...(clientActionId !== undefined ? { clientActionId } : {}) },
+          );
+          this.onSessionEvent(session.sessionId, cancelEv);
+        }
+        cancelledAnyQueued = true;
+        const updated = this.store.updateSession(
+          session.sessionId,
+          { queuedTurnCount: 0 },
+          { emitMachineEvent: true },
+        );
+        if (updated.machineEvent !== undefined) {
+          this.onMachineEvent(updated.machineEvent);
+        }
+      }
+    }
+
+    // Case 3: Cancel the active running turn
     const draft = this.activeDrafts.get(session.sessionId);
     const activeTurnId = draft?.turnId ?? session.activeTurnId;
     if (activeTurnId === undefined) {
+      if (params.force === true) {
+        this.cancelPendingRuntimeRequests(session.sessionId, cancelReason);
+      }
       const res = sessionCancelResultSchema.parse({
         sessionId: session.sessionId,
-        cancelled: false,
+        cancelled: cancelledAnyQueued,
         epochId: this.store.getEpochId(),
-        sessionSeq: session.sessionSeq,
+        sessionSeq: this.store.getLatestSessionSeq(session.sessionId),
       });
       if (clientActionId !== undefined) {
         this.store.saveClientAction(clientActionId, "session.cancel", res);
@@ -1743,7 +1785,7 @@ export class SessionManager {
     }
 
     // Cancel any pending Runtime Requests so the suspended Harness unblocks cleanly
-    this.cancelPendingRuntimeRequests(session.sessionId, "turn_cancelled");
+    this.cancelPendingRuntimeRequests(session.sessionId, cancelReason);
 
     const adapter = this.adapters.get(session.harnessId);
     if (adapter !== undefined && session.harnessSessionId !== undefined) {
@@ -1761,6 +1803,56 @@ export class SessionManager {
       this.store.saveClientAction(clientActionId, "session.cancel", res);
     }
     return res;
+  }
+
+  /**
+   * Immediately interrupts ALL active `origin: "mind"` Coding Sessions on this Machine
+   * (active turns, queued turns, and pending Runtime Requests) while STRICTLY preserving
+   * human (`origin !== "mind"`) active sessions (ADR-0005 / #53 Panic Stop).
+   */
+  async interruptMindActiveSessions(reason: string): Promise<{
+    readonly interruptedSessionIds: string[];
+    readonly skippedHumanSessionIds: string[];
+  }> {
+    const sessions = this.store.listSessions();
+    const interruptedSessionIds: string[] = [];
+    const skippedHumanSessionIds: string[] = [];
+
+    const cancelPromises: Array<Promise<void>> = [];
+
+    for (const session of sessions) {
+      const isActive =
+        session.activeTurnId !== undefined ||
+        session.status === "running" ||
+        session.status === "awaiting_approval" ||
+        session.queuedTurnCount > 0 ||
+        session.pendingRuntimeRequestCount > 0 ||
+        this.activeDrafts.has(session.sessionId);
+
+      if (!isActive) {
+        continue;
+      }
+
+      if (session.origin !== "mind") {
+        skippedHumanSessionIds.push(session.sessionId);
+        continue;
+      }
+
+      interruptedSessionIds.push(session.sessionId);
+      cancelPromises.push(
+        this.cancelSession({
+          sessionId: session.sessionId,
+          force: true,
+          reason,
+        }).then(
+          () => undefined,
+          () => undefined,
+        ),
+      );
+    }
+
+    await Promise.allSettled(cancelPromises);
+    return { interruptedSessionIds, skippedHumanSessionIds };
   }
 
   async updateSessionStrategy(

@@ -54,6 +54,8 @@ export const MACHINE_EVENT_TYPES = [
   "worktree.removed",
   "machine.status_changed",
   "machine.policy.updated",
+  "panic.triggered",
+  "panic.cleared",
   "harness.catalog.updated",
   "session.created",
   "session.updated",
@@ -96,6 +98,9 @@ export const machineStateSchema = z.object({
   mindMaxRuntimeMode: runtimeModeSchema,
   effectiveMindMaxRuntimeMode: runtimeModeSchema.optional(),
   allowRemoteTerminal: z.boolean(),
+  panicLocked: z.boolean().optional(),
+  panicReason: nonEmptyString.optional(),
+  panicTriggeredAt: isoTimestamp.optional(),
   startedAt: isoTimestamp,
   version: nonEmptyString.optional(),
 });
@@ -247,6 +252,7 @@ export const machineConfigViewSchema = z.object({
   mindMaxRuntimeMode: runtimeModeSchema,
   effectiveMindMaxRuntimeMode: runtimeModeSchema.optional(),
   allowRemoteTerminal: z.boolean(),
+  panicLocked: z.boolean().optional(),
   harnesses: z.array(harnessConfigRecordSchema).optional(),
 });
 export type MachineConfigView = z.infer<typeof machineConfigViewSchema>;

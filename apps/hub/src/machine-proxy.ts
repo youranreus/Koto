@@ -241,8 +241,16 @@ export class MachineProxyRouter {
     readonly method: string;
     readonly params?: JsonObject;
     readonly clientActionId?: string;
+    readonly timeoutMs?: number;
   }): Promise<JsonValue | undefined> {
-    const { store, machineId, method, params, clientActionId } = options;
+    const {
+      store,
+      machineId,
+      method,
+      params,
+      clientActionId,
+      timeoutMs: customTimeoutMs,
+    } = options;
 
     // Defense-in-depth: strictly local-loopback methods are forbidden over Hub remote proxy (ADR-0005 / ADR-0009)
     if (isForbiddenRemoteRpcMethod(method)) {
@@ -325,9 +333,9 @@ export class MachineProxyRouter {
       );
     }
 
-    const timeoutMs = isWorktreeProxyMethod(method, params)
-      ? this.worktreeTimeoutMs
-      : this.defaultTimeoutMs;
+    const timeoutMs =
+      customTimeoutMs ??
+      (isWorktreeProxyMethod(method, params) ? this.worktreeTimeoutMs : this.defaultTimeoutMs);
 
     return await new Promise<JsonValue | undefined>((resolve, reject) => {
       let settled = false;

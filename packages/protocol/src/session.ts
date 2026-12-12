@@ -607,6 +607,8 @@ export type SessionPromptResult = z.infer<typeof sessionPromptResultSchema>;
 export const sessionCancelParamsSchema = z.object({
   sessionId: nonEmptyString,
   turnId: nonEmptyString.optional(),
+  force: z.boolean().optional(),
+  reason: nonEmptyString.optional(),
   mindDispatch: mindDispatchMetadataSchema.optional(),
 });
 export type SessionCancelParams = z.infer<typeof sessionCancelParamsSchema>;

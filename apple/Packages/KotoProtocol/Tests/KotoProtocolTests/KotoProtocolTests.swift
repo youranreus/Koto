@@ -53,6 +53,15 @@ private struct GoldenVectorsFile: Decodable {
         let mindCodingSession: KotoJSONValue
     }
 
+    struct PanicVectors: Decodable {
+        let triggerParams: KotoJSONValue
+        let triggerResult: KotoJSONValue
+        let statusResult: KotoJSONValue
+        let clearResult: KotoJSONValue
+        let triggeredPayload: KotoJSONValue
+        let clearedPayload: KotoJSONValue
+    }
+
     let frames: [FrameVector]
     let errors: [ErrorVector]
     let unknownEnumVectors: [UnknownEnumVector]
@@ -61,6 +70,7 @@ private struct GoldenVectorsFile: Decodable {
     let sessionSnapshots: [SessionSnapshotVector]
     let sessionRichEvents: SessionRichEventsVectors
     let dispatchVectors: DispatchVectors
+    let panicVectors: PanicVectors
 }
 
 private func findFixtureURL(startingAt filePath: String) throws -> URL {
@@ -1069,5 +1079,61 @@ private func reencodeAsJSONValue<T: Encodable>(_ value: T) throws -> KotoJSONVal
     #expect(try decoder.decode(KotoRpcActorKind.self, from: Data("\"system\"".utf8)) == .unknown("system"))
     #expect(try decoder.decode(KotoAuditSide.self, from: Data("\"client\"".utf8)) == .unknown("client"))
     #expect(try decoder.decode(KotoAuditOutcome.self, from: Data("\"throttled\"".utf8)) == .unknown("throttled"))
-    #expect(try decoder.decode(KotoAuditEventType.self, from: Data("\"panic.triggered\"".utf8)) == .unknown("panic.triggered"))
+    #expect(try decoder.decode(KotoAuditEventType.self, from: Data("\"panic.triggered\"".utf8)) == .panicTriggered)
+    #expect(try decoder.decode(KotoAuditEventType.self, from: Data("\"panic.future_event\"".utf8)) == .unknown("panic.future_event"))
+}
+
+@Test func goldenVectorPanicStopContractsRoundTripLosslessly() throws {
+    let vectors = try loadGoldenVectors()
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
+
+    let triggerParams = try decoder.decode(
+        KotoPanicTriggerParams.self,
+        from: try encoder.encode(vectors.panicVectors.triggerParams)
+    )
+    #expect(try reencodeAsJSONValue(triggerParams) == vectors.panicVectors.triggerParams)
+    #expect(triggerParams.scope == .global)
+    #expect(triggerParams.source == .hubRpc)
+
+    let triggerResult = try decoder.decode(
+        KotoPanicTriggerResult.self,
+        from: try encoder.encode(vectors.panicVectors.triggerResult)
+    )
+    #expect(try reencodeAsJSONValue(triggerResult) == vectors.panicVectors.triggerResult)
+    #expect(triggerResult.panic.active == true)
+    #expect(triggerResult.cancelledProposalIds == ["prop-golden-01"])
+    #expect(triggerResult.interruptedSessionIds == ["sess-mind-golden-01"])
+    #expect(triggerResult.machineResults.first?.skippedHumanSessionIds == ["sess-human-golden-01"])
+
+    let statusResult = try decoder.decode(
+        KotoPanicStatusResult.self,
+        from: try encoder.encode(vectors.panicVectors.statusResult)
+    )
+    #expect(try reencodeAsJSONValue(statusResult) == vectors.panicVectors.statusResult)
+    #expect(statusResult.global.active == true)
+    #expect(statusResult.machines.first?.source == .machineCli)
+
+    let clearResult = try decoder.decode(
+        KotoPanicClearResult.self,
+        from: try encoder.encode(vectors.panicVectors.clearResult)
+    )
+    #expect(try reencodeAsJSONValue(clearResult) == vectors.panicVectors.clearResult)
+    #expect(clearResult.panic.active == false)
+    #expect(clearResult.panic.clearedBy == "client-mac-01")
+
+    let triggeredPayload = try decoder.decode(
+        KotoPanicTriggeredPayload.self,
+        from: try encoder.encode(vectors.panicVectors.triggeredPayload)
+    )
+    #expect(try reencodeAsJSONValue(triggeredPayload) == vectors.panicVectors.triggeredPayload)
+
+    let clearedPayload = try decoder.decode(
+        KotoPanicClearedPayload.self,
+        from: try encoder.encode(vectors.panicVectors.clearedPayload)
+    )
+    #expect(try reencodeAsJSONValue(clearedPayload) == vectors.panicVectors.clearedPayload)
+
+    #expect(try decoder.decode(KotoPanicScope.self, from: Data("\"project\"".utf8)) == .unknown("project"))
+    #expect(try decoder.decode(KotoPanicSource.self, from: Data("\"hardware_button\"".utf8)) == .unknown("hardware_button"))
 }

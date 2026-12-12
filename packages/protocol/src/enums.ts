@@ -71,6 +71,7 @@ export const mindDispatchMetadataSchema = z.object({
   actor: z.literal("mind"),
   mode: dispatchAuthorizationModeSchema,
   sourceMindSessionId: z.string().min(1),
+  sourceMindTurnId: z.string().min(1).optional(),
   sourceDispatchProposalId: z.string().min(1).optional(),
   approvedByDeviceId: z.string().min(1).optional(),
   approvedAt: z.iso.datetime().optional(),

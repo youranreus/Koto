@@ -72,6 +72,9 @@ import {
   mindSettingsGetParamsSchema,
   mindSettingsUpdateParamsSchema,
   PROTOCOL_VERSION,
+  panicClearParamsSchema,
+  panicStatusParamsSchema,
+  panicTriggerParamsSchema,
   projectPolicyUpdateParamsSchema,
   type ReqFrame,
   type ResFrame,
@@ -459,6 +462,7 @@ export class HubDaemon {
       }
     }
 
+    const globalPanic = store.getGlobalPanicLock();
     return hubStateSchema.parse({
       hubId: store.getHubId(),
       status: this.computeEffectiveStatus(),
@@ -467,6 +471,15 @@ export class HubDaemon {
       protocolVersion: PROTOCOL_VERSION,
       connectedMachineCount,
       connectedClientCount,
+      ...(globalPanic.active
+        ? {
+            panicActive: true,
+            ...(globalPanic.reason !== undefined ? { panicReason: globalPanic.reason } : {}),
+            ...(globalPanic.triggeredAt !== undefined
+              ? { panicTriggeredAt: globalPanic.triggeredAt }
+              : {}),
+          }
+        : {}),
       startedAt: this.startedAt ?? new Date(this.now()).toISOString(),
       version: this.config.version,
     });
@@ -584,6 +597,18 @@ export class HubDaemon {
           : {}),
         onBroadcastEvent: (frame, machineId) => {
           void this.broadcastEvent(frame, machineId);
+        },
+        onHubPanicStateChanged: () => {
+          if (this.store === null || this.status === "offline") {
+            return;
+          }
+          try {
+            this.publishEvent("hub.status_changed", {
+              hub: this.getHubState() as unknown as JsonObject,
+            });
+          } catch {
+            // Non-fatal during shutdown
+          }
         },
       });
       this.dispatchEngine.start();
@@ -1704,6 +1729,17 @@ export class HubDaemon {
         for (const ev of outcome.broadcastEvents) {
           void this.broadcastEvent(ev, device.deviceId);
         }
+        if (this.dispatchEngine !== null) {
+          if (params.machine.panicLocked === true) {
+            await this.dispatchEngine.reconcileMachinePanicState(params.machine);
+          } else {
+            const engine = this.dispatchEngine;
+            const machineSnapshot = params.machine;
+            setImmediate(() => {
+              void engine.reconcileMachinePanicState(machineSnapshot);
+            });
+          }
+        }
         return outcome.result as unknown as JsonObject;
       }
 
@@ -1743,6 +1779,16 @@ export class HubDaemon {
         }
         for (const ev of outcome.broadcastEvents) {
           void this.broadcastEvent(ev, device.deviceId);
+        }
+        if (
+          this.dispatchEngine !== null &&
+          latestMachine !== undefined &&
+          (params.machine !== undefined ||
+            params.events.some(
+              (ev) => ev.event === "panic.triggered" || ev.event === "panic.cleared",
+            ))
+        ) {
+          await this.dispatchEngine.reconcileMachinePanicState(latestMachine);
         }
         return outcome.result as unknown as JsonObject;
       }
@@ -2201,6 +2247,67 @@ export class HubDaemon {
         );
       }
 
+      // ---- Level 2 Emergency Kill Switch: Global & Machine Panic Stop (client-only, #53) ----
+      case "panic.trigger": {
+        assertDeviceRole(device, "client", req.method);
+        if (typeof req.clientActionId !== "string" || req.clientActionId.trim().length === 0) {
+          throw new KotoTransportError(
+            createKotoError(
+              "invalid_request",
+              'RPC method "panic.trigger" requires a non-empty clientActionId',
+              false,
+              { method: req.method },
+            ),
+          );
+        }
+        const params = parseRpcParams(panicTriggerParamsSchema, req.params, req.method);
+        const engine = this.getDispatchEngine();
+        const actionId = req.clientActionId;
+        return await this.executeWithClientActionIdempotency(
+          device.deviceId,
+          req,
+          async () =>
+            (await engine.triggerPanicStop(
+              params,
+              device.deviceId,
+              actionId,
+            )) as unknown as JsonObject,
+        );
+      }
+
+      case "panic.status": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(panicStatusParamsSchema, req.params, req.method);
+        return this.getDispatchEngine().getPanicStatus(params) as unknown as JsonObject;
+      }
+
+      case "panic.clear": {
+        assertDeviceRole(device, "client", req.method);
+        if (typeof req.clientActionId !== "string" || req.clientActionId.trim().length === 0) {
+          throw new KotoTransportError(
+            createKotoError(
+              "invalid_request",
+              'RPC method "panic.clear" requires a non-empty clientActionId',
+              false,
+              { method: req.method },
+            ),
+          );
+        }
+        const params = parseRpcParams(panicClearParamsSchema, req.params, req.method);
+        const engine = this.getDispatchEngine();
+        const actionId = req.clientActionId;
+        return await this.executeWithClientActionIdempotency(
+          device.deviceId,
+          req,
+          async () =>
+            (await engine.clearPanicStop(
+              params,
+              device.deviceId,
+              actionId,
+            )) as unknown as JsonObject,
+        );
+      }
+
       default: {
         // Explicit remote-forbidden check before transparent proxy (e.g., machine.config.update)
         if (device.role === "client" && isForbiddenRemoteRpcMethod(req.method)) {
@@ -2234,13 +2341,39 @@ export class HubDaemon {
             this.store,
             req.params,
           );
-          return await this.proxyRouter.forwardRpc({
+          const proxiedResult = await this.proxyRouter.forwardRpc({
             store: this.store,
             machineId,
             method: req.method,
             params: forwardedParams,
             ...(req.clientActionId !== undefined ? { clientActionId: req.clientActionId } : {}),
           });
+          if (
+            req.method === "session.cancel" &&
+            forwardedParams !== undefined &&
+            forwardedParams.force === true
+          ) {
+            const sessionId =
+              typeof forwardedParams.sessionId === "string" ? forwardedParams.sessionId : undefined;
+            const reason =
+              typeof forwardedParams.reason === "string"
+                ? forwardedParams.reason
+                : "single_session_force_interrupt";
+            this.auditLogger?.append({
+              eventType: "panic.session_interrupted",
+              outcome: "cancelled",
+              machineId,
+              ...(sessionId !== undefined ? { sessionId } : {}),
+              actor: "user",
+              deviceId: device.deviceId,
+              ...(req.clientActionId !== undefined ? { clientActionId: req.clientActionId } : {}),
+              method: "session.cancel",
+              reason,
+              details: { force: true },
+              nowMs: this.now(),
+            });
+          }
+          return proxiedResult;
         }
 
         if (this.options.customRpcHandler !== undefined) {

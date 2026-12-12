@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   AUDIT_GENESIS_HASH,
+  AUTO_DISPATCH_MAX_PER_MIND_TURN,
+  auditEventTypeSchema,
   auditLogEntrySchema,
   authorizationLevelRank,
   buildProtocolJsonSchema,
@@ -36,6 +38,14 @@ import {
   minAuthorizationLevel,
   mindDispatchMetadataSchema,
   minRuntimeMode,
+  panicClearedPayloadSchema,
+  panicClearParamsSchema,
+  panicClearResultSchema,
+  panicLockStateSchema,
+  panicStatusResultSchema,
+  panicTriggeredPayloadSchema,
+  panicTriggerParamsSchema,
+  panicTriggerResultSchema,
   projectPolicyUpdateParamsSchema,
   projectPolicyUpdateResultSchema,
   runtimeModeRank,
@@ -472,5 +482,81 @@ describe("Mind cross-machine dispatch authorization & Dispatch Proposal protocol
     const expected = createHash("sha256").update(stableJsonForHash(entryA), "utf8").digest("hex");
     expect(computeAuditEntryHash(entryA)).toBe(expected);
     expect(computeAuditEntryHash(entryB)).toBe(expected);
+  });
+
+  it("validates Panic Stop golden vectors, constants, and Hub/Machine panic event types (#53)", () => {
+    expect(AUTO_DISPATCH_MAX_PER_MIND_TURN).toBe(3);
+    expect(DISPATCH_EVENT_TYPES).toContain("panic.triggered");
+    expect(DISPATCH_EVENT_TYPES).toContain("panic.cleared");
+    expect(HUB_EVENT_TYPES).toContain("panic.triggered");
+    expect(HUB_EVENT_TYPES).toContain("panic.cleared");
+    expect(MACHINE_EVENT_TYPES).toContain("panic.triggered");
+    expect(MACHINE_EVENT_TYPES).toContain("panic.cleared");
+    expect(auditEventTypeSchema.parse("panic.triggered")).toBe("panic.triggered");
+    expect(auditEventTypeSchema.parse("panic.cleared")).toBe("panic.cleared");
+    expect(auditEventTypeSchema.parse("panic.session_interrupted")).toBe(
+      "panic.session_interrupted",
+    );
+    expect(auditEventTypeSchema.parse("dispatch.guardrail.downgraded")).toBe(
+      "dispatch.guardrail.downgraded",
+    );
+    expect(auditEventTypeSchema.parse("dispatch.proposal.cancelled")).toBe(
+      "dispatch.proposal.cancelled",
+    );
+
+    const parsedMeta = mindDispatchMetadataSchema.parse({
+      actor: "mind",
+      mode: "auto_dispatch",
+      sourceMindSessionId: "mind-s1",
+      sourceMindTurnId: "mind-turn-1",
+    });
+    expect(parsedMeta.sourceMindTurnId).toBe("mind-turn-1");
+
+    const vectorsPath = resolve(srcDir, "../fixtures/golden-vectors.json");
+    const vectors = JSON.parse(readFileSync(vectorsPath, "utf8")) as {
+      panicVectors?: {
+        triggerParams: unknown;
+        triggerResult: unknown;
+        statusResult: unknown;
+        clearResult: unknown;
+        triggeredPayload: unknown;
+        clearedPayload: unknown;
+      };
+    };
+    expect(vectors.panicVectors).toBeDefined();
+    if (!vectors.panicVectors) {
+      throw new Error("Missing panicVectors in golden-vectors.json");
+    }
+
+    expect(
+      JSON.parse(
+        JSON.stringify(panicTriggerParamsSchema.parse(vectors.panicVectors.triggerParams)),
+      ),
+    ).toEqual(vectors.panicVectors.triggerParams);
+    expect(
+      JSON.parse(
+        JSON.stringify(panicTriggerResultSchema.parse(vectors.panicVectors.triggerResult)),
+      ),
+    ).toEqual(vectors.panicVectors.triggerResult);
+    expect(
+      JSON.parse(JSON.stringify(panicStatusResultSchema.parse(vectors.panicVectors.statusResult))),
+    ).toEqual(vectors.panicVectors.statusResult);
+    expect(
+      JSON.parse(JSON.stringify(panicClearResultSchema.parse(vectors.panicVectors.clearResult))),
+    ).toEqual(vectors.panicVectors.clearResult);
+    expect(
+      JSON.parse(
+        JSON.stringify(panicTriggeredPayloadSchema.parse(vectors.panicVectors.triggeredPayload)),
+      ),
+    ).toEqual(vectors.panicVectors.triggeredPayload);
+    expect(
+      JSON.parse(
+        JSON.stringify(panicClearedPayloadSchema.parse(vectors.panicVectors.clearedPayload)),
+      ),
+    ).toEqual(vectors.panicVectors.clearedPayload);
+    expect(panicLockStateSchema.parse({ active: false, scope: "global" }).active).toBe(false);
+    expect(panicClearParamsSchema.parse({ scope: "machine", machineId: "mac-1" }).scope).toBe(
+      "machine",
+    );
   });
 });

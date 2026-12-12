@@ -1,0 +1,1317 @@
+import { execFileSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type AuditLogEntry,
+  type AuthorizationLevel,
+  auditLogEntrySchema,
+  type EventFrame,
+  type HarnessId,
+  panicClearResultSchema,
+  panicStatusResultSchema,
+  panicTriggerResultSchema,
+  projectPolicyUpdateResultSchema,
+  projectRegisterResultSchema,
+  sessionCancelResultSchema,
+  sessionCreateResultSchema,
+} from "@koto/protocol";
+import { LocalLoopbackAdapter, type StreamMux, WssOutboundAdapter } from "@koto/transport";
+import { afterEach, describe, expect, it } from "vitest";
+import { runMachineCli } from "../../../machine/src/cli.ts";
+import { MachineDaemon } from "../../../machine/src/daemon.ts";
+import type {
+  HarnessAdapter,
+  HarnessCreateSessionInput,
+  HarnessPromptCallbacks,
+  HarnessResumeSessionInput,
+} from "../../../machine/src/harness/adapter.ts";
+import { enrollMachineWithHub } from "../../../machine/src/hub-credentials.ts";
+import { verifyAuditLogFile } from "../audit-logger.ts";
+import { HubDaemon } from "../daemon.ts";
+
+function initTempGitRepo(dir: string): void {
+  mkdirSync(dir, { recursive: true });
+  execFileSync("git", ["init", "-b", "main"], { cwd: dir, stdio: "ignore" });
+  execFileSync("git", ["config", "user.email", "koto@example.com"], { cwd: dir, stdio: "ignore" });
+  execFileSync("git", ["config", "user.name", "Koto Test"], { cwd: dir, stdio: "ignore" });
+  writeFileSync(join(dir, "README.md"), "# Koto Auto-Dispatch & Panic E2E\n", "utf8");
+  execFileSync("git", ["add", "."], { cwd: dir, stdio: "ignore" });
+  execFileSync("git", ["commit", "-m", "initial commit"], { cwd: dir, stdio: "ignore" });
+}
+
+interface ControlledRun {
+  readonly sessionId: string;
+  readonly resolve: (stopReason?: string) => void;
+}
+
+function createControllableStubAdapter(harnessId: HarnessId): {
+  readonly adapter: HarnessAdapter;
+  readonly activeRuns: Map<string, ControlledRun>;
+  readonly cancelledSessionIds: string[];
+} {
+  const loaded = new Set<string>();
+  const activeRuns = new Map<string, ControlledRun>();
+  const cancelledSessionIds: string[] = [];
+
+  const adapter: HarnessAdapter = {
+    harnessId,
+    getDefaultCapabilities: () => ({
+      resumeSession: true,
+      loadSession: false,
+      listSessions: false,
+      cancelTurn: true,
+      steerTurn: false,
+      requestPermission: false,
+      thinkingStream: false,
+      planStream: false,
+      diffStream: false,
+      imageInput: false,
+      embeddedContext: false,
+      rewindCheckpoint: false,
+    }),
+    async createSession(input: HarnessCreateSessionInput) {
+      loaded.add(input.sessionId);
+      return {
+        harnessId,
+        harnessSessionId: `hs-${harnessId}-${input.sessionId}`,
+        capabilities: this.getDefaultCapabilities(),
+      };
+    },
+    async resumeSession(input: HarnessResumeSessionInput) {
+      loaded.add(input.sessionId);
+      return {
+        harnessId,
+        harnessSessionId: input.harnessSessionId,
+        capabilities: this.getDefaultCapabilities(),
+      };
+    },
+    async prompt(input, callbacks: HarnessPromptCallbacks) {
+      if (input.prompt.includes("[HOLD]")) {
+        callbacks.onTextDelta("running...");
+        return await new Promise<{ stopReason: string }>((resolvePromise) => {
+          activeRuns.set(input.sessionId, {
+            sessionId: input.sessionId,
+            resolve: (stopReason = "end_turn") => {
+              activeRuns.delete(input.sessionId);
+              resolvePromise({ stopReason });
+            },
+          });
+        });
+      }
+      callbacks.onTextDelta(`completed:${input.prompt}`);
+      return { stopReason: "end_turn" };
+    },
+    async cancel(sessionId: string) {
+      cancelledSessionIds.push(sessionId);
+      const running = activeRuns.get(sessionId);
+      if (running !== undefined) {
+        running.resolve("cancelled");
+      }
+    },
+    async unloadSession(sessionId: string) {
+      loaded.delete(sessionId);
+    },
+    isSessionLoaded(sessionId: string) {
+      return loaded.has(sessionId);
+    },
+    async dispose() {
+      for (const running of activeRuns.values()) {
+        running.resolve("cancelled");
+      }
+      activeRuns.clear();
+      loaded.clear();
+    },
+  };
+
+  return { adapter, activeRuns, cancelledSessionIds };
+}
+
+async function waitFor<T>(
+  predicate: () => T | null | undefined | false,
+  timeoutMs = 6_000,
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const val = predicate();
+    if (val) {
+      return val;
+    }
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  throw new Error("Timed out waiting for condition");
+}
+
+function readAllAuditEntries(auditDir: string): AuditLogEntry[] {
+  if (!existsSync(auditDir)) {
+    return [];
+  }
+  const files = readdirSync(auditDir)
+    .filter((f) => f.endsWith(".jsonl"))
+    .sort();
+  const entries: AuditLogEntry[] = [];
+  for (const file of files) {
+    const fullPath = join(auditDir, file);
+    const verified = verifyAuditLogFile(fullPath);
+    expect(verified.valid, `Audit hash chain invalid in ${file}: ${verified.error ?? ""}`).toBe(
+      true,
+    );
+    for (const rawLine of readFileSync(fullPath, "utf8").split("\n")) {
+      const trimmed = rawLine.trim();
+      if (trimmed.length === 0) {
+        continue;
+      }
+      entries.push(auditLogEntrySchema.parse(JSON.parse(trimmed)));
+    }
+  }
+  return entries;
+}
+
+interface McpCallResponse {
+  readonly result?: {
+    readonly isError?: boolean;
+    readonly structuredContent?: Record<string, unknown>;
+  };
+}
+
+function getStructured<T>(res: McpCallResponse): T {
+  return res.result?.structuredContent as T;
+}
+
+function createBufferIo() {
+  let stdout = "";
+  let stderr = "";
+  return {
+    io: {
+      stdout: {
+        write(chunk: string) {
+          stdout += chunk;
+          return true;
+        },
+      },
+      stderr: {
+        write(chunk: string) {
+          stderr += chunk;
+          return true;
+        },
+      },
+      env: {},
+    },
+    getStdout: () => stdout,
+    getStderr: () => stderr,
+  };
+}
+
+describe("End-to-end auto-dispatch 4 forced guardrails, non-recursive completion, two-level Panic Stop, and offline CLI convergence (#53)", () => {
+  const cleanups: Array<() => Promise<void> | void> = [];
+
+  afterEach(async () => {
+    while (cleanups.length > 0) {
+      const fn = cleanups.pop();
+      if (fn !== undefined) {
+        await fn();
+      }
+    }
+  });
+
+  async function spawnEnrolledMachine(options: {
+    readonly hub: HubDaemon;
+    readonly root: string;
+    readonly label: string;
+    readonly localCeiling: AuthorizationLevel;
+    readonly allowMainWorkspaceDispatch?: boolean;
+  }) {
+    const machineBaseDir = join(options.root, `machine-${options.label}`);
+    const repoDir = join(options.root, `repo-${options.label}`);
+    initTempGitRepo(repoDir);
+
+    mkdirSync(join(machineBaseDir, "userdata"), { recursive: true, mode: 0o700 });
+    writeFileSync(
+      join(machineBaseDir, "userdata", "config.json"),
+      JSON.stringify(
+        {
+          name: `Machine ${options.label}`,
+          localCeiling: options.localCeiling,
+          maxRuntimeMode: "full-access",
+          mindMaxRuntimeMode: "auto-accept-edits",
+          allowRemoteTerminal: false,
+          loopbackPort: 0,
+        },
+        null,
+        2,
+      ),
+      { mode: 0o600 },
+    );
+
+    const issued = options.hub.issueLocalEnrollCode({ role: "machine", label: options.label });
+    const enrolled = await enrollMachineWithHub({
+      enrollUri: issued.enrollUri,
+      baseDir: machineBaseDir,
+      deviceName: `Machine ${options.label}`,
+    });
+
+    const codex = createControllableStubAdapter("codex");
+    const claude = createControllableStubAdapter("claude");
+    const startDaemon = async () => {
+      const daemon = new MachineDaemon({
+        baseDir: machineBaseDir,
+        port: 0,
+        autoConnectHub: true,
+        autoProbeHarnessesOnStart: false,
+        harnessAdapters: new Map<HarnessId, HarnessAdapter>([
+          ["codex", codex.adapter],
+          ["claude", claude.adapter],
+        ]),
+        hubBackoff: {
+          initialDelayMs: 30,
+          maxDelayMs: 120,
+          multiplier: 1.5,
+          jitterRatio: 0,
+        },
+      });
+      const discovery = await daemon.start();
+      return { daemon, discovery };
+    };
+
+    const { daemon, discovery } = await startDaemon();
+    let activeDaemon: MachineDaemon | null = daemon;
+    cleanups.push(async () => {
+      if (activeDaemon !== null) {
+        await activeDaemon.shutdown({ drainTimeoutMs: 1_500 });
+        activeDaemon = null;
+      }
+    });
+    await daemon.getHubSyncClient()?.waitForSynced(5_000);
+
+    // Register Project over local loopback
+    const localAdapter = new LocalLoopbackAdapter({
+      url: discovery.wsUrl,
+      token: discovery.loopbackToken,
+      handshake: { role: "client", capabilities: ["stream-mux"] },
+    });
+    const localConn = await localAdapter.connect();
+    const localMux = localConn.createStreamMux({ heartbeat: { enabled: false } });
+    const reg = projectRegisterResultSchema.parse(
+      await localMux.request(
+        "project.register",
+        {
+          rootPath: repoDir,
+          name: `Project ${options.label}`,
+          ...(options.allowMainWorkspaceDispatch !== undefined
+            ? { allowMainWorkspaceDispatch: options.allowMainWorkspaceDispatch }
+            : {}),
+        },
+        { clientActionId: `act-reg-${options.label}` },
+      ),
+    );
+    localMux.close();
+    localConn.close();
+
+    await waitFor(() => options.hub.getStore().getProject(reg.project.projectId));
+
+    return {
+      machineId: enrolled.machineId,
+      machineBaseDir,
+      repoDir,
+      projectId: reg.project.projectId,
+      codex,
+      claude,
+      getDaemon: () => activeDaemon,
+      stopDaemon: async () => {
+        if (activeDaemon !== null) {
+          await activeDaemon.shutdown({ drainTimeoutMs: 1_500 });
+          activeDaemon = null;
+        }
+      },
+      restartDaemon: async () => {
+        if (activeDaemon !== null) {
+          await activeDaemon.shutdown({ drainTimeoutMs: 1_500 });
+          activeDaemon = null;
+        }
+        const next = await startDaemon();
+        activeDaemon = next.daemon;
+        return next;
+      },
+    };
+  }
+
+  async function startHub(root: string, port = 0) {
+    const hubDataDir = join(root, "hub-data");
+    const hub = new HubDaemon({
+      dataDir: hubDataDir,
+      host: "127.0.0.1",
+      port,
+      hermesEnabled: false,
+      internalLoopbackPort: 0,
+      dispatchProposalTtlMs: 900_000,
+    });
+    const info = await hub.start();
+    let stopped = false;
+    cleanups.push(async () => {
+      if (!stopped) {
+        await hub.shutdown({ drainTimeoutMs: 1_500 });
+        stopped = true;
+      }
+    });
+
+    const loopback = hub.getInternalLoopbackInfo();
+    expect(loopback).not.toBeNull();
+    if (loopback === null) {
+      throw new Error("Missing Hub internal loopback info");
+    }
+
+    const mcpCall = async (
+      method: string,
+      params?: Record<string, unknown>,
+    ): Promise<McpCallResponse> => {
+      const res = await fetch(loopback.mcpUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${loopback.authToken}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: Math.floor(Math.random() * 1_000_000),
+          method,
+          ...(params !== undefined ? { params } : {}),
+        }),
+      });
+      expect(res.status).toBe(200);
+      return (await res.json()) as McpCallResponse;
+    };
+
+    const getSituation = async () => {
+      const res = await fetch(loopback.contextUrl, {
+        headers: { authorization: `Bearer ${loopback.authToken}` },
+      });
+      expect(res.status).toBe(200);
+      return (await res.json()) as {
+        panic: { globalActive: boolean; globalReason?: string; lockedMachineIds: string[] };
+        dispatchProposals: { pendingCount: number };
+      };
+    };
+
+    const connectClient = async (name: string) => {
+      const issued = hub.issueLocalEnrollCode({ role: "client", label: name });
+      const enrollRes = await fetch(`${info.httpUrl}/api/v1/enroll`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          code: issued.code,
+          role: "client",
+          deviceName: name,
+          platform: "darwin",
+          arch: "arm64",
+        }),
+      });
+      expect(enrollRes.status).toBe(200);
+      const enrolled = (await enrollRes.json()) as {
+        deviceId: string;
+        credential: string;
+        wsUrl: string;
+      };
+
+      const adapter = new WssOutboundAdapter({
+        url: enrolled.wsUrl,
+        allowInsecureLoopbackWs: true,
+        role: "client",
+        deviceId: enrolled.deviceId,
+        token: enrolled.credential,
+        capabilities: ["stream-mux", "hub-events"],
+        autoReconnect: false,
+      });
+      const events: EventFrame[] = [];
+      let muxRef: StreamMux | null = null;
+      const connected = new Promise<StreamMux>((resolveConnect, rejectConnect) => {
+        adapter.onConnect((conn) => {
+          const mux = conn.createStreamMux({ heartbeat: { enabled: false } });
+          muxRef = mux;
+          mux.onEvent((frame) => {
+            events.push(frame);
+          });
+          resolveConnect(mux);
+        });
+        adapter.onStateChange((state, err) => {
+          if (state === "closed" && muxRef === null) {
+            rejectConnect(err ?? new Error("Client failed to connect"));
+          }
+        });
+      });
+      adapter.start();
+      const mux = await connected;
+      await mux.subscribe({
+        id: `sub-events-${name}`,
+        channel: "events",
+        epochId: hub.getStore().getEpochId(),
+        afterSeq: hub.getStore().getLatestSeq(),
+      });
+      cleanups.push(async () => {
+        mux.close();
+        await adapter.close();
+      });
+      return { deviceId: enrolled.deviceId, mux, events };
+    };
+
+    return {
+      hub,
+      info,
+      hubDataDir,
+      mcpCall,
+      getSituation,
+      connectClient,
+      stop: async () => {
+        if (!stopped) {
+          await hub.shutdown({ drainTimeoutMs: 1_500 });
+          stopped = true;
+        }
+      },
+    };
+  }
+
+  it("enforces all 4 auto-dispatch forced guardrails end-to-end: Worktree preferred, no human session auto-interrupt, per-turn <= 3 cap, non-recursive remote completion, and offline immediate rejection", async () => {
+    const root = mkdtempSync(join(tmpdir(), "koto-auto-dispatch-4guardrails-"));
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+
+    const hubCtx = await startHub(root);
+    const machine = await spawnEnrolledMachine({
+      hub: hubCtx.hub,
+      root,
+      label: "alpha",
+      localCeiling: "auto-dispatch",
+      allowMainWorkspaceDispatch: false,
+    });
+    const client = await hubCtx.connectClient("KotoMac");
+
+    // ---- Guardrail #1: Managed Worktree preferred (main workspace downgrades to Dispatch Proposal) ----
+    const mainCreateRes = await hubCtx.mcpCall("tools/call", {
+      name: "create_coding_session",
+      arguments: {
+        projectId: machine.projectId,
+        harnessId: "codex",
+        prompt: "Write directly to main without permission",
+        sourceMindSessionId: "mind-g1",
+        sourceMindTurnId: "mind-turn-g1",
+      },
+    });
+    expect(mainCreateRes.result?.isError).toBe(false);
+    const mainCreateBody = getStructured<{
+      status: string;
+      proposalId: string;
+      proposal: { status: string; reason: string };
+    }>(mainCreateRes);
+    expect(mainCreateBody.status).toBe("pending_approval");
+    expect(mainCreateBody.proposal.status).toBe("pending");
+    expect(mainCreateBody.proposal.reason).toBe("guardrail_main_workspace_requires_approval");
+
+    // Auto-dispatch create_coding_session WITH managed Git Worktree SUCCEEDS directly without approval!
+    const wtCreateRes = await hubCtx.mcpCall("tools/call", {
+      name: "create_coding_session",
+      arguments: {
+        projectId: machine.projectId,
+        harnessId: "codex",
+        title: "Auto Worktree Fix",
+        prompt: "Implement feature inside managed worktree",
+        createWorktree: { branch: "koto/auto-wt-1" },
+        sourceMindSessionId: "mind-g1",
+        sourceMindTurnId: "mind-turn-g1",
+      },
+    });
+    expect(wtCreateRes.result?.isError).toBe(false);
+    const wtCreateBody = getStructured<{
+      status: string;
+      session: { sessionId: string; worktreeId?: string; origin: string };
+      turn?: { turnId: string };
+    }>(wtCreateRes);
+    expect(wtCreateBody.status).toBe("dispatched");
+    expect(wtCreateBody.session.origin).toBe("mind");
+    expect(wtCreateBody.session.worktreeId).toBeDefined();
+    const mindSessionId = wtCreateBody.session.sessionId;
+
+    // Wait for remote Coding Session turn to complete & sync back to Hub — verify NON-RECURSIVE completion!
+    await waitFor(() => {
+      const t = hubCtx.hub.getStore().getSessionTranscript({ sessionId: mindSessionId, limit: 20 });
+      return t.entries.some((e) =>
+        e.text?.includes("completed:Implement feature inside managed worktree"),
+      );
+    });
+    const sessionCountBeforeWait = hubCtx.hub.getStore().listSessions({}).sessions.length;
+    const proposalsBeforeWait = hubCtx.hub.getStore().listDispatchProposals({}).totalCount;
+    await new Promise((r) => setTimeout(r, 150));
+    // Remote completion MUST only index context events — zero recursive Mind turns, zero new sessions/proposals!
+    expect(hubCtx.hub.getStore().listSessions({}).sessions.length).toBe(sessionCountBeforeWait);
+    expect(hubCtx.hub.getStore().listDispatchProposals({}).totalCount).toBe(proposalsBeforeWait);
+
+    // Guardrail #1 on Handoff: explicit useMainWorkspace=true without allowMainWorkspaceDispatch -> downgrades to Proposal!
+    const mainHandoffRes = await hubCtx.mcpCall("tools/call", {
+      name: "handoff_coding_session",
+      arguments: {
+        sourceSessionId: mindSessionId,
+        targetProjectId: machine.projectId,
+        targetHarnessId: "claude",
+        useMainWorkspace: true,
+        note: "Handoff into main workspace",
+        sourceMindSessionId: "mind-g1",
+        sourceMindTurnId: "mind-turn-g1",
+      },
+    });
+    expect(mainHandoffRes.result?.isError).toBe(false);
+    const mainHandoffBody = getStructured<{ status: string; proposal: { reason: string } }>(
+      mainHandoffRes,
+    );
+    expect(mainHandoffBody.status).toBe("pending_approval");
+    expect(mainHandoffBody.proposal.reason).toBe("guardrail_main_workspace_requires_approval");
+
+    // Guardrail #1 PASS on Handoff with managed Worktree -> auto-dispatches directly!
+    const wtHandoffRes = await hubCtx.mcpCall("tools/call", {
+      name: "handoff_coding_session",
+      arguments: {
+        sourceSessionId: mindSessionId,
+        targetProjectId: machine.projectId,
+        targetHarnessId: "claude",
+        createWorktree: { branch: "koto/auto-handoff-wt" },
+        autoStartTurn: false,
+        note: "Handoff into fresh managed worktree",
+        sourceMindSessionId: "mind-g1",
+        sourceMindTurnId: "mind-turn-g1",
+      },
+    });
+    expect(wtHandoffRes.result?.isError).toBe(false);
+    const wtHandoffBody = getStructured<{
+      status: string;
+      session: { sessionId: string; worktreeId?: string; origin: string };
+    }>(wtHandoffRes);
+    expect(wtHandoffBody.status).toBe("dispatched");
+    expect(wtHandoffBody.session.worktreeId).toBeDefined();
+
+    // Explicitly allow main workspace dispatch on Project -> main workspace create now auto-dispatches!
+    const policyRes = projectPolicyUpdateResultSchema.parse(
+      await client.mux.request(
+        "project.policy.update",
+        {
+          machineId: machine.machineId,
+          projectId: machine.projectId,
+          allowMainWorkspaceDispatch: true,
+        },
+        { clientActionId: "act-allow-main-ws" },
+      ),
+    );
+    expect(policyRes.project.allowMainWorkspaceDispatch).toBe(true);
+
+    const allowedMainCreate = await hubCtx.mcpCall("tools/call", {
+      name: "create_coding_session",
+      arguments: {
+        projectId: machine.projectId,
+        harnessId: "codex",
+        prompt: "Now main workspace auto-dispatch is allowed",
+        useMainWorkspace: true,
+        sourceMindSessionId: "mind-g1-main-ok",
+        sourceMindTurnId: "mind-turn-main-ok",
+      },
+    });
+    expect(allowedMainCreate.result?.isError).toBe(false);
+    expect(getStructured<{ status: string }>(allowedMainCreate).status).toBe("dispatched");
+
+    // ---- Guardrail #2: Never auto-interrupt human (origin: user) sessions ----
+    const humanSession = sessionCreateResultSchema.parse(
+      await client.mux.request(
+        "session.create",
+        {
+          machineId: machine.machineId,
+          projectId: machine.projectId,
+          harnessId: "codex",
+          title: "Human Active Work",
+          origin: "user",
+          prompt: "[HOLD] human coding in progress",
+        },
+        { clientActionId: "act-human-g2" },
+      ),
+    );
+    await waitFor(() => machine.codex.activeRuns.has(humanSession.session.sessionId));
+    await waitFor(() => hubCtx.hub.getStore().getSession(humanSession.session.sessionId));
+
+    // Attempting to auto-interrupt human session -> downgraded to Dispatch Proposal!
+    const intHumanRes = await hubCtx.mcpCall("tools/call", {
+      name: "interrupt_coding_session",
+      arguments: {
+        sessionId: humanSession.session.sessionId,
+        reason: "Mind wants to interrupt human",
+        sourceMindSessionId: "mind-g2",
+        sourceMindTurnId: "mind-turn-g2",
+      },
+    });
+    expect(intHumanRes.result?.isError).toBe(false);
+    const intHumanBody = getStructured<{ status: string; proposal: { reason: string } }>(
+      intHumanRes,
+    );
+    expect(intHumanBody.status).toBe("pending_approval");
+    expect(intHumanBody.proposal.reason).toBe(
+      "guardrail_human_session_interrupt_requires_approval",
+    );
+    expect(machine.codex.activeRuns.has(humanSession.session.sessionId)).toBe(true);
+
+    // Auto-interrupting an active origin: "mind" session SUCCEEDS directly!
+    const activeMindSess = await hubCtx.mcpCall("tools/call", {
+      name: "create_coding_session",
+      arguments: {
+        projectId: machine.projectId,
+        harnessId: "codex",
+        prompt: "[HOLD] long Mind run",
+        createWorktree: { branch: "koto/auto-int-mind" },
+        sourceMindSessionId: "mind-g2",
+        sourceMindTurnId: "mind-turn-g2",
+      },
+    });
+    const activeMindId = getStructured<{ session: { sessionId: string } }>(activeMindSess).session
+      .sessionId;
+    await waitFor(() => machine.codex.activeRuns.has(activeMindId));
+    await waitFor(() => hubCtx.hub.getStore().getSession(activeMindId));
+
+    const intMindRes = await hubCtx.mcpCall("tools/call", {
+      name: "interrupt_coding_session",
+      arguments: {
+        sessionId: activeMindId,
+        reason: "Mind cancels its own run",
+        sourceMindSessionId: "mind-g2",
+        sourceMindTurnId: "mind-turn-g2",
+      },
+    });
+    expect(intMindRes.result?.isError).toBe(false);
+    expect(getStructured<{ status: string; cancelled: boolean }>(intMindRes)).toMatchObject({
+      status: "dispatched",
+      cancelled: true,
+    });
+    await waitFor(() => !machine.codex.activeRuns.has(activeMindId));
+
+    // ---- Guardrail #3: Per-Mind-turn auto-dispatch cap <= 3 (4th attempt intercepted & downgraded!) ----
+    for (let i = 1; i <= 3; i += 1) {
+      const res = await hubCtx.mcpCall("tools/call", {
+        name: "continue_coding_session",
+        arguments: {
+          sessionId: mindSessionId,
+          prompt: `Turn cap dispatch #${i}`,
+          sourceMindSessionId: "mind-cap-session",
+          sourceMindTurnId: "turn-cap-A",
+        },
+      });
+      expect(res.result?.isError).toBe(false);
+      expect(getStructured<{ status: string }>(res).status).toBe("dispatched");
+    }
+
+    // 4th auto-dispatch in the SAME Mind turn ("turn-cap-A") MUST be intercepted & downgraded to Dispatch Proposal!
+    const fourthRes = await hubCtx.mcpCall("tools/call", {
+      name: "continue_coding_session",
+      arguments: {
+        sessionId: mindSessionId,
+        prompt: "Turn cap dispatch #4 MUST be intercepted",
+        sourceMindSessionId: "mind-cap-session",
+        sourceMindTurnId: "turn-cap-A",
+      },
+    });
+    expect(fourthRes.result?.isError).toBe(false);
+    const fourthBody = getStructured<{ status: string; proposal: { reason: string } }>(fourthRes);
+    expect(fourthBody.status).toBe("pending_approval");
+    expect(fourthBody.proposal.reason).toBe("guardrail_turn_auto_dispatch_limit_exceeded");
+
+    // New Mind turn ("turn-cap-B") gets a fresh budget of 3!
+    const newTurnRes = await hubCtx.mcpCall("tools/call", {
+      name: "continue_coding_session",
+      arguments: {
+        sessionId: mindSessionId,
+        prompt: "Fresh Mind turn B dispatch #1",
+        sourceMindSessionId: "mind-cap-session",
+        sourceMindTurnId: "turn-cap-B",
+      },
+    });
+    expect(newTurnRes.result?.isError).toBe(false);
+    expect(getStructured<{ status: string }>(newTurnRes).status).toBe("dispatched");
+
+    // Missing sourceMindTurnId still safely caps at 3 per session (never unlimited!)
+    for (let i = 1; i <= 3; i += 1) {
+      const r = await hubCtx.mcpCall("tools/call", {
+        name: "continue_coding_session",
+        arguments: {
+          sessionId: mindSessionId,
+          prompt: `Implicit turn #${i}`,
+          sourceMindSessionId: "mind-implicit-cap",
+        },
+      });
+      expect(getStructured<{ status: string }>(r).status).toBe("dispatched");
+    }
+    const implicitFourth = await hubCtx.mcpCall("tools/call", {
+      name: "continue_coding_session",
+      arguments: {
+        sessionId: mindSessionId,
+        prompt: "Implicit turn #4 MUST be intercepted",
+        sourceMindSessionId: "mind-implicit-cap",
+      },
+    });
+    expect(
+      getStructured<{ status: string; proposal: { reason: string } }>(implicitFourth),
+    ).toMatchObject({
+      status: "pending_approval",
+      proposal: { reason: "guardrail_turn_auto_dispatch_limit_exceeded" },
+    });
+
+    // Release human run before shutting down Machine for Guardrail #4
+    machine.codex.activeRuns.get(humanSession.session.sessionId)?.resolve("end_turn");
+
+    // ---- Guardrail #4: Target Machine offline -> immediate rejection (never silently queue!) ----
+    await machine.stopDaemon();
+    await waitFor(() => hubCtx.hub.getStore().getMachine(machine.machineId)?.status === "offline");
+
+    const offlineCreate = await hubCtx.mcpCall("tools/call", {
+      name: "create_coding_session",
+      arguments: {
+        projectId: machine.projectId,
+        harnessId: "codex",
+        prompt: "Offline must reject immediately",
+        createWorktree: { branch: "koto/offline-wt" },
+        sourceMindSessionId: "mind-offline",
+        sourceMindTurnId: "turn-offline",
+      },
+    });
+    expect(offlineCreate.result?.isError).toBe(true);
+    expect(getStructured<{ error: { code: string } }>(offlineCreate).error.code).toBe(
+      "machine_disconnected",
+    );
+
+    const offlineContinue = await hubCtx.mcpCall("tools/call", {
+      name: "continue_coding_session",
+      arguments: {
+        sessionId: mindSessionId,
+        prompt: "Offline continue",
+        sourceMindSessionId: "mind-offline",
+        sourceMindTurnId: "turn-offline",
+      },
+    });
+    expect(offlineContinue.result?.isError).toBe(true);
+    expect(getStructured<{ error: { code: string } }>(offlineContinue).error.code).toBe(
+      "machine_disconnected",
+    );
+
+    // Verify dual-side append-only audit logs on Hub AND Machine!
+    const hubAudit = readAllAuditEntries(hubCtx.hub.config.auditDir);
+    const machineAudit = readAllAuditEntries(join(machine.machineBaseDir, "userdata", "audit"));
+    expect(
+      hubAudit.some(
+        (e) =>
+          e.eventType === "dispatch.guardrail.downgraded" &&
+          e.reason === "guardrail_main_workspace_requires_approval",
+      ),
+    ).toBe(true);
+    expect(
+      hubAudit.some(
+        (e) =>
+          e.eventType === "dispatch.guardrail.downgraded" &&
+          e.reason === "guardrail_human_session_interrupt_requires_approval",
+      ),
+    ).toBe(true);
+    expect(
+      hubAudit.some(
+        (e) =>
+          e.eventType === "dispatch.guardrail.downgraded" &&
+          e.reason === "guardrail_turn_auto_dispatch_limit_exceeded",
+      ),
+    ).toBe(true);
+    expect(
+      hubAudit.some((e) => e.eventType === "dispatch.denied" && e.reason === "machine_offline"),
+    ).toBe(true);
+    expect(hubAudit.some((e) => e.eventType === "dispatch.executed")).toBe(true);
+    expect(machineAudit.some((e) => e.eventType === "dispatch.executed")).toBe(true);
+  });
+
+  it("executes Level 1 single-session force interrupt and Level 2 per-Machine & Global Panic Stop with sub-second cutoff, batch proposal cancellation, human-session preservation, Hub restart persistence, and dual-side audit", async () => {
+    const root = mkdtempSync(join(tmpdir(), "koto-panic-two-level-"));
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+
+    const hubCtx = await startHub(root);
+    const machineA = await spawnEnrolledMachine({
+      hub: hubCtx.hub,
+      root,
+      label: "macA",
+      localCeiling: "auto-dispatch",
+      allowMainWorkspaceDispatch: false,
+    });
+    const machineB = await spawnEnrolledMachine({
+      hub: hubCtx.hub,
+      root,
+      label: "macB",
+      localCeiling: "auto-dispatch",
+      allowMainWorkspaceDispatch: false,
+    });
+    const client = await hubCtx.connectClient("KotoIOS");
+
+    // ---- Level 1: Single-session force interrupt via Hub proxy ----
+    const singleMindCreate = await hubCtx.mcpCall("tools/call", {
+      name: "create_coding_session",
+      arguments: {
+        projectId: machineA.projectId,
+        harnessId: "codex",
+        prompt: "[HOLD] runaway single mind session",
+        createWorktree: { branch: "koto/single-force-1" },
+        sourceMindSessionId: "mind-l1",
+        sourceMindTurnId: "turn-l1",
+      },
+    });
+    const singleMindId = getStructured<{ session: { sessionId: string } }>(singleMindCreate).session
+      .sessionId;
+    await waitFor(() => machineA.codex.activeRuns.has(singleMindId));
+    await waitFor(() => hubCtx.hub.getStore().getSession(singleMindId));
+
+    // Queue a second turn on singleMindId
+    await hubCtx.mcpCall("tools/call", {
+      name: "continue_coding_session",
+      arguments: {
+        sessionId: singleMindId,
+        prompt: "Queued turn on singleMindId",
+        sourceMindSessionId: "mind-l1",
+        sourceMindTurnId: "turn-l1",
+      },
+    });
+
+    const forceCancelRes = sessionCancelResultSchema.parse(
+      await client.mux.request(
+        "session.cancel",
+        {
+          machineId: machineA.machineId,
+          sessionId: singleMindId,
+          force: true,
+          reason: "human_level1_stop",
+        },
+        { clientActionId: "act-l1-force-cancel" },
+      ),
+    );
+    expect(forceCancelRes.cancelled).toBe(true);
+    await waitFor(() => !machineA.codex.activeRuns.has(singleMindId));
+    expect(machineA.getDaemon()?.getStore().listQueuedTurns(singleMindId)).toHaveLength(0);
+
+    // ---- Prepare active Mind + Human sessions & pending Dispatch Proposals on BOTH Machines ----
+    const humanA = sessionCreateResultSchema.parse(
+      await client.mux.request(
+        "session.create",
+        {
+          machineId: machineA.machineId,
+          projectId: machineA.projectId,
+          harnessId: "codex",
+          title: "Human A",
+          origin: "user",
+          prompt: "[HOLD] human A active",
+        },
+        { clientActionId: "act-human-a" },
+      ),
+    );
+    const humanB = sessionCreateResultSchema.parse(
+      await client.mux.request(
+        "session.create",
+        {
+          machineId: machineB.machineId,
+          projectId: machineB.projectId,
+          harnessId: "codex",
+          title: "Human B",
+          origin: "user",
+          prompt: "[HOLD] human B active",
+        },
+        { clientActionId: "act-human-b" },
+      ),
+    );
+    await waitFor(() => machineA.codex.activeRuns.has(humanA.session.sessionId));
+    await waitFor(() => machineB.codex.activeRuns.has(humanB.session.sessionId));
+
+    const mindA = getStructured<{ session: { sessionId: string } }>(
+      await hubCtx.mcpCall("tools/call", {
+        name: "create_coding_session",
+        arguments: {
+          projectId: machineA.projectId,
+          harnessId: "codex",
+          prompt: "[HOLD] Mind A active",
+          createWorktree: { branch: "koto/panic-mind-a" },
+          sourceMindSessionId: "mind-panic-test",
+          sourceMindTurnId: "turn-panic-setup",
+        },
+      }),
+    ).session.sessionId;
+    const mindB = getStructured<{ session: { sessionId: string } }>(
+      await hubCtx.mcpCall("tools/call", {
+        name: "create_coding_session",
+        arguments: {
+          projectId: machineB.projectId,
+          harnessId: "codex",
+          prompt: "[HOLD] Mind B active",
+          createWorktree: { branch: "koto/panic-mind-b" },
+          sourceMindSessionId: "mind-panic-test",
+          sourceMindTurnId: "turn-panic-setup",
+        },
+      }),
+    ).session.sessionId;
+    await waitFor(() => machineA.codex.activeRuns.has(mindA));
+    await waitFor(() => machineB.codex.activeRuns.has(mindB));
+
+    // Create 1 pending Dispatch Proposal on Machine A and 1 on Machine B (via Guardrail #1 downgrade)
+    const propAId = getStructured<{ proposalId: string }>(
+      await hubCtx.mcpCall("tools/call", {
+        name: "create_coding_session",
+        arguments: {
+          projectId: machineA.projectId,
+          harnessId: "codex",
+          prompt: "Pending proposal A",
+          sourceMindSessionId: "mind-panic-test",
+        },
+      }),
+    ).proposalId;
+    const propBId = getStructured<{ proposalId: string }>(
+      await hubCtx.mcpCall("tools/call", {
+        name: "create_coding_session",
+        arguments: {
+          projectId: machineB.projectId,
+          harnessId: "codex",
+          prompt: "Pending proposal B",
+          sourceMindSessionId: "mind-panic-test",
+        },
+      }),
+    ).proposalId;
+
+    // ---- Level 2a: Per-Machine Panic Stop on Machine A ONLY ----
+    const tMachinePanicStart = Date.now();
+    const machineAPanic = panicTriggerResultSchema.parse(
+      await client.mux.request(
+        "panic.trigger",
+        {
+          scope: "machine",
+          machineId: machineA.machineId,
+          reason: "isolate_machine_a",
+        },
+        { clientActionId: "act-panic-machine-a" },
+      ),
+    );
+    expect(Date.now() - tMachinePanicStart).toBeLessThan(3_000);
+    expect(machineAPanic.panic.active).toBe(true);
+    expect(machineAPanic.panic.scope).toBe("machine");
+    expect(machineAPanic.cancelledProposalIds).toEqual([propAId]);
+    expect(machineAPanic.interruptedSessionIds).toContain(mindA);
+    expect(machineAPanic.interruptedSessionIds).not.toContain(humanA.session.sessionId);
+
+    // Machine A Mind session cancelled; Human A & Machine B Mind/Human/Proposal untouched!
+    await waitFor(() => !machineA.codex.activeRuns.has(mindA));
+    expect(machineA.codex.activeRuns.has(humanA.session.sessionId)).toBe(true);
+    expect(machineB.codex.activeRuns.has(mindB)).toBe(true);
+    expect(machineB.codex.activeRuns.has(humanB.session.sessionId)).toBe(true);
+    expect(hubCtx.hub.getStore().getDispatchProposal(propAId)?.status).toBe("cancelled");
+    expect(hubCtx.hub.getStore().getDispatchProposal(propBId)?.status).toBe("pending");
+    expect(existsSync(join(machineA.machineBaseDir, "userdata", "panic.lock"))).toBe(true);
+    expect(existsSync(join(machineB.machineBaseDir, "userdata", "panic.lock"))).toBe(false);
+
+    // Situation snapshot reflects Machine A panic lock
+    const sitMachineA = await hubCtx.getSituation();
+    expect(sitMachineA.panic.globalActive).toBe(false);
+    expect(sitMachineA.panic.lockedMachineIds).toContain(machineA.machineId);
+
+    // Mind writes to Machine A are rejected with panic_stop_active
+    const deniedOnA = await hubCtx.mcpCall("tools/call", {
+      name: "create_coding_session",
+      arguments: {
+        projectId: machineA.projectId,
+        harnessId: "codex",
+        prompt: "Blocked on panicked Machine A",
+        createWorktree: { branch: "koto/blocked-a" },
+        sourceMindSessionId: "mind-panic-test",
+      },
+    });
+    expect(deniedOnA.result?.isError).toBe(true);
+    expect(getStructured<{ error: { code: string } }>(deniedOnA).error.code).toBe("forbidden");
+
+    // Clear Machine A panic and restart a fresh Mind run on Machine A before testing Global Panic Stop
+    const clearA = panicClearResultSchema.parse(
+      await client.mux.request(
+        "panic.clear",
+        { scope: "machine", machineId: machineA.machineId, reason: "clear_a_before_global" },
+        { clientActionId: "act-clear-a" },
+      ),
+    );
+    expect(clearA.panic.active).toBe(false);
+    expect(existsSync(join(machineA.machineBaseDir, "userdata", "panic.lock"))).toBe(false);
+
+    const mindA2 = getStructured<{ session: { sessionId: string } }>(
+      await hubCtx.mcpCall("tools/call", {
+        name: "create_coding_session",
+        arguments: {
+          projectId: machineA.projectId,
+          harnessId: "codex",
+          prompt: "[HOLD] Mind A2 active for global panic",
+          createWorktree: { branch: "koto/panic-mind-a2" },
+          sourceMindSessionId: "mind-global-panic",
+          sourceMindTurnId: "turn-global-setup",
+        },
+      }),
+    ).session.sessionId;
+    await waitFor(() => machineA.codex.activeRuns.has(mindA2));
+
+    const propA2Id = getStructured<{ proposalId: string }>(
+      await hubCtx.mcpCall("tools/call", {
+        name: "create_coding_session",
+        arguments: {
+          projectId: machineA.projectId,
+          harnessId: "codex",
+          prompt: "Pending proposal A2",
+          sourceMindSessionId: "mind-global-panic",
+        },
+      }),
+    ).proposalId;
+
+    // ---- Level 2b: Global Panic Stop ----
+    const tGlobalStart = Date.now();
+    const globalPanic = panicTriggerResultSchema.parse(
+      await client.mux.request(
+        "panic.trigger",
+        { scope: "global", reason: "emergency_global_stop" },
+        { clientActionId: "act-panic-global" },
+      ),
+    );
+    expect(Date.now() - tGlobalStart).toBeLessThan(3_000);
+    expect(globalPanic.panic.active).toBe(true);
+    expect(globalPanic.panic.scope).toBe("global");
+    expect(new Set(globalPanic.cancelledProposalIds)).toEqual(new Set([propA2Id, propBId]));
+    expect(new Set(globalPanic.interruptedSessionIds)).toEqual(new Set([mindA2, mindB]));
+
+    // Both Machines locked to read-only with panic.lock on disk!
+    await waitFor(
+      () => !machineA.codex.activeRuns.has(mindA2) && !machineB.codex.activeRuns.has(mindB),
+    );
+    expect(existsSync(join(machineA.machineBaseDir, "userdata", "panic.lock"))).toBe(true);
+    expect(existsSync(join(machineB.machineBaseDir, "userdata", "panic.lock"))).toBe(true);
+    expect(machineA.getDaemon()?.getMachineState().effectiveAuthorizationLevel).toBe("read-only");
+    expect(machineB.getDaemon()?.getMachineState().effectiveAuthorizationLevel).toBe("read-only");
+
+    // Human sessions on BOTH Machines MUST still be alive & untouched!
+    expect(machineA.codex.activeRuns.has(humanA.session.sessionId)).toBe(true);
+    expect(machineB.codex.activeRuns.has(humanB.session.sessionId)).toBe(true);
+
+    // Client received dispatch.proposal.resolved (cancelled) AND panic.triggered events!
+    await waitFor(() =>
+      client.events.some(
+        (e) =>
+          e.event === "panic.triggered" &&
+          (e.payload.panic as { scope?: string; active?: boolean } | undefined)?.scope === "global",
+      ),
+    );
+    expect(
+      client.events.some(
+        (e) =>
+          e.event === "dispatch.proposal.resolved" &&
+          (e.payload.proposal as { proposalId?: string; status?: string } | undefined)
+            ?.proposalId === propBId &&
+          (e.payload.proposal as { status?: string } | undefined)?.status === "cancelled",
+      ),
+    ).toBe(true);
+
+    // Situation snapshot shows Global Panic active!
+    const sitGlobal = await hubCtx.getSituation();
+    expect(sitGlobal.panic.globalActive).toBe(true);
+    expect(sitGlobal.panic.globalReason).toBe("emergency_global_stop");
+    expect(sitGlobal.dispatchProposals.pendingCount).toBe(0);
+
+    // Hub panic.status confirms global active
+    const statusRes = panicStatusResultSchema.parse(await client.mux.request("panic.status", {}));
+    expect(statusRes.global.active).toBe(true);
+
+    // Release human runs before shutdown
+    machineA.codex.activeRuns.get(humanA.session.sessionId)?.resolve("end_turn");
+    machineB.codex.activeRuns.get(humanB.session.sessionId)?.resolve("end_turn");
+
+    // Verify Hub restart preserves Global Panic Stop lock!
+    const hubPort = hubCtx.info.port;
+    await hubCtx.stop();
+    const restartedHub = await startHub(root, hubPort);
+    expect(restartedHub.hub.getStore().getGlobalPanicLock().active).toBe(true);
+    expect(restartedHub.hub.getHubState().panicActive).toBe(true);
+
+    // Verify dual-side append-only audit logs on Hub + Machine A + Machine B!
+    const hubAudit = readAllAuditEntries(hubCtx.hub.config.auditDir);
+    const auditA = readAllAuditEntries(join(machineA.machineBaseDir, "userdata", "audit"));
+    const auditB = readAllAuditEntries(join(machineB.machineBaseDir, "userdata", "audit"));
+    expect(hubAudit.some((e) => e.eventType === "panic.triggered")).toBe(true);
+    expect(hubAudit.some((e) => e.eventType === "dispatch.proposal.cancelled")).toBe(true);
+    expect(hubAudit.some((e) => e.eventType === "panic.session_interrupted")).toBe(true);
+    expect(auditA.some((e) => e.eventType === "panic.triggered")).toBe(true);
+    expect(auditA.some((e) => e.eventType === "panic.session_interrupted")).toBe(true);
+    expect(auditB.some((e) => e.eventType === "panic.triggered")).toBe(true);
+    expect(auditB.some((e) => e.eventType === "panic.session_interrupted")).toBe(true);
+  });
+
+  it("converges state consistently after offline `koto-machine panic`, daemon restart, and Hub reconnect, then unlocks cleanly on `koto-machine panic clear`", async () => {
+    const root = mkdtempSync(join(tmpdir(), "koto-offline-panic-reconnect-"));
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+
+    const hubCtx = await startHub(root);
+    const hubPort = hubCtx.info.port;
+    const machine = await spawnEnrolledMachine({
+      hub: hubCtx.hub,
+      root,
+      label: "roaming",
+      localCeiling: "auto-dispatch",
+      allowMainWorkspaceDispatch: false,
+    });
+
+    // Start an active Mind session + an active Human session on Machine, plus a pending Dispatch Proposal on Hub
+    const client = await hubCtx.connectClient("KotoMac");
+    const humanSess = sessionCreateResultSchema.parse(
+      await client.mux.request(
+        "session.create",
+        {
+          machineId: machine.machineId,
+          projectId: machine.projectId,
+          harnessId: "codex",
+          title: "Local human session",
+          origin: "user",
+          prompt: "[HOLD] human coding on airplane",
+        },
+        { clientActionId: "act-roaming-human" },
+      ),
+    );
+    const mindSessId = getStructured<{ session: { sessionId: string } }>(
+      await hubCtx.mcpCall("tools/call", {
+        name: "create_coding_session",
+        arguments: {
+          projectId: machine.projectId,
+          harnessId: "codex",
+          prompt: "[HOLD] Mind coding before network drop",
+          createWorktree: { branch: "koto/roaming-mind" },
+          sourceMindSessionId: "mind-roaming",
+          sourceMindTurnId: "turn-roaming-1",
+        },
+      }),
+    ).session.sessionId;
+    await waitFor(() => machine.codex.activeRuns.has(humanSess.session.sessionId));
+    await waitFor(() => machine.codex.activeRuns.has(mindSessId));
+
+    const pendingPropId = getStructured<{ proposalId: string }>(
+      await hubCtx.mcpCall("tools/call", {
+        name: "create_coding_session",
+        arguments: {
+          projectId: machine.projectId,
+          harnessId: "codex",
+          prompt: "Pending proposal before offline panic",
+          sourceMindSessionId: "mind-roaming",
+        },
+      }),
+    ).proposalId;
+    expect(hubCtx.hub.getStore().getDispatchProposal(pendingPropId)?.status).toBe("pending");
+
+    // 1. Disconnect Hub completely so Machine is 100% offline!
+    await hubCtx.stop();
+
+    // 2. Execute offline CLI `koto-machine panic` with NO Hub connection!
+    const cliBuf = createBufferIo();
+    const exitCode = await runMachineCli(
+      [
+        "panic",
+        "--base-dir",
+        machine.machineBaseDir,
+        "--reason",
+        "airplane_offline_panic",
+        "--json",
+      ],
+      cliBuf.io,
+    );
+    expect(exitCode).toBe(0);
+    const cliOut = JSON.parse(cliBuf.getStdout()) as {
+      locked: boolean;
+      daemonNotified: boolean;
+      interruptedSessionIds: string[];
+      skippedHumanSessionIds: string[];
+    };
+    expect(cliOut.locked).toBe(true);
+    expect(cliOut.daemonNotified).toBe(true);
+    expect(cliOut.interruptedSessionIds).toContain(mindSessId);
+    expect(cliOut.skippedHumanSessionIds).toContain(humanSess.session.sessionId);
+
+    await waitFor(() => !machine.codex.activeRuns.has(mindSessId));
+    expect(machine.codex.activeRuns.has(humanSess.session.sessionId)).toBe(true);
+    machine.codex.activeRuns.get(humanSess.session.sessionId)?.resolve("end_turn");
+
+    // 3. Restart MachineDaemon while Hub is STILL offline -> stays locked!
+    const restarted = await machine.restartDaemon();
+    expect(restarted.daemon.getMachineState().panicLocked).toBe(true);
+    expect(restarted.daemon.getMachineState().effectiveAuthorizationLevel).toBe("read-only");
+
+    // 4. Bring Hub back online on the same port -> Machine reconnects & Hub converges to LOCKED!
+    const reconnectedHub = await startHub(root, hubPort);
+    await restarted.daemon.getHubSyncClient()?.waitForSynced(8_000);
+
+    await waitFor(
+      () => reconnectedHub.hub.getStore().getMachinePanicLock(machine.machineId)?.active === true,
+    );
+    expect(reconnectedHub.hub.getStore().getMachine(machine.machineId)?.panicLocked).toBe(true);
+    expect(
+      reconnectedHub.hub.getStore().getMachine(machine.machineId)?.effectiveAuthorizationLevel,
+    ).toBe("read-only");
+    // Pending Dispatch Proposal targeting Machine was automatically cancelled on reconnect convergence!
+    expect(reconnectedHub.hub.getStore().getDispatchProposal(pendingPropId)?.status).toBe(
+      "cancelled",
+    );
+
+    // Hub rejects new Mind write attempts against the converged locked Machine
+    const blockedAfterReconnect = await reconnectedHub.mcpCall("tools/call", {
+      name: "create_coding_session",
+      arguments: {
+        projectId: machine.projectId,
+        harnessId: "codex",
+        prompt: "Must stay blocked after reconnect convergence",
+        createWorktree: { branch: "koto/blocked-converge" },
+        sourceMindSessionId: "mind-roaming",
+      },
+    });
+    expect(blockedAfterReconnect.result?.isError).toBe(true);
+    expect(getStructured<{ error: { code: string } }>(blockedAfterReconnect).error.code).toBe(
+      "forbidden",
+    );
+
+    // 5. Explicit `koto-machine panic clear` while connected -> BOTH Machine and Hub converge back to unlocked!
+    const clearBuf = createBufferIo();
+    expect(
+      await runMachineCli(
+        [
+          "panic",
+          "clear",
+          "--base-dir",
+          machine.machineBaseDir,
+          "--reason",
+          "back_online_safe",
+          "--json",
+        ],
+        clearBuf.io,
+      ),
+    ).toBe(0);
+
+    await waitFor(
+      () => reconnectedHub.hub.getStore().getMachinePanicLock(machine.machineId)?.active === false,
+    );
+    expect(reconnectedHub.hub.getStore().getMachine(machine.machineId)?.panicLocked).toBe(false);
+    expect(
+      reconnectedHub.hub.getStore().getMachine(machine.machineId)?.effectiveAuthorizationLevel,
+    ).toBe("auto-dispatch");
+
+    // Mind auto-dispatch works cleanly again after explicit clear!
+    const afterClearRes = await reconnectedHub.mcpCall("tools/call", {
+      name: "create_coding_session",
+      arguments: {
+        projectId: machine.projectId,
+        harnessId: "codex",
+        prompt: "Allowed after converged unlock",
+        createWorktree: { branch: "koto/post-clear-wt" },
+        sourceMindSessionId: "mind-roaming-unlocked",
+        sourceMindTurnId: "turn-unlocked-1",
+      },
+    });
+    expect(afterClearRes.result?.isError).toBe(false);
+    expect(getStructured<{ status: string }>(afterClearRes).status).toBe("dispatched");
+  });
+});

@@ -63,6 +63,11 @@ export interface HubSituationSnapshot {
     readonly pendingCount: number;
     readonly pending: readonly SituationDispatchProposalSummary[];
   };
+  readonly panic: {
+    readonly globalActive: boolean;
+    readonly globalReason?: string;
+    readonly lockedMachineIds: readonly string[];
+  };
   readonly tasks: SituationTaskSummary;
 }
 
@@ -190,6 +195,20 @@ export async function buildHubSituationSnapshot(options: {
     }
   }
 
+  const globalPanic = store.getGlobalPanicLock();
+  const lockedMachineIdSet = new Set<string>();
+  for (const lock of store.listActiveMachinePanicLocks()) {
+    if (lock.machineId !== undefined) {
+      lockedMachineIdSet.add(lock.machineId);
+    }
+  }
+  for (const m of machines) {
+    if (m.panicLocked === true) {
+      lockedMachineIdSet.add(m.machineId);
+    }
+  }
+  const lockedMachineIds = [...lockedMachineIdSet].sort();
+
   return {
     generatedAt: nowIso,
     hubEpochId: store.getEpochId(),
@@ -206,6 +225,13 @@ export async function buildHubSituationSnapshot(options: {
     dispatchProposals: {
       pendingCount: pendingProposalCount,
       pending: pendingProposals,
+    },
+    panic: {
+      globalActive: globalPanic.active,
+      ...(globalPanic.active && globalPanic.reason !== undefined
+        ? { globalReason: globalPanic.reason }
+        : {}),
+      lockedMachineIds,
     },
     tasks,
   };

@@ -532,6 +532,11 @@ class TestPreflightHelpersAndPlugin(unittest.TestCase):
                             }
                         ],
                     },
+                    "panic": {
+                        "globalActive": True,
+                        "globalReason": "emergency_stop",
+                        "lockedMachineIds": ["mac-studio"],
+                    },
                     "tasks": {
                         "pendingReviewCount": 3,
                         "inProgressCount": 1,
@@ -576,6 +581,7 @@ class TestPreflightHelpersAndPlugin(unittest.TestCase):
                 self.assertIn("Fix TLS reload", ctx_text)
                 self.assertIn("Dispatch Proposals: 2 pending approval", ctx_text)
                 self.assertIn("[create_coding_session] Mac Studio/Koto (prop-1)", ctx_text)
+                self.assertIn("Panic Stop: GLOBAL ACTIVE (emergency_stop)", ctx_text)
                 self.assertIn("3 pending review", ctx_text)
                 self.assertEqual(observed_headers[-1], f"Bearer {expected_token}")
                 self.assertIn("sessionId=mind-42", observed_paths[-1])

@@ -626,6 +626,7 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
 
     const regRes = (await client.mux.request("project.register", {
       rootPath: projectDir,
+      allowMainWorkspaceDispatch: true,
     })) as { project: { projectId: string } };
 
     // User session CAN use "auto" because maxRuntimeMode is "full-access"
@@ -648,6 +649,13 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
           projectId: regRes.project.projectId,
           origin: "mind",
           runtimeMode: "auto",
+          sourceMindSessionId: "mind-ceiling-test",
+          mindDispatch: {
+            actor: "mind",
+            mode: "auto_dispatch",
+            sourceMindSessionId: "mind-ceiling-test",
+            sourceMindTurnId: "turn-1",
+          },
         },
         { clientActionId: "mind-test-mind-create-blocked" },
       ),
@@ -662,6 +670,13 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
         projectId: regRes.project.projectId,
         origin: "mind",
         runtimeMode: "approval-required",
+        sourceMindSessionId: "mind-ceiling-test",
+        mindDispatch: {
+          actor: "mind",
+          mode: "auto_dispatch",
+          sourceMindSessionId: "mind-ceiling-test",
+          sourceMindTurnId: "turn-2",
+        },
       },
       { clientActionId: "mind-test-mind-create-ok" },
     )) as SessionCreateResult;

@@ -56,6 +56,23 @@ public final class KotoStore {
     public internal(set) var kanbanTasksById: [String: KotoKanbanTask] = [:]
     public internal(set) var kanbanUnreadCount: Int = 0
 
+    public internal(set) var globalPanic: KotoPanicLockState?
+    public internal(set) var machinePanicsById: [String: KotoPanicLockState] = [:]
+
+    public var isGlobalPanicActive: Bool {
+        globalPanic?.active == true || hubState?.panicActive == true
+    }
+
+    public func isMachinePanicLocked(_ machineId: String) -> Bool {
+        if isGlobalPanicActive {
+            return true
+        }
+        if machinePanicsById[machineId]?.active == true {
+            return true
+        }
+        return machinesById[machineId]?.panicLocked == true
+    }
+
     public var isReadOnly: Bool {
         !connectionState.isConnected && !hubConnectionState.isConnected
     }
@@ -1838,6 +1855,28 @@ public final class KotoStore {
                 machine = updatedMachine
                 machinesById[updatedMachine.machineId] = updatedMachine
                 observeLocalMachineId(updatedMachine.machineId)
+            }
+        case .panicTriggered:
+            if let payload = try? KotoJSONCodec.decode(KotoPanicTriggeredPayload.self, from: frame.payload) {
+                if let updatedMachine = payload.machine {
+                    machine = updatedMachine
+                    machinesById[updatedMachine.machineId] = updatedMachine
+                    observeLocalMachineId(updatedMachine.machineId)
+                }
+                if let targetMachineId = payload.panic.machineId ?? effectiveLocalMachineId {
+                    machinePanicsById[targetMachineId] = payload.panic
+                }
+            }
+        case .panicCleared:
+            if let payload = try? KotoJSONCodec.decode(KotoPanicClearedPayload.self, from: frame.payload) {
+                if let updatedMachine = payload.machine {
+                    machine = updatedMachine
+                    machinesById[updatedMachine.machineId] = updatedMachine
+                    observeLocalMachineId(updatedMachine.machineId)
+                }
+                if let targetMachineId = payload.panic.machineId ?? effectiveLocalMachineId {
+                    machinePanicsById.removeValue(forKey: targetMachineId)
+                }
             }
         case .harnessCatalogUpdated:
             if let payload = try? KotoJSONCodec.decode(KotoHarnessCatalogUpdatedPayload.self, from: frame.payload) {

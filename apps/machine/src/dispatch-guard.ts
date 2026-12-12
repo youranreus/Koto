@@ -1,4 +1,5 @@
 import {
+  AUTO_DISPATCH_MAX_PER_MIND_TURN,
   type AuthorizationLevel,
   isAuthorizationLevelAtMost,
   isRuntimeModeAtMost,
@@ -14,6 +15,7 @@ import {
 import { createKotoError, KotoTransportError } from "@koto/transport";
 import type { AppendOnlyAuditLogger } from "./audit-logger.ts";
 import type { MachineConfig } from "./config.ts";
+import type { MachinePanicLockFile } from "./panic-lock.ts";
 import type { MachineStore } from "./store.ts";
 
 /**
@@ -77,6 +79,7 @@ export interface EffectiveMachinePolicy {
   readonly maxRuntimeMode: RuntimeMode;
   readonly mindMaxRuntimeMode: RuntimeMode;
   readonly effectiveMindMaxRuntimeMode: RuntimeMode;
+  readonly panicLocked: boolean;
 }
 
 export interface EffectiveProjectPolicy extends EffectiveMachinePolicy {
@@ -94,6 +97,11 @@ export interface MindWriteCheckInput {
   readonly sessionId?: string;
   readonly actor?: RpcActorKind;
   readonly origin?: SessionOrigin;
+  readonly targetSessionOrigin?: SessionOrigin;
+  readonly worktreeId?: string;
+  readonly createWorktree?: unknown;
+  readonly useMainWorkspace?: boolean;
+  readonly inheritedWorktreeId?: string;
   readonly sourceMindSessionId?: string;
   readonly sourceDispatchProposalId?: string;
   readonly mindDispatch?: MindDispatchMetadata;
@@ -107,6 +115,7 @@ export interface MachineDispatchGuardOptions {
   readonly getMachineId: () => string;
   readonly getConfig: () => MachineConfig;
   readonly getStore: () => MachineStore;
+  readonly getPanicLock?: () => MachinePanicLockFile | null;
   readonly audit: AppendOnlyAuditLogger;
   readonly now?: () => number;
 }
@@ -120,6 +129,7 @@ export class MachineDispatchGuard {
   private readonly getMachineId: () => string;
   private readonly getConfig: () => MachineConfig;
   private readonly getStore: () => MachineStore;
+  private readonly getPanicLock: () => MachinePanicLockFile | null;
   private readonly audit: AppendOnlyAuditLogger;
   private readonly now: () => number;
 
@@ -127,17 +137,28 @@ export class MachineDispatchGuard {
     this.getMachineId = options.getMachineId;
     this.getConfig = options.getConfig;
     this.getStore = options.getStore;
+    this.getPanicLock = options.getPanicLock ?? (() => null);
     this.audit = options.audit;
     this.now = options.now ?? (() => Date.now());
+  }
+
+  getActivePanicLock(): MachinePanicLockFile | null {
+    return this.getPanicLock();
+  }
+
+  isPanicLocked(): boolean {
+    return this.getPanicLock() !== null;
   }
 
   getEffectiveMachinePolicy(): EffectiveMachinePolicy {
     const config = this.getConfig();
     const stored = this.getStore().getEffectiveMachinePolicy();
+    const panicLocked = this.isPanicLocked();
 
     const effectiveAuthorizationLevel = minAuthorizationLevel(
       config.localCeiling,
       stored.authorizationLevel,
+      panicLocked ? "read-only" : undefined,
     );
     const effectiveMindMaxRuntimeMode = minRuntimeMode(
       config.maxRuntimeMode,
@@ -151,6 +172,7 @@ export class MachineDispatchGuard {
       maxRuntimeMode: config.maxRuntimeMode,
       mindMaxRuntimeMode: config.mindMaxRuntimeMode,
       effectiveMindMaxRuntimeMode,
+      panicLocked,
     };
   }
 
@@ -215,6 +237,40 @@ export class MachineDispatchGuard {
           ),
         );
       }
+    }
+
+    if (
+      this.isPanicLocked() &&
+      input.authorizationLevel !== undefined &&
+      !isAuthorizationLevelAtMost(input.authorizationLevel, "read-only")
+    ) {
+      this.audit.append({
+        eventType: "policy.denied",
+        outcome: "denied",
+        machineId,
+        method: "machine.policy.update",
+        localCeiling: config.localCeiling,
+        effectiveAuthorizationLevel: this.getEffectiveMachinePolicy().effectiveAuthorizationLevel,
+        ...(input.clientActionId !== undefined ? { clientActionId: input.clientActionId } : {}),
+        reason: "panic_stop_active",
+        details: {
+          requestedAuthorizationLevel: input.authorizationLevel,
+          panicLocked: true,
+        },
+        nowMs: this.now(),
+      });
+      throw new KotoTransportError(
+        createKotoError(
+          "forbidden",
+          `Machine is locked in Panic Stop (read-only); cannot set authorizationLevel to "${input.authorizationLevel}" until Panic Stop is explicitly cleared`,
+          false,
+          {
+            reason: "panic_stop_active",
+            requestedAuthorizationLevel: input.authorizationLevel,
+            panicLocked: true,
+          },
+        ),
+      );
     }
 
     if (
@@ -476,7 +532,12 @@ export class MachineDispatchGuard {
       extractRawMindDispatchField(input.rawParams, "sourceDispatchProposalId");
     const proposalId = dispatchProposalId ?? topLevelProposalId;
 
-    const deny = (reason: string, message: string, details?: JsonObject): never => {
+    const deny = (
+      reason: string,
+      message: string,
+      details?: JsonObject,
+      errorCode: "forbidden" | "rate_limited" = "forbidden",
+    ): never => {
       this.audit.append({
         eventType: "dispatch.denied",
         outcome: "denied",
@@ -499,7 +560,7 @@ export class MachineDispatchGuard {
         nowMs,
       });
       throw new KotoTransportError(
-        createKotoError("forbidden", message, false, {
+        createKotoError(errorCode, message, false, {
           reason,
           localCeiling: policy.localCeiling,
           effectiveAuthorizationLevel: policy.effectiveAuthorizationLevel,
@@ -508,6 +569,22 @@ export class MachineDispatchGuard {
         }),
       );
     };
+
+    // 0. Hard Panic Stop lock check (panic.lock is checked live on every Mind write!)
+    const activePanic = this.getActivePanicLock();
+    if (activePanic !== null) {
+      deny(
+        "panic_stop_active",
+        `Mind cross-machine write "${input.action}" is blocked: Machine is locked by Panic Stop (reason="${activePanic.reason ?? "panic_stop_triggered"}")`,
+        {
+          panicLocked: true,
+          panicScope: activePanic.scope,
+          panicSource: activePanic.source,
+          ...(activePanic.reason !== undefined ? { panicReason: activePanic.reason } : {}),
+          panicTriggeredAt: activePanic.triggeredAt,
+        },
+      );
+    }
 
     if (
       dispatchProposalId !== undefined &&
@@ -601,6 +678,85 @@ export class MachineDispatchGuard {
             maxFutureSkewMs: DISPATCH_APPROVAL_MAX_FUTURE_SKEW_MS,
           },
         );
+      }
+    }
+
+    // 2c. Under auto-dispatch without an approved proposal, Machine independently enforces
+    //     all auto-dispatch safety guardrails (Worktree preferred, no auto-interrupt of human
+    //     sessions, and per-Mind-turn rate cap <= 3) even against a compromised Hub (ADR-0005 / #53).
+    if (
+      policy.effectiveAuthorizationLevel === "auto-dispatch" &&
+      dispatch?.mode !== "approved_proposal"
+    ) {
+      if (dispatch === undefined || dispatch.mode !== "auto_dispatch") {
+        deny(
+          "missing_auto_dispatch_metadata",
+          `Mind cross-machine write "${input.action}" under auto-dispatch requires explicit mindDispatch metadata`,
+        );
+        return;
+      }
+
+      // Guardrail 1: Managed Git Worktree preferred for create_coding_session & handoff_coding_session
+      if (input.action === "create_coding_session" || input.action === "handoff_coding_session") {
+        const usesManagedWorktree =
+          input.useMainWorkspace !== true &&
+          (input.worktreeId !== undefined ||
+            input.createWorktree !== undefined ||
+            input.inheritedWorktreeId !== undefined);
+        const allowMainWorkspace = project?.allowMainWorkspaceDispatch === true;
+        if (!usesManagedWorktree && !allowMainWorkspace) {
+          deny(
+            "auto_dispatch_main_workspace_forbidden",
+            `Auto-dispatch "${input.action}" targeting main workspace is forbidden unless Project explicitly enables allowMainWorkspaceDispatch; use a managed Git Worktree or request human approval`,
+            {
+              allowMainWorkspaceDispatch: false,
+              useMainWorkspace: input.useMainWorkspace === true,
+            },
+          );
+        }
+      }
+
+      // Guardrail 2: Auto-interrupt ONLY allowed for origin === "mind" Coding Sessions
+      if (input.action === "interrupt_coding_session") {
+        const targetOrigin =
+          input.targetSessionOrigin ??
+          (input.sessionId !== undefined ? store.getSession(input.sessionId)?.origin : undefined);
+        if (targetOrigin !== "mind") {
+          deny(
+            "auto_dispatch_human_session_interrupt_forbidden",
+            `Auto-dispatch interrupt is forbidden on non-Mind Coding Session (origin="${targetOrigin ?? "unknown"}"); explicit Dispatch Proposal approval is required`,
+            {
+              targetSessionOrigin: targetOrigin ?? "unknown",
+            },
+          );
+        }
+      }
+
+      // Guardrail 3: Per-Mind-turn auto-dispatch cap (<= 3 per turn), skipping idempotent retries
+      const isIdempotentRetry =
+        input.clientActionId !== undefined &&
+        store.getCachedClientAction(input.clientActionId, input.method) !== null;
+      if (!isIdempotentRetry) {
+        const effectiveTurnId = dispatch.sourceMindTurnId ?? "__implicit_turn__";
+        const slot = store.reserveMindTurnAutoDispatchSlot({
+          mindSessionId: dispatch.sourceMindSessionId,
+          mindTurnId: effectiveTurnId,
+          maxCount: AUTO_DISPATCH_MAX_PER_MIND_TURN,
+          nowMs,
+        });
+        if (!slot.allowed) {
+          deny(
+            "auto_dispatch_turn_limit_exceeded",
+            `Auto-dispatch rate limit exceeded on Machine: max ${AUTO_DISPATCH_MAX_PER_MIND_TURN} auto-dispatches per Mind turn`,
+            {
+              sourceMindSessionId: dispatch.sourceMindSessionId,
+              sourceMindTurnId: effectiveTurnId,
+              count: slot.count,
+              limit: AUTO_DISPATCH_MAX_PER_MIND_TURN,
+            },
+            "rate_limited",
+          );
+        }
       }
     }
 

@@ -67,7 +67,9 @@ import {
   machineStateSchema,
   mindPinnedFocusItemSchema,
   mindTaskLinkSchema,
+  type PanicLockState,
   type Project,
+  panicLockStateSchema,
   projectSchema,
   sessionDiffUpdatedPayloadSchema,
 } from "@koto/protocol";
@@ -80,7 +82,7 @@ import {
   parseLogicalChannel,
 } from "@koto/transport";
 
-export const HUB_DB_SCHEMA_VERSION = 8;
+export const HUB_DB_SCHEMA_VERSION = 9;
 export const HUB_CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 const SCRYPT_KEYLEN = 32;
@@ -931,6 +933,35 @@ export class HubStore {
 
             CREATE INDEX IF NOT EXISTS idx_dispatch_proposals_mind_session
               ON dispatch_proposals (source_mind_session_id, created_at_ms DESC);
+          `);
+        }
+
+        if (currentVersion < 9) {
+          this.db.exec(`
+            CREATE TABLE IF NOT EXISTS panic_locks (
+              lock_key TEXT PRIMARY KEY,
+              scope TEXT NOT NULL,
+              machine_id TEXT,
+              active INTEGER NOT NULL,
+              reason TEXT,
+              triggered_by TEXT,
+              source TEXT,
+              triggered_at TEXT,
+              cleared_at TEXT,
+              cleared_by TEXT,
+              updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS mind_turn_auto_dispatch_counts (
+              mind_session_id TEXT NOT NULL,
+              mind_turn_id TEXT NOT NULL,
+              dispatch_count INTEGER NOT NULL,
+              updated_at_ms INTEGER NOT NULL,
+              PRIMARY KEY (mind_session_id, mind_turn_id)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_mind_turn_auto_dispatch_updated
+              ON mind_turn_auto_dispatch_counts (updated_at_ms);
           `);
         }
 
@@ -2887,6 +2918,15 @@ export class HubStore {
         break;
       }
 
+      case "panic.triggered":
+      case "panic.cleared": {
+        const parsed = machineStateSchema.safeParse(payload.machine);
+        if (parsed.success && parsed.data.machineId === machineId) {
+          this.upsertMachineInTx(parsed.data, nowMs);
+        }
+        break;
+      }
+
       default:
         break;
     }
@@ -3030,6 +3070,10 @@ export class HubStore {
 
     const nowMs = options?.nowMs ?? Date.now();
     const pendingProposals = this.listPendingDispatchProposals(100, nowMs);
+    const globalPanic = this.getGlobalPanicLock();
+    const activeMachinePanics = this.listActiveMachinePanicLocks().filter(
+      (p) => excluded === null || p.machineId === undefined || !excluded.has(p.machineId),
+    );
 
     return hubDirectorySnapshotSchema.parse({
       epochId: this.epochId,
@@ -3039,6 +3083,8 @@ export class HubStore {
       projects,
       ...(sessions.length > 0 ? { sessions } : {}),
       ...(pendingProposals.length > 0 ? { pendingDispatchProposals: pendingProposals } : {}),
+      ...(globalPanic.active ? { globalPanic } : {}),
+      ...(activeMachinePanics.length > 0 ? { machinePanics: activeMachinePanics } : {}),
       ...(excluded !== null ? { excludedMachineIds: [...excluded] } : {}),
       generatedAt: new Date(nowMs).toISOString(),
     });
@@ -4192,5 +4238,287 @@ export class HubStore {
 
     this.latestSeq = event.seq;
     return { proposal: parsed, event };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Panic Stop Locks & Per-Mind-Turn Auto-Dispatch Rate Cap (#53)
+  // ---------------------------------------------------------------------------
+
+  getGlobalPanicLock(): PanicLockState {
+    this.assertOpen();
+    const row = this.db
+      .prepare(
+        `SELECT scope, machine_id, active, reason, triggered_by, source, triggered_at, cleared_at, cleared_by
+         FROM panic_locks WHERE lock_key = 'global'`,
+      )
+      .get() as
+      | {
+          scope: string;
+          machine_id: string | null;
+          active: number;
+          reason: string | null;
+          triggered_by: string | null;
+          source: string | null;
+          triggered_at: string | null;
+          cleared_at: string | null;
+          cleared_by: string | null;
+        }
+      | undefined;
+
+    if (row === undefined) {
+      return panicLockStateSchema.parse({ active: false, scope: "global" });
+    }
+    return this.rowToPanicLockState(row);
+  }
+
+  getMachinePanicLock(machineId: string): PanicLockState | undefined {
+    this.assertOpen();
+    const row = this.db
+      .prepare(
+        `SELECT scope, machine_id, active, reason, triggered_by, source, triggered_at, cleared_at, cleared_by
+         FROM panic_locks WHERE lock_key = ?`,
+      )
+      .get(`machine:${machineId}`) as
+      | {
+          scope: string;
+          machine_id: string | null;
+          active: number;
+          reason: string | null;
+          triggered_by: string | null;
+          source: string | null;
+          triggered_at: string | null;
+          cleared_at: string | null;
+          cleared_by: string | null;
+        }
+      | undefined;
+
+    if (row === undefined) {
+      return undefined;
+    }
+    return this.rowToPanicLockState(row);
+  }
+
+  listActiveMachinePanicLocks(): PanicLockState[] {
+    this.assertOpen();
+    const rows = this.db
+      .prepare(
+        `SELECT scope, machine_id, active, reason, triggered_by, source, triggered_at, cleared_at, cleared_by
+         FROM panic_locks
+         WHERE scope = 'machine' AND active = 1
+         ORDER BY machine_id ASC`,
+      )
+      .all() as unknown as Array<{
+      scope: string;
+      machine_id: string | null;
+      active: number;
+      reason: string | null;
+      triggered_by: string | null;
+      source: string | null;
+      triggered_at: string | null;
+      cleared_at: string | null;
+      cleared_by: string | null;
+    }>;
+
+    return rows.map((row) => this.rowToPanicLockState(row));
+  }
+
+  setPanicLock(lock: PanicLockState, nowMs: number = Date.now()): PanicLockState {
+    this.assertOpen();
+    const parsed = panicLockStateSchema.parse(lock);
+    const lockKey =
+      parsed.scope === "global" ? "global" : `machine:${parsed.machineId ?? "unknown"}`;
+    const nowIso = new Date(nowMs).toISOString();
+
+    this.withTransaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO panic_locks (
+            lock_key, scope, machine_id, active, reason, triggered_by, source,
+            triggered_at, cleared_at, cleared_by, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(lock_key) DO UPDATE SET
+            scope = excluded.scope,
+            machine_id = excluded.machine_id,
+            active = excluded.active,
+            reason = excluded.reason,
+            triggered_by = excluded.triggered_by,
+            source = excluded.source,
+            triggered_at = excluded.triggered_at,
+            cleared_at = excluded.cleared_at,
+            cleared_by = excluded.cleared_by,
+            updated_at = excluded.updated_at`,
+        )
+        .run(
+          lockKey,
+          parsed.scope,
+          parsed.machineId ?? null,
+          parsed.active ? 1 : 0,
+          parsed.reason ?? null,
+          parsed.triggeredBy ?? null,
+          parsed.source ?? null,
+          parsed.triggeredAt ?? null,
+          parsed.clearedAt ?? null,
+          parsed.clearedBy ?? null,
+          nowIso,
+        );
+    });
+
+    return parsed;
+  }
+
+  /**
+   * Atomically cancels ALL `pending` Dispatch Proposals in scope (global or specific Machine)
+   * and emits a `dispatch.proposal.resolved` event (`status: "cancelled"`) for each one.
+   */
+  cancelPendingDispatchProposals(input: {
+    readonly machineId?: string;
+    readonly reason: string;
+    readonly deviceId?: string;
+    readonly clientActionId?: string;
+    readonly nowMs?: number;
+  }): Array<{ readonly proposal: DispatchProposal; readonly event: EventFrame }> {
+    this.assertOpen();
+    const nowMs = input.nowMs ?? Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+
+    const cancelled = this.withTransaction(() => {
+      const pendingRows = (input.machineId !== undefined
+        ? this.db
+            .prepare(
+              `SELECT proposal_id, proposal_json FROM dispatch_proposals
+                 WHERE status = 'pending' AND target_machine_id = ?
+                 ORDER BY created_at_ms ASC, proposal_id ASC`,
+            )
+            .all(input.machineId)
+        : this.db
+            .prepare(
+              `SELECT proposal_id, proposal_json FROM dispatch_proposals
+                 WHERE status = 'pending'
+                 ORDER BY created_at_ms ASC, proposal_id ASC`,
+            )
+            .all()) as unknown as Array<{ proposal_id: string; proposal_json: string }>;
+
+      const outcomes: Array<{ readonly proposal: DispatchProposal; readonly event: EventFrame }> =
+        [];
+
+      for (const row of pendingRows) {
+        const current = dispatchProposalSchema.parse(JSON.parse(row.proposal_json));
+        const nextProposal = dispatchProposalSchema.parse({
+          ...current,
+          status: "cancelled",
+          resolvedAt: nowIso,
+          ...(input.deviceId !== undefined ? { resolvedByDeviceId: input.deviceId } : {}),
+          ...(input.clientActionId !== undefined
+            ? { resolvedByClientActionId: input.clientActionId }
+            : {}),
+          resolutionReason: input.reason,
+          updatedAt: nowIso,
+        });
+
+        const res = this.db
+          .prepare(
+            `UPDATE dispatch_proposals
+             SET status = 'cancelled',
+                 proposal_json = ?,
+                 resolved_at_ms = ?,
+                 resolved_by_device_id = ?,
+                 resolved_by_client_action_id = ?,
+                 updated_at = ?
+             WHERE proposal_id = ? AND status = 'pending'`,
+          )
+          .run(
+            JSON.stringify(nextProposal),
+            nowMs,
+            input.deviceId ?? null,
+            input.clientActionId ?? null,
+            nowIso,
+            current.proposalId,
+          );
+
+        if (Number(res.changes) === 1) {
+          const ev = this.insertEventInTx(
+            "dispatch.proposal.resolved",
+            { proposal: nextProposal as unknown as JsonObject },
+            nowMs,
+            undefined,
+            input.clientActionId,
+          );
+          outcomes.push({ proposal: nextProposal, event: ev });
+        }
+      }
+
+      if (outcomes.length > 0) {
+        this.pruneInTx(nowMs);
+      }
+      return outcomes;
+    });
+
+    const last = cancelled[cancelled.length - 1];
+    if (last !== undefined) {
+      this.latestSeq = last.event.seq;
+    }
+    return cancelled;
+  }
+
+  /**
+   * Atomically checks and reserves one auto-dispatch slot for `(mindSessionId, mindTurnId)`
+   * up to `maxCount` (default 3 per ADR-0005 / #53). Persisted across Hub restarts.
+   */
+  reserveMindTurnAutoDispatchSlot(input: {
+    readonly mindSessionId: string;
+    readonly mindTurnId: string;
+    readonly maxCount: number;
+    readonly nowMs?: number;
+  }): { readonly allowed: boolean; readonly count: number } {
+    this.assertOpen();
+    const nowMs = input.nowMs ?? Date.now();
+    return this.withTransaction(() => {
+      const row = this.db
+        .prepare(
+          `SELECT dispatch_count FROM mind_turn_auto_dispatch_counts
+           WHERE mind_session_id = ? AND mind_turn_id = ?`,
+        )
+        .get(input.mindSessionId, input.mindTurnId) as { dispatch_count: number } | undefined;
+      const currentCount = row?.dispatch_count ?? 0;
+      if (currentCount >= input.maxCount) {
+        return { allowed: false, count: currentCount };
+      }
+      const nextCount = currentCount + 1;
+      this.db
+        .prepare(
+          `INSERT INTO mind_turn_auto_dispatch_counts (
+            mind_session_id, mind_turn_id, dispatch_count, updated_at_ms
+          ) VALUES (?, ?, ?, ?)
+          ON CONFLICT(mind_session_id, mind_turn_id) DO UPDATE SET
+            dispatch_count = excluded.dispatch_count,
+            updated_at_ms = excluded.updated_at_ms`,
+        )
+        .run(input.mindSessionId, input.mindTurnId, nextCount, nowMs);
+      return { allowed: true, count: nextCount };
+    });
+  }
+
+  private rowToPanicLockState(row: {
+    scope: string;
+    machine_id: string | null;
+    active: number;
+    reason: string | null;
+    triggered_by: string | null;
+    source: string | null;
+    triggered_at: string | null;
+    cleared_at: string | null;
+    cleared_by: string | null;
+  }): PanicLockState {
+    return panicLockStateSchema.parse({
+      active: row.active === 1,
+      scope: row.scope,
+      ...(row.machine_id !== null ? { machineId: row.machine_id } : {}),
+      ...(row.reason !== null ? { reason: row.reason } : {}),
+      ...(row.triggered_by !== null ? { triggeredBy: row.triggered_by } : {}),
+      ...(row.source !== null ? { source: row.source } : {}),
+      ...(row.triggered_at !== null ? { triggeredAt: row.triggered_at } : {}),
+      ...(row.cleared_at !== null ? { clearedAt: row.cleared_at } : {}),
+      ...(row.cleared_by !== null ? { clearedBy: row.cleared_by } : {}),
+    });
   }
 }

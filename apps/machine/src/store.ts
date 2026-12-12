@@ -57,7 +57,7 @@ import {
 } from "@koto/transport";
 import { createDiskSpaceGuard, type DiskSpaceCheckOptions } from "./fs-atomic.ts";
 
-export const MACHINE_DB_SCHEMA_VERSION = 11;
+export const MACHINE_DB_SCHEMA_VERSION = 12;
 export const CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 export interface MachineStoreOptions {
@@ -882,6 +882,21 @@ export class MachineStore {
           `);
         }
 
+        if (currentVersion < 12) {
+          this.db.exec(`
+            CREATE TABLE IF NOT EXISTS mind_turn_auto_dispatch_counts (
+              mind_session_id TEXT NOT NULL,
+              mind_turn_id TEXT NOT NULL,
+              dispatch_count INTEGER NOT NULL,
+              updated_at_ms INTEGER NOT NULL,
+              PRIMARY KEY (mind_session_id, mind_turn_id)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_mind_turn_auto_dispatch_updated
+              ON mind_turn_auto_dispatch_counts (updated_at_ms);
+          `);
+        }
+
         this.db.exec(`PRAGMA user_version = ${MACHINE_DB_SCHEMA_VERSION};`);
       });
     }
@@ -1063,6 +1078,44 @@ export class MachineStore {
         return { claimed: true as const };
       }
       return { claimed: false as const, existing };
+    });
+  }
+
+  /**
+   * Independent Machine-side per-Mind-turn auto-dispatch rate cap (<= 3 per turn, ADR-0005 / #53).
+   * Atomically checks and increments the count so even a compromised Hub cannot flood auto-dispatches.
+   */
+  reserveMindTurnAutoDispatchSlot(input: {
+    readonly mindSessionId: string;
+    readonly mindTurnId: string;
+    readonly maxCount: number;
+    readonly nowMs?: number;
+  }): { readonly allowed: boolean; readonly count: number } {
+    this.assertOpen();
+    const nowMs = input.nowMs ?? Date.now();
+    return this.withTransaction(() => {
+      const row = this.db
+        .prepare(
+          `SELECT dispatch_count FROM mind_turn_auto_dispatch_counts
+           WHERE mind_session_id = ? AND mind_turn_id = ?`,
+        )
+        .get(input.mindSessionId, input.mindTurnId) as { dispatch_count: number } | undefined;
+      const currentCount = row?.dispatch_count ?? 0;
+      if (currentCount >= input.maxCount) {
+        return { allowed: false, count: currentCount };
+      }
+      const nextCount = currentCount + 1;
+      this.db
+        .prepare(
+          `INSERT INTO mind_turn_auto_dispatch_counts (
+            mind_session_id, mind_turn_id, dispatch_count, updated_at_ms
+          ) VALUES (?, ?, ?, ?)
+          ON CONFLICT(mind_session_id, mind_turn_id) DO UPDATE SET
+            dispatch_count = excluded.dispatch_count,
+            updated_at_ms = excluded.updated_at_ms`,
+        )
+        .run(input.mindSessionId, input.mindTurnId, nextCount, nowMs);
+      return { allowed: true, count: nextCount };
     });
   }
 

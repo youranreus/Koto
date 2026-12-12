@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { dispatchProposalSchema } from "./dispatch.ts";
+import { dispatchProposalSchema, panicLockStateSchema } from "./dispatch.ts";
 import {
   interactionModeSchema,
   mindDispatchMetadataSchema,
@@ -86,6 +86,8 @@ export const HUB_EVENT_TYPES = [
   "dispatch.proposal.resolved",
   "dispatch.proposal.expired",
   "dispatch.policy.updated",
+  "panic.triggered",
+  "panic.cleared",
 ] as const;
 export const hubEventTypeSchema = z.enum(HUB_EVENT_TYPES);
 export type HubEventType = z.infer<typeof hubEventTypeSchema>;
@@ -98,6 +100,9 @@ export const hubStateSchema = z.object({
   protocolVersion: positiveInt,
   connectedMachineCount: nonNegativeInt,
   connectedClientCount: nonNegativeInt,
+  panicActive: z.boolean().optional(),
+  panicReason: nonEmptyString.optional(),
+  panicTriggeredAt: isoTimestamp.optional(),
   startedAt: isoTimestamp,
   version: nonEmptyString.optional(),
 });
@@ -139,6 +144,8 @@ export const hubDirectorySnapshotSchema = z.object({
   projects: z.array(projectSchema),
   sessions: z.array(codingSessionSchema).optional(),
   pendingDispatchProposals: z.array(dispatchProposalSchema).optional(),
+  globalPanic: panicLockStateSchema.optional(),
+  machinePanics: z.array(panicLockStateSchema).optional(),
   excludedMachineIds: z.array(nonEmptyString).optional(),
   generatedAt: isoTimestamp,
 });

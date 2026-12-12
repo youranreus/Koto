@@ -134,6 +134,8 @@
         "dispatch.proposal.approved",
         "dispatch.proposal.rejected",
         "dispatch.proposal.expired",
+        "dispatch.proposal.cancelled",
+        "dispatch.guardrail.downgraded",
         "dispatch.executed",
         "dispatch.denied",
         "policy.updated",
@@ -141,7 +143,10 @@
         "source_read.allowed",
         "source_read.denied",
         "runtime_request.proxy_denied",
-        "remote_pty.denied"
+        "remote_pty.denied",
+        "panic.triggered",
+        "panic.cleared",
+        "panic.session_interrupted"
       ],
       "type": "string"
     },
@@ -544,7 +549,9 @@
         "dispatch.proposal.created",
         "dispatch.proposal.resolved",
         "dispatch.proposal.expired",
-        "dispatch.policy.updated"
+        "dispatch.policy.updated",
+        "panic.triggered",
+        "panic.cleared"
       ],
       "type": "string"
     },
@@ -2058,6 +2065,9 @@
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
         },
+        "globalPanic": {
+          "$ref": "#/$defs/PanicLockState"
+        },
         "hub": {
           "$ref": "#/$defs/HubState"
         },
@@ -2065,6 +2075,12 @@
           "maximum": 9007199254740991,
           "minimum": 0,
           "type": "integer"
+        },
+        "machinePanics": {
+          "items": {
+            "$ref": "#/$defs/PanicLockState"
+          },
+          "type": "array"
         },
         "machines": {
           "items": {
@@ -2284,7 +2300,9 @@
         "dispatch.proposal.created",
         "dispatch.proposal.resolved",
         "dispatch.proposal.expired",
-        "dispatch.policy.updated"
+        "dispatch.policy.updated",
+        "panic.triggered",
+        "panic.cleared"
       ],
       "type": "string"
     },
@@ -3350,6 +3368,18 @@
           "minimum": 0,
           "type": "integer"
         },
+        "panicActive": {
+          "type": "boolean"
+        },
+        "panicReason": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "panicTriggeredAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
         "protocolVersion": {
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991,
@@ -4359,6 +4389,9 @@
         "name": {
           "minLength": 1,
           "type": "string"
+        },
+        "panicLocked": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -4439,6 +4472,8 @@
         "worktree.removed",
         "machine.status_changed",
         "machine.policy.updated",
+        "panic.triggered",
+        "panic.cleared",
         "harness.catalog.updated",
         "session.created",
         "session.updated",
@@ -4685,6 +4720,18 @@
         },
         "name": {
           "minLength": 1,
+          "type": "string"
+        },
+        "panicLocked": {
+          "type": "boolean"
+        },
+        "panicReason": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "panicTriggeredAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
         },
         "platform": {
@@ -4935,6 +4982,10 @@
           "type": "string"
         },
         "sourceMindSessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sourceMindTurnId": {
           "minLength": 1,
           "type": "string"
         }
@@ -6339,6 +6390,351 @@
         "sessionId",
         "admissionId",
         "executionGeneration"
+      ],
+      "type": "object"
+    },
+    "PanicClearParams": {
+      "$id": "#/$defs/PanicClearParams",
+      "additionalProperties": false,
+      "properties": {
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "reason": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/PanicScope"
+        },
+        "source": {
+          "$ref": "#/$defs/PanicSource"
+        }
+      },
+      "type": "object"
+    },
+    "PanicClearResult": {
+      "$id": "#/$defs/PanicClearResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machine": {
+          "$ref": "#/$defs/MachineState"
+        },
+        "machineResults": {
+          "items": {
+            "$ref": "#/$defs/PanicMachineInterruptionSummary"
+          },
+          "type": "array"
+        },
+        "panic": {
+          "$ref": "#/$defs/PanicLockState"
+        },
+        "seq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "panic",
+        "machineResults",
+        "epochId",
+        "seq"
+      ],
+      "type": "object"
+    },
+    "PanicClearedPayload": {
+      "$id": "#/$defs/PanicClearedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "machine": {
+          "$ref": "#/$defs/MachineState"
+        },
+        "machineResults": {
+          "items": {
+            "$ref": "#/$defs/PanicMachineInterruptionSummary"
+          },
+          "type": "array"
+        },
+        "panic": {
+          "$ref": "#/$defs/PanicLockState"
+        },
+        "timestamp": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "panic",
+        "timestamp"
+      ],
+      "type": "object"
+    },
+    "PanicLockState": {
+      "$id": "#/$defs/PanicLockState",
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "clearedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "clearedBy": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "reason": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/PanicScope"
+        },
+        "source": {
+          "$ref": "#/$defs/PanicSource"
+        },
+        "triggeredAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "triggeredBy": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "active",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "PanicMachineInterruptionSummary": {
+      "$id": "#/$defs/PanicMachineInterruptionSummary",
+      "additionalProperties": false,
+      "properties": {
+        "error": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "interruptedSessionIds": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "locked": {
+          "type": "boolean"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "reachable": {
+          "type": "boolean"
+        },
+        "skippedHumanSessionIds": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "machineId",
+        "reachable",
+        "locked",
+        "interruptedSessionIds"
+      ],
+      "type": "object"
+    },
+    "PanicScope": {
+      "$id": "#/$defs/PanicScope",
+      "enum": [
+        "global",
+        "machine"
+      ],
+      "type": "string"
+    },
+    "PanicSource": {
+      "$id": "#/$defs/PanicSource",
+      "enum": [
+        "hub_rpc",
+        "machine_cli",
+        "machine_rpc",
+        "hub_sync"
+      ],
+      "type": "string"
+    },
+    "PanicStatusParams": {
+      "$id": "#/$defs/PanicStatusParams",
+      "additionalProperties": false,
+      "properties": {
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "PanicStatusResult": {
+      "$id": "#/$defs/PanicStatusResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "global": {
+          "$ref": "#/$defs/PanicLockState"
+        },
+        "machines": {
+          "items": {
+            "$ref": "#/$defs/PanicLockState"
+          },
+          "type": "array"
+        },
+        "seq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "global",
+        "machines",
+        "epochId",
+        "seq"
+      ],
+      "type": "object"
+    },
+    "PanicTriggerParams": {
+      "$id": "#/$defs/PanicTriggerParams",
+      "additionalProperties": false,
+      "properties": {
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "reason": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/PanicScope"
+        },
+        "source": {
+          "$ref": "#/$defs/PanicSource"
+        }
+      },
+      "type": "object"
+    },
+    "PanicTriggerResult": {
+      "$id": "#/$defs/PanicTriggerResult",
+      "additionalProperties": false,
+      "properties": {
+        "cancelledProposalIds": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "interruptedSessionIds": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "machine": {
+          "$ref": "#/$defs/MachineState"
+        },
+        "machineResults": {
+          "items": {
+            "$ref": "#/$defs/PanicMachineInterruptionSummary"
+          },
+          "type": "array"
+        },
+        "panic": {
+          "$ref": "#/$defs/PanicLockState"
+        },
+        "seq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "panic",
+        "cancelledProposalIds",
+        "interruptedSessionIds",
+        "machineResults",
+        "epochId",
+        "seq"
+      ],
+      "type": "object"
+    },
+    "PanicTriggeredPayload": {
+      "$id": "#/$defs/PanicTriggeredPayload",
+      "additionalProperties": false,
+      "properties": {
+        "cancelledProposalIds": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "interruptedSessionIds": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "machine": {
+          "$ref": "#/$defs/MachineState"
+        },
+        "machineResults": {
+          "items": {
+            "$ref": "#/$defs/PanicMachineInterruptionSummary"
+          },
+          "type": "array"
+        },
+        "panic": {
+          "$ref": "#/$defs/PanicLockState"
+        },
+        "timestamp": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "panic",
+        "cancelledProposalIds",
+        "interruptedSessionIds",
+        "timestamp"
       ],
       "type": "object"
     },
@@ -7783,8 +8179,15 @@
       "$id": "#/$defs/SessionCancelParams",
       "additionalProperties": false,
       "properties": {
+        "force": {
+          "type": "boolean"
+        },
         "mindDispatch": {
           "$ref": "#/$defs/MindDispatchMetadata"
+        },
+        "reason": {
+          "minLength": 1,
+          "type": "string"
         },
         "sessionId": {
           "minLength": 1,

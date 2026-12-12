@@ -1134,13 +1134,15 @@ describe("End-to-end Mind cross-machine dispatch authorization, Dispatch Proposa
     const client1 = await topo.connectClient("KotoMac");
     const client2 = await topo.connectClient("KotoIOS");
 
-    // 1. Standards #1: Under localCeiling=auto-dispatch, Hub MUST fall back to pending_approval proposal (zero unguarded direct execution!)
+    // 1. Under localCeiling=auto-dispatch with allowMainWorkspaceDispatch=false (default),
+    //    Guardrail #1 downgrades main-workspace create_coding_session to a pending_approval proposal!
     const autoCreate = await topo.mcpCall("tools/call", {
       name: "create_coding_session",
       arguments: {
         projectId: topo.projectId,
         harnessId: "codex",
-        prompt: "Must still require approval before #53 guardrails land",
+        prompt:
+          "Main workspace write without allowMainWorkspaceDispatch must downgrade to proposal",
         sourceMindSessionId: "mind-auto-fallback",
       },
     });
@@ -1152,7 +1154,7 @@ describe("End-to-end Mind cross-machine dispatch authorization, Dispatch Proposa
     }>(autoCreate);
     expect(autoCreateBody.status).toBe("pending_approval");
     expect(autoCreateBody.proposal.status).toBe("pending");
-    expect(autoCreateBody.proposal.reason).toBe("auto_dispatch_deferred_to_approval");
+    expect(autoCreateBody.proposal.reason).toBe("guardrail_main_workspace_requires_approval");
     expect(topo.machine.getStore().listSessions()).toHaveLength(0);
 
     // Approve the proposal normally to create a session for subsequent handoff & interrupt fidelity tests
@@ -1207,6 +1209,12 @@ describe("End-to-end Mind cross-machine dispatch authorization, Dispatch Proposa
     expect(handoffRes.turn).toBeUndefined();
 
     // 3. Spec #1: interrupt_coding_session preserves turnId across proposal persistence -> approval -> execution
+    // Tighten to approve-required so interrupt on this Mind session goes through proposal flow
+    await client1.mux.request(
+      "machine.policy.update",
+      { machineId: topo.machineId, authorizationLevel: "approve-required" },
+      { clientActionId: "act-tighten-for-interrupt-proposal-test" },
+    );
     const interruptMcp = await topo.mcpCall("tools/call", {
       name: "interrupt_coding_session",
       arguments: {

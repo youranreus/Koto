@@ -747,5 +747,104 @@
       "updatedAt": "2026-12-12T04:01:00.000Z",
       "lastActivityAt": "2026-12-12T04:01:00.000Z"
     }
+  },
+  "panicVectors": {
+    "triggerParams": {
+      "scope": "global",
+      "reason": "emergency_kill_switch_test",
+      "source": "hub_rpc"
+    },
+    "triggerResult": {
+      "panic": {
+        "active": true,
+        "scope": "global",
+        "reason": "emergency_kill_switch_test",
+        "triggeredBy": "client-ios-01",
+        "source": "hub_rpc",
+        "triggeredAt": "2026-12-12T05:30:00.000Z"
+      },
+      "cancelledProposalIds": ["prop-golden-01"],
+      "interruptedSessionIds": ["sess-mind-golden-01"],
+      "machineResults": [
+        {
+          "machineId": "mac-work-01",
+          "reachable": true,
+          "locked": true,
+          "interruptedSessionIds": ["sess-mind-golden-01"],
+          "skippedHumanSessionIds": ["sess-human-golden-01"]
+        }
+      ],
+      "epochId": "hub-epoch-01",
+      "seq": 104
+    },
+    "statusResult": {
+      "global": {
+        "active": true,
+        "scope": "global",
+        "reason": "emergency_kill_switch_test",
+        "triggeredBy": "client-ios-01",
+        "source": "hub_rpc",
+        "triggeredAt": "2026-12-12T05:30:00.000Z"
+      },
+      "machines": [
+        {
+          "active": true,
+          "scope": "machine",
+          "machineId": "mac-work-01",
+          "reason": "offline_cli_panic",
+          "triggeredBy": "cli",
+          "source": "machine_cli",
+          "triggeredAt": "2026-12-12T05:31:00.000Z"
+        }
+      ],
+      "epochId": "hub-epoch-01",
+      "seq": 105
+    },
+    "clearResult": {
+      "panic": {
+        "active": false,
+        "scope": "global",
+        "reason": "all_clear",
+        "source": "hub_rpc",
+        "clearedAt": "2026-12-12T05:35:00.000Z",
+        "clearedBy": "client-mac-01"
+      },
+      "machineResults": [
+        {
+          "machineId": "mac-work-01",
+          "reachable": true,
+          "locked": false,
+          "interruptedSessionIds": []
+        }
+      ],
+      "epochId": "hub-epoch-01",
+      "seq": 106
+    },
+    "triggeredPayload": {
+      "panic": {
+        "active": true,
+        "scope": "machine",
+        "machineId": "mac-work-01",
+        "reason": "offline_cli_panic",
+        "triggeredBy": "cli",
+        "source": "machine_cli",
+        "triggeredAt": "2026-12-12T05:31:00.000Z"
+      },
+      "cancelledProposalIds": [],
+      "interruptedSessionIds": ["sess-mind-golden-01"],
+      "timestamp": "2026-12-12T05:31:00.000Z"
+    },
+    "clearedPayload": {
+      "panic": {
+        "active": false,
+        "scope": "machine",
+        "machineId": "mac-work-01",
+        "reason": "explicit_cli_clear",
+        "source": "machine_cli",
+        "clearedAt": "2026-12-12T05:36:00.000Z",
+        "clearedBy": "cli"
+      },
+      "timestamp": "2026-12-12T05:36:00.000Z"
+    }
   }
 }

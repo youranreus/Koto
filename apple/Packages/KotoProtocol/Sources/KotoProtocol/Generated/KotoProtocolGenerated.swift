@@ -170,6 +170,8 @@ public enum KotoAuditEventType: Codable, Sendable, Equatable {
     case dispatchProposalApproved
     case dispatchProposalRejected
     case dispatchProposalExpired
+    case dispatchProposalCancelled
+    case dispatchGuardrailDowngraded
     case dispatchExecuted
     case dispatchDenied
     case policyUpdated
@@ -178,6 +180,9 @@ public enum KotoAuditEventType: Codable, Sendable, Equatable {
     case sourceReadDenied
     case runtimeRequestProxyDenied
     case remotePtyDenied
+    case panicTriggered
+    case panicCleared
+    case panicSessionInterrupted
     case unknown(String)
 
     public init(from decoder: Decoder) throws {
@@ -194,6 +199,10 @@ public enum KotoAuditEventType: Codable, Sendable, Equatable {
             self = .dispatchProposalRejected
         case "dispatch.proposal.expired":
             self = .dispatchProposalExpired
+        case "dispatch.proposal.cancelled":
+            self = .dispatchProposalCancelled
+        case "dispatch.guardrail.downgraded":
+            self = .dispatchGuardrailDowngraded
         case "dispatch.executed":
             self = .dispatchExecuted
         case "dispatch.denied":
@@ -210,6 +219,12 @@ public enum KotoAuditEventType: Codable, Sendable, Equatable {
             self = .runtimeRequestProxyDenied
         case "remote_pty.denied":
             self = .remotePtyDenied
+        case "panic.triggered":
+            self = .panicTriggered
+        case "panic.cleared":
+            self = .panicCleared
+        case "panic.session_interrupted":
+            self = .panicSessionInterrupted
         default:
             self = .unknown(rawValue)
         }
@@ -228,6 +243,10 @@ public enum KotoAuditEventType: Codable, Sendable, Equatable {
             try container.encode("dispatch.proposal.rejected")
         case .dispatchProposalExpired:
             try container.encode("dispatch.proposal.expired")
+        case .dispatchProposalCancelled:
+            try container.encode("dispatch.proposal.cancelled")
+        case .dispatchGuardrailDowngraded:
+            try container.encode("dispatch.guardrail.downgraded")
         case .dispatchExecuted:
             try container.encode("dispatch.executed")
         case .dispatchDenied:
@@ -244,6 +263,12 @@ public enum KotoAuditEventType: Codable, Sendable, Equatable {
             try container.encode("runtime_request.proxy_denied")
         case .remotePtyDenied:
             try container.encode("remote_pty.denied")
+        case .panicTriggered:
+            try container.encode("panic.triggered")
+        case .panicCleared:
+            try container.encode("panic.cleared")
+        case .panicSessionInterrupted:
+            try container.encode("panic.session_interrupted")
         case .unknown(let rawValue):
             try container.encode(rawValue)
         }
@@ -578,6 +603,8 @@ public enum KotoDispatchEventType: Codable, Sendable, Equatable {
     case dispatchProposalResolved
     case dispatchProposalExpired
     case dispatchPolicyUpdated
+    case panicTriggered
+    case panicCleared
     case unknown(String)
 
     public init(from decoder: Decoder) throws {
@@ -592,6 +619,10 @@ public enum KotoDispatchEventType: Codable, Sendable, Equatable {
             self = .dispatchProposalExpired
         case "dispatch.policy.updated":
             self = .dispatchPolicyUpdated
+        case "panic.triggered":
+            self = .panicTriggered
+        case "panic.cleared":
+            self = .panicCleared
         default:
             self = .unknown(rawValue)
         }
@@ -608,6 +639,10 @@ public enum KotoDispatchEventType: Codable, Sendable, Equatable {
             try container.encode("dispatch.proposal.expired")
         case .dispatchPolicyUpdated:
             try container.encode("dispatch.policy.updated")
+        case .panicTriggered:
+            try container.encode("panic.triggered")
+        case .panicCleared:
+            try container.encode("panic.cleared")
         case .unknown(let rawValue):
             try container.encode(rawValue)
         }
@@ -1024,6 +1059,8 @@ public enum KotoHubEventType: Codable, Sendable, Equatable {
     case dispatchProposalResolved
     case dispatchProposalExpired
     case dispatchPolicyUpdated
+    case panicTriggered
+    case panicCleared
     case unknown(String)
 
     public init(from decoder: Decoder) throws {
@@ -1098,6 +1135,10 @@ public enum KotoHubEventType: Codable, Sendable, Equatable {
             self = .dispatchProposalExpired
         case "dispatch.policy.updated":
             self = .dispatchPolicyUpdated
+        case "panic.triggered":
+            self = .panicTriggered
+        case "panic.cleared":
+            self = .panicCleared
         default:
             self = .unknown(rawValue)
         }
@@ -1174,6 +1215,10 @@ public enum KotoHubEventType: Codable, Sendable, Equatable {
             try container.encode("dispatch.proposal.expired")
         case .dispatchPolicyUpdated:
             try container.encode("dispatch.policy.updated")
+        case .panicTriggered:
+            try container.encode("panic.triggered")
+        case .panicCleared:
+            try container.encode("panic.cleared")
         case .unknown(let rawValue):
             try container.encode(rawValue)
         }
@@ -1705,6 +1750,8 @@ public enum KotoMachineEventType: Codable, Sendable, Equatable {
     case worktreeRemoved
     case machineStatusChanged
     case machinePolicyUpdated
+    case panicTriggered
+    case panicCleared
     case harnessCatalogUpdated
     case sessionCreated
     case sessionUpdated
@@ -1730,6 +1777,10 @@ public enum KotoMachineEventType: Codable, Sendable, Equatable {
             self = .machineStatusChanged
         case "machine.policy.updated":
             self = .machinePolicyUpdated
+        case "panic.triggered":
+            self = .panicTriggered
+        case "panic.cleared":
+            self = .panicCleared
         case "harness.catalog.updated":
             self = .harnessCatalogUpdated
         case "session.created":
@@ -1762,6 +1813,10 @@ public enum KotoMachineEventType: Codable, Sendable, Equatable {
             try container.encode("machine.status_changed")
         case .machinePolicyUpdated:
             try container.encode("machine.policy.updated")
+        case .panicTriggered:
+            try container.encode("panic.triggered")
+        case .panicCleared:
+            try container.encode("panic.cleared")
         case .harnessCatalogUpdated:
             try container.encode("harness.catalog.updated")
         case .sessionCreated:
@@ -2350,6 +2405,78 @@ public enum KotoMindTurnStatus: Codable, Sendable, Equatable {
             try container.encode("error")
         case .unknownOutcome:
             try container.encode("unknown_outcome")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoPanicScope: Codable, Sendable, Equatable {
+    case global
+    case machine
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "global":
+            self = .global
+        case "machine":
+            self = .machine
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .global:
+            try container.encode("global")
+        case .machine:
+            try container.encode("machine")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoPanicSource: Codable, Sendable, Equatable {
+    case hubRpc
+    case machineCli
+    case machineRpc
+    case hubSync
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "hub_rpc":
+            self = .hubRpc
+        case "machine_cli":
+            self = .machineCli
+        case "machine_rpc":
+            self = .machineRpc
+        case "hub_sync":
+            self = .hubSync
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .hubRpc:
+            try container.encode("hub_rpc")
+        case .machineCli:
+            try container.encode("machine_cli")
+        case .machineRpc:
+            try container.encode("machine_rpc")
+        case .hubSync:
+            try container.encode("hub_sync")
         case .unknown(let rawValue):
             try container.encode(rawValue)
         }
@@ -4311,6 +4438,8 @@ public struct KotoHubDirectorySnapshot: Codable, Sendable, Equatable {
     public let projects: [KotoProject]
     public let sessions: [KotoCodingSession]?
     public let pendingDispatchProposals: [KotoDispatchProposal]?
+    public let globalPanic: KotoPanicLockState?
+    public let machinePanics: [KotoPanicLockState]?
     public let excludedMachineIds: [String]?
     public let generatedAt: String
 
@@ -4322,6 +4451,8 @@ public struct KotoHubDirectorySnapshot: Codable, Sendable, Equatable {
         projects: [KotoProject],
         sessions: [KotoCodingSession]? = nil,
         pendingDispatchProposals: [KotoDispatchProposal]? = nil,
+        globalPanic: KotoPanicLockState? = nil,
+        machinePanics: [KotoPanicLockState]? = nil,
         excludedMachineIds: [String]? = nil,
         generatedAt: String
     ) {
@@ -4332,6 +4463,8 @@ public struct KotoHubDirectorySnapshot: Codable, Sendable, Equatable {
         self.projects = projects
         self.sessions = sessions
         self.pendingDispatchProposals = pendingDispatchProposals
+        self.globalPanic = globalPanic
+        self.machinePanics = machinePanics
         self.excludedMachineIds = excludedMachineIds
         self.generatedAt = generatedAt
     }
@@ -5095,6 +5228,9 @@ public struct KotoHubState: Codable, Sendable, Equatable {
     public let protocolVersion: Int
     public let connectedMachineCount: Int
     public let connectedClientCount: Int
+    public let panicActive: Bool?
+    public let panicReason: String?
+    public let panicTriggeredAt: String?
     public let startedAt: String
     public let version: String?
 
@@ -5106,6 +5242,9 @@ public struct KotoHubState: Codable, Sendable, Equatable {
         protocolVersion: Int = KotoProtocolMetadata.protocolVersion,
         connectedMachineCount: Int,
         connectedClientCount: Int,
+        panicActive: Bool? = nil,
+        panicReason: String? = nil,
+        panicTriggeredAt: String? = nil,
         startedAt: String,
         version: String? = nil
     ) {
@@ -5116,6 +5255,9 @@ public struct KotoHubState: Codable, Sendable, Equatable {
         self.protocolVersion = protocolVersion
         self.connectedMachineCount = connectedMachineCount
         self.connectedClientCount = connectedClientCount
+        self.panicActive = panicActive
+        self.panicReason = panicReason
+        self.panicTriggeredAt = panicTriggeredAt
         self.startedAt = startedAt
         self.version = version
     }
@@ -5692,6 +5834,7 @@ public struct KotoMachineConfigView: Codable, Sendable, Equatable {
     public let mindMaxRuntimeMode: KotoRuntimeMode
     public let effectiveMindMaxRuntimeMode: KotoRuntimeMode?
     public let allowRemoteTerminal: Bool
+    public let panicLocked: Bool?
     public let harnesses: [KotoHarnessConfigRecord]?
 
     public init(
@@ -5702,6 +5845,7 @@ public struct KotoMachineConfigView: Codable, Sendable, Equatable {
         mindMaxRuntimeMode: KotoRuntimeMode,
         effectiveMindMaxRuntimeMode: KotoRuntimeMode? = nil,
         allowRemoteTerminal: Bool,
+        panicLocked: Bool? = nil,
         harnesses: [KotoHarnessConfigRecord]? = nil
     ) {
         self.name = name
@@ -5711,6 +5855,7 @@ public struct KotoMachineConfigView: Codable, Sendable, Equatable {
         self.mindMaxRuntimeMode = mindMaxRuntimeMode
         self.effectiveMindMaxRuntimeMode = effectiveMindMaxRuntimeMode
         self.allowRemoteTerminal = allowRemoteTerminal
+        self.panicLocked = panicLocked
         self.harnesses = harnesses
     }
 }
@@ -5892,6 +6037,9 @@ public struct KotoMachineState: Codable, Sendable, Equatable {
     public let mindMaxRuntimeMode: KotoRuntimeMode
     public let effectiveMindMaxRuntimeMode: KotoRuntimeMode?
     public let allowRemoteTerminal: Bool
+    public let panicLocked: Bool?
+    public let panicReason: String?
+    public let panicTriggeredAt: String?
     public let startedAt: String
     public let version: String?
 
@@ -5909,6 +6057,9 @@ public struct KotoMachineState: Codable, Sendable, Equatable {
         mindMaxRuntimeMode: KotoRuntimeMode,
         effectiveMindMaxRuntimeMode: KotoRuntimeMode? = nil,
         allowRemoteTerminal: Bool,
+        panicLocked: Bool? = nil,
+        panicReason: String? = nil,
+        panicTriggeredAt: String? = nil,
         startedAt: String,
         version: String? = nil
     ) {
@@ -5925,6 +6076,9 @@ public struct KotoMachineState: Codable, Sendable, Equatable {
         self.mindMaxRuntimeMode = mindMaxRuntimeMode
         self.effectiveMindMaxRuntimeMode = effectiveMindMaxRuntimeMode
         self.allowRemoteTerminal = allowRemoteTerminal
+        self.panicLocked = panicLocked
+        self.panicReason = panicReason
+        self.panicTriggeredAt = panicTriggeredAt
         self.startedAt = startedAt
         self.version = version
     }
@@ -6038,6 +6192,7 @@ public struct KotoMindDispatchMetadata: Codable, Sendable, Equatable {
     public let actor: String
     public let mode: KotoDispatchAuthorizationMode
     public let sourceMindSessionId: String
+    public let sourceMindTurnId: String?
     public let sourceDispatchProposalId: String?
     public let approvedByDeviceId: String?
     public let approvedAt: String?
@@ -6046,6 +6201,7 @@ public struct KotoMindDispatchMetadata: Codable, Sendable, Equatable {
         actor: String = "mind",
         mode: KotoDispatchAuthorizationMode,
         sourceMindSessionId: String,
+        sourceMindTurnId: String? = nil,
         sourceDispatchProposalId: String? = nil,
         approvedByDeviceId: String? = nil,
         approvedAt: String? = nil
@@ -6053,6 +6209,7 @@ public struct KotoMindDispatchMetadata: Codable, Sendable, Equatable {
         self.actor = actor
         self.mode = mode
         self.sourceMindSessionId = sourceMindSessionId
+        self.sourceMindTurnId = sourceMindTurnId
         self.sourceDispatchProposalId = sourceDispatchProposalId
         self.approvedByDeviceId = approvedByDeviceId
         self.approvedAt = approvedAt
@@ -6942,6 +7099,226 @@ public struct KotoMindUnknownTurn: Codable, Sendable, Equatable {
         self.authorityEpoch = authorityEpoch
         self.reason = reason
         self.detectedAt = detectedAt
+    }
+}
+
+public struct KotoPanicClearParams: Codable, Sendable, Equatable {
+    public let scope: KotoPanicScope?
+    public let machineId: String?
+    public let reason: String?
+    public let source: KotoPanicSource?
+
+    public init(
+        scope: KotoPanicScope? = nil,
+        machineId: String? = nil,
+        reason: String? = nil,
+        source: KotoPanicSource? = nil
+    ) {
+        self.scope = scope
+        self.machineId = machineId
+        self.reason = reason
+        self.source = source
+    }
+}
+
+public struct KotoPanicClearResult: Codable, Sendable, Equatable {
+    public let panic: KotoPanicLockState
+    public let machineResults: [KotoPanicMachineInterruptionSummary]
+    public let machine: KotoMachineState?
+    public let epochId: String
+    public let seq: Int
+
+    public init(
+        panic: KotoPanicLockState,
+        machineResults: [KotoPanicMachineInterruptionSummary],
+        machine: KotoMachineState? = nil,
+        epochId: String,
+        seq: Int
+    ) {
+        self.panic = panic
+        self.machineResults = machineResults
+        self.machine = machine
+        self.epochId = epochId
+        self.seq = seq
+    }
+}
+
+public struct KotoPanicClearedPayload: Codable, Sendable, Equatable {
+    public let panic: KotoPanicLockState
+    public let machineResults: [KotoPanicMachineInterruptionSummary]?
+    public let machine: KotoMachineState?
+    public let timestamp: String
+
+    public init(
+        panic: KotoPanicLockState,
+        machineResults: [KotoPanicMachineInterruptionSummary]? = nil,
+        machine: KotoMachineState? = nil,
+        timestamp: String
+    ) {
+        self.panic = panic
+        self.machineResults = machineResults
+        self.machine = machine
+        self.timestamp = timestamp
+    }
+}
+
+public struct KotoPanicLockState: Codable, Sendable, Equatable {
+    public let active: Bool
+    public let scope: KotoPanicScope
+    public let machineId: String?
+    public let reason: String?
+    public let triggeredBy: String?
+    public let source: KotoPanicSource?
+    public let triggeredAt: String?
+    public let clearedAt: String?
+    public let clearedBy: String?
+
+    public init(
+        active: Bool,
+        scope: KotoPanicScope,
+        machineId: String? = nil,
+        reason: String? = nil,
+        triggeredBy: String? = nil,
+        source: KotoPanicSource? = nil,
+        triggeredAt: String? = nil,
+        clearedAt: String? = nil,
+        clearedBy: String? = nil
+    ) {
+        self.active = active
+        self.scope = scope
+        self.machineId = machineId
+        self.reason = reason
+        self.triggeredBy = triggeredBy
+        self.source = source
+        self.triggeredAt = triggeredAt
+        self.clearedAt = clearedAt
+        self.clearedBy = clearedBy
+    }
+}
+
+public struct KotoPanicMachineInterruptionSummary: Codable, Sendable, Equatable {
+    public let machineId: String
+    public let reachable: Bool
+    public let locked: Bool
+    public let interruptedSessionIds: [String]
+    public let skippedHumanSessionIds: [String]?
+    public let error: String?
+
+    public init(
+        machineId: String,
+        reachable: Bool,
+        locked: Bool,
+        interruptedSessionIds: [String],
+        skippedHumanSessionIds: [String]? = nil,
+        error: String? = nil
+    ) {
+        self.machineId = machineId
+        self.reachable = reachable
+        self.locked = locked
+        self.interruptedSessionIds = interruptedSessionIds
+        self.skippedHumanSessionIds = skippedHumanSessionIds
+        self.error = error
+    }
+}
+
+public struct KotoPanicStatusParams: Codable, Sendable, Equatable {
+    public let machineId: String?
+
+    public init(
+        machineId: String? = nil
+    ) {
+        self.machineId = machineId
+    }
+}
+
+public struct KotoPanicStatusResult: Codable, Sendable, Equatable {
+    public let global: KotoPanicLockState
+    public let machines: [KotoPanicLockState]
+    public let epochId: String
+    public let seq: Int
+
+    public init(
+        global: KotoPanicLockState,
+        machines: [KotoPanicLockState],
+        epochId: String,
+        seq: Int
+    ) {
+        self.global = global
+        self.machines = machines
+        self.epochId = epochId
+        self.seq = seq
+    }
+}
+
+public struct KotoPanicTriggerParams: Codable, Sendable, Equatable {
+    public let scope: KotoPanicScope?
+    public let machineId: String?
+    public let reason: String?
+    public let source: KotoPanicSource?
+
+    public init(
+        scope: KotoPanicScope? = nil,
+        machineId: String? = nil,
+        reason: String? = nil,
+        source: KotoPanicSource? = nil
+    ) {
+        self.scope = scope
+        self.machineId = machineId
+        self.reason = reason
+        self.source = source
+    }
+}
+
+public struct KotoPanicTriggerResult: Codable, Sendable, Equatable {
+    public let panic: KotoPanicLockState
+    public let cancelledProposalIds: [String]
+    public let interruptedSessionIds: [String]
+    public let machineResults: [KotoPanicMachineInterruptionSummary]
+    public let machine: KotoMachineState?
+    public let epochId: String
+    public let seq: Int
+
+    public init(
+        panic: KotoPanicLockState,
+        cancelledProposalIds: [String],
+        interruptedSessionIds: [String],
+        machineResults: [KotoPanicMachineInterruptionSummary],
+        machine: KotoMachineState? = nil,
+        epochId: String,
+        seq: Int
+    ) {
+        self.panic = panic
+        self.cancelledProposalIds = cancelledProposalIds
+        self.interruptedSessionIds = interruptedSessionIds
+        self.machineResults = machineResults
+        self.machine = machine
+        self.epochId = epochId
+        self.seq = seq
+    }
+}
+
+public struct KotoPanicTriggeredPayload: Codable, Sendable, Equatable {
+    public let panic: KotoPanicLockState
+    public let cancelledProposalIds: [String]
+    public let interruptedSessionIds: [String]
+    public let machineResults: [KotoPanicMachineInterruptionSummary]?
+    public let machine: KotoMachineState?
+    public let timestamp: String
+
+    public init(
+        panic: KotoPanicLockState,
+        cancelledProposalIds: [String],
+        interruptedSessionIds: [String],
+        machineResults: [KotoPanicMachineInterruptionSummary]? = nil,
+        machine: KotoMachineState? = nil,
+        timestamp: String
+    ) {
+        self.panic = panic
+        self.cancelledProposalIds = cancelledProposalIds
+        self.interruptedSessionIds = interruptedSessionIds
+        self.machineResults = machineResults
+        self.machine = machine
+        self.timestamp = timestamp
     }
 }
 
@@ -7853,15 +8230,21 @@ public struct KotoSessionAssistantMessagePayload: Codable, Sendable, Equatable {
 public struct KotoSessionCancelParams: Codable, Sendable, Equatable {
     public let sessionId: String
     public let turnId: String?
+    public let force: Bool?
+    public let reason: String?
     public let mindDispatch: KotoMindDispatchMetadata?
 
     public init(
         sessionId: String,
         turnId: String? = nil,
+        force: Bool? = nil,
+        reason: String? = nil,
         mindDispatch: KotoMindDispatchMetadata? = nil
     ) {
         self.sessionId = sessionId
         self.turnId = turnId
+        self.force = force
+        self.reason = reason
         self.mindDispatch = mindDispatch
     }
 }

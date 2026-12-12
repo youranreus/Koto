@@ -718,6 +718,39 @@ public actor HubConnectionRouter {
         )
     }
 
+    // MARK: - Emergency Kill Switch (Global & Machine Panic Stop)
+
+    public func triggerPanicStop(
+        _ params: KotoPanicTriggerParams = KotoPanicTriggerParams(),
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoPanicTriggerResult {
+        try await sendRequest(
+            method: "panic.trigger",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
+    public func fetchPanicStatus(
+        _ params: KotoPanicStatusParams = KotoPanicStatusParams()
+    ) async throws -> KotoPanicStatusResult {
+        try await sendRequest(
+            method: "panic.status",
+            params: params
+        )
+    }
+
+    public func clearPanicStop(
+        _ params: KotoPanicClearParams = KotoPanicClearParams(),
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoPanicClearResult {
+        try await sendRequest(
+            method: "panic.clear",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
     // MARK: - Internal Connection Loop
 
     private func isCurrentGeneration(_ generation: UInt64) -> Bool {

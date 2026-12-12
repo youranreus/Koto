@@ -26,7 +26,18 @@ import {
   machineStateSchema,
   machineStatusResultSchema,
   machineSubscribeAckResultSchema,
+  type PanicClearParams,
+  type PanicClearResult,
+  type PanicSource,
+  type PanicStatusResult,
+  type PanicTriggerParams,
+  type PanicTriggerResult,
   PROTOCOL_VERSION,
+  panicClearParamsSchema,
+  panicClearResultSchema,
+  panicStatusResultSchema,
+  panicTriggerParamsSchema,
+  panicTriggerResultSchema,
   projectBranchesListParamsSchema,
   projectFileReadParamsSchema,
   projectGitStatusParamsSchema,
@@ -129,6 +140,12 @@ import { MachineHubSyncClient } from "./hub-sync-client.ts";
 import { SingleInstanceLock } from "./instance-lock.ts";
 import { MachineMetricsMonitor } from "./metrics-monitor.ts";
 import { ensureProcessOutboundStabilityPatches } from "./outbound-stability.ts";
+import {
+  clearPanicLockAtomic,
+  readPanicLock,
+  toPanicLockState,
+  writePanicLockAtomic,
+} from "./panic-lock.ts";
 import { ensureMachineDirectories, type MachinePaths, resolveMachinePaths } from "./paths.ts";
 import { ProjectReadManager } from "./project-reader.ts";
 import { ProjectScriptRunner } from "./project-script-runner.ts";
@@ -399,6 +416,7 @@ export class MachineDaemon {
       throw new Error("MachineDaemon has not been started");
     }
     const effectivePolicy = this.dispatchGuard?.getEffectiveMachinePolicy();
+    const panicLock = readPanicLock(this.paths.panicLockPath);
     return machineStateSchema.parse({
       machineId: this.machineId,
       name: this.config.name,
@@ -417,8 +435,250 @@ export class MachineDaemon {
       maxRuntimeMode: this.config.maxRuntimeMode,
       mindMaxRuntimeMode: this.config.mindMaxRuntimeMode,
       allowRemoteTerminal: this.config.allowRemoteTerminal,
+      ...(panicLock !== null
+        ? {
+            panicLocked: true,
+            ...(panicLock.reason !== undefined ? { panicReason: panicLock.reason } : {}),
+            panicTriggeredAt: panicLock.triggeredAt,
+          }
+        : { panicLocked: false }),
       startedAt: this.startedAt,
       version: this.version,
+    });
+  }
+
+  /**
+   * Machine-side Emergency Panic Stop (Level 2):
+   * 1. Atomically persists `~/.koto/userdata/panic.lock` (`0600`) so restarts stay locked `read-only`.
+   * 2. Immediately interrupts ALL active `origin: "mind"` Coding Sessions (NEVER touching human sessions).
+   * 3. Emits `panic.triggered` event (synced to loopback Clients and Hub if connected) and writes append-only audit.
+   */
+  async triggerPanicStop(
+    params: PanicTriggerParams = {},
+    options?: {
+      readonly triggeredBy?: string;
+      readonly source?: PanicSource;
+      readonly clientActionId?: string;
+    },
+  ): Promise<PanicTriggerResult> {
+    if (this.store === null || this.machineId === null) {
+      throw new KotoTransportError(
+        createKotoError("internal_error", "MachineDaemon is not initialized", true),
+      );
+    }
+
+    const nowMs = this.options.now ? this.options.now() : Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const source: PanicSource = params.source ?? options?.source ?? "machine_rpc";
+    const reason = params.reason?.trim() || "panic_stop_triggered";
+    const triggeredBy =
+      options?.triggeredBy ??
+      (source === "machine_cli" ? "cli" : source === "hub_rpc" ? "hub" : "local_client");
+
+    // 1. Persist panic.lock atomically BEFORE cancelling sessions so no new Mind write can slip in
+    const lockRecord = writePanicLockAtomic(this.paths.panicLockPath, {
+      scope: params.scope ?? "machine",
+      machineId: this.machineId,
+      reason,
+      triggeredBy,
+      source,
+      triggeredAt: nowIso,
+    });
+
+    // 2. Interrupt all active origin === "mind" sessions (strictly preserving human sessions)
+    const interruption =
+      this.sessions !== null
+        ? await this.sessions.interruptMindActiveSessions(reason)
+        : { interruptedSessionIds: [], skippedHumanSessionIds: [] };
+
+    for (const sessionId of interruption.interruptedSessionIds) {
+      const sess = this.store.getSession(sessionId);
+      this.auditLogger?.append({
+        eventType: "panic.session_interrupted",
+        outcome: "cancelled",
+        machineId: this.machineId,
+        ...(sess !== undefined ? { projectId: sess.projectId } : {}),
+        sessionId,
+        ...(sess?.sourceMindSessionId !== undefined
+          ? { sourceMindSessionId: sess.sourceMindSessionId }
+          : {}),
+        actor: "user",
+        ...(options?.clientActionId !== undefined
+          ? { clientActionId: options.clientActionId }
+          : {}),
+        method: "panic.trigger",
+        reason,
+        details: {
+          source,
+          triggeredBy,
+        },
+        nowMs,
+      });
+    }
+
+    const panic = toPanicLockState(lockRecord, this.machineId);
+    const updatedMachine = this.getMachineState();
+    const machineSummary = {
+      machineId: this.machineId,
+      reachable: true,
+      locked: true,
+      interruptedSessionIds: interruption.interruptedSessionIds,
+      skippedHumanSessionIds: interruption.skippedHumanSessionIds,
+    };
+
+    const panicEvent = this.store.appendEvent(
+      "panic.triggered",
+      {
+        panic: panic as unknown as JsonObject,
+        cancelledProposalIds: [],
+        interruptedSessionIds: interruption.interruptedSessionIds,
+        machineResults: [machineSummary as unknown as JsonObject],
+        machine: updatedMachine as unknown as JsonObject,
+        timestamp: nowIso,
+      },
+      {
+        ...(options?.clientActionId !== undefined
+          ? { clientActionId: options.clientActionId }
+          : {}),
+      },
+    );
+    this.broadcastEvent(panicEvent);
+
+    this.auditLogger?.append({
+      eventType: "panic.triggered",
+      outcome: "allowed",
+      machineId: this.machineId,
+      ...(options?.clientActionId !== undefined ? { clientActionId: options.clientActionId } : {}),
+      method: "panic.trigger",
+      localCeiling: updatedMachine.localCeiling,
+      effectiveAuthorizationLevel: updatedMachine.effectiveAuthorizationLevel ?? "read-only",
+      reason,
+      details: {
+        scope: lockRecord.scope,
+        source,
+        triggeredBy,
+        interruptedSessionIds: interruption.interruptedSessionIds,
+        skippedHumanSessionIds: interruption.skippedHumanSessionIds,
+      },
+      nowMs,
+    });
+
+    return panicTriggerResultSchema.parse({
+      panic,
+      cancelledProposalIds: [],
+      interruptedSessionIds: interruption.interruptedSessionIds,
+      machineResults: [machineSummary],
+      machine: updatedMachine,
+      epochId: this.store.getEpochId(),
+      seq: panicEvent.seq,
+    });
+  }
+
+  /**
+   * Explicitly clears `~/.koto/userdata/panic.lock` on this Machine, broadcasts `panic.cleared`
+   * (syncing to Hub if connected), and records an append-only audit entry.
+   */
+  clearPanicStop(
+    params: PanicClearParams = {},
+    options?: {
+      readonly clearedBy?: string;
+      readonly source?: PanicSource;
+      readonly clientActionId?: string;
+    },
+  ): PanicClearResult {
+    if (this.store === null || this.machineId === null) {
+      throw new KotoTransportError(
+        createKotoError("internal_error", "MachineDaemon is not initialized", true),
+      );
+    }
+
+    const nowMs = this.options.now ? this.options.now() : Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const source: PanicSource = params.source ?? options?.source ?? "machine_rpc";
+    const reason = params.reason?.trim() || "panic_stop_cleared";
+    const clearedBy =
+      options?.clearedBy ??
+      (source === "machine_cli" ? "cli" : source === "hub_rpc" ? "hub" : "local_client");
+
+    const wasLocked = clearPanicLockAtomic(this.paths.panicLockPath);
+    const panic = toPanicLockState(null, this.machineId, {
+      clearedAt: nowIso,
+      clearedBy,
+      reason,
+      source,
+    });
+    const updatedMachine = this.getMachineState();
+    const machineSummary = {
+      machineId: this.machineId,
+      reachable: true,
+      locked: false,
+      interruptedSessionIds: [],
+    };
+
+    const clearedEvent = this.store.appendEvent(
+      "panic.cleared",
+      {
+        panic: panic as unknown as JsonObject,
+        machineResults: [machineSummary as unknown as JsonObject],
+        machine: updatedMachine as unknown as JsonObject,
+        timestamp: nowIso,
+      },
+      {
+        ...(options?.clientActionId !== undefined
+          ? { clientActionId: options.clientActionId }
+          : {}),
+      },
+    );
+    this.broadcastEvent(clearedEvent);
+
+    this.auditLogger?.append({
+      eventType: "panic.cleared",
+      outcome: "allowed",
+      machineId: this.machineId,
+      ...(options?.clientActionId !== undefined ? { clientActionId: options.clientActionId } : {}),
+      method: "panic.clear",
+      localCeiling: updatedMachine.localCeiling,
+      ...(updatedMachine.effectiveAuthorizationLevel !== undefined
+        ? { effectiveAuthorizationLevel: updatedMachine.effectiveAuthorizationLevel }
+        : {}),
+      reason,
+      details: {
+        source,
+        clearedBy,
+        wasLocked,
+      },
+      nowMs,
+    });
+
+    return panicClearResultSchema.parse({
+      panic,
+      machineResults: [machineSummary],
+      machine: updatedMachine,
+      epochId: this.store.getEpochId(),
+      seq: clearedEvent.seq,
+    });
+  }
+
+  getPanicStatus(): PanicStatusResult {
+    if (this.store === null || this.machineId === null) {
+      throw new KotoTransportError(
+        createKotoError("internal_error", "MachineDaemon is not initialized", true),
+      );
+    }
+    const lockRecord = readPanicLock(this.paths.panicLockPath);
+    const machinePanic = toPanicLockState(lockRecord, this.machineId);
+    return panicStatusResultSchema.parse({
+      global: {
+        active: lockRecord?.scope === "global" && lockRecord.active === true,
+        scope: "global",
+        ...(lockRecord?.scope === "global" && lockRecord.reason !== undefined
+          ? { reason: lockRecord.reason }
+          : {}),
+        ...(lockRecord?.scope === "global" ? { triggeredAt: lockRecord.triggeredAt } : {}),
+      },
+      machines: [machinePanic],
+      epochId: this.store.getEpochId(),
+      seq: this.store.getLatestSeq(),
     });
   }
 
@@ -548,6 +808,7 @@ export class MachineDaemon {
           return this.config;
         },
         getStore: () => this.getStore(),
+        getPanicLock: () => readPanicLock(this.paths.panicLockPath),
         audit: this.auditLogger,
         now: nowFn,
       });
@@ -1129,6 +1390,7 @@ export class MachineDaemon {
                 ? {
                     effectiveAuthorizationLevel: policy.effectiveAuthorizationLevel,
                     effectiveMindMaxRuntimeMode: policy.effectiveMindMaxRuntimeMode,
+                    panicLocked: policy.panicLocked,
                   }
                 : {}),
             },
@@ -1194,6 +1456,7 @@ export class MachineDaemon {
                 ? {
                     effectiveAuthorizationLevel: policyAfterConfig.effectiveAuthorizationLevel,
                     effectiveMindMaxRuntimeMode: policyAfterConfig.effectiveMindMaxRuntimeMode,
+                    panicLocked: policyAfterConfig.panicLocked,
                   }
                 : {}),
             },
@@ -1358,6 +1621,58 @@ export class MachineDaemon {
             seq: outcome.machineSeq,
           });
           this.store.saveClientAction(clientActionId, "project.policy.update", result);
+          return result as unknown as JsonObject;
+        }
+
+        case "panic.trigger": {
+          const parsed = panicTriggerParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          if (req.clientActionId !== undefined) {
+            const cached = this.store.getCachedClientAction(req.clientActionId, "panic.trigger");
+            if (cached !== null) {
+              return panicTriggerResultSchema.parse(cached) as unknown as JsonObject;
+            }
+          }
+          const defaultSource: PanicSource = connection.isLocal ? "machine_rpc" : "hub_rpc";
+          const result = await this.triggerPanicStop(parsed.data, {
+            source: parsed.data.source ?? defaultSource,
+            ...(req.clientActionId !== undefined ? { clientActionId: req.clientActionId } : {}),
+          });
+          if (req.clientActionId !== undefined) {
+            this.store.saveClientAction(req.clientActionId, "panic.trigger", result);
+          }
+          return result as unknown as JsonObject;
+        }
+
+        case "panic.status": {
+          return this.getPanicStatus() as unknown as JsonObject;
+        }
+
+        case "panic.clear": {
+          const parsed = panicClearParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          if (req.clientActionId !== undefined) {
+            const cached = this.store.getCachedClientAction(req.clientActionId, "panic.clear");
+            if (cached !== null) {
+              return panicClearResultSchema.parse(cached) as unknown as JsonObject;
+            }
+          }
+          const defaultSource: PanicSource = connection.isLocal ? "machine_rpc" : "hub_rpc";
+          const result = this.clearPanicStop(parsed.data, {
+            source: parsed.data.source ?? defaultSource,
+            ...(req.clientActionId !== undefined ? { clientActionId: req.clientActionId } : {}),
+          });
+          if (req.clientActionId !== undefined) {
+            this.store.saveClientAction(req.clientActionId, "panic.clear", result);
+          }
           return result as unknown as JsonObject;
         }
 
@@ -1777,6 +2092,12 @@ export class MachineDaemon {
               ...(parsed.data.runtimeMode !== undefined
                 ? { requestedRuntimeMode: parsed.data.runtimeMode }
                 : {}),
+              ...(parsed.data.worktreeId !== undefined
+                ? { worktreeId: parsed.data.worktreeId }
+                : {}),
+              ...(parsed.data.createWorktree !== undefined
+                ? { createWorktree: parsed.data.createWorktree }
+                : {}),
               rawParams,
               clientActionId,
               isLocal: connection.isLocal,
@@ -1816,6 +2137,13 @@ export class MachineDaemon {
           }
           const sourceSession = this.store.getSession(parsed.data.sourceSessionId);
           const targetProjectId = parsed.data.targetProjectId ?? sourceSession?.projectId;
+          const inheritedWorktreeId =
+            parsed.data.useMainWorkspace !== true &&
+            sourceSession !== undefined &&
+            targetProjectId === sourceSession.projectId &&
+            sourceSession.worktreeId !== undefined
+              ? sourceSession.worktreeId
+              : undefined;
           const sessions = this.sessions;
           return (await this.executeMindGuardedWrite(
             {
@@ -1836,6 +2164,16 @@ export class MachineDaemon {
               ...(parsed.data.runtimeMode !== undefined
                 ? { requestedRuntimeMode: parsed.data.runtimeMode }
                 : {}),
+              ...(parsed.data.worktreeId !== undefined
+                ? { worktreeId: parsed.data.worktreeId }
+                : {}),
+              ...(parsed.data.createWorktree !== undefined
+                ? { createWorktree: parsed.data.createWorktree }
+                : {}),
+              ...(parsed.data.useMainWorkspace !== undefined
+                ? { useMainWorkspace: parsed.data.useMainWorkspace }
+                : {}),
+              ...(inheritedWorktreeId !== undefined ? { inheritedWorktreeId } : {}),
               rawParams,
               clientActionId,
               isLocal: connection.isLocal,
@@ -1891,6 +2229,15 @@ export class MachineDaemon {
                 : {}),
               ...(parsed.data.runtimeMode !== undefined
                 ? { requestedRuntimeMode: parsed.data.runtimeMode }
+                : {}),
+              ...(parsed.data.worktreeId !== undefined
+                ? { worktreeId: parsed.data.worktreeId }
+                : {}),
+              ...(parsed.data.createWorktree !== undefined
+                ? { createWorktree: parsed.data.createWorktree }
+                : {}),
+              ...(parsed.data.useMainWorkspace !== undefined
+                ? { useMainWorkspace: parsed.data.useMainWorkspace }
                 : {}),
               rawParams,
               clientActionId,
@@ -2033,11 +2380,12 @@ export class MachineDaemon {
           }
           const targetSession = this.store.getSession(parsed.data.sessionId);
           const sessions = this.sessions;
-          return (await this.executeMindGuardedWrite(
+          const cancelResult = await this.executeMindGuardedWrite(
             {
               method: "session.cancel",
               action: "interrupt_coding_session",
               ...(targetSession !== undefined ? { projectId: targetSession.projectId } : {}),
+              ...(targetSession !== undefined ? { targetSessionOrigin: targetSession.origin } : {}),
               sessionId: parsed.data.sessionId,
               ...(parsed.data.mindDispatch !== undefined
                 ? { mindDispatch: parsed.data.mindDispatch }
@@ -2060,7 +2408,30 @@ export class MachineDaemon {
                 ? { deviceId: parsed.data.mindDispatch.approvedByDeviceId }
                 : {}),
             }),
-          )) as unknown as JsonObject;
+          );
+          if (parsed.data.force === true && parsed.data.mindDispatch === undefined) {
+            this.auditLogger?.append({
+              eventType: "panic.session_interrupted",
+              outcome: "cancelled",
+              ...(this.machineId !== null ? { machineId: this.machineId } : {}),
+              ...(targetSession !== undefined ? { projectId: targetSession.projectId } : {}),
+              sessionId: parsed.data.sessionId,
+              ...(targetSession?.sourceMindSessionId !== undefined
+                ? { sourceMindSessionId: targetSession.sourceMindSessionId }
+                : {}),
+              actor: "user",
+              clientActionId,
+              method: "session.cancel",
+              reason: parsed.data.reason ?? "single_session_force_interrupt",
+              details: {
+                force: true,
+                cancelled: cancelResult.cancelled,
+                isLocal: connection.isLocal,
+              },
+              nowMs: this.options.now ? this.options.now() : Date.now(),
+            });
+          }
+          return cancelResult as unknown as JsonObject;
         }
 
         case "session.snapshot": {

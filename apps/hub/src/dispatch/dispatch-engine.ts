@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  AUTO_DISPATCH_MAX_PER_MIND_TURN,
   type AuthorizationLevel,
   type CodingSession,
   DISPATCH_PROPOSAL_DEFAULT_TTL_MS,
@@ -29,10 +30,22 @@ import {
   machinePolicyUpdateResultSchema,
   minAuthorizationLevel,
   minRuntimeMode,
+  type PanicClearParams,
+  type PanicClearResult,
+  type PanicLockState,
+  type PanicMachineInterruptionSummary,
+  type PanicScope,
+  type PanicStatusParams,
+  type PanicStatusResult,
+  type PanicTriggerParams,
+  type PanicTriggerResult,
   type Project,
   type ProjectPolicyUpdateParams,
   type ProjectPolicyUpdateResult,
   type ProjectUpdateResult,
+  panicClearResultSchema,
+  panicStatusResultSchema,
+  panicTriggerResultSchema,
   projectGitStatusResultSchema,
   projectPolicyUpdateResultSchema,
   projectUpdateParamsSchema,
@@ -51,12 +64,14 @@ import type { MachineProxyRouter } from "../machine-proxy.ts";
 import type { HubStore } from "../store.ts";
 
 const DEFAULT_TTL_SWEEP_INTERVAL_MS = 10_000;
+const PANIC_MACHINE_RPC_TIMEOUT_MS = 5_000;
 
 export interface EffectiveHubTargetPolicy {
   readonly localCeiling: AuthorizationLevel;
   readonly effectiveAuthorizationLevel: AuthorizationLevel;
   readonly effectiveMindMaxRuntimeMode: RuntimeMode;
   readonly allowMainWorkspaceDispatch: boolean;
+  readonly panicActive: boolean;
 }
 
 export interface MindCreateSessionWriteInput {
@@ -136,7 +151,10 @@ export interface DispatchEngineOptions {
   readonly now: () => number;
   readonly ttlMs?: number;
   readonly ttlSweepIntervalMs?: number;
+  readonly autoDispatchMaxPerTurn?: number;
+  readonly resolveActiveMindTurnId?: (mindSessionId: string) => string | undefined;
   readonly onBroadcastEvent: (frame: EventFrame, machineId?: string) => void;
+  readonly onHubPanicStateChanged?: () => void;
 }
 
 export class DispatchEngine {
@@ -147,7 +165,12 @@ export class DispatchEngine {
   private readonly now: () => number;
   private readonly ttlMs: number;
   private readonly ttlSweepIntervalMs: number;
+  private readonly autoDispatchMaxPerTurn: number;
+  private readonly resolveActiveMindTurnId:
+    | ((mindSessionId: string) => string | undefined)
+    | undefined;
   private readonly onBroadcastEvent: (frame: EventFrame, machineId?: string) => void;
+  private readonly onHubPanicStateChanged: (() => void) | undefined;
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(options: DispatchEngineOptions) {
@@ -158,7 +181,10 @@ export class DispatchEngine {
     this.now = options.now;
     this.ttlMs = options.ttlMs ?? DISPATCH_PROPOSAL_DEFAULT_TTL_MS;
     this.ttlSweepIntervalMs = options.ttlSweepIntervalMs ?? DEFAULT_TTL_SWEEP_INTERVAL_MS;
+    this.autoDispatchMaxPerTurn = options.autoDispatchMaxPerTurn ?? AUTO_DISPATCH_MAX_PER_MIND_TURN;
+    this.resolveActiveMindTurnId = options.resolveActiveMindTurnId;
     this.onBroadcastEvent = options.onBroadcastEvent;
+    this.onHubPanicStateChanged = options.onHubPanicStateChanged;
   }
 
   start(): void {
@@ -182,11 +208,23 @@ export class DispatchEngine {
     }
   }
 
+  isPanicActiveForMachine(machine: Pick<MachineState, "machineId" | "panicLocked">): boolean {
+    if (this.store.getGlobalPanicLock().active) {
+      return true;
+    }
+    if (this.store.getMachinePanicLock(machine.machineId)?.active === true) {
+      return true;
+    }
+    return machine.panicLocked === true;
+  }
+
   computeEffectivePolicy(machine: MachineState, project?: Project): EffectiveHubTargetPolicy {
+    const panicActive = this.isPanicActiveForMachine(machine);
     const effectiveAuthorizationLevel = minAuthorizationLevel(
       machine.localCeiling,
       machine.effectiveAuthorizationLevel,
       project?.authorizationLevel,
+      panicActive ? "read-only" : undefined,
     );
     const effectiveMindMaxRuntimeMode = minRuntimeMode(
       machine.maxRuntimeMode,
@@ -201,6 +239,7 @@ export class DispatchEngine {
       effectiveAuthorizationLevel,
       effectiveMindMaxRuntimeMode,
       allowMainWorkspaceDispatch: project?.allowMainWorkspaceDispatch === true,
+      panicActive,
     };
   }
 
@@ -280,6 +319,42 @@ export class DispatchEngine {
           ),
         );
       }
+    }
+
+    if (
+      params.authorizationLevel !== undefined &&
+      this.isPanicActiveForMachine(machine) &&
+      !isAuthorizationLevelAtMost(params.authorizationLevel, "read-only")
+    ) {
+      this.audit.append({
+        eventType: "policy.denied",
+        outcome: "denied",
+        machineId,
+        deviceId,
+        clientActionId,
+        method: "machine.policy.update",
+        localCeiling: machine.localCeiling,
+        effectiveAuthorizationLevel:
+          this.computeEffectivePolicy(machine).effectiveAuthorizationLevel,
+        reason: "panic_stop_active",
+        details: {
+          requestedAuthorizationLevel: params.authorizationLevel,
+          panicActive: true,
+        },
+        nowMs,
+      });
+      throw new KotoTransportError(
+        createKotoError(
+          "forbidden",
+          `Machine "${machine.name}" is locked by Panic Stop (read-only); cannot set authorizationLevel to "${params.authorizationLevel}" until Panic Stop is cleared`,
+          false,
+          {
+            reason: "panic_stop_active",
+            requestedAuthorizationLevel: params.authorizationLevel,
+            panicActive: true,
+          },
+        ),
+      );
     }
 
     if (
@@ -879,8 +954,96 @@ export class DispatchEngine {
       ...(input.useMainWorkspace !== undefined ? { useMainWorkspace: input.useMainWorkspace } : {}),
     });
 
-    // ADR-0005 safety: auto-dispatch guardrails land in #53; until then both
-    // approve-required and auto-dispatch safely create an explicit Dispatch Proposal.
+    if (policy.effectiveAuthorizationLevel === "auto-dispatch") {
+      const guardrail = this.evaluateAutoDispatchGuardrails({
+        action: "create_coding_session",
+        machine,
+        project,
+        policy,
+        workspace,
+        ...(input.useMainWorkspace !== undefined
+          ? { useMainWorkspace: input.useMainWorkspace }
+          : {}),
+        sourceMindSessionId: input.sourceMindSessionId,
+        ...(input.sourceMindTurnId !== undefined
+          ? { sourceMindTurnId: input.sourceMindTurnId }
+          : {}),
+        requestedRuntimeMode,
+      });
+      if (!guardrail.allowed) {
+        return this.createPendingProposal({
+          action: "create_coding_session",
+          sourceMindSessionId: input.sourceMindSessionId,
+          ...(input.sourceMindTurnId !== undefined
+            ? { sourceMindTurnId: input.sourceMindTurnId }
+            : {}),
+          machine,
+          project,
+          ...(input.harnessId !== undefined ? { targetHarnessId: input.harnessId } : {}),
+          ...(input.title !== undefined ? { title: input.title } : {}),
+          prompt: input.prompt,
+          workspace,
+          requestedRuntimeMode,
+          requestedInteractionMode,
+          mindMaxRuntimeMode: policy.effectiveMindMaxRuntimeMode,
+          effectiveAuthorizationLevel: policy.effectiveAuthorizationLevel,
+          ...(input.model !== undefined ? { model: input.model } : {}),
+          ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
+          reason: guardrail.reason,
+        });
+      }
+
+      const mindDispatch: MindDispatchMetadata = {
+        actor: "mind",
+        mode: "auto_dispatch",
+        sourceMindSessionId: input.sourceMindSessionId,
+        sourceMindTurnId: guardrail.effectiveTurnId,
+      };
+      const clientActionId = `auto-dispatch-${randomUUID()}`;
+      const created = await this.dispatchCreateSession({
+        machineId: machine.machineId,
+        projectId: project.projectId,
+        ...(input.harnessId !== undefined ? { harnessId: input.harnessId } : {}),
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        prompt: input.prompt,
+        runtimeMode: requestedRuntimeMode,
+        interactionMode: requestedInteractionMode,
+        ...(input.model !== undefined ? { model: input.model } : {}),
+        ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
+        workspace,
+        mindDispatch,
+        clientActionId,
+      });
+
+      this.audit.append({
+        eventType: "dispatch.executed",
+        outcome: "allowed",
+        machineId: machine.machineId,
+        projectId: project.projectId,
+        sessionId: created.session.sessionId,
+        sourceMindSessionId: input.sourceMindSessionId,
+        actor: "mind",
+        clientActionId,
+        action: "create_coding_session",
+        requestedRuntimeMode,
+        effectiveAuthorizationLevel: policy.effectiveAuthorizationLevel,
+        localCeiling: policy.localCeiling,
+        details: {
+          mode: "auto_dispatch",
+          sourceMindTurnId: guardrail.effectiveTurnId,
+          turnDispatchCount: guardrail.turnDispatchCount,
+          workspaceTarget: workspace.target,
+        },
+        nowMs: this.now(),
+      });
+
+      return {
+        status: "dispatched",
+        session: created.session,
+        ...(created.turn !== undefined ? { turn: created.turn } : {}),
+      };
+    }
+
     return this.createPendingProposal({
       action: "create_coding_session",
       sourceMindSessionId: input.sourceMindSessionId,
@@ -897,10 +1060,7 @@ export class DispatchEngine {
       effectiveAuthorizationLevel: policy.effectiveAuthorizationLevel,
       ...(input.model !== undefined ? { model: input.model } : {}),
       ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
-      reason:
-        policy.effectiveAuthorizationLevel === "auto-dispatch"
-          ? "auto_dispatch_deferred_to_approval"
-          : "approve_required_policy",
+      reason: "approve_required_policy",
     });
   }
 
@@ -930,6 +1090,90 @@ export class DispatchEngine {
       sourceMindSessionId: input.sourceMindSessionId,
     });
 
+    if (policy.effectiveAuthorizationLevel === "auto-dispatch") {
+      const guardrail = this.evaluateAutoDispatchGuardrails({
+        action: "continue_coding_session",
+        machine,
+        project,
+        policy,
+        workspace,
+        targetSession: session,
+        sourceMindSessionId: input.sourceMindSessionId,
+        ...(input.sourceMindTurnId !== undefined
+          ? { sourceMindTurnId: input.sourceMindTurnId }
+          : {}),
+        requestedRuntimeMode,
+      });
+      if (!guardrail.allowed) {
+        return this.createPendingProposal({
+          action: "continue_coding_session",
+          sourceMindSessionId: input.sourceMindSessionId,
+          ...(input.sourceMindTurnId !== undefined
+            ? { sourceMindTurnId: input.sourceMindTurnId }
+            : {}),
+          machine,
+          project,
+          targetSessionId: session.sessionId,
+          targetHarnessId: session.harnessId,
+          title: session.title,
+          prompt: input.prompt,
+          workspace,
+          requestedRuntimeMode,
+          requestedInteractionMode,
+          mindMaxRuntimeMode: policy.effectiveMindMaxRuntimeMode,
+          effectiveAuthorizationLevel: policy.effectiveAuthorizationLevel,
+          ...(input.model !== undefined ? { model: input.model } : {}),
+          ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
+          reason: guardrail.reason,
+        });
+      }
+
+      const mindDispatch: MindDispatchMetadata = {
+        actor: "mind",
+        mode: "auto_dispatch",
+        sourceMindSessionId: input.sourceMindSessionId,
+        sourceMindTurnId: guardrail.effectiveTurnId,
+      };
+      const clientActionId = `auto-dispatch-${randomUUID()}`;
+      const continued = await this.dispatchContinueSession({
+        machineId: machine.machineId,
+        sessionId: session.sessionId,
+        prompt: input.prompt,
+        runtimeMode: requestedRuntimeMode,
+        interactionMode: requestedInteractionMode,
+        ...(input.model !== undefined ? { model: input.model } : {}),
+        ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
+        mindDispatch,
+        clientActionId,
+      });
+
+      this.audit.append({
+        eventType: "dispatch.executed",
+        outcome: "allowed",
+        machineId: machine.machineId,
+        projectId: project.projectId,
+        sessionId: session.sessionId,
+        sourceMindSessionId: input.sourceMindSessionId,
+        actor: "mind",
+        clientActionId,
+        action: "continue_coding_session",
+        requestedRuntimeMode,
+        effectiveAuthorizationLevel: policy.effectiveAuthorizationLevel,
+        localCeiling: policy.localCeiling,
+        details: {
+          mode: "auto_dispatch",
+          sourceMindTurnId: guardrail.effectiveTurnId,
+          turnDispatchCount: guardrail.turnDispatchCount,
+        },
+        nowMs: this.now(),
+      });
+
+      return {
+        status: "dispatched",
+        turn: continued.turn,
+      };
+    }
+
     return this.createPendingProposal({
       action: "continue_coding_session",
       sourceMindSessionId: input.sourceMindSessionId,
@@ -947,10 +1191,7 @@ export class DispatchEngine {
       effectiveAuthorizationLevel: policy.effectiveAuthorizationLevel,
       ...(input.model !== undefined ? { model: input.model } : {}),
       ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
-      reason:
-        policy.effectiveAuthorizationLevel === "auto-dispatch"
-          ? "auto_dispatch_deferred_to_approval"
-          : "approve_required_policy",
+      reason: "approve_required_policy",
     });
   }
 
@@ -973,14 +1214,131 @@ export class DispatchEngine {
       input.runtimeMode ?? minRuntimeMode("approval-required", policy.effectiveMindMaxRuntimeMode);
     const requestedInteractionMode: InteractionMode = input.interactionMode ?? "default";
     const promptNote = input.note ?? input.prompt ?? "";
+    const inheritedWorktreeId =
+      input.useMainWorkspace !== true &&
+      input.worktreeId === undefined &&
+      input.createWorktree === undefined &&
+      sourceSession.machineId === targetMachine.machineId &&
+      sourceSession.projectId === targetProject.projectId &&
+      sourceSession.worktreeId !== undefined
+        ? sourceSession.worktreeId
+        : undefined;
+    const effectiveWorktreeId = input.worktreeId ?? inheritedWorktreeId;
     const workspace = await this.buildWorkspaceSummary({
       machine: targetMachine,
       project: targetProject,
       sourceMindSessionId: input.sourceMindSessionId,
-      ...(input.worktreeId !== undefined ? { worktreeId: input.worktreeId } : {}),
+      ...(effectiveWorktreeId !== undefined ? { worktreeId: effectiveWorktreeId } : {}),
       ...(input.createWorktree !== undefined ? { createWorktree: input.createWorktree } : {}),
       ...(input.useMainWorkspace !== undefined ? { useMainWorkspace: input.useMainWorkspace } : {}),
     });
+
+    if (policy.effectiveAuthorizationLevel === "auto-dispatch") {
+      const guardrail = this.evaluateAutoDispatchGuardrails({
+        action: "handoff_coding_session",
+        machine: targetMachine,
+        project: targetProject,
+        policy,
+        workspace,
+        ...(input.useMainWorkspace !== undefined
+          ? { useMainWorkspace: input.useMainWorkspace }
+          : {}),
+        sourceMindSessionId: input.sourceMindSessionId,
+        ...(input.sourceMindTurnId !== undefined
+          ? { sourceMindTurnId: input.sourceMindTurnId }
+          : {}),
+        requestedRuntimeMode,
+      });
+      if (!guardrail.allowed) {
+        return this.createPendingProposal({
+          action: "handoff_coding_session",
+          sourceMindSessionId: input.sourceMindSessionId,
+          ...(input.sourceMindTurnId !== undefined
+            ? { sourceMindTurnId: input.sourceMindTurnId }
+            : {}),
+          machine: targetMachine,
+          project: targetProject,
+          sourceSessionId: sourceSession.sessionId,
+          sourceMachineId: sourceSession.machineId,
+          targetHarnessId: input.targetHarnessId,
+          ...(input.autoStartTurn !== undefined ? { autoStartTurn: input.autoStartTurn } : {}),
+          ...(input.title !== undefined ? { title: input.title } : {}),
+          prompt: promptNote,
+          workspace,
+          requestedRuntimeMode,
+          requestedInteractionMode,
+          mindMaxRuntimeMode: policy.effectiveMindMaxRuntimeMode,
+          effectiveAuthorizationLevel: policy.effectiveAuthorizationLevel,
+          ...(input.model !== undefined ? { model: input.model } : {}),
+          ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
+          reason: guardrail.reason,
+        });
+      }
+
+      const mindDispatch: MindDispatchMetadata = {
+        actor: "mind",
+        mode: "auto_dispatch",
+        sourceMindSessionId: input.sourceMindSessionId,
+        sourceMindTurnId: guardrail.effectiveTurnId,
+      };
+      const clientActionId = `auto-dispatch-${randomUUID()}`;
+      const handedOff = await this.handoffOrchestrator.execute(
+        {
+          sourceSessionId: sourceSession.sessionId,
+          sourceMachineId: sourceSession.machineId,
+          targetMachineId: targetMachine.machineId,
+          targetProjectId: targetProject.projectId,
+          targetHarnessId: input.targetHarnessId,
+          ...(input.title !== undefined ? { title: input.title } : {}),
+          runtimeMode: requestedRuntimeMode,
+          interactionMode: requestedInteractionMode,
+          ...(input.model !== undefined ? { model: input.model } : {}),
+          ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
+          origin: "mind",
+          sourceMindSessionId: input.sourceMindSessionId,
+          mindDispatch,
+          ...(workspace.worktreeId !== undefined ? { worktreeId: workspace.worktreeId } : {}),
+          ...(workspace.createWorktree !== undefined
+            ? { createWorktree: workspace.createWorktree }
+            : {}),
+          ...(workspace.useMainWorkspace !== undefined
+            ? { useMainWorkspace: workspace.useMainWorkspace }
+            : {}),
+          ...(promptNote.length > 0 ? { note: promptNote } : {}),
+          ...(input.autoStartTurn !== undefined ? { autoStartTurn: input.autoStartTurn } : {}),
+        },
+        clientActionId,
+      );
+
+      this.audit.append({
+        eventType: "dispatch.executed",
+        outcome: "allowed",
+        machineId: targetMachine.machineId,
+        projectId: targetProject.projectId,
+        sessionId: handedOff.session.sessionId,
+        sourceMindSessionId: input.sourceMindSessionId,
+        actor: "mind",
+        clientActionId,
+        action: "handoff_coding_session",
+        requestedRuntimeMode,
+        effectiveAuthorizationLevel: policy.effectiveAuthorizationLevel,
+        localCeiling: policy.localCeiling,
+        details: {
+          mode: "auto_dispatch",
+          sourceSessionId: sourceSession.sessionId,
+          sourceMindTurnId: guardrail.effectiveTurnId,
+          turnDispatchCount: guardrail.turnDispatchCount,
+          workspaceTarget: workspace.target,
+        },
+        nowMs: this.now(),
+      });
+
+      return {
+        status: "dispatched",
+        session: handedOff.session,
+        ...(handedOff.turn !== undefined ? { turn: handedOff.turn } : {}),
+      };
+    }
 
     return this.createPendingProposal({
       action: "handoff_coding_session",
@@ -1001,10 +1359,7 @@ export class DispatchEngine {
       effectiveAuthorizationLevel: policy.effectiveAuthorizationLevel,
       ...(input.model !== undefined ? { model: input.model } : {}),
       ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
-      reason:
-        policy.effectiveAuthorizationLevel === "auto-dispatch"
-          ? "auto_dispatch_deferred_to_approval"
-          : "approve_required_policy",
+      reason: "approve_required_policy",
     });
   }
 
@@ -1029,6 +1384,87 @@ export class DispatchEngine {
       sourceMindSessionId: input.sourceMindSessionId,
     });
 
+    if (policy.effectiveAuthorizationLevel === "auto-dispatch") {
+      const guardrail = this.evaluateAutoDispatchGuardrails({
+        action: "interrupt_coding_session",
+        machine,
+        project,
+        policy,
+        workspace,
+        targetSession: session,
+        sourceMindSessionId: input.sourceMindSessionId,
+        ...(input.sourceMindTurnId !== undefined
+          ? { sourceMindTurnId: input.sourceMindTurnId }
+          : {}),
+      });
+      if (!guardrail.allowed) {
+        return this.createPendingProposal({
+          action: "interrupt_coding_session",
+          sourceMindSessionId: input.sourceMindSessionId,
+          ...(input.sourceMindTurnId !== undefined
+            ? { sourceMindTurnId: input.sourceMindTurnId }
+            : {}),
+          machine,
+          project,
+          targetSessionId: session.sessionId,
+          ...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
+          targetHarnessId: session.harnessId,
+          title: session.title,
+          prompt: input.reason?.trim() || `Interrupt active turn on "${session.title}"`,
+          workspace,
+          requestedRuntimeMode: minRuntimeMode(
+            session.runtimeMode,
+            policy.effectiveMindMaxRuntimeMode,
+          ),
+          requestedInteractionMode: session.interactionMode,
+          mindMaxRuntimeMode: policy.effectiveMindMaxRuntimeMode,
+          effectiveAuthorizationLevel: policy.effectiveAuthorizationLevel,
+          reason: guardrail.reason,
+        });
+      }
+
+      const mindDispatch: MindDispatchMetadata = {
+        actor: "mind",
+        mode: "auto_dispatch",
+        sourceMindSessionId: input.sourceMindSessionId,
+        sourceMindTurnId: guardrail.effectiveTurnId,
+      };
+      const clientActionId = `auto-dispatch-${randomUUID()}`;
+      const interrupted = await this.dispatchInterruptSession({
+        machineId: machine.machineId,
+        sessionId: session.sessionId,
+        ...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
+        mindDispatch,
+        clientActionId,
+      });
+
+      this.audit.append({
+        eventType: "dispatch.executed",
+        outcome: "allowed",
+        machineId: machine.machineId,
+        projectId: project.projectId,
+        sessionId: session.sessionId,
+        sourceMindSessionId: input.sourceMindSessionId,
+        actor: "mind",
+        clientActionId,
+        action: "interrupt_coding_session",
+        effectiveAuthorizationLevel: policy.effectiveAuthorizationLevel,
+        localCeiling: policy.localCeiling,
+        details: {
+          mode: "auto_dispatch",
+          sourceMindTurnId: guardrail.effectiveTurnId,
+          turnDispatchCount: guardrail.turnDispatchCount,
+          cancelled: interrupted.cancelled,
+        },
+        nowMs: this.now(),
+      });
+
+      return {
+        status: "dispatched",
+        cancelled: interrupted.cancelled,
+      };
+    }
+
     return this.createPendingProposal({
       action: "interrupt_coding_session",
       sourceMindSessionId: input.sourceMindSessionId,
@@ -1045,10 +1481,7 @@ export class DispatchEngine {
       requestedInteractionMode: session.interactionMode,
       mindMaxRuntimeMode: policy.effectiveMindMaxRuntimeMode,
       effectiveAuthorizationLevel: policy.effectiveAuthorizationLevel,
-      reason:
-        policy.effectiveAuthorizationLevel === "auto-dispatch"
-          ? "auto_dispatch_deferred_to_approval"
-          : "approve_required_policy",
+      reason: "approve_required_policy",
     });
   }
 
@@ -1123,9 +1556,13 @@ export class DispatchEngine {
       const livePolicy = this.computeEffectivePolicy(machine, project);
 
       if (
+        livePolicy.panicActive ||
         livePolicy.effectiveAuthorizationLevel === "context-only" ||
         livePolicy.effectiveAuthorizationLevel === "read-only"
       ) {
+        const denyReason = livePolicy.panicActive
+          ? "panic_stop_active"
+          : `policy_tightened_to_${livePolicy.effectiveAuthorizationLevel}`;
         this.audit.append({
           eventType: "dispatch.denied",
           outcome: "denied",
@@ -1138,18 +1575,21 @@ export class DispatchEngine {
           action: current.action,
           effectiveAuthorizationLevel: livePolicy.effectiveAuthorizationLevel,
           localCeiling: livePolicy.localCeiling,
-          reason: `policy_tightened_to_${livePolicy.effectiveAuthorizationLevel}`,
+          reason: denyReason,
           nowMs,
         });
         throw new KotoTransportError(
           createKotoError(
             "forbidden",
-            `Cannot approve Dispatch Proposal: target Machine/Project policy is now "${livePolicy.effectiveAuthorizationLevel}"`,
+            livePolicy.panicActive
+              ? `Cannot approve Dispatch Proposal: Panic Stop is active on "${machine.name}"`
+              : `Cannot approve Dispatch Proposal: target Machine/Project policy is now "${livePolicy.effectiveAuthorizationLevel}"`,
             false,
             {
               proposalId: current.proposalId,
               effectiveAuthorizationLevel: livePolicy.effectiveAuthorizationLevel,
               localCeiling: livePolicy.localCeiling,
+              ...(livePolicy.panicActive ? { panicActive: true } : {}),
             },
           ),
         );
@@ -1546,8 +1986,676 @@ export class DispatchEngine {
   }
 
   // ---------------------------------------------------------------------------
+  // Level 2 Emergency Kill Switch: Global & Machine Panic Stop (#53)
+  // ---------------------------------------------------------------------------
+
+  getPanicStatus(params: PanicStatusParams = {}): PanicStatusResult {
+    const global = this.store.getGlobalPanicLock();
+    const machines =
+      params.machineId !== undefined
+        ? [
+            this.store.getMachinePanicLock(params.machineId) ?? {
+              active: false,
+              scope: "machine" as const,
+              machineId: params.machineId,
+            },
+          ]
+        : this.store.listActiveMachinePanicLocks();
+
+    return panicStatusResultSchema.parse({
+      global,
+      machines,
+      epochId: this.store.getEpochId(),
+      seq: this.store.getLatestSeq(),
+    });
+  }
+
+  async triggerPanicStop(
+    params: PanicTriggerParams,
+    deviceId: string,
+    clientActionId: string,
+  ): Promise<PanicTriggerResult> {
+    const nowMs = this.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const scope: PanicScope =
+      params.scope ?? (params.machineId !== undefined ? "machine" : "global");
+
+    if (
+      scope === "machine" &&
+      (params.machineId === undefined || params.machineId.trim().length === 0)
+    ) {
+      throw new KotoTransportError(
+        createKotoError(
+          "invalid_request",
+          'machineId is required when panic scope is "machine"',
+          false,
+        ),
+      );
+    }
+
+    const targetMachineId = scope === "machine" ? params.machineId : undefined;
+    if (targetMachineId !== undefined) {
+      this.requireMachine(targetMachineId);
+    }
+
+    const reason =
+      params.reason?.trim() || (scope === "global" ? "global_panic_stop" : "machine_panic_stop");
+    const source = params.source ?? "hub_rpc";
+
+    // 1. Persist panic lock in Hub SQLite FIRST (survives Hub restarts!)
+    const lock: PanicLockState = this.store.setPanicLock(
+      {
+        active: true,
+        scope,
+        ...(targetMachineId !== undefined ? { machineId: targetMachineId } : {}),
+        reason,
+        triggeredBy: deviceId,
+        source,
+        triggeredAt: nowIso,
+      },
+      nowMs,
+    );
+
+    // 2. Batch-cancel ALL pending Dispatch Proposals in scope and broadcast resolved events
+    const cancelledProposals = this.store.cancelPendingDispatchProposals({
+      ...(targetMachineId !== undefined ? { machineId: targetMachineId } : {}),
+      reason: scope === "global" ? "panic_stop_global" : "panic_stop_machine",
+      deviceId,
+      clientActionId,
+      nowMs,
+    });
+    const cancelledProposalIds: string[] = [];
+    for (const item of cancelledProposals) {
+      cancelledProposalIds.push(item.proposal.proposalId);
+      this.onBroadcastEvent(item.event);
+      this.audit.append({
+        eventType: "dispatch.proposal.cancelled",
+        outcome: "cancelled",
+        machineId: item.proposal.targetMachineId,
+        projectId: item.proposal.targetProjectId,
+        ...(item.proposal.targetSessionId !== undefined
+          ? { sessionId: item.proposal.targetSessionId }
+          : {}),
+        proposalId: item.proposal.proposalId,
+        sourceMindSessionId: item.proposal.sourceMindSessionId,
+        deviceId,
+        clientActionId,
+        action: item.proposal.action,
+        reason: item.proposal.resolutionReason ?? reason,
+        nowMs,
+      });
+    }
+
+    // 3. Identify all target Machines and lock their Hub-indexed policy to read-only immediately
+    const targetMachines: MachineState[] =
+      targetMachineId !== undefined
+        ? [this.requireMachine(targetMachineId)]
+        : this.store.listMachines({}).machines;
+
+    for (const m of targetMachines) {
+      const lockedMachine: MachineState = {
+        ...m,
+        effectiveAuthorizationLevel: minAuthorizationLevel(
+          m.localCeiling,
+          m.effectiveAuthorizationLevel,
+          "read-only",
+        ),
+        panicLocked: true,
+        panicReason: reason,
+        panicTriggeredAt: nowIso,
+      };
+      this.store.upsertMachine(lockedMachine, nowMs);
+    }
+
+    // 4. Broadcast panic.trigger to all online target Machines IN PARALLEL (sub-second cutoff!)
+    const interruptedSessionIds: string[] = [];
+    const machineResults: PanicMachineInterruptionSummary[] = [];
+
+    const rpcOutcomes = await Promise.all(
+      targetMachines.map(async (m): Promise<PanicMachineInterruptionSummary> => {
+        if (!this.isMachineOnline(m.machineId)) {
+          return {
+            machineId: m.machineId,
+            reachable: false,
+            locked: true,
+            interruptedSessionIds: [],
+          };
+        }
+        try {
+          const raw = await this.proxyRouter.forwardRpc({
+            store: this.store,
+            machineId: m.machineId,
+            method: "panic.trigger",
+            params: {
+              scope,
+              machineId: m.machineId,
+              reason,
+              source: "hub_rpc",
+            },
+            clientActionId: `hub-panic-trigger-${clientActionId}-${m.machineId}`,
+            timeoutMs: PANIC_MACHINE_RPC_TIMEOUT_MS,
+          });
+          const parsed = panicTriggerResultSchema.parse(raw);
+          if (parsed.machine !== undefined) {
+            this.store.upsertMachine(parsed.machine, this.now());
+          }
+          return {
+            machineId: m.machineId,
+            reachable: true,
+            locked: true,
+            interruptedSessionIds: parsed.interruptedSessionIds,
+            ...(parsed.machineResults[0]?.skippedHumanSessionIds !== undefined
+              ? { skippedHumanSessionIds: parsed.machineResults[0].skippedHumanSessionIds }
+              : {}),
+          };
+        } catch (err) {
+          return {
+            machineId: m.machineId,
+            reachable: false,
+            locked: true,
+            interruptedSessionIds: [],
+            error: err instanceof Error ? err.message : String(err),
+          };
+        }
+      }),
+    );
+
+    for (const summary of rpcOutcomes) {
+      machineResults.push(summary);
+      for (const sid of summary.interruptedSessionIds) {
+        interruptedSessionIds.push(sid);
+        this.audit.append({
+          eventType: "panic.session_interrupted",
+          outcome: "cancelled",
+          machineId: summary.machineId,
+          sessionId: sid,
+          deviceId,
+          clientActionId,
+          method: "panic.trigger",
+          reason,
+          details: { scope },
+          nowMs: this.now(),
+        });
+      }
+    }
+
+    const updatedTargetMachine =
+      targetMachineId !== undefined ? this.store.getMachine(targetMachineId) : undefined;
+
+    const panicEvent = this.store.appendEvent(
+      "panic.triggered",
+      {
+        panic: lock as unknown as JsonObject,
+        cancelledProposalIds,
+        interruptedSessionIds,
+        machineResults: machineResults as unknown as JsonObject[],
+        ...(updatedTargetMachine !== undefined
+          ? { machine: updatedTargetMachine as unknown as JsonObject }
+          : {}),
+        timestamp: nowIso,
+      },
+      {
+        ...(targetMachineId !== undefined ? { machineId: targetMachineId } : {}),
+        clientActionId,
+        nowMs: this.now(),
+      },
+    );
+    this.onBroadcastEvent(panicEvent);
+    if (scope === "global") {
+      this.onHubPanicStateChanged?.();
+    }
+
+    this.audit.append({
+      eventType: "panic.triggered",
+      outcome: "allowed",
+      ...(targetMachineId !== undefined ? { machineId: targetMachineId } : {}),
+      deviceId,
+      clientActionId,
+      method: "panic.trigger",
+      effectiveAuthorizationLevel: "read-only",
+      reason,
+      details: {
+        scope,
+        source,
+        cancelledProposalIds,
+        interruptedSessionIds,
+        machineCount: targetMachines.length,
+      },
+      nowMs: this.now(),
+    });
+
+    return panicTriggerResultSchema.parse({
+      panic: lock,
+      cancelledProposalIds,
+      interruptedSessionIds,
+      machineResults,
+      ...(updatedTargetMachine !== undefined ? { machine: updatedTargetMachine } : {}),
+      epochId: this.store.getEpochId(),
+      seq: panicEvent.seq,
+    });
+  }
+
+  async clearPanicStop(
+    params: PanicClearParams,
+    deviceId: string,
+    clientActionId: string,
+  ): Promise<PanicClearResult> {
+    const nowMs = this.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const scope: PanicScope =
+      params.scope ?? (params.machineId !== undefined ? "machine" : "global");
+
+    if (
+      scope === "machine" &&
+      (params.machineId === undefined || params.machineId.trim().length === 0)
+    ) {
+      throw new KotoTransportError(
+        createKotoError(
+          "invalid_request",
+          'machineId is required when panic clear scope is "machine"',
+          false,
+        ),
+      );
+    }
+
+    const targetMachineId = scope === "machine" ? params.machineId : undefined;
+    if (targetMachineId !== undefined) {
+      this.requireMachine(targetMachineId);
+    }
+
+    const reason = params.reason?.trim() || "panic_stop_cleared";
+    const source = params.source ?? "hub_rpc";
+
+    const clearedLock: PanicLockState = this.store.setPanicLock(
+      {
+        active: false,
+        scope,
+        ...(targetMachineId !== undefined ? { machineId: targetMachineId } : {}),
+        reason,
+        source,
+        clearedAt: nowIso,
+        clearedBy: deviceId,
+      },
+      nowMs,
+    );
+
+    const globalStillActive = this.store.getGlobalPanicLock().active;
+    const targetMachines: MachineState[] =
+      targetMachineId !== undefined
+        ? [this.requireMachine(targetMachineId)]
+        : this.store.listMachines({}).machines;
+
+    const machineResults = await Promise.all(
+      targetMachines.map(async (m): Promise<PanicMachineInterruptionSummary> => {
+        // Keep Machine locked if another scope's lock is still active
+        const stillLockedByOtherScope =
+          scope === "global"
+            ? this.store.getMachinePanicLock(m.machineId)?.active === true
+            : globalStillActive;
+        if (stillLockedByOtherScope) {
+          return {
+            machineId: m.machineId,
+            reachable: this.isMachineOnline(m.machineId),
+            locked: true,
+            interruptedSessionIds: [],
+          };
+        }
+
+        if (!this.isMachineOnline(m.machineId)) {
+          return {
+            machineId: m.machineId,
+            reachable: false,
+            locked: m.panicLocked === true,
+            interruptedSessionIds: [],
+          };
+        }
+
+        try {
+          const raw = await this.proxyRouter.forwardRpc({
+            store: this.store,
+            machineId: m.machineId,
+            method: "panic.clear",
+            params: {
+              scope,
+              machineId: m.machineId,
+              reason,
+              source: "hub_rpc",
+            },
+            clientActionId: `hub-panic-clear-${clientActionId}-${m.machineId}`,
+            timeoutMs: PANIC_MACHINE_RPC_TIMEOUT_MS,
+          });
+          const parsed = panicClearResultSchema.parse(raw);
+          if (parsed.machine !== undefined) {
+            this.store.upsertMachine(parsed.machine, this.now());
+          }
+          return {
+            machineId: m.machineId,
+            reachable: true,
+            locked: false,
+            interruptedSessionIds: [],
+          };
+        } catch (err) {
+          return {
+            machineId: m.machineId,
+            reachable: false,
+            locked: m.panicLocked === true,
+            interruptedSessionIds: [],
+            error: err instanceof Error ? err.message : String(err),
+          };
+        }
+      }),
+    );
+
+    const updatedTargetMachine =
+      targetMachineId !== undefined ? this.store.getMachine(targetMachineId) : undefined;
+
+    const clearedEvent = this.store.appendEvent(
+      "panic.cleared",
+      {
+        panic: clearedLock as unknown as JsonObject,
+        machineResults: machineResults as unknown as JsonObject[],
+        ...(updatedTargetMachine !== undefined
+          ? { machine: updatedTargetMachine as unknown as JsonObject }
+          : {}),
+        timestamp: nowIso,
+      },
+      {
+        ...(targetMachineId !== undefined ? { machineId: targetMachineId } : {}),
+        clientActionId,
+        nowMs: this.now(),
+      },
+    );
+    this.onBroadcastEvent(clearedEvent);
+    if (scope === "global") {
+      this.onHubPanicStateChanged?.();
+    }
+
+    this.audit.append({
+      eventType: "panic.cleared",
+      outcome: "allowed",
+      ...(targetMachineId !== undefined ? { machineId: targetMachineId } : {}),
+      deviceId,
+      clientActionId,
+      method: "panic.clear",
+      reason,
+      details: {
+        scope,
+        source,
+        machineCount: targetMachines.length,
+      },
+      nowMs: this.now(),
+    });
+
+    return panicClearResultSchema.parse({
+      panic: clearedLock,
+      machineResults,
+      ...(updatedTargetMachine !== undefined ? { machine: updatedTargetMachine } : {}),
+      epochId: this.store.getEpochId(),
+      seq: clearedEvent.seq,
+    });
+  }
+
+  /**
+   * Reconciles panic lock state between Hub and a Machine on `hub.machine.sync.hello`
+   * (reconnect convergence) and `hub.machine.sync.push` (live local CLI trigger/clear):
+   * - If Machine reports `panicLocked: true` (e.g. offline `koto-machine panic` + restart + reconnect):
+   *   Hub NEVER auto-clears it; Hub converges to locked, cancels pending proposals for that Machine,
+   *   broadcasts `panic.triggered`, and writes Hub audit.
+   * - If Machine reports `panicLocked !== true` while Hub holds an active Global Panic or Hub-level
+   *   Machine Panic (`source: "hub_rpc"`): Hub pushes `panic.trigger` to lock the Machine.
+   * - If Machine reports `panicLocked !== true` while Hub only held a Machine-synced (`source: "hub_sync"`)
+   *   lock and Global Panic is inactive: Hub clears the synced lock and broadcasts `panic.cleared`.
+   */
+  async reconcileMachinePanicState(machine: MachineState): Promise<void> {
+    const nowMs = this.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const existingMachineLock = this.store.getMachinePanicLock(machine.machineId);
+    const globalLock = this.store.getGlobalPanicLock();
+
+    if (machine.panicLocked === true) {
+      const wasActive = existingMachineLock?.active === true;
+      const syncedLock = this.store.setPanicLock(
+        {
+          active: true,
+          scope: "machine",
+          machineId: machine.machineId,
+          reason: machine.panicReason ?? existingMachineLock?.reason ?? "machine_panic_lock_synced",
+          triggeredBy: existingMachineLock?.triggeredBy ?? `machine:${machine.machineId}`,
+          source:
+            existingMachineLock?.active === true
+              ? (existingMachineLock.source ?? "hub_sync")
+              : "hub_sync",
+          triggeredAt: machine.panicTriggeredAt ?? existingMachineLock?.triggeredAt ?? nowIso,
+        },
+        nowMs,
+      );
+
+      const cancelledProposals = this.store.cancelPendingDispatchProposals({
+        machineId: machine.machineId,
+        reason: "panic_stop_machine_sync",
+        nowMs,
+      });
+      const cancelledProposalIds: string[] = [];
+      for (const item of cancelledProposals) {
+        cancelledProposalIds.push(item.proposal.proposalId);
+        this.onBroadcastEvent(item.event);
+        this.audit.append({
+          eventType: "dispatch.proposal.cancelled",
+          outcome: "cancelled",
+          machineId: machine.machineId,
+          projectId: item.proposal.targetProjectId,
+          proposalId: item.proposal.proposalId,
+          sourceMindSessionId: item.proposal.sourceMindSessionId,
+          action: item.proposal.action,
+          reason: "panic_stop_machine_sync",
+          nowMs,
+        });
+      }
+
+      if (!wasActive || cancelledProposalIds.length > 0) {
+        const panicEvent = this.store.appendEvent(
+          "panic.triggered",
+          {
+            panic: syncedLock as unknown as JsonObject,
+            cancelledProposalIds,
+            interruptedSessionIds: [],
+            machine: machine as unknown as JsonObject,
+            timestamp: nowIso,
+          },
+          { machineId: machine.machineId, nowMs },
+        );
+        this.onBroadcastEvent(panicEvent);
+        this.audit.append({
+          eventType: "panic.triggered",
+          outcome: "allowed",
+          machineId: machine.machineId,
+          method: "hub.machine.sync.hello",
+          effectiveAuthorizationLevel: "read-only",
+          reason: syncedLock.reason ?? "machine_panic_lock_synced",
+          details: {
+            source: "hub_sync",
+            cancelledProposalIds,
+          },
+          nowMs,
+        });
+      }
+      return;
+    }
+
+    // Machine reports NOT panic-locked
+    if (
+      globalLock.active ||
+      (existingMachineLock?.active === true && existingMachineLock.source === "hub_rpc")
+    ) {
+      const effectiveReason =
+        (globalLock.active ? globalLock.reason : existingMachineLock?.reason) ??
+        "hub_panic_enforced_on_reconnect";
+      if (this.isMachineOnline(machine.machineId)) {
+        try {
+          const raw = await this.proxyRouter.forwardRpc({
+            store: this.store,
+            machineId: machine.machineId,
+            method: "panic.trigger",
+            params: {
+              scope: globalLock.active ? "global" : "machine",
+              machineId: machine.machineId,
+              reason: effectiveReason,
+              source: "hub_rpc",
+            },
+            clientActionId: `hub-panic-reconcile-${machine.machineId}-${nowMs}`,
+            timeoutMs: PANIC_MACHINE_RPC_TIMEOUT_MS,
+          });
+          const parsed = panicTriggerResultSchema.parse(raw);
+          if (parsed.machine !== undefined) {
+            this.store.upsertMachine(parsed.machine, this.now());
+          }
+        } catch {
+          // Machine disconnected mid-reconcile; Hub lock remains persisted and authoritative
+        }
+      }
+      return;
+    }
+
+    // If Hub previously held a Machine-synced CLI lock and Machine explicitly cleared it -> converge!
+    if (existingMachineLock?.active === true && existingMachineLock.source === "hub_sync") {
+      const clearedLock = this.store.setPanicLock(
+        {
+          active: false,
+          scope: "machine",
+          machineId: machine.machineId,
+          reason: "machine_panic_cleared_synced",
+          source: "hub_sync",
+          clearedAt: nowIso,
+          clearedBy: `machine:${machine.machineId}`,
+        },
+        nowMs,
+      );
+      const clearedEvent = this.store.appendEvent(
+        "panic.cleared",
+        {
+          panic: clearedLock as unknown as JsonObject,
+          machine: machine as unknown as JsonObject,
+          timestamp: nowIso,
+        },
+        { machineId: machine.machineId, nowMs },
+      );
+      this.onBroadcastEvent(clearedEvent);
+      this.audit.append({
+        eventType: "panic.cleared",
+        outcome: "allowed",
+        machineId: machine.machineId,
+        method: "hub.machine.sync",
+        reason: "machine_panic_cleared_synced",
+        details: { source: "hub_sync" },
+        nowMs,
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // Private helpers
   // ---------------------------------------------------------------------------
+
+  /**
+   * Evaluates all forced `auto-dispatch` guardrails (ADR-0005 / #53):
+   * - Guardrail 1: New session & Handoff MUST use a managed Git Worktree unless Project explicitly
+   *   enables `allowMainWorkspaceDispatch: true`, otherwise downgrade to Dispatch Proposal.
+   * - Guardrail 2: `interrupt_coding_session` may ONLY auto-interrupt `origin: "mind"` sessions;
+   *   attempting to interrupt a human session downgrades to Dispatch Proposal.
+   * - Guardrail 3: Per-Mind-turn auto-dispatch cap `<= 3`; 4th+ attempt downgrades to Dispatch Proposal.
+   * (Guardrail 4 — offline immediate rejection — is already enforced in `assertOnlineAndPolicyForMindWrite`.)
+   */
+  private evaluateAutoDispatchGuardrails(input: {
+    readonly action: DispatchProposalAction;
+    readonly machine: MachineState;
+    readonly project: Project;
+    readonly policy: EffectiveHubTargetPolicy;
+    readonly workspace: DispatchProposalWorkspace;
+    readonly useMainWorkspace?: boolean;
+    readonly targetSession?: CodingSession;
+    readonly sourceMindSessionId: string;
+    readonly sourceMindTurnId?: string;
+    readonly requestedRuntimeMode?: RuntimeMode;
+  }):
+    | {
+        readonly allowed: true;
+        readonly effectiveTurnId: string;
+        readonly turnDispatchCount: number;
+      }
+    | { readonly allowed: false; readonly reason: string } {
+    const nowMs = this.now();
+
+    const downgrade = (reason: string, details?: JsonObject) => {
+      this.audit.append({
+        eventType: "dispatch.guardrail.downgraded",
+        outcome: "pending_approval",
+        machineId: input.machine.machineId,
+        projectId: input.project.projectId,
+        ...(input.targetSession !== undefined ? { sessionId: input.targetSession.sessionId } : {}),
+        sourceMindSessionId: input.sourceMindSessionId,
+        actor: "mind",
+        action: input.action,
+        ...(input.requestedRuntimeMode !== undefined
+          ? { requestedRuntimeMode: input.requestedRuntimeMode }
+          : {}),
+        effectiveAuthorizationLevel: input.policy.effectiveAuthorizationLevel,
+        localCeiling: input.policy.localCeiling,
+        reason,
+        ...(details !== undefined ? { details } : {}),
+        nowMs,
+      });
+      return { allowed: false as const, reason };
+    };
+
+    // Guardrail 1: Managed Worktree preferred for create_coding_session & handoff_coding_session
+    if (input.action === "create_coding_session" || input.action === "handoff_coding_session") {
+      const usesManagedWorktree =
+        input.useMainWorkspace !== true &&
+        (input.workspace.target === "new_worktree" ||
+          input.workspace.target === "existing_worktree");
+      if (!usesManagedWorktree && !input.policy.allowMainWorkspaceDispatch) {
+        return downgrade("guardrail_main_workspace_requires_approval", {
+          workspaceTarget: input.workspace.target,
+          allowMainWorkspaceDispatch: false,
+        });
+      }
+    }
+
+    // Guardrail 2: Never auto-interrupt human (non-mind) active Coding Sessions
+    if (input.action === "interrupt_coding_session") {
+      const origin = input.targetSession?.origin ?? "user";
+      if (origin !== "mind") {
+        return downgrade("guardrail_human_session_interrupt_requires_approval", {
+          targetSessionOrigin: origin,
+        });
+      }
+    }
+
+    // Guardrail 3: Per-Mind-turn auto-dispatch cap <= 3 (atomic SQLite counter)
+    const effectiveTurnId =
+      input.sourceMindTurnId ??
+      this.resolveActiveMindTurnId?.(input.sourceMindSessionId) ??
+      "__implicit_turn__";
+    const slot = this.store.reserveMindTurnAutoDispatchSlot({
+      mindSessionId: input.sourceMindSessionId,
+      mindTurnId: effectiveTurnId,
+      maxCount: this.autoDispatchMaxPerTurn,
+      nowMs,
+    });
+    if (!slot.allowed) {
+      return downgrade("guardrail_turn_auto_dispatch_limit_exceeded", {
+        sourceMindTurnId: effectiveTurnId,
+        count: slot.count,
+        limit: this.autoDispatchMaxPerTurn,
+      });
+    }
+
+    return {
+      allowed: true,
+      effectiveTurnId,
+      turnDispatchCount: slot.count,
+    };
+  }
 
   private isMachineOnline(machineId: string): boolean {
     const live = this.proxyRouter.getConnectedMachine(machineId);
@@ -1647,11 +2755,15 @@ export class DispatchEngine {
       );
     }
 
-    // 2. Policy gate: context-only and read-only deny all cross-machine writes immediately
+    // 2. Policy gate: Panic Stop, context-only, and read-only deny all cross-machine writes immediately
     if (
+      policy.panicActive ||
       policy.effectiveAuthorizationLevel === "context-only" ||
       policy.effectiveAuthorizationLevel === "read-only"
     ) {
+      const denyReason = policy.panicActive
+        ? "panic_stop_active"
+        : `policy_${policy.effectiveAuthorizationLevel}`;
       this.audit.append({
         eventType: "dispatch.denied",
         outcome: "denied",
@@ -1663,19 +2775,23 @@ export class DispatchEngine {
         action: input.action,
         effectiveAuthorizationLevel: policy.effectiveAuthorizationLevel,
         localCeiling: policy.localCeiling,
-        reason: `policy_${policy.effectiveAuthorizationLevel}`,
+        reason: denyReason,
+        ...(policy.panicActive ? { details: { panicActive: true } } : {}),
         nowMs,
       });
       throw new KotoTransportError(
         createKotoError(
           "forbidden",
-          `Mind write "${input.action}" denied: target Machine/Project effective policy is "${policy.effectiveAuthorizationLevel}" (localCeiling="${policy.localCeiling}")`,
+          policy.panicActive
+            ? `Mind write "${input.action}" denied: Panic Stop is active (locked to read-only)`
+            : `Mind write "${input.action}" denied: target Machine/Project effective policy is "${policy.effectiveAuthorizationLevel}" (localCeiling="${policy.localCeiling}")`,
           false,
           {
             machineId: input.machine.machineId,
             projectId: input.project.projectId,
             effectiveAuthorizationLevel: policy.effectiveAuthorizationLevel,
             localCeiling: policy.localCeiling,
+            ...(policy.panicActive ? { panicActive: true, reason: "panic_stop_active" } : {}),
           },
         ),
       );

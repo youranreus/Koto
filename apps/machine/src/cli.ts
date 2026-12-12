@@ -4,6 +4,11 @@ import { formatMachineDoctorReport, runMachineDoctor } from "./doctor.ts";
 import { MachineExitError } from "./fs-atomic.ts";
 import { enrollMachineWithHub } from "./hub-credentials.ts";
 import { ensureProcessOutboundStabilityPatches } from "./outbound-stability.ts";
+import {
+  runMachinePanicClear,
+  runMachinePanicStatus,
+  runMachinePanicTrigger,
+} from "./panic-cli.ts";
 
 export interface MachineCliIo {
   readonly stdout: { write(chunk: string): boolean };
@@ -12,15 +17,18 @@ export interface MachineCliIo {
   readonly fetchFn?: typeof fetch;
 }
 
-const CLI_BOOLEAN_OPTIONS = new Set(["json", "help", "force", "check-hub"]);
+const CLI_BOOLEAN_OPTIONS = new Set(["json", "help", "force", "check-hub", "clear", "status"]);
 
 const CLI_PARSE_OPTIONS = {
   json: { type: "boolean", default: false },
   help: { type: "boolean", short: "h", default: false },
   force: { type: "boolean", default: false },
   "check-hub": { type: "boolean", default: true },
+  clear: { type: "boolean", default: false },
+  status: { type: "boolean", default: false },
   "base-dir": { type: "string" },
   name: { type: "string" },
+  reason: { type: "string" },
   port: { type: "string" },
   "drain-timeout-ms": { type: "string" },
 } as const;
@@ -88,10 +96,14 @@ function printUsage(stdout: { write(chunk: string): boolean }): void {
       "  serve                                  Start the koto-machine daemon (default)",
       "  enroll <koto://enroll?...>             Pair this machine with a Hub using a one-time machine code",
       "  doctor                                 Check directory permissions, lock, shell env, Harnesses & Hub",
+      "  panic [trigger|status|clear]           Offline emergency kill switch: lock read-only & interrupt Mind sessions",
       "",
       "Options:",
       "  --base-dir <path>                      Override ~/.koto base directory (env: KOTO_HOME)",
       "  --name <name>                          Machine display name (for enroll)",
+      "  --reason <text>                        Audit reason for panic trigger/clear",
+      "  --clear                                Alias for `panic clear`",
+      "  --status                               Alias for `panic status`",
       "  --force                                Replace existing Hub credentials on enroll",
       "  --no-check-hub                         Skip live /healthz probe in doctor",
       "  --port <port>                          Local loopback listen port (serve)",
@@ -171,6 +183,86 @@ export async function runMachineCli(
         io.stdout.write(formatMachineDoctorReport(report));
       }
       return report.overallStatus === "fail" ? 1 : 0;
+    }
+
+    if (command === "panic") {
+      const reason = readStringFlag(parsed.values.reason);
+      const sub =
+        arg1 ?? (parsed.values.clear ? "clear" : parsed.values.status ? "status" : "trigger");
+
+      if (sub === "status") {
+        const result = await runMachinePanicStatus({
+          ...(baseDir !== undefined ? { baseDir } : {}),
+        });
+        if (parsed.values.json) {
+          io.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+        } else {
+          io.stdout.write(
+            [
+              `Panic Stop: ${result.locked ? "LOCKED (read-only)" : "INACTIVE"}`,
+              `  Lock file:      ${result.panicLockPath}`,
+              `  Daemon running: ${result.daemonRunning ? "yes" : "no"}`,
+              ...(result.panic.reason !== undefined
+                ? [`  Reason:         ${result.panic.reason}`]
+                : []),
+              ...(result.panic.triggeredAt !== undefined
+                ? [`  Triggered at:   ${result.panic.triggeredAt}`]
+                : []),
+              "",
+            ].join("\n"),
+          );
+        }
+        return 0;
+      }
+
+      if (sub === "clear") {
+        const result = await runMachinePanicClear({
+          ...(baseDir !== undefined ? { baseDir } : {}),
+          ...(reason !== undefined ? { reason } : {}),
+        });
+        if (parsed.values.json) {
+          io.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+        } else {
+          io.stdout.write(
+            [
+              result.wasLocked
+                ? "Panic Stop CLEARED: panic.lock removed and Machine unlocked."
+                : "Panic Stop was already inactive (no panic.lock present).",
+              `  Lock file:       ${result.panicLockPath}`,
+              `  Daemon notified: ${result.daemonNotified ? "yes" : "no (offline)"}`,
+              "",
+            ].join("\n"),
+          );
+        }
+        return 0;
+      }
+
+      if (sub === "trigger") {
+        const result = await runMachinePanicTrigger({
+          ...(baseDir !== undefined ? { baseDir } : {}),
+          ...(reason !== undefined ? { reason } : {}),
+        });
+        if (parsed.values.json) {
+          io.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+        } else {
+          io.stdout.write(
+            [
+              "PANIC STOP ACTIVATED: Machine locked to read-only.",
+              `  Lock file:              ${result.panicLockPath} (0600)`,
+              `  Daemon notified:        ${result.daemonNotified ? "yes" : "no (offline)"}`,
+              `  Interrupted Mind runs:  ${result.interruptedSessionIds.length}`,
+              `  Preserved human runs:   ${result.skippedHumanSessionIds.length}`,
+              "",
+            ].join("\n"),
+          );
+        }
+        return 0;
+      }
+
+      io.stderr.write(
+        `Unknown panic subcommand: "${sub}". Usage: koto-machine panic [trigger|status|clear]\n`,
+      );
+      return 1;
     }
 
     if (command === undefined || command === "serve") {
