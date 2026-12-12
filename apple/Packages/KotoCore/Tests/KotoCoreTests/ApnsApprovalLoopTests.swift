@@ -1159,6 +1159,173 @@ struct ApnsApprovalLoopTests {
 
         await macStore.stop()
     }
+
+    // MARK: 7. Review Regression Tests — Monotonic Watermark & Phase-1 DispatchProposal machineOnline
+
+    @Test("Monotonic terminal watermark blocks higher-seq replay AND stale applyDispatchProposalsList from resurrecting withdrawn approval")
+    @MainActor
+    func monotonicWatermarkBlocksHigherSeqReplayAndStaleListResurrection() async throws {
+        let cred = ApnsTestFixtures.makeCredential()
+        let credStore = InMemoryHubCredentialStore(initialCredential: cred)
+        let store = KotoStore(credentialStore: credStore)
+
+        // 1. iOS was backgrounded at lastHubSeq = 10 in hub-epoch-1
+        store.applyHubDirectorySnapshot(
+            KotoHubDirectorySnapshot(
+                epochId: "hub-epoch-1",
+                hubSeq: 10,
+                hub: ApnsTestFixtures.makeHubState(epochId: "hub-epoch-1", hubSeq: 10),
+                machines: [TestFixtures.makeMachineState(machineId: "machine-remote-1", name: "Mac Studio", status: .online)],
+                projects: [TestFixtures.makeProject(projectId: "proj-koto", machineId: "machine-remote-1")],
+                sessions: [],
+                pendingDispatchProposals: [],
+                generatedAt: "2026-12-12T09:00:00Z"
+            ),
+            markRemoteSessionDetailsStale: false
+        )
+        #expect(store.lastHubSeq == 10)
+        #expect(store.pendingDispatchProposalCount == 0)
+
+        // 2. While backgrounded, dp-bg-15 was created at seq 15 & approved on Mac -> iOS receives silent withdraw
+        //    Watermark is recorded with lastHubSeq = 10 (< 15!)
+        let withdrawPayload = ApnsTestFixtures.makeApnsPayload(
+            action: .withdraw,
+            kind: .dispatchProposal,
+            approvalId: "dp-bg-15",
+            status: .approved
+        )
+        store.ingestApnsWithdrawalPayload(withdrawPayload)
+
+        // 3. Phase-2 WSS replays `dispatch.proposal.created` with seq = 15 (> watermark.hubSeq = 10!)
+        let stalePending = ApnsTestFixtures.makeDispatchProposal(proposalId: "dp-bg-15", status: .pending)
+        let createdPayload = try KotoJSONCodec.encodeToObject(KotoDispatchProposalCreatedPayload(proposal: stalePending))
+        store.applyHubEvent(
+            KotoEventFrame(
+                channel: "events",
+                event: "dispatch.proposal.created",
+                seq: 15,
+                epochId: "hub-epoch-1",
+                timestamp: "2026-12-12T09:01:00Z",
+                payload: createdPayload
+            )
+        )
+        #expect(store.lastHubSeq == 15)
+        #expect(store.pendingDispatchProposalCount == 0)
+        #expect(store.dispatchProposalsById["dp-bg-15"]?.status != .pending)
+
+        // 4. Phase-2 `applyDispatchProposalsList` arrives with a stale `.pending` row (both incremental & replaceAll)
+        store.applyDispatchProposalsList([stalePending], replaceAll: false)
+        #expect(store.pendingDispatchProposalCount == 0)
+        #expect(store.dispatchProposalsById["dp-bg-15"]?.status == .approved)
+
+        store.applyDispatchProposalsList([stalePending], replaceAll: true)
+        #expect(store.pendingDispatchProposalCount == 0)
+        #expect(store.dispatchProposalsById["dp-bg-15"]?.status == .approved)
+    }
+
+    @Test("Phase-1 DispatchProposal honors snapshot.machineOnline before WSS connects AND fails closed before machinesById populates")
+    @MainActor
+    func phase1DispatchProposalHonorsMachineOnlineBeforeAndDuringWssConnect() async throws {
+        let cred = ApnsTestFixtures.makeCredential()
+        let credStore = InMemoryHubCredentialStore(initialCredential: cred)
+        let store = KotoStore(credentialStore: credStore)
+        let futureExpiry = "2099-12-12T09:15:00Z"
+
+        let proposal = ApnsTestFixtures.makeDispatchProposal(
+            proposalId: "dp-phase1-online",
+            status: .pending,
+            machineId: "machine-phase1",
+            machineName: "Mac Mini",
+            expiresAt: futureExpiry
+        )
+
+        // Case (a1): Before WSS connects, Phase-1 snapshot with machineOnline == true shows target Machine online
+        #expect(store.isHubConnected == false)
+        #expect(store.machinesById["machine-phase1"] == nil)
+        store.ingestApprovalSnapshot(
+            KotoApprovalSnapshotResponse(
+                kind: .dispatchProposal,
+                approvalId: proposal.proposalId,
+                status: .pending,
+                collapseId: KotoApnsConstants.buildCollapseId(kind: .dispatchProposal, approvalId: proposal.proposalId),
+                remainingTtlMs: 600_000,
+                expiresAt: futureExpiry,
+                machineId: "machine-phase1",
+                machineName: "Mac Mini",
+                machineStatus: .online,
+                machineOnline: true,
+                projectId: "proj-koto",
+                projectName: "Koto",
+                dispatchProposal: proposal,
+                epochId: "hub-epoch-1",
+                hubSeq: 20,
+                fetchedAt: "2026-12-12T09:05:00Z"
+            )
+        )
+        #expect(store.isTargetMachineOnlineForDispatch("machine-phase1") == true)
+        // Approve still requires Hub WSS connection
+        #expect(store.isDispatchProposalApprovable(proposal) == false)
+
+        // Case (a2): Before WSS connects, Phase-1 snapshot with machineOnline == false immediately reports offline & disables Approve
+        store.ingestApprovalSnapshot(
+            KotoApprovalSnapshotResponse(
+                kind: .dispatchProposal,
+                approvalId: proposal.proposalId,
+                status: .pending,
+                collapseId: KotoApnsConstants.buildCollapseId(kind: .dispatchProposal, approvalId: proposal.proposalId),
+                remainingTtlMs: 600_000,
+                expiresAt: futureExpiry,
+                machineId: "machine-phase1",
+                machineName: "Mac Mini",
+                machineStatus: .offline,
+                machineOnline: false,
+                projectId: "proj-koto",
+                projectName: "Koto",
+                dispatchProposal: proposal,
+                epochId: "hub-epoch-1",
+                hubSeq: 21,
+                fetchedAt: "2026-12-12T09:05:05Z"
+            )
+        )
+        #expect(store.isTargetMachineOnlineForDispatch("machine-phase1") == false)
+        #expect(store.isDispatchProposalApprovable(proposal) == false)
+
+        // Case (b): Hub WSS transitions to connected BEFORE `machinesById` populates -> MUST still fail closed!
+        store.hubConnectionState = .connected(
+            HubConnectedInfo(
+                hubId: cred.hubId,
+                deviceId: cred.deviceId,
+                epochId: "hub-epoch-1",
+                protocolVersion: KotoProtocolMetadata.protocolVersion,
+                peerRole: .hub,
+                negotiatedCapabilities: ["hub-events", "dispatch-proposals"],
+                hubUrl: cred.hubUrl,
+                wsUrl: cred.wsUrl
+            )
+        )
+        #expect(store.isHubConnected == true)
+        #expect(store.machinesById["machine-phase1"] == nil)
+        #expect(store.isTargetMachineOnlineForDispatch("machine-phase1") == false)
+        #expect(store.isDispatchProposalApprovable(proposal) == false)
+
+        // Live WSS directory snapshot later populates `machinesById` with `.online` -> supersedes Phase-1 override cleanly!
+        store.applyHubDirectorySnapshot(
+            KotoHubDirectorySnapshot(
+                epochId: "hub-epoch-1",
+                hubSeq: 22,
+                hub: ApnsTestFixtures.makeHubState(epochId: "hub-epoch-1", hubSeq: 22),
+                machines: [TestFixtures.makeMachineState(machineId: "machine-phase1", name: "Mac Mini", status: .online)],
+                projects: [TestFixtures.makeProject(projectId: "proj-koto", machineId: "machine-phase1")],
+                sessions: [],
+                pendingDispatchProposals: [proposal],
+                generatedAt: "2026-12-12T09:05:10Z"
+            ),
+            markRemoteSessionDetailsStale: false
+        )
+        #expect(store.phase1MachineOnlineByMachineId.isEmpty)
+        #expect(store.isTargetMachineOnlineForDispatch("machine-phase1") == true)
+        #expect(store.isDispatchProposalApprovable(proposal) == true)
+    }
 }
 
 // MARK: - Concurrency & Shared Atomic CAS Test Harness Helpers

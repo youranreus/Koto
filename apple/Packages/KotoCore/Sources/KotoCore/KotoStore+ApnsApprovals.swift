@@ -1,9 +1,31 @@
 import Foundation
 import KotoProtocol
 
+/// Hashable composite key uniquely identifying an approval across Dispatch Proposals and Runtime Requests.
+internal struct ApprovalKey: Sendable, Hashable {
+    let kindKey: String
+    let approvalId: String
+
+    init(kind: KotoApprovalKind, approvalId: String) {
+        switch kind {
+        case .dispatchProposal:
+            self.kindKey = "dispatch_proposal"
+        case .runtimeRequest:
+            self.kindKey = "runtime_request"
+        case .unknown(let raw):
+            self.kindKey = raw
+        }
+        self.approvalId = approvalId
+    }
+
+    var identifier: String {
+        "\(kindKey):\(approvalId)"
+    }
+}
+
 /// Tracks the highest observed `(epochId, hubSeq, status)` for an approval so that Phase-2
-/// WebSocket catch-up replays or older directory snapshots NEVER regress a terminally resolved
-/// approval discovered during Phase-1 1-RTT snapshot fetch or lock-screen quick-decline.
+/// WebSocket catch-up replays or older directory/list snapshots NEVER regress a terminally resolved
+/// approval discovered during Phase-1 1-RTT snapshot fetch, silent withdrawal, or lock-screen quick-decline.
 internal struct ApprovalResolutionWatermark: Sendable, Equatable {
     let epochId: String?
     let hubSeq: Int
@@ -23,9 +45,10 @@ extension KotoStore {
     /// Guarantees:
     /// - Never advances `lastHubSeq` prematurely (so Phase-2 WSS catch-up still replays all missed
     ///   directory/session events in full!).
-    /// - Records a per-approval watermark so older Phase-2 events cannot regress terminal state
-    ///   back to `.pending`.
-    /// - Immediately updates target Machine online/offline availability in `machinesById` when known.
+    /// - Records a per-approval monotonic terminal watermark so Phase-2 replays or list snapshots
+    ///   can NEVER resurrect a terminal approval back to `.pending`.
+    /// - Immediately records `snapshot.machineOnline` availability (and updates `machinesById` when known)
+    ///   until superseded by live WSS directory / machine-status updates.
     /// - Immediately surfaces pending or terminal Dispatch Proposal / Runtime Request state to the
     ///   Approval Sheet without waiting for WebSocket handshake.
     public func ingestApprovalSnapshot(_ snapshot: KotoApprovalSnapshotResponse) {
@@ -37,15 +60,23 @@ extension KotoStore {
             status: snapshot.status
         )
 
+        // Propagate Phase-1 target Machine availability immediately — even before WSS connects
+        // or before `machinesById` is populated by `hub.directory.snapshot`.
+        phase1MachineOnlineByMachineId[snapshot.machineId] = snapshot.machineOnline
+
+        let effectiveMachineStatus: KotoMachineStatus = snapshot.machineOnline
+            ? (snapshot.machineStatus == .offline ? .online : snapshot.machineStatus)
+            : .offline
+
         // Update cached target Machine online/offline status immediately when known
         if let existingMachine = machinesById[snapshot.machineId],
-           existingMachine.status != snapshot.machineStatus {
+           existingMachine.status != effectiveMachineStatus {
             let updatedMachine = KotoMachineState(
                 machineId: existingMachine.machineId,
                 name: snapshot.machineName ?? existingMachine.name,
                 platform: existingMachine.platform,
                 arch: existingMachine.arch,
-                status: snapshot.machineStatus,
+                status: effectiveMachineStatus,
                 epochId: existingMachine.epochId,
                 machineSeq: existingMachine.machineSeq,
                 localCeiling: existingMachine.localCeiling,
@@ -74,29 +105,41 @@ extension KotoStore {
                    isApprovalTerminallyResolvedByWatermark(
                        kind: .dispatchProposal,
                        approvalId: proposal.proposalId,
-                       incomingEpochId: snapshot.epochId,
-                       incomingHubSeq: snapshot.hubSeq
+                       incomingEpochId: snapshot.epochId
                    ) {
                     return
                 }
                 dispatchProposalsById[proposal.proposalId] = proposal
                 try? cache?.upsertDispatchProposal(proposal)
                 if proposal.status != .pending {
-                    onApprovalTerminallyResolved?(.dispatchProposal, proposal.proposalId)
+                    markApprovalTerminallyResolved(
+                        kind: .dispatchProposal,
+                        approvalId: proposal.proposalId,
+                        epochId: snapshot.epochId,
+                        hubSeq: snapshot.hubSeq,
+                        status: Self.snapshotStatus(for: proposal.status)
+                    )
                 }
-            } else if snapshot.status != .pending,
-                      let existing = dispatchProposalsById[snapshot.approvalId],
-                      existing.status == .pending {
-                let mapped = Self.dispatchProposalStatus(for: snapshot.status)
-                let updated = Self.copyDispatchProposal(
-                    existing,
-                    status: mapped,
-                    resolvedAt: snapshot.fetchedAt,
-                    updatedAt: snapshot.fetchedAt
+            } else if snapshot.status != .pending {
+                if let existing = dispatchProposalsById[snapshot.approvalId],
+                   existing.status == .pending {
+                    let mapped = Self.dispatchProposalStatus(for: snapshot.status)
+                    let updated = Self.copyDispatchProposal(
+                        existing,
+                        status: mapped,
+                        resolvedAt: snapshot.fetchedAt,
+                        updatedAt: snapshot.fetchedAt
+                    )
+                    dispatchProposalsById[snapshot.approvalId] = updated
+                    try? cache?.upsertDispatchProposal(updated)
+                }
+                markApprovalTerminallyResolved(
+                    kind: .dispatchProposal,
+                    approvalId: snapshot.approvalId,
+                    epochId: snapshot.epochId,
+                    hubSeq: snapshot.hubSeq,
+                    status: snapshot.status
                 )
-                dispatchProposalsById[snapshot.approvalId] = updated
-                try? cache?.upsertDispatchProposal(updated)
-                onApprovalTerminallyResolved?(.dispatchProposal, snapshot.approvalId)
             }
 
         case .runtimeRequest:
@@ -105,8 +148,7 @@ extension KotoStore {
                     if isApprovalTerminallyResolvedByWatermark(
                         kind: .runtimeRequest,
                         approvalId: request.requestId,
-                        incomingEpochId: snapshot.epochId,
-                        incomingHubSeq: snapshot.hubSeq
+                        incomingEpochId: snapshot.epochId
                     ) {
                         return
                     }
@@ -121,7 +163,13 @@ extension KotoStore {
                 } else {
                     pendingRuntimeRequestsById.removeValue(forKey: snapshot.approvalId)
                 }
-                onApprovalTerminallyResolved?(.runtimeRequest, snapshot.approvalId)
+                markApprovalTerminallyResolved(
+                    kind: .runtimeRequest,
+                    approvalId: snapshot.approvalId,
+                    epochId: snapshot.epochId,
+                    hubSeq: snapshot.hubSeq,
+                    status: snapshot.status
+                )
             }
 
         case .unknown:
@@ -136,14 +184,6 @@ extension KotoStore {
     ///
     /// Silently converges local state without throwing or emitting spurious error banners.
     public func ingestApprovalQuickDeclineResponse(_ response: KotoApprovalQuickDeclineResponse) {
-        recordApprovalWatermark(
-            kind: response.kind,
-            approvalId: response.approvalId,
-            epochId: response.epochId,
-            hubSeq: response.hubSeq,
-            status: response.status
-        )
-
         switch response.kind {
         case .dispatchProposal:
             if let proposal = response.dispatchProposal {
@@ -161,21 +201,45 @@ extension KotoStore {
                 dispatchProposalsById[response.approvalId] = converged
                 try? cache?.upsertDispatchProposal(converged)
             }
-            onApprovalTerminallyResolved?(.dispatchProposal, response.approvalId)
+            markApprovalTerminallyResolved(
+                kind: .dispatchProposal,
+                approvalId: response.approvalId,
+                epochId: response.epochId,
+                hubSeq: response.hubSeq,
+                status: response.status
+            )
 
         case .runtimeRequest:
             if let request = response.runtimeRequest {
                 resolveRuntimeRequestLocally(request)
             } else if let existing = pendingRuntimeRequestsById[response.approvalId] {
                 removePendingRuntimeRequest(sessionId: existing.sessionId, requestId: existing.requestId)
-                onApprovalTerminallyResolved?(.runtimeRequest, response.approvalId)
+                markApprovalTerminallyResolved(
+                    kind: .runtimeRequest,
+                    approvalId: response.approvalId,
+                    epochId: response.epochId,
+                    hubSeq: response.hubSeq,
+                    status: response.status
+                )
             } else {
                 pendingRuntimeRequestsById.removeValue(forKey: response.approvalId)
-                onApprovalTerminallyResolved?(.runtimeRequest, response.approvalId)
+                markApprovalTerminallyResolved(
+                    kind: .runtimeRequest,
+                    approvalId: response.approvalId,
+                    epochId: response.epochId,
+                    hubSeq: response.hubSeq,
+                    status: response.status
+                )
             }
 
         case .unknown:
-            break
+            recordApprovalWatermark(
+                kind: response.kind,
+                approvalId: response.approvalId,
+                epochId: response.epochId,
+                hubSeq: response.hubSeq,
+                status: response.status
+            )
         }
     }
 
@@ -246,6 +310,24 @@ extension KotoStore {
         }
     }
 
+    /// Records a monotonic terminal watermark and notifies observers (e.g. APNs banner cleanup).
+    internal func markApprovalTerminallyResolved(
+        kind: KotoApprovalKind,
+        approvalId: String,
+        epochId: String?,
+        hubSeq: Int,
+        status: KotoApprovalSnapshotStatus
+    ) {
+        recordApprovalWatermark(
+            kind: kind,
+            approvalId: approvalId,
+            epochId: epochId,
+            hubSeq: hubSeq,
+            status: status
+        )
+        onApprovalTerminallyResolved?(kind, approvalId)
+    }
+
     internal func recordApprovalWatermark(
         kind: KotoApprovalKind,
         approvalId: String,
@@ -253,7 +335,7 @@ extension KotoStore {
         hubSeq: Int,
         status: KotoApprovalSnapshotStatus
     ) {
-        let key = Self.approvalWatermarkKey(kind: kind, approvalId: approvalId)
+        let key = ApprovalKey(kind: kind, approvalId: approvalId)
         let incoming = ApprovalResolutionWatermark(
             epochId: epochId,
             hubSeq: hubSeq,
@@ -262,11 +344,11 @@ extension KotoStore {
         if let existing = approvalWatermarksByKey[key] {
             let sameEpoch = (existing.epochId == nil || epochId == nil || existing.epochId == epochId)
             if sameEpoch {
-                // Never overwrite a terminal watermark with a pending status in the same epoch
+                // Terminal states are strictly irreversible/monotonic — NEVER downgrade to pending
                 if existing.isTerminal && !incoming.isTerminal {
                     return
                 }
-                // Keep the higher hubSeq within the same epoch
+                // Keep the higher hubSeq when both are terminal (or both pending) in the same epoch
                 if existing.isTerminal == incoming.isTerminal && hubSeq < existing.hubSeq {
                     return
                 }
@@ -275,35 +357,35 @@ extension KotoStore {
         approvalWatermarksByKey[key] = incoming
     }
 
+    internal func terminalApprovalWatermark(
+        kind: KotoApprovalKind,
+        approvalId: String,
+        incomingEpochId: String? = nil
+    ) -> ApprovalResolutionWatermark? {
+        let key = ApprovalKey(kind: kind, approvalId: approvalId)
+        guard let watermark = approvalWatermarksByKey[key], watermark.isTerminal else {
+            return nil
+        }
+        if let incomingEpochId, let watermarkEpochId = watermark.epochId, incomingEpochId != watermarkEpochId {
+            return nil
+        }
+        return watermark
+    }
+
+    /// Because `DispatchProposal` and `RuntimeRequest` IDs are unique and terminal states
+    /// (`approved`, `rejected`, `expired`, `cancelled`, `resolved`) are strictly irreversible/monotonic,
+    /// any recorded terminal watermark ALWAYS blocks resurrection back to `.pending` within the same epoch
+    /// regardless of `incomingHubSeq`.
     internal func isApprovalTerminallyResolvedByWatermark(
         kind: KotoApprovalKind,
         approvalId: String,
-        incomingEpochId: String?,
-        incomingHubSeq: Int?
+        incomingEpochId: String? = nil
     ) -> Bool {
-        let key = Self.approvalWatermarkKey(kind: kind, approvalId: approvalId)
-        guard let watermark = approvalWatermarksByKey[key], watermark.isTerminal else {
-            return false
-        }
-        if let incomingEpochId, let watermarkEpochId = watermark.epochId, incomingEpochId != watermarkEpochId {
-            return false
-        }
-        if let incomingHubSeq, watermark.hubSeq > 0, incomingHubSeq > watermark.hubSeq {
-            // Strictly newer authoritative seq in same epoch supersedes older watermark
-            return false
-        }
-        return true
-    }
-
-    nonisolated internal static func approvalWatermarkKey(kind: KotoApprovalKind, approvalId: String) -> String {
-        switch kind {
-        case .dispatchProposal:
-            return "dispatch_proposal:\(approvalId)"
-        case .runtimeRequest:
-            return "runtime_request:\(approvalId)"
-        case .unknown(let raw):
-            return "\(raw):\(approvalId)"
-        }
+        terminalApprovalWatermark(
+            kind: kind,
+            approvalId: approvalId,
+            incomingEpochId: incomingEpochId
+        ) != nil
     }
 
     nonisolated internal static func snapshotStatus(for status: KotoDispatchProposalStatus) -> KotoApprovalSnapshotStatus {

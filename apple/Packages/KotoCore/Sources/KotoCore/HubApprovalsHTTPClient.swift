@@ -153,9 +153,6 @@ public struct HubApprovalsHTTPClient: Sendable {
                 KotoError(code: .invalidRequest, message: "APNs deviceToken must not be empty", retryable: false)
             )
         }
-        let endpoint = try loadValidatedEndpoint()
-        let url = try buildEndpointURL(baseURL: endpoint.baseURL, relativePath: "/api/v1/apns/devices")
-
         let payload = KotoApnsDeviceRegisterParams(
             deviceToken: trimmedToken,
             environment: environment,
@@ -163,13 +160,11 @@ public struct HubApprovalsHTTPClient: Sendable {
             appVersion: appVersion?.isEmpty == false ? appVersion : nil
         )
         let bodyData = try encodeJSON(payload)
-
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.httpBody = bodyData
-        request.setValue("Bearer \(endpoint.bearerToken)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let request = try makeAuthorizedRequest(
+            method: "POST",
+            relativePath: "/api/v1/apns/devices",
+            body: bodyData
+        )
 
         return try await sendAndDecode(request, as: KotoApnsDeviceRegisterResult.self)
     }
@@ -180,7 +175,6 @@ public struct HubApprovalsHTTPClient: Sendable {
     public func unregisterDeviceToken(
         _ deviceToken: String? = nil
     ) async throws -> KotoApnsDeviceUnregisterResult {
-        let endpoint = try loadValidatedEndpoint()
         let trimmed = deviceToken?.trimmingCharacters(in: .whitespacesAndNewlines)
         let relativePath: String
         if let trimmed, !trimmed.isEmpty {
@@ -189,12 +183,7 @@ public struct HubApprovalsHTTPClient: Sendable {
         } else {
             relativePath = "/api/v1/apns/devices"
         }
-        let url = try buildEndpointURL(baseURL: endpoint.baseURL, relativePath: relativePath)
-
-        var request = URLRequest(url: url)
-        request.httpMethod = "DELETE"
-        request.setValue("Bearer \(endpoint.bearerToken)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let request = try makeAuthorizedRequest(method: "DELETE", relativePath: relativePath)
 
         return try await sendAndDecode(request, as: KotoApnsDeviceUnregisterResult.self)
     }
@@ -222,9 +211,6 @@ public struct HubApprovalsHTTPClient: Sendable {
         }
         _ = try KotoApnsConstants.wireKindSegment(for: kind)
 
-        let endpoint = try loadValidatedEndpoint()
-        let url = try buildEndpointURL(baseURL: endpoint.baseURL, relativePath: "/api/v1/approvals/quick-decline")
-
         let payload = KotoApprovalQuickDeclineRequest(
             kind: kind,
             approvalId: trimmedId,
@@ -234,13 +220,11 @@ public struct HubApprovalsHTTPClient: Sendable {
             reason: reason
         )
         let bodyData = try encodeJSON(payload)
-
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.httpBody = bodyData
-        request.setValue("Bearer \(endpoint.bearerToken)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let request = try makeAuthorizedRequest(
+            method: "POST",
+            relativePath: "/api/v1/approvals/quick-decline",
+            body: bodyData
+        )
 
         return try await sendAndDecode(request, as: KotoApprovalQuickDeclineResponse.self)
     }
@@ -261,22 +245,33 @@ public struct HubApprovalsHTTPClient: Sendable {
         }
         let kindSegment = try KotoApnsConstants.wireKindSegment(for: kind)
         let encodedId = encodePathSegment(trimmedId)
-
-        let endpoint = try loadValidatedEndpoint()
-        let url = try buildEndpointURL(
-            baseURL: endpoint.baseURL,
+        let request = try makeAuthorizedRequest(
+            method: "GET",
             relativePath: "/api/v1/approvals/\(kindSegment)/\(encodedId)"
         )
-
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        request.setValue("Bearer \(endpoint.bearerToken)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
 
         return try await sendAndDecode(request, as: KotoApprovalSnapshotResponse.self)
     }
 
     // MARK: - Internal Request Helpers
+
+    private func makeAuthorizedRequest(
+        method: String,
+        relativePath: String,
+        body: Data? = nil
+    ) throws -> URLRequest {
+        let endpoint = try loadValidatedEndpoint()
+        let url = try buildEndpointURL(baseURL: endpoint.baseURL, relativePath: relativePath)
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.setValue("Bearer \(endpoint.bearerToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let body {
+            request.httpBody = body
+            request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        }
+        return request
+    }
 
     private struct ValidatedEndpoint {
         let baseURL: URL

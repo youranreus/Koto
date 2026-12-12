@@ -551,9 +551,14 @@ final class KotoIOSModel {
         pairingErrorMessage = nil
         let deviceName = UIDevice.current.name.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedName = deviceName.isEmpty ? "Koto iOS" : deviceName
+        let wasAlreadyPaired = store.isHubConfigured
 
         Task {
             defer { isEnrollingHub = false }
+            if wasAlreadyPaired {
+                // Unregister APNs device token from the prior Hub BEFORE replacing Keychain credentials!
+                await apnsCoordinator.prepareForHubUnpair()
+            }
             do {
                 _ = try await store.enrollHub(
                     uriString: uri.formattedString,
@@ -569,6 +574,10 @@ final class KotoIOSModel {
                 showFeedback("已配对自建 Hub")
             } catch {
                 pairingErrorMessage = error.localizedDescription
+                if wasAlreadyPaired && store.isHubConfigured {
+                    // Re-register with the still-paired prior Hub if re-enrollment failed.
+                    await apnsCoordinator.handleHubPaired()
+                }
             }
         }
     }

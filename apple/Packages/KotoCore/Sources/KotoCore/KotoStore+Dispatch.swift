@@ -34,6 +34,11 @@ extension KotoStore {
             }
             return true
         }
+        // Phase-1 1-RTT snapshot carries authoritative target Machine online/offline availability
+        // before WSS connects or before `machinesById` is populated by `hub.directory.snapshot`.
+        if let phase1Online = phase1MachineOnlineByMachineId[machineId] {
+            return phase1Online
+        }
         guard hubConnectionState.isConnected else { return false }
         if let state = machinesById[machineId] {
             return state.status != .offline
@@ -113,6 +118,14 @@ extension KotoStore {
         let result = try await hub.getDispatchProposal(
             KotoDispatchProposalGetParams(proposalId: proposalId)
         )
+        if result.proposal.status == .pending,
+           isApprovalTerminallyResolvedByWatermark(
+               kind: .dispatchProposal,
+               approvalId: result.proposal.proposalId,
+               incomingEpochId: result.epochId
+           ) {
+            return result
+        }
         dispatchProposalsById[result.proposal.proposalId] = result.proposal
         try? cache?.upsertDispatchProposal(result.proposal)
         return result
@@ -180,14 +193,13 @@ extension KotoStore {
             dispatchProposalsById[result.proposal.proposalId] = result.proposal
             try? cache?.upsertDispatchProposal(result.proposal)
             if result.proposal.status != .pending {
-                recordApprovalWatermark(
+                markApprovalTerminallyResolved(
                     kind: .dispatchProposal,
                     approvalId: result.proposal.proposalId,
                     epochId: result.epochId,
                     hubSeq: result.hubSeq,
                     status: Self.snapshotStatus(for: result.proposal.status)
                 )
-                onApprovalTerminallyResolved?(.dispatchProposal, result.proposal.proposalId)
             }
 
             if let createdOrTargetSession = result.session {
@@ -208,14 +220,13 @@ extension KotoStore {
                     via: hub
                 )
                 let resolvedSnapStatus = reconciledStatus.map { Self.snapshotStatus(for: $0) } ?? .cancelled
-                recordApprovalWatermark(
+                markApprovalTerminallyResolved(
                     kind: .dispatchProposal,
                     approvalId: proposalId,
                     epochId: hubEpochId,
                     hubSeq: lastHubSeq,
                     status: resolvedSnapStatus
                 )
-                onApprovalTerminallyResolved?(.dispatchProposal, proposalId)
                 switch reconciledStatus {
                 case .expired:
                     lastNotice = .dispatchProposalExpired(proposalId: proposalId)
@@ -429,20 +440,42 @@ extension KotoStore {
         _ proposals: [KotoDispatchProposal],
         replaceAll: Bool
     ) {
+        let previousProposalsById = dispatchProposalsById
         if replaceAll {
             dispatchProposalsById.removeAll()
         }
+        var effectiveProposals: [KotoDispatchProposal] = []
+        effectiveProposals.reserveCapacity(proposals.count)
+
         for proposal in proposals {
-            dispatchProposalsById[proposal.proposalId] = proposal
+            let resolvedProposal: KotoDispatchProposal
+            if proposal.status == .pending,
+               let terminalWatermark = terminalApprovalWatermark(
+                   kind: .dispatchProposal,
+                   approvalId: proposal.proposalId,
+                   incomingEpochId: hubEpochId
+               ) {
+                if let existing = previousProposalsById[proposal.proposalId], existing.status != .pending {
+                    resolvedProposal = existing
+                } else {
+                    resolvedProposal = Self.copyDispatchProposal(
+                        proposal,
+                        status: Self.dispatchProposalStatus(for: terminalWatermark.status)
+                    )
+                }
+            } else {
+                resolvedProposal = proposal
+            }
+            dispatchProposalsById[resolvedProposal.proposalId] = resolvedProposal
+            effectiveProposals.append(resolvedProposal)
         }
-        try? cache?.saveDispatchProposals(proposals, replaceAll: replaceAll)
+        try? cache?.saveDispatchProposals(effectiveProposals, replaceAll: replaceAll)
     }
 
     internal func reconcileSnapshotPendingDispatchProposals(
         _ snapshotPending: [KotoDispatchProposal]?,
         pruneNonPending: Bool,
-        snapshotEpochId: String? = nil,
-        snapshotHubSeq: Int? = nil
+        snapshotEpochId: String? = nil
     ) {
         // Hub omits `pendingDispatchProposals` (decoding as `nil`) when there are 0 pending proposals;
         // always treat `nil` on a fresh snapshot as `[]` so stale locally-cached `.pending` proposals prune cleanly.
@@ -450,8 +483,7 @@ extension KotoStore {
             !isApprovalTerminallyResolvedByWatermark(
                 kind: .dispatchProposal,
                 approvalId: proposal.proposalId,
-                incomingEpochId: snapshotEpochId,
-                incomingHubSeq: snapshotHubSeq
+                incomingEpochId: snapshotEpochId
             )
         }
         if pruneNonPending {
@@ -462,14 +494,7 @@ extension KotoStore {
             }
         }
         for proposal in incoming {
-            if let existing = dispatchProposalsById[proposal.proposalId],
-               existing.status != .pending,
-               isApprovalTerminallyResolvedByWatermark(
-                   kind: .dispatchProposal,
-                   approvalId: proposal.proposalId,
-                   incomingEpochId: snapshotEpochId,
-                   incomingHubSeq: snapshotHubSeq
-               ) {
+            if let existing = dispatchProposalsById[proposal.proposalId], existing.status != .pending {
                 continue
             }
             dispatchProposalsById[proposal.proposalId] = proposal
@@ -488,8 +513,7 @@ extension KotoStore {
                 if isApprovalTerminallyResolvedByWatermark(
                     kind: .dispatchProposal,
                     approvalId: proposalId,
-                    incomingEpochId: frame.epochId,
-                    incomingHubSeq: frame.seq
+                    incomingEpochId: frame.epochId
                 ) {
                     return
                 }
@@ -506,14 +530,13 @@ extension KotoStore {
                 let wasPending = dispatchProposalsById[proposal.proposalId]?.status == .pending
                 dispatchProposalsById[proposal.proposalId] = proposal
                 try? cache?.upsertDispatchProposal(proposal)
-                recordApprovalWatermark(
+                markApprovalTerminallyResolved(
                     kind: .dispatchProposal,
                     approvalId: proposal.proposalId,
                     epochId: frame.epochId,
                     hubSeq: frame.seq,
                     status: Self.snapshotStatus(for: proposal.status)
                 )
-                onApprovalTerminallyResolved?(.dispatchProposal, proposal.proposalId)
 
                 let resolvedActionId = proposal.resolvedByClientActionId ?? frame.clientActionId
                 if let resolvedActionId, localDispatchProposalActionIds.contains(resolvedActionId) {
@@ -527,14 +550,13 @@ extension KotoStore {
             if let payload = try? KotoJSONCodec.decode(KotoDispatchProposalExpiredPayload.self, from: frame.payload) {
                 dispatchProposalsById[payload.proposal.proposalId] = payload.proposal
                 try? cache?.upsertDispatchProposal(payload.proposal)
-                recordApprovalWatermark(
+                markApprovalTerminallyResolved(
                     kind: .dispatchProposal,
                     approvalId: payload.proposal.proposalId,
                     epochId: frame.epochId,
                     hubSeq: frame.seq,
                     status: .expired
                 )
-                onApprovalTerminallyResolved?(.dispatchProposal, payload.proposal.proposalId)
             }
 
         default:
@@ -561,14 +583,13 @@ extension KotoStore {
             )
             dispatchProposalsById[proposalId] = cancelled
             try? cache?.upsertDispatchProposal(cancelled)
-            recordApprovalWatermark(
+            markApprovalTerminallyResolved(
                 kind: .dispatchProposal,
                 approvalId: proposalId,
                 epochId: hubEpochId,
                 hubSeq: lastHubSeq,
                 status: .cancelled
             )
-            onApprovalTerminallyResolved?(.dispatchProposal, proposalId)
         }
     }
 

@@ -59,6 +59,35 @@ final class UserNotificationCenterAdapter: ApnsNotificationCenterControlling, Se
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: identifiers)
     }
 
+    /// Removes delivered notifications matching `collapseId` or `approvalId` directly via
+    /// `UNUserNotificationCenter.current()`, used when a background silent withdrawal wakes
+    /// the app before SwiftUI attaches `ApnsNotificationCoordinator`.
+    static func removeDeliveredApprovalNotifications(
+        collapseId: String,
+        approvalId: String
+    ) async {
+        let center = UNUserNotificationCenter.current()
+        let delivered = await center.deliveredNotifications()
+        var identifiersToRemove = Set<String>()
+        if !collapseId.isEmpty {
+            identifiersToRemove.insert(collapseId)
+        }
+        for notification in delivered {
+            let identifier = notification.request.identifier
+            if identifier == collapseId {
+                identifiersToRemove.insert(identifier)
+                continue
+            }
+            if let parsed = KotoApnsPayloadParser.parse(userInfo: notification.request.content.userInfo),
+               parsed.collapseId == collapseId || parsed.approvalId == approvalId {
+                identifiersToRemove.insert(identifier)
+            }
+        }
+        if !identifiersToRemove.isEmpty {
+            center.removeDeliveredNotifications(withIdentifiers: Array(identifiersToRemove))
+        }
+    }
+
     static func makeUNCategory(from spec: KotoApnsNotificationCategorySpec) -> UNNotificationCategory {
         let actions = spec.actions.map { actionSpec -> UNNotificationAction in
             var options: UNNotificationActionOptions = []
@@ -172,7 +201,17 @@ final class KotoIOSApnsBridgeRegistry {
             return await coordinator.handleRemoteNotificationPayload(payload)
         }
         pendingSilentPayloads.append(payload)
-        return payload.action == .withdraw
+        if payload.action == .withdraw {
+            // Remove stale lock-screen / Notification Center banners immediately during
+            // background-only wake BEFORE UIKit's completionHandler(.newData) fires, while
+            // keeping the payload buffered for KotoStore reconciliation once coordinator attaches.
+            await UserNotificationCenterAdapter.removeDeliveredApprovalNotifications(
+                collapseId: payload.collapseId,
+                approvalId: payload.approvalId
+            )
+            return true
+        }
+        return false
     }
 
     func deliverNotificationAction(

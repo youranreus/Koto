@@ -14,6 +14,7 @@ struct KotoIOSDispatchProposalCardView: View {
     let isTargetMachinePanicLocked: Bool
     let worktreePath: String?
     let isSubmitting: Bool
+    let isFocused: Bool
     let errorMessage: String?
     let onApprove: (
         _ editedPrompt: String?,
@@ -34,6 +35,7 @@ struct KotoIOSDispatchProposalCardView: View {
         isTargetMachinePanicLocked: Bool,
         worktreePath: String?,
         isSubmitting: Bool,
+        isFocused: Bool = false,
         errorMessage: String?,
         onApprove: @escaping (_ editedPrompt: String?, _ runtimeMode: KotoRuntimeMode, _ interactionMode: KotoInteractionMode) -> Void,
         onReject: @escaping () -> Void,
@@ -45,6 +47,7 @@ struct KotoIOSDispatchProposalCardView: View {
         self.isTargetMachinePanicLocked = isTargetMachinePanicLocked
         self.worktreePath = worktreePath
         self.isSubmitting = isSubmitting
+        self.isFocused = isFocused
         self.errorMessage = errorMessage
         self.onApprove = onApprove
         self.onReject = onReject
@@ -415,10 +418,12 @@ struct KotoIOSDispatchProposalCardView: View {
         .overlay(
             RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
                 .strokeBorder(
-                    isPending
-                        ? KotoDesignTokens.Colors.statusAttention.opacity(0.45)
-                        : KotoDesignTokens.Colors.borderSubtle,
-                    lineWidth: isPending ? 1.0 : 0.5
+                    isFocused
+                        ? KotoDesignTokens.accentColor.opacity(0.75)
+                        : (isPending
+                            ? KotoDesignTokens.Colors.statusAttention.opacity(0.45)
+                            : KotoDesignTokens.Colors.borderSubtle),
+                    lineWidth: (isFocused || isPending) ? 1.0 : 0.5
                 )
         )
     }
@@ -429,15 +434,19 @@ struct KotoIOSDispatchProposalCardView: View {
 struct KotoIOSBoundDispatchProposalCardView: View {
     let model: KotoIOSModel
     let proposal: KotoDispatchProposal
+    var isFocused: Bool = false
+    var phase1MachineOnlineOverride: Bool? = nil
 
     var body: some View {
         KotoIOSDispatchProposalCardView(
             proposal: proposal,
             isHubConnected: model.store.isHubConnected,
-            isTargetMachineOnline: model.store.isTargetMachineOnlineForDispatch(proposal.targetMachineId),
+            isTargetMachineOnline: phase1MachineOnlineOverride
+                ?? model.store.isTargetMachineOnlineForDispatch(proposal.targetMachineId),
             isTargetMachinePanicLocked: model.store.isMachinePanicLocked(proposal.targetMachineId),
             worktreePath: model.resolvedWorktreePath(for: proposal),
             isSubmitting: model.inFlightDispatchProposalIds.contains(proposal.proposalId),
+            isFocused: isFocused,
             errorMessage: model.dispatchProposalErrorById[proposal.proposalId],
             onApprove: { editedPrompt, runtimeMode, interactionMode in
                 model.approveDispatchProposal(

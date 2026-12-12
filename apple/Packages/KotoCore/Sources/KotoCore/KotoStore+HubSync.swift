@@ -81,6 +81,7 @@ extension KotoStore {
         lastHubSeq = 0
         hubState = nil
         approvalWatermarksByKey.removeAll()
+        phase1MachineOnlineByMachineId.removeAll()
         globalPanic = nil
         let localId = effectiveLocalMachineId
         for machineId in Array(machinePanicsById.keys) where machineId != localId {
@@ -630,9 +631,11 @@ extension KotoStore {
         reconcileSnapshotPendingDispatchProposals(
             snapshot.pendingDispatchProposals,
             pruneNonPending: markRemoteSessionDetailsStale,
-            snapshotEpochId: snapshot.epochId,
-            snapshotHubSeq: snapshot.hubSeq
+            snapshotEpochId: snapshot.epochId
         )
+
+        // Authoritative Hub directory snapshot supersedes Phase-1 1-RTT machine availability overrides
+        phase1MachineOnlineByMachineId.removeAll()
 
         // Replace ONLY remote (non-local) machines
         for machineId in Array(machinesById.keys) where machineId != localId {
@@ -756,6 +759,7 @@ extension KotoStore {
         case .machineConnected, .machineDisconnected, .machineStatusChanged:
             if let payload = try? KotoJSONCodec.decode(KotoMachineStatusChangedPayload.self, from: frame.payload) {
                 if payload.machine.machineId != localId {
+                    phase1MachineOnlineByMachineId.removeValue(forKey: payload.machine.machineId)
                     let previousStatus = machinesById[payload.machine.machineId]?.status
                     machinesById[payload.machine.machineId] = payload.machine
                     try? cache?.upsertMachine(payload.machine, isLocal: false)

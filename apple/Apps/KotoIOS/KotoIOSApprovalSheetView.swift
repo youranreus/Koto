@@ -108,25 +108,25 @@ struct KotoIOSApprovalSheetView: View {
 
                                     ForEach(orderedProposals, id: \.proposalId) { proposal in
                                         let isFocused = (focusedTarget?.kind == .dispatchProposal && focusedTarget?.approvalId == proposal.proposalId)
+                                        let phase1MachineOnline = Self.phase1MachineOnlineOverride(
+                                            store: model.store,
+                                            wakePhase: wakePhase,
+                                            kind: .dispatchProposal,
+                                            approvalId: proposal.proposalId,
+                                            machineId: proposal.targetMachineId,
+                                            fallback: model.store.isTargetMachineOnlineForDispatch(proposal.targetMachineId)
+                                        )
                                         VStack(alignment: .leading, spacing: 6) {
                                             if isFocused {
-                                                focusedBadgeStrip(title: "来自推送通知 · 已 1-RTT 定位")
+                                                focusedBadgeStrip(title: "通知定位")
                                             }
-                                            KotoIOSBoundDispatchProposalCardView(model: model, proposal: proposal)
+                                            KotoIOSBoundDispatchProposalCardView(
+                                                model: model,
+                                                proposal: proposal,
+                                                isFocused: isFocused,
+                                                phase1MachineOnlineOverride: phase1MachineOnline
+                                            )
                                         }
-                                        .padding(isFocused ? 8 : 0)
-                                        .background(
-                                            isFocused
-                                                ? RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl + 4, style: .continuous)
-                                                    .fill(KotoDesignTokens.accentColor.opacity(0.06))
-                                                : nil
-                                        )
-                                        .overlay(
-                                            isFocused
-                                                ? RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl + 4, style: .continuous)
-                                                    .strokeBorder(KotoDesignTokens.accentColor.opacity(0.45), lineWidth: 1)
-                                                : nil
-                                        )
                                     }
                                 }
                             }
@@ -146,13 +146,16 @@ struct KotoIOSApprovalSheetView: View {
                                     ForEach(orderedRuntimeRequests) { item in
                                         let isFocused = (focusedTarget?.kind == .runtimeRequest && focusedTarget?.approvalId == item.request.requestId)
                                         let phase1MachineOnline = Self.phase1MachineOnlineOverride(
+                                            store: model.store,
                                             wakePhase: wakePhase,
-                                            requestId: item.request.requestId,
+                                            kind: .runtimeRequest,
+                                            approvalId: item.request.requestId,
+                                            machineId: item.machineId,
                                             fallback: item.isTargetMachineOnline
                                         )
                                         VStack(alignment: .leading, spacing: 6) {
                                             if isFocused {
-                                                focusedBadgeStrip(title: "来自推送通知 · 已 1-RTT 定位")
+                                                focusedBadgeStrip(title: "通知定位")
                                             }
                                             KotoIOSRuntimeRequestCardView(
                                                 request: item.request,
@@ -162,6 +165,7 @@ struct KotoIOSApprovalSheetView: View {
                                                 isTargetMachineOnline: phase1MachineOnline,
                                                 isHubConnected: model.store.isHubConnected,
                                                 isSubmitting: model.inFlightRuntimeRequestIds.contains(item.request.requestId),
+                                                isFocused: isFocused,
                                                 errorMessage: model.runtimeRequestErrorById[item.request.requestId],
                                                 onRespond: { decision, optionId, payload in
                                                     model.respondToRuntimeRequest(
@@ -176,19 +180,6 @@ struct KotoIOSApprovalSheetView: View {
                                                 }
                                             )
                                         }
-                                        .padding(isFocused ? 8 : 0)
-                                        .background(
-                                            isFocused
-                                                ? RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl + 4, style: .continuous)
-                                                    .fill(KotoDesignTokens.accentColor.opacity(0.06))
-                                                : nil
-                                        )
-                                        .overlay(
-                                            isFocused
-                                                ? RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl + 4, style: .continuous)
-                                                    .strokeBorder(KotoDesignTokens.accentColor.opacity(0.45), lineWidth: 1)
-                                                : nil
-                                        )
                                     }
 
                                     ForEach(stack.unloadedRuntimeRequestSessions, id: \.sessionId) { session in
@@ -614,15 +605,23 @@ struct KotoIOSApprovalSheetView: View {
         }
     }
 
+    @MainActor
     private static func phase1MachineOnlineOverride(
+        store: KotoStore,
         wakePhase: KotoFocusedApprovalWakePhase,
-        requestId: String,
+        kind: KotoApprovalKind,
+        approvalId: String,
+        machineId: String?,
         fallback: Bool
     ) -> Bool {
+        if let machineId, let override = store.phase1MachineOnlineByMachineId[machineId] {
+            return override
+        }
         if case .snapshotReady(let snapshot) = wakePhase,
-           snapshot.kind == .runtimeRequest,
-           snapshot.approvalId == requestId {
-            return snapshot.machineOnline
+           snapshot.kind == kind,
+           snapshot.approvalId == approvalId,
+           let override = store.phase1MachineOnlineByMachineId[snapshot.machineId] {
+            return override
         }
         return fallback
     }

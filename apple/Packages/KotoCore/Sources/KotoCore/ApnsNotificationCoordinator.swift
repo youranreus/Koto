@@ -273,7 +273,7 @@ public struct KotoFocusedApprovalTarget: Sendable, Equatable, Identifiable {
     public let summary: String?
 
     public var id: String {
-        "\(KotoStore.approvalWatermarkKey(kind: kind, approvalId: approvalId))"
+        ApprovalKey(kind: kind, approvalId: approvalId).identifier
     }
 
     public init(

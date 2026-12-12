@@ -20,6 +20,7 @@ struct KotoIOSRuntimeRequestCardView: View {
     let isTargetMachineOnline: Bool
     let isHubConnected: Bool
     let isSubmitting: Bool
+    var isFocused: Bool = false
     let errorMessage: String?
     let onRespond: (
         _ decision: KotoRuntimeRequestDecision,
@@ -113,7 +114,12 @@ struct KotoIOSRuntimeRequestCardView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
-                .strokeBorder(KotoDesignTokens.Colors.statusAttention.opacity(0.45), lineWidth: 1)
+                .strokeBorder(
+                    isFocused
+                        ? KotoDesignTokens.accentColor.opacity(0.75)
+                        : KotoDesignTokens.Colors.statusAttention.opacity(0.45),
+                    lineWidth: 1
+                )
         )
     }
 
