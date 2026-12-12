@@ -716,6 +716,7 @@ private struct KotoMindUserMessageRow: View {
 
                 Text(text)
                     .font(KotoDesignTokens.Typography.body)
+                    .lineSpacing(KotoDesignTokens.Typography.LineSpacing.body)
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                     .textSelection(.enabled)
                     .padding(.horizontal, 14)

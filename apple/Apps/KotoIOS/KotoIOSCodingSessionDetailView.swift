@@ -42,7 +42,7 @@ struct KotoIOSCodingSessionDetailView: View {
                 .padding(.top, 6)
         }
         .offset(x: edgeSwipeOffset)
-        .simultaneousGesture(leftEdgeSwipeBackGesture)
+        .simultaneousGesture(leftEdgeSwipeBackGesture, isEnabled: !model.isCodingDiffViewActive)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !model.isCodingDiffViewActive {
                 bottomComposerInset
@@ -59,6 +59,11 @@ struct KotoIOSCodingSessionDetailView: View {
         .sheet(isPresented: $model.isHandoffSheetPresented) {
             KotoIOSHandoffSheet(model: model)
         }
+        .onChange(of: model.isCodingDiffViewActive) { _, isActive in
+            if isActive {
+                edgeSwipeOffset = 0
+            }
+        }
         .onChange(of: model.activeCodingSessionDetail?.latestDiff?.diffHash) { _, _ in
             Task {
                 await model.refreshActiveCodingDiffSummary()
@@ -71,12 +76,14 @@ struct KotoIOSCodingSessionDetailView: View {
     }
 
     /// Interactive damped left-edge swipe-back gesture matching native iOS navigation ergonomics.
+    /// Disabled while the read-only Diff WebView is active so horizontal diff panning is never hijacked.
     private var leftEdgeSwipeBackGesture: some Gesture {
-        DragGesture(minimumDistance: 20, coordinateSpace: .local)
+        DragGesture(minimumDistance: 16, coordinateSpace: .global)
             .onChanged { value in
-                guard value.startLocation.x <= 28,
+                guard !model.isCodingDiffViewActive,
+                      value.startLocation.x <= 28,
                       value.translation.width > 0,
-                      abs(value.translation.width) > abs(value.translation.height) * 1.4 else {
+                      abs(value.translation.width) > abs(value.translation.height) * 1.3 else {
                     return
                 }
                 // Apply gentle rubber-band damping above 140pt so the swipe feels crisp and controlled.
@@ -84,7 +91,11 @@ struct KotoIOSCodingSessionDetailView: View {
                 edgeSwipeOffset = raw <= 140 ? raw : 140 + (raw - 140) * 0.35
             }
             .onEnded { value in
-                let shouldDismiss = value.startLocation.x <= 28
+                let isHorizontalDominant = value.translation.width > 0
+                    && abs(value.translation.width) > abs(value.translation.height) * 1.3
+                let shouldDismiss = !model.isCodingDiffViewActive
+                    && value.startLocation.x <= 28
+                    && isHorizontalDominant
                     && (value.translation.width > 96 || value.predictedEndTranslation.width > 180)
                 if shouldDismiss {
                     withAnimation(KotoMotion.spring(reduceMotion: reduceMotion)) {
@@ -408,6 +419,7 @@ struct KotoIOSCodingSessionDetailView: View {
 
                     Text(text)
                         .font(KotoDesignTokens.Typography.body)
+                        .lineSpacing(KotoDesignTokens.Typography.LineSpacing.body)
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
@@ -548,6 +560,7 @@ struct KotoIOSCodingSessionDetailView: View {
             }
             Text(previewText)
                 .font(KotoDesignTokens.Typography.bodyCompact)
+                .lineSpacing(KotoDesignTokens.Typography.LineSpacing.compact)
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                 .lineLimit(4)
         }

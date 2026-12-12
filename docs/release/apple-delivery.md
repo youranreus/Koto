@@ -53,11 +53,11 @@ bash deploy/scripts/archive-macos.sh --output-dir ./dist/macos --create-dmg
 ```
 
 脚本自动完成：
-1. 从 [`deploy/apple/ExportOptions-macOS-DeveloperID.plist.template`](../../deploy/apple/ExportOptions-macOS-DeveloperID.plist.template) 渲染导出配置并用 `plutil -lint` 校验；
-2. 以 `Release` + `ENABLE_HARDENED_RUNTIME=YES` + `--timestamp --options=runtime` 执行 `xcodebuild archive` 与 `-exportArchive`；
+1. 通过 `python3` `plistlib` 从 [`deploy/apple/ExportOptions-macOS-DeveloperID.plist.template`](../../deploy/apple/ExportOptions-macOS-DeveloperID.plist.template) 安全渲染导出配置（`manual` 模式注入 `DEVELOPER_ID_APPLICATION`，`automatic` 模式自动省略 `signingCertificate`）并用 `plutil -lint` 校验；
+2. 以 `Release` + `ENABLE_HARDENED_RUNTIME=YES` + `CODE_SIGN_STYLE=Manual|Automatic` + `--timestamp --options=runtime` 执行 `xcodebuild archive` 与 `-exportArchive`；
 3. 执行 `codesign --verify --deep --strict --verbose=2` 校验签名与 Hardened Runtime；
-4. 使用 `xcrun notarytool submit --wait` 提交公证，并使用 `xcrun stapler staple` 装订公证票据；
-5. 输出可直接分发的 `KotoMac-1.0.0.zip`（以及可选已公证 `KotoMac-1.0.0.dmg`）。
+4. 使用 `xcrun notarytool submit --wait` 提交公证，使用 `xcrun stapler staple` 装订公证票据，并在装订后执行 `spctl --assess --type execute --verbose=4` 校验 Gatekeeper 放行；
+5. 输出可直接分发的 `KotoMac-1.0.0.zip`（以及可选已公证 `KotoMac-1.0.0.dmg`，内含 `KotoMac.app` 与 `/Applications` 拖拽软链）。
 
 ## 5. iOS TestFlight 归档导出与上传
 
@@ -80,7 +80,7 @@ bash deploy/scripts/archive-ios-testflight.sh --upload --output-dir ./dist/ios
 
 脚本自动完成：
 1. 校验 `KotoIOS.entitlements`（`development`）与 `KotoIOS.Release.entitlements`（`production`）；
-2. 从 [`deploy/apple/ExportOptions-iOS-TestFlight.plist.template`](../../deploy/apple/ExportOptions-iOS-TestFlight.plist.template) 渲染 `method=app-store-connect` 导出配置；
+2. 通过 `python3` `plistlib` 从 [`deploy/apple/ExportOptions-iOS-TestFlight.plist.template`](../../deploy/apple/ExportOptions-iOS-TestFlight.plist.template) 安全渲染 `method=app-store-connect` 导出配置（`KOTO_SIGNING_STYLE=Manual` 时支持可选 `IOS_PROVISIONING_PROFILE_NAME` 绑定 `dev.koto.ios` 描述文件）；
 3. 以 `Release` 配置归档 `generic/platform=iOS`，自动绑定生产 APNs entitlement；
 4. 执行 `xcodebuild -exportArchive` 导出 IPA 或直传 TestFlight。
 

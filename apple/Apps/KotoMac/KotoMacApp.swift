@@ -36,7 +36,9 @@ struct KotoMacApp: App {
                 .onOpenURL { url in
                     workbenchModel.handleIncomingURL(url)
                 }
+                .handlesExternalEvents(preferring: Set(["*"]), allowing: Set(["*"]))
         }
+        .handlesExternalEvents(matching: Set(["*"]))
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1220, height: 780)
         .commands {
@@ -45,6 +47,7 @@ struct KotoMacApp: App {
                     workbenchModel.toggleSettings()
                 }
                 .keyboardShortcut(",", modifiers: .command)
+                .disabled(workbenchModel.isOnboardingPresented)
             }
 
             CommandGroup(replacing: .newItem) {
@@ -52,6 +55,7 @@ struct KotoMacApp: App {
                     workbenchModel.beginNewSession()
                 }
                 .keyboardShortcut("n", modifiers: .command)
+                .disabled(workbenchModel.isWorkbenchModalBlockingShortcuts)
             }
 
             CommandMenu("工作台") {
@@ -59,6 +63,7 @@ struct KotoMacApp: App {
                     workbenchModel.selectMindView()
                 }
                 .keyboardShortcut("1", modifiers: .command)
+                .disabled(workbenchModel.isWorkbenchModalBlockingShortcuts)
 
                 Button("切换全屏 Task 看板") {
                     if workbenchModel.isKanbanFullscreen {
@@ -69,7 +74,7 @@ struct KotoMacApp: App {
                     }
                 }
                 .keyboardShortcut("k", modifiers: [.command, .shift])
-                .disabled(!workbenchModel.store.isHubConfigured)
+                .disabled(workbenchModel.isWorkbenchModalBlockingShortcuts || !workbenchModel.store.isHubConfigured)
 
                 Divider()
 
@@ -77,19 +82,19 @@ struct KotoMacApp: App {
                     workbenchModel.toggleProjectInfoPopover()
                 }
                 .keyboardShortcut("i", modifiers: .command)
-                .disabled(workbenchModel.isMindViewActive)
+                .disabled(!workbenchModel.hasActiveCodingSessionForShortcuts)
 
                 Button("底栏交互式终端") {
                     workbenchModel.toggleTerminalDrawer()
                 }
                 .keyboardShortcut("j", modifiers: .command)
-                .disabled(workbenchModel.isMindViewActive || !workbenchModel.canShowTerminalForSelectedSession)
+                .disabled(!workbenchModel.hasActiveCodingSessionForShortcuts || !workbenchModel.canShowTerminalForSelectedSession)
 
                 Button("右侧 Diff 审阅岛") {
                     workbenchModel.toggleDiffSidebar()
                 }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
-                .disabled(workbenchModel.isMindViewActive || workbenchModel.selectedSession == nil)
+                .disabled(!workbenchModel.hasActiveCodingSessionForShortcuts)
 
                 Divider()
 
@@ -97,6 +102,7 @@ struct KotoMacApp: App {
                     workbenchModel.refreshWorkbench()
                 }
                 .keyboardShortcut("r", modifiers: .command)
+                .disabled(workbenchModel.isWorkbenchModalBlockingShortcuts)
             }
         }
     }

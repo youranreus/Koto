@@ -149,6 +149,38 @@ public enum KotoSurfaceAppearancePolicy: Sendable {
     }
 }
 
+private extension View {
+    func kotoOpaqueFallbackSurface<S: InsettableShape>(
+        in shape: S,
+        spec: KotoSurfaceAppearanceSpec,
+        borderColor: Color = KotoDesignTokens.Colors.borderStrong,
+        tint: Color? = nil,
+        shadowOpacity: Double = 0.10
+    ) -> some View {
+        self
+            .background {
+                ZStack {
+                    shape.fill(KotoDesignTokens.Colors.cardSelected)
+                    if let tint {
+                        shape.fill(tint)
+                    }
+                }
+            }
+            .overlay(
+                shape.strokeBorder(
+                    borderColor.opacity(spec.borderOpacity),
+                    lineWidth: spec.borderLineWidth
+                )
+            )
+            .shadow(
+                color: Color.black.opacity(shadowOpacity),
+                radius: spec.shadowRadius,
+                x: 0,
+                y: spec.shadowYOffset
+            )
+    }
+}
+
 private struct KotoRoundedGlassSurfaceModifier: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -170,19 +202,7 @@ private struct KotoRoundedGlassSurfaceModifier: ViewModifier {
                 )
         } else {
             content
-                .background(KotoDesignTokens.Colors.cardSelected, in: shape)
-                .overlay(
-                    shape.strokeBorder(
-                        KotoDesignTokens.Colors.borderStrong.opacity(spec.borderOpacity),
-                        lineWidth: spec.borderLineWidth
-                    )
-                )
-                .shadow(
-                    color: Color.black.opacity(0.10),
-                    radius: spec.shadowRadius,
-                    x: 0,
-                    y: spec.shadowYOffset
-                )
+                .kotoOpaqueFallbackSurface(in: shape, spec: spec)
         }
     }
 }
@@ -210,20 +230,7 @@ private struct KotoCapsuleControlGlassModifier: ViewModifier {
                 )
         } else {
             content
-                .background(KotoDesignTokens.Colors.cardSelected, in: Capsule())
-                .overlay(
-                    Capsule()
-                        .strokeBorder(
-                            KotoDesignTokens.Colors.borderStrong.opacity(spec.borderOpacity),
-                            lineWidth: spec.borderLineWidth
-                        )
-                )
-                .shadow(
-                    color: Color.black.opacity(0.10),
-                    radius: spec.shadowRadius,
-                    x: 0,
-                    y: spec.shadowYOffset
-                )
+                .kotoOpaqueFallbackSurface(in: Capsule(), spec: spec)
         }
     }
 }
@@ -264,25 +271,7 @@ private struct KotoOrbGlassModifier: ViewModifier {
             }
         } else {
             content
-                .background(KotoDesignTokens.Colors.cardSelected, in: Circle())
-                .overlay {
-                    if let tint {
-                        Circle().fill(tint)
-                    }
-                }
-                .overlay(
-                    Circle()
-                        .strokeBorder(
-                            KotoDesignTokens.Colors.borderStrong.opacity(spec.borderOpacity),
-                            lineWidth: spec.borderLineWidth
-                        )
-                )
-                .shadow(
-                    color: Color.black.opacity(0.10),
-                    radius: spec.shadowRadius,
-                    x: 0,
-                    y: spec.shadowYOffset
-                )
+                .kotoOpaqueFallbackSurface(in: Circle(), spec: spec, tint: tint)
         }
     }
 }
@@ -317,18 +306,11 @@ private struct KotoInfoSurfaceModifier: ViewModifier {
                 )
         } else {
             content
-                .background(KotoDesignTokens.Colors.cardSelected, in: shape)
-                .overlay(
-                    shape.strokeBorder(
-                        borderColor.opacity(spec.borderOpacity),
-                        lineWidth: spec.borderLineWidth
-                    )
-                )
-                .shadow(
-                    color: Color.black.opacity(role == .infoPopover ? 0.14 : 0.06),
-                    radius: spec.shadowRadius,
-                    x: 0,
-                    y: spec.shadowYOffset
+                .kotoOpaqueFallbackSurface(
+                    in: shape,
+                    spec: spec,
+                    borderColor: borderColor,
+                    shadowOpacity: role == .infoPopover ? 0.14 : 0.06
                 )
         }
     }
@@ -381,7 +363,10 @@ public extension View {
 
 /// Groups neighboring floating Liquid Glass controls so macOS 26 / iOS 26
 /// can blend and morph their specular edges cohesively.
+/// Automatically bypasses `GlassEffectContainer` when Reduce Transparency is enabled.
 public struct KotoFloatingGlassGroup<Content: View>: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     private let spacing: CGFloat
     private let content: Content
 
@@ -391,8 +376,12 @@ public struct KotoFloatingGlassGroup<Content: View>: View {
     }
 
     public var body: some View {
-        GlassEffectContainer(spacing: spacing) {
+        if reduceTransparency {
             content
+        } else {
+            GlassEffectContainer(spacing: spacing) {
+                content
+            }
         }
     }
 }

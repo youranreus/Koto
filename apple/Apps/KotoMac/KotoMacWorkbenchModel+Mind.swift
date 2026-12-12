@@ -756,10 +756,15 @@ extension KotoMacWorkbenchModel {
         let raw = url.absoluteString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return }
 
-        if let enroll = try? KotoEnrollURI.parseClient(raw) {
-            hubPairingMode = .uri
-            hubEnrollURIInput = enroll.formattedString
-            openSettings(tab: .hub)
+        if url.scheme?.lowercased() == "koto", url.host?.lowercased() == "enroll" {
+            do {
+                let enroll = try KotoEnrollURI.parseClient(raw)
+                hubPairingMode = .uri
+                hubEnrollURIInput = enroll.formattedString
+                openSettings(tab: .hub)
+            } catch {
+                showGlobalFeedback("无法解析配对链接：\(error.localizedDescription)", isError: true)
+            }
             return
         }
 
@@ -768,7 +773,11 @@ extension KotoMacWorkbenchModel {
 
     func navigateToContextReference(uri: String) {
         guard let target = KotoMindReferenceParser.parse(uri: uri) else {
-            mindInlineErrorMessage = "无法解析引用地址：\(uri)"
+            let message = "无法解析引用地址：\(uri)"
+            if isMindViewActive {
+                mindInlineErrorMessage = message
+            }
+            showGlobalFeedback(message, isError: true)
             return
         }
 
@@ -777,7 +786,11 @@ extension KotoMacWorkbenchModel {
             if store.sessionsById[sessionId] != nil {
                 selectSession(sessionId)
             } else {
-                mindInlineErrorMessage = "未在当前目录中找到 Coding Session（\(sessionId)），请尝试刷新同步"
+                let message = "未在当前目录中找到 Coding Session（\(sessionId)），请尝试刷新同步"
+                if isMindViewActive {
+                    mindInlineErrorMessage = message
+                }
+                showGlobalFeedback(message, isError: true)
             }
 
         case .kanbanTask(let taskId):
@@ -793,7 +806,9 @@ extension KotoMacWorkbenchModel {
                         focusedKanbanTaskId = fetched.taskId
                         editingKanbanTaskId = fetched.taskId
                     } else {
-                        mindInlineErrorMessage = "未找到 Task（\(taskId)）"
+                        let message = "未找到 Task（\(taskId)）"
+                        mindInlineErrorMessage = message
+                        showGlobalFeedback(message, isError: true)
                     }
                 }
             } else {
@@ -814,7 +829,11 @@ extension KotoMacWorkbenchModel {
                 beginNewSession()
                 selectDraftProject(projectId)
             } else {
-                mindInlineErrorMessage = "未在当前目录中找到 Project（\(projectId)）"
+                let message = "未在当前目录中找到 Project（\(projectId)）"
+                if isMindViewActive {
+                    mindInlineErrorMessage = message
+                }
+                showGlobalFeedback(message, isError: true)
             }
         }
     }

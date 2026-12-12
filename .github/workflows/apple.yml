@@ -6,12 +6,16 @@ on:
       - master
     paths:
       - "apple/**"
+      - "deploy/apple/**"
+      - "deploy/scripts/archive-*.sh"
       - "packages/protocol/**"
       - "packages/diff-web/**"
       - ".github/workflows/apple.yml"
   pull_request:
     paths:
       - "apple/**"
+      - "deploy/apple/**"
+      - "deploy/scripts/archive-*.sh"
       - "packages/protocol/**"
       - "packages/diff-web/**"
       - ".github/workflows/apple.yml"
@@ -60,3 +64,13 @@ jobs:
             -derivedDataPath apple/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
             build
+
+      - name: Dry-run archive KotoMac
+        run: |
+          export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+          bash deploy/scripts/archive-macos.sh --dry-run
+
+      - name: Dry-run archive KotoIOS
+        run: |
+          export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+          bash deploy/scripts/archive-ios-testflight.sh --dry-run

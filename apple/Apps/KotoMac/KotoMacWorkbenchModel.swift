@@ -65,6 +65,12 @@ struct SettledUndoToast: Identifiable, Equatable, Sendable {
     let sessionTitle: String
 }
 
+struct GlobalWorkbenchFeedback: Identifiable, Equatable, Sendable {
+    let id: UUID
+    let message: String
+    let isError: Bool
+}
+
 struct PendingSessionDeletion: Identifiable, Equatable, Sendable {
     let sessionId: String
     let title: String
@@ -224,6 +230,16 @@ final class KotoMacWorkbenchModel {
 
     var isSettingsPresented: Bool = false
     var selectedSettingsTab: KotoSettingsTab = .harness
+    var globalTransientFeedback: GlobalWorkbenchFeedback?
+    @ObservationIgnored private var globalFeedbackDismissTask: Task<Void, Never>?
+
+    var isWorkbenchModalBlockingShortcuts: Bool {
+        isOnboardingPresented || isSettingsPresented
+    }
+
+    var hasActiveCodingSessionForShortcuts: Bool {
+        !isWorkbenchModalBlockingShortcuts && !isMindViewActive && selectedSession != nil
+    }
 
     // MARK: - Mind View, Right Drawer, @koto:// Focus & Task Kanban State
 
@@ -1700,6 +1716,25 @@ final class KotoMacWorkbenchModel {
 
     func dismissTransientNotice() {
         store.clearNotice()
+    }
+
+    func showGlobalFeedback(_ message: String, isError: Bool = false) {
+        let feedback = GlobalWorkbenchFeedback(id: UUID(), message: message, isError: isError)
+        globalTransientFeedback = feedback
+        globalFeedbackDismissTask?.cancel()
+        globalFeedbackDismissTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            if self?.globalTransientFeedback?.id == feedback.id {
+                self?.globalTransientFeedback = nil
+            }
+        }
+    }
+
+    func dismissGlobalFeedback() {
+        globalFeedbackDismissTask?.cancel()
+        globalFeedbackDismissTask = nil
+        globalTransientFeedback = nil
     }
 
     // MARK: - Coding Session Lifecycle (Settled, Reopen, Rename, Delete, Clipboard)

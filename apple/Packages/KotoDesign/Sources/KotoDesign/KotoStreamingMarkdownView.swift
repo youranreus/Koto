@@ -28,7 +28,7 @@ public struct KotoCodeBlockStyle: StructuredText.CodeBlockStyle {
 
             Overflow {
                 configuration.label
-                    .textual.lineSpacing(.fontScaled(0.24))
+                    .textual.lineSpacing(.fontScaled(KotoDesignTokens.Typography.LineSpacing.code / 12.5))
                     .textual.fontScale(0.88)
                     .fixedSize(horizontal: false, vertical: true)
                     .monospaced()
@@ -64,6 +64,7 @@ public struct KotoStreamingMarkdownView: View {
             if !markdown.isEmpty {
                 StructuredText(markdown: markdown)
                     .font(KotoDesignTokens.Typography.body)
+                    .lineSpacing(KotoDesignTokens.Typography.LineSpacing.body)
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                     .textual.structuredTextStyle(.gitHub)
                     .textual.codeBlockStyle(KotoCodeBlockStyle())
@@ -99,22 +100,20 @@ public struct KotoStreamingPulseIndicator: View {
                 .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
         }
         .onAppear {
-            guard KotoMotion.allowsContinuousPulse(reduceMotion: reduceMotion) else {
-                isPulsing = false
-                return
-            }
-            withAnimation(.easeInOut(duration: 0.85).repeatForever(autoreverses: true)) {
-                isPulsing = true
-            }
+            syncPulseAnimation()
         }
-        .onChange(of: reduceMotion) { _, newValue in
-            if newValue {
-                isPulsing = false
-            } else {
-                withAnimation(.easeInOut(duration: 0.85).repeatForever(autoreverses: true)) {
-                    isPulsing = true
-                }
-            }
+        .onChange(of: reduceMotion) { _, _ in
+            syncPulseAnimation()
+        }
+    }
+
+    private func syncPulseAnimation() {
+        guard KotoMotion.allowsContinuousPulse(reduceMotion: reduceMotion) else {
+            isPulsing = false
+            return
+        }
+        withAnimation(.easeInOut(duration: 0.85).repeatForever(autoreverses: true)) {
+            isPulsing = true
         }
     }
 }

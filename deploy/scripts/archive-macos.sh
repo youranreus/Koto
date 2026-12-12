@@ -44,19 +44,25 @@ Options:
   --output-dir <dir>    Directory for archive/export/notarized artifacts.
                         Defaults to a temp dir in --dry-run, or ./dist/macos in release mode.
   --keep-artifacts      Preserve temporary directory in --dry-run mode.
-  --create-dmg          Also package a distributable .dmg alongside the notarized .zip.
+  --create-dmg          Also package a distributable .dmg (KotoMac.app + /Applications symlink)
+                        alongside the notarized .zip.
   --skip-notarize       Export & codesign-verify without submitting to xcrun notarytool.
   -h, --help            Show this help message.
 EOF
 }
 
-while [ "$#" -gt 0 ]; do
+while [[ "$#" -gt 0 ]]; do
   case "$1" in
     --dry-run)
       DRY_RUN=1
       shift
       ;;
     --output-dir)
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "ERROR: --output-dir requires a non-empty directory argument" >&2
+        usage >&2
+        exit 2
+      fi
       OUTPUT_DIR="$2"
       shift 2
       ;;
@@ -85,15 +91,19 @@ while [ "$#" -gt 0 ]; do
 done
 
 TEMP_WORK_DIR=""
+DMG_STAGE_DIR=""
 cleanup() {
-  if [ -n "${TEMP_WORK_DIR}" ] && [ -d "${TEMP_WORK_DIR}" ] && [ "${KEEP_ARTIFACTS}" -eq 0 ]; then
+  if [[ -n "${DMG_STAGE_DIR}" && -d "${DMG_STAGE_DIR}" ]]; then
+    rm -rf "${DMG_STAGE_DIR}"
+  fi
+  if [[ -n "${TEMP_WORK_DIR}" && -d "${TEMP_WORK_DIR}" && "${KEEP_ARTIFACTS}" -eq 0 ]]; then
     rm -rf "${TEMP_WORK_DIR}"
   fi
 }
 trap cleanup EXIT
 
-if [ -z "${OUTPUT_DIR}" ]; then
-  if [ "${DRY_RUN}" -eq 1 ]; then
+if [[ -z "${OUTPUT_DIR}" ]]; then
+  if [[ "${DRY_RUN}" -eq 1 ]]; then
     TEMP_WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/koto-macos-archive-dryrun.XXXXXX")"
     OUTPUT_DIR="${TEMP_WORK_DIR}"
   else
@@ -106,14 +116,71 @@ ARCHIVE_PATH="${OUTPUT_DIR}/KotoMac.xcarchive"
 EXPORT_DIR="${OUTPUT_DIR}/export"
 RENDERED_EXPORT_PLIST="${OUTPUT_DIR}/ExportOptions-macOS-DeveloperID.plist"
 
+EXPORT_SIGNING_STYLE=""
+XCODE_CODE_SIGN_STYLE=""
+normalize_signing_style() {
+  local raw="$1"
+  case "${raw}" in
+    manual|Manual)
+      EXPORT_SIGNING_STYLE="manual"
+      XCODE_CODE_SIGN_STYLE="Manual"
+      ;;
+    automatic|Automatic)
+      EXPORT_SIGNING_STYLE="automatic"
+      XCODE_CODE_SIGN_STYLE="Automatic"
+      ;;
+    *)
+      echo "ERROR: KOTO_SIGNING_STYLE must be 'manual'/'Manual' or 'automatic'/'Automatic' (got: '${raw}')" >&2
+      exit 2
+      ;;
+  esac
+}
+
 render_export_options() {
   local team_id="$1"
   local signing_style="$2"
-  sed \
-    -e "s/__APPLE_TEAM_ID__/${team_id}/g" \
-    -e "s/__SIGNING_STYLE__/${signing_style}/g" \
-    "${EXPORT_TEMPLATE}" > "${RENDERED_EXPORT_PLIST}"
+  local signing_certificate="${3:-}"
+  python3 - "${EXPORT_TEMPLATE}" "${RENDERED_EXPORT_PLIST}" "${team_id}" "${signing_style}" "${signing_certificate}" <<'PY'
+import plistlib
+import sys
+
+template_path, output_path, team_id, signing_style, signing_certificate = sys.argv[1:6]
+with open(template_path, "rb") as f:
+    data = plistlib.load(f)
+
+data["teamID"] = team_id
+data["signingStyle"] = signing_style
+if signing_style == "manual":
+    data["signingCertificate"] = signing_certificate or "Developer ID Application"
+else:
+    data.pop("signingCertificate", None)
+
+with open(output_path, "wb") as f:
+    plistlib.dump(data, f, fmt=plistlib.FMT_XML, sort_keys=False)
+PY
   plutil -lint "${RENDERED_EXPORT_PLIST}" >/dev/null
+}
+
+NOTARY_AUTH_ARGS=()
+resolve_notary_auth_args() {
+  NOTARY_AUTH_ARGS=()
+  if [[ -n "${NOTARY_KEYCHAIN_PROFILE:-}" ]]; then
+    NOTARY_AUTH_ARGS=(--keychain-profile "${NOTARY_KEYCHAIN_PROFILE}")
+  elif [[ -n "${ASC_API_KEY_PATH:-}" && -n "${ASC_API_KEY_ID:-}" && -n "${ASC_API_ISSUER_ID:-}" ]]; then
+    NOTARY_AUTH_ARGS=(
+      --key "${ASC_API_KEY_PATH}"
+      --key-id "${ASC_API_KEY_ID}"
+      --issuer "${ASC_API_ISSUER_ID}"
+    )
+  else
+    echo "ERROR: Set NOTARY_KEYCHAIN_PROFILE or (ASC_API_KEY_PATH + ASC_API_KEY_ID + ASC_API_ISSUER_ID), or pass --skip-notarize" >&2
+    exit 1
+  fi
+}
+
+notarize_artifact() {
+  local artifact_path="$1"
+  xcrun notarytool submit "${artifact_path}" "${NOTARY_AUTH_ARGS[@]}" --wait
 }
 
 verify_macos_entitlements_and_settings() {
@@ -121,7 +188,7 @@ verify_macos_entitlements_and_settings() {
   plutil -lint "${ENTITLEMENTS_FILE}" >/dev/null
   local sandbox_val
   sandbox_val="$(/usr/libexec/PlistBuddy -c "Print :com.apple.security.app-sandbox" "${ENTITLEMENTS_FILE}" 2>/dev/null || true)"
-  if [ "${sandbox_val}" != "false" ]; then
+  if [[ "${sandbox_val}" != "false" ]]; then
     echo "ERROR: KotoMac.entitlements MUST explicitly disable App Sandbox (got: '${sandbox_val}')" >&2
     exit 1
   fi
@@ -138,11 +205,11 @@ verify_archive_bundle() {
   local app_path="${ARCHIVE_PATH}/Products/Applications/KotoMac.app"
   local info_plist="${app_path}/Contents/Info.plist"
   echo "=== Verifying KotoMac.xcarchive bundle contents ==="
-  if [ ! -d "${app_path}" ]; then
+  if [[ ! -d "${app_path}" ]]; then
     echo "ERROR: Expected app bundle missing at ${app_path}" >&2
     exit 1
   fi
-  if [ ! -f "${info_plist}" ]; then
+  if [[ ! -f "${info_plist}" ]]; then
     echo "ERROR: Info.plist missing at ${info_plist}" >&2
     exit 1
   fi
@@ -154,23 +221,23 @@ verify_archive_bundle() {
   url_scheme="$(/usr/libexec/PlistBuddy -c "Print :CFBundleURLTypes:0:CFBundleURLSchemes:0" "${info_plist}")"
   icon_file="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIconName" "${info_plist}" 2>/dev/null || /usr/libexec/PlistBuddy -c "Print :CFBundleIconFile" "${info_plist}" 2>/dev/null || true)"
 
-  if [ "${bundle_id}" != "dev.koto.mac" ]; then
+  if [[ "${bundle_id}" != "dev.koto.mac" ]]; then
     echo "ERROR: Unexpected CFBundleIdentifier: ${bundle_id}" >&2
     exit 1
   fi
-  if [ -z "${version}" ]; then
+  if [[ -z "${version}" ]]; then
     echo "ERROR: CFBundleShortVersionString is empty" >&2
     exit 1
   fi
-  if [ "${url_scheme}" != "koto" ]; then
+  if [[ "${url_scheme}" != "koto" ]]; then
     echo "ERROR: Expected koto:// URL scheme in KotoMac Info.plist (got: '${url_scheme}')" >&2
     exit 1
   fi
-  if [ -z "${icon_file}" ]; then
+  if [[ -z "${icon_file}" ]]; then
     echo "ERROR: AppIcon metadata missing from KotoMac Info.plist" >&2
     exit 1
   fi
-  if [ ! -x "${app_path}/Contents/MacOS/KotoMac" ]; then
+  if [[ ! -x "${app_path}/Contents/MacOS/KotoMac" ]]; then
     echo "ERROR: KotoMac main executable missing" >&2
     exit 1
   fi
@@ -180,9 +247,9 @@ verify_archive_bundle() {
 
 verify_macos_entitlements_and_settings
 
-if [ "${DRY_RUN}" -eq 1 ]; then
+if [[ "${DRY_RUN}" -eq 1 ]]; then
   echo "=== [DRY RUN] Archiving KotoMac (${CONFIGURATION}, unsigned) ==="
-  render_export_options "DRYRUNTEAM" "automatic"
+  render_export_options "DRYRUNTEAM" "automatic" ""
   rm -rf "${ARCHIVE_PATH}"
   xcodebuild \
     -workspace "${WORKSPACE}" \
@@ -203,25 +270,34 @@ fi
 
 # Signed Developer ID release mode
 : "${APPLE_TEAM_ID:?APPLE_TEAM_ID must be set for signed macOS Developer ID release}"
-SIGNING_STYLE="${KOTO_SIGNING_STYLE:-manual}"
+normalize_signing_style "${KOTO_SIGNING_STYLE:-manual}"
 SIGNING_IDENTITY="${DEVELOPER_ID_APPLICATION:-Developer ID Application}"
 
-echo "=== Archiving signed KotoMac (${CONFIGURATION}, team=${APPLE_TEAM_ID}) ==="
-render_export_options "${APPLE_TEAM_ID}" "${SIGNING_STYLE}"
+if [[ "${SKIP_NOTARIZE}" -eq 0 ]]; then
+  resolve_notary_auth_args
+fi
+
+echo "=== Archiving signed KotoMac (${CONFIGURATION}, team=${APPLE_TEAM_ID}, style=${XCODE_CODE_SIGN_STYLE}) ==="
+render_export_options "${APPLE_TEAM_ID}" "${EXPORT_SIGNING_STYLE}" "${SIGNING_IDENTITY}"
 rm -rf "${ARCHIVE_PATH}" "${EXPORT_DIR}"
 
-xcodebuild \
-  -workspace "${WORKSPACE}" \
-  -scheme "${SCHEME}" \
-  -configuration "${CONFIGURATION}" \
-  -destination "generic/platform=macOS" \
-  -derivedDataPath "${DERIVED_DATA}" \
-  -archivePath "${ARCHIVE_PATH}" \
-  DEVELOPMENT_TEAM="${APPLE_TEAM_ID}" \
-  CODE_SIGN_STYLE="${SIGNING_STYLE}" \
-  CODE_SIGN_IDENTITY="${SIGNING_IDENTITY}" \
-  OTHER_CODE_SIGN_FLAGS="--timestamp --options=runtime" \
-  archive
+ARCHIVE_ARGS=(
+  -workspace "${WORKSPACE}"
+  -scheme "${SCHEME}"
+  -configuration "${CONFIGURATION}"
+  -destination "generic/platform=macOS"
+  -derivedDataPath "${DERIVED_DATA}"
+  -archivePath "${ARCHIVE_PATH}"
+  DEVELOPMENT_TEAM="${APPLE_TEAM_ID}"
+  CODE_SIGN_STYLE="${XCODE_CODE_SIGN_STYLE}"
+  OTHER_CODE_SIGN_FLAGS="--timestamp --options=runtime"
+)
+
+if [[ "${EXPORT_SIGNING_STYLE}" == "manual" ]]; then
+  ARCHIVE_ARGS+=(CODE_SIGN_IDENTITY="${SIGNING_IDENTITY}")
+fi
+
+xcodebuild "${ARCHIVE_ARGS[@]}" archive
 
 verify_archive_bundle
 
@@ -233,58 +309,46 @@ xcodebuild \
   -exportOptionsPlist "${RENDERED_EXPORT_PLIST}"
 
 EXPORTED_APP="${EXPORT_DIR}/KotoMac.app"
-if [ ! -d "${EXPORTED_APP}" ]; then
+if [[ ! -d "${EXPORTED_APP}" ]]; then
   echo "ERROR: Exported KotoMac.app missing at ${EXPORTED_APP}" >&2
   exit 1
 fi
 
 echo "=== Verifying Hardened Runtime code signature ==="
 codesign --verify --deep --strict --verbose=2 "${EXPORTED_APP}"
-spctl --assess --type execute --verbose=4 "${EXPORTED_APP}" || true
 
 APP_VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "${EXPORTED_APP}/Contents/Info.plist")"
 ZIP_PATH="${OUTPUT_DIR}/KotoMac-${APP_VERSION}.zip"
 rm -f "${ZIP_PATH}"
 ditto -c -k --keepParent "${EXPORTED_APP}" "${ZIP_PATH}"
 
-if [ "${SKIP_NOTARIZE}" -eq 0 ]; then
-  echo "=== Submitting to Apple notarization service (xcrun notarytool) ==="
-  if [ -n "${NOTARY_KEYCHAIN_PROFILE:-}" ]; then
-    xcrun notarytool submit "${ZIP_PATH}" --keychain-profile "${NOTARY_KEYCHAIN_PROFILE}" --wait
-  elif [ -n "${ASC_API_KEY_PATH:-}" ] && [ -n "${ASC_API_KEY_ID:-}" ] && [ -n "${ASC_API_ISSUER_ID:-}" ]; then
-    xcrun notarytool submit "${ZIP_PATH}" \
-      --key "${ASC_API_KEY_PATH}" \
-      --key-id "${ASC_API_KEY_ID}" \
-      --issuer "${ASC_API_ISSUER_ID}" \
-      --wait
-  else
-    echo "ERROR: Set NOTARY_KEYCHAIN_PROFILE or (ASC_API_KEY_PATH + ASC_API_KEY_ID + ASC_API_ISSUER_ID), or pass --skip-notarize" >&2
-    exit 1
-  fi
+if [[ "${SKIP_NOTARIZE}" -eq 0 ]]; then
+  echo "=== Submitting KotoMac.zip to Apple notarization service (xcrun notarytool) ==="
+  notarize_artifact "${ZIP_PATH}"
 
-  echo "=== Stapling notarization ticket ==="
+  echo "=== Stapling notarization ticket & verifying Gatekeeper assessment ==="
   xcrun stapler staple "${EXPORTED_APP}"
   xcrun stapler validate "${EXPORTED_APP}"
+  spctl --assess --type execute --verbose=4 "${EXPORTED_APP}"
   rm -f "${ZIP_PATH}"
   ditto -c -k --keepParent "${EXPORTED_APP}" "${ZIP_PATH}"
 fi
 
-if [ "${CREATE_DMG}" -eq 1 ]; then
+if [[ "${CREATE_DMG}" -eq 1 ]]; then
   DMG_PATH="${OUTPUT_DIR}/KotoMac-${APP_VERSION}.dmg"
+  DMG_STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/koto-macos-dmg-stage.XXXXXX")"
+  ditto "${EXPORTED_APP}" "${DMG_STAGE_DIR}/KotoMac.app"
+  ln -s /Applications "${DMG_STAGE_DIR}/Applications"
   rm -f "${DMG_PATH}"
-  hdiutil create -volname "Koto" -srcfolder "${EXPORTED_APP}" -ov -format UDZO "${DMG_PATH}"
+  hdiutil create -volname "Koto" -srcfolder "${DMG_STAGE_DIR}" -ov -format UDZO "${DMG_PATH}"
+  rm -rf "${DMG_STAGE_DIR}"
+  DMG_STAGE_DIR=""
   codesign --sign "${SIGNING_IDENTITY}" --timestamp "${DMG_PATH}"
-  if [ "${SKIP_NOTARIZE}" -eq 0 ]; then
-    if [ -n "${NOTARY_KEYCHAIN_PROFILE:-}" ]; then
-      xcrun notarytool submit "${DMG_PATH}" --keychain-profile "${NOTARY_KEYCHAIN_PROFILE}" --wait
-    else
-      xcrun notarytool submit "${DMG_PATH}" \
-        --key "${ASC_API_KEY_PATH}" \
-        --key-id "${ASC_API_KEY_ID}" \
-        --issuer "${ASC_API_ISSUER_ID}" \
-        --wait
-    fi
+  if [[ "${SKIP_NOTARIZE}" -eq 0 ]]; then
+    echo "=== Submitting KotoMac.dmg to Apple notarization service (xcrun notarytool) ==="
+    notarize_artifact "${DMG_PATH}"
     xcrun stapler staple "${DMG_PATH}"
+    xcrun stapler validate "${DMG_PATH}"
   fi
   echo "Packaged DMG: ${DMG_PATH}"
 fi

@@ -3,6 +3,7 @@ import { generateKeyPairSync, randomUUID } from "node:crypto";
 import {
   accessSync,
   constants,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -32,10 +33,12 @@ import type {
 } from "../apps/machine/src/harness/adapter.ts";
 import { enrollMachineWithHub } from "../apps/machine/src/hub-credentials.ts";
 import {
+  type AuthorizationLevel,
   dispatchProposalRespondResultSchema,
   type EventFrame,
   type HarnessCapabilities,
   type HarnessId,
+  panicStatusResultSchema,
   panicTriggerResultSchema,
   type SessionCreateResult,
 } from "../packages/protocol/src/index.ts";
@@ -64,15 +67,20 @@ const FAKE_CAPABILITIES: HarnessCapabilities = {
   rewindCheckpoint: false,
 };
 
-function createFakeAdapter(
-  harnessId: HarnessId,
-  options?: { readonly holdPromptUntilCancelled?: boolean },
-): HarnessAdapter {
+interface FakeAdapterHandle {
+  readonly adapter: HarnessAdapter;
+  readonly activeRuns: Set<string>;
+  readonly cancelledSessionIds: string[];
+}
+
+function createFakeAdapter(harnessId: HarnessId): FakeAdapterHandle {
   let seq = 0;
   const loaded = new Set<string>();
+  const activeRuns = new Set<string>();
+  const cancelledSessionIds: string[] = [];
   const cancelResolvers = new Map<string, () => void>();
 
-  return {
+  const adapter: HarnessAdapter = {
     harnessId,
     getDefaultCapabilities: () => FAKE_CAPABILITIES,
     async probe() {
@@ -106,15 +114,20 @@ function createFakeAdapter(
       callbacks: HarnessPromptCallbacks,
     ): Promise<HarnessPromptResult> {
       callbacks.onTextDelta(`[${harnessId}] ${input.prompt}`);
-      if (options?.holdPromptUntilCancelled === true) {
+      if (input.prompt.includes("[HOLD]")) {
+        activeRuns.add(input.sessionId);
         await new Promise<void>((resolveWait) => {
-          cancelResolvers.set(input.sessionId, resolveWait);
+          cancelResolvers.set(input.sessionId, () => {
+            activeRuns.delete(input.sessionId);
+            resolveWait();
+          });
         });
         return { stopReason: "cancelled" };
       }
       return { stopReason: "end_turn" };
     },
     async cancel(sessionId: string) {
+      cancelledSessionIds.push(sessionId);
       cancelResolvers.get(sessionId)?.();
       cancelResolvers.delete(sessionId);
     },
@@ -129,9 +142,12 @@ function createFakeAdapter(
         resolveWait();
       }
       cancelResolvers.clear();
+      activeRuns.clear();
       loaded.clear();
     },
   };
+
+  return { adapter, activeRuns, cancelledSessionIds };
 }
 
 function initGitRepo(repoDir: string): void {
@@ -341,12 +357,23 @@ describe("Koto v1.0 Release Gate & Full-Chain Acceptance (#59)", () => {
       "archive-macos.sh --dry-run",
     );
 
-    // Zero legacy #available branches across Apple apps and KotoDesign (macOS 26 / iOS 26 baseline)
-    const swiftFiles = [
-      ...walkSwiftFiles(join(REPO_ROOT, "apple/Apps")),
-      ...walkSwiftFiles(join(REPO_ROOT, "apple/Packages/KotoDesign/Sources")),
-    ];
-    expect(swiftFiles.length).toBeGreaterThan(20);
+    // Zero legacy #available branches across ALL Apple apps and SwiftPM packages (macOS 26 / iOS 26 baseline)
+    const packageRoot = join(REPO_ROOT, "apple/Packages");
+    const packageNames = readdirSync(packageRoot)
+      .filter((name) => statSync(join(packageRoot, name)).isDirectory())
+      .sort();
+    expect(packageNames).toEqual(["KotoCore", "KotoDesign", "KotoDiffWeb", "KotoProtocol"]);
+
+    const swiftFiles = [...walkSwiftFiles(join(REPO_ROOT, "apple/Apps"))];
+    for (const pkg of packageNames) {
+      const pkgSources = walkSwiftFiles(join(packageRoot, pkg, "Sources"));
+      expect(
+        pkgSources.length,
+        `Expected Swift sources in apple/Packages/${pkg}/Sources`,
+      ).toBeGreaterThan(0);
+      swiftFiles.push(...pkgSources);
+    }
+    expect(swiftFiles.length).toBeGreaterThan(50);
     for (const file of swiftFiles) {
       const content = readFileSync(file, "utf8");
       expect(content, `Unexpected legacy #available check in ${file}`).not.toMatch(
@@ -393,12 +420,11 @@ describe("Koto v1.0 Release Gate & Full-Chain Acceptance (#59)", () => {
     expect(await healthRes.text()).toBe("ok");
     expect(healthRes.headers.get("x-powered-by")).toBeNull();
 
-    // 2. Boot Machine A (local Mac, approve-required, 3-track harnesses) & Machine B (remote, read-only)
+    // 2. Boot Machine A (local Mac, approve-required), Machine B (remote, read-only), and Machine C (remote, auto-dispatch)
     const startEnrolledMachine = async (opts: {
       readonly slug: string;
       readonly name: string;
-      readonly localCeiling: "read-only" | "approve-required";
-      readonly holdPromptUntilCancelled?: boolean;
+      readonly localCeiling: AuthorizationLevel;
     }) => {
       const baseDir = join(rootDir, `machine-${opts.slug}`);
       const repoDir = join(rootDir, `repo-${opts.slug}`);
@@ -430,6 +456,10 @@ describe("Koto v1.0 Release Gate & Full-Chain Acceptance (#59)", () => {
         deviceName: opts.name,
       });
 
+      const antigravity = createFakeAdapter("antigravity");
+      const codex = createFakeAdapter("codex");
+      const claude = createFakeAdapter("claude");
+
       const daemon = new MachineDaemon({
         baseDir,
         port: 0,
@@ -438,24 +468,9 @@ describe("Koto v1.0 Release Gate & Full-Chain Acceptance (#59)", () => {
         hubBackoff: { initialDelayMs: 30, maxDelayMs: 100, jitterRatio: 0 },
         hubBackfillYieldMs: 0,
         harnessAdapters: new Map<HarnessId, HarnessAdapter>([
-          [
-            "antigravity",
-            createFakeAdapter("antigravity", {
-              holdPromptUntilCancelled: opts.holdPromptUntilCancelled ?? false,
-            }),
-          ],
-          [
-            "codex",
-            createFakeAdapter("codex", {
-              holdPromptUntilCancelled: opts.holdPromptUntilCancelled ?? false,
-            }),
-          ],
-          [
-            "claude",
-            createFakeAdapter("claude", {
-              holdPromptUntilCancelled: opts.holdPromptUntilCancelled ?? false,
-            }),
-          ],
+          ["antigravity", antigravity.adapter],
+          ["codex", codex.adapter],
+          ["claude", claude.adapter],
         ]),
       });
       const started = await daemon.start();
@@ -470,6 +485,7 @@ describe("Koto v1.0 Release Gate & Full-Chain Acceptance (#59)", () => {
         daemon,
         machineId: enrolled.machineId,
         epochId: started.epochId,
+        adapters: { antigravity, codex, claude },
       };
     };
 
@@ -477,12 +493,16 @@ describe("Koto v1.0 Release Gate & Full-Chain Acceptance (#59)", () => {
       slug: "a",
       name: "Local MacBook",
       localCeiling: "approve-required",
-      holdPromptUntilCancelled: true,
     });
     const machineB = await startEnrolledMachine({
       slug: "b",
       name: "Remote Linux Box",
       localCeiling: "read-only",
+    });
+    const machineC = await startEnrolledMachine({
+      slug: "c",
+      name: "Remote Auto Runner",
+      localCeiling: "auto-dispatch",
     });
 
     // 3. Connect macOS Client via dual routes: LocalLoopbackAdapter (Machine A) + Hub WSS excluding Machine A
@@ -565,7 +585,7 @@ describe("Koto v1.0 Release Gate & Full-Chain Acceptance (#59)", () => {
       afterSeq: 0,
     });
 
-    // Register Projects on Machine A (via loopback) and Machine B (via Hub proxy)
+    // Register Projects on Machine A (via loopback), Machine B, and Machine C (via Hub proxy)
     const projA = (await loopbackMux.request("project.register", {
       rootPath: machineA.repoDir,
       name: "Koto-Local",
@@ -575,17 +595,30 @@ describe("Koto v1.0 Release Gate & Full-Chain Acceptance (#59)", () => {
       rootPath: machineB.repoDir,
       name: "Koto-Remote",
     })) as { project: { projectId: string } };
+    const projC = (await macHubClient.mux.request("project.register", {
+      machineId: machineC.machineId,
+      rootPath: machineC.repoDir,
+      name: "Koto-Auto",
+    })) as { project: { projectId: string } };
 
-    // Create a human session on Machine A via loopback; verify dual-route mutual exclusion
+    // Create an active human (origin: user) session on Machine A via loopback; verify dual-route mutual exclusion
     const localSession = (await loopbackMux.request(
       "session.create",
       {
         projectId: projA.project.projectId,
         harnessId: "antigravity",
         title: "Local Loopback Session",
+        origin: "user",
+        prompt: "[HOLD] Human coding in progress on MacBook",
       },
       { clientActionId: "act-local-sess-1" },
     )) as SessionCreateResult;
+    expect(localSession.session.origin).toBe("user");
+    await waitFor(
+      () => machineA.adapters.antigravity.activeRuns.has(localSession.session.sessionId),
+      5_000,
+      "active human session turn on Machine A",
+    );
 
     await waitFor(
       () =>
@@ -672,7 +705,7 @@ describe("Koto v1.0 Release Gate & Full-Chain Acceptance (#59)", () => {
       projectId: projA.project.projectId,
       harnessId: "claude",
       title: "Mind Dispatched Claude Session",
-      prompt: "Implement v1.0 release polish",
+      prompt: "[HOLD] Implement v1.0 release polish",
       sourceMindSessionId: "mind-v1-check",
     });
     expect(createdProposalRes.result.isError).toBe(false);
@@ -733,6 +766,17 @@ describe("Koto v1.0 Release Gate & Full-Chain Acceptance (#59)", () => {
       expect(loserReason.kotoError.code).toBe("already_resolved");
     }
 
+    const approvedMindSessionId = winner.session?.sessionId;
+    expect(approvedMindSessionId).toBeTruthy();
+    if (!approvedMindSessionId) {
+      throw new Error("Expected approved Mind sessionId");
+    }
+    await waitFor(
+      () => machineA.adapters.claude.activeRuns.has(approvedMindSessionId),
+      5_000,
+      "approved origin:mind session active on Machine A",
+    );
+
     // Verify APNs silent withdrawal push with identical apns-collapse-id
     await waitFor(
       () =>
@@ -746,7 +790,51 @@ describe("Koto v1.0 Release Gate & Full-Chain Acceptance (#59)", () => {
       "APNs silent withdrawal push with matching apns-collapse-id",
     );
 
-    // 8. Global Panic Stop interrupts origin:mind active session and locks Machines to read-only
+    // 7b. Machine C (localCeiling = auto-dispatch): Worktree guardrail downgrade + managed Worktree auto-dispatch
+    const mainWsDowngradeRes = await mcpCall("create_coding_session", {
+      projectId: projC.project.projectId,
+      harnessId: "codex",
+      title: "Main Workspace Attempt",
+      prompt: "Should downgrade to proposal due to Worktree guardrail",
+      sourceMindSessionId: "mind-v1-auto",
+      sourceMindTurnId: "mind-turn-v1-auto",
+    });
+    expect(mainWsDowngradeRes.result.isError).toBe(false);
+    expect(mainWsDowngradeRes.result.structuredContent.status).toBe("pending_approval");
+    const guardrailProposal = mainWsDowngradeRes.result.structuredContent.proposal as {
+      proposalId: string;
+      status: string;
+      reason: string;
+    };
+    expect(guardrailProposal.status).toBe("pending");
+    expect(guardrailProposal.reason).toBe("guardrail_main_workspace_requires_approval");
+    const pendingGuardrailProposalId = guardrailProposal.proposalId;
+
+    const autoWorktreeRes = await mcpCall("create_coding_session", {
+      projectId: projC.project.projectId,
+      harnessId: "codex",
+      title: "Auto Worktree Mind Session",
+      prompt: "[HOLD] Autonomous Mind work inside managed worktree",
+      createWorktree: { branch: "koto/v1-auto-wt" },
+      sourceMindSessionId: "mind-v1-auto",
+      sourceMindTurnId: "mind-turn-v1-auto",
+    });
+    expect(autoWorktreeRes.result.isError).toBe(false);
+    expect(autoWorktreeRes.result.structuredContent.status).toBe("dispatched");
+    const autoMindSession = autoWorktreeRes.result.structuredContent.session as {
+      sessionId: string;
+      origin: string;
+      worktreeId?: string;
+    };
+    expect(autoMindSession.origin).toBe("mind");
+    expect(autoMindSession.worktreeId).toBeTruthy();
+    await waitFor(
+      () => machineC.adapters.codex.activeRuns.has(autoMindSession.sessionId),
+      5_000,
+      "auto-dispatched origin:mind session active on Machine C",
+    );
+
+    // 8. Global Panic Stop locks Machines to read-only, cancels pending proposals, interrupts origin:mind sessions, and preserves human origin:user sessions
     const panicRes = panicTriggerResultSchema.parse(
       await macHubClient.mux.request(
         "panic.trigger",
@@ -758,6 +846,57 @@ describe("Koto v1.0 Release Gate & Full-Chain Acceptance (#59)", () => {
       ),
     );
     expect(panicRes.panic.active).toBe(true);
+    expect(panicRes.cancelledProposalIds).toContain(pendingGuardrailProposalId);
+    expect(hub.getStore().getDispatchProposal(pendingGuardrailProposalId)?.status).toBe(
+      "cancelled",
+    );
+    expect(panicRes.interruptedSessionIds).toContain(approvedMindSessionId);
+    expect(panicRes.interruptedSessionIds).toContain(autoMindSession.sessionId);
+    expect(panicRes.interruptedSessionIds).not.toContain(localSession.session.sessionId);
+
+    // Verify origin:mind sessions were cancelled while human origin:user session remains untouched
+    await waitFor(
+      () =>
+        !machineA.adapters.claude.activeRuns.has(approvedMindSessionId) &&
+        !machineC.adapters.codex.activeRuns.has(autoMindSession.sessionId),
+      5_000,
+      "origin:mind sessions interrupted by Global Panic Stop",
+    );
+    expect(machineA.adapters.claude.cancelledSessionIds).toContain(approvedMindSessionId);
+    expect(machineC.adapters.codex.cancelledSessionIds).toContain(autoMindSession.sessionId);
+    expect(machineA.adapters.antigravity.activeRuns.has(localSession.session.sessionId)).toBe(true);
+    expect(machineA.adapters.antigravity.cancelledSessionIds).not.toContain(
+      localSession.session.sessionId,
+    );
+
+    // Verify Machines are locked to read-only and reject subsequent Mind writes even with managed Worktree
+    const panicStatus = panicStatusResultSchema.parse(
+      await macHubClient.mux.request("panic.status", {}),
+    );
+    expect(panicStatus.global.active).toBe(true);
+    expect(existsSync(join(machineA.baseDir, "userdata", "panic.lock"))).toBe(true);
+    expect(existsSync(join(machineC.baseDir, "userdata", "panic.lock"))).toBe(true);
+    await waitFor(
+      () =>
+        hub.getStore().getMachine(machineC.machineId)?.effectiveAuthorizationLevel ===
+          "read-only" &&
+        hub.getStore().getMachine(machineA.machineId)?.effectiveAuthorizationLevel === "read-only",
+      5_000,
+      "Machines locked to read-only effectiveAuthorizationLevel",
+    );
+
+    const blockedAfterPanic = await mcpCall("create_coding_session", {
+      projectId: projC.project.projectId,
+      harnessId: "codex",
+      title: "Blocked Under Global Panic",
+      prompt: "Must be rejected under Global Panic Stop",
+      createWorktree: { branch: "koto/v1-blocked-panic" },
+      sourceMindSessionId: "mind-v1-after-panic",
+    });
+    expect(blockedAfterPanic.result.isError).toBe(true);
+    expect(
+      (blockedAfterPanic.result.structuredContent.error as { code?: string } | undefined)?.code,
+    ).toBe("forbidden");
 
     // 9. Hot Backup -> Shutdown -> Offline Restore -> Mandatory epochId Rotation
     const backupFile = join(rootDir, "koto-hub-v1-backup.tar.zst");

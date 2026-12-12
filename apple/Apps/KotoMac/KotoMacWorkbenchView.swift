@@ -56,6 +56,17 @@ struct KotoMacWorkbenchView: View {
             .animation(KotoMotion.drawer(reduceMotion: reduceMotion), value: model.isMindDrawerOpen)
             .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.isKanbanFullscreen)
 
+            if let feedback = model.globalTransientFeedback {
+                VStack {
+                    globalFeedbackPill(feedback)
+                        .padding(.top, 56)
+                        .padding(.horizontal, KotoDesignTokens.Spacing.xl)
+                    Spacer(minLength: 0)
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .zIndex(15)
+            }
+
             if model.isSettingsPresented {
                 KotoSettingsModalView(model: model)
                     .transition(.opacity)
@@ -68,6 +79,7 @@ struct KotoMacWorkbenchView: View {
                     .zIndex(30)
             }
         }
+        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.globalTransientFeedback)
         .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.isSettingsPresented)
         .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.isOnboardingPresented)
         .ignoresSafeArea(.container, edges: .top)
@@ -89,5 +101,30 @@ struct KotoMacWorkbenchView: View {
             model.syncDraftHarnessDefaultsIfNeeded()
             model.evaluateAutoOnboardingIfNeeded()
         }
+    }
+
+    private func globalFeedbackPill(_ feedback: GlobalWorkbenchFeedback) -> some View {
+        HStack(spacing: KotoDesignTokens.Spacing.sm) {
+            Image(systemName: feedback.isError ? "exclamationmark.triangle.fill" : "info.circle.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(feedback.isError ? KotoDesignTokens.Colors.statusDanger : KotoDesignTokens.accentColor)
+            Text(feedback.message)
+                .font(KotoDesignTokens.Typography.caption)
+                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                .lineLimit(2)
+            Button {
+                model.dismissGlobalFeedback()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+            }
+            .buttonStyle(.plain)
+            .kotoPointerCursor()
+            .help("关闭提示")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .kotoFloatingControlGlass(interactive: true)
     }
 }

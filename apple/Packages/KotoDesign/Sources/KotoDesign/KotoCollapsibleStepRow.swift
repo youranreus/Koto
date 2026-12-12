@@ -118,6 +118,7 @@ public struct KotoThinkingDisclosure: View {
                 ) {
                     Text(text)
                         .font(KotoDesignTokens.Typography.bodyCompact)
+                        .lineSpacing(KotoDesignTokens.Typography.LineSpacing.compact)
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -458,6 +459,7 @@ public struct KotoToolCallDisclosure: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(content)
                     .font(KotoDesignTokens.Typography.monoCode)
+                    .lineSpacing(KotoDesignTokens.Typography.LineSpacing.code)
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
