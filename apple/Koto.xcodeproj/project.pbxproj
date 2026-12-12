@@ -82,6 +82,8 @@
 		200000010000000000000054 /* KotoKanbanBoardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoKanbanBoardView.swift; sourceTree = "<group>"; };
 		200000010000000000000055 /* KotoMacWorkbenchModel+Dispatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KotoMacWorkbenchModel+Dispatch.swift"; sourceTree = "<group>"; };
 		200000010000000000000056 /* KotoDispatchProposalCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoDispatchProposalCardView.swift; sourceTree = "<group>"; };
+		200000010000000000000057 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		200000010000000000000058 /* KotoMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = KotoMac.entitlements; sourceTree = "<group>"; };
 		200000010000000000000041 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		200000010000000000000002 /* KotoIOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoIOSApp.swift; sourceTree = "<group>"; };
 		200000010000000000000060 /* KotoIOSModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoIOSModel.swift; sourceTree = "<group>"; };
@@ -99,6 +101,7 @@
 		20000001000000000000006D /* KotoIOSSessionSettingsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoIOSSessionSettingsSheet.swift; sourceTree = "<group>"; };
 		20000001000000000000006E /* KotoIOSApnsBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoIOSApnsBridge.swift; sourceTree = "<group>"; };
 		20000001000000000000006F /* KotoIOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = KotoIOS.entitlements; sourceTree = "<group>"; };
+		200000010000000000000070 /* KotoIOS.Release.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = KotoIOS.Release.entitlements; sourceTree = "<group>"; };
 		200000010000000000000068 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		200000010000000000000042 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		200000010000000000000003 /* KotoMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KotoMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -175,6 +178,8 @@
 				200000010000000000000054 /* KotoKanbanBoardView.swift */,
 				200000010000000000000055 /* KotoMacWorkbenchModel+Dispatch.swift */,
 				200000010000000000000056 /* KotoDispatchProposalCardView.swift */,
+				200000010000000000000057 /* Info.plist */,
+				200000010000000000000058 /* KotoMac.entitlements */,
 				200000010000000000000041 /* Assets.xcassets */,
 			);
 			path = KotoMac;
@@ -199,6 +204,7 @@
 				20000001000000000000006D /* KotoIOSSessionSettingsSheet.swift */,
 				20000001000000000000006E /* KotoIOSApnsBridge.swift */,
 				20000001000000000000006F /* KotoIOS.entitlements */,
+				200000010000000000000070 /* KotoIOS.Release.entitlements */,
 				200000010000000000000068 /* Info.plist */,
 				200000010000000000000042 /* Assets.xcassets */,
 			);
@@ -405,17 +411,19 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Apps/KotoMac/KotoMac.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_FILE = Apps/KotoMac/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.koto.mac;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
@@ -427,17 +435,19 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Apps/KotoMac/KotoMac.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_FILE = Apps/KotoMac/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.koto.mac;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
@@ -461,7 +471,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.koto.ios;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -475,7 +485,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_ENTITLEMENTS = Apps/KotoIOS/KotoIOS.entitlements;
+				CODE_SIGN_ENTITLEMENTS = Apps/KotoIOS/KotoIOS.Release.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -487,7 +497,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.koto.ios;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;

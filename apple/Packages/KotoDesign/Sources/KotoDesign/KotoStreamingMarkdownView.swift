@@ -81,7 +81,9 @@ public struct KotoStreamingMarkdownView: View {
 }
 
 /// Minimal animated streaming indicator shown while a Harness turn is actively emitting output.
+/// Automatically disables pulsing animation when `accessibilityReduceMotion` is active.
 public struct KotoStreamingPulseIndicator: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isPulsing = false
 
     public init() {}
@@ -91,14 +93,27 @@ public struct KotoStreamingPulseIndicator: View {
             Circle()
                 .fill(KotoDesignTokens.accentColor)
                 .frame(width: 6, height: 6)
-                .opacity(isPulsing ? 0.35 : 1.0)
+                .opacity(KotoMotion.allowsContinuousPulse(reduceMotion: reduceMotion) && isPulsing ? 0.35 : 1.0)
             Text("生成中…")
                 .font(KotoDesignTokens.Typography.caption)
                 .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
         }
         .onAppear {
+            guard KotoMotion.allowsContinuousPulse(reduceMotion: reduceMotion) else {
+                isPulsing = false
+                return
+            }
             withAnimation(.easeInOut(duration: 0.85).repeatForever(autoreverses: true)) {
                 isPulsing = true
+            }
+        }
+        .onChange(of: reduceMotion) { _, newValue in
+            if newValue {
+                isPulsing = false
+            } else {
+                withAnimation(.easeInOut(duration: 0.85).repeatForever(autoreverses: true)) {
+                    isPulsing = true
+                }
             }
         }
     }

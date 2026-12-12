@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Explicitly non-sandboxed per ADR-0006 & docs/spec/koto-v1.md §6 so KotoMac can read
+	     ~/.koto/userdata/daemon.json for local loopback discovery and launch external editors/terminals.
+	     Distributed outside the Mac App Store via Developer ID signing + Hardened Runtime + notarization. -->
+	<key>com.apple.security.app-sandbox</key>
+	<false/>
+</dict>
+</plist>

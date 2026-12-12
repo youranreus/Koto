@@ -6,6 +6,7 @@ import SwiftUI
 /// Solid-surface sidebar on the left; switches cleanly between the high-whitespace Mind surface
 /// (with sliding right Mind drawer or fullscreen 3-column Task Kanban) and the ADE Coding Session canvas.
 struct KotoMacWorkbenchView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: KotoMacWorkbenchModel
 
     var body: some View {
@@ -42,7 +43,7 @@ struct KotoMacWorkbenchView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .animation(.easeInOut(duration: 0.2), value: model.isTerminalDrawerOpen)
+                    .animation(KotoMotion.drawer(reduceMotion: reduceMotion), value: model.isTerminalDrawerOpen)
 
                     if model.isDiffSidebarOpen, model.selectedSession != nil {
                         KotoDiffSidebarView(model: model)
@@ -51,9 +52,9 @@ struct KotoMacWorkbenchView: View {
                     }
                 }
             }
-            .animation(.easeInOut(duration: 0.2), value: model.isDiffSidebarOpen)
-            .animation(.easeInOut(duration: 0.2), value: model.isMindDrawerOpen)
-            .animation(.easeInOut(duration: 0.18), value: model.isKanbanFullscreen)
+            .animation(KotoMotion.drawer(reduceMotion: reduceMotion), value: model.isDiffSidebarOpen)
+            .animation(KotoMotion.drawer(reduceMotion: reduceMotion), value: model.isMindDrawerOpen)
+            .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.isKanbanFullscreen)
 
             if model.isSettingsPresented {
                 KotoSettingsModalView(model: model)
@@ -67,8 +68,8 @@ struct KotoMacWorkbenchView: View {
                     .zIndex(30)
             }
         }
-        .animation(.easeInOut(duration: 0.16), value: model.isSettingsPresented)
-        .animation(.easeInOut(duration: 0.18), value: model.isOnboardingPresented)
+        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.isSettingsPresented)
+        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.isOnboardingPresented)
         .ignoresSafeArea(.container, edges: .top)
         .background(KotoDesignTokens.Colors.canvasBackground)
         .task {

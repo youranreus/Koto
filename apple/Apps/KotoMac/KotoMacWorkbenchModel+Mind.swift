@@ -749,7 +749,22 @@ extension KotoMacWorkbenchModel {
         }
     }
 
-    // MARK: - Cross-Machine koto:// Reference Chip Navigation
+    // MARK: - Cross-Machine koto:// Deep Link & Reference Chip Navigation
+
+    /// Handles incoming OS-level `koto://` URLs (`koto://enroll?...`, `koto://machine/...`, `koto://kanban/...`).
+    func handleIncomingURL(_ url: URL) {
+        let raw = url.absoluteString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return }
+
+        if let enroll = try? KotoEnrollURI.parseClient(raw) {
+            hubPairingMode = .uri
+            hubEnrollURIInput = enroll.formattedString
+            openSettings(tab: .hub)
+            return
+        }
+
+        navigateToContextReference(uri: raw)
+    }
 
     func navigateToContextReference(uri: String) {
         guard let target = KotoMindReferenceParser.parse(uri: uri) else {

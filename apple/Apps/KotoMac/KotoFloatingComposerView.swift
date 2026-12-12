@@ -545,12 +545,17 @@ private struct KotoComposerModelPickerPopover: View {
                                 .padding(.bottom, 8)
                                 .opacity(group.isSelectable ? 1.0 : 0.62)
                             } header: {
-                                harnessHeaderRow(for: group)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 7)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(.regularMaterial)
-                                    .opacity(group.isSelectable ? 1.0 : 0.72)
+                                VStack(alignment: .leading, spacing: 0) {
+                                    harnessHeaderRow(for: group)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 7)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    Rectangle()
+                                        .fill(KotoDesignTokens.Colors.borderSubtle.opacity(0.8))
+                                        .frame(height: KotoDesignTokens.hairlineWidth)
+                                }
+                                .background(KotoDesignTokens.Colors.modalCardBackground)
+                                .opacity(group.isSelectable ? 1.0 : 0.72)
                             }
                         }
                     }

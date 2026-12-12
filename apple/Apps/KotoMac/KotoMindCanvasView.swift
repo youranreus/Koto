@@ -11,6 +11,7 @@ import SwiftUI
 struct KotoMindCanvasView: View {
     private static let topbarCapsuleHeight: CGFloat = 38
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: KotoMacWorkbenchModel
     @State private var scrollFollowState = KotoStreamScrollFollowState()
     @State private var isUserScrollDragging = false
@@ -76,8 +77,8 @@ struct KotoMindCanvasView: View {
                 }
             }
         }
-        .animation(.easeInOut(duration: 0.16), value: scrollFollowState.showsScrollToBottomButton)
-        .animation(.easeInOut(duration: 0.18), value: model.store.lastNotice)
+        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: scrollFollowState.showsScrollToBottomButton)
+        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.store.lastNotice)
         .alert(
             "删除 Mind Session",
             isPresented: Binding(
@@ -105,7 +106,7 @@ struct KotoMindCanvasView: View {
         let hasSessionTitle = sessionTitle != nil && !(sessionTitle?.isEmpty ?? true)
 
         return Button {
-            withAnimation(.easeInOut(duration: 0.2)) {
+            withAnimation(KotoMotion.drawer(reduceMotion: reduceMotion)) {
                 model.toggleMindDrawer()
             }
         } label: {

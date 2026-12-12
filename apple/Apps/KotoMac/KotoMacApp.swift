@@ -33,6 +33,9 @@ struct KotoMacApp: App {
         WindowGroup("Koto") {
             KotoMacWorkbenchView(model: workbenchModel)
                 .frame(minWidth: 960, minHeight: 640)
+                .onOpenURL { url in
+                    workbenchModel.handleIncomingURL(url)
+                }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1220, height: 780)
@@ -42,6 +45,58 @@ struct KotoMacApp: App {
                     workbenchModel.toggleSettings()
                 }
                 .keyboardShortcut(",", modifiers: .command)
+            }
+
+            CommandGroup(replacing: .newItem) {
+                Button("新建 Coding Session") {
+                    workbenchModel.beginNewSession()
+                }
+                .keyboardShortcut("n", modifiers: .command)
+            }
+
+            CommandMenu("工作台") {
+                Button("切换到 Mind") {
+                    workbenchModel.selectMindView()
+                }
+                .keyboardShortcut("1", modifiers: .command)
+
+                Button("切换全屏 Task 看板") {
+                    if workbenchModel.isKanbanFullscreen {
+                        workbenchModel.isKanbanFullscreen = false
+                    } else {
+                        workbenchModel.selectMindView()
+                        workbenchModel.isKanbanFullscreen = true
+                    }
+                }
+                .keyboardShortcut("k", modifiers: [.command, .shift])
+                .disabled(!workbenchModel.store.isHubConfigured)
+
+                Divider()
+
+                Button("项目与会话信息浮层") {
+                    workbenchModel.toggleProjectInfoPopover()
+                }
+                .keyboardShortcut("i", modifiers: .command)
+                .disabled(workbenchModel.isMindViewActive)
+
+                Button("底栏交互式终端") {
+                    workbenchModel.toggleTerminalDrawer()
+                }
+                .keyboardShortcut("j", modifiers: .command)
+                .disabled(workbenchModel.isMindViewActive || !workbenchModel.canShowTerminalForSelectedSession)
+
+                Button("右侧 Diff 审阅岛") {
+                    workbenchModel.toggleDiffSidebar()
+                }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+                .disabled(workbenchModel.isMindViewActive || workbenchModel.selectedSession == nil)
+
+                Divider()
+
+                Button("刷新工作台") {
+                    workbenchModel.refreshWorkbench()
+                }
+                .keyboardShortcut("r", modifiers: .command)
             }
         }
     }

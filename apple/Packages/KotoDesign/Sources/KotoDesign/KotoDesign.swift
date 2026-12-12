@@ -9,6 +9,8 @@ import UIKit
 public enum KotoDesignTokens: Sendable {
     public static let accentHex: String = "#1680F3"
     public static let cornerRadii: [CGFloat] = [2, 4, 6, 8, 12, 14, 16, 20]
+    /// Canonical 0.5pt semantic hairline stroke width (§5.3 visual restraint contract).
+    public static let hairlineWidth: CGFloat = 0.5
 
     public static var accentColor: Color {
         Colors.hex(0x1680F3)
@@ -86,6 +88,12 @@ public enum KotoDesignTokens: Sendable {
                 return NSColor(srgbRed: 0.05, green: 0.06, blue: 0.09, alpha: isDark ? 0.62 : 0.42)
             }
             return Color(nsColor: nsColor)
+            #elseif canImport(UIKit)
+            let uiColor = UIColor { traits in
+                let isDark = (traits.userInterfaceStyle == .dark)
+                return UIColor(red: 0.05, green: 0.06, blue: 0.09, alpha: isDark ? 0.62 : 0.42)
+            }
+            return Color(uiColor: uiColor)
             #else
             return Color.black.opacity(0.45)
             #endif
@@ -96,7 +104,12 @@ public enum KotoDesignTokens: Sendable {
         }
 
         public static var borderSubtle: Color {
-            adaptive(light: 0xE5E7EB, dark: 0x2A2E37)
+            adaptive(light: 0xE2E5EB, dark: 0x2C313B)
+        }
+
+        /// Stronger semantic border used under Reduce Transparency or elevated opaque fallback surfaces.
+        public static var borderStrong: Color {
+            adaptive(light: 0xC6CCD6, dark: 0x424959)
         }
 
         public static var textPrimary: Color {
@@ -104,11 +117,11 @@ public enum KotoDesignTokens: Sendable {
         }
 
         public static var textSecondary: Color {
-            adaptive(light: 0x5B616E, dark: 0xA1A7B5)
+            adaptive(light: 0x525866, dark: 0xA5ACB9)
         }
 
         public static var textTertiary: Color {
-            adaptive(light: 0x8A909E, dark: 0x6D7484)
+            adaptive(light: 0x6E7584, dark: 0x828A9B)
         }
 
         public static var statusOnline: Color {
@@ -176,6 +189,12 @@ public enum KotoDesignTokens: Sendable {
 
     /// SF Pro & SF Mono typographic hierarchy.
     public enum Typography: Sendable {
+        public enum LineSpacing: Sendable {
+            public static let body: CGFloat = 4
+            public static let compact: CGFloat = 2.5
+            public static let code: CGFloat = 3
+        }
+
         public static let pageTitle: Font = .system(size: 18, weight: .semibold, design: .default)
         public static let headerCapsuleTitle: Font = .system(size: 14, weight: .semibold, design: .default)
         public static let headerCapsuleSubtitle: Font = .system(size: 13, weight: .medium, design: .default)
@@ -187,5 +206,30 @@ public enum KotoDesignTokens: Sendable {
         public static let caption: Font = .system(size: 11.5, weight: .medium, design: .default)
         public static let monoCode: Font = .system(size: 12.5, weight: .regular, design: .monospaced)
         public static let monoCaption: Font = .system(size: 11.5, weight: .regular, design: .monospaced)
+    }
+}
+
+/// Calibrated native spring & transition curves that automatically honor `accessibilityReduceMotion`.
+public enum KotoMotion: Sendable {
+    public static func spring(reduceMotion: Bool) -> Animation {
+        reduceMotion
+            ? .easeInOut(duration: 0.12)
+            : .spring(response: 0.30, dampingFraction: 0.86)
+    }
+
+    public static func drawer(reduceMotion: Bool) -> Animation {
+        reduceMotion
+            ? .easeInOut(duration: 0.10)
+            : .spring(response: 0.28, dampingFraction: 0.90)
+    }
+
+    public static func quick(reduceMotion: Bool) -> Animation {
+        reduceMotion
+            ? .linear(duration: 0.08)
+            : .easeInOut(duration: 0.16)
+    }
+
+    public static func allowsContinuousPulse(reduceMotion: Bool) -> Bool {
+        !reduceMotion
     }
 }

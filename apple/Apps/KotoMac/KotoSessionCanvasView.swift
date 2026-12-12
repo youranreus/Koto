@@ -9,6 +9,7 @@ import SwiftUI
 struct KotoSessionCanvasView: View {
     private static let topbarCapsuleHeight: CGFloat = 38
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: KotoMacWorkbenchModel
     @Namespace private var composerNamespace
     @State private var canvasSize: CGSize = .zero
@@ -98,11 +99,11 @@ struct KotoSessionCanvasView: View {
                 }
             )
         )
-        .animation(.easeInOut(duration: 0.2), value: model.store.lastNotice)
-        .animation(.easeInOut(duration: 0.2), value: model.settledUndoToast)
-        .animation(.easeInOut(duration: 0.18), value: model.isProjectInfoPopoverOpen)
-        .animation(.easeInOut(duration: 0.2), value: currentInfoMode)
-        .animation(.easeInOut(duration: 0.16), value: scrollFollowState.showsScrollToBottomButton)
+        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.store.lastNotice)
+        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.settledUndoToast)
+        .animation(KotoMotion.drawer(reduceMotion: reduceMotion), value: model.isProjectInfoPopoverOpen)
+        .animation(KotoMotion.drawer(reduceMotion: reduceMotion), value: currentInfoMode)
+        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: scrollFollowState.showsScrollToBottomButton)
         .onChange(of: model.store.connectionState.isConnected) { wasConnected, isConnected in
             if !wasConnected && isConnected {
                 model.clearAttachmentLoadFailures()
@@ -159,7 +160,7 @@ struct KotoSessionCanvasView: View {
                 }
             }
         }
-        .animation(.spring(response: 0.34, dampingFraction: 0.88), value: model.isShowingConversationCanvas)
+        .animation(KotoMotion.spring(reduceMotion: reduceMotion), value: model.isShowingConversationCanvas)
         .onGeometryChange(for: CGSize.self) { proxy in
             proxy.size
         } action: { newSize in

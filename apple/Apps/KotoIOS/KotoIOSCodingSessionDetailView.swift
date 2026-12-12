@@ -18,11 +18,13 @@ import UniformTypeIdentifiers
 ///   (`steer` live injection or automatic next-turn queue fallback), Harness icon + `▾` (opens「会话设置」Sheet),
 ///   and smart Send/Interrupt button (`running && empty -> ■ red interrupt`, typing text immediately flips to `↑ send`).
 struct KotoIOSCodingSessionDetailView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: KotoIOSModel
 
     @State private var scrollFollowState = KotoStreamScrollFollowState()
     @State private var isUserScrollDragging = false
     @State private var scrollToBottomToken = 0
+    @State private var edgeSwipeOffset: CGFloat = 0
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -39,6 +41,8 @@ struct KotoIOSCodingSessionDetailView: View {
             minimalTopBar
                 .padding(.top, 6)
         }
+        .offset(x: edgeSwipeOffset)
+        .simultaneousGesture(leftEdgeSwipeBackGesture)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !model.isCodingDiffViewActive {
                 bottomComposerInset
@@ -60,9 +64,39 @@ struct KotoIOSCodingSessionDetailView: View {
                 await model.refreshActiveCodingDiffSummary()
             }
         }
-        .animation(.easeInOut(duration: 0.18), value: model.isCodingDiffViewActive)
-        .animation(.easeInOut(duration: 0.18), value: model.store.lastNotice)
-        .animation(.easeInOut(duration: 0.18), value: model.transientFeedback)
+        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.isCodingDiffViewActive)
+        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.store.lastNotice)
+        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.transientFeedback)
+        .sensoryFeedback(.selection, trigger: model.isCodingDiffViewActive)
+    }
+
+    /// Interactive damped left-edge swipe-back gesture matching native iOS navigation ergonomics.
+    private var leftEdgeSwipeBackGesture: some Gesture {
+        DragGesture(minimumDistance: 20, coordinateSpace: .local)
+            .onChanged { value in
+                guard value.startLocation.x <= 28,
+                      value.translation.width > 0,
+                      abs(value.translation.width) > abs(value.translation.height) * 1.4 else {
+                    return
+                }
+                // Apply gentle rubber-band damping above 140pt so the swipe feels crisp and controlled.
+                let raw = value.translation.width
+                edgeSwipeOffset = raw <= 140 ? raw : 140 + (raw - 140) * 0.35
+            }
+            .onEnded { value in
+                let shouldDismiss = value.startLocation.x <= 28
+                    && (value.translation.width > 96 || value.predictedEndTranslation.width > 180)
+                if shouldDismiss {
+                    withAnimation(KotoMotion.spring(reduceMotion: reduceMotion)) {
+                        edgeSwipeOffset = 0
+                        model.closeCodingSession()
+                    }
+                } else {
+                    withAnimation(KotoMotion.spring(reduceMotion: reduceMotion)) {
+                        edgeSwipeOffset = 0
+                    }
+                }
+            }
     }
 
     // MARK: - Minimal Top Bar (STRICT Issue #13 Skeleton)

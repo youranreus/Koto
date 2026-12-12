@@ -14,6 +14,7 @@ import SwiftUI
 /// - Content layers (Mind stream, Task board list, Coding Session list, inline Dispatch Proposal cards)
 ///   remain 100% solid opaque surfaces with zero card-in-card translucent nesting.
 struct KotoIOSRootView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: KotoIOSModel
     @Namespace private var tabSelectionNamespace
 
@@ -28,7 +29,10 @@ struct KotoIOSRootView: View {
                 mainShell
             }
         }
-        .animation(.spring(response: 0.28, dampingFraction: 0.88), value: model.activeCodingSessionId != nil)
+        .animation(KotoMotion.spring(reduceMotion: reduceMotion), value: model.activeCodingSessionId != nil)
+        .sensoryFeedback(.selection, trigger: model.selectedTab)
+        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: model.isApprovalSheetPresented)
+        .sensoryFeedback(.warning, trigger: model.store.isGlobalPanicActive)
         .onChange(of: model.store.hubConnectionState) { _, newState in
             model.handleHubConnectionStateChange(newState)
         }
@@ -115,9 +119,9 @@ struct KotoIOSRootView: View {
                 .allowsHitTesting(false)
             }
         }
-        .animation(.easeInOut(duration: 0.18), value: model.store.lastNotice)
-        .animation(.easeInOut(duration: 0.18), value: model.transientFeedback)
-        .animation(.easeInOut(duration: 0.2), value: model.store.isGlobalPanicActive)
+        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.store.lastNotice)
+        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.transientFeedback)
+        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.store.isGlobalPanicActive)
     }
 
     // MARK: - Top Left-Aligned Liquid Glass Header Capsule + Right Action Controls
@@ -375,7 +379,7 @@ struct KotoIOSRootView: View {
         let showsReviewDot = (tab == .task && model.taskBoardPresentation.reviewCount > 0)
 
         return Button {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+            withAnimation(KotoMotion.spring(reduceMotion: reduceMotion)) {
                 model.selectedTab = tab
             }
         } label: {
