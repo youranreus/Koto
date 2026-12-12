@@ -425,6 +425,8 @@ public struct WorktreeDirtyConflict: Sendable, Equatable {
 
 public enum TransientNotice: Sendable, Equatable {
     case alreadyResolvedOnAnotherDevice(requestId: String)
+    case dispatchProposalExpired(proposalId: String)
+    case dispatchProposalCancelled(proposalId: String)
     case resyncedDirectory(reason: KotoResyncReason)
     case protocolIncompatible(KotoError)
     case resyncedHubDirectory(reason: KotoResyncReason)
@@ -435,6 +437,10 @@ public enum TransientNotice: Sendable, Equatable {
         switch self {
         case .alreadyResolvedOnAnotherDevice:
             return "已在另一台设备处理"
+        case .dispatchProposalExpired:
+            return "该派发提案已过期"
+        case .dispatchProposalCancelled:
+            return "该派发提案已作废"
         case .resyncedDirectory(let reason):
             return "已从快照重新同步本机目录（\(reason)）"
         case .protocolIncompatible(let error):

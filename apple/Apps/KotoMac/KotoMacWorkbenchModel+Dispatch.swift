@@ -60,7 +60,9 @@ extension KotoMacWorkbenchModel {
 
         let clampedRuntime = KotoStrategyPolicy.clamped(runtimeMode, ceiling: proposal.mindMaxRuntimeMode)
         let normalizedEditedPrompt: String?
-        if let editedPrompt {
+        if proposal.action == .interruptCodingSession {
+            normalizedEditedPrompt = nil
+        } else if let editedPrompt {
             let trimmed = editedPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty && trimmed != proposal.prompt.trimmingCharacters(in: .whitespacesAndNewlines) {
                 normalizedEditedPrompt = editedPrompt
@@ -142,9 +144,21 @@ extension KotoMacWorkbenchModel {
         }
         if store.sessionsById[targetSessionId] != nil {
             selectSession(targetSessionId)
-        } else {
-            mindInlineErrorMessage = "会话（\(targetSessionId)）尚未同步到目录缓存，正在刷新…"
-            store.refreshDirectory(includingSessionId: targetSessionId)
+            return
+        }
+
+        mindInlineErrorMessage = nil
+        showMindFeedback("正在同步目标会话…")
+        Task {
+            await store.refreshDirectoryNow(includingSessionId: targetSessionId)
+            if store.sessionsById[targetSessionId] != nil {
+                mindTransientFeedback = nil
+                mindInlineErrorMessage = nil
+                selectSession(targetSessionId)
+            } else {
+                mindTransientFeedback = nil
+                mindInlineErrorMessage = "未找到目标 Coding Session（\(targetSessionId)），可能已被删除或所属 Machine 离线"
+            }
         }
     }
 
@@ -201,38 +215,45 @@ extension KotoMacWorkbenchModel {
     }
 
     func triggerMachinePanicStop(machineId: String) {
-        guard store.canTriggerOrClearPanic(scope: .machine, machineId: machineId),
-              !inFlightPanicMachineIds.contains(machineId) else { return }
-        inFlightPanicMachineIds.insert(machineId)
-        panicActionErrorMessage = nil
         let machineName = store.machinesById[machineId]?.name ?? machineId
-
-        Task {
-            defer {
-                inFlightPanicMachineIds.remove(machineId)
-                if confirmingPanicMachineId == machineId {
-                    confirmingPanicMachineId = nil
-                }
-            }
-            do {
-                _ = try await store.triggerPanicStop(
-                    scope: .machine,
-                    machineId: machineId,
-                    reason: "client_manual_machine_panic"
-                )
-                showMindFeedback("已对「\(machineName)」触发单机 Panic Stop")
-            } catch {
-                panicActionErrorMessage = "单机 Panic Stop 失败：\(error.localizedDescription)"
-            }
+        performMachinePanicStopMutation(
+            machineId: machineId,
+            successMessage: "已对「\(machineName)」触发单机 Panic Stop",
+            errorPrefix: "单机 Panic Stop 失败"
+        ) {
+            _ = try await self.store.triggerPanicStop(
+                scope: .machine,
+                machineId: machineId,
+                reason: "client_manual_machine_panic"
+            )
         }
     }
 
     func clearMachinePanicStop(machineId: String) {
+        let machineName = store.machinesById[machineId]?.name ?? machineId
+        performMachinePanicStopMutation(
+            machineId: machineId,
+            successMessage: "已解除「\(machineName)」的单机 Panic Stop",
+            errorPrefix: "解除单机 Panic Stop 失败"
+        ) {
+            _ = try await self.store.clearPanicStop(
+                scope: .machine,
+                machineId: machineId,
+                reason: "client_manual_machine_clear"
+            )
+        }
+    }
+
+    private func performMachinePanicStopMutation(
+        machineId: String,
+        successMessage: String,
+        errorPrefix: String,
+        operation: @escaping @MainActor () async throws -> Void
+    ) {
         guard store.canTriggerOrClearPanic(scope: .machine, machineId: machineId),
               !inFlightPanicMachineIds.contains(machineId) else { return }
         inFlightPanicMachineIds.insert(machineId)
         panicActionErrorMessage = nil
-        let machineName = store.machinesById[machineId]?.name ?? machineId
 
         Task {
             defer {
@@ -242,14 +263,10 @@ extension KotoMacWorkbenchModel {
                 }
             }
             do {
-                _ = try await store.clearPanicStop(
-                    scope: .machine,
-                    machineId: machineId,
-                    reason: "client_manual_machine_clear"
-                )
-                showMindFeedback("已解除「\(machineName)」的单机 Panic Stop")
+                try await operation()
+                showMindFeedback(successMessage)
             } catch {
-                panicActionErrorMessage = "解除单机 Panic Stop 失败：\(error.localizedDescription)"
+                panicActionErrorMessage = "\(errorPrefix)：\(error.localizedDescription)"
             }
         }
     }

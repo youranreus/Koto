@@ -163,4 +163,7 @@ import Testing
     #expect(items[0].isPanicLocked == true)
     #expect(items[0].panicReason == "emergency_stop")
     #expect(items[0].pendingDispatchProposalCount == 2)
+    #expect(items[0].localCeilingLabel == KotoDispatchPolicyPresentation.displayLabel(for: .autoDispatch))
+    #expect(items[0].effectiveAuthorizationLabel == KotoDispatchPolicyPresentation.displayLabel(for: .readOnly))
+    #expect(KotoMindMachinePosturePresentation.authorizationLabel(for: .approveRequired) == "需审批 (approve-required)")
 }

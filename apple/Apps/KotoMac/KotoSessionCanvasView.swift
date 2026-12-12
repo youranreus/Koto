@@ -112,8 +112,12 @@ struct KotoSessionCanvasView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: KotoDesignTokens.Spacing.sm) {
                 if let notice = model.store.lastNotice {
-                    transientNoticeToast(notice)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    KotoTransientNoticeToastView(notice: notice) {
+                        if model.store.lastNotice == notice {
+                            model.dismissTransientNotice()
+                        }
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
                 if let toast = model.settledUndoToast {
@@ -587,37 +591,6 @@ struct KotoSessionCanvasView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .kotoFloatingControlGlass(interactive: true)
-    }
-
-    private func transientNoticeToast(_ notice: TransientNotice) -> some View {
-        HStack(spacing: KotoDesignTokens.Spacing.sm) {
-            Image(systemName: "info.circle.fill")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(KotoDesignTokens.accentColor)
-            Text(notice.message)
-                .font(KotoDesignTokens.Typography.caption)
-                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                .lineLimit(1)
-            Button {
-                model.dismissTransientNotice()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-            }
-            .buttonStyle(.plain)
-            .kotoPointerCursor()
-            .help("关闭提示")
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .kotoFloatingControlGlass(interactive: true)
-        .task(id: notice.message) {
-            try? await Task.sleep(for: .seconds(4))
-            if !Task.isCancelled && model.store.lastNotice == notice {
-                model.dismissTransientNotice()
-            }
-        }
     }
 
     // MARK: - Optimistic Launching Session Stream

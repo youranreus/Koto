@@ -121,9 +121,10 @@ extension KotoStore {
     /// Responds to a pending Dispatch Proposal via Hub atomic CAS (First-Response-Wins).
     ///
     /// - Enforces offline read-only gating before sending (`readOnlyDisconnected` / `machineDisconnected`).
-    /// - Never optimistically removes the pending card before Hub confirmation.
-    /// - On `already_resolved`, reconciles the resolved proposal, silently collapses the pending state,
-    ///   emits `TransientNotice.alreadyResolvedOnAnotherDevice`, and returns `nil` without throwing.
+    /// - Never optimistically removes or speculatively mutates the pending card before Hub confirmation (ADR-0008).
+    /// - On `already_resolved`, reconciles the authoritative proposal from Hub, collapses the pending state,
+    ///   emits a status-accurate `TransientNotice` (`.alreadyResolvedOnAnotherDevice`, `.dispatchProposalExpired`,
+    ///   or `.dispatchProposalCancelled`), and returns `nil` without throwing.
     @discardableResult
     public func respondToDispatchProposal(
         proposalId: String,
@@ -159,27 +160,6 @@ extension KotoStore {
                     )
                 )
             }
-            if isDispatchProposalExpired(knownProposal) {
-                let expired = Self.copyDispatchProposal(
-                    knownProposal,
-                    status: .expired,
-                    resolutionReason: "ttl_expired",
-                    updatedAt: ISO8601DateFormatter().string(from: Date())
-                )
-                dispatchProposalsById[proposalId] = expired
-                try? cache?.upsertDispatchProposal(expired)
-                throw KotoCoreError.wire(
-                    KotoError(
-                        code: .alreadyResolved,
-                        message: "审批单已超过 15 分钟有效期并自动失效",
-                        retryable: false,
-                        details: [
-                            "proposalId": .string(proposalId),
-                            "currentStatus": .string("expired"),
-                        ]
-                    )
-                )
-            }
         }
 
         localDispatchProposalActionIds.insert(clientActionId)
@@ -212,8 +192,19 @@ extension KotoStore {
         } catch let error as KotoCoreError {
             localDispatchProposalActionIds.remove(clientActionId)
             if case .wire(let kotoErr) = error, kotoErr.code == .alreadyResolved {
-                await convergeAlreadyResolvedDispatchProposal(proposalId: proposalId, error: kotoErr, via: hub)
-                lastNotice = .alreadyResolvedOnAnotherDevice(requestId: proposalId)
+                let reconciledStatus = await convergeAlreadyResolvedDispatchProposal(
+                    proposalId: proposalId,
+                    error: kotoErr,
+                    via: hub
+                )
+                switch reconciledStatus {
+                case .expired:
+                    lastNotice = .dispatchProposalExpired(proposalId: proposalId)
+                case .cancelled:
+                    lastNotice = .dispatchProposalCancelled(proposalId: proposalId)
+                case .approved, .rejected, .pending, .unknown, nil:
+                    lastNotice = .alreadyResolvedOnAnotherDevice(requestId: proposalId)
+                }
                 return nil
             }
             throw error
@@ -223,27 +214,32 @@ extension KotoStore {
         }
     }
 
+    @discardableResult
     private func convergeAlreadyResolvedDispatchProposal(
         proposalId: String,
         error: KotoError,
         via hub: HubConnectionRouter
-    ) async {
+    ) async -> KotoDispatchProposalStatus? {
         if let fetched = try? await hub.getDispatchProposal(
             KotoDispatchProposalGetParams(proposalId: proposalId)
         ) {
             dispatchProposalsById[fetched.proposal.proposalId] = fetched.proposal
             try? cache?.upsertDispatchProposal(fetched.proposal)
-            return
+            return fetched.proposal.status
         }
 
         // Fallback when get fails: converge local status from error.details so no ghost pending card remains
-        guard let existing = dispatchProposalsById[proposalId] else { return }
-        let statusFromDetails: KotoDispatchProposalStatus
+        let explicitStatusFromDetails: KotoDispatchProposalStatus?
         if let rawStatus = error.details?["currentStatus"], case .string(let statusStr) = rawStatus {
-            statusFromDetails = decodeEnum(KotoDispatchProposalStatus.self, rawValue: statusStr)
+            explicitStatusFromDetails = decodeEnum(KotoDispatchProposalStatus.self, rawValue: statusStr)
         } else {
-            statusFromDetails = .cancelled
+            explicitStatusFromDetails = nil
         }
+
+        guard let existing = dispatchProposalsById[proposalId] else {
+            return explicitStatusFromDetails
+        }
+        let resolvedStatus = explicitStatusFromDetails.flatMap { $0 == .pending ? nil : $0 } ?? .cancelled
         let resolvedAt: String? = {
             if case .string(let v) = error.details?["resolvedAt"] { return v }
             return ISO8601DateFormatter().string(from: Date())
@@ -259,7 +255,7 @@ extension KotoStore {
 
         let converged = Self.copyDispatchProposal(
             existing,
-            status: statusFromDetails == .pending ? .cancelled : statusFromDetails,
+            status: resolvedStatus,
             resolvedAt: resolvedAt,
             resolvedByDeviceId: resolvedByDeviceId,
             resolvedByClientActionId: resolvedByActionId,
@@ -267,6 +263,7 @@ extension KotoStore {
         )
         dispatchProposalsById[proposalId] = converged
         try? cache?.upsertDispatchProposal(converged)
+        return explicitStatusFromDetails
     }
 
     // MARK: - Dual-Routed Policy Tightening RPCs (ADR-0001 / ADR-0005)
@@ -426,20 +423,20 @@ extension KotoStore {
         _ snapshotPending: [KotoDispatchProposal]?,
         pruneNonPending: Bool
     ) {
+        // Hub omits `pendingDispatchProposals` (decoding as `nil`) when there are 0 pending proposals;
+        // always treat `nil` on a fresh snapshot as `[]` so stale locally-cached `.pending` proposals prune cleanly.
+        let incoming = snapshotPending ?? []
         if pruneNonPending {
             dispatchProposalsById.removeAll()
-        } else if snapshotPending != nil {
+        } else {
             for (proposalId, existing) in dispatchProposalsById where existing.status == .pending {
                 dispatchProposalsById.removeValue(forKey: proposalId)
             }
         }
-        let incoming = snapshotPending ?? []
         for proposal in incoming {
             dispatchProposalsById[proposal.proposalId] = proposal
         }
-        if pruneNonPending || snapshotPending != nil {
-            try? cache?.replacePendingDispatchProposals(incoming, pruneNonPending: pruneNonPending)
-        }
+        try? cache?.replacePendingDispatchProposals(incoming, pruneNonPending: pruneNonPending)
     }
 
     internal func reduceDispatchProposalHubEvent(

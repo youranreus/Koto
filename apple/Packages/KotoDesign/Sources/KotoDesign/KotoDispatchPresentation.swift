@@ -118,6 +118,13 @@ public enum KotoDispatchPolicyPresentation: Sendable {
         }
     }
 
+    public static func displayLabel(for level: KotoAuthorizationLevel) -> String {
+        if case .unknown(let raw) = level {
+            return raw
+        }
+        return "\(shortLabel(for: level)) (\(rawLabel(for: level)))"
+    }
+
     public static func description(for level: KotoAuthorizationLevel) -> String {
         switch level {
         case .contextOnly: return "仅消费 Hub 索引上下文，禁用在线读取与写派发"

@@ -697,6 +697,36 @@ public final class KotoStore {
         }
     }
 
+    /// Asynchronously fetches fresh local Machine and Hub directory snapshots (when connected)
+    /// so callers can await newly created or cross-machine Coding Sessions before navigating.
+    public func refreshDirectoryNow(includingSessionId: String? = nil) async {
+        await syncLocalMachineIdFromDualRouter()
+
+        if connectionState.isConnected, let router {
+            if let snapshot = try? await router.fetchDirectorySnapshot() {
+                applyDirectorySnapshot(snapshot, markSessionDetailsStale: false)
+            }
+            if let includingSessionId,
+               let session = sessionsById[includingSessionId],
+               isLocalMachine(session.machineId) {
+                try? await syncAndSubscribeSession(includingSessionId, via: router)
+            }
+        } else if router != nil {
+            start()
+        }
+
+        if isHubConnected, let hubRouter {
+            let excludes = await resolvedHubExcludeMachineIds()
+            if let snapshot = try? await hubRouter.fetchHubDirectorySnapshot(
+                excludeMachineIds: excludes.isEmpty ? nil : excludes
+            ) {
+                applyHubDirectorySnapshot(snapshot, markRemoteSessionDetailsStale: false)
+            }
+        } else if hubRouter != nil {
+            startHubIfConfigured()
+        }
+    }
+
     public func flushPendingEphemerals() {
         ephemeralBatcher?.flushNow()
     }

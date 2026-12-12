@@ -665,4 +665,166 @@ struct PanicStopStoreTests {
         #expect(store.isMachinePanicLocked(remoteMachineId) == false)
         #expect(store.machinesById[remoteMachineId]?.panicLocked == false)
     }
+
+    @Test func perMachineClearUnderActiveGlobalPanicKeepsMachineLockedCleanly() async throws {
+        let remoteMachineId = "mac-remote"
+        let hubCredential = HubCredential(
+            hubId: "hub-global-panic-test",
+            deviceId: "client-mac-1",
+            role: .client,
+            credential: "hub-token",
+            hubUrl: "https://hub.example.com",
+            wsUrl: "wss://hub.example.com/ws",
+            epochId: "hub-epoch-1",
+            enrolledAt: "2026-12-12T05:00:00.000Z"
+        )
+        let credStore = InMemoryHubCredentialStore(initialCredential: hubCredential)
+        let hubDialer = MockLoopbackDialer { _, _, _ in
+            MockLoopbackConnection { frame, conn in
+                switch frame {
+                case .hello:
+                    conn.pushServerFrame(.helloAck(KotoHelloAckFrame(
+                        protocolVersion: KotoProtocolMetadata.protocolVersion,
+                        role: .hub,
+                        capabilities: ["stream-mux", "hub-events"],
+                        epochId: "hub-epoch-1"
+                    )))
+                case .sub(let sub):
+                    let ack = KotoHubSubscribeAckResult(
+                        status: "subscribed",
+                        mode: .upToDate,
+                        epochId: "hub-epoch-1",
+                        hubSeq: 10
+                    )
+                    if let obj = try? KotoJSONCodec.encodeToObject(ack) {
+                        conn.pushServerFrame(.res(KotoResFrame(id: sub.id, ok: true, result: .object(obj))))
+                    }
+                case .req(let req):
+                    switch req.method {
+                    case "hub.directory.snapshot":
+                        let snap = KotoHubDirectorySnapshot(
+                            epochId: "hub-epoch-1",
+                            hubSeq: 10,
+                            hub: Self.makeHubState(hubSeq: 10, panicActive: true),
+                            machines: [Self.makeMachine(id: remoteMachineId, name: "Remote Mac", panicLocked: true)],
+                            projects: [],
+                            globalPanic: KotoPanicLockState(
+                                active: true,
+                                scope: .global,
+                                reason: "global_lock_active",
+                                source: .hubRpc,
+                                triggeredAt: "2026-12-12T05:00:00.000Z"
+                            ),
+                            machinePanics: [
+                                KotoPanicLockState(
+                                    active: true,
+                                    scope: .machine,
+                                    machineId: remoteMachineId,
+                                    reason: "machine_lock",
+                                    source: .hubRpc,
+                                    triggeredAt: "2026-12-12T05:01:00.000Z"
+                                )
+                            ],
+                            generatedAt: "2026-12-12T05:02:00.000Z"
+                        )
+                        if let obj = try? KotoJSONCodec.encodeToObject(snap) {
+                            conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: .object(obj))))
+                        }
+                    case "panic.clear":
+                        // Hub clears only the per-machine lock while Global Panic stays active,
+                        // returning `locked: true` in `machineResults` and `machine: nil` (or still `panicLocked: true`).
+                        let res = KotoPanicClearResult(
+                            panic: KotoPanicLockState(
+                                active: false,
+                                scope: .machine,
+                                machineId: remoteMachineId,
+                                reason: "machine_clear_under_global",
+                                source: .hubRpc,
+                                clearedAt: "2026-12-12T05:03:00.000Z",
+                                clearedBy: "client-mac-1"
+                            ),
+                            machineResults: [
+                                KotoPanicMachineInterruptionSummary(
+                                    machineId: remoteMachineId,
+                                    reachable: true,
+                                    locked: true,
+                                    interruptedSessionIds: []
+                                )
+                            ],
+                            machine: nil,
+                            epochId: "hub-epoch-1",
+                            seq: 11
+                        )
+                        if let obj = try? KotoJSONCodec.encodeToObject(res) {
+                            conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: .object(obj))))
+                        }
+                    default:
+                        conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: .object([:]))))
+                    }
+                default:
+                    break
+                }
+            }
+        }
+
+        let hubRouter = HubConnectionRouter(
+            credentialStore: credStore,
+            dialer: hubDialer,
+            configuration: HubConnectionRouterConfiguration(
+                backoffPolicy: ReconnectBackoffPolicy(initialDelay: .milliseconds(10), maxDelay: .milliseconds(20), jitterRatio: 0)
+            )
+        )
+        let store = KotoStore(hubRouter: hubRouter)
+        store.start()
+        defer { Task { await store.stop() } }
+
+        let connected = await waitUntilMain {
+            store.isHubConnected && store.isGlobalPanicActive && store.machinesById[remoteMachineId]?.panicLocked == true
+        }
+        #expect(connected)
+
+        // 1. Per-machine clear RPC under active Global Panic removes per-machine lock
+        //    but MUST keep `machinesById[remoteMachineId].panicLocked == true` and `isMachinePanicLocked == true`!
+        _ = try await store.clearPanicStop(scope: .machine, machineId: remoteMachineId, reason: "try_machine_clear")
+        #expect(store.isGlobalPanicActive == true)
+        #expect(store.machinePanicsById[remoteMachineId] == nil)
+        #expect(store.machinesById[remoteMachineId]?.panicLocked == true)
+        #expect(store.isMachinePanicLocked(remoteMachineId) == true)
+
+        // 2. Same invariant when `panic.cleared` Hub event arrives for that machine while Global Panic is active
+        let machineClearedEvent = KotoPanicClearedPayload(
+            panic: KotoPanicLockState(
+                active: false,
+                scope: .machine,
+                machineId: remoteMachineId,
+                reason: "machine_clear_under_global",
+                source: .hubRpc,
+                clearedAt: "2026-12-12T05:03:00.000Z",
+                clearedBy: "client-mac-1"
+            ),
+            machineResults: [
+                KotoPanicMachineInterruptionSummary(
+                    machineId: remoteMachineId,
+                    reachable: true,
+                    locked: true,
+                    interruptedSessionIds: []
+                )
+            ],
+            machine: nil,
+            timestamp: "2026-12-12T05:03:00.000Z"
+        )
+        store.applyHubEvent(
+            KotoEventFrame(
+                channel: "events",
+                event: "panic.cleared",
+                seq: 11,
+                epochId: "hub-epoch-1",
+                timestamp: "2026-12-12T05:03:00.000Z",
+                payload: try KotoJSONCodec.encodeToObject(machineClearedEvent)
+            )
+        )
+        #expect(store.isGlobalPanicActive == true)
+        #expect(store.machinesById[remoteMachineId]?.panicLocked == true)
+        #expect(store.isMachinePanicLocked(remoteMachineId) == true)
+    }
 }

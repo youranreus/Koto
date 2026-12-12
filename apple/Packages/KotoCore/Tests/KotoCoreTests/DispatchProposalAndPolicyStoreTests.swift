@@ -963,4 +963,260 @@ struct DispatchProposalAndPolicyStoreTests {
             #expect(error.kotoError?.code == .machineDisconnected)
         }
     }
+
+    @Test func snapshotWithNilPendingDispatchProposalsPrunesStaleCachedPendingProposalsInMemoryAndGRDB() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("koto-dispatch-nil-prune-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let dbPath = tempDir.appendingPathComponent("cache.sqlite").path
+
+        let cache = try KotoCacheDatabase(path: dbPath)
+        let store = KotoStore(cache: cache)
+        let remoteMachine = Self.makeMachine(id: "mac-remote", name: "Remote Mac")
+
+        let stalePending = Self.makeProposal(id: "prop-stale-pending", status: .pending)
+        let historicalApproved = Self.makeProposal(
+            id: "prop-historical-approved",
+            status: .approved,
+            dispatchedSessionId: "sess-hist-1"
+        )
+        store.applyDispatchProposalsList([stalePending, historicalApproved], replaceAll: true)
+        #expect(store.pendingDispatchProposalCount == 1)
+        #expect(store.dispatchProposalsById["prop-stale-pending"]?.status == .pending)
+        #expect(store.dispatchProposalsById["prop-historical-approved"]?.status == .approved)
+
+        // Hub omits `pendingDispatchProposals` (decoding as `nil`) when there are 0 pending proposals.
+        store.applyHubDirectorySnapshot(
+            KotoHubDirectorySnapshot(
+                epochId: "hub-epoch-1",
+                hubSeq: 20,
+                hub: Self.makeHubState(hubSeq: 20),
+                machines: [remoteMachine],
+                projects: [],
+                pendingDispatchProposals: nil,
+                generatedAt: "2026-12-12T06:30:00.000Z"
+            ),
+            markRemoteSessionDetailsStale: false
+        )
+
+        #expect(store.pendingDispatchProposalCount == 0)
+        #expect(store.dispatchProposalsById["prop-stale-pending"] == nil)
+        #expect(store.dispatchProposalsById["prop-historical-approved"]?.status == .approved)
+
+        // Verify GRDB cache also pruned the stale `.pending` proposal while preserving historical record
+        let rehydrated = KotoStore(cache: try KotoCacheDatabase(path: dbPath))
+        #expect(rehydrated.pendingDispatchProposalCount == 0)
+        #expect(rehydrated.dispatchProposalsById["prop-stale-pending"] == nil)
+        #expect(rehydrated.dispatchProposalsById["prop-historical-approved"]?.status == .approved)
+    }
+
+    @Test func delegatesLocalPastTTLToHubCASAndDistinguishesAlreadyResolvedNoticesByStatus() async throws {
+        final class HubCaseDriver: @unchecked Sendable {
+            private let lock = NSLock()
+            var respondCalledForIds: [String] = []
+            var nextStatusByProposalId: [String: KotoDispatchProposalStatus] = [:]
+            var includeNewSessionInSnapshot = false
+
+            func recordRespond(_ id: String) {
+                lock.withLock { respondCalledForIds.append(id) }
+            }
+            func status(for id: String) -> KotoDispatchProposalStatus {
+                lock.withLock { nextStatusByProposalId[id] ?? .approved }
+            }
+            func setStatus(_ status: KotoDispatchProposalStatus, for id: String) {
+                lock.withLock { nextStatusByProposalId[id] = status }
+            }
+            func setIncludeNewSession(_ value: Bool) {
+                lock.withLock { includeNewSessionInSnapshot = value }
+            }
+            func shouldIncludeNewSession() -> Bool {
+                lock.withLock { includeNewSessionInSnapshot }
+            }
+        }
+
+        let driver = HubCaseDriver()
+        driver.setStatus(.expired, for: "prop-past-ttl")
+        driver.setStatus(.cancelled, for: "prop-cancelled")
+        driver.setStatus(.rejected, for: "prop-rejected-elsewhere")
+
+        let remoteOnline = Self.makeMachine(id: "mac-remote", name: "Remote Mac", status: .online)
+        let pPastTTL = Self.makeProposal(
+            id: "prop-past-ttl",
+            targetMachineId: "mac-remote",
+            expiresAt: "2020-01-01T00:00:00.000Z"
+        )
+        let pCancelled = Self.makeProposal(
+            id: "prop-cancelled",
+            targetMachineId: "mac-remote"
+        )
+        let pRejectedElsewhere = Self.makeProposal(
+            id: "prop-rejected-elsewhere",
+            targetMachineId: "mac-remote"
+        )
+        let newlySyncedSession = Self.makeSession(
+            id: "sess-newly-synced",
+            machineId: "mac-remote",
+            projectId: "proj-remote"
+        )
+
+        let hubCredential = HubCredential(
+            hubId: "hub-notice-test",
+            deviceId: "client-mac-1",
+            role: .client,
+            credential: "hub-token",
+            hubUrl: "https://hub.example.com",
+            wsUrl: "wss://hub.example.com/ws",
+            epochId: "hub-epoch-1",
+            enrolledAt: "2026-12-12T05:00:00.000Z"
+        )
+        let credStore = InMemoryHubCredentialStore(initialCredential: hubCredential)
+        let hubDialer = MockLoopbackDialer { _, _, _ in
+            MockLoopbackConnection { frame, conn in
+                switch frame {
+                case .hello:
+                    conn.pushServerFrame(.helloAck(KotoHelloAckFrame(
+                        protocolVersion: KotoProtocolMetadata.protocolVersion,
+                        role: .hub,
+                        capabilities: ["stream-mux", "hub-events", "dispatch-proposals"],
+                        epochId: "hub-epoch-1"
+                    )))
+                case .sub(let sub):
+                    let ack = KotoHubSubscribeAckResult(
+                        status: "subscribed",
+                        mode: .upToDate,
+                        epochId: "hub-epoch-1",
+                        hubSeq: 5
+                    )
+                    if let obj = try? KotoJSONCodec.encodeToObject(ack) {
+                        conn.pushServerFrame(.res(KotoResFrame(id: sub.id, ok: true, result: .object(obj))))
+                    }
+                case .req(let req):
+                    switch req.method {
+                    case "hub.directory.snapshot":
+                        let snap = KotoHubDirectorySnapshot(
+                            epochId: "hub-epoch-1",
+                            hubSeq: driver.shouldIncludeNewSession() ? 6 : 5,
+                            hub: Self.makeHubState(hubSeq: driver.shouldIncludeNewSession() ? 6 : 5),
+                            machines: [remoteOnline],
+                            projects: [],
+                            sessions: driver.shouldIncludeNewSession() ? [newlySyncedSession] : [],
+                            pendingDispatchProposals: [pPastTTL, pCancelled, pRejectedElsewhere],
+                            generatedAt: "2026-12-12T06:00:00.000Z"
+                        )
+                        if let obj = try? KotoJSONCodec.encodeToObject(snap) {
+                            conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: .object(obj))))
+                        }
+                    case "dispatch.proposal.list":
+                        let listRes = KotoDispatchProposalListResult(
+                            proposals: [pPastTTL, pCancelled, pRejectedElsewhere],
+                            pendingCount: 3,
+                            totalCount: 3,
+                            epochId: "hub-epoch-1",
+                            hubSeq: 5
+                        )
+                        if let obj = try? KotoJSONCodec.encodeToObject(listRes) {
+                            conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: .object(obj))))
+                        }
+                    case "dispatch.proposal.respond":
+                        let pid: String
+                        if case .string(let v) = req.params?["proposalId"] { pid = v } else { pid = "" }
+                        driver.recordRespond(pid)
+                        let authoritativeStatus = driver.status(for: pid)
+                        let rawStatus: String
+                        switch authoritativeStatus {
+                        case .expired: rawStatus = "expired"
+                        case .cancelled: rawStatus = "cancelled"
+                        case .rejected: rawStatus = "rejected"
+                        case .approved: rawStatus = "approved"
+                        case .pending: rawStatus = "pending"
+                        case .unknown(let r): rawStatus = r
+                        }
+                        conn.pushServerFrame(.res(KotoResFrame(
+                            id: req.id,
+                            ok: false,
+                            error: KotoError(
+                                code: .alreadyResolved,
+                                message: "Dispatch Proposal \"\(pid)\" is already \(rawStatus)",
+                                retryable: false,
+                                details: [
+                                    "proposalId": .string(pid),
+                                    "currentStatus": .string(rawStatus),
+                                ]
+                            )
+                        )))
+                    case "dispatch.proposal.get":
+                        let pid: String
+                        if case .string(let v) = req.params?["proposalId"] { pid = v } else { pid = "" }
+                        let authoritativeStatus = driver.status(for: pid)
+                        let resolved = Self.makeProposal(
+                            id: pid,
+                            status: authoritativeStatus,
+                            resolvedByClientActionId: "hub-authoritative"
+                        )
+                        let getRes = KotoDispatchProposalGetResult(
+                            proposal: resolved,
+                            targetMachineStatus: .online,
+                            epochId: "hub-epoch-1",
+                            hubSeq: 6
+                        )
+                        if let obj = try? KotoJSONCodec.encodeToObject(getRes) {
+                            conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: .object(obj))))
+                        }
+                    default:
+                        conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: .object([:]))))
+                    }
+                default:
+                    break
+                }
+            }
+        }
+
+        let hubRouter = HubConnectionRouter(
+            credentialStore: credStore,
+            dialer: hubDialer,
+            configuration: HubConnectionRouterConfiguration(
+                backoffPolicy: ReconnectBackoffPolicy(initialDelay: .milliseconds(10), maxDelay: .milliseconds(20), jitterRatio: 0)
+            )
+        )
+        let store = KotoStore(hubRouter: hubRouter)
+        store.start()
+        defer { Task { await store.stop() } }
+
+        let ready = await waitUntilMain {
+            store.isHubConnected && store.pendingDispatchProposalCount == 3
+        }
+        #expect(ready)
+
+        // 1. Local past-TTL proposal MUST NOT mutate store speculatively — it delegates to Hub CAS
+        //    and reconciles `.expired` authoritatively from Hub with distinct expired notice!
+        #expect(store.isDispatchProposalExpired(pPastTTL) == true)
+        #expect(store.dispatchProposalsById["prop-past-ttl"]?.status == .pending)
+        let expiredRes = try await store.respondToDispatchProposal(proposalId: "prop-past-ttl", decision: .approve)
+        #expect(expiredRes == nil)
+        #expect(driver.respondCalledForIds.contains("prop-past-ttl"))
+        #expect(store.dispatchProposalsById["prop-past-ttl"]?.status == .expired)
+        #expect(store.lastNotice == .dispatchProposalExpired(proposalId: "prop-past-ttl"))
+        #expect(store.lastNotice?.message == "该派发提案已过期")
+
+        // 2. Cancelled proposal on already_resolved -> distinct cancelled notice
+        let cancelledRes = try await store.respondToDispatchProposal(proposalId: "prop-cancelled", decision: .approve)
+        #expect(cancelledRes == nil)
+        #expect(store.dispatchProposalsById["prop-cancelled"]?.status == .cancelled)
+        #expect(store.lastNotice == .dispatchProposalCancelled(proposalId: "prop-cancelled"))
+        #expect(store.lastNotice?.message == "该派发提案已作废")
+
+        // 3. Rejected on another device -> alreadyResolvedOnAnotherDevice notice
+        let rejectedRes = try await store.respondToDispatchProposal(proposalId: "prop-rejected-elsewhere", decision: .approve)
+        #expect(rejectedRes == nil)
+        #expect(store.dispatchProposalsById["prop-rejected-elsewhere"]?.status == .rejected)
+        #expect(store.lastNotice == .alreadyResolvedOnAnotherDevice(requestId: "prop-rejected-elsewhere"))
+        #expect(store.lastNotice?.message == "已在另一台设备处理")
+
+        // 4. refreshDirectoryNow awaits fresh Hub directory snapshot so newly dispatched sessions appear
+        #expect(store.sessionsById["sess-newly-synced"] == nil)
+        driver.setIncludeNewSession(true)
+        await store.refreshDirectoryNow(includingSessionId: "sess-newly-synced")
+        #expect(store.sessionsById["sess-newly-synced"]?.sessionId == "sess-newly-synced")
+    }
 }

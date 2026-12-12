@@ -1153,11 +1153,11 @@ struct KotoSettingsModalView: View {
                             } label: {
                                 if level == effectiveAuth {
                                     Label(
-                                        "\(KotoDispatchPolicyPresentation.shortLabel(for: level)) (\(KotoDispatchPolicyPresentation.rawLabel(for: level)))",
+                                        KotoDispatchPolicyPresentation.displayLabel(for: level),
                                         systemImage: "checkmark"
                                     )
                                 } else {
-                                    Text("\(KotoDispatchPolicyPresentation.shortLabel(for: level)) (\(KotoDispatchPolicyPresentation.rawLabel(for: level)))")
+                                    Text(KotoDispatchPolicyPresentation.displayLabel(for: level))
                                 }
                             }
                         }

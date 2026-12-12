@@ -318,7 +318,7 @@ public final class KotoCacheDatabase: Sendable {
                 kanbanBoard = try? decoder.decode(KotoKanbanBoardSnapshot.self, from: data)
             }
 
-            // Dispatch Proposals (Hub-owned cross-machine authorization tickets)
+            // Hub-owned cross-machine Dispatch Proposals
             let proposalRows = try Row.fetchAll(db, sql: "SELECT payloadJson FROM cached_dispatch_proposals ORDER BY createdAt DESC")
             let dispatchProposals: [KotoDispatchProposal] = proposalRows.compactMap { row in
                 guard let data: Data = row["payloadJson"] else { return nil }

@@ -248,6 +248,9 @@ struct KotoMindDrawerView: View {
                     }
 
                     if model.isConfirmingGlobalPanicClear {
+                        sectionDivider
+                            .padding(.vertical, 2)
+
                         VStack(alignment: .leading, spacing: 6) {
                             Text("确认环境已核查安全并解除全局锁定？（如单台 Machine 存在独立本机熔断锁，仍需在对应 Machine 单独解除）")
                                 .font(.system(size: 11))
@@ -279,15 +282,6 @@ struct KotoMindDrawerView: View {
                                 .kotoPointerCursor()
                             }
                         }
-                        .padding(8)
-                        .background(
-                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                                .fill(KotoDesignTokens.Colors.canvasBackground)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                                .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
-                        )
                     } else {
                         Button {
                             model.isConfirmingGlobalPanicClear = true
@@ -995,11 +989,14 @@ struct KotoMindDrawerView: View {
 
     private func machinePostureRow(_ item: KotoMindMachinePostureItem) -> some View {
         let isHighlighted = model.highlightedMachineIdInDrawer == item.machineId
+        let isGlobalPanicActive = model.store.isGlobalPanicActive
         let isMachineIndividuallyLocked = (model.store.machinePanicsById[item.machineId]?.active == true)
-            || (model.store.machinesById[item.machineId]?.panicLocked == true)
-        let isConfirmingPanic = model.confirmingPanicMachineId == item.machineId
+            || (!isGlobalPanicActive && model.store.machinesById[item.machineId]?.panicLocked == true)
+        let isConfirmingPanic = !isGlobalPanicActive && model.confirmingPanicMachineId == item.machineId
         let isPanicBusy = model.inFlightPanicMachineIds.contains(item.machineId)
-        let canToggleMachinePanic = model.store.canTriggerOrClearPanic(scope: .machine, machineId: item.machineId) && !isPanicBusy
+        let canToggleMachinePanic = !isGlobalPanicActive
+            && model.store.canTriggerOrClearPanic(scope: .machine, machineId: item.machineId)
+            && !isPanicBusy
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
@@ -1074,8 +1071,30 @@ struct KotoMindDrawerView: View {
             }
             .font(.system(size: 11))
 
-            // Per-Machine Panic Stop / Unlock two-step confirmation control
-            if isConfirmingPanic {
+            if isGlobalPanicActive {
+                sectionDivider
+
+                HStack(spacing: 6) {
+                    Image(systemName: "lock.shield.fill")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                    Text("受全局熔断锁定（请在概览解除全局熔断）")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button("前往概览") {
+                        model.selectMindDrawerTab(.overview)
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(KotoDesignTokens.accentColor)
+                    .kotoPointerCursor()
+                }
+            } else if isConfirmingPanic {
+                // Flat inline confirmation separated by 0.5pt hairline divider (no nested card)
+                sectionDivider
+
                 VStack(alignment: .leading, spacing: 6) {
                     Text(
                         isMachineIndividuallyLocked
@@ -1115,11 +1134,6 @@ struct KotoMindDrawerView: View {
                         .kotoPointerCursor()
                     }
                 }
-                .padding(8)
-                .background(
-                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                        .fill(KotoDesignTokens.Colors.statusDanger.opacity(0.06))
-                )
             }
 
             // Active Coding Session counts + quick @ / Pin / Panic actions
@@ -1146,7 +1160,7 @@ struct KotoMindDrawerView: View {
 
                 Spacer(minLength: 0)
 
-                if !isConfirmingPanic {
+                if !isGlobalPanicActive && !isConfirmingPanic {
                     Button(isMachineIndividuallyLocked ? "解除熔断" : "单机熔断") {
                         model.confirmingPanicMachineId = item.machineId
                         model.panicActionErrorMessage = nil

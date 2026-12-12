@@ -75,36 +75,13 @@ struct KotoDispatchProposalCardView: View {
     }
 
     var body: some View {
-        if proposal.status == .pending {
-            TimelineView(.periodic(from: .now, by: 1.0)) { context in
-                let countdown = KotoDispatchProposalPresentation.ttlCountdown(
-                    expiresAt: proposal.expiresAt,
-                    now: context.date
-                )
-                cardContainer(countdown: countdown)
-            }
-        } else {
-            cardContainer(countdown: nil)
-        }
-    }
-
-    private func cardContainer(countdown: KotoDispatchProposalCountdown?) -> some View {
         let statusInfo = KotoDispatchProposalPresentation.statusPresentation(for: proposal.status)
         let isPending = proposal.status == .pending
-        let isExpiredNow = countdown?.isExpired ?? (proposal.status == .expired)
-        let blockReason: String? = isPending
-            ? KotoDispatchProposalPresentation.approvalBlockReason(
-                isHubConnected: isHubConnected,
-                isTargetMachineOnline: isTargetMachineOnline,
-                isTargetMachinePanicLocked: isTargetMachinePanicLocked,
-                isExpired: isExpiredNow
-            )
-            : nil
-        let canApprove = isPending && blockReason == nil && !isSubmitting
-        let canReject = isPending && isHubConnected && !isExpiredNow && !isSubmitting
+        let isInterruptAction = proposal.action == .interruptCodingSession
+        let areEditingControlsDisabled = !isHubConnected || isSubmitting
 
-        return VStack(alignment: .leading, spacing: 11) {
-            headerRow(statusInfo: statusInfo, countdown: countdown)
+        VStack(alignment: .leading, spacing: 11) {
+            headerRow(statusInfo: statusInfo, isPending: isPending)
 
             metadataSection
 
@@ -115,25 +92,67 @@ struct KotoDispatchProposalCardView: View {
             }
 
             if isPending {
-                pendingPromptEditor(isDisabled: !isHubConnected || isExpiredNow || isSubmitting)
-
-                if proposal.action != .interruptCodingSession {
-                    strategySelectionRow(isDisabled: !isHubConnected || isExpiredNow || isSubmitting)
+                if isInterruptAction {
+                    interruptSummarySection
+                } else {
+                    pendingPromptEditor(isDisabled: areEditingControlsDisabled)
+                    strategySelectionRow(isDisabled: areEditingControlsDisabled)
                 }
             } else {
                 resolvedSummarySection
             }
 
-            if let errorMessage, !errorMessage.isEmpty {
-                HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
-                    Text(errorMessage)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
-                        .fixedSize(horizontal: false, vertical: true)
+            if isPending {
+                // Narrowly scope 1s TimelineView updates to expiry gating & action buttons
+                // so TextEditor focus/typing and strategy Menu stay undisturbed.
+                TimelineView(.periodic(from: .now, by: 1.0)) { context in
+                    let isExpiredNow = KotoDispatchProposalPresentation.ttlCountdown(
+                        expiresAt: proposal.expiresAt,
+                        now: context.date
+                    ).isExpired
+                    pendingStatusAndFooter(isExpiredNow: isExpiredNow)
                 }
+            } else {
+                if let errorMessage, !errorMessage.isEmpty {
+                    errorBanner(errorMessage)
+                }
+                footerActionRow(
+                    isPending: false,
+                    canApprove: false,
+                    canReject: false
+                )
+            }
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
+                .fill(KotoDesignTokens.Colors.surfaceElevated)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
+                .strokeBorder(
+                    isPending
+                        ? KotoDesignTokens.Colors.statusAttention.opacity(0.45)
+                        : KotoDesignTokens.Colors.borderSubtle,
+                    lineWidth: isPending ? 1.0 : 0.5
+                )
+        )
+    }
+
+    @ViewBuilder
+    private func pendingStatusAndFooter(isExpiredNow: Bool) -> some View {
+        let blockReason = KotoDispatchProposalPresentation.approvalBlockReason(
+            isHubConnected: isHubConnected,
+            isTargetMachineOnline: isTargetMachineOnline,
+            isTargetMachinePanicLocked: isTargetMachinePanicLocked,
+            isExpired: isExpiredNow
+        )
+        let canApprove = blockReason == nil && !isSubmitting
+        let canReject = isHubConnected && !isExpiredNow && !isSubmitting
+
+        VStack(alignment: .leading, spacing: 11) {
+            if let errorMessage, !errorMessage.isEmpty {
+                errorBanner(errorMessage)
             } else if let blockReason {
                 HStack(spacing: 6) {
                     Image(systemName: isTargetMachinePanicLocked ? "lock.shield.fill" : "wifi.slash")
@@ -155,32 +174,30 @@ struct KotoDispatchProposalCardView: View {
             }
 
             footerActionRow(
-                isPending: isPending,
+                isPending: true,
                 canApprove: canApprove,
                 canReject: canReject
             )
         }
-        .padding(14)
-        .background(
-            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
-                .fill(KotoDesignTokens.Colors.surfaceElevated)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
-                .strokeBorder(
-                    isPending
-                        ? KotoDesignTokens.Colors.statusAttention.opacity(0.45)
-                        : KotoDesignTokens.Colors.borderSubtle,
-                    lineWidth: isPending ? 1.0 : 0.5
-                )
-        )
+    }
+
+    private func errorBanner(_ message: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+            Text(message)
+                .font(.system(size: 11.5))
+                .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     // MARK: - Header
 
     private func headerRow(
         statusInfo: (label: String, tint: Color),
-        countdown: KotoDispatchProposalCountdown?
+        isPending: Bool
     ) -> some View {
         HStack(alignment: .center, spacing: 8) {
             Image(systemName: KotoDispatchProposalPresentation.actionSymbol(for: proposal.action))
@@ -209,29 +226,14 @@ struct KotoDispatchProposalCardView: View {
 
             Spacer(minLength: 8)
 
-            if let countdown {
-                HStack(spacing: 4) {
-                    Image(systemName: "clock")
-                        .font(.system(size: 10, weight: .semibold))
-                    Text(countdown.text)
-                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+            if isPending {
+                TimelineView(.periodic(from: .now, by: 1.0)) { context in
+                    let countdown = KotoDispatchProposalPresentation.ttlCountdown(
+                        expiresAt: proposal.expiresAt,
+                        now: context.date
+                    )
+                    countdownBadge(countdown)
                 }
-                .foregroundStyle(
-                    countdown.isExpired || countdown.isUrgent
-                        ? KotoDesignTokens.Colors.statusDanger
-                        : KotoDesignTokens.Colors.statusAttention
-                )
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(
-                    Capsule()
-                        .fill(
-                            (countdown.isExpired || countdown.isUrgent
-                                ? KotoDesignTokens.Colors.statusDanger
-                                : KotoDesignTokens.Colors.statusAttention)
-                                .opacity(0.12)
-                        )
-                )
             }
 
             Text(statusInfo.label)
@@ -244,6 +246,31 @@ struct KotoDispatchProposalCardView: View {
                         .fill(statusInfo.tint.opacity(0.14))
                 )
         }
+    }
+
+    private func countdownBadge(_ countdown: KotoDispatchProposalCountdown) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: "clock")
+                .font(.system(size: 10, weight: .semibold))
+            Text(countdown.text)
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+        }
+        .foregroundStyle(
+            countdown.isExpired || countdown.isUrgent
+                ? KotoDesignTokens.Colors.statusDanger
+                : KotoDesignTokens.Colors.statusAttention
+        )
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(
+            Capsule()
+                .fill(
+                    (countdown.isExpired || countdown.isUrgent
+                        ? KotoDesignTokens.Colors.statusDanger
+                        : KotoDesignTokens.Colors.statusAttention)
+                        .opacity(0.12)
+                )
+        )
     }
 
     // MARK: - Target Context Metadata
@@ -342,12 +369,47 @@ struct KotoDispatchProposalCardView: View {
         }
     }
 
+    // MARK: - Read-Only Interrupt Summary (for .interruptCodingSession)
+
+    private var interruptSummarySection: some View {
+        let trimmedPrompt = proposal.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedReason = proposal.reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let showsPromptSummary = !trimmedPrompt.isEmpty && trimmedPrompt != trimmedReason
+
+        return VStack(alignment: .leading, spacing: 5) {
+            Text("中断目标与说明（只读）")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+
+            if let targetSessionId = proposal.targetSessionId, !targetSessionId.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "stop.circle")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                    Text("目标 Coding Session：\(targetSessionId)")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                        .textSelection(.enabled)
+                }
+            }
+
+            if showsPromptSummary {
+                Text(trimmedPrompt)
+                    .font(KotoDesignTokens.Typography.bodyCompact)
+                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
     // MARK: - Editable Prompt (Pre-Approval Fine-Tuning)
 
     private func pendingPromptEditor(isDisabled: Bool) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
-                Text(proposal.action == .interruptCodingSession ? "中断附言 / 原因" : "派发指令全文（批准前可直接微调）")
+                Text("派发指令全文（批准前可直接微调）")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
 
@@ -540,8 +602,13 @@ struct KotoDispatchProposalCardView: View {
     ) -> some View {
         HStack(spacing: 8) {
             if isPending {
+                let isInterrupt = proposal.action == .interruptCodingSession
                 Button {
-                    onApprove(editedPrompt, selectedRuntimeMode, selectedInteractionMode)
+                    onApprove(
+                        isInterrupt ? nil : editedPrompt,
+                        selectedRuntimeMode,
+                        selectedInteractionMode
+                    )
                 } label: {
                     HStack(spacing: 6) {
                         if isSubmitting {
@@ -549,10 +616,10 @@ struct KotoDispatchProposalCardView: View {
                                 .controlSize(.mini)
                                 .tint(.white)
                         } else {
-                            Image(systemName: "checkmark.shield.fill")
+                            Image(systemName: isInterrupt ? "stop.circle.fill" : "checkmark.shield.fill")
                                 .font(.system(size: 11.5, weight: .semibold))
                         }
-                        Text(isSubmitting ? "正在派发…" : "批准并派发")
+                        Text(isSubmitting ? "正在处理…" : (isInterrupt ? "批准并中断" : "批准并派发"))
                             .font(.system(size: 12, weight: .semibold))
                     }
                     .foregroundStyle(.white)

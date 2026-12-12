@@ -1320,13 +1320,7 @@ public struct KotoMindMachinePostureItem: Sendable, Equatable, Identifiable {
 
 public enum KotoMindMachinePosturePresentation: Sendable {
     public static func authorizationLabel(for level: KotoAuthorizationLevel) -> String {
-        switch level {
-        case .contextOnly: return "仅上下文 (context-only)"
-        case .readOnly: return "只读 (read-only)"
-        case .approveRequired: return "需审批 (approve-required)"
-        case .autoDispatch: return "自动派发 (auto-dispatch)"
-        case .unknown(let raw): return raw
-        }
+        KotoDispatchPolicyPresentation.displayLabel(for: level)
     }
 
     public static func build(

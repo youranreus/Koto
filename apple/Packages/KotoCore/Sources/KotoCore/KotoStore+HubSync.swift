@@ -422,21 +422,43 @@ extension KotoStore {
             KotoPanicClearParams(scope: scope, machineId: machineId, reason: reason),
             clientActionId: clientActionId
         )
-        if result.panic.scope == .global {
-            applyGlobalPanicState(result.panic)
-            for summary in result.machineResults where summary.machineId != localId && !summary.locked {
+        applyHubPanicCleared(
+            panic: result.panic,
+            machineResults: result.machineResults,
+            updatedMachine: result.machine,
+            localId: localId
+        )
+        return result
+    }
+
+    private func applyHubPanicCleared(
+        panic: KotoPanicLockState,
+        machineResults: [KotoPanicMachineInterruptionSummary]?,
+        updatedMachine: KotoMachineState?,
+        localId: String?
+    ) {
+        if panic.scope == .global {
+            applyGlobalPanicState(panic)
+            for summary in machineResults ?? [] where summary.machineId != localId && !summary.locked {
                 machinePanicsById.removeValue(forKey: summary.machineId)
                 clearMachinePanicLockedFlagIfPresent(summary.machineId)
             }
-        } else if let targetId = result.panic.machineId, targetId != localId {
-            machinePanicsById.removeValue(forKey: targetId)
-            clearMachinePanicLockedFlagIfPresent(targetId)
+        } else if let targetId = panic.machineId, targetId != localId {
+            if !panic.active {
+                machinePanicsById.removeValue(forKey: targetId)
+            }
+            let targetSummary = machineResults?.first { $0.machineId == targetId }
+            let remainsLocked = (targetSummary?.locked == true)
+                || isGlobalPanicActive
+                || (updatedMachine?.panicLocked == true)
+            if !remainsLocked {
+                clearMachinePanicLockedFlagIfPresent(targetId)
+            }
         }
-        if let updatedMachine = result.machine, updatedMachine.machineId != localId {
+        if let updatedMachine, updatedMachine.machineId != localId {
             machinesById[updatedMachine.machineId] = updatedMachine
             try? cache?.upsertMachine(updatedMachine, isLocal: false)
         }
-        return result
     }
 
     // MARK: - Hub Deterministic Reducers (Strictly Isolated from Local Loopback!)
@@ -737,20 +759,12 @@ extension KotoStore {
 
         case .panicCleared:
             if let payload = try? KotoJSONCodec.decode(KotoPanicClearedPayload.self, from: frame.payload) {
-                if payload.panic.scope == .global {
-                    applyGlobalPanicState(payload.panic)
-                    for summary in payload.machineResults ?? [] where summary.machineId != localId && !summary.locked {
-                        machinePanicsById.removeValue(forKey: summary.machineId)
-                        clearMachinePanicLockedFlagIfPresent(summary.machineId)
-                    }
-                } else if let machineId = payload.panic.machineId, machineId != localId {
-                    machinePanicsById.removeValue(forKey: machineId)
-                    clearMachinePanicLockedFlagIfPresent(machineId)
-                }
-                if let updatedMachine = payload.machine, updatedMachine.machineId != localId {
-                    machinesById[updatedMachine.machineId] = updatedMachine
-                    try? cache?.upsertMachine(updatedMachine, isLocal: false)
-                }
+                applyHubPanicCleared(
+                    panic: payload.panic,
+                    machineResults: payload.machineResults,
+                    updatedMachine: payload.machine,
+                    localId: localId
+                )
             }
 
         case .deviceEnrolled, .deviceRevoked, .syncResyncRequired:
