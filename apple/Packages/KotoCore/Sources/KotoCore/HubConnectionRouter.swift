@@ -100,6 +100,9 @@ public struct HubConnectionRouterConfiguration: Sendable, Equatable {
             "mind-settings",
             "mind-context-focus",
             "kanban-board",
+            "dispatch-proposals",
+            "dispatch-policy",
+            "panic-stop",
         ],
         handshakeTimeout: Duration = .seconds(10),
         defaultRPCTimeout: Duration = .seconds(15),
@@ -713,6 +716,63 @@ public actor HubConnectionRouter {
     ) async throws -> KotoKanbanTaskOpenMindSessionResult {
         try await sendRequest(
             method: "kanban.task.open_mind_session",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
+    // MARK: - Dispatch Proposals & Policy Tightening RPCs
+
+    public func listDispatchProposals(
+        _ params: KotoDispatchProposalListParams = KotoDispatchProposalListParams()
+    ) async throws -> KotoDispatchProposalListResult {
+        try await sendRequest(
+            method: "dispatch.proposal.list",
+            params: params
+        )
+    }
+
+    public func getDispatchProposal(
+        _ params: KotoDispatchProposalGetParams
+    ) async throws -> KotoDispatchProposalGetResult {
+        try await sendRequest(
+            method: "dispatch.proposal.get",
+            params: params
+        )
+    }
+
+    public func respondToDispatchProposal(
+        _ params: KotoDispatchProposalRespondParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoDispatchProposalRespondResult {
+        let timeout: Duration = params.decision == .approve
+            ? configuration.worktreeRPCTimeout
+            : configuration.defaultRPCTimeout
+        return try await sendRequest(
+            method: "dispatch.proposal.respond",
+            params: params,
+            clientActionId: clientActionId,
+            timeout: timeout
+        )
+    }
+
+    public func updateMachinePolicy(
+        _ params: KotoMachinePolicyUpdateParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoMachinePolicyUpdateResult {
+        try await sendRequest(
+            method: "machine.policy.update",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
+    public func updateProjectPolicy(
+        _ params: KotoProjectPolicyUpdateParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoProjectPolicyUpdateResult {
+        try await sendRequest(
+            method: "project.policy.update",
             params: params,
             clientActionId: clientActionId
         )

@@ -322,6 +322,7 @@ public struct CachedHydrationState: Sendable, Equatable {
     public let mindSettings: KotoMindSettings?
     public let mindSidecar: KotoMindSidecarHealth?
     public let kanbanBoard: KotoKanbanBoardSnapshot?
+    public let dispatchProposals: [KotoDispatchProposal]
 
     public init(
         epochId: String? = nil,
@@ -342,7 +343,8 @@ public struct CachedHydrationState: Sendable, Equatable {
         mindSessionDetails: [String: MindSessionDetailState] = [:],
         mindSettings: KotoMindSettings? = nil,
         mindSidecar: KotoMindSidecarHealth? = nil,
-        kanbanBoard: KotoKanbanBoardSnapshot? = nil
+        kanbanBoard: KotoKanbanBoardSnapshot? = nil,
+        dispatchProposals: [KotoDispatchProposal] = []
     ) {
         self.epochId = epochId
         self.lastMachineSeq = lastMachineSeq
@@ -363,6 +365,7 @@ public struct CachedHydrationState: Sendable, Equatable {
         self.mindSettings = mindSettings
         self.mindSidecar = mindSidecar
         self.kanbanBoard = kanbanBoard
+        self.dispatchProposals = dispatchProposals
     }
 }
 

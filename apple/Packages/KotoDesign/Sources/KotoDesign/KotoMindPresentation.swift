@@ -1255,12 +1255,17 @@ public struct KotoMindMachinePostureItem: Sendable, Equatable, Identifiable {
     public let statusLabel: String
     public let statusTint: Color
     public let localCeilingLabel: String
+    public let effectiveAuthorizationLabel: String
     public let maxRuntimeModeLabel: String
     public let mindMaxRuntimeModeLabel: String
+    public let effectiveMindMaxRuntimeModeLabel: String
     public let allowRemoteTerminal: Bool
+    public let isPanicLocked: Bool
+    public let panicReason: String?
     public let activeCodingSessionCount: Int
     public let runningSessionCount: Int
     public let pendingApprovalCount: Int
+    public let pendingDispatchProposalCount: Int
     public let projectCount: Int
     public let machineURI: String
 
@@ -1275,12 +1280,17 @@ public struct KotoMindMachinePostureItem: Sendable, Equatable, Identifiable {
         statusLabel: String,
         statusTint: Color,
         localCeilingLabel: String,
+        effectiveAuthorizationLabel: String? = nil,
         maxRuntimeModeLabel: String,
         mindMaxRuntimeModeLabel: String,
+        effectiveMindMaxRuntimeModeLabel: String? = nil,
         allowRemoteTerminal: Bool,
+        isPanicLocked: Bool = false,
+        panicReason: String? = nil,
         activeCodingSessionCount: Int,
         runningSessionCount: Int,
         pendingApprovalCount: Int,
+        pendingDispatchProposalCount: Int = 0,
         projectCount: Int,
         machineURI: String
     ) {
@@ -1292,12 +1302,17 @@ public struct KotoMindMachinePostureItem: Sendable, Equatable, Identifiable {
         self.statusLabel = statusLabel
         self.statusTint = statusTint
         self.localCeilingLabel = localCeilingLabel
+        self.effectiveAuthorizationLabel = effectiveAuthorizationLabel ?? localCeilingLabel
         self.maxRuntimeModeLabel = maxRuntimeModeLabel
         self.mindMaxRuntimeModeLabel = mindMaxRuntimeModeLabel
+        self.effectiveMindMaxRuntimeModeLabel = effectiveMindMaxRuntimeModeLabel ?? mindMaxRuntimeModeLabel
         self.allowRemoteTerminal = allowRemoteTerminal
+        self.isPanicLocked = isPanicLocked
+        self.panicReason = panicReason
         self.activeCodingSessionCount = activeCodingSessionCount
         self.runningSessionCount = runningSessionCount
         self.pendingApprovalCount = pendingApprovalCount
+        self.pendingDispatchProposalCount = pendingDispatchProposalCount
         self.projectCount = projectCount
         self.machineURI = machineURI
     }
@@ -1320,7 +1335,10 @@ public enum KotoMindMachinePosturePresentation: Sendable {
         sessions: [KotoCodingSession],
         localMachineId: String?,
         isLocalConnected: Bool,
-        isHubConnected: Bool
+        isHubConnected: Bool,
+        globalPanicActive: Bool = false,
+        machinePanicsById: [String: KotoPanicLockState] = [:],
+        pendingDispatchProposalsByMachineId: [String: Int] = [:]
     ) -> [KotoMindMachinePostureItem] {
         let items: [KotoMindMachinePostureItem] = machines.map { machine in
             let isLocal = localMachineId != nil && machine.machineId == localMachineId
@@ -1336,6 +1354,14 @@ public enum KotoMindMachinePosturePresentation: Sendable {
             let runningCount = activeSessions.filter { $0.status == .running }.count
             let pendingCount = activeSessions.reduce(0) { $0 + $1.pendingRuntimeRequestCount }
             let projectCount = projects.filter { $0.machineId == machine.machineId }.count
+            let panicLock = machinePanicsById[machine.machineId]
+            let isPanicLocked = globalPanicActive || (panicLock?.active == true) || (machine.panicLocked == true)
+            let panicReason = panicLock?.reason ?? machine.panicReason
+            let effectiveAuth = KotoDispatchPolicyPresentation.effectiveMachineAuthorizationLevel(
+                for: machine,
+                isPanicLocked: isPanicLocked
+            )
+            let effectiveMindMax = KotoDispatchPolicyPresentation.effectiveMachineMindMaxRuntimeMode(for: machine)
 
             return KotoMindMachinePostureItem(
                 machineId: machine.machineId,
@@ -1346,12 +1372,17 @@ public enum KotoMindMachinePosturePresentation: Sendable {
                 statusLabel: badge.label,
                 statusTint: badge.tint,
                 localCeilingLabel: authorizationLabel(for: machine.localCeiling),
+                effectiveAuthorizationLabel: authorizationLabel(for: effectiveAuth),
                 maxRuntimeModeLabel: KotoStrategyPolicy.displayName(for: machine.maxRuntimeMode),
                 mindMaxRuntimeModeLabel: KotoStrategyPolicy.displayName(for: machine.mindMaxRuntimeMode),
+                effectiveMindMaxRuntimeModeLabel: KotoStrategyPolicy.displayName(for: effectiveMindMax),
                 allowRemoteTerminal: machine.allowRemoteTerminal,
+                isPanicLocked: isPanicLocked,
+                panicReason: panicReason,
                 activeCodingSessionCount: activeSessions.count,
                 runningSessionCount: runningCount,
                 pendingApprovalCount: pendingCount,
+                pendingDispatchProposalCount: pendingDispatchProposalsByMachineId[machine.machineId] ?? 0,
                 projectCount: projectCount,
                 machineURI: KotoURIFormatter.machine(machineId: machine.machineId)
             )

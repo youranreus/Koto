@@ -323,6 +323,11 @@ extension KotoStore {
             machinesById[updatedMachine.machineId] = updatedMachine
             try? cache?.upsertMachine(updatedMachine, isLocal: false)
         }
+        markProposalsCancelledLocally(
+            result.cancelledProposalIds,
+            reason: result.panic.reason,
+            timestamp: result.panic.triggeredAt ?? ISO8601DateFormatter().string(from: Date())
+        )
         return result
     }
 
@@ -471,6 +476,10 @@ extension KotoStore {
                 machinePanicsById[machineId] = panicLock
             }
         }
+        reconcileSnapshotPendingDispatchProposals(
+            snapshot.pendingDispatchProposals,
+            pruneNonPending: markRemoteSessionDetailsStale
+        )
 
         // Replace ONLY remote (non-local) machines
         for machineId in Array(machinesById.keys) where machineId != localId {
@@ -706,7 +715,7 @@ extension KotoStore {
         case .dispatchProposalCreated,
              .dispatchProposalResolved,
              .dispatchProposalExpired:
-            break
+            reduceDispatchProposalHubEvent(eventType, frame: frame)
 
         case .panicTriggered:
             if let payload = try? KotoJSONCodec.decode(KotoPanicTriggeredPayload.self, from: frame.payload) {
@@ -719,6 +728,11 @@ extension KotoStore {
                     machinesById[updatedMachine.machineId] = updatedMachine
                     try? cache?.upsertMachine(updatedMachine, isLocal: false)
                 }
+                markProposalsCancelledLocally(
+                    payload.cancelledProposalIds,
+                    reason: payload.panic.reason,
+                    timestamp: payload.timestamp
+                )
             }
 
         case .panicCleared:
@@ -971,6 +985,11 @@ extension KotoStore {
                 self.mindSidecar = settingsResult.sidecar
                 try? self.cache?.saveMindSettings(settingsResult.settings, sidecar: settingsResult.sidecar)
             }
+            if let proposalsResult = try? await hubRouter.listDispatchProposals(
+                KotoDispatchProposalListParams(limit: 100)
+            ) {
+                self.applyDispatchProposalsList(proposalsResult.proposals, replaceAll: true)
+            }
         }
     }
 
@@ -1193,6 +1212,9 @@ extension KotoStore {
         kanbanBoard = nil
         kanbanTasksById.removeAll()
         kanbanUnreadCount = 0
+
+        dispatchProposalsById.removeAll()
+        localDispatchProposalActionIds.removeAll()
 
         rebuildPendingRuntimeRequestsIndex()
         try? cache?.clearHubCachedState(preservingLocalMachineId: localId)

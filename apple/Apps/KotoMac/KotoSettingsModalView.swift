@@ -1035,60 +1035,182 @@ struct KotoSettingsModalView: View {
         let badge = KotoHubConnectionPresentation.machineStatusBadge(for: effectiveStatus)
         let projectCount = model.store.projects(forMachineId: machine.machineId).count
         let sessionCount = model.store.sessions(forMachineId: machine.machineId).count
+        let isPanicLocked = model.store.isMachinePanicLocked(machine.machineId)
 
-        return HStack(spacing: 10) {
-            Image(systemName: isLocal ? "laptopcomputer" : "server.rack")
-                .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                .frame(width: 24, height: 24)
-                .background(
-                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
-                        .fill(KotoDesignTokens.Colors.surfaceSubtle)
-                )
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Image(systemName: isLocal ? "laptopcomputer" : "server.rack")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                    .frame(width: 24, height: 24)
+                    .background(
+                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
+                            .fill(KotoDesignTokens.Colors.surfaceSubtle)
+                    )
 
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(machine.name)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                        .lineLimit(1)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(machine.name)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                            .lineLimit(1)
 
-                    if isLocal {
-                        Text("本机回环")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(KotoDesignTokens.accentColor)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1.5)
-                            .background(
-                                Capsule().fill(KotoDesignTokens.accentColor.opacity(0.12))
-                            )
+                        if isLocal {
+                            Text("本机回环")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(KotoDesignTokens.accentColor)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(
+                                    Capsule().fill(KotoDesignTokens.accentColor.opacity(0.12))
+                                )
+                        }
+
+                        if isPanicLocked {
+                            Text("熔断锁定")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(
+                                    Capsule().fill(KotoDesignTokens.Colors.statusDanger.opacity(0.14))
+                                )
+                        }
                     }
+
+                    Text("\(machine.platform)/\(machine.arch) · \(projectCount) Project · \(sessionCount) 会话")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                        .lineLimit(1)
                 }
 
-                Text("\(machine.platform)/\(machine.arch) · \(projectCount) Project · \(sessionCount) 会话")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                    .lineLimit(1)
+                Spacer(minLength: 8)
+
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(badge.tint)
+                        .frame(width: 6, height: 6)
+                    Text(badge.label)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(badge.tint)
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2.5)
+                .background(
+                    Capsule().fill(badge.tint.opacity(0.13))
+                )
             }
 
-            Spacer(minLength: 8)
-
-            HStack(spacing: 4) {
-                Circle()
-                    .fill(badge.tint)
-                    .frame(width: 6, height: 6)
-                Text(badge.label)
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(badge.tint)
-            }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2.5)
-            .background(
-                Capsule().fill(badge.tint.opacity(0.13))
-            )
+            machinePolicyControlsRow(for: machine)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 9.5)
+        .padding(.vertical, 10)
+    }
+
+    private func machinePolicyControlsRow(for machine: KotoMachineState) -> some View {
+        let isPanicLocked = model.store.isMachinePanicLocked(machine.machineId)
+        let isBusy = model.inFlightPolicyMachineIds.contains(machine.machineId)
+        let canMutate = model.store.canMutatePolicy(forMachineId: machine.machineId) && !isPanicLocked && !isBusy
+        let allowedAuths = KotoDispatchPolicyPresentation.allowedAuthorizationLevels(ceiling: machine.localCeiling)
+        let effectiveAuth = KotoDispatchPolicyPresentation.effectiveMachineAuthorizationLevel(
+            for: machine,
+            isPanicLocked: isPanicLocked
+        )
+        let allowedMindModes = KotoDispatchPolicyPresentation.allowedRuntimeModes(ceiling: machine.mindMaxRuntimeMode)
+        let effectiveMindMode = KotoDispatchPolicyPresentation.effectiveMachineMindMaxRuntimeMode(for: machine)
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                HStack(spacing: 3.5) {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 9))
+                    Text("只读上限：\(KotoDispatchPolicyPresentation.rawLabel(for: machine.localCeiling)) / \(KotoStrategyPolicy.displayName(for: machine.mindMaxRuntimeMode))")
+                        .font(.system(size: 10.5, design: .monospaced))
+                }
+                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+
+                Spacer(minLength: 4)
+
+                if isBusy {
+                    ProgressView()
+                        .controlSize(.mini)
+                }
+            }
+
+            HStack(spacing: 10) {
+                HStack(spacing: 5) {
+                    Text("生效授权")
+                        .font(.system(size: 11))
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+
+                    Menu {
+                        ForEach(Array(allowedAuths.enumerated()), id: \.offset) { _, level in
+                            Button {
+                                model.updateMachineAuthorizationPolicy(
+                                    machineId: machine.machineId,
+                                    authorizationLevel: level
+                                )
+                            } label: {
+                                if level == effectiveAuth {
+                                    Label(
+                                        "\(KotoDispatchPolicyPresentation.shortLabel(for: level)) (\(KotoDispatchPolicyPresentation.rawLabel(for: level)))",
+                                        systemImage: "checkmark"
+                                    )
+                                } else {
+                                    Text("\(KotoDispatchPolicyPresentation.shortLabel(for: level)) (\(KotoDispatchPolicyPresentation.rawLabel(for: level)))")
+                                }
+                            }
+                        }
+                    } label: {
+                        KotoCompactDropdownCapsule(
+                            title: KotoDispatchPolicyPresentation.shortLabel(for: effectiveAuth),
+                            isDisabled: !canMutate
+                        )
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .disabled(!canMutate)
+                    .kotoPointerCursor(canMutate)
+                }
+
+                HStack(spacing: 5) {
+                    Text("Mind 权限")
+                        .font(.system(size: 11))
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+
+                    Menu {
+                        ForEach(Array(allowedMindModes.enumerated()), id: \.offset) { _, mode in
+                            Button {
+                                model.updateMachineAuthorizationPolicy(
+                                    machineId: machine.machineId,
+                                    mindMaxRuntimeMode: mode
+                                )
+                            } label: {
+                                if mode == effectiveMindMode {
+                                    Label(KotoStrategyPolicy.displayName(for: mode), systemImage: "checkmark")
+                                } else {
+                                    Text(KotoStrategyPolicy.displayName(for: mode))
+                                }
+                            }
+                        }
+                    } label: {
+                        KotoCompactDropdownCapsule(
+                            title: KotoStrategyPolicy.displayName(for: effectiveMindMode),
+                            isDisabled: !canMutate
+                        )
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .disabled(!canMutate)
+                    .kotoPointerCursor(canMutate)
+                }
+
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.top, 2)
     }
 
     private var hubIssueMachineEnrollSection: some View {
@@ -1470,6 +1592,16 @@ struct KotoSettingsModalView: View {
                     .background(KotoDesignTokens.Colors.sidebarBackground.opacity(0.75))
                 }
             }
+
+            if let localMachine = model.store.machine {
+                sectionHeader("本机 Mind 授权策略（上限内收紧）")
+
+                KotoSettingsCard {
+                    machinePolicyControlsRow(for: localMachine)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                }
+            }
         }
     }
 
@@ -1726,8 +1858,160 @@ struct KotoSettingsModalView: View {
                     .padding(.vertical, 7)
                     .background(KotoDesignTokens.Colors.sidebarBackground.opacity(0.65))
                 }
+
+                settingsHairline
+                projectPolicySection(project: project, machine: projectMachine)
             }
         }
+    }
+
+    private func projectPolicySection(
+        project: KotoProject,
+        machine: KotoMachineState?
+    ) -> some View {
+        let isPanicLocked = model.store.isMachinePanicLocked(project.machineId)
+        let isPolicyBusy = model.inFlightPolicyProjectIds.contains(project.projectId)
+        let canMutate = model.store.canMutatePolicy(forMachineId: project.machineId) && !isPanicLocked && !isPolicyBusy
+
+        let machineEffectiveAuth: KotoAuthorizationLevel = machine.map {
+            KotoDispatchPolicyPresentation.effectiveMachineAuthorizationLevel(for: $0, isPanicLocked: isPanicLocked)
+        } ?? .readOnly
+        let allowedProjectAuths = KotoDispatchPolicyPresentation.allowedAuthorizationLevels(ceiling: machineEffectiveAuth)
+        let effectiveProjectAuth = KotoDispatchPolicyPresentation.effectiveProjectAuthorizationLevel(
+            project: project,
+            machine: machine,
+            isPanicLocked: isPanicLocked
+        )
+
+        let machineEffectiveMindMode: KotoRuntimeMode = machine.map {
+            KotoDispatchPolicyPresentation.effectiveMachineMindMaxRuntimeMode(for: $0)
+        } ?? .approvalRequired
+        let mindModeCeiling = project.maxRuntimeMode.map {
+            KotoStrategyPolicy.clamped(machineEffectiveMindMode, ceiling: $0)
+        } ?? machineEffectiveMindMode
+        let allowedMindModes = KotoDispatchPolicyPresentation.allowedRuntimeModes(ceiling: mindModeCeiling)
+        let effectiveProjectMindMode = KotoDispatchPolicyPresentation.effectiveProjectMindMaxRuntimeMode(
+            project: project,
+            machine: machine
+        )
+
+        let mainWorkspaceBinding = Binding<Bool>(
+            get: { project.allowMainWorkspaceDispatch == true },
+            set: { newValue in
+                model.updateProjectAuthorizationPolicy(
+                    projectId: project.projectId,
+                    allowMainWorkspaceDispatch: newValue
+                )
+            }
+        )
+
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                Text("Mind 跨机授权（受 Machine 上限封顶）")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+
+                Spacer(minLength: 4)
+
+                if isPolicyBusy {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else if isPanicLocked {
+                    Text("已熔断锁定")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                } else if !model.store.canMutatePolicy(forMachineId: project.machineId) {
+                    Text("离线只读")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                }
+            }
+
+            HStack(spacing: 10) {
+                HStack(spacing: 5) {
+                    Text("授权档位")
+                        .font(.system(size: 11))
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+
+                    Menu {
+                        ForEach(Array(allowedProjectAuths.enumerated()), id: \.offset) { _, level in
+                            Button {
+                                model.updateProjectAuthorizationPolicy(
+                                    projectId: project.projectId,
+                                    authorizationLevel: level
+                                )
+                            } label: {
+                                if level == effectiveProjectAuth {
+                                    Label(KotoDispatchPolicyPresentation.shortLabel(for: level), systemImage: "checkmark")
+                                } else {
+                                    Text(KotoDispatchPolicyPresentation.shortLabel(for: level))
+                                }
+                            }
+                        }
+                    } label: {
+                        KotoCompactDropdownCapsule(
+                            title: KotoDispatchPolicyPresentation.shortLabel(for: effectiveProjectAuth),
+                            isDisabled: !canMutate
+                        )
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .disabled(!canMutate)
+                    .kotoPointerCursor(canMutate)
+                }
+
+                HStack(spacing: 5) {
+                    Text("Mind 权限")
+                        .font(.system(size: 11))
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+
+                    Menu {
+                        ForEach(Array(allowedMindModes.enumerated()), id: \.offset) { _, mode in
+                            Button {
+                                model.updateProjectAuthorizationPolicy(
+                                    projectId: project.projectId,
+                                    mindMaxRuntimeMode: mode
+                                )
+                            } label: {
+                                if mode == effectiveProjectMindMode {
+                                    Label(KotoStrategyPolicy.displayName(for: mode), systemImage: "checkmark")
+                                } else {
+                                    Text(KotoStrategyPolicy.displayName(for: mode))
+                                }
+                            }
+                        }
+                    } label: {
+                        KotoCompactDropdownCapsule(
+                            title: KotoStrategyPolicy.displayName(for: effectiveProjectMindMode),
+                            isDisabled: !canMutate
+                        )
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .disabled(!canMutate)
+                    .kotoPointerCursor(canMutate)
+                }
+
+                Spacer(minLength: 4)
+
+                HStack(spacing: 6) {
+                    Text("主工作区直写")
+                        .font(.system(size: 11))
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                    Toggle("", isOn: mainWorkspaceBinding)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                        .disabled(!canMutate)
+                }
+                .help("关闭时（默认），auto-dispatch 强制在受管 Worktree 中新建/Handoff 会话；开启后允许 Mind 直接在主工作区派发")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(KotoDesignTokens.Colors.sidebarBackground.opacity(0.45))
     }
 
     private func saveProjectCommand(projectId: String) {

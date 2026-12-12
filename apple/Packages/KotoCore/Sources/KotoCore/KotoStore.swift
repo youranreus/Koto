@@ -58,6 +58,7 @@ public final class KotoStore {
 
     public internal(set) var globalPanic: KotoPanicLockState?
     public internal(set) var machinePanicsById: [String: KotoPanicLockState] = [:]
+    public internal(set) var dispatchProposalsById: [String: KotoDispatchProposal] = [:]
 
     public var isGlobalPanicActive: Bool {
         globalPanic?.active == true || hubState?.panicActive == true
@@ -399,6 +400,70 @@ public final class KotoStore {
         }
     }
 
+    public var dispatchProposals: [KotoDispatchProposal] {
+        dispatchProposalsById.values.sorted { lhs, rhs in
+            if lhs.createdAt != rhs.createdAt {
+                return lhs.createdAt > rhs.createdAt
+            }
+            return lhs.proposalId < rhs.proposalId
+        }
+    }
+
+    public var pendingDispatchProposals: [KotoDispatchProposal] {
+        dispatchProposalsById.values
+            .filter { $0.status == .pending }
+            .sorted { lhs, rhs in
+                if lhs.expiresAt != rhs.expiresAt {
+                    return lhs.expiresAt < rhs.expiresAt
+                }
+                if lhs.createdAt != rhs.createdAt {
+                    return lhs.createdAt < rhs.createdAt
+                }
+                return lhs.proposalId < rhs.proposalId
+            }
+    }
+
+    public func dispatchProposals(forMindSessionId sessionId: String) -> [KotoDispatchProposal] {
+        dispatchProposalsById.values
+            .filter { $0.sourceMindSessionId == sessionId }
+            .sorted { lhs, rhs in
+                if lhs.createdAt != rhs.createdAt {
+                    return lhs.createdAt < rhs.createdAt
+                }
+                return lhs.proposalId < rhs.proposalId
+            }
+    }
+
+    public var pendingDispatchProposalCount: Int {
+        pendingDispatchProposals.count
+    }
+
+    /// Global pending Runtime Request count across both opened session details and directory summaries.
+    public var pendingRuntimeRequestCount: Int {
+        var total = 0
+        var countedSessionIds = Set<String>()
+        for session in sessionsById.values {
+            countedSessionIds.insert(session.sessionId)
+            if let detail = sessionDetailsById[session.sessionId], !detail.isStale {
+                total += detail.pendingRuntimeRequests.filter { $0.status == .pending }.count
+            } else {
+                total += max(0, session.pendingRuntimeRequestCount)
+            }
+        }
+        for request in pendingRuntimeRequestsById.values where request.status == .pending {
+            if !countedSessionIds.contains(request.sessionId) {
+                total += 1
+            }
+        }
+        return total
+    }
+
+    /// Global pending human-decision approval count (Dispatch Proposals + Runtime Requests)
+    /// used by KotoMac Mind anchor / badges and KotoIOS approval orb.
+    public var totalPendingApprovalCount: Int {
+        pendingDispatchProposalCount + pendingRuntimeRequestCount
+    }
+
     public var mindSessions: [KotoMindSession] {
         mindSessionsById.values.sorted { lhs, rhs in
             if lhs.updatedAt != rhs.updatedAt {
@@ -444,6 +509,7 @@ public final class KotoStore {
     @ObservationIgnored internal var remoteSessionRefreshNeedsRerun: [String: String] = [:]
     @ObservationIgnored internal let remoteSessionRefreshDebounce: Duration
     @ObservationIgnored internal var localRuntimeRequestActionIds: Set<String> = []
+    @ObservationIgnored internal var localDispatchProposalActionIds: Set<String> = []
     @ObservationIgnored internal var diffPatchCache = DiffPatchCache()
 
     internal var effectiveLocalMachineId: String? {
@@ -557,6 +623,9 @@ public final class KotoStore {
                 for task in board.tasks {
                     self.kanbanTasksById[task.taskId] = task
                 }
+            }
+            for proposal in hydrated.dispatchProposals {
+                self.dispatchProposalsById[proposal.proposalId] = proposal
             }
             rebuildPendingRuntimeRequestsIndex()
         }

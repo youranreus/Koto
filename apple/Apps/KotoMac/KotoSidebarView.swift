@@ -89,8 +89,24 @@ struct KotoSidebarView: View {
                 }
             }
 
-            if anchor.reviewHintText != nil || anchor.sidecarNeedsAttention {
+            if model.store.isGlobalPanicActive || anchor.reviewHintText != nil || anchor.sidecarNeedsAttention {
                 HStack(spacing: 6) {
+                    if model.store.isGlobalPanicActive {
+                        HStack(spacing: 4) {
+                            Image(systemName: "exclamationmark.octagon.fill")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text("熔断锁定")
+                                .font(.system(size: 10.5, weight: .semibold))
+                        }
+                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 2)
+                        .background(
+                            Capsule()
+                                .fill(KotoDesignTokens.Colors.statusDanger.opacity(0.12))
+                        )
+                    }
+
                     if let reviewHint = anchor.reviewHintText {
                         HStack(spacing: 4) {
                             Image(systemName: "checklist")
@@ -339,6 +355,9 @@ struct KotoSidebarView: View {
                     onHandoff: {
                         model.presentHandoffSheet(forSessionId: session.sessionId)
                     },
+                    onJumpToSourceMind: session.origin == .mind
+                        ? { model.jumpToMindSession(fromCodingSession: session) }
+                        : nil,
                     onCopyPath: {
                         model.copyToPasteboard(session.cwd)
                     },
@@ -546,6 +565,7 @@ private struct KotoSidebarSessionRow: View {
     let onCommitRename: () -> Void
     let onCancelRename: () -> Void
     let onHandoff: () -> Void
+    let onJumpToSourceMind: (() -> Void)?
     let onCopyPath: () -> Void
     let onCopyBranch: (String) -> Void
     let onDelete: () -> Void
@@ -667,7 +687,18 @@ private struct KotoSidebarSessionRow: View {
                                 .lineLimit(1)
                         }
 
-                        KotoSessionOriginBadge(origin: session.origin)
+                        if session.origin == .mind, let onJumpToSourceMind {
+                            Button {
+                                onJumpToSourceMind()
+                            } label: {
+                                KotoSessionOriginBadge(origin: session.origin)
+                            }
+                            .buttonStyle(.plain)
+                            .kotoPointerCursor()
+                            .help("点击跳回源 Mind Session")
+                        } else {
+                            KotoSessionOriginBadge(origin: session.origin)
+                        }
 
                         if let attentionLabel = attentionBadgeLabel {
                             Text(attentionLabel.text)
@@ -744,6 +775,14 @@ private struct KotoSidebarSessionRow: View {
                 )
             }
             .disabled(!canHandoff)
+
+            if session.origin == .mind, let onJumpToSourceMind {
+                Button {
+                    onJumpToSourceMind()
+                } label: {
+                    Label("跳回源 Mind Session", systemImage: "sparkles")
+                }
+            }
 
             Divider()
 

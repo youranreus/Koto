@@ -1,0 +1,298 @@
+import Foundation
+import KotoCore
+import KotoProtocol
+import SwiftUI
+
+// MARK: - Dispatch Policy Tightening & Ceiling Helpers (ADR-0005)
+
+public enum KotoDispatchPolicyPresentation: Sendable {
+    public static let allAuthorizationLevels: [KotoAuthorizationLevel] = [
+        .contextOnly,
+        .readOnly,
+        .approveRequired,
+        .autoDispatch,
+    ]
+
+    public static func rank(of level: KotoAuthorizationLevel) -> Int {
+        switch level {
+        case .contextOnly: return 0
+        case .readOnly: return 1
+        case .approveRequired: return 2
+        case .autoDispatch: return 3
+        case .unknown: return Int.max
+        }
+    }
+
+    public static func isAllowed(
+        _ level: KotoAuthorizationLevel,
+        ceiling: KotoAuthorizationLevel
+    ) -> Bool {
+        if case .unknown = level { return false }
+        return rank(of: level) <= rank(of: normalizeOrFailClosed(ceiling))
+    }
+
+    public static func clamped(
+        _ level: KotoAuthorizationLevel,
+        ceiling: KotoAuthorizationLevel
+    ) -> KotoAuthorizationLevel {
+        let normalizedCeiling = normalizeOrFailClosed(ceiling)
+        return isAllowed(level, ceiling: normalizedCeiling) ? level : normalizedCeiling
+    }
+
+    /// Returns only authorization levels strictly <= `ceiling` (prevents UI from ever proposing an escalation).
+    public static func allowedAuthorizationLevels(
+        ceiling: KotoAuthorizationLevel
+    ) -> [KotoAuthorizationLevel] {
+        let normalizedCeiling = normalizeOrFailClosed(ceiling)
+        return allAuthorizationLevels.filter { rank(of: $0) <= rank(of: normalizedCeiling) }
+    }
+
+    /// Returns only `RuntimeMode` values strictly <= `ceiling` (for `mindMaxRuntimeMode` caps).
+    public static func allowedRuntimeModes(
+        ceiling: KotoRuntimeMode
+    ) -> [KotoRuntimeMode] {
+        KotoStrategyPolicy.allRuntimeModes.filter {
+            KotoStrategyPolicy.isAllowed($0, ceiling: ceiling)
+        }
+    }
+
+    public static func effectiveMachineAuthorizationLevel(
+        for machine: KotoMachineState,
+        isPanicLocked: Bool
+    ) -> KotoAuthorizationLevel {
+        let ceiling = normalizeOrFailClosed(machine.localCeiling)
+        if isPanicLocked || machine.panicLocked == true {
+            return clamped(.readOnly, ceiling: ceiling)
+        }
+        return clamped(machine.effectiveAuthorizationLevel ?? ceiling, ceiling: ceiling)
+    }
+
+    public static func effectiveMachineMindMaxRuntimeMode(
+        for machine: KotoMachineState
+    ) -> KotoRuntimeMode {
+        KotoStrategyPolicy.clamped(
+            machine.effectiveMindMaxRuntimeMode ?? machine.mindMaxRuntimeMode,
+            ceiling: machine.mindMaxRuntimeMode
+        )
+    }
+
+    public static func effectiveProjectAuthorizationLevel(
+        project: KotoProject,
+        machine: KotoMachineState?,
+        isPanicLocked: Bool
+    ) -> KotoAuthorizationLevel {
+        let machineCeiling: KotoAuthorizationLevel = machine.map {
+            effectiveMachineAuthorizationLevel(for: $0, isPanicLocked: isPanicLocked)
+        } ?? .readOnly
+        return clamped(project.authorizationLevel ?? machineCeiling, ceiling: machineCeiling)
+    }
+
+    public static func effectiveProjectMindMaxRuntimeMode(
+        project: KotoProject,
+        machine: KotoMachineState?
+    ) -> KotoRuntimeMode {
+        var ceiling = machine.map { effectiveMachineMindMaxRuntimeMode(for: $0) } ?? .approvalRequired
+        if let projectMax = project.maxRuntimeMode {
+            ceiling = KotoStrategyPolicy.clamped(ceiling, ceiling: projectMax)
+        }
+        return KotoStrategyPolicy.clamped(project.mindMaxRuntimeMode ?? ceiling, ceiling: ceiling)
+    }
+
+    public static func shortLabel(for level: KotoAuthorizationLevel) -> String {
+        switch level {
+        case .contextOnly: return "仅上下文"
+        case .readOnly: return "只读"
+        case .approveRequired: return "需审批"
+        case .autoDispatch: return "自动派发"
+        case .unknown(let raw): return raw
+        }
+    }
+
+    public static func rawLabel(for level: KotoAuthorizationLevel) -> String {
+        switch level {
+        case .contextOnly: return "context-only"
+        case .readOnly: return "read-only"
+        case .approveRequired: return "approve-required"
+        case .autoDispatch: return "auto-dispatch"
+        case .unknown(let raw): return raw
+        }
+    }
+
+    public static func description(for level: KotoAuthorizationLevel) -> String {
+        switch level {
+        case .contextOnly: return "仅消费 Hub 索引上下文，禁用在线读取与写派发"
+        case .readOnly: return "允许在线只读查询源码与 git 状态，禁止写派发"
+        case .approveRequired: return "跨机写操作生成 15 分钟异步 Dispatch Proposal 审批"
+        case .autoDispatch: return "在 4 条安全护栏内自动派发受管 Worktree 编码任务"
+        case .unknown(let raw): return raw
+        }
+    }
+
+    public static func tint(for level: KotoAuthorizationLevel) -> Color {
+        switch level {
+        case .contextOnly: return KotoDesignTokens.Colors.statusOffline
+        case .readOnly: return KotoDesignTokens.Colors.textSecondary
+        case .approveRequired: return KotoDesignTokens.Colors.statusAttention
+        case .autoDispatch: return KotoDesignTokens.accentColor
+        case .unknown: return KotoDesignTokens.Colors.statusOffline
+        }
+    }
+
+    private static func normalizeOrFailClosed(_ level: KotoAuthorizationLevel) -> KotoAuthorizationLevel {
+        if case .unknown = level {
+            return .readOnly
+        }
+        return level
+    }
+}
+
+// MARK: - Dispatch Proposal Presentation (TTL Countdown, Labels, Workspace & Gating)
+
+public struct KotoDispatchProposalCountdown: Sendable, Equatable {
+    public let text: String
+    public let remainingSeconds: Int
+    public let isExpired: Bool
+    public let isUrgent: Bool
+
+    public init(text: String, remainingSeconds: Int, isExpired: Bool, isUrgent: Bool) {
+        self.text = text
+        self.remainingSeconds = remainingSeconds
+        self.isExpired = isExpired
+        self.isUrgent = isUrgent
+    }
+}
+
+public enum KotoDispatchProposalPresentation: Sendable {
+    public static func actionLabel(for action: KotoDispatchProposalAction) -> String {
+        switch action {
+        case .createCodingSession: return "新建 Coding Session"
+        case .continueCodingSession: return "续写 Coding Session"
+        case .handoffCodingSession: return "跨机 / 跨 Harness Handoff"
+        case .interruptCodingSession: return "中断 Coding Session"
+        case .unknown(let raw): return raw
+        }
+    }
+
+    public static func actionSymbol(for action: KotoDispatchProposalAction) -> String {
+        switch action {
+        case .createCodingSession: return "plus.bubble.fill"
+        case .continueCodingSession: return "arrow.uturn.forward.circle.fill"
+        case .handoffCodingSession: return "arrow.triangle.swap"
+        case .interruptCodingSession: return "stop.circle.fill"
+        case .unknown: return "bolt.shield.fill"
+        }
+    }
+
+    public static func statusPresentation(
+        for status: KotoDispatchProposalStatus
+    ) -> (label: String, tint: Color) {
+        switch status {
+        case .pending:
+            return ("待审批", KotoDesignTokens.Colors.statusAttention)
+        case .approved:
+            return ("已批准", KotoDesignTokens.Colors.statusOnline)
+        case .rejected:
+            return ("已拒绝", KotoDesignTokens.Colors.statusDanger)
+        case .expired:
+            return ("已过期", KotoDesignTokens.Colors.statusOffline)
+        case .cancelled:
+            return ("已作废", KotoDesignTokens.Colors.statusDanger)
+        case .unknown(let raw):
+            return (raw, KotoDesignTokens.Colors.statusOffline)
+        }
+    }
+
+    public static func workspaceTargetLabel(for target: KotoDispatchWorkspaceTarget) -> String {
+        switch target {
+        case .main: return "主工作区"
+        case .newWorktree: return "新建 Worktree"
+        case .existingWorktree: return "受管 Worktree"
+        case .unknown(let raw): return raw
+        }
+    }
+
+    public static func workspaceSummary(
+        for workspace: KotoDispatchProposalWorkspace,
+        worktreePath: String? = nil
+    ) -> String {
+        var parts: [String] = [workspaceTargetLabel(for: workspace.target)]
+        if let branch = workspace.branch, !branch.isEmpty {
+            parts.append("分支 \(branch)")
+        } else if let createBranch = workspace.createWorktree?.branch, !createBranch.isEmpty {
+            parts.append("新分支 \(createBranch)")
+        }
+        if let dirty = workspace.dirty {
+            if dirty {
+                if let count = workspace.changedFilesCount, count > 0 {
+                    parts.append("dirty · \(count) 处未提交改动")
+                } else {
+                    parts.append("dirty")
+                }
+            } else {
+                parts.append("clean")
+            }
+        }
+        if let path = worktreePath?.trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty {
+            parts.append(path)
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    public static func ttlCountdown(
+        expiresAt: String,
+        now: Date = Date()
+    ) -> KotoDispatchProposalCountdown {
+        guard let expiresDate = KotoStore.parseDispatchISO8601(expiresAt) else {
+            return KotoDispatchProposalCountdown(
+                text: "15m TTL",
+                remainingSeconds: 900,
+                isExpired: false,
+                isUrgent: false
+            )
+        }
+        let delta = Int(floor(expiresDate.timeIntervalSince(now)))
+        if delta <= 0 {
+            return KotoDispatchProposalCountdown(
+                text: "已过期",
+                remainingSeconds: 0,
+                isExpired: true,
+                isUrgent: true
+            )
+        }
+        let minutes = delta / 60
+        let seconds = delta % 60
+        let formatted: String
+        if minutes > 0 {
+            formatted = String(format: "剩余 %dm %02ds", minutes, seconds)
+        } else {
+            formatted = "剩余 \(seconds)s"
+        }
+        return KotoDispatchProposalCountdown(
+            text: formatted,
+            remainingSeconds: delta,
+            isExpired: false,
+            isUrgent: delta < 180
+        )
+    }
+
+    public static func approvalBlockReason(
+        isHubConnected: Bool,
+        isTargetMachineOnline: Bool,
+        isTargetMachinePanicLocked: Bool,
+        isExpired: Bool
+    ) -> String? {
+        if !isHubConnected {
+            return "Hub 未连接，当前处于离线只读模式，无法审批或派发"
+        }
+        if isExpired {
+            return "审批单已超过 15 分钟 TTL 自动失效"
+        }
+        if isTargetMachinePanicLocked {
+            return "目标 Machine 处于 Panic Stop 锁定态，请先解除熔断"
+        }
+        if !isTargetMachineOnline {
+            return "目标 Machine 当前离线，暂不可批准跨机派发（可选择拒绝）"
+        }
+        return nil
+    }
+}

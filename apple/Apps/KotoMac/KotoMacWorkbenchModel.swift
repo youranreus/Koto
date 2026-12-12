@@ -235,8 +235,24 @@ final class KotoMacWorkbenchModel {
     var focusedKanbanTaskId: String?
     var kanbanSearchQuery: String = ""
     var kanbanIncludeDone: Bool = true
-    /// Reserved M4 pending Dispatch Proposal count badge slot (0 in M3).
-    var pendingDispatchProposalCount: Int = 0
+    /// Live pending Dispatch Proposal count from KotoStore (M4).
+    var pendingDispatchProposalCount: Int {
+        store.pendingDispatchProposalCount
+    }
+
+    // MARK: - Dispatch Proposal, Panic Stop & Policy Tightening UI State
+
+    var inFlightDispatchProposalIds: Set<String> = []
+    var dispatchProposalErrorById: [String: String] = [:]
+    var isConfirmingGlobalPanicTrigger: Bool = false
+    var isConfirmingGlobalPanicClear: Bool = false
+    var globalPanicReasonDraft: String = ""
+    var isMutatingGlobalPanic: Bool = false
+    var confirmingPanicMachineId: String?
+    var inFlightPanicMachineIds: Set<String> = []
+    var panicActionErrorMessage: String?
+    var inFlightPolicyMachineIds: Set<String> = []
+    var inFlightPolicyProjectIds: Set<String> = []
 
     var mindStagedReferencesByKey: [String: [KotoMindContextReferenceInput]] = [:]
     var mindPendingAttachmentsByKey: [String: [KotoAttachmentMetadata]] = [:]

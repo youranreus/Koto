@@ -240,6 +240,11 @@ struct KotoSessionCanvasView: View {
                 unifiedHeaderTitlePill
                     .layoutPriority(1)
 
+                if let session = model.selectedSession, session.origin == .mind {
+                    mindProvenanceBadge(for: session)
+                        .layoutPriority(0.6)
+                }
+
                 if let session = model.selectedSession,
                    let sourceSessionId = session.handoffFromSessionId {
                     handoffSourceBadge(for: session, sourceSessionId: sourceSessionId)
@@ -408,6 +413,41 @@ struct KotoSessionCanvasView: View {
             return pending.title
         }
         return "新建对话"
+    }
+
+    private func mindProvenanceBadge(for session: KotoCodingSession) -> some View {
+        let sourceMindTitle: String? = session.sourceMindSessionId
+            .flatMap { model.store.mindSessionsById[$0]?.title }
+            .flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+
+        return Button {
+            model.jumpToMindSession(fromCodingSession: session)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(KotoDesignTokens.accentColor)
+                Text(sourceMindTitle != nil ? "Mind 派发 · \(sourceMindTitle!)" : "Mind 派发")
+                    .font(KotoDesignTokens.Typography.caption)
+                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: 180, alignment: .leading)
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: Self.topbarCapsuleHeight)
+            .kotoFloatingControlGlass(interactive: true)
+        }
+        .buttonStyle(.plain)
+        .kotoPointerCursor()
+        .help(
+            sourceMindTitle != nil
+                ? "点击跳回源 Mind Session：\(sourceMindTitle!)"
+                : "由 Mind 跨机派发创建，点击跳回源 Mind Session"
+        )
     }
 
     private func handoffSourceBadge(

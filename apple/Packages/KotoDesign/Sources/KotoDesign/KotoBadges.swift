@@ -276,24 +276,30 @@ public struct KotoSessionOriginBadge: View {
     public var body: some View {
         switch origin {
         case .mind:
-            label("Mind", color: KotoDesignTokens.accentColor)
+            label("Mind 派发", systemImage: "sparkles", color: KotoDesignTokens.accentColor)
         case .handoff:
-            label("Handoff", color: KotoDesignTokens.Colors.statusAttention)
+            label("Handoff", systemImage: nil, color: KotoDesignTokens.Colors.statusAttention)
         case .user, .unknown:
             EmptyView()
         }
     }
 
-    private func label(_ text: String, color: Color) -> some View {
-        Text(text)
-            .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(color)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 2)
-            .background(
-                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
-                    .fill(color.opacity(0.14))
-            )
+    private func label(_ text: String, systemImage: String?, color: Color) -> some View {
+        HStack(spacing: 3) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.system(size: 8.5, weight: .semibold))
+            }
+            Text(text)
+                .font(.system(size: 10, weight: .semibold))
+        }
+        .foregroundStyle(color)
+        .padding(.horizontal, 5)
+        .padding(.vertical, 2)
+        .background(
+            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
+                .fill(color.opacity(0.14))
+        )
     }
 }
 

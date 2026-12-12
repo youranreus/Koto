@@ -129,13 +129,20 @@ extension KotoMacWorkbenchModel {
     }
 
     var machinePostureItems: [KotoMindMachinePostureItem] {
-        KotoMindMachinePosturePresentation.build(
+        var pendingByMachine: [String: Int] = [:]
+        for proposal in store.pendingDispatchProposals {
+            pendingByMachine[proposal.targetMachineId, default: 0] += 1
+        }
+        return KotoMindMachinePosturePresentation.build(
             machines: store.machines,
             projects: store.projects,
             sessions: store.sessions,
             localMachineId: store.localMachineId ?? store.machine?.machineId,
             isLocalConnected: store.connectionState.isConnected,
-            isHubConnected: store.isHubConnected
+            isHubConnected: store.isHubConnected,
+            globalPanicActive: store.isGlobalPanicActive,
+            machinePanicsById: store.machinePanicsById,
+            pendingDispatchProposalsByMachineId: pendingByMachine
         )
     }
 
@@ -248,6 +255,9 @@ extension KotoMacWorkbenchModel {
             _ = try? await self.store.refreshKanbanBoard(includeDone: true)
             guard !Task.isCancelled else { return }
 
+            _ = try? await self.store.refreshDispatchProposals(limit: 100)
+            guard !Task.isCancelled else { return }
+
             if let result = try? await self.store.fetchMindSettings(includeProviderKeys: true),
                !Task.isCancelled,
                !self.hasLoadedMindSettingsDraft {
@@ -283,6 +293,13 @@ extension KotoMacWorkbenchModel {
         mindSettingsEffortDraft = ""
         mindSettingsApiKeyDraft = ""
         mindSettingsSoulDraft = ""
+        inFlightDispatchProposalIds.removeAll()
+        dispatchProposalErrorById.removeAll()
+        isConfirmingGlobalPanicTrigger = false
+        isConfirmingGlobalPanicClear = false
+        globalPanicReasonDraft = ""
+        confirmingPanicMachineId = nil
+        panicActionErrorMessage = nil
     }
 
     // MARK: - Mind Session CRUD

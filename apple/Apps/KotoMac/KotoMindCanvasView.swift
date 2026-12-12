@@ -43,10 +43,22 @@ struct KotoMindCanvasView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if model.store.isHubConfigured || !model.store.mindSessions.isEmpty {
-                HStack {
-                    Spacer(minLength: 0)
-                    KotoMindComposerView(model: model, autoFocusOnAppear: model.store.isHubConnected)
-                    Spacer(minLength: 0)
+                VStack(spacing: KotoDesignTokens.Spacing.sm) {
+                    if let notice = model.store.lastNotice {
+                        mindTransientNoticeToast(notice)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+
+                    if let feedback = model.mindTransientFeedback {
+                        KotoFeedbackToastPill(message: feedback)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+
+                    HStack {
+                        Spacer(minLength: 0)
+                        KotoMindComposerView(model: model, autoFocusOnAppear: model.store.isHubConnected)
+                        Spacer(minLength: 0)
+                    }
                 }
                 .padding(.horizontal, KotoDesignTokens.Spacing.xl)
                 .padding(.bottom, KotoDesignTokens.Spacing.md)
@@ -66,6 +78,8 @@ struct KotoMindCanvasView: View {
             }
         }
         .animation(.easeInOut(duration: 0.16), value: scrollFollowState.showsScrollToBottomButton)
+        .animation(.easeInOut(duration: 0.18), value: model.store.lastNotice)
+        .animation(.easeInOut(duration: 0.18), value: model.mindTransientFeedback)
         .alert(
             "删除 Mind Session",
             isPresented: Binding(
@@ -124,8 +138,32 @@ struct KotoMindCanvasView: View {
                 }
 
                 Circle()
-                    .fill(anchor.hubStatusTint)
+                    .fill(model.store.isGlobalPanicActive ? KotoDesignTokens.Colors.statusDanger : anchor.hubStatusTint)
                     .frame(width: 6, height: 6)
+
+                if model.store.isGlobalPanicActive {
+                    Text("已熔断")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1)
+                        .background(
+                            Capsule()
+                                .fill(KotoDesignTokens.Colors.statusDanger.opacity(0.14))
+                        )
+                }
+
+                if anchor.showsDispatchProposalBadge {
+                    Text("\(anchor.pendingDispatchProposalCount)")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1)
+                        .background(
+                            Capsule()
+                                .fill(KotoDesignTokens.Colors.statusDanger)
+                        )
+                }
 
                 if anchor.reviewPendingTaskCount > 0 {
                     Text("\(anchor.reviewPendingTaskCount)")
@@ -207,10 +245,15 @@ struct KotoMindCanvasView: View {
         let activeDraft = detail?.activeDraft
         let isRunning = model.isActiveMindSessionRunning
         let unknownBanner = model.activeMindUnknownTurnPresentation
+        let sessionProposals = model.activeMindSessionDispatchProposals
+        let pendingSessionProposals = sessionProposals.filter { $0.status == .pending }
+        let historicalSessionProposals = sessionProposals.filter { $0.status != .pending }
 
         let streamAutoScrollSignature = [
             model.activeMindSessionId ?? "none",
             "\(entries.count)",
+            "\(sessionProposals.count)",
+            "\(pendingSessionProposals.count)",
             "\(activeDraft?.text.count ?? 0)",
             "\(activeDraft?.reasoning.count ?? 0)",
             "\(activeDraft?.toolProgress.count ?? 0)",
@@ -220,15 +263,25 @@ struct KotoMindCanvasView: View {
         return ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.lg) {
+                    if model.store.isGlobalPanicActive {
+                        globalPanicInlineBanner
+                    }
+
                     if let unknownBanner {
                         unknownTurnRecoveryBanner(unknownBanner)
                     }
 
-                    if entries.isEmpty && activeDraft == nil && !isRunning {
+                    if entries.isEmpty && sessionProposals.isEmpty && activeDraft == nil && !isRunning {
                         mindEmptySessionHero
                     } else {
                         ForEach(entries) { entry in
                             mindTranscriptEntryRow(entry)
+                        }
+
+                        if !historicalSessionProposals.isEmpty {
+                            ForEach(historicalSessionProposals, id: \.proposalId) { proposal in
+                                dispatchProposalCard(proposal)
+                            }
                         }
 
                         if let draft = activeDraft {
@@ -236,6 +289,12 @@ struct KotoMindCanvasView: View {
                         } else if isRunning {
                             KotoStreamingPulseIndicator()
                                 .padding(.vertical, 4)
+                        }
+
+                        if !pendingSessionProposals.isEmpty {
+                            ForEach(pendingSessionProposals, id: \.proposalId) { proposal in
+                                dispatchProposalCard(proposal)
+                            }
                         }
                     }
 
@@ -507,6 +566,105 @@ struct KotoMindCanvasView: View {
                 KotoStreamingMarkdownView(markdown: draft.text, isStreaming: isRunning)
             } else if isRunning {
                 KotoStreamingPulseIndicator()
+            }
+        }
+    }
+
+    private func dispatchProposalCard(_ proposal: KotoDispatchProposal) -> some View {
+        KotoDispatchProposalCardView(
+            proposal: proposal,
+            isHubConnected: model.store.isHubConnected,
+            isTargetMachineOnline: model.isTargetMachineOnline(for: proposal),
+            isTargetMachinePanicLocked: model.isTargetMachinePanicLocked(for: proposal),
+            worktreePath: model.resolvedWorktreePath(for: proposal),
+            isSubmitting: model.inFlightDispatchProposalIds.contains(proposal.proposalId),
+            errorMessage: model.dispatchProposalErrorById[proposal.proposalId],
+            onApprove: { editedPrompt, runtimeMode, interactionMode in
+                model.approveDispatchProposal(
+                    proposal,
+                    editedPrompt: editedPrompt,
+                    runtimeMode: runtimeMode,
+                    interactionMode: interactionMode
+                )
+            },
+            onReject: {
+                model.rejectDispatchProposal(proposal)
+            },
+            onJumpToSession: (proposal.dispatchedSessionId != nil || proposal.targetSessionId != nil)
+                ? { model.jumpToCodingSession(fromProposal: proposal) }
+                : nil
+        )
+    }
+
+    private var globalPanicInlineBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.octagon.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("全局 Panic Stop 熔断已锁定")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                Text("所有跨机写派发已降级为 read-only，待批 Dispatch Proposal 已作废。确认安全后可在右侧 Mind 抽屉解除锁定。")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+            }
+
+            Spacer(minLength: 4)
+
+            Button("管理熔断") {
+                model.selectMindDrawerTab(.overview)
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 11.5, weight: .semibold))
+            .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                    .fill(KotoDesignTokens.Colors.statusDanger.opacity(0.12))
+            )
+            .kotoPointerCursor()
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
+                .fill(KotoDesignTokens.Colors.statusDanger.opacity(0.08))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
+                .strokeBorder(KotoDesignTokens.Colors.statusDanger.opacity(0.35), lineWidth: 0.75)
+        )
+    }
+
+    private func mindTransientNoticeToast(_ notice: TransientNotice) -> some View {
+        HStack(spacing: KotoDesignTokens.Spacing.sm) {
+            Image(systemName: "info.circle.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(KotoDesignTokens.accentColor)
+            Text(notice.message)
+                .font(KotoDesignTokens.Typography.caption)
+                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                .lineLimit(1)
+            Button {
+                model.dismissTransientNotice()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+            }
+            .buttonStyle(.plain)
+            .kotoPointerCursor()
+            .help("关闭提示")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .kotoFloatingControlGlass(interactive: true)
+        .task(id: notice.message) {
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled && model.store.lastNotice == notice {
+                model.dismissTransientNotice()
             }
         }
     }

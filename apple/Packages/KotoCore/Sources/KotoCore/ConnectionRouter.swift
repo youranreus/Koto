@@ -649,6 +649,30 @@ public actor ConnectionRouter {
         try await sendRequest(method: "machine.metrics.unsubscribe")
     }
 
+    // MARK: - Local Machine Policy Tightening (ADR-0001 / ADR-0005)
+
+    public func updateMachinePolicy(
+        _ params: KotoMachinePolicyUpdateParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoMachinePolicyUpdateResult {
+        try await sendRequest(
+            method: "machine.policy.update",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
+    public func updateProjectPolicy(
+        _ params: KotoProjectPolicyUpdateParams,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoProjectPolicyUpdateResult {
+        try await sendRequest(
+            method: "project.policy.update",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
     // MARK: - Local Machine Emergency Kill Switch (Panic Stop)
 
     public func triggerPanicStop(

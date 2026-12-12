@@ -159,6 +159,18 @@ public final class KotoCacheDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v5_dispatch_proposals") { db in
+            try db.create(table: "cached_dispatch_proposals") { t in
+                t.primaryKey("proposalId", .text)
+                t.column("sourceMindSessionId", .text).notNull()
+                t.column("targetMachineId", .text).notNull()
+                t.column("status", .text).notNull()
+                t.column("payloadJson", .blob).notNull()
+                t.column("createdAt", .text).notNull()
+                t.column("updatedAt", .text).notNull()
+            }
+        }
+
         try migrator.migrate(dbQueue)
     }
 
@@ -306,6 +318,13 @@ public final class KotoCacheDatabase: Sendable {
                 kanbanBoard = try? decoder.decode(KotoKanbanBoardSnapshot.self, from: data)
             }
 
+            // Dispatch Proposals (Hub-owned cross-machine authorization tickets)
+            let proposalRows = try Row.fetchAll(db, sql: "SELECT payloadJson FROM cached_dispatch_proposals ORDER BY createdAt DESC")
+            let dispatchProposals: [KotoDispatchProposal] = proposalRows.compactMap { row in
+                guard let data: Data = row["payloadJson"] else { return nil }
+                return try? decoder.decode(KotoDispatchProposal.self, from: data)
+            }
+
             return CachedHydrationState(
                 epochId: epochId,
                 lastMachineSeq: lastMachineSeq,
@@ -325,7 +344,8 @@ public final class KotoCacheDatabase: Sendable {
                 mindSessionDetails: mindSessionDetails,
                 mindSettings: mindSettings,
                 mindSidecar: mindSidecar,
-                kanbanBoard: kanbanBoard
+                kanbanBoard: kanbanBoard,
+                dispatchProposals: dispatchProposals
             )
         }
     }
@@ -858,8 +878,57 @@ public final class KotoCacheDatabase: Sendable {
         }
     }
 
+    // MARK: - Dispatch Proposal Persistence
+
+    public func saveDispatchProposals(
+        _ proposals: [KotoDispatchProposal],
+        replaceAll: Bool
+    ) throws {
+        let encoder = JSONEncoder()
+        let encoded = try proposals.map { ($0, try encoder.encode($0)) }
+        try dbQueue.write { db in
+            if replaceAll {
+                try db.execute(sql: "DELETE FROM cached_dispatch_proposals")
+            }
+            for (proposal, data) in encoded {
+                try Self.upsertDispatchProposal(proposal, payloadData: data, in: db)
+            }
+        }
+    }
+
+    public func replacePendingDispatchProposals(
+        _ pendingProposals: [KotoDispatchProposal],
+        pruneNonPending: Bool = false
+    ) throws {
+        let encoder = JSONEncoder()
+        let encoded = try pendingProposals.map { ($0, try encoder.encode($0)) }
+        try dbQueue.write { db in
+            if pruneNonPending {
+                try db.execute(sql: "DELETE FROM cached_dispatch_proposals")
+            } else {
+                try db.execute(sql: "DELETE FROM cached_dispatch_proposals WHERE status = 'pending'")
+            }
+            for (proposal, data) in encoded {
+                try Self.upsertDispatchProposal(proposal, payloadData: data, in: db)
+            }
+        }
+    }
+
+    public func upsertDispatchProposal(_ proposal: KotoDispatchProposal) throws {
+        let data = try JSONEncoder().encode(proposal)
+        try dbQueue.write { db in
+            try Self.upsertDispatchProposal(proposal, payloadData: data, in: db)
+        }
+    }
+
+    public func deleteDispatchProposal(proposalId: String) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: "DELETE FROM cached_dispatch_proposals WHERE proposalId = ?", arguments: [proposalId])
+        }
+    }
+
     /// Clears ALL Hub-sourced cached state (remote Machines, Mind Sessions, Mind Settings, Kanban Board,
-    /// Hub sync metadata) during Hub unpair while leaving local Machine cache 100% untouched.
+    /// Dispatch Proposals, Hub sync metadata) during Hub unpair while leaving local Machine cache 100% untouched.
     public func clearHubCachedState(preservingLocalMachineId localMachineId: String?) throws {
         try dbQueue.write { db in
             try db.execute(sql: "DELETE FROM hub_sync_metadata")
@@ -867,6 +936,7 @@ public final class KotoCacheDatabase: Sendable {
             try db.execute(sql: "DELETE FROM cached_mind_session_details")
             try db.execute(sql: "DELETE FROM cached_mind_settings")
             try db.execute(sql: "DELETE FROM cached_kanban_board")
+            try db.execute(sql: "DELETE FROM cached_dispatch_proposals")
 
             if let localMachineId {
                 try db.execute(sql: "DELETE FROM cached_machines WHERE machineId != ?", arguments: [localMachineId])
@@ -1103,6 +1173,44 @@ public final class KotoCacheDatabase: Sendable {
                 updatedAt = excluded.updatedAt
             """,
             arguments: [session.sessionId, payloadData, session.updatedAt]
+        )
+    }
+
+    private static func upsertDispatchProposal(
+        _ proposal: KotoDispatchProposal,
+        payloadData: Data,
+        in db: Database
+    ) throws {
+        let statusRaw: String
+        switch proposal.status {
+        case .pending: statusRaw = "pending"
+        case .approved: statusRaw = "approved"
+        case .rejected: statusRaw = "rejected"
+        case .expired: statusRaw = "expired"
+        case .cancelled: statusRaw = "cancelled"
+        case .unknown(let raw): statusRaw = raw
+        }
+        try db.execute(
+            sql: """
+            INSERT INTO cached_dispatch_proposals (proposalId, sourceMindSessionId, targetMachineId, status, payloadJson, createdAt, updatedAt)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(proposalId) DO UPDATE SET
+                sourceMindSessionId = excluded.sourceMindSessionId,
+                targetMachineId = excluded.targetMachineId,
+                status = excluded.status,
+                payloadJson = excluded.payloadJson,
+                createdAt = excluded.createdAt,
+                updatedAt = excluded.updatedAt
+            """,
+            arguments: [
+                proposal.proposalId,
+                proposal.sourceMindSessionId,
+                proposal.targetMachineId,
+                statusRaw,
+                payloadData,
+                proposal.createdAt,
+                proposal.updatedAt,
+            ]
         )
     }
 }

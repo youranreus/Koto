@@ -112,6 +112,17 @@ struct KotoMindDrawerView: View {
                         Text(tab.title)
                             .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
                             .lineLimit(1)
+                        if tab == .overview, model.pendingDispatchProposalCount > 0 {
+                            Text("\(model.pendingDispatchProposalCount)")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 4.5)
+                                .padding(.vertical, 0.5)
+                                .background(
+                                    Capsule()
+                                        .fill(KotoDesignTokens.Colors.statusDanger)
+                                )
+                        }
                         if tab == .kanban, model.mindAnchorPresentation.reviewPendingTaskCount > 0 {
                             Text("\(model.mindAnchorPresentation.reviewPendingTaskCount)")
                                 .font(.system(size: 9.5, weight: .bold))
@@ -159,6 +170,14 @@ struct KotoMindDrawerView: View {
     private var overviewAndSettingsTab: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 18) {
+                globalPanicControlSection
+
+                sectionDivider
+
+                pendingDispatchProposalsSection
+
+                sectionDivider
+
                 sidecarStatusSection
 
                 sectionDivider
@@ -176,6 +195,407 @@ struct KotoMindDrawerView: View {
             }
             .padding(14)
         }
+    }
+
+    // MARK: - Global Panic Stop Control & Pending Dispatch Proposals Summary
+
+    private var globalPanicControlSection: some View {
+        let isGlobalLocked = model.store.isGlobalPanicActive
+        let isHubConnected = model.store.isHubConnected
+        let isBusy = model.isMutatingGlobalPanic
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: isGlobalLocked ? "exclamationmark.octagon.fill" : "shield.lefthalf.filled")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(isGlobalLocked ? KotoDesignTokens.Colors.statusDanger : KotoDesignTokens.Colors.textTertiary)
+
+                Text("紧急熔断（Panic Stop）")
+                    .font(KotoDesignTokens.Typography.sectionLabel)
+                    .foregroundStyle(isGlobalLocked ? KotoDesignTokens.Colors.statusDanger : KotoDesignTokens.Colors.textTertiary)
+
+                Spacer(minLength: 0)
+
+                if isGlobalLocked {
+                    Text("全局已锁定")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(KotoDesignTokens.Colors.statusDanger))
+                }
+            }
+
+            if let errorMsg = model.panicActionErrorMessage, !errorMsg.isEmpty {
+                Text(errorMsg)
+                    .font(.system(size: 11))
+                    .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if isGlobalLocked {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("全局 Panic Stop 已激活：所有 Machine 的 Mind 派发已降级锁定为 read-only，待批 Dispatch Proposal 已作废，Mind 发起的活跃会话已广播中断。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if let reason = model.store.globalPanic?.reason ?? model.store.hubState?.panicReason,
+                       !reason.isEmpty {
+                        Text("熔断原因：\(reason)")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    }
+
+                    if model.isConfirmingGlobalPanicClear {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("确认环境已核查安全并解除全局锁定？（如单台 Machine 存在独立本机熔断锁，仍需在对应 Machine 单独解除）")
+                                .font(.system(size: 11))
+                                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            HStack(spacing: 8) {
+                                Button(isBusy ? "解除中…" : "确认解除全局锁定") {
+                                    model.clearGlobalPanicStop()
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                                        .fill(isHubConnected && !isBusy ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textTertiary.opacity(0.4))
+                                )
+                                .disabled(!isHubConnected || isBusy)
+                                .kotoPointerCursor(isHubConnected && !isBusy)
+
+                                Button("取消") {
+                                    model.isConfirmingGlobalPanicClear = false
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                                .kotoPointerCursor()
+                            }
+                        }
+                        .padding(8)
+                        .background(
+                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                                .fill(KotoDesignTokens.Colors.canvasBackground)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                                .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
+                        )
+                    } else {
+                        Button {
+                            model.isConfirmingGlobalPanicClear = true
+                            model.panicActionErrorMessage = nil
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "lock.open")
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text("解除全局熔断锁定…")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                            }
+                            .foregroundStyle(isHubConnected ? KotoDesignTokens.Colors.statusDanger : KotoDesignTokens.Colors.textTertiary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                                    .fill(KotoDesignTokens.Colors.canvasBackground)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                                    .strokeBorder(KotoDesignTokens.Colors.statusDanger.opacity(0.4), lineWidth: 0.5)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!isHubConnected || isBusy)
+                        .kotoPointerCursor(isHubConnected && !isBusy)
+                    }
+                }
+                .padding(10)
+                .background(
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
+                        .fill(KotoDesignTokens.Colors.statusDanger.opacity(0.08))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
+                        .strokeBorder(KotoDesignTokens.Colors.statusDanger.opacity(0.35), lineWidth: 0.5)
+                )
+            } else if model.isConfirmingGlobalPanicTrigger {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("确认触发全局 Panic Stop？将立即把全部在线 Machine 锁定为 read-only、作废全部待批 Dispatch Proposal，并中断所有 Mind 发起的活跃 Coding Session。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    TextField("熔断原因（可选，记入双侧审计日志）", text: $model.globalPanicReasonDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11.5))
+                        .disabled(isBusy)
+
+                    HStack(spacing: 8) {
+                        Button(isBusy ? "熔断中…" : "确认全局 Panic Stop") {
+                            model.triggerGlobalPanicStop()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                                .fill(isHubConnected && !isBusy ? KotoDesignTokens.Colors.statusDanger : KotoDesignTokens.Colors.textTertiary.opacity(0.4))
+                        )
+                        .disabled(!isHubConnected || isBusy)
+                        .kotoPointerCursor(isHubConnected && !isBusy)
+
+                        Button("取消") {
+                            model.isConfirmingGlobalPanicTrigger = false
+                            model.globalPanicReasonDraft = ""
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                        .kotoPointerCursor()
+                    }
+                }
+                .padding(10)
+                .background(
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
+                        .fill(KotoDesignTokens.Colors.statusDanger.opacity(0.07))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
+                        .strokeBorder(KotoDesignTokens.Colors.statusDanger.opacity(0.35), lineWidth: 0.5)
+                )
+            } else {
+                HStack(spacing: 8) {
+                    Text("一键锁回全部跨机派发并中断 Mind 活跃会话")
+                        .font(.system(size: 11))
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                        .lineLimit(2)
+
+                    Spacer(minLength: 4)
+
+                    Button {
+                        model.isConfirmingGlobalPanicTrigger = true
+                        model.panicActionErrorMessage = nil
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "exclamationmark.octagon")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("全局 Panic Stop")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(isHubConnected ? KotoDesignTokens.Colors.statusDanger : KotoDesignTokens.Colors.textTertiary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                                .fill(
+                                    isHubConnected
+                                        ? KotoDesignTokens.Colors.statusDanger.opacity(0.10)
+                                        : KotoDesignTokens.Colors.surfaceSubtle
+                                )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!isHubConnected || isBusy)
+                    .kotoPointerCursor(isHubConnected && !isBusy)
+                    .help(isHubConnected ? "触发全局紧急熔断（需二次确认）" : "Hub 未连接，无法触发全局熔断；本机单机熔断可前往「Machine 态势」页操作")
+                }
+            }
+        }
+    }
+
+    private var pendingDispatchProposalsSection: some View {
+        let pending = model.pendingDispatchProposals
+        let recentResolved = model.store.dispatchProposals
+            .filter { $0.status != .pending }
+            .prefix(3)
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("待审批 Dispatch Proposal（\(pending.count)）")
+                    .font(KotoDesignTokens.Typography.sectionLabel)
+                    .foregroundStyle(
+                        pending.isEmpty
+                            ? KotoDesignTokens.Colors.textTertiary
+                            : KotoDesignTokens.Colors.statusAttention
+                    )
+                Spacer(minLength: 0)
+                if model.store.isHubConnected {
+                    Button {
+                        Task {
+                            _ = try? await model.store.refreshDispatchProposals(limit: 100)
+                        }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    }
+                    .buttonStyle(.plain)
+                    .kotoPointerCursor()
+                    .help("刷新待审批提案列表")
+                }
+            }
+
+            if pending.isEmpty {
+                Text("当前无待审批的跨机派发请求。")
+                    .font(KotoDesignTokens.Typography.rowMeta)
+                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+            } else {
+                TimelineView(.periodic(from: .now, by: 1.0)) { context in
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(pending, id: \.proposalId) { proposal in
+                            drawerPendingProposalRow(proposal, now: context.date)
+                        }
+                    }
+                }
+            }
+
+            if !recentResolved.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("最近处理记录")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                        .padding(.top, 2)
+
+                    ForEach(Array(recentResolved), id: \.proposalId) { proposal in
+                        let statusInfo = KotoDispatchProposalPresentation.statusPresentation(for: proposal.status)
+                        HStack(spacing: 6) {
+                            Text(statusInfo.label)
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(statusInfo.tint)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(
+                                    Capsule().fill(statusInfo.tint.opacity(0.12))
+                                )
+
+                            Text("\(proposal.targetProjectName) · \(KotoDispatchProposalPresentation.actionLabel(for: proposal.action))")
+                                .font(.system(size: 11))
+                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                                .lineLimit(1)
+
+                            Spacer(minLength: 4)
+
+                            if proposal.dispatchedSessionId != nil || proposal.targetSessionId != nil {
+                                Button("查看会话") {
+                                    model.jumpToCodingSession(fromProposal: proposal)
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(KotoDesignTokens.accentColor)
+                                .kotoPointerCursor()
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+        }
+    }
+
+    private func drawerPendingProposalRow(_ proposal: KotoDispatchProposal, now: Date) -> some View {
+        let countdown = KotoDispatchProposalPresentation.ttlCountdown(expiresAt: proposal.expiresAt, now: now)
+        let isOnline = model.isTargetMachineOnline(for: proposal)
+        let isLocked = model.isTargetMachinePanicLocked(for: proposal)
+        let isSubmitting = model.inFlightDispatchProposalIds.contains(proposal.proposalId)
+        let canReject = model.store.canRejectDispatchProposal(proposal, now: now) && !isSubmitting
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(
+                        isLocked
+                            ? KotoDesignTokens.Colors.statusDanger
+                            : (isOnline ? KotoDesignTokens.Colors.statusOnline : KotoDesignTokens.Colors.statusOffline)
+                    )
+                    .frame(width: 6, height: 6)
+
+                Text(KotoDispatchProposalPresentation.actionLabel(for: proposal.action))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                Text(countdown.text)
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(
+                        countdown.isExpired || countdown.isUrgent
+                            ? KotoDesignTokens.Colors.statusDanger
+                            : KotoDesignTokens.Colors.statusAttention
+                    )
+            }
+
+            Text("\(proposal.targetMachineName) · \(proposal.targetProjectName)\(proposal.workspace.branch.map { " (\($0))" } ?? "")")
+                .font(.system(size: 10.5))
+                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                .lineLimit(1)
+
+            Text(proposal.editedPrompt ?? proposal.prompt)
+                .font(.system(size: 11))
+                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                .lineLimit(2)
+
+            HStack(spacing: 8) {
+                Button {
+                    model.jumpToDispatchProposalInMind(proposal)
+                } label: {
+                    Text("在对话中审阅")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(KotoDesignTokens.accentColor)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
+                                .fill(KotoDesignTokens.accentColor.opacity(0.12))
+                        )
+                }
+                .buttonStyle(.plain)
+                .kotoPointerCursor()
+
+                Button {
+                    model.rejectDispatchProposal(proposal)
+                } label: {
+                    Text(isSubmitting ? "处理中…" : "拒绝")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(canReject ? KotoDesignTokens.Colors.statusDanger : KotoDesignTokens.Colors.textTertiary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(.plain)
+                .disabled(!canReject)
+                .kotoPointerCursor(canReject)
+
+                Spacer(minLength: 0)
+
+                if !isOnline {
+                    Text("目标离线")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(KotoDesignTokens.Colors.statusOffline)
+                } else if isLocked {
+                    Text("已熔断")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                }
+            }
+        }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
+                .fill(KotoDesignTokens.Colors.cardSelected)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
+                .strokeBorder(KotoDesignTokens.Colors.statusAttention.opacity(0.35), lineWidth: 0.5)
+        )
     }
 
     private var sidecarStatusSection: some View {
@@ -575,11 +995,16 @@ struct KotoMindDrawerView: View {
 
     private func machinePostureRow(_ item: KotoMindMachinePostureItem) -> some View {
         let isHighlighted = model.highlightedMachineIdInDrawer == item.machineId
+        let isMachineIndividuallyLocked = (model.store.machinePanicsById[item.machineId]?.active == true)
+            || (model.store.machinesById[item.machineId]?.panicLocked == true)
+        let isConfirmingPanic = model.confirmingPanicMachineId == item.machineId
+        let isPanicBusy = model.inFlightPanicMachineIds.contains(item.machineId)
+        let canToggleMachinePanic = model.store.canTriggerOrClearPanic(scope: .machine, machineId: item.machineId) && !isPanicBusy
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Circle()
-                    .fill(item.statusTint)
+                    .fill(item.isPanicLocked ? KotoDesignTokens.Colors.statusDanger : item.statusTint)
                     .frame(width: 7.5, height: 7.5)
 
                 VStack(alignment: .leading, spacing: 1) {
@@ -598,6 +1023,16 @@ struct KotoMindDrawerView: View {
                                     Capsule().fill(KotoDesignTokens.accentColor.opacity(0.12))
                                 )
                         }
+                        if item.isPanicLocked {
+                            Text("熔断锁定")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(
+                                    Capsule().fill(KotoDesignTokens.Colors.statusDanger.opacity(0.14))
+                                )
+                        }
                     }
                     Text(item.platformArchLabel)
                         .font(.system(size: 10.5, design: .monospaced))
@@ -611,24 +1046,83 @@ struct KotoMindDrawerView: View {
                     .foregroundStyle(item.statusTint)
             }
 
-            // Safety ceiling summary (localCeiling + runtime mode ceilings)
+            // Safety ceiling summary (localCeiling + effective policy + runtime mode ceilings)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text("安全上限")
+                    Text("硬上限")
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                     Text(item.localCeilingLabel)
                         .fontWeight(.medium)
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                 }
+                HStack(spacing: 6) {
+                    Text("当前生效")
+                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    Text(item.effectiveAuthorizationLabel)
+                        .fontWeight(.medium)
+                        .foregroundStyle(
+                            item.isPanicLocked
+                                ? KotoDesignTokens.Colors.statusDanger
+                                : KotoDesignTokens.Colors.textPrimary
+                        )
+                }
                 HStack(spacing: 10) {
                     Text("人工上限：\(item.maxRuntimeModeLabel)")
-                    Text("Mind 上限：\(item.mindMaxRuntimeModeLabel)")
+                    Text("Mind 上限：\(item.effectiveMindMaxRuntimeModeLabel)")
                 }
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
             }
             .font(.system(size: 11))
 
-            // Active Coding Session counts + quick @ / Pin actions
+            // Per-Machine Panic Stop / Unlock two-step confirmation control
+            if isConfirmingPanic {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(
+                        isMachineIndividuallyLocked
+                            ? "确认解除「\(item.name)」的单机 Panic Stop 锁定？（恢复至上限内配置策略）"
+                            : "确认对「\(item.name)」触发单机 Panic Stop？（锁回 read-only、作废该机待批提案并中断其 Mind 活跃会话）"
+                    )
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                    HStack(spacing: 8) {
+                        Button(isPanicBusy ? "处理中…" : (isMachineIndividuallyLocked ? "确认解除单机锁定" : "确认单机熔断")) {
+                            if isMachineIndividuallyLocked {
+                                model.clearMachinePanicStop(machineId: item.machineId)
+                            } else {
+                                model.triggerMachinePanicStop(machineId: item.machineId)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
+                                .fill(isMachineIndividuallyLocked ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.statusDanger)
+                        )
+                        .disabled(!canToggleMachinePanic)
+                        .kotoPointerCursor(canToggleMachinePanic)
+
+                        Button("取消") {
+                            model.confirmingPanicMachineId = nil
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                        .kotoPointerCursor()
+                    }
+                }
+                .padding(8)
+                .background(
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                        .fill(KotoDesignTokens.Colors.statusDanger.opacity(0.06))
+                )
+            }
+
+            // Active Coding Session counts + quick @ / Pin / Panic actions
             HStack(spacing: 8) {
                 Label("\(item.activeCodingSessionCount) 活跃会话", systemImage: "bubble.left.and.text.bubble.right")
                     .font(.system(size: 11))
@@ -640,13 +1134,38 @@ struct KotoMindDrawerView: View {
                         .foregroundStyle(KotoDesignTokens.Colors.statusRunning)
                 }
 
-                if item.pendingApprovalCount > 0 {
+                if item.pendingDispatchProposalCount > 0 {
+                    Text("\(item.pendingDispatchProposalCount) 待批派发")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                } else if item.pendingApprovalCount > 0 {
                     Text("\(item.pendingApprovalCount) 待审批")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
                 }
 
                 Spacer(minLength: 0)
+
+                if !isConfirmingPanic {
+                    Button(isMachineIndividuallyLocked ? "解除熔断" : "单机熔断") {
+                        model.confirmingPanicMachineId = item.machineId
+                        model.panicActionErrorMessage = nil
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(
+                        canToggleMachinePanic
+                            ? (isMachineIndividuallyLocked ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.statusDanger)
+                            : KotoDesignTokens.Colors.textTertiary
+                    )
+                    .disabled(!canToggleMachinePanic)
+                    .kotoPointerCursor(canToggleMachinePanic)
+                    .help(
+                        item.isLocal
+                            ? "经本机回环触发/解除本机 Panic Stop"
+                            : "经 Hub 触发/解除该远端 Machine Panic Stop"
+                    )
+                }
 
                 Button("@引用") {
                     model.stageMindReference(uri: item.machineURI, label: item.name)
@@ -675,8 +1194,10 @@ struct KotoMindDrawerView: View {
         .overlay(
             RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
                 .strokeBorder(
-                    isHighlighted ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.borderSubtle,
-                    lineWidth: isHighlighted ? 1.2 : 0.5
+                    item.isPanicLocked
+                        ? KotoDesignTokens.Colors.statusDanger.opacity(0.45)
+                        : (isHighlighted ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.borderSubtle),
+                    lineWidth: (isHighlighted || item.isPanicLocked) ? 1.0 : 0.5
                 )
         )
     }
