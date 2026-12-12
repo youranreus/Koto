@@ -123,6 +123,33 @@ describe("koto-machine HTTP Blob attachments, 7-day TTL reclamation, and ACP pas
       expect(downloadRes.headers.get("content-type")).toBe("text/plain");
       expect(await downloadRes.text()).toBe(payloadText);
 
+      // 2b. Non-ASCII (Chinese) filename upload + RFC 5987 download must not 500
+      const cjkText = "中文附件内容检查\n";
+      const cjkUploadRes = await fetch(`${httpBase}/api/v1/attachments`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${discovery.loopbackToken}`,
+          "Content-Type": "text/plain",
+          "X-Koto-Filename": encodeURIComponent("本地测试报告.txt"),
+          "X-Koto-Attachment-Source": "upload",
+        },
+        body: cjkText,
+      });
+      expect(cjkUploadRes.status).toBe(201);
+      const cjkUploaded = attachmentUploadResponseSchema.parse(await cjkUploadRes.json());
+      expect(cjkUploaded.attachment.filename).toBe("本地测试报告.txt");
+      const cjkDownloadRes = await fetch(
+        `${httpBase}/api/v1/attachments/${cjkUploaded.attachment.attachmentId}`,
+        {
+          headers: { Authorization: `Bearer ${discovery.loopbackToken}` },
+        },
+      );
+      expect(cjkDownloadRes.status).toBe(200);
+      expect(cjkDownloadRes.headers.get("content-disposition")).toContain(
+        `filename*=UTF-8''${encodeURIComponent("本地测试报告.txt")}`,
+      );
+      expect(await cjkDownloadRes.text()).toBe(cjkText);
+
       // 3. Multipart upload also works
       const form = new FormData();
       form.append("file", new Blob(["multipart-body"], { type: "text/plain" }), "part.txt");

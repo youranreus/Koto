@@ -712,13 +712,35 @@ export class AttachmentManager {
     }
 
     const bytes = readFileSync(record.storagePath as string);
-    const safeDispositionName = record.metadata.filename.replaceAll(/["\\]/g, "_");
+    const asciiFallback = (() => {
+      let ascii = "";
+      for (let i = 0; i < record.metadata.filename.length; i += 1) {
+        const code = record.metadata.filename.charCodeAt(i);
+        if (code < 0x20 || code === 0x7f) {
+          continue;
+        }
+        const ch = record.metadata.filename[i] ?? "";
+        if (code > 0x7e || ch === '"' || ch === "\\" || ch === ";") {
+          ascii += "_";
+        } else {
+          ascii += ch;
+        }
+      }
+      const trimmed = ascii.trim();
+      return trimmed.length === 0 || /^_+$/.test(trimmed) ? "attachment" : trimmed;
+    })();
+    const encodedUtf8 = encodeURIComponent(record.metadata.filename).replaceAll(
+      /[!'()*]/g,
+      (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
+    );
     res.writeHead(200, {
       "Content-Type": record.metadata.mimeType,
       "Content-Length": String(bytes.length),
-      "Content-Disposition": `inline; filename="${safeDispositionName}"`,
+      "Content-Disposition": `inline; filename="${asciiFallback}"; filename*=UTF-8''${encodedUtf8}`,
+      "X-Content-Type-Options": "nosniff",
       ETag: `"${record.metadata.sha256}"`,
       "X-Koto-Attachment-Id": record.metadata.attachmentId,
+      "X-Koto-Filename": encodeURIComponent(record.metadata.filename),
       "Cache-Control": "private, max-age=3600",
     });
     res.end(bytes);
