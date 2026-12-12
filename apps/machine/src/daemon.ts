@@ -458,6 +458,7 @@ export class MachineDaemon {
     options?: {
       readonly triggeredBy?: string;
       readonly source?: PanicSource;
+      readonly isLocal?: boolean;
       readonly clientActionId?: string;
     },
   ): Promise<PanicTriggerResult> {
@@ -469,21 +470,31 @@ export class MachineDaemon {
 
     const nowMs = this.options.now ? this.options.now() : Date.now();
     const nowIso = new Date(nowMs).toISOString();
-    const source: PanicSource = params.source ?? options?.source ?? "machine_rpc";
+    const isLocal = options?.isLocal ?? true;
+    const source: PanicSource = isLocal
+      ? (options?.source ?? params.source ?? "machine_rpc")
+      : "hub_rpc";
     const reason = params.reason?.trim() || "panic_stop_triggered";
-    const triggeredBy =
-      options?.triggeredBy ??
-      (source === "machine_cli" ? "cli" : source === "hub_rpc" ? "hub" : "local_client");
+    const triggeredBy = !isLocal
+      ? "hub"
+      : (options?.triggeredBy ??
+        (source === "machine_cli" ? "cli" : source === "hub_rpc" ? "hub" : "local_client"));
 
-    // 1. Persist panic.lock atomically BEFORE cancelling sessions so no new Mind write can slip in
-    const lockRecord = writePanicLockAtomic(this.paths.panicLockPath, {
-      scope: params.scope ?? "machine",
-      machineId: this.machineId,
-      reason,
-      triggeredBy,
-      source,
-      triggeredAt: nowIso,
-    });
+    // 1. Persist panic.lock atomically BEFORE cancelling sessions so no new Mind write can slip in.
+    // Never allow a remote Hub trigger to downgrade an existing local CLI lock (`machine_cli`)
+    // into a remotely clearable `hub_rpc` lock.
+    const existingLock = readPanicLock(this.paths.panicLockPath);
+    const lockRecord =
+      !isLocal && existingLock !== null && existingLock.source === "machine_cli"
+        ? existingLock
+        : writePanicLockAtomic(this.paths.panicLockPath, {
+            scope: params.scope ?? "machine",
+            machineId: this.machineId,
+            reason,
+            triggeredBy,
+            source,
+            triggeredAt: nowIso,
+          });
 
     // 2. Interrupt all active origin === "mind" sessions (strictly preserving human sessions)
     const interruption =
@@ -583,6 +594,7 @@ export class MachineDaemon {
     options?: {
       readonly clearedBy?: string;
       readonly source?: PanicSource;
+      readonly isLocal?: boolean;
       readonly clientActionId?: string;
     },
   ): PanicClearResult {
@@ -594,11 +606,50 @@ export class MachineDaemon {
 
     const nowMs = this.options.now ? this.options.now() : Date.now();
     const nowIso = new Date(nowMs).toISOString();
-    const source: PanicSource = params.source ?? options?.source ?? "machine_rpc";
+    const isLocal = options?.isLocal ?? true;
+    const source: PanicSource = isLocal
+      ? (options?.source ?? params.source ?? "machine_rpc")
+      : "hub_rpc";
     const reason = params.reason?.trim() || "panic_stop_cleared";
-    const clearedBy =
-      options?.clearedBy ??
-      (source === "machine_cli" ? "cli" : source === "hub_rpc" ? "hub" : "local_client");
+    const clearedBy = !isLocal
+      ? "hub"
+      : (options?.clearedBy ??
+        (source === "machine_cli" ? "cli" : source === "hub_rpc" ? "hub" : "local_client"));
+
+    // Local CLI locks (`source === "machine_cli"`, including fail-closed corrupt locks)
+    // can ONLY be cleared locally (`koto-machine panic clear` or local loopback).
+    const existingLock = readPanicLock(this.paths.panicLockPath);
+    if (!isLocal && existingLock !== null && existingLock.source === "machine_cli") {
+      this.auditLogger?.append({
+        eventType: "policy.denied",
+        outcome: "denied",
+        machineId: this.machineId,
+        ...(options?.clientActionId !== undefined
+          ? { clientActionId: options.clientActionId }
+          : {}),
+        method: "panic.clear",
+        ...(this.config !== null ? { localCeiling: this.config.localCeiling } : {}),
+        effectiveAuthorizationLevel: "read-only",
+        reason: "remote_cannot_clear_machine_cli_panic_lock",
+        details: {
+          lockSource: existingLock.source,
+          enforcedSource: source,
+          ...(params.source !== undefined ? { requestedSource: params.source } : {}),
+        },
+        nowMs,
+      });
+      throw new KotoTransportError(
+        createKotoError(
+          "forbidden",
+          'Remote Hub cannot clear local CLI panic.lock (source="machine_cli"); clear locally via "koto-machine panic clear"',
+          false,
+          {
+            reason: "remote_cannot_clear_machine_cli_panic_lock",
+            lockSource: existingLock.source,
+          },
+        ),
+      );
+    }
 
     const wasLocked = clearPanicLockAtomic(this.paths.panicLockPath);
     const panic = toPanicLockState(null, this.machineId, {
@@ -1637,9 +1688,12 @@ export class MachineDaemon {
               return panicTriggerResultSchema.parse(cached) as unknown as JsonObject;
             }
           }
-          const defaultSource: PanicSource = connection.isLocal ? "machine_rpc" : "hub_rpc";
+          const source: PanicSource = connection.isLocal
+            ? (parsed.data.source ?? "machine_rpc")
+            : "hub_rpc";
           const result = await this.triggerPanicStop(parsed.data, {
-            source: parsed.data.source ?? defaultSource,
+            source,
+            isLocal: connection.isLocal,
             ...(req.clientActionId !== undefined ? { clientActionId: req.clientActionId } : {}),
           });
           if (req.clientActionId !== undefined) {
@@ -1665,9 +1719,12 @@ export class MachineDaemon {
               return panicClearResultSchema.parse(cached) as unknown as JsonObject;
             }
           }
-          const defaultSource: PanicSource = connection.isLocal ? "machine_rpc" : "hub_rpc";
+          const source: PanicSource = connection.isLocal
+            ? (parsed.data.source ?? "machine_rpc")
+            : "hub_rpc";
           const result = this.clearPanicStop(parsed.data, {
-            source: parsed.data.source ?? defaultSource,
+            source,
+            isLocal: connection.isLocal,
             ...(req.clientActionId !== undefined ? { clientActionId: req.clientActionId } : {}),
           });
           if (req.clientActionId !== undefined) {

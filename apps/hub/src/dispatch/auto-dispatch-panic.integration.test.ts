@@ -343,7 +343,13 @@ describe("End-to-end auto-dispatch 4 forced guardrails, non-recursive completion
     };
   }
 
-  async function startHub(root: string, port = 0) {
+  async function startHub(
+    root: string,
+    port = 0,
+    extraOptions?: {
+      readonly resolveActiveMindTurnId?: (mindSessionId: string) => string | undefined;
+    },
+  ) {
     const hubDataDir = join(root, "hub-data");
     const hub = new HubDaemon({
       dataDir: hubDataDir,
@@ -352,6 +358,9 @@ describe("End-to-end auto-dispatch 4 forced guardrails, non-recursive completion
       hermesEnabled: false,
       internalLoopbackPort: 0,
       dispatchProposalTtlMs: 900_000,
+      ...(extraOptions?.resolveActiveMindTurnId !== undefined
+        ? { resolveActiveMindTurnId: extraOptions.resolveActiveMindTurnId }
+        : {}),
     });
     const info = await hub.start();
     let stopped = false;
@@ -1313,5 +1322,330 @@ describe("End-to-end auto-dispatch 4 forced guardrails, non-recursive completion
     });
     expect(afterClearRes.result?.isError).toBe(false);
     expect(getStructured<{ status: string }>(afterClearRes).status).toBe("dispatched");
+  });
+
+  it("uses Hub-authoritative active Mind turn ID to enforce Guardrail #3 even when the LLM spoofs distinct sourceMindTurnId values on calls 1..4", async () => {
+    const root = mkdtempSync(join(tmpdir(), "koto-authoritative-turn-cap-"));
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+
+    let activeTurnId: string | undefined = "hub-auth-turn-1";
+    const hubCtx = await startHub(root, 0, {
+      resolveActiveMindTurnId: (mindSessionId) =>
+        mindSessionId === "mind-spoof-session" ? activeTurnId : undefined,
+    });
+    const machine = await spawnEnrolledMachine({
+      hub: hubCtx.hub,
+      root,
+      label: "turn-cap",
+      localCeiling: "auto-dispatch",
+      allowMainWorkspaceDispatch: false,
+    });
+
+    // Seed a Mind coding session inside a managed worktree
+    const created = await hubCtx.mcpCall("tools/call", {
+      name: "create_coding_session",
+      arguments: {
+        projectId: machine.projectId,
+        harnessId: "codex",
+        prompt: "Initial seed session",
+        createWorktree: { branch: "koto/spoof-cap-wt" },
+        sourceMindSessionId: "mind-seed",
+        sourceMindTurnId: "seed-turn-1",
+      },
+    });
+    expect(created.result?.isError).toBe(false);
+    const targetSessionId = getStructured<{ session: { sessionId: string } }>(created).session
+      .sessionId;
+    await waitFor(() => hubCtx.hub.getStore().getSession(targetSessionId));
+
+    // Calls 1..3 during a single active Hub Mind turn ("hub-auth-turn-1"), each passing a DIFFERENT
+    // forged sourceMindTurnId -> all counted against "hub-auth-turn-1"
+    for (let i = 1; i <= 3; i += 1) {
+      const res = await hubCtx.mcpCall("tools/call", {
+        name: "continue_coding_session",
+        arguments: {
+          sessionId: targetSessionId,
+          prompt: `Spoof attempt #${i}`,
+          sourceMindSessionId: "mind-spoof-session",
+          sourceMindTurnId: `llm-forged-turn-${i}`,
+        },
+      });
+      expect(res.result?.isError).toBe(false);
+      expect(getStructured<{ status: string }>(res).status).toBe("dispatched");
+    }
+
+    // Call 4 passes YET ANOTHER forged sourceMindTurnId during the SAME active Mind turn -> MUST be downgraded!
+    const fourth = await hubCtx.mcpCall("tools/call", {
+      name: "continue_coding_session",
+      arguments: {
+        sessionId: targetSessionId,
+        prompt: "Spoof attempt #4 MUST be intercepted",
+        sourceMindSessionId: "mind-spoof-session",
+        sourceMindTurnId: "llm-forged-turn-4",
+      },
+    });
+    expect(fourth.result?.isError).toBe(false);
+    expect(getStructured<{ status: string; proposal: { reason: string } }>(fourth)).toMatchObject({
+      status: "pending_approval",
+      proposal: { reason: "guardrail_turn_auto_dispatch_limit_exceeded" },
+    });
+
+    // Advancing the Hub-authoritative turn ID grants a fresh budget of 3
+    activeTurnId = "hub-auth-turn-2";
+    const nextTurn = await hubCtx.mcpCall("tools/call", {
+      name: "continue_coding_session",
+      arguments: {
+        sessionId: targetSessionId,
+        prompt: "Fresh authoritative turn",
+        sourceMindSessionId: "mind-spoof-session",
+        sourceMindTurnId: "llm-forged-turn-99",
+      },
+    });
+    expect(nextTurn.result?.isError).toBe(false);
+    expect(getStructured<{ status: string }>(nextTurn).status).toBe("dispatched");
+  });
+
+  it("does NOT re-lock a Machine when backfilling historical panic.triggered after offline panic -> daemon stop -> offline panic clear -> reconnect", async () => {
+    const root = mkdtempSync(join(tmpdir(), "koto-backfill-panic-cleared-"));
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+
+    const hubCtx = await startHub(root);
+    const hubPort = hubCtx.info.port;
+    const machine = await spawnEnrolledMachine({
+      hub: hubCtx.hub,
+      root,
+      label: "backfill-clear",
+      localCeiling: "auto-dispatch",
+      allowMainWorkspaceDispatch: false,
+    });
+
+    // 1. Hub goes offline while Machine daemon is still running
+    await hubCtx.stop();
+
+    // 2. Run `koto-machine panic` against live offline daemon -> emits `panic.triggered` into Machine event log!
+    const trigBuf = createBufferIo();
+    expect(
+      await runMachineCli(
+        [
+          "panic",
+          "--base-dir",
+          machine.machineBaseDir,
+          "--reason",
+          "offline_live_panic_then_clear",
+          "--json",
+        ],
+        trigBuf.io,
+      ),
+    ).toBe(0);
+    expect(machine.getDaemon()?.getMachineState().panicLocked).toBe(true);
+
+    // 3. Stop Machine daemon completely
+    await machine.stopDaemon();
+
+    // 4. Run `koto-machine panic clear` offline while daemon is stopped (removes panic.lock on disk
+    // without appending a `panic.cleared` event to SQLite — so the event log still ends with `panic.triggered`!)
+    const clrBuf = createBufferIo();
+    expect(
+      await runMachineCli(
+        [
+          "panic",
+          "clear",
+          "--base-dir",
+          machine.machineBaseDir,
+          "--reason",
+          "cleared_while_daemon_stopped",
+          "--json",
+        ],
+        clrBuf.io,
+      ),
+    ).toBe(0);
+    expect(existsSync(join(machine.machineBaseDir, "userdata", "panic.lock"))).toBe(false);
+
+    // 5. Bring Hub back online & restart Machine daemon -> sends unlocked `hello` AND backfills historical `panic.triggered`
+    const reconnectedHub = await startHub(root, hubPort);
+    const restarted = await machine.restartDaemon();
+    expect(restarted.daemon.getMachineState().panicLocked).toBe(false);
+    await restarted.daemon.getHubSyncClient()?.waitForSynced(8_000);
+
+    // Wait briefly to confirm backfill batch has been processed and did NOT re-lock the Machine!
+    await new Promise((r) => setTimeout(r, 150));
+
+    const hubMachine = reconnectedHub.hub.getStore().getMachine(machine.machineId);
+    expect(hubMachine).toBeDefined();
+    expect(hubMachine?.panicLocked).toBe(false);
+    expect(hubMachine?.effectiveAuthorizationLevel).toBe("auto-dispatch");
+    expect(reconnectedHub.hub.getStore().getMachinePanicLock(machine.machineId)?.active).not.toBe(
+      true,
+    );
+    if (hubMachine !== undefined) {
+      expect(reconnectedHub.hub.getDispatchEngine().isPanicActiveForMachine(hubMachine)).toBe(
+        false,
+      );
+    }
+
+    // Mind auto-dispatch works immediately without being falsely blocked by historical backfill
+    const res = await reconnectedHub.mcpCall("tools/call", {
+      name: "create_coding_session",
+      arguments: {
+        projectId: machine.projectId,
+        harnessId: "codex",
+        prompt: "Must succeed after offline clear + backfill",
+        createWorktree: { branch: "koto/post-backfill-ok" },
+        sourceMindSessionId: "mind-backfill-ok",
+        sourceMindTurnId: "turn-backfill-ok",
+      },
+    });
+    expect(res.result?.isError).toBe(false);
+    expect(getStructured<{ status: string }>(res).status).toBe("dispatched");
+  });
+
+  it("global panic.clear clears Hub panicLocked state for offline Machines and reconciles stale hub_rpc locks on reconnect while preserving machine_cli locks", async () => {
+    const root = mkdtempSync(join(tmpdir(), "koto-global-clear-offline-"));
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+
+    const hubCtx = await startHub(root);
+    const machineA = await spawnEnrolledMachine({
+      hub: hubCtx.hub,
+      root,
+      label: "offline-hub-lock",
+      localCeiling: "auto-dispatch",
+      allowMainWorkspaceDispatch: false,
+    });
+    const machineB = await spawnEnrolledMachine({
+      hub: hubCtx.hub,
+      root,
+      label: "offline-never-locked",
+      localCeiling: "auto-dispatch",
+      allowMainWorkspaceDispatch: false,
+    });
+    const machineC = await spawnEnrolledMachine({
+      hub: hubCtx.hub,
+      root,
+      label: "offline-cli-lock",
+      localCeiling: "auto-dispatch",
+      allowMainWorkspaceDispatch: false,
+    });
+    const client = await hubCtx.connectClient("KotoMac");
+
+    // 1. Machine C gets a local CLI panic lock (synced to Hub), and Machine B goes offline BEFORE global panic
+    const cliBufC = createBufferIo();
+    expect(
+      await runMachineCli(
+        [
+          "panic",
+          "--base-dir",
+          machineC.machineBaseDir,
+          "--reason",
+          "independent_cli_lock_c",
+          "--json",
+        ],
+        cliBufC.io,
+      ),
+    ).toBe(0);
+    await waitFor(
+      () => hubCtx.hub.getStore().getMachinePanicLock(machineC.machineId)?.active === true,
+    );
+    expect(hubCtx.hub.getStore().getMachinePanicLock(machineC.machineId)?.source).toBe(
+      "machine_cli",
+    );
+
+    await machineB.stopDaemon();
+    await waitFor(() => hubCtx.hub.getStore().getMachine(machineB.machineId)?.status === "offline");
+
+    // 2. Global panic.trigger runs: Machine A is online (writes source:'hub_rpc' panic.lock), Machine B is offline
+    const trigRes = panicTriggerResultSchema.parse(
+      await client.mux.request(
+        "panic.trigger",
+        { scope: "global", reason: "global_lock_with_offline" },
+        { clientActionId: "act-global-trig-offline" },
+      ),
+    );
+    expect(trigRes.panic.active).toBe(true);
+    expect(existsSync(join(machineA.machineBaseDir, "userdata", "panic.lock"))).toBe(true);
+    expect(hubCtx.hub.getStore().getMachine(machineB.machineId)?.panicLocked).toBe(true);
+
+    // 3. Machine A and Machine C both go offline BEFORE global panic.clear!
+    await machineA.stopDaemon();
+    await machineC.stopDaemon();
+    await waitFor(
+      () =>
+        hubCtx.hub.getStore().getMachine(machineA.machineId)?.status === "offline" &&
+        hubCtx.hub.getStore().getMachine(machineC.machineId)?.status === "offline",
+    );
+
+    // 4. Global panic.clear runs while A, B, and C are ALL offline!
+    const clrRes = panicClearResultSchema.parse(
+      await client.mux.request(
+        "panic.clear",
+        { scope: "global", reason: "global_clear_while_offline" },
+        { clientActionId: "act-global-clr-offline" },
+      ),
+    );
+    expect(clrRes.panic.active).toBe(false);
+
+    // Hub MUST clear panicLocked for offline Machine A & Machine B immediately (NOT stuck true!)
+    const hubAWhileOffline = hubCtx.hub.getStore().getMachine(machineA.machineId);
+    const hubBWhileOffline = hubCtx.hub.getStore().getMachine(machineB.machineId);
+    const hubCWhileOffline = hubCtx.hub.getStore().getMachine(machineC.machineId);
+    expect(hubAWhileOffline?.panicLocked).toBe(false);
+    expect(hubBWhileOffline?.panicLocked).toBe(false);
+    expect(hubCWhileOffline?.panicLocked).toBe(true);
+    if (hubAWhileOffline !== undefined) {
+      expect(hubCtx.hub.getDispatchEngine().isPanicActiveForMachine(hubAWhileOffline)).toBe(false);
+    }
+    if (hubBWhileOffline !== undefined) {
+      expect(hubCtx.hub.getDispatchEngine().isPanicActiveForMachine(hubBWhileOffline)).toBe(false);
+    }
+    if (hubCWhileOffline !== undefined) {
+      expect(hubCtx.hub.getDispatchEngine().isPanicActiveForMachine(hubCWhileOffline)).toBe(true);
+    }
+
+    const sitOffline = await hubCtx.getSituation();
+    expect(sitOffline.panic.globalActive).toBe(false);
+    expect(sitOffline.panic.lockedMachineIds).not.toContain(machineA.machineId);
+    expect(sitOffline.panic.lockedMachineIds).not.toContain(machineB.machineId);
+    expect(sitOffline.panic.lockedMachineIds).toContain(machineC.machineId);
+
+    // 5. Machine A reconnects -> its on-disk panic.lock came from Hub (`hub_rpc`) while Hub is now clear,
+    // so reconnect reconciliation MUST clear it cleanly!
+    const restartedA = await machineA.restartDaemon();
+    await restartedA.daemon.getHubSyncClient()?.waitForSynced(8_000);
+    await waitFor(() => !existsSync(join(machineA.machineBaseDir, "userdata", "panic.lock")));
+    expect(restartedA.daemon.getMachineState().panicLocked).toBe(false);
+    expect(restartedA.daemon.getMachineState().effectiveAuthorizationLevel).toBe("auto-dispatch");
+    expect(hubCtx.hub.getStore().getMachine(machineA.machineId)?.panicLocked).toBe(false);
+
+    // Mind auto-dispatch works on Machine A immediately after reconnect reconciliation
+    const dispatchA = await hubCtx.mcpCall("tools/call", {
+      name: "create_coding_session",
+      arguments: {
+        projectId: machineA.projectId,
+        harnessId: "codex",
+        prompt: "Allowed on Machine A after Hub panic cleared offline",
+        createWorktree: { branch: "koto/reconciled-a" },
+        sourceMindSessionId: "mind-reconcile-a",
+        sourceMindTurnId: "turn-reconcile-a",
+      },
+    });
+    expect(dispatchA.result?.isError).toBe(false);
+    expect(getStructured<{ status: string }>(dispatchA).status).toBe("dispatched");
+
+    // 6. Machine C reconnects -> its on-disk panic.lock has `source: "machine_cli"`, so reconciliation
+    // MUST preserve it and remote Hub panic.clear MUST be refused!
+    const restartedC = await machineC.restartDaemon();
+    await restartedC.daemon.getHubSyncClient()?.waitForSynced(8_000);
+    await new Promise((r) => setTimeout(r, 150));
+    expect(existsSync(join(machineC.machineBaseDir, "userdata", "panic.lock"))).toBe(true);
+    expect(restartedC.daemon.getMachineState().panicLocked).toBe(true);
+    expect(hubCtx.hub.getStore().getMachine(machineC.machineId)?.panicLocked).toBe(true);
+
+    await expect(
+      client.mux.request(
+        "panic.clear",
+        { scope: "machine", machineId: machineC.machineId, reason: "remote_try_clear_c" },
+        { clientActionId: "act-remote-try-clear-c" },
+      ),
+    ).rejects.toThrow();
+    expect(existsSync(join(machineC.machineBaseDir, "userdata", "panic.lock"))).toBe(true);
   });
 });

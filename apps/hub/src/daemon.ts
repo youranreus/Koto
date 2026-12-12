@@ -197,6 +197,7 @@ export interface HubDaemonOptions extends HubConfigInput {
   readonly internalLoopbackPort?: number;
   readonly dispatchProposalTtlMs?: number;
   readonly dispatchProposalSweepIntervalMs?: number;
+  readonly resolveActiveMindTurnId?: (mindSessionId: string) => string | undefined;
   readonly allowedOrigins?: readonly string[];
   readonly now?: () => number;
   readonly customRpcHandler?: (
@@ -382,6 +383,19 @@ export class HubDaemon {
 
   getHermesService(): HermesSidecarService | null {
     return this.hermesService;
+  }
+
+  /**
+   * Resolves the Hub-authoritative active Mind turn ID for `mindSessionId` from the managed
+   * Hermes sidecar (or optional injected resolver in tests).
+   */
+  resolveActiveMindTurnId(mindSessionId: string): string | undefined {
+    const hermesTurnId = this.hermesService?.getActiveTurnId(mindSessionId);
+    if (hermesTurnId !== undefined && hermesTurnId.length > 0) {
+      return hermesTurnId;
+    }
+    const fallbackTurnId = this.options.resolveActiveMindTurnId?.(mindSessionId);
+    return fallbackTurnId !== undefined && fallbackTurnId.length > 0 ? fallbackTurnId : undefined;
   }
 
   getProxyRouter(): MachineProxyRouter {
@@ -595,6 +609,7 @@ export class HubDaemon {
         ...(this.options.dispatchProposalSweepIntervalMs !== undefined
           ? { ttlSweepIntervalMs: this.options.dispatchProposalSweepIntervalMs }
           : {}),
+        resolveActiveMindTurnId: (mindSessionId) => this.resolveActiveMindTurnId(mindSessionId),
         onBroadcastEvent: (frame, machineId) => {
           void this.broadcastEvent(frame, machineId);
         },
@@ -1783,6 +1798,7 @@ export class HubDaemon {
         if (
           this.dispatchEngine !== null &&
           latestMachine !== undefined &&
+          params.priority !== "backfill" &&
           (params.machine !== undefined ||
             params.events.some(
               (ev) => ev.event === "panic.triggered" || ev.event === "panic.cleared",

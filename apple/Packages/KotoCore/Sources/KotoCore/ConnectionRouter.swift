@@ -649,6 +649,39 @@ public actor ConnectionRouter {
         try await sendRequest(method: "machine.metrics.unsubscribe")
     }
 
+    // MARK: - Local Machine Emergency Kill Switch (Panic Stop)
+
+    public func triggerPanicStop(
+        _ params: KotoPanicTriggerParams = KotoPanicTriggerParams(),
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoPanicTriggerResult {
+        try await sendRequest(
+            method: "panic.trigger",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
+    public func fetchPanicStatus(
+        _ params: KotoPanicStatusParams = KotoPanicStatusParams()
+    ) async throws -> KotoPanicStatusResult {
+        try await sendRequest(
+            method: "panic.status",
+            params: params
+        )
+    }
+
+    public func clearPanicStop(
+        _ params: KotoPanicClearParams = KotoPanicClearParams(),
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoPanicClearResult {
+        try await sendRequest(
+            method: "panic.clear",
+            params: params,
+            clientActionId: clientActionId
+        )
+    }
+
     // MARK: - Local Loopback PTY RPCs & Binary Stream Routing
 
     public func spawnPty(_ params: KotoPtySpawnParams) async throws -> KotoPtySpawnResult {

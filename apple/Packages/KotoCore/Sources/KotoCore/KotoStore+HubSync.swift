@@ -282,15 +282,46 @@ extension KotoStore {
         reason: String? = nil,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoPanicTriggerResult {
+        await syncLocalMachineIdFromDualRouter()
+        let localId = effectiveLocalMachineId
+        let resolvedScope = scope ?? (machineId != nil ? .machine : .global)
+
+        // ADR-0001 Invariant #1: local Machine mutations MUST route over local loopback, never Hub!
+        if resolvedScope == .machine,
+           let targetId = machineId,
+           localId != nil && targetId == localId {
+            let localRouter = try requireWritableRouter()
+            let result = try await localRouter.triggerPanicStop(
+                KotoPanicTriggerParams(
+                    scope: .machine,
+                    machineId: targetId,
+                    reason: reason,
+                    source: .machineRpc
+                ),
+                clientActionId: clientActionId
+            )
+            machinePanicsById[targetId] = result.panic
+            if let updatedMachine = result.machine {
+                machine = updatedMachine
+                machinesById[updatedMachine.machineId] = updatedMachine
+                observeLocalMachineId(updatedMachine.machineId)
+            }
+            return result
+        }
+
         let hub = try requireConnectedHubRouter()
         let result = try await hub.triggerPanicStop(
             KotoPanicTriggerParams(scope: scope, machineId: machineId, reason: reason),
             clientActionId: clientActionId
         )
         if result.panic.scope == .global {
-            globalPanic = result.panic
-        } else if let targetId = result.panic.machineId {
+            applyGlobalPanicState(result.panic)
+        } else if let targetId = result.panic.machineId, targetId != localId {
             machinePanicsById[targetId] = result.panic
+        }
+        if let updatedMachine = result.machine, updatedMachine.machineId != localId {
+            machinesById[updatedMachine.machineId] = updatedMachine
+            try? cache?.upsertMachine(updatedMachine, isLocal: false)
         }
         return result
     }
@@ -298,16 +329,48 @@ extension KotoStore {
     public func fetchPanicStatus(
         machineId: String? = nil
     ) async throws -> KotoPanicStatusResult {
-        let hub = try requireConnectedHubRouter()
-        let result = try await hub.fetchPanicStatus(KotoPanicStatusParams(machineId: machineId))
-        globalPanic = result.global
-        for lock in result.machines {
-            if let targetId = lock.machineId {
+        await syncLocalMachineIdFromDualRouter()
+        let localId = effectiveLocalMachineId
+
+        // ADR-0001 Invariant #1: local Machine status queries MUST route over local loopback, never Hub!
+        if let targetId = machineId, localId != nil && targetId == localId {
+            let localRouter = try requireWritableRouter()
+            let result = try await localRouter.fetchPanicStatus(
+                KotoPanicStatusParams(machineId: targetId)
+            )
+            if let lock = result.machines.first(where: { ($0.machineId ?? targetId) == targetId }) ?? result.machines.first {
                 if lock.active {
                     machinePanicsById[targetId] = lock
                 } else {
                     machinePanicsById.removeValue(forKey: targetId)
+                    clearMachinePanicLockedFlagIfPresent(targetId)
                 }
+            }
+            return result
+        }
+
+        let hub = try requireConnectedHubRouter()
+        let result = try await hub.fetchPanicStatus(KotoPanicStatusParams(machineId: machineId))
+        applyGlobalPanicState(result.global)
+        if machineId == nil {
+            let activeRemoteIds = Set(
+                result.machines.compactMap { lock -> String? in
+                    guard lock.active, let id = lock.machineId, id != localId else { return nil }
+                    return id
+                }
+            )
+            for existingId in Array(machinePanicsById.keys) where existingId != localId && !activeRemoteIds.contains(existingId) {
+                machinePanicsById.removeValue(forKey: existingId)
+                clearMachinePanicLockedFlagIfPresent(existingId)
+            }
+        }
+        for lock in result.machines {
+            guard let targetId = lock.machineId, targetId != localId else { continue }
+            if lock.active {
+                machinePanicsById[targetId] = lock
+            } else {
+                machinePanicsById.removeValue(forKey: targetId)
+                clearMachinePanicLockedFlagIfPresent(targetId)
             }
         }
         return result
@@ -320,15 +383,53 @@ extension KotoStore {
         reason: String? = nil,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoPanicClearResult {
+        await syncLocalMachineIdFromDualRouter()
+        let localId = effectiveLocalMachineId
+        let resolvedScope = scope ?? (machineId != nil ? .machine : .global)
+
+        // ADR-0001 Invariant #1: local Machine mutations MUST route over local loopback, never Hub!
+        if resolvedScope == .machine,
+           let targetId = machineId,
+           localId != nil && targetId == localId {
+            let localRouter = try requireWritableRouter()
+            let result = try await localRouter.clearPanicStop(
+                KotoPanicClearParams(
+                    scope: .machine,
+                    machineId: targetId,
+                    reason: reason,
+                    source: .machineRpc
+                ),
+                clientActionId: clientActionId
+            )
+            machinePanicsById.removeValue(forKey: targetId)
+            if let updatedMachine = result.machine {
+                machine = updatedMachine
+                machinesById[updatedMachine.machineId] = updatedMachine
+                observeLocalMachineId(updatedMachine.machineId)
+            } else {
+                clearMachinePanicLockedFlagIfPresent(targetId)
+            }
+            return result
+        }
+
         let hub = try requireConnectedHubRouter()
         let result = try await hub.clearPanicStop(
             KotoPanicClearParams(scope: scope, machineId: machineId, reason: reason),
             clientActionId: clientActionId
         )
         if result.panic.scope == .global {
-            globalPanic = result.panic
-        } else if let targetId = result.panic.machineId {
+            applyGlobalPanicState(result.panic)
+            for summary in result.machineResults where summary.machineId != localId && !summary.locked {
+                machinePanicsById.removeValue(forKey: summary.machineId)
+                clearMachinePanicLockedFlagIfPresent(summary.machineId)
+            }
+        } else if let targetId = result.panic.machineId, targetId != localId {
             machinePanicsById.removeValue(forKey: targetId)
+            clearMachinePanicLockedFlagIfPresent(targetId)
+        }
+        if let updatedMachine = result.machine, updatedMachine.machineId != localId {
+            machinesById[updatedMachine.machineId] = updatedMachine
+            try? cache?.upsertMachine(updatedMachine, isLocal: false)
         }
         return result
     }
@@ -350,7 +451,18 @@ extension KotoStore {
         hubEpochId = snapshot.epochId
         lastHubSeq = snapshot.hubSeq
         hubState = snapshot.hub
-        globalPanic = snapshot.globalPanic
+        if let snapshotGlobalPanic = snapshot.globalPanic {
+            applyGlobalPanicState(snapshotGlobalPanic)
+        } else if snapshot.hub.panicActive == true {
+            globalPanic = KotoPanicLockState(
+                active: true,
+                scope: .global,
+                reason: snapshot.hub.panicReason,
+                triggeredAt: snapshot.hub.panicTriggeredAt
+            )
+        } else {
+            globalPanic = nil
+        }
         for machineId in Array(machinePanicsById.keys) where machineId != localId {
             machinePanicsById.removeValue(forKey: machineId)
         }
@@ -462,6 +574,18 @@ extension KotoStore {
         case .hubStatusChanged:
             if let payload = try? KotoJSONCodec.decode(KotoHubStatusChangedPayload.self, from: frame.payload) {
                 hubState = payload.hub
+                if payload.hub.panicActive == true {
+                    if globalPanic?.active != true {
+                        globalPanic = KotoPanicLockState(
+                            active: true,
+                            scope: .global,
+                            reason: payload.hub.panicReason,
+                            triggeredAt: payload.hub.panicTriggeredAt
+                        )
+                    }
+                } else if globalPanic?.active == true {
+                    globalPanic = KotoPanicLockState(active: false, scope: .global)
+                }
             }
 
         case .machineConnected, .machineDisconnected, .machineStatusChanged:
@@ -587,7 +711,7 @@ extension KotoStore {
         case .panicTriggered:
             if let payload = try? KotoJSONCodec.decode(KotoPanicTriggeredPayload.self, from: frame.payload) {
                 if payload.panic.scope == .global {
-                    globalPanic = payload.panic
+                    applyGlobalPanicState(payload.panic)
                 } else if let machineId = payload.panic.machineId, machineId != localId {
                     machinePanicsById[machineId] = payload.panic
                 }
@@ -600,9 +724,14 @@ extension KotoStore {
         case .panicCleared:
             if let payload = try? KotoJSONCodec.decode(KotoPanicClearedPayload.self, from: frame.payload) {
                 if payload.panic.scope == .global {
-                    globalPanic = payload.panic
+                    applyGlobalPanicState(payload.panic)
+                    for summary in payload.machineResults ?? [] where summary.machineId != localId && !summary.locked {
+                        machinePanicsById.removeValue(forKey: summary.machineId)
+                        clearMachinePanicLockedFlagIfPresent(summary.machineId)
+                    }
                 } else if let machineId = payload.panic.machineId, machineId != localId {
                     machinePanicsById.removeValue(forKey: machineId)
+                    clearMachinePanicLockedFlagIfPresent(machineId)
                 }
                 if let updatedMachine = payload.machine, updatedMachine.machineId != localId {
                     machinesById[updatedMachine.machineId] = updatedMachine

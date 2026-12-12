@@ -1725,6 +1725,9 @@ public final class KotoStore {
         machine = snapshot.machine
         machinesById[localId] = snapshot.machine
         observeLocalMachineId(localId)
+        if snapshot.machine.panicLocked != true {
+            machinePanicsById.removeValue(forKey: localId)
+        }
 
         let replacedMachineIds: Set<String> = Set([localId, previousLocalMachineId].compactMap { $0 })
 
@@ -1876,6 +1879,9 @@ public final class KotoStore {
                 }
                 if let targetMachineId = payload.panic.machineId ?? effectiveLocalMachineId {
                     machinePanicsById.removeValue(forKey: targetMachineId)
+                    if payload.machine == nil {
+                        clearMachinePanicLockedFlagIfPresent(targetMachineId)
+                    }
                 }
             }
         case .harnessCatalogUpdated:
@@ -2728,6 +2734,60 @@ public final class KotoStore {
             throw KotoCoreError.readOnlyDisconnected
         }
         return hubRouter
+    }
+
+    /// Synchronizes both `globalPanic` and `hubState` (`panicActive`, `panicReason`, `panicTriggeredAt`)
+    /// so `isGlobalPanicActive` never remains stale after `panic.cleared` / `clearPanicStop`.
+    internal func applyGlobalPanicState(_ panic: KotoPanicLockState?) {
+        globalPanic = panic
+        guard let existingHub = hubState else { return }
+        let isActive = panic?.active == true
+        hubState = KotoHubState(
+            hubId: existingHub.hubId,
+            status: existingHub.status,
+            epochId: existingHub.epochId,
+            hubSeq: existingHub.hubSeq,
+            protocolVersion: existingHub.protocolVersion,
+            connectedMachineCount: existingHub.connectedMachineCount,
+            connectedClientCount: existingHub.connectedClientCount,
+            panicActive: isActive,
+            panicReason: isActive ? panic?.reason : nil,
+            panicTriggeredAt: isActive ? panic?.triggeredAt : nil,
+            startedAt: existingHub.startedAt,
+            version: existingHub.version
+        )
+    }
+
+    internal func clearMachinePanicLockedFlagIfPresent(_ machineId: String) {
+        guard let existing = machinesById[machineId], existing.panicLocked == true else {
+            return
+        }
+        let updated = KotoMachineState(
+            machineId: existing.machineId,
+            name: existing.name,
+            platform: existing.platform,
+            arch: existing.arch,
+            status: existing.status,
+            epochId: existing.epochId,
+            machineSeq: existing.machineSeq,
+            localCeiling: existing.localCeiling,
+            effectiveAuthorizationLevel: existing.effectiveAuthorizationLevel,
+            maxRuntimeMode: existing.maxRuntimeMode,
+            mindMaxRuntimeMode: existing.mindMaxRuntimeMode,
+            effectiveMindMaxRuntimeMode: existing.effectiveMindMaxRuntimeMode,
+            allowRemoteTerminal: existing.allowRemoteTerminal,
+            panicLocked: false,
+            panicReason: nil,
+            panicTriggeredAt: nil,
+            startedAt: existing.startedAt,
+            version: existing.version
+        )
+        machinesById[machineId] = updated
+        if machineId == effectiveLocalMachineId {
+            machine = updated
+        } else {
+            try? cache?.upsertMachine(updated, isLocal: false)
+        }
     }
 
     internal func applyHarnessCatalog(

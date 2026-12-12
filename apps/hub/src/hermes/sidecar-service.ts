@@ -239,6 +239,7 @@ export class HermesSidecarService {
   private readonly storedToLiveSessionId = new Map<string, string>();
   private readonly liveToStoredSessionId = new Map<string, string>();
   private readonly sessionMeta = new Map<string, LiveSessionMeta>();
+  private readonly activeTurnIdBySessionId = new Map<string, string>();
   private readonly inFlightResumes = new Map<string, Promise<string>>();
   private readonly deltaCoalescer: MindDeltaCoalescer;
   private readonly kanbanTaskStatuses = new Map<string, KanbanTaskStatus>();
@@ -338,6 +339,22 @@ export class HermesSidecarService {
     return mindSidecarStatusResultSchema.parse({
       sidecar: this.supervisor.getHealth(),
     });
+  }
+
+  /**
+   * Returns the Hub-authoritative active Mind turn ID for a given Mind session
+   * (accepting either stored or live Hermes session IDs), or `undefined` if no turn is active.
+   */
+  getActiveTurnId(mindSessionId: string): string | undefined {
+    const direct = this.activeTurnIdBySessionId.get(mindSessionId);
+    if (direct !== undefined) {
+      return direct;
+    }
+    const stored = this.liveToStoredSessionId.get(mindSessionId);
+    if (stored !== undefined) {
+      return this.activeTurnIdBySessionId.get(stored);
+    }
+    return undefined;
   }
 
   /**
@@ -698,13 +715,20 @@ export class HermesSidecarService {
 
     const status = normalizeMindTurnStatus(raw.status ?? "streaming");
     const turnId =
-      typeof raw.turn_id === "string"
+      typeof raw.turn_id === "string" && raw.turn_id.length > 0
         ? raw.turn_id
-        : typeof raw.admission_id === "string"
+        : typeof raw.admission_id === "string" && raw.admission_id.length > 0
           ? raw.admission_id
           : undefined;
     const admissionId = typeof raw.admission_id === "string" ? raw.admission_id : undefined;
+    if (
+      turnId !== undefined &&
+      (status === "streaming" || status === "queued" || status === "steered")
+    ) {
+      this.activeTurnIdBySessionId.set(params.sessionId, turnId);
+    }
 
+    this.activeTurnIdBySessionId.delete(params.sessionId);
     const existing = this.sessionCache.get(params.sessionId);
     if (existing !== undefined) {
       const updated = this.buildMindSession({
@@ -861,6 +885,7 @@ export class HermesSidecarService {
           ? raw.execution_state
           : "interrupted";
 
+    this.activeTurnIdBySessionId.delete(params.sessionId);
     const existing = this.sessionCache.get(params.sessionId);
     if (existing !== undefined) {
       const updated = this.buildMindSession({
@@ -938,6 +963,7 @@ export class HermesSidecarService {
 
     const nowIso = new Date(this.now()).toISOString();
     const title = normalizeMindSessionTitle(raw.title, params.title);
+    this.activeTurnIdBySessionId.delete(params.sessionId);
     const existing = this.sessionCache.get(params.sessionId);
     const updated = this.buildMindSession({
       sessionId: params.sessionId,
@@ -992,6 +1018,7 @@ export class HermesSidecarService {
 
     this.unknownTurns.delete(params.sessionId);
 
+    this.activeTurnIdBySessionId.delete(params.sessionId);
     const existing = this.sessionCache.get(params.sessionId);
     if (existing !== undefined) {
       const updated = this.buildMindSession({
@@ -1256,6 +1283,7 @@ export class HermesSidecarService {
       this.liveToStoredSessionId.delete(liveId);
     }
     this.sessionMeta.delete(storedSessionId);
+    this.activeTurnIdBySessionId.delete(storedSessionId);
     this.inFlightResumes.delete(storedSessionId);
   }
 
@@ -1263,6 +1291,7 @@ export class HermesSidecarService {
     this.storedToLiveSessionId.clear();
     this.liveToStoredSessionId.clear();
     this.sessionMeta.clear();
+    this.activeTurnIdBySessionId.clear();
     this.inFlightResumes.clear();
   }
 
@@ -1595,7 +1624,13 @@ export class HermesSidecarService {
       }
 
       if (type === "message.start") {
-        const turnId = typeof payload.turn_id === "string" ? payload.turn_id : undefined;
+        const turnId =
+          typeof payload.turn_id === "string" && payload.turn_id.length > 0
+            ? payload.turn_id
+            : undefined;
+        if (turnId !== undefined) {
+          this.activeTurnIdBySessionId.set(sessionId, turnId);
+        }
         this.updateCachedSessionStatus(sessionId, "running", nowIso);
         this.onHubEvent("mind.turn.started", {
           sessionId,
@@ -1764,6 +1799,10 @@ export class HermesSidecarService {
           return;
         }
 
+        const activeTurn = this.activeTurnIdBySessionId.get(sessionId);
+        if (turnId === undefined || activeTurn === turnId) {
+          this.activeTurnIdBySessionId.delete(sessionId);
+        }
         this.updateCachedSessionStatus(sessionId, status === "error" ? "error" : "idle", nowIso, 1);
         this.onHubEvent("mind.turn.completed", parsedCompleted.data as unknown as JsonObject);
         return;
@@ -1771,6 +1810,7 @@ export class HermesSidecarService {
 
       if (type === "error") {
         this.deltaCoalescer.flushSession(sessionId);
+        this.activeTurnIdBySessionId.delete(sessionId);
         this.updateCachedSessionStatus(sessionId, "error", nowIso);
         return;
       }

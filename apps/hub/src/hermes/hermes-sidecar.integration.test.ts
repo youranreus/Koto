@@ -351,15 +351,22 @@ describe("Managed Hermes Sidecar, Mind Session & Primary Task Board integration 
       ),
     ).toBe(true);
 
-    // Test interrupt on a slow turn
-    await client.mux.request("mind.session.send", {
+    // Previous turn completed -> no active turn ID tracked
+    expect(hub.resolveActiveMindTurnId(sid)).toBeUndefined();
+
+    // Test interrupt on a slow turn & verify HubDaemon tracks authoritative active turn ID
+    const slowSent = (await client.mux.request("mind.session.send", {
       sessionId: sid,
       text: "[SLOW_TURN] wait forever",
-    });
+    })) as unknown as MindSessionSendResult;
+    expect(slowSent.turnId).toBeDefined();
+    expect(hub.resolveActiveMindTurnId(sid)).toBe(slowSent.turnId);
+
     const interrupted = (await client.mux.request("mind.session.interrupt", {
       sessionId: sid,
     })) as { interrupted: boolean; status: string };
     expect(interrupted.interrupted).toBe(true);
+    expect(hub.resolveActiveMindTurnId(sid)).toBeUndefined();
 
     // Test 1: unknown turn detected via `prompt.receipt` notification
     await client.mux.request("mind.session.send", {

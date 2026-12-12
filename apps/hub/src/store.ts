@@ -377,6 +377,18 @@ interface FtsSearchRow {
   rank: number;
 }
 
+interface PanicLockRow {
+  scope: string;
+  machine_id: string | null;
+  active: number;
+  reason: string | null;
+  triggered_by: string | null;
+  source: string | null;
+  triggered_at: string | null;
+  cleared_at: string | null;
+  cleared_by: string | null;
+}
+
 const MAX_INDEXED_TEXT_CHARS = 32_000;
 
 function truncateForIndex(text: string): string {
@@ -2920,6 +2932,9 @@ export class HubStore {
 
       case "panic.triggered":
       case "panic.cleared": {
+        if (priority === "backfill") {
+          break;
+        }
         const parsed = machineStateSchema.safeParse(payload.machine);
         if (parsed.success && parsed.data.machineId === machineId) {
           this.upsertMachineInTx(parsed.data, nowMs);
@@ -4251,19 +4266,7 @@ export class HubStore {
         `SELECT scope, machine_id, active, reason, triggered_by, source, triggered_at, cleared_at, cleared_by
          FROM panic_locks WHERE lock_key = 'global'`,
       )
-      .get() as
-      | {
-          scope: string;
-          machine_id: string | null;
-          active: number;
-          reason: string | null;
-          triggered_by: string | null;
-          source: string | null;
-          triggered_at: string | null;
-          cleared_at: string | null;
-          cleared_by: string | null;
-        }
-      | undefined;
+      .get() as PanicLockRow | undefined;
 
     if (row === undefined) {
       return panicLockStateSchema.parse({ active: false, scope: "global" });
@@ -4278,19 +4281,7 @@ export class HubStore {
         `SELECT scope, machine_id, active, reason, triggered_by, source, triggered_at, cleared_at, cleared_by
          FROM panic_locks WHERE lock_key = ?`,
       )
-      .get(`machine:${machineId}`) as
-      | {
-          scope: string;
-          machine_id: string | null;
-          active: number;
-          reason: string | null;
-          triggered_by: string | null;
-          source: string | null;
-          triggered_at: string | null;
-          cleared_at: string | null;
-          cleared_by: string | null;
-        }
-      | undefined;
+      .get(`machine:${machineId}`) as PanicLockRow | undefined;
 
     if (row === undefined) {
       return undefined;
@@ -4307,17 +4298,7 @@ export class HubStore {
          WHERE scope = 'machine' AND active = 1
          ORDER BY machine_id ASC`,
       )
-      .all() as unknown as Array<{
-      scope: string;
-      machine_id: string | null;
-      active: number;
-      reason: string | null;
-      triggered_by: string | null;
-      source: string | null;
-      triggered_at: string | null;
-      cleared_at: string | null;
-      cleared_by: string | null;
-    }>;
+      .all() as unknown as PanicLockRow[];
 
     return rows.map((row) => this.rowToPanicLockState(row));
   }
@@ -4498,17 +4479,7 @@ export class HubStore {
     });
   }
 
-  private rowToPanicLockState(row: {
-    scope: string;
-    machine_id: string | null;
-    active: number;
-    reason: string | null;
-    triggered_by: string | null;
-    source: string | null;
-    triggered_at: string | null;
-    cleared_at: string | null;
-    cleared_by: string | null;
-  }): PanicLockState {
+  private rowToPanicLockState(row: PanicLockRow): PanicLockState {
     return panicLockStateSchema.parse({
       active: row.active === 1,
       scope: row.scope,

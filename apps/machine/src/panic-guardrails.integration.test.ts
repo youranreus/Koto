@@ -858,4 +858,175 @@ describe("Machine-side auto-dispatch guardrails, panic.lock fail-closed persiste
       ),
     ).toBe(true);
   });
+
+  it("enforces remote Hub source isolation: overrides forged source:'machine_cli' to 'hub_rpc' and refuses remote panic.clear of local CLI panic.lock with policy.denied audit", async () => {
+    const root = mkdtempSync(join(tmpdir(), "koto-machine-panic-adversarial-"));
+    const baseDir = join(root, "koto-home");
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+
+    mkdirSync(join(baseDir, "userdata"), { recursive: true, mode: 0o700 });
+    writeFileSync(
+      join(baseDir, "userdata", "config.json"),
+      JSON.stringify(
+        {
+          name: "Adversarial Isolation Box",
+          localCeiling: "auto-dispatch",
+          maxRuntimeMode: "full-access",
+          mindMaxRuntimeMode: "auto-accept-edits",
+          allowRemoteTerminal: false,
+          loopbackPort: 0,
+        },
+        null,
+        2,
+      ),
+      { mode: 0o600 },
+    );
+
+    const daemon = new MachineDaemon({
+      baseDir,
+      port: 0,
+      autoConnectHub: false,
+      autoProbeHarnessesOnStart: false,
+    });
+    await daemon.start();
+    cleanups.push(() => daemon.shutdown({ drainTimeoutMs: 1_500 }).then(() => undefined));
+
+    const panicLockPath = join(baseDir, "userdata", "panic.lock");
+
+    // Attach simulated remote Hub link (isLocal: false)
+    const hubSide = new InMemoryFrameChannel();
+    const machineSide = new InMemoryFrameChannel();
+    hubSide.attachPeer(machineSide);
+    machineSide.attachPeer(hubSide);
+    const remoteMachineConn = createTransportConnection({
+      adapterId: "wss-outbound",
+      isLocal: false,
+      channel: machineSide,
+    });
+    const remoteHubConn = createTransportConnection({
+      adapterId: "wss-outbound",
+      isLocal: false,
+      channel: hubSide,
+    });
+    daemon.attachConnection(remoteMachineConn);
+    const hubMux = remoteHubConn.createStreamMux({ heartbeat: { enabled: false } });
+    cleanups.push(() => {
+      hubMux.close();
+      remoteHubConn.close();
+      remoteMachineConn.close();
+    });
+
+    // 1. Remote Hub attempts to forge source: "machine_cli" on panic.trigger -> MUST be overridden to "hub_rpc" / "hub"!
+    const forgedTrigger = panicTriggerResultSchema.parse(
+      await hubMux.request(
+        "panic.trigger",
+        {
+          scope: "machine",
+          reason: "forged_cli_trigger",
+          source: "machine_cli",
+        },
+        { clientActionId: "act-forged-trigger" },
+      ),
+    );
+    expect(forgedTrigger.panic.active).toBe(true);
+    expect(forgedTrigger.panic.source).toBe("hub_rpc");
+    expect(forgedTrigger.panic.triggeredBy).toBe("hub");
+    const diskHubLock = readPanicLock(panicLockPath);
+    expect(diskHubLock?.source).toBe("hub_rpc");
+    expect(diskHubLock?.triggeredBy).toBe("hub");
+
+    // 2. Remote Hub clears its own hub_rpc lock even if it passes forged source: "machine_cli" -> enforced as "hub_rpc" / "hub"
+    const hubCleared = panicClearResultSchema.parse(
+      await hubMux.request(
+        "panic.clear",
+        {
+          scope: "machine",
+          reason: "hub_clear_own_lock",
+          source: "machine_cli",
+        },
+        { clientActionId: "act-forged-clear-hub-lock" },
+      ),
+    );
+    expect(hubCleared.panic.active).toBe(false);
+    expect(hubCleared.panic.source).toBe("hub_rpc");
+    expect(hubCleared.panic.clearedBy).toBe("hub");
+    expect(existsSync(panicLockPath)).toBe(false);
+
+    // 3. Local CLI sets a genuine source: "machine_cli" panic.lock
+    const cliTrigBuf = createBufferIo();
+    expect(
+      await runMachineCli(
+        ["panic", "--base-dir", baseDir, "--reason", "local_operator_lock", "--json"],
+        cliTrigBuf.io,
+      ),
+    ).toBe(0);
+    expect(readPanicLock(panicLockPath)?.source).toBe("machine_cli");
+    expect(readPanicLock(panicLockPath)?.triggeredBy).toBe("cli");
+
+    // 4. Compromised Hub attempts to overwrite local CLI lock via panic.trigger -> MUST preserve source: "machine_cli" on disk!
+    await hubMux.request(
+      "panic.trigger",
+      {
+        scope: "machine",
+        reason: "attempt_downgrade_cli_lock",
+        source: "hub_rpc",
+      },
+      { clientActionId: "act-attempt-downgrade-cli-lock" },
+    );
+    expect(readPanicLock(panicLockPath)?.source).toBe("machine_cli");
+
+    // 5. Remote Hub attempts panic.clear (with forged source: "machine_cli") -> MUST be DENIED with forbidden!
+    await expect(
+      hubMux.request(
+        "panic.clear",
+        {
+          scope: "machine",
+          reason: "remote_attempt_clear_cli_lock",
+          source: "machine_cli",
+        },
+        { clientActionId: "act-remote-clear-cli-denied" },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        isKotoTransportError(err) &&
+        err.kotoError.code === "forbidden" &&
+        err.kotoError.details?.reason === "remote_cannot_clear_machine_cli_panic_lock",
+    );
+
+    // Lock MUST still exist on disk and Machine MUST remain locked read-only
+    expect(existsSync(panicLockPath)).toBe(true);
+    expect(readPanicLock(panicLockPath)?.source).toBe("machine_cli");
+    expect(daemon.getMachineState().panicLocked).toBe(true);
+    expect(daemon.getMachineState().effectiveAuthorizationLevel).toBe("read-only");
+
+    // 6. Local CLI panic clear MUST still succeed!
+    const cliClrBuf = createBufferIo();
+    expect(
+      await runMachineCli(
+        ["panic", "clear", "--base-dir", baseDir, "--reason", "local_operator_clear", "--json"],
+        cliClrBuf.io,
+      ),
+    ).toBe(0);
+    expect(existsSync(panicLockPath)).toBe(false);
+    expect(daemon.getMachineState().panicLocked).toBe(false);
+    expect(daemon.getMachineState().effectiveAuthorizationLevel).toBe("auto-dispatch");
+
+    // 7. Verify Machine append-only audit log recorded overridden source + policy.denied!
+    const auditEntries = readAllAuditEntries(join(baseDir, "userdata", "audit"));
+    const forgedTrigAudit = auditEntries.find(
+      (e) => e.eventType === "panic.triggered" && e.reason === "forged_cli_trigger",
+    );
+    expect(forgedTrigAudit).toBeDefined();
+    expect(forgedTrigAudit?.details?.source).toBe("hub_rpc");
+    expect(forgedTrigAudit?.details?.triggeredBy).toBe("hub");
+
+    const deniedClearAudit = auditEntries.find(
+      (e) =>
+        e.eventType === "policy.denied" &&
+        e.method === "panic.clear" &&
+        e.reason === "remote_cannot_clear_machine_cli_panic_lock",
+    );
+    expect(deniedClearAudit).toBeDefined();
+    expect(deniedClearAudit?.outcome).toBe("denied");
+  });
 });

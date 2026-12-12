@@ -103,7 +103,7 @@ export function createDiskSpaceGuard(
   };
 }
 
-function fsyncDirectory(dirPath: string): void {
+export function fsyncDirectory(dirPath: string): void {
   let fd: number | null = null;
   try {
     fd = openSync(dirPath, "r");

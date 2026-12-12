@@ -1,12 +1,4 @@
-import {
-  closeSync,
-  existsSync,
-  fsyncSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  unlinkSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { dirname } from "node:path";
 import {
   type PanicLockState,
@@ -16,7 +8,7 @@ import {
   panicScopeSchema,
   panicSourceSchema,
 } from "@koto/protocol";
-import { writeFileAtomic } from "./fs-atomic.ts";
+import { fsyncDirectory, writeFileAtomic } from "./fs-atomic.ts";
 
 export interface MachinePanicLockFile {
   readonly version: 1;
@@ -81,20 +73,6 @@ function parsePanicLockFile(raw: unknown): MachinePanicLockFile | null {
     source: source.data,
     triggeredAt: validatedState.data.triggeredAt,
   };
-}
-
-function fsyncParentDirectory(filePath: string): void {
-  let fd: number | null = null;
-  try {
-    fd = openSync(dirname(filePath), "r");
-    fsyncSync(fd);
-  } catch {
-    // Ignore on filesystems that disallow directory fsync
-  } finally {
-    if (fd !== null) {
-      closeSync(fd);
-    }
-  }
 }
 
 /**
@@ -172,7 +150,7 @@ export function clearPanicLockAtomic(panicLockPath: string): boolean {
   }
   try {
     unlinkSync(panicLockPath);
-    fsyncParentDirectory(panicLockPath);
+    fsyncDirectory(dirname(panicLockPath));
     return true;
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") {

@@ -35,6 +35,7 @@ import {
   type PanicLockState,
   type PanicMachineInterruptionSummary,
   type PanicScope,
+  type PanicSource,
   type PanicStatusParams,
   type PanicStatusResult,
   type PanicTriggerParams,
@@ -2259,8 +2260,42 @@ export class DispatchEngine {
     }
 
     const targetMachineId = scope === "machine" ? params.machineId : undefined;
+    const existingTargetMachineLock =
+      targetMachineId !== undefined ? this.store.getMachinePanicLock(targetMachineId) : undefined;
     if (targetMachineId !== undefined) {
       this.requireMachine(targetMachineId);
+      if (
+        existingTargetMachineLock?.active === true &&
+        existingTargetMachineLock.source === "machine_cli"
+      ) {
+        this.audit.append({
+          eventType: "policy.denied",
+          outcome: "denied",
+          machineId: targetMachineId,
+          deviceId,
+          clientActionId,
+          method: "panic.clear",
+          effectiveAuthorizationLevel: "read-only",
+          reason: "remote_cannot_clear_machine_cli_panic_lock",
+          details: {
+            scope,
+            lockSource: existingTargetMachineLock.source,
+          },
+          nowMs,
+        });
+        throw new KotoTransportError(
+          createKotoError(
+            "forbidden",
+            'Cannot clear local CLI panic.lock (source="machine_cli") remotely over Hub; run "koto-machine panic clear" locally',
+            false,
+            {
+              reason: "remote_cannot_clear_machine_cli_panic_lock",
+              machineId: targetMachineId,
+              lockSource: existingTargetMachineLock.source,
+            },
+          ),
+        );
+      }
     }
 
     const reason = params.reason?.trim() || "panic_stop_cleared";
@@ -2285,13 +2320,13 @@ export class DispatchEngine {
         ? [this.requireMachine(targetMachineId)]
         : this.store.listMachines({}).machines;
 
+    let singleMachineForbiddenError: KotoTransportError | null = null;
     const machineResults = await Promise.all(
       targetMachines.map(async (m): Promise<PanicMachineInterruptionSummary> => {
-        // Keep Machine locked if another scope's lock is still active
+        // Keep Machine locked if another scope's lock is still active (including any machine_cli lock)
+        const machineLock = this.store.getMachinePanicLock(m.machineId);
         const stillLockedByOtherScope =
-          scope === "global"
-            ? this.store.getMachinePanicLock(m.machineId)?.active === true
-            : globalStillActive;
+          scope === "global" ? machineLock?.active === true : globalStillActive;
         if (stillLockedByOtherScope) {
           return {
             machineId: m.machineId,
@@ -2302,10 +2337,27 @@ export class DispatchEngine {
         }
 
         if (!this.isMachineOnline(m.machineId)) {
+          // Clear Hub-scoped panic state on offline Machines too (except Machines locked by
+          // `machine_cli`, which were already kept locked via `stillLockedByOtherScope` above)
+          // so `isPanicActiveForMachine` does not remain stuck `true` after global/Hub clear.
+          if (m.panicLocked === true) {
+            const {
+              panicReason: _panicReason,
+              panicTriggeredAt: _panicTriggeredAt,
+              ...restMachine
+            } = m;
+            this.store.upsertMachine(
+              {
+                ...restMachine,
+                panicLocked: false,
+              },
+              this.now(),
+            );
+          }
           return {
             machineId: m.machineId,
             reachable: false,
-            locked: m.panicLocked === true,
+            locked: false,
             interruptedSessionIds: [],
           };
         }
@@ -2335,16 +2387,39 @@ export class DispatchEngine {
             interruptedSessionIds: [],
           };
         } catch (err) {
+          const isForbidden = isKotoTransportError(err) && err.kotoError.code === "forbidden";
+          if (isForbidden && scope === "machine") {
+            singleMachineForbiddenError = err;
+          }
           return {
             machineId: m.machineId,
-            reachable: false,
-            locked: m.panicLocked === true,
+            reachable: isForbidden,
+            locked: isForbidden ? true : m.panicLocked === true,
             interruptedSessionIds: [],
             error: err instanceof Error ? err.message : String(err),
           };
         }
       }),
     );
+
+    if (singleMachineForbiddenError !== null && targetMachineId !== undefined) {
+      if (existingTargetMachineLock !== undefined) {
+        this.store.setPanicLock(existingTargetMachineLock, this.now());
+      } else {
+        this.store.setPanicLock(
+          {
+            active: true,
+            scope: "machine",
+            machineId: targetMachineId,
+            reason: "machine_cli_panic_lock_preserved",
+            source: "machine_cli",
+            triggeredAt: nowIso,
+          },
+          this.now(),
+        );
+      }
+      throw singleMachineForbiddenError;
+    }
 
     const updatedTargetMachine =
       targetMachineId !== undefined ? this.store.getMachine(targetMachineId) : undefined;
@@ -2413,7 +2488,67 @@ export class DispatchEngine {
     const globalLock = this.store.getGlobalPanicLock();
 
     if (machine.panicLocked === true) {
+      let remotePanicSource: PanicSource | undefined;
+      if (this.isMachineOnline(machine.machineId)) {
+        try {
+          const rawStatus = await this.proxyRouter.forwardRpc({
+            store: this.store,
+            machineId: machine.machineId,
+            method: "panic.status",
+            params: {},
+            timeoutMs: PANIC_MACHINE_RPC_TIMEOUT_MS,
+          });
+          const parsedStatus = panicStatusResultSchema.parse(rawStatus);
+          const remoteMachineLock =
+            parsedStatus.machines.find((item) => item.machineId === machine.machineId) ??
+            parsedStatus.machines[0];
+          if (remoteMachineLock?.active === true) {
+            remotePanicSource = remoteMachineLock.source;
+          }
+        } catch {
+          // Fail-closed: if we cannot inspect remote panic.lock source, treat as local lock.
+        }
+      }
+
+      // If Machine's persisted panic.lock originated from Hub (`source === "hub_rpc"`):
+      // - When Hub's panic is still active (global or per-machine), keep it locked without
+      //   creating a synthetic `hub_sync` per-machine lock that would block later global clear.
+      // - When Hub's panic has since been cleared while Machine was offline, clear it now!
+      if (remotePanicSource === "hub_rpc") {
+        if (globalLock.active || existingMachineLock?.active === true) {
+          return;
+        }
+        try {
+          const rawClear = await this.proxyRouter.forwardRpc({
+            store: this.store,
+            machineId: machine.machineId,
+            method: "panic.clear",
+            params: {
+              scope: "machine",
+              machineId: machine.machineId,
+              reason: "hub_panic_cleared_while_offline",
+              source: "hub_rpc",
+            },
+            clientActionId: `hub-panic-reconcile-clear-${machine.machineId}-${nowMs}`,
+            timeoutMs: PANIC_MACHINE_RPC_TIMEOUT_MS,
+          });
+          const parsedClear = panicClearResultSchema.parse(rawClear);
+          if (parsedClear.machine !== undefined) {
+            this.store.upsertMachine(parsedClear.machine, this.now());
+          }
+          return;
+        } catch {
+          // Fail-closed: if clearing failed (e.g., race with local CLI lock), fall through to lock sync
+        }
+      }
+
       const wasActive = existingMachineLock?.active === true;
+      const resolvedSource: PanicSource =
+        remotePanicSource === "machine_cli" || remotePanicSource === "machine_rpc"
+          ? remotePanicSource
+          : existingMachineLock?.active === true
+            ? (existingMachineLock.source ?? "hub_sync")
+            : "hub_sync";
       const syncedLock = this.store.setPanicLock(
         {
           active: true,
@@ -2421,10 +2556,7 @@ export class DispatchEngine {
           machineId: machine.machineId,
           reason: machine.panicReason ?? existingMachineLock?.reason ?? "machine_panic_lock_synced",
           triggeredBy: existingMachineLock?.triggeredBy ?? `machine:${machine.machineId}`,
-          source:
-            existingMachineLock?.active === true
-              ? (existingMachineLock.source ?? "hub_sync")
-              : "hub_sync",
+          source: resolvedSource,
           triggeredAt: machine.panicTriggeredAt ?? existingMachineLock?.triggeredAt ?? nowIso,
         },
         nowMs,
@@ -2516,8 +2648,8 @@ export class DispatchEngine {
       return;
     }
 
-    // If Hub previously held a Machine-synced CLI lock and Machine explicitly cleared it -> converge!
-    if (existingMachineLock?.active === true && existingMachineLock.source === "hub_sync") {
+    // If Hub previously held a Machine-synced/local lock and Machine explicitly cleared it -> converge!
+    if (existingMachineLock?.active === true && existingMachineLock.source !== "hub_rpc") {
       const clearedLock = this.store.setPanicLock(
         {
           active: false,
@@ -2631,11 +2763,15 @@ export class DispatchEngine {
       }
     }
 
-    // Guardrail 3: Per-Mind-turn auto-dispatch cap <= 3 (atomic SQLite counter)
+    // Guardrail 3: Per-Mind-turn auto-dispatch cap <= 3 (atomic SQLite counter).
+    // ALWAYS prefer the Hub-authoritative active Mind turn ID over caller/LLM-supplied
+    // `sourceMindTurnId` so a prompt-injected Mind cannot bypass the cap by passing fresh
+    // turn IDs on each MCP call during one active Mind turn.
+    const authoritativeTurnId = this.resolveActiveMindTurnId?.(input.sourceMindSessionId);
     const effectiveTurnId =
-      input.sourceMindTurnId ??
-      this.resolveActiveMindTurnId?.(input.sourceMindSessionId) ??
-      "__implicit_turn__";
+      authoritativeTurnId !== undefined && authoritativeTurnId.length > 0
+        ? authoritativeTurnId
+        : (input.sourceMindTurnId ?? "__implicit_turn__");
     const slot = this.store.reserveMindTurnAutoDispatchSlot({
       mindSessionId: input.sourceMindSessionId,
       mindTurnId: effectiveTurnId,
