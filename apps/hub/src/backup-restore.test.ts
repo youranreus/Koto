@@ -668,4 +668,46 @@ describe("koto-hub backup & restore (hot VACUUM INTO + SHA-256 manifest + forced
     const remainingFiles = readdirSync(hubDir);
     expect(remainingFiles.filter((name) => /\.pre-v.+\.bak$/.test(name))).toEqual([]);
   });
+
+  it("cleans up rollback trees containing read-only (0500/0400) HERMES_HOME subdirectories without EACCES", () => {
+    const root = makeTempDir("koto-hub-restore-readonly-cleanup-");
+    const hubDir = join(root, "hub");
+    const hermesHome = join(root, "hermes");
+    const roDir = join(hermesHome, "bundled-readonly");
+    mkdirSync(hubDir, { recursive: true, mode: 0o700 });
+    mkdirSync(roDir, { recursive: true, mode: 0o700 });
+
+    const store = new HubStore({ dbPath: join(hubDir, "hub.db") });
+    store.close();
+
+    const roFile = join(roDir, "manifest.yaml");
+    writeFileSync(roFile, "readonly: true\n", { mode: 0o400 });
+    chmodSync(roFile, 0o400);
+    chmodSync(roDir, 0o500);
+
+    try {
+      const archivePath = join(root, "ro-hermes.tar.zst");
+      runHubBackup({ dataDir: hubDir, hermesHome, outputPath: archivePath });
+
+      const restoreRes = runHubRestore({
+        archivePath,
+        dataDir: hubDir,
+        hermesHome,
+      });
+      expect(restoreRes.newEpochId).not.toBe(restoreRes.previousEpochId);
+      // Rollback and staging work dirs must be completely removed without EACCES
+      const parentEntries = readdirSync(root);
+      expect(parentEntries.filter((name) => name.startsWith(".koto-work-"))).toEqual([]);
+      // Restored file must be readable & owner-writable
+      expect(readFileSync(roFile, "utf8")).toBe("readonly: true\n");
+      expect(statSync(roFile).mode & 0o600).toBe(0o600);
+    } finally {
+      try {
+        chmodSync(roDir, 0o700);
+        chmodSync(roFile, 0o600);
+      } catch {
+        // ignore
+      }
+    }
+  });
 });

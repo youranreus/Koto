@@ -39,6 +39,53 @@ function isWorkDirName(name: string): boolean {
 }
 
 /**
+ * Recursively restores owner write/traverse permissions (without following symlinks) before
+ * removing a directory tree so read-only bundled assets copied into `/data/hermes` (e.g. mode
+ * 0555/0444) never fail cleanup with EACCES under non-root UID 10001.
+ */
+function ensureOwnerWritableTree(targetPath: string): void {
+  let stats: ReturnType<typeof lstatSync>;
+  try {
+    stats = lstatSync(targetPath);
+  } catch {
+    return;
+  }
+  if (stats.isSymbolicLink()) {
+    return;
+  }
+  if (stats.isDirectory()) {
+    try {
+      chmodSync(targetPath, 0o700);
+    } catch {
+      // ignore and continue descending
+    }
+    let entries: string[];
+    try {
+      entries = readdirSync(targetPath);
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      ensureOwnerWritableTree(join(targetPath, entry));
+    }
+  } else if (stats.isFile()) {
+    try {
+      chmodSync(targetPath, (stats.mode & 0o700) | 0o600);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function removeTreeForceWritable(targetPath: string): void {
+  if (!existsSync(targetPath)) {
+    return;
+  }
+  ensureOwnerWritableTree(targetPath);
+  rmSync(targetPath, { recursive: true, force: true });
+}
+
+/**
  * Creates a mode-0700 work directory on the SAME filesystem as `dataDir` (preferring a sibling
  * directory in `dirname(dataDir)`, e.g. `/data/.koto-work-*`, and falling back inside `dataDir`
  * if the parent directory is not writable). This keeps staging & rollback off `/tmp` tmpfs so
@@ -238,11 +285,17 @@ function movePath(src: string, dest: string): void {
     renameSync(src, dest);
   } catch (err) {
     const code = (err as { code?: string }).code;
+    if (code === "EACCES" || code === "EPERM") {
+      // Moving a read-only directory across parents requires owner write permission to update `..`.
+      ensureOwnerWritableTree(src);
+      renameSync(src, dest);
+      return;
+    }
     if (code !== "EXDEV") {
       throw err;
     }
     cpSync(src, dest, { recursive: true, force: true });
-    rmSync(src, { recursive: true, force: true });
+    removeTreeForceWritable(src);
   }
 }
 
@@ -634,7 +687,7 @@ export function runHubBackup(options: HubBackupOptions = {}): HubBackupResult {
       sqliteDatabases,
     };
   } finally {
-    rmSync(stagingDir, { recursive: true, force: true });
+    removeTreeForceWritable(stagingDir);
   }
 }
 
@@ -836,7 +889,7 @@ function rollbackSwapJournal(journal: readonly SwapJournalEntry[]): void {
       continue;
     }
     try {
-      rmSync(entry.livePath, { recursive: true, force: true });
+      removeTreeForceWritable(entry.livePath);
     } catch {
       // ignore
     }
@@ -961,7 +1014,7 @@ export function runHubRestore(options: HubRestoreOptions): HubRestoreResult {
       const stagedTarget = join(isHub ? stagedHubDir : stagedHermesDir, relPath);
       const hardenedMode = isSensitiveRestoredFile(relPath, fileMeta.kind)
         ? 0o600
-        : fileMeta.mode & 0o700 || 0o600;
+        : (fileMeta.mode & 0o700) | 0o600;
       writeStagedFile(stagedTarget, entry.content, hardenedMode);
 
       if (fileMeta.kind === "sqlite") {
@@ -1099,10 +1152,10 @@ export function runHubRestore(options: HubRestoreOptions): HubRestoreResult {
     };
   } finally {
     if (stagingDir !== null) {
-      rmSync(stagingDir, { recursive: true, force: true });
+      removeTreeForceWritable(stagingDir);
     }
     if (rollbackDir !== null) {
-      rmSync(rollbackDir, { recursive: true, force: true });
+      removeTreeForceWritable(rollbackDir);
     }
     writerLock.release();
   }
