@@ -673,8 +673,12 @@ struct DualTopologyIntegrationTests {
 
         // Verify ZERO Hub proxy calls ever targeted machine-a across the entire topology run!
         let finalStats = hubBackend.snapshotStats()
-        #expect(finalStats.proxyTargets.contains(where: { $0.machineId == "machine-a" }) == false)
-        #expect(finalStats.proxyTargets.contains(where: { $0.machineId == "machine-b" && $0.method == "session.rename" }))
+        let targetedMachineA = finalStats.proxyTargets.contains { $0.machineId == "machine-a" }
+        let targetedMachineBRename = finalStats.proxyTargets.contains { target in
+            target.machineId == "machine-b" && target.method == "session.rename"
+        }
+        #expect(targetedMachineA == false)
+        #expect(targetedMachineBRename)
 
         await store.stop()
     }
@@ -765,12 +769,17 @@ struct DualTopologyIntegrationTests {
             _ = try await store.registerProject(rootPath: "/Users/dev/Local", name: "Local", machineId: "machine-a")
         }
         let statsAfterLocalAttempt = hubBackend.snapshotStats()
-        #expect(statsAfterLocalAttempt.proxyTargets.contains(where: { $0.machineId == "machine-a" }) == false)
+        let attemptedMachineAProxy = statsAfterLocalAttempt.proxyTargets.contains { $0.machineId == "machine-a" }
+        #expect(attemptedMachineAProxy == false)
 
         // Meanwhile remote Machine B over Hub works cleanly!
         let renamedB = try await store.renameSession(sessionId: "sess-b", title: "Remote Works Cold Start")
         #expect(renamedB.title == "Remote Works Cold Start")
-        #expect(hubBackend.snapshotStats().proxyTargets.contains(where: { $0.machineId == "machine-b" && $0.method == "session.rename" }))
+        let coldStartStats = hubBackend.snapshotStats()
+        let coldStartRenamedB = coldStartStats.proxyTargets.contains { target in
+            target.machineId == "machine-b" && target.method == "session.rename"
+        }
+        #expect(coldStartRenamedB)
 
         await store.stop()
     }

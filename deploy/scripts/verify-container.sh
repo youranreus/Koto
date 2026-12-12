@@ -102,7 +102,80 @@ docker exec "${CONTAINER_NAME}" hermes plugins validate /opt/koto/hermes-plugins
 docker exec "${CONTAINER_NAME}" hermes plugins validate /data/hermes/plugins/koto-context
 
 docker exec -i "${CONTAINER_NAME}" /opt/koto/hermes-venv/bin/python - <<'PY'
-import os, pathlib, stat, yaml
+import os, pathlib, stat
+
+def load_yaml_mapping(path: pathlib.Path) -> dict:
+    text = path.read_text(encoding="utf-8")
+    try:
+        import yaml  # type: ignore[import-not-found]
+        return yaml.safe_load(text)
+    except ModuleNotFoundError:
+        try:
+            from ruamel.yaml import YAML  # type: ignore[import-not-found]
+            return YAML(typ="safe").load(text)
+        except ModuleNotFoundError:
+            pass
+    # Pure stdlib indentation-based YAML subset parser for managed config.yaml
+    def strip_comment(s: str) -> str:
+        in_q = None
+        for i, ch in enumerate(s):
+            if in_q:
+                if ch == in_q:
+                    in_q = None
+            elif ch in ("'", '"'):
+                in_q = ch
+            elif ch == "#" and (i == 0 or s[i - 1] in (" ", "\t")):
+                return s[:i].rstrip()
+        return s.rstrip()
+
+    def parse_scalar(s: str):
+        v = strip_comment(s.strip())
+        if v == "true":
+            return True
+        if v == "false":
+            return False
+        if v in ("null", "~", ""):
+            return None
+        if v == "[]":
+            return []
+        if v == "{}":
+            return {}
+        if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
+            return v[1:-1]
+        return v
+
+    tokens = []
+    for line in text.splitlines():
+        st = line.strip()
+        if not st or st.startswith("#"):
+            continue
+        tokens.append((len(line) - len(line.lstrip(" ")), st))
+
+    def parse_block(idx: int, expected: int):
+        if idx >= len(tokens):
+            return {}, idx
+        if tokens[idx][1].startswith("- "):
+            arr = []
+            while idx < len(tokens) and tokens[idx][0] == expected and tokens[idx][1].startswith("- "):
+                arr.append(parse_scalar(tokens[idx][1][2:]))
+                idx += 1
+            return arr, idx
+        obj = {}
+        while idx < len(tokens) and tokens[idx][0] == expected:
+            k, rest = tokens[idx][1].split(":", 1)
+            k = k.strip()
+            rest = strip_comment(rest.strip())
+            idx += 1
+            if rest:
+                obj[k] = parse_scalar(rest)
+            elif idx < len(tokens) and tokens[idx][0] > expected:
+                obj[k], idx = parse_block(idx, tokens[idx][0])
+            else:
+                obj[k] = None
+        return obj, idx
+
+    parsed, _ = parse_block(0, 0)
+    return parsed
 
 # Verify non-root UID 10001
 assert os.getuid() == 10001, f"Expected UID 10001, got {os.getuid()}"
@@ -122,9 +195,7 @@ for d in ("/data", "/data/hub", "/data/hermes"):
     assert (st.st_mode & 0o777) == 0o700, f"{d} must be 0700, got {oct(st.st_mode & 0o777)}"
 
 # Verify HERMES_MANAGED_DIR enforces mcp_servers.koto_hub, allow_lazy_installs: false & disables IM channels
-managed_cfg = yaml.safe_load(
-    pathlib.Path("/opt/koto/hermes-managed/config.yaml").read_text(encoding="utf-8")
-)
+managed_cfg = load_yaml_mapping(pathlib.Path("/opt/koto/hermes-managed/config.yaml"))
 assert isinstance(managed_cfg, dict), "Managed config must parse to a YAML mapping"
 assert managed_cfg.get("security", {}).get("allow_lazy_installs") is False, (
     "security.allow_lazy_installs must be false"

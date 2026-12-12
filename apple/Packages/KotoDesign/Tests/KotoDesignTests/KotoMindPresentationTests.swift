@@ -340,8 +340,15 @@ private func makeMindSettings(
         sessions: [s1, s2],
         tasks: [t1]
     )
-    #expect(vpsMatches.contains(where: { $0.kind == .machine && $0.uri == "koto://machine/mach-vps" }))
-    #expect(vpsMatches.contains(where: { $0.kind == .session && $0.uri == "koto://machine/mach-vps/project/proj-infra/session/sess-wal" }))
+    let hasVpsMachine = vpsMatches.contains { candidate in
+        candidate.kind == .machine && candidate.uri == "koto://machine/mach-vps"
+    }
+    let hasVpsSession = vpsMatches.contains { candidate in
+        candidate.kind == .session
+            && candidate.uri == "koto://machine/mach-vps/project/proj-infra/session/sess-wal"
+    }
+    #expect(hasVpsMachine)
+    #expect(hasVpsSession)
 }
 
 // MARK: - koto:// URI Parsing & Clickable Chip Resolution
