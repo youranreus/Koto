@@ -23,6 +23,12 @@ export {
   attachmentUploadResponseSchema,
 } from "./attachment.ts";
 export {
+  AUDIT_GENESIS_HASH,
+  computeAuditEntryHash,
+  sha256HexUtf8,
+  stableJsonForHash,
+} from "./audit.ts";
+export {
   DIFF_VIEW_MODES,
   type DiffViewMode,
   diffViewModeSchema,
@@ -91,7 +97,6 @@ export {
   type DispatchProposalRespondParams,
   type DispatchProposalRespondResult,
   type DispatchProposalStatus,
-  type DispatchProposalUpdatedPayload,
   type DispatchProposalWorkspace,
   type DispatchWorkspaceTarget,
   dispatchAuthorizationModeSchema,
@@ -110,7 +115,6 @@ export {
   dispatchProposalRespondResultSchema,
   dispatchProposalSchema,
   dispatchProposalStatusSchema,
-  dispatchProposalUpdatedPayloadSchema,
   dispatchProposalWorkspaceSchema,
   dispatchWorkspaceTargetSchema,
   type MachinePolicyUpdateParams,

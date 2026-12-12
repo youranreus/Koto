@@ -575,7 +575,6 @@ public enum KotoDispatchAuthorizationMode: Codable, Sendable, Equatable {
 
 public enum KotoDispatchEventType: Codable, Sendable, Equatable {
     case dispatchProposalCreated
-    case dispatchProposalUpdated
     case dispatchProposalResolved
     case dispatchProposalExpired
     case dispatchPolicyUpdated
@@ -587,8 +586,6 @@ public enum KotoDispatchEventType: Codable, Sendable, Equatable {
         switch rawValue {
         case "dispatch.proposal.created":
             self = .dispatchProposalCreated
-        case "dispatch.proposal.updated":
-            self = .dispatchProposalUpdated
         case "dispatch.proposal.resolved":
             self = .dispatchProposalResolved
         case "dispatch.proposal.expired":
@@ -605,8 +602,6 @@ public enum KotoDispatchEventType: Codable, Sendable, Equatable {
         switch self {
         case .dispatchProposalCreated:
             try container.encode("dispatch.proposal.created")
-        case .dispatchProposalUpdated:
-            try container.encode("dispatch.proposal.updated")
         case .dispatchProposalResolved:
             try container.encode("dispatch.proposal.resolved")
         case .dispatchProposalExpired:
@@ -1026,7 +1021,6 @@ public enum KotoHubEventType: Codable, Sendable, Equatable {
     case kanbanTaskUnblocked
     case kanbanBoardSynced
     case dispatchProposalCreated
-    case dispatchProposalUpdated
     case dispatchProposalResolved
     case dispatchProposalExpired
     case dispatchPolicyUpdated
@@ -1098,8 +1092,6 @@ public enum KotoHubEventType: Codable, Sendable, Equatable {
             self = .kanbanBoardSynced
         case "dispatch.proposal.created":
             self = .dispatchProposalCreated
-        case "dispatch.proposal.updated":
-            self = .dispatchProposalUpdated
         case "dispatch.proposal.resolved":
             self = .dispatchProposalResolved
         case "dispatch.proposal.expired":
@@ -1176,8 +1168,6 @@ public enum KotoHubEventType: Codable, Sendable, Equatable {
             try container.encode("kanban.board.synced")
         case .dispatchProposalCreated:
             try container.encode("dispatch.proposal.created")
-        case .dispatchProposalUpdated:
-            try container.encode("dispatch.proposal.updated")
         case .dispatchProposalResolved:
             try container.encode("dispatch.proposal.resolved")
         case .dispatchProposalExpired:
@@ -3380,9 +3370,11 @@ public struct KotoDispatchProposal: Codable, Sendable, Equatable {
     public let targetProjectId: String
     public let targetProjectName: String
     public let targetSessionId: String?
+    public let turnId: String?
     public let sourceSessionId: String?
     public let sourceMachineId: String?
     public let targetHarnessId: KotoHarnessId?
+    public let autoStartTurn: Bool?
     public let title: String?
     public let prompt: String
     public let editedPrompt: String?
@@ -3417,9 +3409,11 @@ public struct KotoDispatchProposal: Codable, Sendable, Equatable {
         targetProjectId: String,
         targetProjectName: String,
         targetSessionId: String? = nil,
+        turnId: String? = nil,
         sourceSessionId: String? = nil,
         sourceMachineId: String? = nil,
         targetHarnessId: KotoHarnessId? = nil,
+        autoStartTurn: Bool? = nil,
         title: String? = nil,
         prompt: String,
         editedPrompt: String? = nil,
@@ -3453,9 +3447,11 @@ public struct KotoDispatchProposal: Codable, Sendable, Equatable {
         self.targetProjectId = targetProjectId
         self.targetProjectName = targetProjectName
         self.targetSessionId = targetSessionId
+        self.turnId = turnId
         self.sourceSessionId = sourceSessionId
         self.sourceMachineId = sourceMachineId
         self.targetHarnessId = targetHarnessId
+        self.autoStartTurn = autoStartTurn
         self.title = title
         self.prompt = prompt
         self.editedPrompt = editedPrompt
@@ -3643,16 +3639,6 @@ public struct KotoDispatchProposalRespondResult: Codable, Sendable, Equatable {
         self.cancelled = cancelled
         self.epochId = epochId
         self.hubSeq = hubSeq
-    }
-}
-
-public struct KotoDispatchProposalUpdatedPayload: Codable, Sendable, Equatable {
-    public let proposal: KotoDispatchProposal
-
-    public init(
-        proposal: KotoDispatchProposal
-    ) {
-        self.proposal = proposal
     }
 }
 

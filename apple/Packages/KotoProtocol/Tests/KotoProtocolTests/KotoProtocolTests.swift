@@ -44,6 +44,8 @@ private struct GoldenVectorsFile: Decodable {
 
     struct DispatchVectors: Decodable {
         let proposal: KotoJSONValue
+        let handoffProposal: KotoJSONValue
+        let interruptProposal: KotoJSONValue
         let respondParams: KotoJSONValue
         let respondResult: KotoJSONValue
         let machinePolicyUpdateParams: KotoJSONValue
@@ -1013,6 +1015,18 @@ private func reencodeAsJSONValue<T: Encodable>(_ value: T) throws -> KotoJSONVal
     #expect(proposal.sourceMindSessionId == "mind-sess-golden-01")
     #expect(proposal.workspace.target == .newWorktree)
     #expect(proposal.workspace.dirty == true)
+
+    let handoffData = try encoder.encode(vectors.dispatchVectors.handoffProposal)
+    let handoffProposal = try decoder.decode(KotoDispatchProposal.self, from: handoffData)
+    #expect(try reencodeAsJSONValue(handoffProposal) == vectors.dispatchVectors.handoffProposal)
+    #expect(handoffProposal.action == .handoffCodingSession)
+    #expect(handoffProposal.autoStartTurn == false)
+
+    let interruptData = try encoder.encode(vectors.dispatchVectors.interruptProposal)
+    let interruptProposal = try decoder.decode(KotoDispatchProposal.self, from: interruptData)
+    #expect(try reencodeAsJSONValue(interruptProposal) == vectors.dispatchVectors.interruptProposal)
+    #expect(interruptProposal.action == .interruptCodingSession)
+    #expect(interruptProposal.turnId == "turn-active-01")
 
     let respondParamsData = try encoder.encode(vectors.dispatchVectors.respondParams)
     let respondParams = try decoder.decode(KotoDispatchProposalRespondParams.self, from: respondParamsData)

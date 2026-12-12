@@ -51,8 +51,10 @@ function createTrackingStubAdapter(
   harnessId: HarnessId,
   options?: {
     readonly onPromptCalled?: (prompt: string) => void;
+    readonly onCancelCalled?: (sessionId: string) => void;
     readonly holdPromptUntilCancelled?: boolean;
     readonly triggerPermission?: boolean;
+    readonly shouldFailCreateSession?: () => boolean;
   },
 ): HarnessAdapter {
   const loaded = new Set<string>();
@@ -76,6 +78,9 @@ function createTrackingStubAdapter(
       rewindCheckpoint: false,
     }),
     async createSession(input: HarnessCreateSessionInput) {
+      if (options?.shouldFailCreateSession?.() === true) {
+        throw new Error("Simulated harness spawn failure after approval");
+      }
       loaded.add(input.sessionId);
       if (input.onPermissionRequest !== undefined) {
         permissionHandlers.set(input.sessionId, input.onPermissionRequest);
@@ -126,6 +131,7 @@ function createTrackingStubAdapter(
       return { stopReason: "end_turn" };
     },
     async cancel(sessionId: string) {
+      options?.onCancelCalled?.(sessionId);
       cancelResolvers.get(sessionId)?.();
       cancelResolvers.delete(sessionId);
     },
@@ -208,8 +214,10 @@ describe("End-to-end Mind cross-machine dispatch authorization, Dispatch Proposa
       | "full-access";
     readonly allowRemoteTerminal?: boolean;
     readonly onPromptCalled?: (prompt: string) => void;
+    readonly onCancelCalled?: (sessionId: string) => void;
     readonly holdPromptUntilCancelled?: boolean;
     readonly triggerPermission?: boolean;
+    readonly shouldFailCreateSession?: () => boolean;
   }) {
     let fakeNowMs = Date.parse("2026-12-12T04:00:00.000Z");
     const rootDir = mkdtempSync(join(tmpdir(), "koto-dispatch-e2e-"));
@@ -303,11 +311,17 @@ describe("End-to-end Mind cross-machine dispatch authorization, Dispatch Proposa
           ...(options?.onPromptCalled !== undefined
             ? { onPromptCalled: options.onPromptCalled }
             : {}),
+          ...(options?.onCancelCalled !== undefined
+            ? { onCancelCalled: options.onCancelCalled }
+            : {}),
           ...(options?.holdPromptUntilCancelled !== undefined
             ? { holdPromptUntilCancelled: options.holdPromptUntilCancelled }
             : {}),
           ...(options?.triggerPermission !== undefined
             ? { triggerPermission: options.triggerPermission }
+            : {}),
+          ...(options?.shouldFailCreateSession !== undefined
+            ? { shouldFailCreateSession: options.shouldFailCreateSession }
             : {}),
         }),
       ],
@@ -329,6 +343,7 @@ describe("End-to-end Mind cross-machine dispatch authorization, Dispatch Proposa
       autoConnectHub: true,
       autoProbeHarnessesOnStart: false,
       harnessAdapters: adapters,
+      now: () => fakeNowMs,
     });
     const discovery = await machine.start();
     cleanups.push(async () => {
@@ -719,7 +734,26 @@ describe("End-to-end Mind cross-machine dispatch authorization, Dispatch Proposa
     const hubAudit = readVerifiedAuditEntries(topo.hub.config.auditDir);
     const machineAudit = readVerifiedAuditEntries(topo.machine.paths.auditDir);
     expect(hubAudit.some((e) => e.eventType === "dispatch.proposal.created")).toBe(true);
+    expect(hubAudit.some((e) => e.eventType === "dispatch.proposal.approved")).toBe(true);
     expect(hubAudit.some((e) => e.eventType === "dispatch.executed")).toBe(true);
+    expect(
+      hubAudit.some(
+        (e) =>
+          e.eventType === "source_read.allowed" &&
+          e.method === "project.git.status" &&
+          e.actor === "mind" &&
+          e.sourceMindSessionId === "mind-sess-101",
+      ),
+    ).toBe(true);
+    expect(
+      machineAudit.some(
+        (e) =>
+          e.eventType === "source_read.allowed" &&
+          e.method === "project.git.status" &&
+          e.actor === "mind" &&
+          e.sourceMindSessionId === "mind-sess-101",
+      ),
+    ).toBe(true);
     expect(
       machineAudit.filter((e) => e.eventType === "dispatch.executed").length,
     ).toBeGreaterThanOrEqual(4);
@@ -1087,5 +1121,232 @@ describe("End-to-end Mind cross-machine dispatch authorization, Dispatch Proposa
     ).rejects.toSatisfy(
       (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "already_resolved",
     );
+  });
+
+  it("safely falls back to Dispatch Proposal when localCeiling=auto-dispatch (no unguarded bypass), preserves handoff autoStartTurn & interrupt turnId, preserves approved status on post-CAS RPC failure, and audits machine.config.update & project.update on both sides (#52 review fixes)", async () => {
+    let failCreate = false;
+    const topo = await startTopology({
+      localCeiling: "auto-dispatch",
+      maxRuntimeMode: "full-access",
+      mindMaxRuntimeMode: "auto-accept-edits",
+      shouldFailCreateSession: () => failCreate,
+    });
+    const client1 = await topo.connectClient("KotoMac");
+    const client2 = await topo.connectClient("KotoIOS");
+
+    // 1. Standards #1: Under localCeiling=auto-dispatch, Hub MUST fall back to pending_approval proposal (zero unguarded direct execution!)
+    const autoCreate = await topo.mcpCall("tools/call", {
+      name: "create_coding_session",
+      arguments: {
+        projectId: topo.projectId,
+        harnessId: "codex",
+        prompt: "Must still require approval before #53 guardrails land",
+        sourceMindSessionId: "mind-auto-fallback",
+      },
+    });
+    expect(autoCreate.result?.isError).toBe(false);
+    const autoCreateBody = getStructured<{
+      status: string;
+      proposalId: string;
+      proposal: { status: string; reason?: string };
+    }>(autoCreate);
+    expect(autoCreateBody.status).toBe("pending_approval");
+    expect(autoCreateBody.proposal.status).toBe("pending");
+    expect(autoCreateBody.proposal.reason).toBe("auto_dispatch_deferred_to_approval");
+    expect(topo.machine.getStore().listSessions()).toHaveLength(0);
+
+    // Approve the proposal normally to create a session for subsequent handoff & interrupt fidelity tests
+    const approvedSessionRes = dispatchProposalRespondResultSchema.parse(
+      await client1.mux.request(
+        "dispatch.proposal.respond",
+        {
+          proposalId: autoCreateBody.proposalId,
+          decision: "approve",
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+        },
+        { clientActionId: "act-auto-fallback-approve" },
+      ),
+    );
+    expect(approvedSessionRes.dispatched).toBe(true);
+    const baseSessionId = approvedSessionRes.session?.sessionId;
+    expect(baseSessionId).toBeDefined();
+
+    // 2. Spec #1: handoff_coding_session preserves autoStartTurn=false across proposal persistence -> approval -> execution
+    const handoffMcp = await topo.mcpCall("tools/call", {
+      name: "handoff_coding_session",
+      arguments: {
+        sourceSessionId: baseSessionId,
+        targetProjectId: topo.projectId,
+        targetHarnessId: "claude",
+        note: "Handoff without auto-start",
+        autoStartTurn: false,
+        sourceMindSessionId: "mind-auto-fallback",
+      },
+    });
+    const handoffPropId = getStructured<{ proposalId: string }>(handoffMcp).proposalId;
+    const handoffSnap = dispatchProposalGetResultSchema.parse(
+      await client1.mux.request("dispatch.proposal.get", { proposalId: handoffPropId }),
+    );
+    expect(handoffSnap.proposal.autoStartTurn).toBe(false);
+
+    const handoffRes = dispatchProposalRespondResultSchema.parse(
+      await client1.mux.request(
+        "dispatch.proposal.respond",
+        {
+          proposalId: handoffPropId,
+          decision: "approve",
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+        },
+        { clientActionId: "act-handoff-no-autostart" },
+      ),
+    );
+    expect(handoffRes.dispatched).toBe(true);
+    expect(handoffRes.session).toBeDefined();
+    expect(handoffRes.turn).toBeUndefined();
+
+    // 3. Spec #1: interrupt_coding_session preserves turnId across proposal persistence -> approval -> execution
+    const interruptMcp = await topo.mcpCall("tools/call", {
+      name: "interrupt_coding_session",
+      arguments: {
+        sessionId: baseSessionId,
+        turnId: "turn-explicit-42",
+        reason: "Stop specific turn",
+        sourceMindSessionId: "mind-auto-fallback",
+      },
+    });
+    const intPropId = getStructured<{ proposalId: string }>(interruptMcp).proposalId;
+    const intSnap = dispatchProposalGetResultSchema.parse(
+      await client1.mux.request("dispatch.proposal.get", { proposalId: intPropId }),
+    );
+    expect(intSnap.proposal.turnId).toBe("turn-explicit-42");
+
+    const intRes = dispatchProposalRespondResultSchema.parse(
+      await client1.mux.request(
+        "dispatch.proposal.respond",
+        { proposalId: intPropId, decision: "approve" },
+        { clientActionId: "act-int-turnid" },
+      ),
+    );
+    expect(intRes.dispatched).toBe(true);
+    expect(intRes.proposal.turnId).toBe("turn-explicit-42");
+
+    // 4. Spec #3: Post-CAS dispatch failure MUST NEVER flip proposal status from "approved" back to "rejected"
+    const failMcp = await topo.mcpCall("tools/call", {
+      name: "create_coding_session",
+      arguments: {
+        projectId: topo.projectId,
+        harnessId: "codex",
+        prompt: "Will fail during remote createSession",
+        sourceMindSessionId: "mind-cas-fail",
+      },
+    });
+    const failPropId = getStructured<{ proposalId: string }>(failMcp).proposalId;
+
+    failCreate = true;
+    await expect(
+      client1.mux.request(
+        "dispatch.proposal.respond",
+        {
+          proposalId: failPropId,
+          decision: "approve",
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+        },
+        { clientActionId: "act-cas-fail-1" },
+      ),
+    ).rejects.toThrow();
+    failCreate = false;
+
+    const failedSnap = dispatchProposalGetResultSchema.parse(
+      await client1.mux.request("dispatch.proposal.get", { proposalId: failPropId }),
+    );
+    expect(failedSnap.proposal.status).toBe("approved");
+    expect(failedSnap.proposal.resolutionReason).toMatch(/^dispatch_failed_/);
+
+    // Concurrent/subsequent caller observes already_resolved with currentStatus === "approved" (never "rejected")
+    await expect(
+      client2.mux.request(
+        "dispatch.proposal.respond",
+        { proposalId: failPropId, decision: "approve" },
+        { clientActionId: "act-cas-fail-2" },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        isKotoTransportError(err) &&
+        err.kotoError.code === "already_resolved" &&
+        (err.kotoError.details as { currentStatus?: string } | undefined)?.currentStatus ===
+          "approved",
+    );
+
+    // 5. Spec #2: machine.config.update denied over Hub writes Hub policy.denied audit entry
+    await expect(
+      client1.mux.request(
+        "machine.config.update",
+        { machineId: topo.machineId, name: "Hacked" },
+        { clientActionId: "act-cfg-forbidden" },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "forbidden",
+    );
+
+    // 6. Spec #2: project.update through Hub rejects protected keys AND audits policy.updated on BOTH Hub and Machine
+    await expect(
+      client1.mux.request(
+        "project.update",
+        {
+          machineId: topo.machineId,
+          projectId: topo.projectId,
+          localCeiling: "auto-dispatch",
+        },
+        { clientActionId: "act-proj-update-protected" },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "forbidden",
+    );
+
+    await client1.mux.request(
+      "project.update",
+      {
+        machineId: topo.machineId,
+        projectId: topo.projectId,
+        authorizationLevel: "approve-required",
+        mindMaxRuntimeMode: "approval-required",
+      },
+      { clientActionId: "act-proj-update-ok" },
+    );
+
+    const hubAudit = readVerifiedAuditEntries(topo.hub.config.auditDir);
+    const machineAudit = readVerifiedAuditEntries(topo.machine.paths.auditDir);
+
+    expect(
+      hubAudit.some(
+        (e) =>
+          e.eventType === "dispatch.proposal.approved" &&
+          e.proposalId === failPropId &&
+          e.outcome === "approved",
+      ),
+    ).toBe(true);
+    expect(
+      hubAudit.some(
+        (e) =>
+          e.eventType === "dispatch.executed" &&
+          e.proposalId === failPropId &&
+          e.outcome === "failed",
+      ),
+    ).toBe(true);
+    expect(
+      hubAudit.some((e) => e.eventType === "policy.denied" && e.method === "machine.config.update"),
+    ).toBe(true);
+    expect(
+      hubAudit.some((e) => e.eventType === "policy.denied" && e.method === "project.update"),
+    ).toBe(true);
+    expect(
+      hubAudit.some((e) => e.eventType === "policy.updated" && e.method === "project.update"),
+    ).toBe(true);
+    expect(
+      machineAudit.some((e) => e.eventType === "policy.updated" && e.method === "project.update"),
+    ).toBe(true);
   });
 });

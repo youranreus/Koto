@@ -552,6 +552,7 @@ export class HubDaemon {
       this.handoffOrchestrator = new CrossMachineHandoffOrchestrator({
         store: this.store,
         proxyRouter: this.proxyRouter,
+        audit: this.auditLogger,
         now: this.now,
         onSessionCreated: (session) => {
           if (this.store === null || this.status === "offline") {
@@ -2185,9 +2186,39 @@ export class HubDaemon {
         );
       }
 
+      case "project.update": {
+        assertDeviceRole(device, "client", req.method);
+        const engine = this.getDispatchEngine();
+        return await this.executeWithClientActionIdempotency(
+          device.deviceId,
+          req,
+          async () =>
+            (await engine.updateProjectViaHub(
+              req.params,
+              device.deviceId,
+              req.clientActionId,
+            )) as unknown as JsonObject,
+        );
+      }
+
       default: {
         // Explicit remote-forbidden check before transparent proxy (e.g., machine.config.update)
         if (device.role === "client" && isForbiddenRemoteRpcMethod(req.method)) {
+          const rawParams = (req.params ?? {}) as Record<string, unknown>;
+          const targetMachineId =
+            typeof rawParams.machineId === "string" && rawParams.machineId.trim().length > 0
+              ? rawParams.machineId.trim()
+              : undefined;
+          this.auditLogger?.append({
+            eventType: "policy.denied",
+            outcome: "denied",
+            ...(targetMachineId !== undefined ? { machineId: targetMachineId } : {}),
+            deviceId: device.deviceId,
+            ...(req.clientActionId !== undefined ? { clientActionId: req.clientActionId } : {}),
+            method: req.method,
+            reason: "forbidden_remote_rpc_method",
+            nowMs: this.now(),
+          });
           throw new KotoTransportError(
             createKotoError(
               "forbidden",

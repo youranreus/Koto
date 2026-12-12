@@ -57,7 +57,7 @@ import {
 } from "@koto/transport";
 import { createDiskSpaceGuard, type DiskSpaceCheckOptions } from "./fs-atomic.ts";
 
-export const MACHINE_DB_SCHEMA_VERSION = 10;
+export const MACHINE_DB_SCHEMA_VERSION = 11;
 export const CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 export interface MachineStoreOptions {
@@ -866,6 +866,22 @@ export class MachineStore {
           }
         }
 
+        if (currentVersion < 11) {
+          this.db.exec(`
+            CREATE TABLE IF NOT EXISTS consumed_dispatch_proposals (
+              proposal_id TEXT PRIMARY KEY,
+              client_action_id TEXT NOT NULL,
+              method TEXT NOT NULL,
+              source_mind_session_id TEXT,
+              consumed_at TEXT NOT NULL,
+              consumed_at_ms INTEGER NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_consumed_dispatch_proposals_consumed_at
+              ON consumed_dispatch_proposals (consumed_at_ms);
+          `);
+        }
+
         this.db.exec(`PRAGMA user_version = ${MACHINE_DB_SCHEMA_VERSION};`);
       });
     }
@@ -950,6 +966,103 @@ export class MachineStore {
           )
           .run(patch.mindMaxRuntimeMode);
       }
+    });
+  }
+
+  getConsumedDispatchProposal(proposalId: string):
+    | {
+        readonly proposalId: string;
+        readonly clientActionId: string;
+        readonly method: string;
+        readonly sourceMindSessionId?: string;
+        readonly consumedAt: string;
+        readonly consumedAtMs: number;
+      }
+    | undefined {
+    this.assertOpen();
+    const row = this.db
+      .prepare(
+        `SELECT proposal_id, client_action_id, method, source_mind_session_id, consumed_at, consumed_at_ms
+         FROM consumed_dispatch_proposals
+         WHERE proposal_id = ?`,
+      )
+      .get(proposalId) as
+      | {
+          proposal_id: string;
+          client_action_id: string;
+          method: string;
+          source_mind_session_id: string | null;
+          consumed_at: string;
+          consumed_at_ms: number;
+        }
+      | undefined;
+    if (row === undefined) {
+      return undefined;
+    }
+    return {
+      proposalId: row.proposal_id,
+      clientActionId: row.client_action_id,
+      method: row.method,
+      ...(row.source_mind_session_id !== null
+        ? { sourceMindSessionId: row.source_mind_session_id }
+        : {}),
+      consumedAt: row.consumed_at,
+      consumedAtMs: row.consumed_at_ms,
+    };
+  }
+
+  /**
+   * Atomically claims a `sourceDispatchProposalId` in Machine SQLite so a compromised Hub
+   * can never replay a previously approved Dispatch Proposal ID for a second write (ADR-0005).
+   */
+  claimConsumedDispatchProposal(input: {
+    readonly proposalId: string;
+    readonly clientActionId: string;
+    readonly method: string;
+    readonly sourceMindSessionId?: string;
+    readonly nowMs?: number;
+  }):
+    | { readonly claimed: true }
+    | {
+        readonly claimed: false;
+        readonly existing: {
+          readonly proposalId: string;
+          readonly clientActionId: string;
+          readonly method: string;
+          readonly sourceMindSessionId?: string;
+          readonly consumedAt: string;
+          readonly consumedAtMs: number;
+        };
+      } {
+    this.assertOpen();
+    const nowMs = input.nowMs ?? Date.now();
+    const consumedAt = new Date(nowMs).toISOString();
+
+    return this.withTransaction(() => {
+      const insertRes = this.db
+        .prepare(
+          `INSERT OR IGNORE INTO consumed_dispatch_proposals (
+            proposal_id, client_action_id, method, source_mind_session_id, consumed_at, consumed_at_ms
+          ) VALUES (?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          input.proposalId,
+          input.clientActionId,
+          input.method,
+          input.sourceMindSessionId ?? null,
+          consumedAt,
+          nowMs,
+        );
+
+      if (Number(insertRes.changes) === 1) {
+        return { claimed: true as const };
+      }
+
+      const existing = this.getConsumedDispatchProposal(input.proposalId);
+      if (existing === undefined) {
+        return { claimed: true as const };
+      }
+      return { claimed: false as const, existing };
     });
   }
 

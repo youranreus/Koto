@@ -1,12 +1,15 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
+  AUDIT_GENESIS_HASH,
   auditLogEntrySchema,
   authorizationLevelRank,
   buildProtocolJsonSchema,
   codingSessionSchema,
+  computeAuditEntryHash,
   DISPATCH_EVENT_TYPES,
   DISPATCH_PROPOSAL_ACTIONS,
   DISPATCH_PROPOSAL_DEFAULT_TTL_MS,
@@ -36,6 +39,7 @@ import {
   projectPolicyUpdateParamsSchema,
   projectPolicyUpdateResultSchema,
   runtimeModeRank,
+  stableJsonForHash,
 } from "./index.ts";
 
 const srcDir = dirname(fileURLToPath(import.meta.url));
@@ -360,16 +364,18 @@ describe("Mind cross-machine dispatch authorization & Dispatch Proposal protocol
       ProjectPolicyUpdateParams: expect.any(Object),
       ProjectPolicyUpdateResult: expect.any(Object),
       DispatchProposalCreatedPayload: expect.any(Object),
-      DispatchProposalUpdatedPayload: expect.any(Object),
       DispatchProposalResolvedPayload: expect.any(Object),
       DispatchProposalExpiredPayload: expect.any(Object),
       DispatchPolicyUpdatedPayload: expect.any(Object),
       AuditLogEntry: expect.any(Object),
     });
+    expect(schema.$defs).not.toHaveProperty("DispatchProposalUpdatedPayload");
 
     const vectors = JSON.parse(readFileSync(fixturesPath, "utf8")) as {
       dispatchVectors?: {
         proposal: unknown;
+        handoffProposal: unknown;
+        interruptProposal: unknown;
         respondParams: unknown;
         respondResult: unknown;
         machinePolicyUpdateParams: unknown;
@@ -385,6 +391,16 @@ describe("Mind cross-machine dispatch authorization & Dispatch Proposal protocol
     expect(
       JSON.parse(JSON.stringify(dispatchProposalSchema.parse(vectors.dispatchVectors.proposal))),
     ).toEqual(vectors.dispatchVectors.proposal);
+    const parsedHandoff = dispatchProposalSchema.parse(vectors.dispatchVectors.handoffProposal);
+    expect(parsedHandoff.autoStartTurn).toBe(false);
+    expect(JSON.parse(JSON.stringify(parsedHandoff))).toEqual(
+      vectors.dispatchVectors.handoffProposal,
+    );
+    const parsedInterrupt = dispatchProposalSchema.parse(vectors.dispatchVectors.interruptProposal);
+    expect(parsedInterrupt.turnId).toBe("turn-active-01");
+    expect(JSON.parse(JSON.stringify(parsedInterrupt))).toEqual(
+      vectors.dispatchVectors.interruptProposal,
+    );
     expect(
       JSON.parse(
         JSON.stringify(
@@ -418,5 +434,43 @@ describe("Mind cross-machine dispatch authorization & Dispatch Proposal protocol
         JSON.stringify(codingSessionSchema.parse(vectors.dispatchVectors.mindCodingSession)),
       ),
     ).toEqual(vectors.dispatchVectors.mindCodingSession);
+  });
+
+  it("computes deterministic zero-I/O audit entry hashes identical to node:crypto SHA-256", () => {
+    const entryA = {
+      seq: 1,
+      side: "hub" as const,
+      eventType: "dispatch.proposal.approved" as const,
+      outcome: "approved" as const,
+      timestamp: "2026-12-12T04:01:00.000Z",
+      machineId: "mac-work-01",
+      projectId: "proj-koto",
+      proposalId: "prop-001",
+      sourceMindSessionId: "mind-sess-1",
+      actor: "mind" as const,
+      reason: "approved by user 中文测试 🚀",
+      details: { z: 1, a: ["beta", { d: true, c: null }] },
+      prevHash: AUDIT_GENESIS_HASH,
+    };
+    const entryB = {
+      prevHash: AUDIT_GENESIS_HASH,
+      details: { a: ["beta", { c: null, d: true }], z: 1 },
+      reason: "approved by user 中文测试 🚀",
+      actor: "mind" as const,
+      sourceMindSessionId: "mind-sess-1",
+      proposalId: "prop-001",
+      projectId: "proj-koto",
+      machineId: "mac-work-01",
+      timestamp: "2026-12-12T04:01:00.000Z",
+      outcome: "approved" as const,
+      eventType: "dispatch.proposal.approved" as const,
+      side: "hub" as const,
+      seq: 1,
+    };
+
+    expect(stableJsonForHash(entryA)).toBe(stableJsonForHash(entryB));
+    const expected = createHash("sha256").update(stableJsonForHash(entryA), "utf8").digest("hex");
+    expect(computeAuditEntryHash(entryA)).toBe(expected);
+    expect(computeAuditEntryHash(entryB)).toBe(expected);
   });
 });

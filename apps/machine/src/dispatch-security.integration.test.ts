@@ -675,4 +675,279 @@ describe("Machine independent localCeiling validator, policy tightening, red-lin
     const audit = readAllAuditEntries(co.daemon.paths.auditDir);
     expect(audit.filter((e) => e.eventType === "source_read.denied")).toHaveLength(2);
   });
+
+  it("enforces approvedAt freshness, SQLite-backed sourceDispatchProposalId replay protection, consistent 5-field Mind attribution, and project.update policy/protected-key auditing (#52 review fixes)", async () => {
+    const fakeNowMs = Date.parse("2026-12-12T06:00:00.000Z");
+    const ar = await startMachineWithConfig(
+      {
+        localCeiling: "approve-required",
+        maxRuntimeMode: "full-access",
+        mindMaxRuntimeMode: "auto-accept-edits",
+        allowRemoteTerminal: false,
+      },
+      { now: () => fakeNowMs },
+    );
+
+    // 1. Reject malformed, stale (>20m), and far-future (>5m) approvedAt timestamps
+    for (const badApprovedAt of [
+      "not-a-timestamp",
+      new Date(fakeNowMs - 21 * 60 * 1000).toISOString(),
+      new Date(fakeNowMs + 6 * 60 * 1000).toISOString(),
+    ]) {
+      await expect(
+        ar.remoteHubMux.request(
+          "session.create",
+          {
+            projectId: ar.projectId,
+            harnessId: "codex",
+            origin: "mind",
+            sourceMindSessionId: "mind-ts-1",
+            sourceDispatchProposalId: `prop-ts-${badApprovedAt}`,
+            runtimeMode: "approval-required",
+            prompt: "bad timestamp",
+            mindDispatch: {
+              actor: "mind",
+              mode: "approved_proposal",
+              sourceMindSessionId: "mind-ts-1",
+              sourceDispatchProposalId: `prop-ts-${badApprovedAt}`,
+              approvedByDeviceId: "client-mac-1",
+              approvedAt: badApprovedAt,
+            },
+          },
+          { clientActionId: `act-ts-${badApprovedAt}` },
+        ),
+      ).rejects.toSatisfy(
+        (err: unknown) =>
+          isKotoTransportError(err) &&
+          (err.kotoError.code === "forbidden" || err.kotoError.code === "invalid_request"),
+      );
+    }
+
+    // 2. First valid approved_proposal succeeds & persists consumed proposal ID in SQLite
+    const validApprovedAt = new Date(fakeNowMs - 30_000).toISOString();
+    const created = sessionCreateResultSchema.parse(
+      await ar.remoteHubMux.request(
+        "session.create",
+        {
+          projectId: ar.projectId,
+          harnessId: "codex",
+          origin: "mind",
+          sourceMindSessionId: "mind-replay-1",
+          sourceDispatchProposalId: "prop-replay-once",
+          runtimeMode: "approval-required",
+          prompt: "legit once",
+          mindDispatch: {
+            actor: "mind",
+            mode: "approved_proposal",
+            sourceMindSessionId: "mind-replay-1",
+            sourceDispatchProposalId: "prop-replay-once",
+            approvedByDeviceId: "client-mac-1",
+            approvedAt: validApprovedAt,
+          },
+        },
+        { clientActionId: "act-replay-orig" },
+      ),
+    );
+    expect(created.session.sourceDispatchProposalId).toBe("prop-replay-once");
+    expect(ar.daemon.getStore().getConsumedDispatchProposal("prop-replay-once")).toBeDefined();
+
+    // 2a. Legitimate idempotent retry with IDENTICAL clientActionId + method replays cached response
+    const idempotentRetry = sessionCreateResultSchema.parse(
+      await ar.remoteHubMux.request(
+        "session.create",
+        {
+          projectId: ar.projectId,
+          harnessId: "codex",
+          origin: "mind",
+          sourceMindSessionId: "mind-replay-1",
+          sourceDispatchProposalId: "prop-replay-once",
+          runtimeMode: "approval-required",
+          prompt: "legit once",
+          mindDispatch: {
+            actor: "mind",
+            mode: "approved_proposal",
+            sourceMindSessionId: "mind-replay-1",
+            sourceDispatchProposalId: "prop-replay-once",
+            approvedByDeviceId: "client-mac-1",
+            approvedAt: validApprovedAt,
+          },
+        },
+        { clientActionId: "act-replay-orig" },
+      ),
+    );
+    expect(idempotentRetry.session.sessionId).toBe(created.session.sessionId);
+    expect(ar.daemon.getStore().listSessions()).toHaveLength(1);
+
+    // 2b. Compromised Hub replays same sourceDispatchProposalId with a DIFFERENT clientActionId -> FORBIDDEN!
+    await expect(
+      ar.remoteHubMux.request(
+        "session.create",
+        {
+          projectId: ar.projectId,
+          harnessId: "codex",
+          origin: "mind",
+          sourceMindSessionId: "mind-replay-1",
+          sourceDispatchProposalId: "prop-replay-once",
+          runtimeMode: "approval-required",
+          prompt: "replayed second session",
+          mindDispatch: {
+            actor: "mind",
+            mode: "approved_proposal",
+            sourceMindSessionId: "mind-replay-1",
+            sourceDispatchProposalId: "prop-replay-once",
+            approvedByDeviceId: "client-mac-1",
+            approvedAt: validApprovedAt,
+          },
+        },
+        { clientActionId: "act-replay-second" },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        isKotoTransportError(err) &&
+        err.kotoError.code === "forbidden" &&
+        (err.kotoError.details as { reason?: string } | undefined)?.reason ===
+          "replayed_dispatch_proposal_id",
+    );
+    expect(ar.daemon.getStore().listSessions()).toHaveLength(1);
+
+    // 2c. Compromised Hub replays same proposal ID on a DIFFERENT write RPC (session.prompt) -> FORBIDDEN!
+    await expect(
+      ar.remoteHubMux.request(
+        "session.prompt",
+        {
+          sessionId: created.session.sessionId,
+          prompt: "replayed prompt",
+          mindDispatch: {
+            actor: "mind",
+            mode: "approved_proposal",
+            sourceMindSessionId: "mind-replay-1",
+            sourceDispatchProposalId: "prop-replay-once",
+            approvedByDeviceId: "client-mac-1",
+            approvedAt: validApprovedAt,
+          },
+        },
+        { clientActionId: "act-replay-prompt" },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        isKotoTransportError(err) &&
+        err.kotoError.code === "forbidden" &&
+        (err.kotoError.details as { reason?: string } | undefined)?.reason ===
+          "replayed_dispatch_proposal_id",
+    );
+
+    // 3. All 5 Mind-attributed fields trigger Mind write guard even on session.prompt when mindDispatch is omitted
+    for (const [label, extraField] of [
+      ["actor", { actor: "mind" }],
+      ["origin", { origin: "mind" }],
+      ["sourceMindSessionId", { sourceMindSessionId: "mind-sneaky-1" }],
+      ["sourceDispatchProposalId", { sourceDispatchProposalId: "prop-sneaky-1" }],
+    ] as const) {
+      await expect(
+        ar.remoteHubMux.request(
+          "session.prompt",
+          {
+            sessionId: created.session.sessionId,
+            prompt: `sneaky via ${label}`,
+            ...extraField,
+          },
+          { clientActionId: `act-sneaky-${label}` },
+        ),
+      ).rejects.toSatisfy(
+        (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "forbidden",
+      );
+    }
+
+    // 4. RuntimeRequest red line catches sourceDispatchProposalId alone
+    await expect(
+      ar.remoteHubMux.request(
+        "session.runtime_request.respond",
+        {
+          sessionId: created.session.sessionId,
+          requestId: "req-nonexistent",
+          decision: "accept",
+          sourceDispatchProposalId: "prop-sneaky-rr",
+        },
+        { clientActionId: "act-rr-propid" },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        isKotoTransportError(err) &&
+        err.kotoError.code === "forbidden" &&
+        (err.kotoError.details as { reason?: string } | undefined)?.reason ===
+          "mind_runtime_request_proxy_forbidden",
+    );
+
+    // 5. project.update rejects protected keys & audits policy.updated when policy fields mutate
+    await expect(
+      ar.remoteHubMux.request(
+        "project.update",
+        {
+          projectId: ar.projectId,
+          localCeiling: "auto-dispatch",
+        },
+        { clientActionId: "act-proj-upd-protected" },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "forbidden",
+    );
+
+    await ar.remoteHubMux.request(
+      "project.update",
+      {
+        projectId: ar.projectId,
+        authorizationLevel: "read-only",
+        mindMaxRuntimeMode: "approval-required",
+      },
+      { clientActionId: "act-proj-upd-policy" },
+    );
+
+    const arAudit = readAllAuditEntries(ar.daemon.paths.auditDir);
+    expect(
+      arAudit.some(
+        (e) =>
+          e.eventType === "dispatch.denied" && e.reason === "stale_dispatch_approval_timestamp",
+      ),
+    ).toBe(true);
+    expect(
+      arAudit.some(
+        (e) =>
+          e.eventType === "dispatch.denied" && e.reason === "future_dispatch_approval_timestamp",
+      ),
+    ).toBe(true);
+    expect(
+      arAudit.some(
+        (e) => e.eventType === "dispatch.denied" && e.reason === "replayed_dispatch_proposal_id",
+      ),
+    ).toBe(true);
+    expect(
+      arAudit.some((e) => e.eventType === "policy.denied" && e.method === "project.update"),
+    ).toBe(true);
+    expect(
+      arAudit.some((e) => e.eventType === "policy.updated" && e.method === "project.update"),
+    ).toBe(true);
+
+    // 6. Online source read under context-only blocks ALL 5 Mind-attributed fields (including origin & sourceDispatchProposalId)
+    const co = await startMachineWithConfig({
+      localCeiling: "context-only",
+      maxRuntimeMode: "approval-required",
+      mindMaxRuntimeMode: "approval-required",
+    });
+    for (const extraField of [
+      { origin: "mind" },
+      { sourceDispatchProposalId: "prop-read-1" },
+      { mindDispatch: { actor: "mind", mode: "auto_dispatch", sourceMindSessionId: "mind-1" } },
+    ]) {
+      await expect(
+        co.remoteHubMux.request("project.git.status", {
+          projectId: co.projectId,
+          ...extraField,
+        }),
+      ).rejects.toSatisfy(
+        (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "forbidden",
+      );
+    }
+    const coAudit = readAllAuditEntries(co.daemon.paths.auditDir);
+    expect(coAudit.filter((e) => e.eventType === "source_read.denied")).toHaveLength(3);
+  });
 });

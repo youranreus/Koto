@@ -48,6 +48,7 @@ import {
   ptySpawnParamsSchema,
   type ReqFrame,
   type ResFrame,
+  type RuntimeMode,
   resFrameSchema,
   resyncRequiredPayloadSchema,
   type SubFrame,
@@ -105,7 +106,7 @@ import {
   type MachineConfig,
   toMachineConfigView,
 } from "./config.ts";
-import { MachineDispatchGuard } from "./dispatch-guard.ts";
+import { MachineDispatchGuard, type MindWriteCheckInput } from "./dispatch-guard.ts";
 import {
   assertSufficientDiskSpace,
   type DiskSpaceCheckOptions,
@@ -207,6 +208,7 @@ export interface MachineDaemonOptions {
   readonly hubBackfillYieldMs?: number;
   readonly hubBackfillMaxBatchEvents?: number;
   readonly hubBackfillMaxBatchBytes?: number;
+  readonly now?: () => number;
 }
 
 export interface ShutdownResult {
@@ -526,9 +528,11 @@ export class MachineDaemon {
       });
       this.store.recoverInterruptedSessionsOnBoot();
 
+      const nowFn = this.options.now ?? (() => Date.now());
       this.auditLogger = new AppendOnlyAuditLogger({
         auditDir: this.paths.auditDir,
         side: "machine",
+        now: nowFn,
       });
       this.dispatchGuard = new MachineDispatchGuard({
         getMachineId: () => {
@@ -545,6 +549,7 @@ export class MachineDaemon {
         },
         getStore: () => this.getStore(),
         audit: this.auditLogger,
+        now: nowFn,
       });
 
       // 4b. Initialize HarnessAdapter registry & SessionManager (AcpHarnessAdapter for agy acp)
@@ -1409,7 +1414,14 @@ export class MachineDaemon {
 
         case "project.register": {
           this.assertAcceptingMutations();
-          const parsed = projectRegisterParamsSchema.safeParse(req.params ?? {});
+          const rawParams = (req.params ?? {}) as Record<string, unknown>;
+          const guard = this.getDispatchGuard();
+          guard.assertProjectPolicyTightenAllowed({
+            rawParams,
+            method: "project.register",
+            ...(req.clientActionId !== undefined ? { clientActionId: req.clientActionId } : {}),
+          });
+          const parsed = projectRegisterParamsSchema.safeParse(rawParams);
           if (!parsed.success) {
             throw new KotoTransportError(
               createKotoError("invalid_request", parsed.error.message, false),
@@ -1421,7 +1433,8 @@ export class MachineDaemon {
             parsed.data.authorizationLevel !== undefined ||
             parsed.data.mindMaxRuntimeMode !== undefined
           ) {
-            this.getDispatchGuard().assertProjectPolicyTightenAllowed({
+            guard.assertProjectPolicyTightenAllowed({
+              rawParams,
               ...(parsed.data.authorizationLevel !== undefined
                 ? { authorizationLevel: parsed.data.authorizationLevel }
                 : {}),
@@ -1482,20 +1495,31 @@ export class MachineDaemon {
         case "project.update": {
           this.assertAcceptingMutations();
           const clientActionId = this.requireClientActionId(req);
-          const parsed = projectUpdateParamsSchema.safeParse(req.params ?? {});
+          const rawParams = (req.params ?? {}) as Record<string, unknown>;
+          const guard = this.getDispatchGuard();
+          // Check protected keys BEFORE schema parsing strips unknown fields
+          guard.assertProjectPolicyTightenAllowed({
+            rawParams,
+            method: "project.update",
+            clientActionId,
+          });
+          const parsed = projectUpdateParamsSchema.safeParse(rawParams);
           if (!parsed.success) {
             throw new KotoTransportError(
               createKotoError("invalid_request", parsed.error.message, false),
             );
           }
 
-          if (
+          const hasPolicyMutation =
             parsed.data.maxRuntimeMode !== undefined ||
             parsed.data.authorizationLevel !== undefined ||
-            parsed.data.mindMaxRuntimeMode !== undefined
-          ) {
+            parsed.data.mindMaxRuntimeMode !== undefined ||
+            parsed.data.allowMainWorkspaceDispatch !== undefined;
+
+          if (hasPolicyMutation) {
             const existingProject = this.store.getProject(parsed.data.projectId);
-            this.getDispatchGuard().assertProjectPolicyTightenAllowed({
+            guard.assertProjectPolicyTightenAllowed({
+              rawParams,
               projectId: parsed.data.projectId,
               ...(existingProject !== undefined ? { existingProject } : {}),
               ...(parsed.data.authorizationLevel !== undefined
@@ -1538,6 +1562,17 @@ export class MachineDaemon {
 
           if (!outcome.deduplicated && outcome.event !== undefined) {
             this.broadcastEvent(outcome.event);
+          }
+
+          if (hasPolicyMutation && !outcome.deduplicated) {
+            const effectiveProjPolicy = guard.getEffectiveProjectPolicy(outcome.project);
+            guard.recordPolicyUpdated({
+              method: "project.update",
+              projectId: outcome.project.projectId,
+              effectiveAuthorizationLevel: effectiveProjPolicy.effectiveAuthorizationLevel,
+              effectiveMindMaxRuntimeMode: effectiveProjPolicy.effectiveMindMaxRuntimeMode,
+              clientActionId,
+            });
           }
 
           return projectUpdateResultSchema.parse({
@@ -1596,15 +1631,16 @@ export class MachineDaemon {
               createKotoError("internal_error", "Project read manager is not initialized", true),
             );
           }
-          const parsed = projectFileReadParamsSchema.safeParse(req.params ?? {});
+          const rawParams = (req.params ?? {}) as Record<string, unknown>;
+          const parsed = projectFileReadParamsSchema.safeParse(rawParams);
           if (!parsed.success) {
             throw new KotoTransportError(
               createKotoError("invalid_request", parsed.error.message, false),
             );
           }
           const guard = this.getDispatchGuard();
-          guard.assertOnlineSourceReadAllowed({
-            method: "project.file.read",
+          const readAuditMeta = {
+            method: "project.file.read" as const,
             projectId: parsed.data.projectId,
             ...(parsed.data.sessionId !== undefined ? { sessionId: parsed.data.sessionId } : {}),
             path: parsed.data.path,
@@ -1612,20 +1648,12 @@ export class MachineDaemon {
             ...(parsed.data.sourceMindSessionId !== undefined
               ? { sourceMindSessionId: parsed.data.sourceMindSessionId }
               : {}),
+            rawParams,
             isLocal: connection.isLocal,
-          });
+          };
+          guard.assertOnlineSourceReadAllowed(readAuditMeta);
           const readResult = this.projectReader.readProjectFile(parsed.data);
-          guard.recordOnlineSourceReadAllowed({
-            method: "project.file.read",
-            projectId: parsed.data.projectId,
-            ...(parsed.data.sessionId !== undefined ? { sessionId: parsed.data.sessionId } : {}),
-            path: parsed.data.path,
-            ...(parsed.data.actor !== undefined ? { actor: parsed.data.actor } : {}),
-            ...(parsed.data.sourceMindSessionId !== undefined
-              ? { sourceMindSessionId: parsed.data.sourceMindSessionId }
-              : {}),
-            isLocal: connection.isLocal,
-          });
+          guard.recordOnlineSourceReadAllowed(readAuditMeta);
           return readResult as unknown as JsonObject;
         }
 
@@ -1635,34 +1663,28 @@ export class MachineDaemon {
               createKotoError("internal_error", "Project read manager is not initialized", true),
             );
           }
-          const parsed = projectGitStatusParamsSchema.safeParse(req.params ?? {});
+          const rawParams = (req.params ?? {}) as Record<string, unknown>;
+          const parsed = projectGitStatusParamsSchema.safeParse(rawParams);
           if (!parsed.success) {
             throw new KotoTransportError(
               createKotoError("invalid_request", parsed.error.message, false),
             );
           }
           const guard = this.getDispatchGuard();
-          guard.assertOnlineSourceReadAllowed({
-            method: "project.git.status",
+          const gitAuditMeta = {
+            method: "project.git.status" as const,
             projectId: parsed.data.projectId,
             ...(parsed.data.sessionId !== undefined ? { sessionId: parsed.data.sessionId } : {}),
             ...(parsed.data.actor !== undefined ? { actor: parsed.data.actor } : {}),
             ...(parsed.data.sourceMindSessionId !== undefined
               ? { sourceMindSessionId: parsed.data.sourceMindSessionId }
               : {}),
+            rawParams,
             isLocal: connection.isLocal,
-          });
+          };
+          guard.assertOnlineSourceReadAllowed(gitAuditMeta);
           const gitResult = await this.projectReader.getProjectGitStatus(parsed.data);
-          guard.recordOnlineSourceReadAllowed({
-            method: "project.git.status",
-            projectId: parsed.data.projectId,
-            ...(parsed.data.sessionId !== undefined ? { sessionId: parsed.data.sessionId } : {}),
-            ...(parsed.data.actor !== undefined ? { actor: parsed.data.actor } : {}),
-            ...(parsed.data.sourceMindSessionId !== undefined
-              ? { sourceMindSessionId: parsed.data.sourceMindSessionId }
-              : {}),
-            isLocal: connection.isLocal,
-          });
+          guard.recordOnlineSourceReadAllowed(gitAuditMeta);
           return gitResult as unknown as JsonObject;
         }
 
@@ -1729,39 +1751,38 @@ export class MachineDaemon {
               createKotoError("internal_error", "Session manager is not initialized", true),
             );
           }
-          const parsed = sessionCreateParamsSchema.safeParse(req.params ?? {});
+          const rawParams = (req.params ?? {}) as Record<string, unknown>;
+          const parsed = sessionCreateParamsSchema.safeParse(rawParams);
           if (!parsed.success) {
             throw new KotoTransportError(
               createKotoError("invalid_request", parsed.error.message, false),
             );
           }
-          const guard = this.getDispatchGuard();
-          const mindCheck = {
-            method: "session.create",
-            action: "create_coding_session",
-            projectId: parsed.data.projectId,
-            ...(parsed.data.origin !== undefined ? { origin: parsed.data.origin } : {}),
-            ...(parsed.data.sourceMindSessionId !== undefined
-              ? { sourceMindSessionId: parsed.data.sourceMindSessionId }
-              : {}),
-            ...(parsed.data.sourceDispatchProposalId !== undefined
-              ? { sourceDispatchProposalId: parsed.data.sourceDispatchProposalId }
-              : {}),
-            ...(parsed.data.mindDispatch !== undefined
-              ? { mindDispatch: parsed.data.mindDispatch }
-              : {}),
-            ...(parsed.data.runtimeMode !== undefined
-              ? { requestedRuntimeMode: parsed.data.runtimeMode }
-              : {}),
-            clientActionId,
-            isLocal: connection.isLocal,
-          };
-          guard.assertMindWriteAllowed(mindCheck);
-          const result = await this.sessions.createSession(parsed.data, clientActionId);
-          if (guard.isMindWriteRequest(mindCheck)) {
-            guard.recordMindWriteExecuted({
+          const sessions = this.sessions;
+          return (await this.executeMindGuardedWrite(
+            {
               method: "session.create",
               action: "create_coding_session",
+              projectId: parsed.data.projectId,
+              ...(parsed.data.origin !== undefined ? { origin: parsed.data.origin } : {}),
+              ...(parsed.data.sourceMindSessionId !== undefined
+                ? { sourceMindSessionId: parsed.data.sourceMindSessionId }
+                : {}),
+              ...(parsed.data.sourceDispatchProposalId !== undefined
+                ? { sourceDispatchProposalId: parsed.data.sourceDispatchProposalId }
+                : {}),
+              ...(parsed.data.mindDispatch !== undefined
+                ? { mindDispatch: parsed.data.mindDispatch }
+                : {}),
+              ...(parsed.data.runtimeMode !== undefined
+                ? { requestedRuntimeMode: parsed.data.runtimeMode }
+                : {}),
+              rawParams,
+              clientActionId,
+              isLocal: connection.isLocal,
+            },
+            () => sessions.createSession(parsed.data, clientActionId),
+            (result) => ({
               projectId: result.session.projectId,
               sessionId: result.session.sessionId,
               ...(result.session.sourceMindSessionId !== undefined
@@ -1771,13 +1792,11 @@ export class MachineDaemon {
                 ? { sourceDispatchProposalId: result.session.sourceDispatchProposalId }
                 : {}),
               requestedRuntimeMode: result.session.runtimeMode,
-              clientActionId,
               ...(parsed.data.mindDispatch?.approvedByDeviceId !== undefined
                 ? { deviceId: parsed.data.mindDispatch.approvedByDeviceId }
                 : {}),
-            });
-          }
-          return result as unknown as JsonObject;
+            }),
+          )) as unknown as JsonObject;
         }
 
         case "session.handoff": {
@@ -1788,7 +1807,8 @@ export class MachineDaemon {
               createKotoError("internal_error", "Session manager is not initialized", true),
             );
           }
-          const parsed = sessionHandoffParamsSchema.safeParse(req.params ?? {});
+          const rawParams = (req.params ?? {}) as Record<string, unknown>;
+          const parsed = sessionHandoffParamsSchema.safeParse(rawParams);
           if (!parsed.success) {
             throw new KotoTransportError(
               createKotoError("invalid_request", parsed.error.message, false),
@@ -1796,34 +1816,32 @@ export class MachineDaemon {
           }
           const sourceSession = this.store.getSession(parsed.data.sourceSessionId);
           const targetProjectId = parsed.data.targetProjectId ?? sourceSession?.projectId;
-          const guard = this.getDispatchGuard();
-          const mindCheck = {
-            method: "session.handoff",
-            action: "handoff_coding_session",
-            ...(targetProjectId !== undefined ? { projectId: targetProjectId } : {}),
-            sessionId: parsed.data.sourceSessionId,
-            ...(parsed.data.origin !== undefined ? { origin: parsed.data.origin } : {}),
-            ...(parsed.data.sourceMindSessionId !== undefined
-              ? { sourceMindSessionId: parsed.data.sourceMindSessionId }
-              : {}),
-            ...(parsed.data.sourceDispatchProposalId !== undefined
-              ? { sourceDispatchProposalId: parsed.data.sourceDispatchProposalId }
-              : {}),
-            ...(parsed.data.mindDispatch !== undefined
-              ? { mindDispatch: parsed.data.mindDispatch }
-              : {}),
-            ...(parsed.data.runtimeMode !== undefined
-              ? { requestedRuntimeMode: parsed.data.runtimeMode }
-              : {}),
-            clientActionId,
-            isLocal: connection.isLocal,
-          };
-          guard.assertMindWriteAllowed(mindCheck);
-          const result = await this.sessions.handoffSession(parsed.data, clientActionId);
-          if (guard.isMindWriteRequest(mindCheck)) {
-            guard.recordMindWriteExecuted({
+          const sessions = this.sessions;
+          return (await this.executeMindGuardedWrite(
+            {
               method: "session.handoff",
               action: "handoff_coding_session",
+              ...(targetProjectId !== undefined ? { projectId: targetProjectId } : {}),
+              sessionId: parsed.data.sourceSessionId,
+              ...(parsed.data.origin !== undefined ? { origin: parsed.data.origin } : {}),
+              ...(parsed.data.sourceMindSessionId !== undefined
+                ? { sourceMindSessionId: parsed.data.sourceMindSessionId }
+                : {}),
+              ...(parsed.data.sourceDispatchProposalId !== undefined
+                ? { sourceDispatchProposalId: parsed.data.sourceDispatchProposalId }
+                : {}),
+              ...(parsed.data.mindDispatch !== undefined
+                ? { mindDispatch: parsed.data.mindDispatch }
+                : {}),
+              ...(parsed.data.runtimeMode !== undefined
+                ? { requestedRuntimeMode: parsed.data.runtimeMode }
+                : {}),
+              rawParams,
+              clientActionId,
+              isLocal: connection.isLocal,
+            },
+            () => sessions.handoffSession(parsed.data, clientActionId),
+            (result) => ({
               projectId: result.session.projectId,
               sessionId: result.session.sessionId,
               ...(result.session.sourceMindSessionId !== undefined
@@ -1833,13 +1851,11 @@ export class MachineDaemon {
                 ? { sourceDispatchProposalId: result.session.sourceDispatchProposalId }
                 : {}),
               requestedRuntimeMode: result.session.runtimeMode,
-              clientActionId,
               ...(parsed.data.mindDispatch?.approvedByDeviceId !== undefined
                 ? { deviceId: parsed.data.mindDispatch.approvedByDeviceId }
                 : {}),
-            });
-          }
-          return result as unknown as JsonObject;
+            }),
+          )) as unknown as JsonObject;
         }
 
         case "session.handoff.receive": {
@@ -1850,42 +1866,38 @@ export class MachineDaemon {
               createKotoError("internal_error", "Session manager is not initialized", true),
             );
           }
-          const parsed = sessionHandoffReceiveParamsSchema.safeParse(req.params ?? {});
+          const rawParams = (req.params ?? {}) as Record<string, unknown>;
+          const parsed = sessionHandoffReceiveParamsSchema.safeParse(rawParams);
           if (!parsed.success) {
             throw new KotoTransportError(
               createKotoError("invalid_request", parsed.error.message, false),
             );
           }
-          const guard = this.getDispatchGuard();
-          const mindCheck = {
-            method: "session.handoff.receive",
-            action: "handoff_coding_session",
-            projectId: parsed.data.targetProjectId,
-            ...(parsed.data.origin !== undefined ? { origin: parsed.data.origin } : {}),
-            ...(parsed.data.sourceMindSessionId !== undefined
-              ? { sourceMindSessionId: parsed.data.sourceMindSessionId }
-              : {}),
-            ...(parsed.data.sourceDispatchProposalId !== undefined
-              ? { sourceDispatchProposalId: parsed.data.sourceDispatchProposalId }
-              : {}),
-            ...(parsed.data.mindDispatch !== undefined
-              ? { mindDispatch: parsed.data.mindDispatch }
-              : {}),
-            ...(parsed.data.runtimeMode !== undefined
-              ? { requestedRuntimeMode: parsed.data.runtimeMode }
-              : {}),
-            clientActionId,
-            isLocal: connection.isLocal,
-          };
-          guard.assertMindWriteAllowed(mindCheck);
-          const result = await this.sessions.receiveCrossMachineHandoff(
-            parsed.data,
-            clientActionId,
-          );
-          if (guard.isMindWriteRequest(mindCheck)) {
-            guard.recordMindWriteExecuted({
+          const sessions = this.sessions;
+          return (await this.executeMindGuardedWrite(
+            {
               method: "session.handoff.receive",
               action: "handoff_coding_session",
+              projectId: parsed.data.targetProjectId,
+              ...(parsed.data.origin !== undefined ? { origin: parsed.data.origin } : {}),
+              ...(parsed.data.sourceMindSessionId !== undefined
+                ? { sourceMindSessionId: parsed.data.sourceMindSessionId }
+                : {}),
+              ...(parsed.data.sourceDispatchProposalId !== undefined
+                ? { sourceDispatchProposalId: parsed.data.sourceDispatchProposalId }
+                : {}),
+              ...(parsed.data.mindDispatch !== undefined
+                ? { mindDispatch: parsed.data.mindDispatch }
+                : {}),
+              ...(parsed.data.runtimeMode !== undefined
+                ? { requestedRuntimeMode: parsed.data.runtimeMode }
+                : {}),
+              rawParams,
+              clientActionId,
+              isLocal: connection.isLocal,
+            },
+            () => sessions.receiveCrossMachineHandoff(parsed.data, clientActionId),
+            (result) => ({
               projectId: result.session.projectId,
               sessionId: result.session.sessionId,
               ...(result.session.sourceMindSessionId !== undefined
@@ -1895,13 +1907,11 @@ export class MachineDaemon {
                 ? { sourceDispatchProposalId: result.session.sourceDispatchProposalId }
                 : {}),
               requestedRuntimeMode: result.session.runtimeMode,
-              clientActionId,
               ...(parsed.data.mindDispatch?.approvedByDeviceId !== undefined
                 ? { deviceId: parsed.data.mindDispatch.approvedByDeviceId }
                 : {}),
-            });
-          }
-          return result as unknown as JsonObject;
+            }),
+          )) as unknown as JsonObject;
         }
 
         case "session.list": {
@@ -1962,36 +1972,35 @@ export class MachineDaemon {
               createKotoError("internal_error", "Session manager is not initialized", true),
             );
           }
-          const parsed = sessionPromptParamsSchema.safeParse(req.params ?? {});
+          const rawParams = (req.params ?? {}) as Record<string, unknown>;
+          const parsed = sessionPromptParamsSchema.safeParse(rawParams);
           if (!parsed.success) {
             throw new KotoTransportError(
               createKotoError("invalid_request", parsed.error.message, false),
             );
           }
           const targetSession = this.store.getSession(parsed.data.sessionId);
-          const guard = this.getDispatchGuard();
-          const mindCheck = {
-            method: "session.prompt",
-            action: "continue_coding_session",
-            ...(targetSession !== undefined ? { projectId: targetSession.projectId } : {}),
-            sessionId: parsed.data.sessionId,
-            ...(parsed.data.mindDispatch !== undefined
-              ? { mindDispatch: parsed.data.mindDispatch }
-              : {}),
-            ...(parsed.data.runtimeMode !== undefined
-              ? { requestedRuntimeMode: parsed.data.runtimeMode }
-              : targetSession !== undefined
-                ? { requestedRuntimeMode: targetSession.runtimeMode }
-                : {}),
-            clientActionId,
-            isLocal: connection.isLocal,
-          };
-          guard.assertMindWriteAllowed(mindCheck);
-          const result = await this.sessions.promptSession(parsed.data, clientActionId);
-          if (guard.isMindWriteRequest(mindCheck)) {
-            guard.recordMindWriteExecuted({
+          const sessions = this.sessions;
+          return (await this.executeMindGuardedWrite(
+            {
               method: "session.prompt",
               action: "continue_coding_session",
+              ...(targetSession !== undefined ? { projectId: targetSession.projectId } : {}),
+              sessionId: parsed.data.sessionId,
+              ...(parsed.data.mindDispatch !== undefined
+                ? { mindDispatch: parsed.data.mindDispatch }
+                : {}),
+              ...(parsed.data.runtimeMode !== undefined
+                ? { requestedRuntimeMode: parsed.data.runtimeMode }
+                : targetSession !== undefined
+                  ? { requestedRuntimeMode: targetSession.runtimeMode }
+                  : {}),
+              rawParams,
+              clientActionId,
+              isLocal: connection.isLocal,
+            },
+            () => sessions.promptSession(parsed.data, clientActionId),
+            (result) => ({
               ...(targetSession !== undefined ? { projectId: targetSession.projectId } : {}),
               sessionId: result.sessionId,
               ...(parsed.data.mindDispatch?.sourceMindSessionId !== undefined
@@ -2001,13 +2010,11 @@ export class MachineDaemon {
                 ? { sourceDispatchProposalId: parsed.data.mindDispatch.sourceDispatchProposalId }
                 : {}),
               requestedRuntimeMode: result.turn.runtimeMode,
-              clientActionId,
               ...(parsed.data.mindDispatch?.approvedByDeviceId !== undefined
                 ? { deviceId: parsed.data.mindDispatch.approvedByDeviceId }
                 : {}),
-            });
-          }
-          return result as unknown as JsonObject;
+            }),
+          )) as unknown as JsonObject;
         }
 
         case "session.cancel": {
@@ -2017,31 +2024,30 @@ export class MachineDaemon {
               createKotoError("internal_error", "Session manager is not initialized", true),
             );
           }
-          const parsed = sessionCancelParamsSchema.safeParse(req.params ?? {});
+          const rawParams = (req.params ?? {}) as Record<string, unknown>;
+          const parsed = sessionCancelParamsSchema.safeParse(rawParams);
           if (!parsed.success) {
             throw new KotoTransportError(
               createKotoError("invalid_request", parsed.error.message, false),
             );
           }
           const targetSession = this.store.getSession(parsed.data.sessionId);
-          const guard = this.getDispatchGuard();
-          const mindCheck = {
-            method: "session.cancel",
-            action: "interrupt_coding_session",
-            ...(targetSession !== undefined ? { projectId: targetSession.projectId } : {}),
-            sessionId: parsed.data.sessionId,
-            ...(parsed.data.mindDispatch !== undefined
-              ? { mindDispatch: parsed.data.mindDispatch }
-              : {}),
-            clientActionId,
-            isLocal: connection.isLocal,
-          };
-          guard.assertMindWriteAllowed(mindCheck);
-          const result = await this.sessions.cancelSession(parsed.data, clientActionId);
-          if (guard.isMindWriteRequest(mindCheck)) {
-            guard.recordMindWriteExecuted({
+          const sessions = this.sessions;
+          return (await this.executeMindGuardedWrite(
+            {
               method: "session.cancel",
               action: "interrupt_coding_session",
+              ...(targetSession !== undefined ? { projectId: targetSession.projectId } : {}),
+              sessionId: parsed.data.sessionId,
+              ...(parsed.data.mindDispatch !== undefined
+                ? { mindDispatch: parsed.data.mindDispatch }
+                : {}),
+              rawParams,
+              clientActionId,
+              isLocal: connection.isLocal,
+            },
+            () => sessions.cancelSession(parsed.data, clientActionId),
+            (result) => ({
               ...(targetSession !== undefined ? { projectId: targetSession.projectId } : {}),
               sessionId: result.sessionId,
               ...(parsed.data.mindDispatch?.sourceMindSessionId !== undefined
@@ -2050,13 +2056,11 @@ export class MachineDaemon {
               ...(parsed.data.mindDispatch?.sourceDispatchProposalId !== undefined
                 ? { sourceDispatchProposalId: parsed.data.mindDispatch.sourceDispatchProposalId }
                 : {}),
-              clientActionId,
               ...(parsed.data.mindDispatch?.approvedByDeviceId !== undefined
                 ? { deviceId: parsed.data.mindDispatch.approvedByDeviceId }
                 : {}),
-            });
-          }
-          return result as unknown as JsonObject;
+            }),
+          )) as unknown as JsonObject;
         }
 
         case "session.snapshot": {
@@ -2365,28 +2369,16 @@ export class MachineDaemon {
               createKotoError("invalid_request", parsed.error.message, false),
             );
           }
-          try {
-            return this.ptyManager.spawnPty(parsed.data, connection, mux) as unknown as JsonObject;
-          } catch (err) {
-            if (
-              !connection.isLocal &&
-              !this.config.allowRemoteTerminal &&
-              isKotoTransportError(err) &&
-              err.kotoError.code === "forbidden"
-            ) {
-              this.dispatchGuard?.recordRemotePtyDenied({
-                method: "pty.spawn",
-                adapterId: connection.adapterId,
-                ...(parsed.data.projectId !== undefined
-                  ? { projectId: parsed.data.projectId }
-                  : {}),
-                ...(parsed.data.sessionId !== undefined
-                  ? { sessionId: parsed.data.sessionId }
-                  : {}),
-              });
-            }
-            throw err;
-          }
+          const ptyManager = this.ptyManager;
+          return this.executePtyOperation(
+            connection,
+            {
+              method: "pty.spawn",
+              ...(parsed.data.projectId !== undefined ? { projectId: parsed.data.projectId } : {}),
+              ...(parsed.data.sessionId !== undefined ? { sessionId: parsed.data.sessionId } : {}),
+            },
+            () => ptyManager.spawnPty(parsed.data, connection, mux),
+          ) as unknown as JsonObject;
         }
 
         case "pty.resize": {
@@ -2401,23 +2393,12 @@ export class MachineDaemon {
               createKotoError("invalid_request", parsed.error.message, false),
             );
           }
-          try {
-            return this.ptyManager.resizePty(parsed.data, connection) as unknown as JsonObject;
-          } catch (err) {
-            if (
-              !connection.isLocal &&
-              !this.config.allowRemoteTerminal &&
-              isKotoTransportError(err) &&
-              err.kotoError.code === "forbidden"
-            ) {
-              this.dispatchGuard?.recordRemotePtyDenied({
-                method: "pty.resize",
-                adapterId: connection.adapterId,
-                ptyId: parsed.data.ptyId,
-              });
-            }
-            throw err;
-          }
+          const ptyManager = this.ptyManager;
+          return this.executePtyOperation(
+            connection,
+            { method: "pty.resize", ptyId: parsed.data.ptyId },
+            () => ptyManager.resizePty(parsed.data, connection),
+          ) as unknown as JsonObject;
         }
 
         case "pty.close": {
@@ -2432,23 +2413,12 @@ export class MachineDaemon {
               createKotoError("invalid_request", parsed.error.message, false),
             );
           }
-          try {
-            return this.ptyManager.closePty(parsed.data, connection) as unknown as JsonObject;
-          } catch (err) {
-            if (
-              !connection.isLocal &&
-              !this.config.allowRemoteTerminal &&
-              isKotoTransportError(err) &&
-              err.kotoError.code === "forbidden"
-            ) {
-              this.dispatchGuard?.recordRemotePtyDenied({
-                method: "pty.close",
-                adapterId: connection.adapterId,
-                ptyId: parsed.data.ptyId,
-              });
-            }
-            throw err;
-          }
+          const ptyManager = this.ptyManager;
+          return this.executePtyOperation(
+            connection,
+            { method: "pty.close", ptyId: parsed.data.ptyId },
+            () => ptyManager.closePty(parsed.data, connection),
+          ) as unknown as JsonObject;
         }
 
         default:
@@ -2465,6 +2435,65 @@ export class MachineDaemon {
             reason: err.reason,
           }),
         );
+      }
+      throw err;
+    }
+  }
+
+  private async executeMindGuardedWrite<TResult>(
+    check: MindWriteCheckInput,
+    executor: () => Promise<TResult>,
+    buildAudit: (result: TResult) => {
+      readonly projectId?: string;
+      readonly sessionId?: string;
+      readonly sourceMindSessionId?: string;
+      readonly sourceDispatchProposalId?: string;
+      readonly requestedRuntimeMode?: RuntimeMode;
+      readonly deviceId?: string;
+    },
+  ): Promise<TResult> {
+    const guard = this.getDispatchGuard();
+    guard.assertMindWriteAllowed(check);
+    const result = await executor();
+    if (guard.isMindWriteRequest(check)) {
+      const meta = buildAudit(result);
+      guard.recordMindWriteExecuted({
+        method: check.method,
+        action: check.action,
+        ...(check.clientActionId !== undefined ? { clientActionId: check.clientActionId } : {}),
+        ...meta,
+      });
+    }
+    return result;
+  }
+
+  private executePtyOperation<TResult>(
+    connection: TransportConnection,
+    meta: {
+      readonly method: string;
+      readonly ptyId?: string;
+      readonly projectId?: string;
+      readonly sessionId?: string;
+    },
+    operation: () => TResult,
+  ): TResult {
+    try {
+      return operation();
+    } catch (err) {
+      if (
+        !connection.isLocal &&
+        this.config !== null &&
+        !this.config.allowRemoteTerminal &&
+        isKotoTransportError(err) &&
+        err.kotoError.code === "forbidden"
+      ) {
+        this.dispatchGuard?.recordRemotePtyDenied({
+          method: meta.method,
+          adapterId: connection.adapterId,
+          ...(meta.ptyId !== undefined ? { ptyId: meta.ptyId } : {}),
+          ...(meta.projectId !== undefined ? { projectId: meta.projectId } : {}),
+          ...(meta.sessionId !== undefined ? { sessionId: meta.sessionId } : {}),
+        });
       }
       throw err;
     }

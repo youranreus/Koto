@@ -506,7 +506,6 @@ extension KotoStore {
             }
 
         case .dispatchProposalCreated,
-             .dispatchProposalUpdated,
              .dispatchProposalResolved,
              .dispatchProposalExpired:
             break

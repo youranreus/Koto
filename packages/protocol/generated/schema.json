@@ -542,7 +542,6 @@
       "$id": "#/$defs/DispatchEventType",
       "enum": [
         "dispatch.proposal.created",
-        "dispatch.proposal.updated",
         "dispatch.proposal.resolved",
         "dispatch.proposal.expired",
         "dispatch.policy.updated"
@@ -603,6 +602,9 @@
         },
         "approvedRuntimeMode": {
           "$ref": "#/$defs/RuntimeMode"
+        },
+        "autoStartTurn": {
+          "type": "boolean"
         },
         "createdAt": {
           "format": "date-time",
@@ -720,6 +722,10 @@
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991,
           "type": "integer"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
         },
         "updatedAt": {
           "format": "date-time",
@@ -1007,19 +1013,6 @@
         "cancelled"
       ],
       "type": "string"
-    },
-    "DispatchProposalUpdatedPayload": {
-      "$id": "#/$defs/DispatchProposalUpdatedPayload",
-      "additionalProperties": false,
-      "properties": {
-        "proposal": {
-          "$ref": "#/$defs/DispatchProposal"
-        }
-      },
-      "required": [
-        "proposal"
-      ],
-      "type": "object"
     },
     "DispatchProposalWorkspace": {
       "$id": "#/$defs/DispatchProposalWorkspace",
@@ -2289,7 +2282,6 @@
         "kanban.task.unblocked",
         "kanban.board.synced",
         "dispatch.proposal.created",
-        "dispatch.proposal.updated",
         "dispatch.proposal.resolved",
         "dispatch.proposal.expired",
         "dispatch.policy.updated"

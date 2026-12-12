@@ -31,6 +31,7 @@ import {
   sessionUserMessagePayloadSchema,
 } from "@koto/protocol";
 import { createKotoError, isKotoTransportError, KotoTransportError } from "@koto/transport";
+import type { HubAppendOnlyAuditLogger } from "./audit-logger.ts";
 import type { MachineProxyRouter } from "./machine-proxy.ts";
 import type { HubStore } from "./store.ts";
 
@@ -394,6 +395,7 @@ export function buildCrossMachineHandoffBrief(input: {
 export interface CrossMachineHandoffOrchestratorOptions {
   readonly store: HubStore;
   readonly proxyRouter: MachineProxyRouter;
+  readonly audit?: HubAppendOnlyAuditLogger;
   readonly now: () => number;
   readonly onSessionCreated: (session: CodingSession) => void;
 }
@@ -401,12 +403,16 @@ export interface CrossMachineHandoffOrchestratorOptions {
 export class CrossMachineHandoffOrchestrator {
   private readonly store: HubStore;
   private readonly proxyRouter: MachineProxyRouter;
+  private readonly audit?: HubAppendOnlyAuditLogger;
   private readonly now: () => number;
   private readonly onSessionCreated: (session: CodingSession) => void;
 
   constructor(options: CrossMachineHandoffOrchestratorOptions) {
     this.store = options.store;
     this.proxyRouter = options.proxyRouter;
+    if (options.audit !== undefined) {
+      this.audit = options.audit;
+    }
     this.now = options.now;
     this.onSessionCreated = options.onSessionCreated;
   }
@@ -571,7 +577,22 @@ export class CrossMachineHandoffOrchestrator {
 
     // Cross-Machine Handoff orchestration:
     // 1. Inspect source Machine workspace (live check when online; offline fallback when offline)
-    const inspection = await this.inspectSourceWorkspace(sourceSession, sourceMachine);
+    const isMindHandoff =
+      params.origin === "mind" ||
+      params.mindDispatch !== undefined ||
+      params.sourceMindSessionId !== undefined ||
+      params.sourceDispatchProposalId !== undefined;
+    const mindSessionId = params.mindDispatch?.sourceMindSessionId ?? params.sourceMindSessionId;
+    const inspection = await this.inspectSourceWorkspace(
+      sourceSession,
+      sourceMachine,
+      isMindHandoff
+        ? {
+            actor: "mind",
+            ...(mindSessionId !== undefined ? { sourceMindSessionId: mindSessionId } : {}),
+          }
+        : undefined,
+    );
 
     // 2. Gather recent normalized transcript from Hub persisted index (with online snapshot fallback if Hub index is empty)
     const indexedTranscript = this.store.getSessionTranscript(
@@ -737,6 +758,10 @@ export class CrossMachineHandoffOrchestrator {
   private async inspectSourceWorkspace(
     sourceSession: CodingSession,
     sourceMachine: MachineState,
+    mindAttribution?: {
+      readonly actor: "mind";
+      readonly sourceMindSessionId?: string;
+    },
   ): Promise<{
     readonly sourceMachineOnline: boolean;
     readonly workspaceVerified: boolean;
@@ -763,9 +788,28 @@ export class CrossMachineHandoffOrchestrator {
           params: {
             projectId: sourceSession.projectId,
             sessionId: sourceSession.sessionId,
+            ...(mindAttribution !== undefined ? { actor: mindAttribution.actor } : {}),
+            ...(mindAttribution?.sourceMindSessionId !== undefined
+              ? { sourceMindSessionId: mindAttribution.sourceMindSessionId }
+              : {}),
           },
         });
         const gitStatus = projectGitStatusResultSchema.parse(rawGitStatus);
+        if (mindAttribution !== undefined) {
+          this.audit?.append({
+            eventType: "source_read.allowed",
+            outcome: "allowed",
+            machineId: sourceMachine.machineId,
+            projectId: sourceSession.projectId,
+            sessionId: sourceSession.sessionId,
+            ...(mindAttribution.sourceMindSessionId !== undefined
+              ? { sourceMindSessionId: mindAttribution.sourceMindSessionId }
+              : {}),
+            actor: "mind",
+            method: "project.git.status",
+            nowMs: this.now(),
+          });
+        }
         const dirtySummary = formatGitStatusDirtySummary(gitStatus);
         const workspace: HandoffWorkspaceSummary = {
           cwd: gitStatus.cwd,
@@ -791,6 +835,26 @@ export class CrossMachineHandoffOrchestrator {
           workspace,
         };
       } catch (err) {
+        if (
+          mindAttribution !== undefined &&
+          isKotoTransportError(err) &&
+          err.kotoError.code === "forbidden"
+        ) {
+          this.audit?.append({
+            eventType: "source_read.denied",
+            outcome: "denied",
+            machineId: sourceMachine.machineId,
+            projectId: sourceSession.projectId,
+            sessionId: sourceSession.sessionId,
+            ...(mindAttribution.sourceMindSessionId !== undefined
+              ? { sourceMindSessionId: mindAttribution.sourceMindSessionId }
+              : {}),
+            actor: "mind",
+            method: "project.git.status",
+            reason: "machine_denied_source_read",
+            nowMs: this.now(),
+          });
+        }
         const isConnectivityError =
           isKotoTransportError(err) &&
           (err.kotoError.code === "machine_disconnected" || err.kotoError.code === "timeout");

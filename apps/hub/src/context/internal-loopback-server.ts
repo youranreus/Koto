@@ -11,7 +11,7 @@ import type { HubAppendOnlyAuditLogger } from "../audit-logger.ts";
 import type { DispatchEngine } from "../dispatch/dispatch-engine.ts";
 import type { MachineProxyRouter } from "../machine-proxy.ts";
 import type { HubStore } from "../store.ts";
-import { HubReadOnlyMcpServer } from "./mcp-server.ts";
+import { HubMcpServer } from "./mcp-server.ts";
 import { buildHubSituationSnapshot, type SituationTaskSummary } from "./situation.ts";
 
 export const INTERNAL_CONTEXT_SITUATION_PATH = "/internal/v1/context/situation";
@@ -90,7 +90,7 @@ async function readBoundedJsonBody(req: IncomingMessage, maxBytes: number): Prom
  * - Requires per-process random 256-bit Bearer token verified via `timingSafeEqual` (`401`).
  */
 export class HubInternalLoopbackServer {
-  readonly mcpServer: HubReadOnlyMcpServer;
+  readonly mcpServer: HubMcpServer;
 
   private readonly store: HubStore;
   private readonly dispatchEngine?: DispatchEngine;
@@ -113,7 +113,7 @@ export class HubInternalLoopbackServer {
     if (options.getTaskSummary !== undefined) {
       this.getTaskSummary = options.getTaskSummary;
     }
-    this.mcpServer = new HubReadOnlyMcpServer({
+    this.mcpServer = new HubMcpServer({
       store: options.store,
       proxyRouter: options.proxyRouter,
       ...(options.dispatchEngine !== undefined ? { dispatchEngine: options.dispatchEngine } : {}),

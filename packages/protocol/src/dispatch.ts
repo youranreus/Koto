@@ -74,7 +74,6 @@ export type MindDispatchOutcomeStatus = z.infer<typeof mindDispatchOutcomeStatus
 
 export const DISPATCH_EVENT_TYPES = [
   "dispatch.proposal.created",
-  "dispatch.proposal.updated",
   "dispatch.proposal.resolved",
   "dispatch.proposal.expired",
   "dispatch.policy.updated",
@@ -104,9 +103,11 @@ export const dispatchProposalSchema = z.object({
   targetProjectId: nonEmptyString,
   targetProjectName: nonEmptyString,
   targetSessionId: nonEmptyString.optional(),
+  turnId: nonEmptyString.optional(),
   sourceSessionId: nonEmptyString.optional(),
   sourceMachineId: nonEmptyString.optional(),
   targetHarnessId: harnessIdSchema.optional(),
+  autoStartTurn: z.boolean().optional(),
   title: nonEmptyString.optional(),
   prompt: z.string(),
   editedPrompt: z.string().optional(),
@@ -238,11 +239,6 @@ export const dispatchProposalCreatedPayloadSchema = z.object({
   proposal: dispatchProposalSchema,
 });
 export type DispatchProposalCreatedPayload = z.infer<typeof dispatchProposalCreatedPayloadSchema>;
-
-export const dispatchProposalUpdatedPayloadSchema = z.object({
-  proposal: dispatchProposalSchema,
-});
-export type DispatchProposalUpdatedPayload = z.infer<typeof dispatchProposalUpdatedPayloadSchema>;
 
 export const dispatchProposalResolvedPayloadSchema = z.object({
   proposal: dispatchProposalSchema,

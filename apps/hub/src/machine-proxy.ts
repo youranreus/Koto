@@ -269,7 +269,8 @@ export class MachineProxyRouter {
       (params.actor === "mind" ||
         params.origin === "mind" ||
         params.mindDispatch !== undefined ||
-        params.sourceMindSessionId !== undefined)
+        params.sourceMindSessionId !== undefined ||
+        params.sourceDispatchProposalId !== undefined)
     ) {
       this.onSecurityDenial?.({
         eventType: "runtime_request.proxy_denied",

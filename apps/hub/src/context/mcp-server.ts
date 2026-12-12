@@ -578,7 +578,7 @@ function makeToolError(error: {
   };
 }
 
-export class HubReadOnlyMcpServer {
+export class HubMcpServer {
   private readonly store: HubStore;
   private readonly proxyRouter: MachineProxyRouter;
   private readonly dispatchEngine?: DispatchEngine;

@@ -32,8 +32,11 @@ import {
   type Project,
   type ProjectPolicyUpdateParams,
   type ProjectPolicyUpdateResult,
+  type ProjectUpdateResult,
   projectGitStatusResultSchema,
   projectPolicyUpdateResultSchema,
+  projectUpdateParamsSchema,
+  projectUpdateResultSchema,
   type RuntimeMode,
   type SessionCreateWorktreeSpec,
   type SessionTurn,
@@ -627,6 +630,226 @@ export class DispatchEngine {
     });
   }
 
+  /**
+   * Policy-guarded, dual-side-audited Hub handler for `project.update` so clients
+   * cannot mutate `authorizationLevel` / `mindMaxRuntimeMode` / `maxRuntimeMode` /
+   * `allowMainWorkspaceDispatch` or pass protected keys (`localCeiling`, `allowRemoteTerminal`)
+   * without Hub validation and `policy.updated` / `policy.denied` audit entries.
+   */
+  async updateProjectViaHub(
+    rawParams: JsonObject | undefined,
+    deviceId: string,
+    clientActionId?: string,
+  ): Promise<ProjectUpdateResult> {
+    const nowMs = this.now();
+    const rawObj = (rawParams ?? {}) as Record<string, unknown>;
+    const { machineId, forwardedParams } = this.proxyRouter.resolveTargetMachineId(
+      this.store,
+      rawParams,
+    );
+    const machine = this.store.getMachine(machineId);
+    const rawProjectId =
+      typeof rawObj.projectId === "string" && rawObj.projectId.length > 0
+        ? rawObj.projectId
+        : undefined;
+
+    for (const key of ["localCeiling", "allowRemoteTerminal"]) {
+      if (Object.hasOwn(rawObj, key) && rawObj[key] !== undefined) {
+        this.audit.append({
+          eventType: "policy.denied",
+          outcome: "denied",
+          machineId,
+          ...(rawProjectId !== undefined ? { projectId: rawProjectId } : {}),
+          deviceId,
+          ...(clientActionId !== undefined ? { clientActionId } : {}),
+          method: "project.update",
+          ...(machine !== undefined ? { localCeiling: machine.localCeiling } : {}),
+          reason: `protected_field_${key}`,
+          details: { field: key },
+          nowMs,
+        });
+        throw new KotoTransportError(
+          createKotoError(
+            "forbidden",
+            `Protected config field "${key}" cannot be modified via project.update`,
+            false,
+            { field: key },
+          ),
+        );
+      }
+    }
+
+    const parsedParams = projectUpdateParamsSchema.safeParse(forwardedParams);
+    if (!parsedParams.success) {
+      throw new KotoTransportError(
+        createKotoError("invalid_request", parsedParams.error.message, false),
+      );
+    }
+
+    const params = parsedParams.data;
+    const hasPolicyMutation =
+      params.authorizationLevel !== undefined ||
+      params.maxRuntimeMode !== undefined ||
+      params.mindMaxRuntimeMode !== undefined ||
+      params.allowMainWorkspaceDispatch !== undefined;
+
+    if (hasPolicyMutation && machine !== undefined) {
+      const existingProject = this.store.getProject(params.projectId);
+      const machinePolicy = this.computeEffectivePolicy(machine);
+
+      if (
+        params.authorizationLevel !== undefined &&
+        !isAuthorizationLevelAtMost(
+          params.authorizationLevel,
+          machinePolicy.effectiveAuthorizationLevel,
+        )
+      ) {
+        this.audit.append({
+          eventType: "policy.denied",
+          outcome: "denied",
+          machineId,
+          projectId: params.projectId,
+          deviceId,
+          ...(clientActionId !== undefined ? { clientActionId } : {}),
+          method: "project.update",
+          localCeiling: machine.localCeiling,
+          effectiveAuthorizationLevel: machinePolicy.effectiveAuthorizationLevel,
+          reason: "project_exceeds_machine_authorization_ceiling",
+          details: {
+            requestedAuthorizationLevel: params.authorizationLevel,
+            machineEffectiveAuthorizationLevel: machinePolicy.effectiveAuthorizationLevel,
+          },
+          nowMs,
+        });
+        throw new KotoTransportError(
+          createKotoError(
+            "forbidden",
+            `Project authorizationLevel "${params.authorizationLevel}" cannot exceed machine ceiling "${machinePolicy.effectiveAuthorizationLevel}"`,
+            false,
+            {
+              requestedAuthorizationLevel: params.authorizationLevel,
+              machineEffectiveAuthorizationLevel: machinePolicy.effectiveAuthorizationLevel,
+            },
+          ),
+        );
+      }
+
+      if (
+        params.maxRuntimeMode !== undefined &&
+        !isRuntimeModeAtMost(params.maxRuntimeMode, machine.maxRuntimeMode)
+      ) {
+        this.audit.append({
+          eventType: "policy.denied",
+          outcome: "denied",
+          machineId,
+          projectId: params.projectId,
+          deviceId,
+          ...(clientActionId !== undefined ? { clientActionId } : {}),
+          method: "project.update",
+          localCeiling: machine.localCeiling,
+          requestedRuntimeMode: params.maxRuntimeMode,
+          reason: "project_exceeds_max_runtime_mode",
+          nowMs,
+        });
+        throw new KotoTransportError(
+          createKotoError(
+            "forbidden",
+            `Project maxRuntimeMode "${params.maxRuntimeMode}" cannot exceed machine maxRuntimeMode "${machine.maxRuntimeMode}"`,
+            false,
+          ),
+        );
+      }
+
+      const effectiveProjectMaxRuntime = minRuntimeMode(
+        machine.maxRuntimeMode,
+        params.maxRuntimeMode ?? existingProject?.maxRuntimeMode,
+      );
+      const hardMindCeiling = minRuntimeMode(
+        machinePolicy.effectiveMindMaxRuntimeMode,
+        effectiveProjectMaxRuntime,
+      );
+      if (
+        params.mindMaxRuntimeMode !== undefined &&
+        !isRuntimeModeAtMost(params.mindMaxRuntimeMode, hardMindCeiling)
+      ) {
+        this.audit.append({
+          eventType: "policy.denied",
+          outcome: "denied",
+          machineId,
+          projectId: params.projectId,
+          deviceId,
+          ...(clientActionId !== undefined ? { clientActionId } : {}),
+          method: "project.update",
+          localCeiling: machine.localCeiling,
+          requestedRuntimeMode: params.mindMaxRuntimeMode,
+          reason: "project_exceeds_mind_max_runtime_mode",
+          nowMs,
+        });
+        throw new KotoTransportError(
+          createKotoError(
+            "forbidden",
+            `Project mindMaxRuntimeMode "${params.mindMaxRuntimeMode}" cannot exceed ceiling "${hardMindCeiling}"`,
+            false,
+          ),
+        );
+      }
+    }
+
+    const rawResult = await this.proxyRouter.forwardRpc({
+      store: this.store,
+      machineId,
+      method: "project.update",
+      params: forwardedParams,
+      ...(clientActionId !== undefined ? { clientActionId } : {}),
+    });
+    const parsedResult = projectUpdateResultSchema.parse(rawResult);
+    this.store.upsertProject(parsedResult.project, nowMs);
+
+    if (hasPolicyMutation) {
+      const refreshedMachine = this.store.getMachine(machineId) ?? machine;
+      const effectivePolicy =
+        refreshedMachine !== undefined
+          ? this.computeEffectivePolicy(refreshedMachine, parsedResult.project)
+          : undefined;
+      if (effectivePolicy !== undefined) {
+        const policyEvent = this.store.appendEvent(
+          "dispatch.policy.updated",
+          {
+            machineId,
+            projectId: parsedResult.project.projectId,
+            localCeiling: effectivePolicy.localCeiling,
+            effectiveAuthorizationLevel: effectivePolicy.effectiveAuthorizationLevel,
+            effectiveMindMaxRuntimeMode: effectivePolicy.effectiveMindMaxRuntimeMode,
+            project: parsedResult.project as unknown as JsonObject,
+            updatedAt: new Date(nowMs).toISOString(),
+          },
+          { ...(clientActionId !== undefined ? { clientActionId } : {}), nowMs },
+        );
+        this.onBroadcastEvent(policyEvent);
+      }
+
+      this.audit.append({
+        eventType: "policy.updated",
+        outcome: "allowed",
+        machineId,
+        projectId: parsedResult.project.projectId,
+        deviceId,
+        ...(clientActionId !== undefined ? { clientActionId } : {}),
+        method: "project.update",
+        ...(effectivePolicy !== undefined
+          ? {
+              localCeiling: effectivePolicy.localCeiling,
+              effectiveAuthorizationLevel: effectivePolicy.effectiveAuthorizationLevel,
+              requestedRuntimeMode: effectivePolicy.effectiveMindMaxRuntimeMode,
+            }
+          : {}),
+        nowMs,
+      });
+    }
+
+    return parsedResult;
+  }
+
   // ---------------------------------------------------------------------------
   // 4 Managed Coding Session Write Primitives (called exclusively by Hub MCP)
   // ---------------------------------------------------------------------------
@@ -650,74 +873,35 @@ export class DispatchEngine {
     const workspace = await this.buildWorkspaceSummary({
       machine,
       project,
+      sourceMindSessionId: input.sourceMindSessionId,
       ...(input.worktreeId !== undefined ? { worktreeId: input.worktreeId } : {}),
       ...(input.createWorktree !== undefined ? { createWorktree: input.createWorktree } : {}),
       ...(input.useMainWorkspace !== undefined ? { useMainWorkspace: input.useMainWorkspace } : {}),
     });
 
-    if (policy.effectiveAuthorizationLevel === "approve-required") {
-      return this.createPendingProposal({
-        action: "create_coding_session",
-        sourceMindSessionId: input.sourceMindSessionId,
-        ...(input.sourceMindTurnId !== undefined
-          ? { sourceMindTurnId: input.sourceMindTurnId }
-          : {}),
-        machine,
-        project,
-        ...(input.harnessId !== undefined ? { targetHarnessId: input.harnessId } : {}),
-        ...(input.title !== undefined ? { title: input.title } : {}),
-        prompt: input.prompt,
-        workspace,
-        requestedRuntimeMode,
-        requestedInteractionMode,
-        mindMaxRuntimeMode: policy.effectiveMindMaxRuntimeMode,
-        ...(input.model !== undefined ? { model: input.model } : {}),
-        ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
-        reason: "approve_required_policy",
-      });
-    }
-
-    // auto-dispatch path
-    const mindDispatch: MindDispatchMetadata = {
-      actor: "mind",
-      mode: "auto_dispatch",
+    // ADR-0005 safety: auto-dispatch guardrails land in #53; until then both
+    // approve-required and auto-dispatch safely create an explicit Dispatch Proposal.
+    return this.createPendingProposal({
+      action: "create_coding_session",
       sourceMindSessionId: input.sourceMindSessionId,
-    };
-    const executed = await this.dispatchCreateSession({
-      machineId: machine.machineId,
-      projectId: project.projectId,
-      ...(input.harnessId !== undefined ? { harnessId: input.harnessId } : {}),
+      ...(input.sourceMindTurnId !== undefined ? { sourceMindTurnId: input.sourceMindTurnId } : {}),
+      machine,
+      project,
+      ...(input.harnessId !== undefined ? { targetHarnessId: input.harnessId } : {}),
       ...(input.title !== undefined ? { title: input.title } : {}),
       prompt: input.prompt,
-      runtimeMode: requestedRuntimeMode,
-      interactionMode: requestedInteractionMode,
+      workspace,
+      requestedRuntimeMode,
+      requestedInteractionMode,
+      mindMaxRuntimeMode: policy.effectiveMindMaxRuntimeMode,
+      effectiveAuthorizationLevel: policy.effectiveAuthorizationLevel,
       ...(input.model !== undefined ? { model: input.model } : {}),
       ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
-      workspace,
-      mindDispatch,
-      clientActionId: `mind-auto-${randomUUID()}`,
+      reason:
+        policy.effectiveAuthorizationLevel === "auto-dispatch"
+          ? "auto_dispatch_deferred_to_approval"
+          : "approve_required_policy",
     });
-
-    this.audit.append({
-      eventType: "dispatch.executed",
-      outcome: "allowed",
-      machineId: machine.machineId,
-      projectId: project.projectId,
-      sessionId: executed.session.sessionId,
-      sourceMindSessionId: input.sourceMindSessionId,
-      actor: "mind",
-      action: "create_coding_session",
-      requestedRuntimeMode,
-      effectiveAuthorizationLevel: policy.effectiveAuthorizationLevel,
-      localCeiling: policy.localCeiling,
-      nowMs: this.now(),
-    });
-
-    return {
-      status: "dispatched",
-      session: executed.session,
-      ...(executed.turn !== undefined ? { turn: executed.turn } : {}),
-    };
   }
 
   async requestContinueCodingSession(
@@ -743,67 +927,31 @@ export class DispatchEngine {
       machine,
       project,
       session,
+      sourceMindSessionId: input.sourceMindSessionId,
     });
 
-    if (policy.effectiveAuthorizationLevel === "approve-required") {
-      return this.createPendingProposal({
-        action: "continue_coding_session",
-        sourceMindSessionId: input.sourceMindSessionId,
-        ...(input.sourceMindTurnId !== undefined
-          ? { sourceMindTurnId: input.sourceMindTurnId }
-          : {}),
-        machine,
-        project,
-        targetSessionId: session.sessionId,
-        targetHarnessId: session.harnessId,
-        title: session.title,
-        prompt: input.prompt,
-        workspace,
-        requestedRuntimeMode,
-        requestedInteractionMode,
-        mindMaxRuntimeMode: policy.effectiveMindMaxRuntimeMode,
-        ...(input.model !== undefined ? { model: input.model } : {}),
-        ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
-        reason: "approve_required_policy",
-      });
-    }
-
-    const mindDispatch: MindDispatchMetadata = {
-      actor: "mind",
-      mode: "auto_dispatch",
+    return this.createPendingProposal({
+      action: "continue_coding_session",
       sourceMindSessionId: input.sourceMindSessionId,
-    };
-    const executed = await this.dispatchContinueSession({
-      machineId: machine.machineId,
-      sessionId: session.sessionId,
+      ...(input.sourceMindTurnId !== undefined ? { sourceMindTurnId: input.sourceMindTurnId } : {}),
+      machine,
+      project,
+      targetSessionId: session.sessionId,
+      targetHarnessId: session.harnessId,
+      title: session.title,
       prompt: input.prompt,
-      runtimeMode: requestedRuntimeMode,
-      interactionMode: requestedInteractionMode,
+      workspace,
+      requestedRuntimeMode,
+      requestedInteractionMode,
+      mindMaxRuntimeMode: policy.effectiveMindMaxRuntimeMode,
+      effectiveAuthorizationLevel: policy.effectiveAuthorizationLevel,
       ...(input.model !== undefined ? { model: input.model } : {}),
       ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
-      mindDispatch,
-      clientActionId: `mind-auto-${randomUUID()}`,
+      reason:
+        policy.effectiveAuthorizationLevel === "auto-dispatch"
+          ? "auto_dispatch_deferred_to_approval"
+          : "approve_required_policy",
     });
-
-    this.audit.append({
-      eventType: "dispatch.executed",
-      outcome: "allowed",
-      machineId: machine.machineId,
-      projectId: project.projectId,
-      sessionId: session.sessionId,
-      sourceMindSessionId: input.sourceMindSessionId,
-      actor: "mind",
-      action: "continue_coding_session",
-      requestedRuntimeMode,
-      effectiveAuthorizationLevel: policy.effectiveAuthorizationLevel,
-      localCeiling: policy.localCeiling,
-      nowMs: this.now(),
-    });
-
-    return {
-      status: "dispatched",
-      turn: executed.turn,
-    };
   }
 
   async requestHandoffCodingSession(
@@ -828,88 +976,36 @@ export class DispatchEngine {
     const workspace = await this.buildWorkspaceSummary({
       machine: targetMachine,
       project: targetProject,
+      sourceMindSessionId: input.sourceMindSessionId,
       ...(input.worktreeId !== undefined ? { worktreeId: input.worktreeId } : {}),
       ...(input.createWorktree !== undefined ? { createWorktree: input.createWorktree } : {}),
       ...(input.useMainWorkspace !== undefined ? { useMainWorkspace: input.useMainWorkspace } : {}),
     });
 
-    if (policy.effectiveAuthorizationLevel === "approve-required") {
-      return this.createPendingProposal({
-        action: "handoff_coding_session",
-        sourceMindSessionId: input.sourceMindSessionId,
-        ...(input.sourceMindTurnId !== undefined
-          ? { sourceMindTurnId: input.sourceMindTurnId }
-          : {}),
-        machine: targetMachine,
-        project: targetProject,
-        sourceSessionId: sourceSession.sessionId,
-        sourceMachineId: sourceSession.machineId,
-        targetHarnessId: input.targetHarnessId,
-        ...(input.title !== undefined ? { title: input.title } : {}),
-        prompt: promptNote,
-        workspace,
-        requestedRuntimeMode,
-        requestedInteractionMode,
-        mindMaxRuntimeMode: policy.effectiveMindMaxRuntimeMode,
-        ...(input.model !== undefined ? { model: input.model } : {}),
-        ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
-        reason: "approve_required_policy",
-      });
-    }
-
-    const mindDispatch: MindDispatchMetadata = {
-      actor: "mind",
-      mode: "auto_dispatch",
-      sourceMindSessionId: input.sourceMindSessionId,
-    };
-    const executed = await this.handoffOrchestrator.execute(
-      {
-        sourceSessionId: sourceSession.sessionId,
-        sourceMachineId: sourceSession.machineId,
-        targetMachineId: targetMachine.machineId,
-        targetProjectId: targetProject.projectId,
-        targetHarnessId: input.targetHarnessId,
-        ...(input.title !== undefined ? { title: input.title } : {}),
-        runtimeMode: requestedRuntimeMode,
-        interactionMode: requestedInteractionMode,
-        ...(input.model !== undefined ? { model: input.model } : {}),
-        ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
-        origin: "mind",
-        sourceMindSessionId: input.sourceMindSessionId,
-        mindDispatch,
-        ...(workspace.worktreeId !== undefined ? { worktreeId: workspace.worktreeId } : {}),
-        ...(workspace.createWorktree !== undefined
-          ? { createWorktree: workspace.createWorktree }
-          : {}),
-        ...(workspace.useMainWorkspace !== undefined
-          ? { useMainWorkspace: workspace.useMainWorkspace }
-          : {}),
-        ...(promptNote.length > 0 ? { note: promptNote } : {}),
-        ...(input.autoStartTurn !== undefined ? { autoStartTurn: input.autoStartTurn } : {}),
-      },
-      `mind-auto-${randomUUID()}`,
-    );
-
-    this.audit.append({
-      eventType: "dispatch.executed",
-      outcome: "allowed",
-      machineId: targetMachine.machineId,
-      projectId: targetProject.projectId,
-      sessionId: executed.session.sessionId,
-      sourceMindSessionId: input.sourceMindSessionId,
-      actor: "mind",
+    return this.createPendingProposal({
       action: "handoff_coding_session",
+      sourceMindSessionId: input.sourceMindSessionId,
+      ...(input.sourceMindTurnId !== undefined ? { sourceMindTurnId: input.sourceMindTurnId } : {}),
+      machine: targetMachine,
+      project: targetProject,
+      sourceSessionId: sourceSession.sessionId,
+      sourceMachineId: sourceSession.machineId,
+      targetHarnessId: input.targetHarnessId,
+      ...(input.autoStartTurn !== undefined ? { autoStartTurn: input.autoStartTurn } : {}),
+      ...(input.title !== undefined ? { title: input.title } : {}),
+      prompt: promptNote,
+      workspace,
       requestedRuntimeMode,
+      requestedInteractionMode,
+      mindMaxRuntimeMode: policy.effectiveMindMaxRuntimeMode,
       effectiveAuthorizationLevel: policy.effectiveAuthorizationLevel,
-      localCeiling: policy.localCeiling,
-      nowMs: this.now(),
+      ...(input.model !== undefined ? { model: input.model } : {}),
+      ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
+      reason:
+        policy.effectiveAuthorizationLevel === "auto-dispatch"
+          ? "auto_dispatch_deferred_to_approval"
+          : "approve_required_policy",
     });
-
-    return {
-      status: "dispatched",
-      session: executed.session,
-      ...(executed.turn !== undefined ? { turn: executed.turn } : {}),
-    };
   }
 
   async requestInterruptCodingSession(
@@ -930,63 +1026,30 @@ export class DispatchEngine {
       machine,
       project,
       session,
+      sourceMindSessionId: input.sourceMindSessionId,
     });
 
-    if (policy.effectiveAuthorizationLevel === "approve-required") {
-      return this.createPendingProposal({
-        action: "interrupt_coding_session",
-        sourceMindSessionId: input.sourceMindSessionId,
-        ...(input.sourceMindTurnId !== undefined
-          ? { sourceMindTurnId: input.sourceMindTurnId }
-          : {}),
-        machine,
-        project,
-        targetSessionId: session.sessionId,
-        targetHarnessId: session.harnessId,
-        title: session.title,
-        prompt: input.reason?.trim() || `Interrupt active turn on "${session.title}"`,
-        workspace,
-        requestedRuntimeMode: minRuntimeMode(
-          session.runtimeMode,
-          policy.effectiveMindMaxRuntimeMode,
-        ),
-        requestedInteractionMode: session.interactionMode,
-        mindMaxRuntimeMode: policy.effectiveMindMaxRuntimeMode,
-        reason: "approve_required_policy",
-      });
-    }
-
-    const mindDispatch: MindDispatchMetadata = {
-      actor: "mind",
-      mode: "auto_dispatch",
-      sourceMindSessionId: input.sourceMindSessionId,
-    };
-    const executed = await this.dispatchInterruptSession({
-      machineId: machine.machineId,
-      sessionId: session.sessionId,
-      ...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
-      mindDispatch,
-      clientActionId: `mind-auto-${randomUUID()}`,
-    });
-
-    this.audit.append({
-      eventType: "dispatch.executed",
-      outcome: "allowed",
-      machineId: machine.machineId,
-      projectId: project.projectId,
-      sessionId: session.sessionId,
-      sourceMindSessionId: input.sourceMindSessionId,
-      actor: "mind",
+    return this.createPendingProposal({
       action: "interrupt_coding_session",
+      sourceMindSessionId: input.sourceMindSessionId,
+      ...(input.sourceMindTurnId !== undefined ? { sourceMindTurnId: input.sourceMindTurnId } : {}),
+      machine,
+      project,
+      targetSessionId: session.sessionId,
+      ...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
+      targetHarnessId: session.harnessId,
+      title: session.title,
+      prompt: input.reason?.trim() || `Interrupt active turn on "${session.title}"`,
+      workspace,
+      requestedRuntimeMode: minRuntimeMode(session.runtimeMode, policy.effectiveMindMaxRuntimeMode),
+      requestedInteractionMode: session.interactionMode,
+      mindMaxRuntimeMode: policy.effectiveMindMaxRuntimeMode,
       effectiveAuthorizationLevel: policy.effectiveAuthorizationLevel,
-      localCeiling: policy.localCeiling,
-      nowMs: this.now(),
+      reason:
+        policy.effectiveAuthorizationLevel === "auto-dispatch"
+          ? "auto_dispatch_deferred_to_approval"
+          : "approve_required_policy",
     });
-
-    return {
-      status: "dispatched",
-      cancelled: executed.cancelled,
-    };
   }
 
   // ---------------------------------------------------------------------------
@@ -1230,6 +1293,27 @@ export class DispatchEngine {
       });
     }
 
+    // CAS won with decision === "approve": immediately audit dispatch.proposal.approved!
+    // Once CAS commits status = "approved", it is terminal and MUST NEVER flip back to "rejected".
+    this.audit.append({
+      eventType: "dispatch.proposal.approved",
+      outcome: "approved",
+      machineId: claim.proposal.targetMachineId,
+      projectId: claim.proposal.targetProjectId,
+      ...(claim.proposal.targetSessionId !== undefined
+        ? { sessionId: claim.proposal.targetSessionId }
+        : {}),
+      proposalId: claim.proposal.proposalId,
+      sourceMindSessionId: claim.proposal.sourceMindSessionId,
+      actor: "mind",
+      deviceId,
+      clientActionId,
+      action: claim.proposal.action,
+      requestedRuntimeMode: approvedRuntimeMode,
+      ...(machine !== undefined ? { localCeiling: machine.localCeiling } : {}),
+      nowMs,
+    });
+
     // Winner executes dispatch to the live target Machine!
     const approvedAt = claim.proposal.resolvedAt ?? new Date(nowMs).toISOString();
     const mindDispatch: MindDispatchMetadata = {
@@ -1344,6 +1428,9 @@ export class DispatchEngine {
                 ? { useMainWorkspace: claim.proposal.workspace.useMainWorkspace }
                 : {}),
               ...(editedPrompt.length > 0 ? { note: editedPrompt } : {}),
+              ...(claim.proposal.autoStartTurn !== undefined
+                ? { autoStartTurn: claim.proposal.autoStartTurn }
+                : {}),
             },
             `dispatch-exec-${claim.proposal.proposalId}`,
           );
@@ -1365,6 +1452,7 @@ export class DispatchEngine {
           const interrupted = await this.dispatchInterruptSession({
             machineId: claim.proposal.targetMachineId,
             sessionId: claim.proposal.targetSessionId,
+            ...(claim.proposal.turnId !== undefined ? { turnId: claim.proposal.turnId } : {}),
             mindDispatch,
             clientActionId: `dispatch-exec-${claim.proposal.proposalId}`,
           });
@@ -1413,23 +1501,32 @@ export class DispatchEngine {
         hubSeq: finalized.event.seq,
       });
     } catch (err) {
-      const reason = isKotoTransportError(err)
-        ? `dispatch_failed_${err.kotoError.code}`
-        : "dispatch_failed_internal";
+      const errorCode = isKotoTransportError(err) ? err.kotoError.code : "internal_error";
+      const errorMessage = isKotoTransportError(err)
+        ? err.kotoError.message
+        : err instanceof Error
+          ? err.message
+          : String(err);
+      const reason = `dispatch_failed_${errorCode}`;
+      // NEVER flip status from "approved" back to "rejected": CAS already committed "approved"
+      // and concurrent callers may have observed already_resolved(currentStatus="approved").
       const failedFinalized = this.store.finalizeDispatchProposal(
         {
           ...claim.proposal,
-          status: "rejected",
+          status: "approved",
           resolutionReason: reason,
         },
         { clientActionId, nowMs: this.now() },
       );
       this.onBroadcastEvent(failedFinalized.event);
       this.audit.append({
-        eventType: "dispatch.denied",
+        eventType: "dispatch.executed",
         outcome: "failed",
         machineId: claim.proposal.targetMachineId,
         projectId: claim.proposal.targetProjectId,
+        ...(claim.proposal.targetSessionId !== undefined
+          ? { sessionId: claim.proposal.targetSessionId }
+          : {}),
         proposalId: claim.proposal.proposalId,
         sourceMindSessionId: claim.proposal.sourceMindSessionId,
         actor: "mind",
@@ -1438,6 +1535,10 @@ export class DispatchEngine {
         action: claim.proposal.action,
         requestedRuntimeMode: approvedRuntimeMode,
         reason,
+        details: {
+          errorCode,
+          errorMessage,
+        },
         nowMs: this.now(),
       });
       throw err;
@@ -1620,6 +1721,7 @@ export class DispatchEngine {
     readonly machine: MachineState;
     readonly project: Project;
     readonly session?: CodingSession;
+    readonly sourceMindSessionId: string;
     readonly worktreeId?: string;
     readonly createWorktree?: SessionCreateWorktreeSpec;
     readonly useMainWorkspace?: boolean;
@@ -1636,15 +1738,42 @@ export class DispatchEngine {
         params: {
           projectId: input.project.projectId,
           ...(input.session !== undefined ? { sessionId: input.session.sessionId } : {}),
+          actor: "mind",
+          sourceMindSessionId: input.sourceMindSessionId,
         },
       });
       const git = projectGitStatusResultSchema.parse(rawGit);
+      this.audit.append({
+        eventType: "source_read.allowed",
+        outcome: "allowed",
+        machineId: input.machine.machineId,
+        projectId: input.project.projectId,
+        ...(input.session !== undefined ? { sessionId: input.session.sessionId } : {}),
+        sourceMindSessionId: input.sourceMindSessionId,
+        actor: "mind",
+        method: "project.git.status",
+        nowMs: this.now(),
+      });
       if (git.branch !== undefined) {
         branch = git.branch;
       }
       dirty = git.dirty;
       changedFilesCount = git.entries.length;
-    } catch {
+    } catch (err) {
+      if (isKotoTransportError(err) && err.kotoError.code === "forbidden") {
+        this.audit.append({
+          eventType: "source_read.denied",
+          outcome: "denied",
+          machineId: input.machine.machineId,
+          projectId: input.project.projectId,
+          ...(input.session !== undefined ? { sessionId: input.session.sessionId } : {}),
+          sourceMindSessionId: input.sourceMindSessionId,
+          actor: "mind",
+          method: "project.git.status",
+          reason: "machine_denied_source_read",
+          nowMs: this.now(),
+        });
+      }
       // Best-effort live git inspection; fallback to indexed metadata
       if (input.session !== undefined) {
         const diff = this.store.getSessionDiffSummary({
@@ -1685,15 +1814,18 @@ export class DispatchEngine {
     readonly machine: MachineState;
     readonly project: Project;
     readonly targetSessionId?: string;
+    readonly turnId?: string;
     readonly sourceSessionId?: string;
     readonly sourceMachineId?: string;
     readonly targetHarnessId?: HarnessId;
+    readonly autoStartTurn?: boolean;
     readonly title?: string;
     readonly prompt: string;
     readonly workspace: DispatchProposalWorkspace;
     readonly requestedRuntimeMode: RuntimeMode;
     readonly requestedInteractionMode: InteractionMode;
     readonly mindMaxRuntimeMode: RuntimeMode;
+    readonly effectiveAuthorizationLevel: AuthorizationLevel;
     readonly model?: string;
     readonly thinkingLevel?: string;
     readonly reason: string;
@@ -1715,9 +1847,11 @@ export class DispatchEngine {
       targetProjectId: input.project.projectId,
       targetProjectName: input.project.name,
       ...(input.targetSessionId !== undefined ? { targetSessionId: input.targetSessionId } : {}),
+      ...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
       ...(input.sourceSessionId !== undefined ? { sourceSessionId: input.sourceSessionId } : {}),
       ...(input.sourceMachineId !== undefined ? { sourceMachineId: input.sourceMachineId } : {}),
       ...(input.targetHarnessId !== undefined ? { targetHarnessId: input.targetHarnessId } : {}),
+      ...(input.autoStartTurn !== undefined ? { autoStartTurn: input.autoStartTurn } : {}),
       ...(input.title !== undefined ? { title: input.title } : {}),
       prompt: input.prompt,
       workspace: input.workspace,
@@ -1747,7 +1881,7 @@ export class DispatchEngine {
       actor: "mind",
       action: proposal.action,
       requestedRuntimeMode: proposal.requestedRuntimeMode,
-      effectiveAuthorizationLevel: "approve-required",
+      effectiveAuthorizationLevel: input.effectiveAuthorizationLevel,
       localCeiling: input.machine.localCeiling,
       reason: input.reason,
       nowMs,

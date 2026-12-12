@@ -44,7 +44,6 @@ import {
   dispatchProposalRespondResultSchema,
   dispatchProposalSchema,
   dispatchProposalStatusSchema,
-  dispatchProposalUpdatedPayloadSchema,
   dispatchProposalWorkspaceSchema,
   dispatchWorkspaceTargetSchema,
   machinePolicyUpdateParamsSchema,
@@ -737,7 +736,6 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(projectPolicyUpdateParamsSchema, { id: "ProjectPolicyUpdateParams" });
   registry.add(projectPolicyUpdateResultSchema, { id: "ProjectPolicyUpdateResult" });
   registry.add(dispatchProposalCreatedPayloadSchema, { id: "DispatchProposalCreatedPayload" });
-  registry.add(dispatchProposalUpdatedPayloadSchema, { id: "DispatchProposalUpdatedPayload" });
   registry.add(dispatchProposalResolvedPayloadSchema, { id: "DispatchProposalResolvedPayload" });
   registry.add(dispatchProposalExpiredPayloadSchema, { id: "DispatchProposalExpiredPayload" });
   registry.add(dispatchPolicyUpdatedPayloadSchema, { id: "DispatchPolicyUpdatedPayload" });

@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import {
   appendFileSync,
   chmodSync,
@@ -9,18 +8,22 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import {
+  AUDIT_GENESIS_HASH,
   type AuditEventType,
   type AuditLogEntry,
   type AuditOutcome,
   type AuditSide,
   type AuthorizationLevel,
   auditLogEntrySchema,
+  computeAuditEntryHash,
   type JsonObject,
   type RpcActorKind,
   type RuntimeMode,
+  sha256HexUtf8,
+  stableJsonForHash,
 } from "@koto/protocol";
 
-export const AUDIT_GENESIS_HASH = "0".repeat(64);
+export { AUDIT_GENESIS_HASH, computeAuditEntryHash, stableJsonForHash };
 
 export interface HubAuditAppendInput {
   readonly eventType: AuditEventType;
@@ -47,26 +50,6 @@ export interface AppendOnlyAuditLoggerOptions {
   readonly auditDir: string;
   readonly side: AuditSide;
   readonly now?: () => number;
-}
-
-function stableJsonForHash(value: unknown): string {
-  const sort = (input: unknown): unknown => {
-    if (Array.isArray(input)) {
-      return input.map(sort);
-    }
-    if (input !== null && typeof input === "object") {
-      const entries = Object.entries(input as Record<string, unknown>)
-        .filter(([, v]) => v !== undefined)
-        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-      return Object.fromEntries(entries.map(([k, v]) => [k, sort(v)]));
-    }
-    return input;
-  };
-  return JSON.stringify(sort(value));
-}
-
-export function computeAuditEntryHash(entryWithoutHash: Omit<AuditLogEntry, "entryHash">): string {
-  return createHash("sha256").update(stableJsonForHash(entryWithoutHash), "utf8").digest("hex");
 }
 
 export function verifyAuditLogFile(filePath: string): {
@@ -269,7 +252,7 @@ export class HubAppendOnlyAuditLogger {
       this.activePrevHash = parsed.entryHash;
     } catch {
       this.activeSeq = lines.length;
-      this.activePrevHash = createHash("sha256").update(lastLine, "utf8").digest("hex");
+      this.activePrevHash = sha256HexUtf8(lastLine);
     }
   }
 }

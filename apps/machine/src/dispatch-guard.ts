@@ -7,6 +7,7 @@ import {
   minAuthorizationLevel,
   minRuntimeMode,
   type Project,
+  type RpcActorKind,
   type RuntimeMode,
   type SessionOrigin,
 } from "@koto/protocol";
@@ -14,6 +15,61 @@ import { createKotoError, KotoTransportError } from "@koto/transport";
 import type { AppendOnlyAuditLogger } from "./audit-logger.ts";
 import type { MachineConfig } from "./config.ts";
 import type { MachineStore } from "./store.ts";
+
+/**
+ * Maximum acceptable age of an `approvedAt` timestamp on an `approved_proposal` dispatch
+ * (15m Dispatch Proposal TTL + 5m clock skew allowance).
+ */
+export const DISPATCH_APPROVAL_MAX_AGE_MS = 20 * 60 * 1000;
+
+/**
+ * Maximum acceptable future clock skew for an `approvedAt` timestamp (5 minutes).
+ */
+export const DISPATCH_APPROVAL_MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
+
+/**
+ * Canonical detection of ANY Mind-attributed field on raw RPC parameters so that
+ * write, RuntimeRequest, and online-read guards never miss a Mind-originated call
+ * even before/after Zod strips unknown properties (ADR-0005).
+ */
+export function hasMindAttribution(raw: Record<string, unknown> | undefined): boolean {
+  if (raw === undefined) {
+    return false;
+  }
+  return (
+    raw.actor === "mind" ||
+    raw.origin === "mind" ||
+    raw.mindDispatch !== undefined ||
+    raw.sourceMindSessionId !== undefined ||
+    raw.sourceDispatchProposalId !== undefined
+  );
+}
+
+function extractRawStringField(
+  raw: Record<string, unknown> | undefined,
+  key: string,
+): string | undefined {
+  if (raw === undefined) {
+    return undefined;
+  }
+  const value = raw[key];
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function extractRawMindDispatchField(
+  raw: Record<string, unknown> | undefined,
+  key: string,
+): string | undefined {
+  if (raw === undefined) {
+    return undefined;
+  }
+  const md = raw.mindDispatch;
+  if (typeof md !== "object" || md === null || Array.isArray(md)) {
+    return undefined;
+  }
+  const value = (md as Record<string, unknown>)[key];
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
 
 export interface EffectiveMachinePolicy {
   readonly localCeiling: AuthorizationLevel;
@@ -36,10 +92,12 @@ export interface MindWriteCheckInput {
   readonly action: string;
   readonly projectId?: string;
   readonly sessionId?: string;
+  readonly actor?: RpcActorKind;
   readonly origin?: SessionOrigin;
   readonly sourceMindSessionId?: string;
   readonly sourceDispatchProposalId?: string;
   readonly mindDispatch?: MindDispatchMetadata;
+  readonly rawParams?: Record<string, unknown>;
   readonly requestedRuntimeMode?: RuntimeMode;
   readonly clientActionId?: string;
   readonly isLocal: boolean;
@@ -50,6 +108,7 @@ export interface MachineDispatchGuardOptions {
   readonly getConfig: () => MachineConfig;
   readonly getStore: () => MachineStore;
   readonly audit: AppendOnlyAuditLogger;
+  readonly now?: () => number;
 }
 
 /**
@@ -62,12 +121,14 @@ export class MachineDispatchGuard {
   private readonly getConfig: () => MachineConfig;
   private readonly getStore: () => MachineStore;
   private readonly audit: AppendOnlyAuditLogger;
+  private readonly now: () => number;
 
   constructor(options: MachineDispatchGuardOptions) {
     this.getMachineId = options.getMachineId;
     this.getConfig = options.getConfig;
     this.getStore = options.getStore;
     this.audit = options.audit;
+    this.now = options.now ?? (() => Date.now());
   }
 
   getEffectiveMachinePolicy(): EffectiveMachinePolicy {
@@ -373,6 +434,8 @@ export class MachineDispatchGuard {
 
   isMindWriteRequest(input: MindWriteCheckInput): boolean {
     return (
+      hasMindAttribution(input.rawParams) ||
+      input.actor === "mind" ||
       input.mindDispatch !== undefined ||
       input.origin === "mind" ||
       input.sourceMindSessionId !== undefined ||
@@ -382,7 +445,8 @@ export class MachineDispatchGuard {
 
   /**
    * Independently verifies every inbound Mind cross-machine write request against
-   * this Machine's local `localCeiling`, `mindMaxRuntimeMode`, and Project tighten-only policy.
+   * this Machine's local `localCeiling`, `mindMaxRuntimeMode`, Project tighten-only policy,
+   * approval timestamp freshness, and SQLite-backed `sourceDispatchProposalId` replay protection.
    * Never trusts Hub claims when they violate local ceilings (ADR-0005).
    */
   assertMindWriteAllowed(input: MindWriteCheckInput): void {
@@ -390,6 +454,7 @@ export class MachineDispatchGuard {
       return;
     }
 
+    const nowMs = this.now();
     const machineId = this.getMachineId();
     const store = this.getStore();
     const project = input.projectId !== undefined ? store.getProject(input.projectId) : undefined;
@@ -399,9 +464,17 @@ export class MachineDispatchGuard {
         : this.getEffectiveMachinePolicy();
 
     const sourceMindSessionId =
-      input.mindDispatch?.sourceMindSessionId ?? input.sourceMindSessionId;
-    const proposalId =
-      input.mindDispatch?.sourceDispatchProposalId ?? input.sourceDispatchProposalId;
+      input.mindDispatch?.sourceMindSessionId ??
+      input.sourceMindSessionId ??
+      extractRawMindDispatchField(input.rawParams, "sourceMindSessionId") ??
+      extractRawStringField(input.rawParams, "sourceMindSessionId");
+    const topLevelProposalId =
+      input.sourceDispatchProposalId ??
+      extractRawStringField(input.rawParams, "sourceDispatchProposalId");
+    const dispatchProposalId =
+      input.mindDispatch?.sourceDispatchProposalId ??
+      extractRawMindDispatchField(input.rawParams, "sourceDispatchProposalId");
+    const proposalId = dispatchProposalId ?? topLevelProposalId;
 
     const deny = (reason: string, message: string, details?: JsonObject): never => {
       this.audit.append({
@@ -423,6 +496,7 @@ export class MachineDispatchGuard {
         localCeiling: policy.localCeiling,
         reason,
         ...(details !== undefined ? { details } : {}),
+        nowMs,
       });
       throw new KotoTransportError(
         createKotoError("forbidden", message, false, {
@@ -434,6 +508,21 @@ export class MachineDispatchGuard {
         }),
       );
     };
+
+    if (
+      dispatchProposalId !== undefined &&
+      topLevelProposalId !== undefined &&
+      dispatchProposalId !== topLevelProposalId
+    ) {
+      deny(
+        "mismatched_dispatch_proposal_id",
+        `Mind write "${input.action}" carries conflicting sourceDispatchProposalId values`,
+        {
+          dispatchProposalId,
+          topLevelProposalId,
+        },
+      );
+    }
 
     // 1. Hard localCeiling / effective authorization level check
     if (
@@ -447,8 +536,8 @@ export class MachineDispatchGuard {
     }
 
     // 2. Under approve-required, reject any unapproved / auto_dispatch attempt
+    const dispatch = input.mindDispatch;
     if (policy.effectiveAuthorizationLevel === "approve-required") {
-      const dispatch = input.mindDispatch;
       if (dispatch === undefined) {
         deny(
           "missing_dispatch_approval",
@@ -477,6 +566,44 @@ export class MachineDispatchGuard {
       }
     }
 
+    // 2b. Validate approvedAt freshness on any approved_proposal attestation (reject malformed, stale > 20m, or far-future > 5m)
+    if (dispatch?.mode === "approved_proposal" || dispatch?.approvedAt !== undefined) {
+      const approvedAtRaw = dispatch.approvedAt;
+      const approvedAtMs =
+        typeof approvedAtRaw === "string" ? Date.parse(approvedAtRaw) : Number.NaN;
+      if (!Number.isFinite(approvedAtMs)) {
+        deny(
+          "malformed_dispatch_approval_timestamp",
+          `Approved Dispatch Proposal carries malformed approvedAt timestamp for "${input.action}"`,
+          ...(approvedAtRaw !== undefined ? [{ approvedAt: approvedAtRaw }] : []),
+        );
+      }
+      const ageMs = nowMs - approvedAtMs;
+      if (ageMs > DISPATCH_APPROVAL_MAX_AGE_MS) {
+        deny(
+          "stale_dispatch_approval_timestamp",
+          `Approved Dispatch Proposal timestamp is stale (${Math.round(ageMs / 1000)}s old, max ${DISPATCH_APPROVAL_MAX_AGE_MS / 1000}s) for "${input.action}"`,
+          {
+            approvedAt: approvedAtRaw ?? "",
+            ageMs,
+            maxAgeMs: DISPATCH_APPROVAL_MAX_AGE_MS,
+          },
+        );
+      }
+      const futureSkewMs = approvedAtMs - nowMs;
+      if (futureSkewMs > DISPATCH_APPROVAL_MAX_FUTURE_SKEW_MS) {
+        deny(
+          "future_dispatch_approval_timestamp",
+          `Approved Dispatch Proposal timestamp is too far in the future (${Math.round(futureSkewMs / 1000)}s ahead, max ${DISPATCH_APPROVAL_MAX_FUTURE_SKEW_MS / 1000}s) for "${input.action}"`,
+          {
+            approvedAt: approvedAtRaw ?? "",
+            futureSkewMs,
+            maxFutureSkewMs: DISPATCH_APPROVAL_MAX_FUTURE_SKEW_MS,
+          },
+        );
+      }
+    }
+
     // 3. Hard mindMaxRuntimeMode privilege escalation check
     if (
       input.requestedRuntimeMode !== undefined &&
@@ -490,6 +617,35 @@ export class MachineDispatchGuard {
           effectiveMindMaxRuntimeMode: policy.effectiveMindMaxRuntimeMode,
         },
       );
+    }
+
+    // 4. SQLite-backed replay protection for sourceDispatchProposalId (ADR-0005)
+    if (proposalId !== undefined) {
+      const claim = store.claimConsumedDispatchProposal({
+        proposalId,
+        clientActionId: input.clientActionId ?? "",
+        method: input.method,
+        ...(sourceMindSessionId !== undefined ? { sourceMindSessionId } : {}),
+        nowMs,
+      });
+      if (!claim.claimed) {
+        const isLegitimateIdempotentRetry =
+          input.clientActionId !== undefined &&
+          claim.existing.clientActionId === input.clientActionId &&
+          claim.existing.method === input.method &&
+          store.getCachedClientAction(input.clientActionId, input.method) !== null;
+        if (!isLegitimateIdempotentRetry) {
+          deny(
+            "replayed_dispatch_proposal_id",
+            `Dispatch Proposal "${proposalId}" was already consumed on this Machine and cannot be replayed for "${input.action}"`,
+            {
+              proposalId,
+              originalMethod: claim.existing.method,
+              consumedAt: claim.existing.consumedAt,
+            },
+          );
+        }
+      }
     }
   }
 
@@ -545,35 +701,26 @@ export class MachineDispatchGuard {
     rawParams: Record<string, unknown>,
     clientActionId?: string,
   ): void {
-    const isMind =
-      rawParams.actor === "mind" ||
-      rawParams.origin === "mind" ||
-      rawParams.mindDispatch !== undefined ||
-      rawParams.sourceMindSessionId !== undefined;
-
-    if (!isMind) {
+    if (!hasMindAttribution(rawParams)) {
       return;
     }
 
     const config = this.getConfig();
-    const sessionId = typeof rawParams.sessionId === "string" ? rawParams.sessionId : undefined;
-    const requestId = typeof rawParams.requestId === "string" ? rawParams.requestId : undefined;
-    const mindDispatch =
-      typeof rawParams.mindDispatch === "object" && rawParams.mindDispatch !== null
-        ? (rawParams.mindDispatch as Record<string, unknown>)
-        : undefined;
+    const sessionId = extractRawStringField(rawParams, "sessionId");
+    const requestId = extractRawStringField(rawParams, "requestId");
     const sourceMindSessionId =
-      typeof mindDispatch?.sourceMindSessionId === "string"
-        ? mindDispatch.sourceMindSessionId
-        : typeof rawParams.sourceMindSessionId === "string"
-          ? rawParams.sourceMindSessionId
-          : undefined;
+      extractRawMindDispatchField(rawParams, "sourceMindSessionId") ??
+      extractRawStringField(rawParams, "sourceMindSessionId");
+    const proposalId =
+      extractRawMindDispatchField(rawParams, "sourceDispatchProposalId") ??
+      extractRawStringField(rawParams, "sourceDispatchProposalId");
 
     this.audit.append({
       eventType: "runtime_request.proxy_denied",
       outcome: "denied",
       machineId: this.getMachineId(),
       ...(sessionId !== undefined ? { sessionId } : {}),
+      ...(proposalId !== undefined ? { proposalId } : {}),
       ...(sourceMindSessionId !== undefined ? { sourceMindSessionId } : {}),
       actor: "mind",
       ...(clientActionId !== undefined ? { clientActionId } : {}),
@@ -581,6 +728,7 @@ export class MachineDispatchGuard {
       localCeiling: config.localCeiling,
       reason: "mind_runtime_request_proxy_forbidden",
       ...(requestId !== undefined ? { details: { requestId } } : {}),
+      nowMs: this.now(),
     });
 
     throw new KotoTransportError(
@@ -603,6 +751,7 @@ export class MachineDispatchGuard {
     readonly path?: string;
     readonly actor?: "user" | "mind";
     readonly sourceMindSessionId?: string;
+    readonly rawParams?: Record<string, unknown>;
     readonly isLocal: boolean;
   }): void {
     const machineId = this.getMachineId();
@@ -613,7 +762,18 @@ export class MachineDispatchGuard {
         ? this.getEffectiveProjectPolicy(project)
         : this.getEffectiveMachinePolicy();
 
-    const isMindRead = input.actor === "mind" || input.sourceMindSessionId !== undefined;
+    const isMindRead =
+      input.actor === "mind" ||
+      input.sourceMindSessionId !== undefined ||
+      hasMindAttribution(input.rawParams);
+    const sourceMindSessionId =
+      input.sourceMindSessionId ??
+      extractRawMindDispatchField(input.rawParams, "sourceMindSessionId") ??
+      extractRawStringField(input.rawParams, "sourceMindSessionId");
+    const proposalId =
+      extractRawMindDispatchField(input.rawParams, "sourceDispatchProposalId") ??
+      extractRawStringField(input.rawParams, "sourceDispatchProposalId");
+
     if (isMindRead && policy.effectiveAuthorizationLevel === "context-only") {
       this.audit.append({
         eventType: "source_read.denied",
@@ -621,9 +781,8 @@ export class MachineDispatchGuard {
         machineId,
         projectId: input.projectId,
         ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
-        ...(input.sourceMindSessionId !== undefined
-          ? { sourceMindSessionId: input.sourceMindSessionId }
-          : {}),
+        ...(proposalId !== undefined ? { proposalId } : {}),
+        ...(sourceMindSessionId !== undefined ? { sourceMindSessionId } : {}),
         actor: "mind",
         method: input.method,
         effectiveAuthorizationLevel: policy.effectiveAuthorizationLevel,
@@ -633,6 +792,7 @@ export class MachineDispatchGuard {
           ...(input.path !== undefined ? { path: input.path } : {}),
           isLocal: input.isLocal,
         },
+        nowMs: this.now(),
       });
       throw new KotoTransportError(
         createKotoError(
@@ -656,6 +816,7 @@ export class MachineDispatchGuard {
     readonly path?: string;
     readonly actor?: "user" | "mind";
     readonly sourceMindSessionId?: string;
+    readonly rawParams?: Record<string, unknown>;
     readonly isLocal: boolean;
   }): void {
     const machineId = this.getMachineId();
@@ -666,16 +827,27 @@ export class MachineDispatchGuard {
         ? this.getEffectiveProjectPolicy(project)
         : this.getEffectiveMachinePolicy();
 
+    const isMindRead =
+      input.actor === "mind" ||
+      input.sourceMindSessionId !== undefined ||
+      hasMindAttribution(input.rawParams);
+    const sourceMindSessionId =
+      input.sourceMindSessionId ??
+      extractRawMindDispatchField(input.rawParams, "sourceMindSessionId") ??
+      extractRawStringField(input.rawParams, "sourceMindSessionId");
+    const proposalId =
+      extractRawMindDispatchField(input.rawParams, "sourceDispatchProposalId") ??
+      extractRawStringField(input.rawParams, "sourceDispatchProposalId");
+
     this.audit.append({
       eventType: "source_read.allowed",
       outcome: "allowed",
       machineId,
       projectId: input.projectId,
       ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
-      ...(input.sourceMindSessionId !== undefined
-        ? { sourceMindSessionId: input.sourceMindSessionId }
-        : {}),
-      actor: input.actor ?? (input.sourceMindSessionId !== undefined ? "mind" : "user"),
+      ...(proposalId !== undefined ? { proposalId } : {}),
+      ...(sourceMindSessionId !== undefined ? { sourceMindSessionId } : {}),
+      actor: isMindRead ? "mind" : (input.actor ?? "user"),
       method: input.method,
       effectiveAuthorizationLevel: policy.effectiveAuthorizationLevel,
       localCeiling: policy.localCeiling,
@@ -683,6 +855,7 @@ export class MachineDispatchGuard {
         ...(input.path !== undefined ? { path: input.path } : {}),
         isLocal: input.isLocal,
       },
+      nowMs: this.now(),
     });
   }
 

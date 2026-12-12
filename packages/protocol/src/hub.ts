@@ -83,7 +83,6 @@ export const HUB_EVENT_TYPES = [
   "kanban.task.unblocked",
   "kanban.board.synced",
   "dispatch.proposal.created",
-  "dispatch.proposal.updated",
   "dispatch.proposal.resolved",
   "dispatch.proposal.expired",
   "dispatch.policy.updated",
