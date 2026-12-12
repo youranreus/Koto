@@ -126,6 +126,151 @@
       ],
       "type": "object"
     },
+    "AuditEventType": {
+      "$id": "#/$defs/AuditEventType",
+      "enum": [
+        "dispatch.requested",
+        "dispatch.proposal.created",
+        "dispatch.proposal.approved",
+        "dispatch.proposal.rejected",
+        "dispatch.proposal.expired",
+        "dispatch.executed",
+        "dispatch.denied",
+        "policy.updated",
+        "policy.denied",
+        "source_read.allowed",
+        "source_read.denied",
+        "runtime_request.proxy_denied",
+        "remote_pty.denied"
+      ],
+      "type": "string"
+    },
+    "AuditLogEntry": {
+      "$id": "#/$defs/AuditLogEntry",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "actor": {
+          "$ref": "#/$defs/RpcActorKind"
+        },
+        "clientActionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "details": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "deviceId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "effectiveAuthorizationLevel": {
+          "$ref": "#/$defs/AuthorizationLevel"
+        },
+        "entryHash": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "eventType": {
+          "$ref": "#/$defs/AuditEventType"
+        },
+        "localCeiling": {
+          "$ref": "#/$defs/AuthorizationLevel"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "method": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/$defs/AuditOutcome"
+        },
+        "prevHash": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "proposalId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "reason": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "requestedRuntimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "seq": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "side": {
+          "$ref": "#/$defs/AuditSide"
+        },
+        "sourceMindSessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "timestamp": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "seq",
+        "side",
+        "eventType",
+        "outcome",
+        "timestamp",
+        "prevHash",
+        "entryHash"
+      ],
+      "type": "object"
+    },
+    "AuditOutcome": {
+      "$id": "#/$defs/AuditOutcome",
+      "enum": [
+        "allowed",
+        "pending_approval",
+        "approved",
+        "rejected",
+        "denied",
+        "expired",
+        "cancelled",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "AuditSide": {
+      "$id": "#/$defs/AuditSide",
+      "enum": [
+        "hub",
+        "machine"
+      ],
+      "type": "string"
+    },
     "AuthorizationLevel": {
       "$id": "#/$defs/AuthorizationLevel",
       "enum": [
@@ -227,6 +372,14 @@
           "maximum": 9007199254740991,
           "minimum": 0,
           "type": "integer"
+        },
+        "sourceDispatchProposalId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sourceMindSessionId": {
+          "minLength": 1,
+          "type": "string"
         },
         "status": {
           "$ref": "#/$defs/CodingSessionStatus"
@@ -374,6 +527,541 @@
       "enum": [
         "split",
         "unified"
+      ],
+      "type": "string"
+    },
+    "DispatchAuthorizationMode": {
+      "$id": "#/$defs/DispatchAuthorizationMode",
+      "enum": [
+        "approved_proposal",
+        "auto_dispatch"
+      ],
+      "type": "string"
+    },
+    "DispatchEventType": {
+      "$id": "#/$defs/DispatchEventType",
+      "enum": [
+        "dispatch.proposal.created",
+        "dispatch.proposal.updated",
+        "dispatch.proposal.resolved",
+        "dispatch.proposal.expired",
+        "dispatch.policy.updated"
+      ],
+      "type": "string"
+    },
+    "DispatchPolicyUpdatedPayload": {
+      "$id": "#/$defs/DispatchPolicyUpdatedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "effectiveAuthorizationLevel": {
+          "$ref": "#/$defs/AuthorizationLevel"
+        },
+        "effectiveMindMaxRuntimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "localCeiling": {
+          "$ref": "#/$defs/AuthorizationLevel"
+        },
+        "machine": {
+          "$ref": "#/$defs/MachineState"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "project": {
+          "$ref": "#/$defs/Project"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "machineId",
+        "localCeiling",
+        "effectiveAuthorizationLevel",
+        "effectiveMindMaxRuntimeMode",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "DispatchProposal": {
+      "$id": "#/$defs/DispatchProposal",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/DispatchProposalAction"
+        },
+        "approvedInteractionMode": {
+          "$ref": "#/$defs/InteractionMode"
+        },
+        "approvedRuntimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "createdAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "dispatchedSessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "dispatchedTurnId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "editedPrompt": {
+          "type": "string"
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "mindMaxRuntimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "model": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "proposalId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "reason": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "requestedInteractionMode": {
+          "$ref": "#/$defs/InteractionMode"
+        },
+        "requestedRuntimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "resolutionReason": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "resolvedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "resolvedByClientActionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "resolvedByDeviceId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sourceMachineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sourceMindSessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sourceMindTurnId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sourceSessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/DispatchProposalStatus"
+        },
+        "targetHarnessId": {
+          "$ref": "#/$defs/HarnessId"
+        },
+        "targetMachineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "targetMachineName": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "targetProjectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "targetProjectName": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "targetSessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "thinkingLevel": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "ttlSeconds": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "workspace": {
+          "$ref": "#/$defs/DispatchProposalWorkspace"
+        }
+      },
+      "required": [
+        "proposalId",
+        "status",
+        "action",
+        "sourceMindSessionId",
+        "targetMachineId",
+        "targetMachineName",
+        "targetProjectId",
+        "targetProjectName",
+        "prompt",
+        "workspace",
+        "requestedRuntimeMode",
+        "requestedInteractionMode",
+        "mindMaxRuntimeMode",
+        "ttlSeconds",
+        "createdAt",
+        "expiresAt",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "DispatchProposalAction": {
+      "$id": "#/$defs/DispatchProposalAction",
+      "enum": [
+        "create_coding_session",
+        "continue_coding_session",
+        "handoff_coding_session",
+        "interrupt_coding_session"
+      ],
+      "type": "string"
+    },
+    "DispatchProposalCreatedPayload": {
+      "$id": "#/$defs/DispatchProposalCreatedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "proposal": {
+          "$ref": "#/$defs/DispatchProposal"
+        }
+      },
+      "required": [
+        "proposal"
+      ],
+      "type": "object"
+    },
+    "DispatchProposalDecision": {
+      "$id": "#/$defs/DispatchProposalDecision",
+      "enum": [
+        "approve",
+        "reject"
+      ],
+      "type": "string"
+    },
+    "DispatchProposalExpiredPayload": {
+      "$id": "#/$defs/DispatchProposalExpiredPayload",
+      "additionalProperties": false,
+      "properties": {
+        "proposal": {
+          "$ref": "#/$defs/DispatchProposal"
+        }
+      },
+      "required": [
+        "proposal"
+      ],
+      "type": "object"
+    },
+    "DispatchProposalGetParams": {
+      "$id": "#/$defs/DispatchProposalGetParams",
+      "additionalProperties": false,
+      "properties": {
+        "proposalId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "proposalId"
+      ],
+      "type": "object"
+    },
+    "DispatchProposalGetResult": {
+      "$id": "#/$defs/DispatchProposalGetResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "hubSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "proposal": {
+          "$ref": "#/$defs/DispatchProposal"
+        },
+        "targetMachineStatus": {
+          "$ref": "#/$defs/MachineStatus"
+        }
+      },
+      "required": [
+        "proposal",
+        "targetMachineStatus",
+        "epochId",
+        "hubSeq"
+      ],
+      "type": "object"
+    },
+    "DispatchProposalListParams": {
+      "$id": "#/$defs/DispatchProposalListParams",
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "offset": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sourceMindSessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/DispatchProposalStatus"
+        }
+      },
+      "type": "object"
+    },
+    "DispatchProposalListResult": {
+      "$id": "#/$defs/DispatchProposalListResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "hubSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pendingCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "proposals": {
+          "items": {
+            "$ref": "#/$defs/DispatchProposal"
+          },
+          "type": "array"
+        },
+        "totalCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "proposals",
+        "pendingCount",
+        "totalCount",
+        "epochId",
+        "hubSeq"
+      ],
+      "type": "object"
+    },
+    "DispatchProposalResolvedPayload": {
+      "$id": "#/$defs/DispatchProposalResolvedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "proposal": {
+          "$ref": "#/$defs/DispatchProposal"
+        }
+      },
+      "required": [
+        "proposal"
+      ],
+      "type": "object"
+    },
+    "DispatchProposalRespondParams": {
+      "$id": "#/$defs/DispatchProposalRespondParams",
+      "additionalProperties": false,
+      "properties": {
+        "decision": {
+          "$ref": "#/$defs/DispatchProposalDecision"
+        },
+        "interactionMode": {
+          "$ref": "#/$defs/InteractionMode"
+        },
+        "model": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "proposalId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "reason": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "runtimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "thinkingLevel": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "proposalId",
+        "decision"
+      ],
+      "type": "object"
+    },
+    "DispatchProposalRespondResult": {
+      "$id": "#/$defs/DispatchProposalRespondResult",
+      "additionalProperties": false,
+      "properties": {
+        "cancelled": {
+          "type": "boolean"
+        },
+        "dispatched": {
+          "type": "boolean"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "hubSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "proposal": {
+          "$ref": "#/$defs/DispatchProposal"
+        },
+        "session": {
+          "$ref": "#/$defs/CodingSession"
+        },
+        "turn": {
+          "$ref": "#/$defs/SessionTurn"
+        }
+      },
+      "required": [
+        "proposal",
+        "dispatched",
+        "epochId",
+        "hubSeq"
+      ],
+      "type": "object"
+    },
+    "DispatchProposalStatus": {
+      "$id": "#/$defs/DispatchProposalStatus",
+      "enum": [
+        "pending",
+        "approved",
+        "rejected",
+        "expired",
+        "cancelled"
+      ],
+      "type": "string"
+    },
+    "DispatchProposalUpdatedPayload": {
+      "$id": "#/$defs/DispatchProposalUpdatedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "proposal": {
+          "$ref": "#/$defs/DispatchProposal"
+        }
+      },
+      "required": [
+        "proposal"
+      ],
+      "type": "object"
+    },
+    "DispatchProposalWorkspace": {
+      "$id": "#/$defs/DispatchProposalWorkspace",
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "changedFilesCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "createWorktree": {
+          "$ref": "#/$defs/SessionCreateWorktreeSpec"
+        },
+        "dirty": {
+          "type": "boolean"
+        },
+        "target": {
+          "$ref": "#/$defs/DispatchWorkspaceTarget"
+        },
+        "useMainWorkspace": {
+          "type": "boolean"
+        },
+        "worktreeId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "type": "object"
+    },
+    "DispatchWorkspaceTarget": {
+      "$id": "#/$defs/DispatchWorkspaceTarget",
+      "enum": [
+        "main",
+        "new_worktree",
+        "existing_worktree"
       ],
       "type": "string"
     },
@@ -1391,6 +2079,12 @@
           },
           "type": "array"
         },
+        "pendingDispatchProposals": {
+          "items": {
+            "$ref": "#/$defs/DispatchProposal"
+          },
+          "type": "array"
+        },
         "projects": {
           "items": {
             "$ref": "#/$defs/Project"
@@ -1570,6 +2264,7 @@
         "machine.connected",
         "machine.disconnected",
         "machine.status_changed",
+        "machine.policy.updated",
         "project.registered",
         "project.updated",
         "project.removed",
@@ -1592,7 +2287,12 @@
         "kanban.task.deleted",
         "kanban.task.commented",
         "kanban.task.unblocked",
-        "kanban.board.synced"
+        "kanban.board.synced",
+        "dispatch.proposal.created",
+        "dispatch.proposal.updated",
+        "dispatch.proposal.resolved",
+        "dispatch.proposal.expired",
+        "dispatch.policy.updated"
       ],
       "type": "string"
     },
@@ -2287,6 +2987,9 @@
         "interactionMode": {
           "$ref": "#/$defs/InteractionMode"
         },
+        "mindDispatch": {
+          "$ref": "#/$defs/MindDispatchMetadata"
+        },
         "model": {
           "minLength": 1,
           "type": "string"
@@ -2300,7 +3003,15 @@
         "runtimeMode": {
           "$ref": "#/$defs/RuntimeMode"
         },
+        "sourceDispatchProposalId": {
+          "minLength": 1,
+          "type": "string"
+        },
         "sourceMachineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sourceMindSessionId": {
           "minLength": 1,
           "type": "string"
         },
@@ -3632,6 +4343,12 @@
         "allowRemoteTerminal": {
           "type": "boolean"
         },
+        "effectiveAuthorizationLevel": {
+          "$ref": "#/$defs/AuthorizationLevel"
+        },
+        "effectiveMindMaxRuntimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
         "harnesses": {
           "items": {
             "$ref": "#/$defs/HarnessConfigRecord"
@@ -3729,6 +4446,7 @@
         "worktree.created",
         "worktree.removed",
         "machine.status_changed",
+        "machine.policy.updated",
         "harness.catalog.updated",
         "session.created",
         "session.updated",
@@ -3873,6 +4591,67 @@
       ],
       "type": "object"
     },
+    "MachinePolicyUpdateParams": {
+      "$id": "#/$defs/MachinePolicyUpdateParams",
+      "additionalProperties": false,
+      "properties": {
+        "authorizationLevel": {
+          "$ref": "#/$defs/AuthorizationLevel"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "mindMaxRuntimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        }
+      },
+      "type": "object"
+    },
+    "MachinePolicyUpdateResult": {
+      "$id": "#/$defs/MachinePolicyUpdateResult",
+      "additionalProperties": false,
+      "properties": {
+        "effectiveAuthorizationLevel": {
+          "$ref": "#/$defs/AuthorizationLevel"
+        },
+        "effectiveMindMaxRuntimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "localCeiling": {
+          "$ref": "#/$defs/AuthorizationLevel"
+        },
+        "machine": {
+          "$ref": "#/$defs/MachineState"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "mindMaxRuntimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "seq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "machineId",
+        "localCeiling",
+        "effectiveAuthorizationLevel",
+        "mindMaxRuntimeMode",
+        "effectiveMindMaxRuntimeMode",
+        "epochId",
+        "seq"
+      ],
+      "type": "object"
+    },
     "MachineState": {
       "$id": "#/$defs/MachineState",
       "additionalProperties": false,
@@ -3883,6 +4662,12 @@
         "arch": {
           "minLength": 1,
           "type": "string"
+        },
+        "effectiveAuthorizationLevel": {
+          "$ref": "#/$defs/AuthorizationLevel"
+        },
+        "effectiveMindMaxRuntimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
         },
         "epochId": {
           "minLength": 1,
@@ -4130,6 +4915,51 @@
         "project",
         "session",
         "kanban"
+      ],
+      "type": "string"
+    },
+    "MindDispatchMetadata": {
+      "$id": "#/$defs/MindDispatchMetadata",
+      "additionalProperties": false,
+      "properties": {
+        "actor": {
+          "const": "mind",
+          "type": "string"
+        },
+        "approvedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "approvedByDeviceId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "mode": {
+          "$ref": "#/$defs/DispatchAuthorizationMode"
+        },
+        "sourceDispatchProposalId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sourceMindSessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "actor",
+        "mode",
+        "sourceMindSessionId"
+      ],
+      "type": "object"
+    },
+    "MindDispatchOutcomeStatus": {
+      "$id": "#/$defs/MindDispatchOutcomeStatus",
+      "enum": [
+        "pending_approval",
+        "dispatched",
+        "rejected"
       ],
       "type": "string"
     },
@@ -5533,6 +6363,12 @@
       "$id": "#/$defs/Project",
       "additionalProperties": false,
       "properties": {
+        "allowMainWorkspaceDispatch": {
+          "type": "boolean"
+        },
+        "authorizationLevel": {
+          "$ref": "#/$defs/AuthorizationLevel"
+        },
         "createdAt": {
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
@@ -5547,6 +6383,9 @@
           "type": "string"
         },
         "maxRuntimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "mindMaxRuntimeMode": {
           "$ref": "#/$defs/RuntimeMode"
         },
         "name": {
@@ -5642,6 +6481,9 @@
       "$id": "#/$defs/ProjectFileReadParams",
       "additionalProperties": false,
       "properties": {
+        "actor": {
+          "$ref": "#/$defs/RpcActorKind"
+        },
         "endLine": {
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991,
@@ -5661,6 +6503,10 @@
           "type": "string"
         },
         "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sourceMindSessionId": {
           "minLength": 1,
           "type": "string"
         },
@@ -5779,11 +6625,18 @@
       "$id": "#/$defs/ProjectGitStatusParams",
       "additionalProperties": false,
       "properties": {
+        "actor": {
+          "$ref": "#/$defs/RpcActorKind"
+        },
         "projectId": {
           "minLength": 1,
           "type": "string"
         },
         "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sourceMindSessionId": {
           "minLength": 1,
           "type": "string"
         }
@@ -5903,6 +6756,82 @@
       ],
       "type": "object"
     },
+    "ProjectPolicyUpdateParams": {
+      "$id": "#/$defs/ProjectPolicyUpdateParams",
+      "additionalProperties": false,
+      "properties": {
+        "allowMainWorkspaceDispatch": {
+          "type": "boolean"
+        },
+        "authorizationLevel": {
+          "$ref": "#/$defs/AuthorizationLevel"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "maxRuntimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "mindMaxRuntimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId"
+      ],
+      "type": "object"
+    },
+    "ProjectPolicyUpdateResult": {
+      "$id": "#/$defs/ProjectPolicyUpdateResult",
+      "additionalProperties": false,
+      "properties": {
+        "effectiveAuthorizationLevel": {
+          "$ref": "#/$defs/AuthorizationLevel"
+        },
+        "effectiveMindMaxRuntimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "localCeiling": {
+          "$ref": "#/$defs/AuthorizationLevel"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "project": {
+          "$ref": "#/$defs/Project"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "seq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "machineId",
+        "projectId",
+        "localCeiling",
+        "effectiveAuthorizationLevel",
+        "effectiveMindMaxRuntimeMode",
+        "project",
+        "epochId",
+        "seq"
+      ],
+      "type": "object"
+    },
     "ProjectQuickScript": {
       "$id": "#/$defs/ProjectQuickScript",
       "additionalProperties": false,
@@ -5940,7 +6869,16 @@
       "$id": "#/$defs/ProjectRegisterParams",
       "additionalProperties": false,
       "properties": {
+        "allowMainWorkspaceDispatch": {
+          "type": "boolean"
+        },
+        "authorizationLevel": {
+          "$ref": "#/$defs/AuthorizationLevel"
+        },
         "maxRuntimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "mindMaxRuntimeMode": {
           "$ref": "#/$defs/RuntimeMode"
         },
         "name": {
@@ -6225,7 +7163,16 @@
       "$id": "#/$defs/ProjectUpdateParams",
       "additionalProperties": false,
       "properties": {
+        "allowMainWorkspaceDispatch": {
+          "type": "boolean"
+        },
+        "authorizationLevel": {
+          "$ref": "#/$defs/AuthorizationLevel"
+        },
         "maxRuntimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "mindMaxRuntimeMode": {
           "$ref": "#/$defs/RuntimeMode"
         },
         "name": {
@@ -6651,6 +7598,14 @@
       ],
       "type": "object"
     },
+    "RpcActorKind": {
+      "$id": "#/$defs/RpcActorKind",
+      "enum": [
+        "user",
+        "mind"
+      ],
+      "type": "string"
+    },
     "RuntimeMode": {
       "$id": "#/$defs/RuntimeMode",
       "enum": [
@@ -6836,6 +7791,9 @@
       "$id": "#/$defs/SessionCancelParams",
       "additionalProperties": false,
       "properties": {
+        "mindDispatch": {
+          "$ref": "#/$defs/MindDispatchMetadata"
+        },
         "sessionId": {
           "minLength": 1,
           "type": "string"
@@ -6908,6 +7866,9 @@
         "interactionMode": {
           "$ref": "#/$defs/InteractionMode"
         },
+        "mindDispatch": {
+          "$ref": "#/$defs/MindDispatchMetadata"
+        },
         "model": {
           "minLength": 1,
           "type": "string"
@@ -6924,6 +7885,14 @@
         },
         "runtimeMode": {
           "$ref": "#/$defs/RuntimeMode"
+        },
+        "sourceDispatchProposalId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sourceMindSessionId": {
+          "minLength": 1,
+          "type": "string"
         },
         "thinkingLevel": {
           "minLength": 1,
@@ -7680,6 +8649,9 @@
         "interactionMode": {
           "$ref": "#/$defs/InteractionMode"
         },
+        "mindDispatch": {
+          "$ref": "#/$defs/MindDispatchMetadata"
+        },
         "model": {
           "minLength": 1,
           "type": "string"
@@ -7692,6 +8664,14 @@
         },
         "runtimeMode": {
           "$ref": "#/$defs/RuntimeMode"
+        },
+        "sourceDispatchProposalId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sourceMindSessionId": {
+          "minLength": 1,
+          "type": "string"
         },
         "sourceSessionId": {
           "minLength": 1,
@@ -7745,6 +8725,9 @@
         "interactionMode": {
           "$ref": "#/$defs/InteractionMode"
         },
+        "mindDispatch": {
+          "$ref": "#/$defs/MindDispatchMetadata"
+        },
         "model": {
           "minLength": 1,
           "type": "string"
@@ -7754,6 +8737,14 @@
         },
         "runtimeMode": {
           "$ref": "#/$defs/RuntimeMode"
+        },
+        "sourceDispatchProposalId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sourceMindSessionId": {
+          "minLength": 1,
+          "type": "string"
         },
         "targetHarnessId": {
           "$ref": "#/$defs/HarnessId"
@@ -7981,6 +8972,9 @@
         },
         "interactionMode": {
           "$ref": "#/$defs/InteractionMode"
+        },
+        "mindDispatch": {
+          "$ref": "#/$defs/MindDispatchMetadata"
         },
         "model": {
           "minLength": 1,
@@ -8308,8 +9302,14 @@
       "$id": "#/$defs/SessionRuntimeRequestRespondParams",
       "additionalProperties": false,
       "properties": {
+        "actor": {
+          "$ref": "#/$defs/RpcActorKind"
+        },
         "decision": {
           "$ref": "#/$defs/RuntimeRequestDecision"
+        },
+        "mindDispatch": {
+          "$ref": "#/$defs/MindDispatchMetadata"
         },
         "requestId": {
           "minLength": 1,

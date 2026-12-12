@@ -7,6 +7,9 @@ import {
 import type { AddressInfo } from "node:net";
 import {
   attachmentErrorResponseSchema,
+  dispatchProposalGetParamsSchema,
+  dispatchProposalListParamsSchema,
+  dispatchProposalRespondParamsSchema,
   type EnrollRole,
   type EphemeralFrame,
   type EventFrame,
@@ -53,6 +56,7 @@ import {
   kanbanTaskTransitionParamsSchema,
   kanbanTaskUpdateParamsSchema,
   type MindEphemeralEventType,
+  machinePolicyUpdateParamsSchema,
   mindPromptResolveUnknownParamsSchema,
   mindSessionCreateParamsSchema,
   mindSessionDeleteParamsSchema,
@@ -68,6 +72,7 @@ import {
   mindSettingsGetParamsSchema,
   mindSettingsUpdateParamsSchema,
   PROTOCOL_VERSION,
+  projectPolicyUpdateParamsSchema,
   type ReqFrame,
   type ResFrame,
   resFrameSchema,
@@ -89,11 +94,13 @@ import {
   WssServerAdapter,
 } from "@koto/transport";
 import { HubAttachmentManager } from "./attachment-manager.ts";
+import { HubAppendOnlyAuditLogger } from "./audit-logger.ts";
 import { type HubConfigInput, type ResolvedHubConfig, resolveHubConfig } from "./config.ts";
 import {
   type HubInternalLoopbackInfo,
   HubInternalLoopbackServer,
 } from "./context/internal-loopback-server.ts";
+import { DispatchEngine } from "./dispatch/dispatch-engine.ts";
 import { CrossMachineHandoffOrchestrator } from "./handoff.ts";
 import { HermesSidecarService } from "./hermes/sidecar-service.ts";
 import {
@@ -119,6 +126,8 @@ export const HUB_DAEMON_CAPABILITIES = [
   "mind-settings",
   "mind-context-focus",
   "hub-mcp-readonly",
+  "hub-mcp-dispatch",
+  "dispatch-proposals",
   "kanban-board",
 ] as const;
 
@@ -183,6 +192,8 @@ export interface HubDaemonOptions extends HubConfigInput {
   readonly attachmentMaxRequestBodyBytes?: number;
   readonly attachmentCleanupIntervalMs?: number;
   readonly internalLoopbackPort?: number;
+  readonly dispatchProposalTtlMs?: number;
+  readonly dispatchProposalSweepIntervalMs?: number;
   readonly allowedOrigins?: readonly string[];
   readonly now?: () => number;
   readonly customRpcHandler?: (
@@ -299,7 +310,9 @@ export class HubDaemon {
 
   private writerLock: HubWriterLock | null = null;
   private store: HubStore | null = null;
+  private auditLogger: HubAppendOnlyAuditLogger | null = null;
   private handoffOrchestrator: CrossMachineHandoffOrchestrator | null = null;
+  private dispatchEngine: DispatchEngine | null = null;
   private attachmentManager: HubAttachmentManager | null = null;
   private internalLoopbackServer: HubInternalLoopbackServer | null = null;
   private hermesService: HermesSidecarService | null = null;
@@ -332,6 +345,17 @@ export class HubDaemon {
       ...(options?.proxyWorktreeTimeoutMs !== undefined
         ? { worktreeTimeoutMs: options.proxyWorktreeTimeoutMs }
         : {}),
+      onSecurityDenial: (ev) => {
+        this.auditLogger?.append({
+          eventType: ev.eventType,
+          outcome: "denied",
+          machineId: ev.machineId,
+          method: ev.method,
+          reason: ev.reason,
+          ...(ev.details !== undefined ? { details: ev.details } : {}),
+          nowMs: this.now(),
+        });
+      },
     });
   }
 
@@ -355,6 +379,28 @@ export class HubDaemon {
 
   getHermesService(): HermesSidecarService | null {
     return this.hermesService;
+  }
+
+  getProxyRouter(): MachineProxyRouter {
+    return this.proxyRouter;
+  }
+
+  getAuditLogger(): HubAppendOnlyAuditLogger {
+    if (this.auditLogger === null) {
+      throw new KotoTransportError(
+        createKotoError("internal_error", "HubDaemon audit logger is not initialized", false),
+      );
+    }
+    return this.auditLogger;
+  }
+
+  getDispatchEngine(): DispatchEngine {
+    if (this.dispatchEngine === null) {
+      throw new KotoTransportError(
+        createKotoError("internal_error", "HubDaemon dispatch engine is not initialized", false),
+      );
+    }
+    return this.dispatchEngine;
   }
 
   /**
@@ -497,6 +543,12 @@ export class HubDaemon {
       });
       this.store.markAllMachinesOfflineOnBoot(this.now());
 
+      this.auditLogger = new HubAppendOnlyAuditLogger({
+        auditDir: this.config.auditDir,
+        side: "hub",
+        now: this.now,
+      });
+
       this.handoffOrchestrator = new CrossMachineHandoffOrchestrator({
         store: this.store,
         proxyRouter: this.proxyRouter,
@@ -516,6 +568,24 @@ export class HubDaemon {
           }
         },
       });
+
+      this.dispatchEngine = new DispatchEngine({
+        store: this.store,
+        proxyRouter: this.proxyRouter,
+        handoffOrchestrator: this.handoffOrchestrator,
+        audit: this.auditLogger,
+        now: this.now,
+        ...(this.options.dispatchProposalTtlMs !== undefined
+          ? { ttlMs: this.options.dispatchProposalTtlMs }
+          : {}),
+        ...(this.options.dispatchProposalSweepIntervalMs !== undefined
+          ? { ttlSweepIntervalMs: this.options.dispatchProposalSweepIntervalMs }
+          : {}),
+        onBroadcastEvent: (frame, machineId) => {
+          void this.broadcastEvent(frame, machineId);
+        },
+      });
+      this.dispatchEngine.start();
 
       this.attachmentManager = new HubAttachmentManager({
         store: this.store,
@@ -542,6 +612,8 @@ export class HubDaemon {
       this.internalLoopbackServer = new HubInternalLoopbackServer({
         store: this.store,
         proxyRouter: this.proxyRouter,
+        dispatchEngine: this.dispatchEngine,
+        audit: this.auditLogger,
         version: this.config.version,
         ...(this.options.internalLoopbackPort !== undefined
           ? { port: this.options.internalLoopbackPort }
@@ -836,6 +908,11 @@ export class HubDaemon {
     this.eventSubscribers.clear();
     this.mindSessionSubscribers.clear();
     this.proxyRouter.clearAll();
+
+    if (this.dispatchEngine !== null) {
+      this.dispatchEngine.stop();
+      this.dispatchEngine = null;
+    }
 
     if (this.hermesService !== null) {
       const hermes = this.hermesService;
@@ -1319,6 +1396,15 @@ export class HubDaemon {
 
     // Dual-side remote PTY hard block on Hub StreamMux binary streams
     mux.onPtyStream((stream) => {
+      this.auditLogger?.append({
+        eventType: "remote_pty.denied",
+        outcome: "denied",
+        deviceId: device.deviceId,
+        method: "pty.stream",
+        reason: "remote_terminal_disabled",
+        details: { allowRemoteTerminal: false, role: device.role, ptyId: stream.ptyId },
+        nowMs: this.now(),
+      });
       stream.close(
         createKotoError(
           "forbidden",
@@ -1998,6 +2084,104 @@ export class HubDaemon {
           device.deviceId,
           req,
           async () => (await hermes.openMindSessionForTask(params)) as unknown as JsonObject,
+        );
+      }
+
+      // ---- Mind Cross-Machine Dispatch Proposals & Policy Tightening (client-only, M4) ----
+      case "dispatch.proposal.list": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(dispatchProposalListParamsSchema, req.params, req.method);
+        return this.getDispatchEngine().listProposals(params) as unknown as JsonObject;
+      }
+
+      case "dispatch.proposal.get": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(dispatchProposalGetParamsSchema, req.params, req.method);
+        return this.getDispatchEngine().getProposal(params) as unknown as JsonObject;
+      }
+
+      case "dispatch.proposal.respond": {
+        assertDeviceRole(device, "client", req.method);
+        if (typeof req.clientActionId !== "string" || req.clientActionId.trim().length === 0) {
+          throw new KotoTransportError(
+            createKotoError(
+              "invalid_request",
+              'RPC method "dispatch.proposal.respond" requires a non-empty clientActionId',
+              false,
+              { method: req.method },
+            ),
+          );
+        }
+        const params = parseRpcParams(dispatchProposalRespondParamsSchema, req.params, req.method);
+        const engine = this.getDispatchEngine();
+        const actionId = req.clientActionId;
+        return await this.executeWithClientActionIdempotency(
+          device.deviceId,
+          req,
+          async () =>
+            (await engine.respondProposal(
+              params,
+              device.deviceId,
+              actionId,
+            )) as unknown as JsonObject,
+        );
+      }
+
+      case "machine.policy.update": {
+        assertDeviceRole(device, "client", req.method);
+        if (typeof req.clientActionId !== "string" || req.clientActionId.trim().length === 0) {
+          throw new KotoTransportError(
+            createKotoError(
+              "invalid_request",
+              'RPC method "machine.policy.update" requires a non-empty clientActionId',
+              false,
+              { method: req.method },
+            ),
+          );
+        }
+        const rawParams = (req.params ?? {}) as Record<string, unknown>;
+        const params = parseRpcParams(machinePolicyUpdateParamsSchema, rawParams, req.method);
+        const engine = this.getDispatchEngine();
+        const actionId = req.clientActionId;
+        return await this.executeWithClientActionIdempotency(
+          device.deviceId,
+          req,
+          async () =>
+            (await engine.updateMachinePolicy(
+              params,
+              rawParams,
+              device.deviceId,
+              actionId,
+            )) as unknown as JsonObject,
+        );
+      }
+
+      case "project.policy.update": {
+        assertDeviceRole(device, "client", req.method);
+        if (typeof req.clientActionId !== "string" || req.clientActionId.trim().length === 0) {
+          throw new KotoTransportError(
+            createKotoError(
+              "invalid_request",
+              'RPC method "project.policy.update" requires a non-empty clientActionId',
+              false,
+              { method: req.method },
+            ),
+          );
+        }
+        const rawParams = (req.params ?? {}) as Record<string, unknown>;
+        const params = parseRpcParams(projectPolicyUpdateParamsSchema, rawParams, req.method);
+        const engine = this.getDispatchEngine();
+        const actionId = req.clientActionId;
+        return await this.executeWithClientActionIdempotency(
+          device.deviceId,
+          req,
+          async () =>
+            (await engine.updateProjectPolicy(
+              params,
+              rawParams,
+              device.deviceId,
+              actionId,
+            )) as unknown as JsonObject,
         );
       }
 

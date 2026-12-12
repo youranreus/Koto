@@ -550,5 +550,147 @@
       "steered": true,
       "clientActionId": "action-steer-01"
     }
+  },
+  "dispatchVectors": {
+    "proposal": {
+      "proposalId": "prop-golden-01",
+      "status": "pending",
+      "action": "create_coding_session",
+      "sourceMindSessionId": "mind-sess-golden-01",
+      "targetMachineId": "mac-work-01",
+      "targetMachineName": "Work MacBook",
+      "targetProjectId": "proj-koto",
+      "targetProjectName": "Koto",
+      "targetHarnessId": "codex",
+      "title": "Fix WAL backfill retry",
+      "prompt": "Fix the SQLite WAL backfill retry backoff and add a regression test.",
+      "workspace": {
+        "target": "new_worktree",
+        "branch": "koto/wal-backfill-retry",
+        "dirty": true,
+        "changedFilesCount": 3,
+        "createWorktree": {
+          "branch": "koto/wal-backfill-retry",
+          "runSetupCommand": true
+        }
+      },
+      "requestedRuntimeMode": "auto-accept-edits",
+      "requestedInteractionMode": "default",
+      "mindMaxRuntimeMode": "auto-accept-edits",
+      "ttlSeconds": 900,
+      "createdAt": "2026-12-12T04:00:00.000Z",
+      "expiresAt": "2026-12-12T04:15:00.000Z",
+      "updatedAt": "2026-12-12T04:00:00.000Z"
+    },
+    "respondParams": {
+      "proposalId": "prop-golden-01",
+      "decision": "approve",
+      "prompt": "Fix the SQLite WAL backfill retry backoff and run pnpm test.",
+      "runtimeMode": "approval-required",
+      "interactionMode": "plan"
+    },
+    "respondResult": {
+      "proposal": {
+        "proposalId": "prop-golden-01",
+        "status": "approved",
+        "action": "create_coding_session",
+        "sourceMindSessionId": "mind-sess-golden-01",
+        "targetMachineId": "mac-work-01",
+        "targetMachineName": "Work MacBook",
+        "targetProjectId": "proj-koto",
+        "targetProjectName": "Koto",
+        "targetHarnessId": "codex",
+        "title": "Fix WAL backfill retry",
+        "prompt": "Fix the SQLite WAL backfill retry backoff and add a regression test.",
+        "editedPrompt": "Fix the SQLite WAL backfill retry backoff and run pnpm test.",
+        "workspace": {
+          "target": "new_worktree",
+          "branch": "koto/wal-backfill-retry",
+          "dirty": true,
+          "changedFilesCount": 3,
+          "createWorktree": {
+            "branch": "koto/wal-backfill-retry",
+            "runSetupCommand": true
+          }
+        },
+        "requestedRuntimeMode": "auto-accept-edits",
+        "requestedInteractionMode": "default",
+        "mindMaxRuntimeMode": "auto-accept-edits",
+        "approvedRuntimeMode": "approval-required",
+        "approvedInteractionMode": "plan",
+        "ttlSeconds": 900,
+        "createdAt": "2026-12-12T04:00:00.000Z",
+        "expiresAt": "2026-12-12T04:15:00.000Z",
+        "resolvedAt": "2026-12-12T04:01:00.000Z",
+        "resolvedByDeviceId": "client-ios-01",
+        "resolvedByClientActionId": "act-approve-golden-01",
+        "dispatchedSessionId": "sess-mind-golden-01",
+        "updatedAt": "2026-12-12T04:01:00.000Z"
+      },
+      "dispatched": true,
+      "epochId": "hub-epoch-01",
+      "hubSeq": 102
+    },
+    "machinePolicyUpdateParams": {
+      "machineId": "mac-work-01",
+      "authorizationLevel": "read-only",
+      "mindMaxRuntimeMode": "approval-required"
+    },
+    "projectPolicyUpdateResult": {
+      "machineId": "mac-work-01",
+      "projectId": "proj-koto",
+      "localCeiling": "approve-required",
+      "effectiveAuthorizationLevel": "read-only",
+      "effectiveMindMaxRuntimeMode": "approval-required",
+      "project": {
+        "projectId": "proj-koto",
+        "machineId": "mac-work-01",
+        "rootPath": "/Users/dev/koto",
+        "name": "Koto",
+        "authorizationLevel": "read-only",
+        "mindMaxRuntimeMode": "approval-required",
+        "allowMainWorkspaceDispatch": false,
+        "createdAt": "2026-12-12T00:00:00.000Z",
+        "updatedAt": "2026-12-12T04:02:00.000Z"
+      },
+      "epochId": "hub-epoch-01",
+      "seq": 103
+    },
+    "mindCodingSession": {
+      "sessionId": "sess-mind-golden-01",
+      "projectId": "proj-koto",
+      "machineId": "mac-work-01",
+      "harnessId": "codex",
+      "title": "Fix WAL backfill retry",
+      "cwd": "/Users/dev/.koto/worktrees/proj-koto/wal-backfill-retry",
+      "branch": "koto/wal-backfill-retry",
+      "status": "running",
+      "runtimeMode": "approval-required",
+      "interactionMode": "plan",
+      "origin": "mind",
+      "sourceMindSessionId": "mind-sess-golden-01",
+      "sourceDispatchProposalId": "prop-golden-01",
+      "capabilities": {
+        "resumeSession": true,
+        "loadSession": true,
+        "listSessions": true,
+        "cancelTurn": true,
+        "steerTurn": true,
+        "requestPermission": true,
+        "thinkingStream": true,
+        "planStream": true,
+        "diffStream": true,
+        "imageInput": true,
+        "embeddedContext": true,
+        "rewindCheckpoint": false
+      },
+      "sessionSeq": 1,
+      "queuedTurnCount": 0,
+      "pendingRuntimeRequestCount": 0,
+      "harnessLoaded": true,
+      "createdAt": "2026-12-12T04:01:00.000Z",
+      "updatedAt": "2026-12-12T04:01:00.000Z",
+      "lastActivityAt": "2026-12-12T04:01:00.000Z"
+    }
   }
 }

@@ -522,6 +522,15 @@ export class CrossMachineHandoffOrchestrator {
         ...(params.model !== undefined ? { model: params.model } : {}),
         ...(params.thinkingLevel !== undefined ? { thinkingLevel: params.thinkingLevel } : {}),
         ...(params.origin !== undefined ? { origin: params.origin } : {}),
+        ...(params.sourceMindSessionId !== undefined
+          ? { sourceMindSessionId: params.sourceMindSessionId }
+          : {}),
+        ...(params.sourceDispatchProposalId !== undefined
+          ? { sourceDispatchProposalId: params.sourceDispatchProposalId }
+          : {}),
+        ...(params.mindDispatch !== undefined
+          ? { mindDispatch: params.mindDispatch as unknown as JsonObject }
+          : {}),
         ...(params.worktreeId !== undefined ? { worktreeId: params.worktreeId } : {}),
         ...(params.createWorktree !== undefined
           ? { createWorktree: params.createWorktree as unknown as JsonObject }
@@ -637,6 +646,13 @@ export class CrossMachineHandoffOrchestrator {
       ...(params.model !== undefined ? { model: params.model } : {}),
       ...(params.thinkingLevel !== undefined ? { thinkingLevel: params.thinkingLevel } : {}),
       origin: params.origin ?? "handoff",
+      ...(params.sourceMindSessionId !== undefined
+        ? { sourceMindSessionId: params.sourceMindSessionId }
+        : {}),
+      ...(params.sourceDispatchProposalId !== undefined
+        ? { sourceDispatchProposalId: params.sourceDispatchProposalId }
+        : {}),
+      ...(params.mindDispatch !== undefined ? { mindDispatch: params.mindDispatch } : {}),
       ...(params.worktreeId !== undefined ? { worktreeId: params.worktreeId } : {}),
       ...(params.createWorktree !== undefined ? { createWorktree: params.createWorktree } : {}),
       ...(params.useMainWorkspace !== undefined

@@ -6,7 +6,9 @@ import {
   type AttachmentKind,
   type AttachmentMetadata,
   type AttachmentSource,
+  type AuthorizationLevel,
   attachmentMetadataSchema,
+  authorizationLevelSchema,
   type CodingSession,
   type CodingSessionStatus,
   codingSessionSchema,
@@ -34,6 +36,7 @@ import {
   type RuntimeRequestKind,
   type RuntimeRequestOption,
   type RuntimeRequestStatus,
+  runtimeModeSchema,
   runtimeRequestSchema,
   type SessionEventType,
   type SessionOrigin,
@@ -54,7 +57,7 @@ import {
 } from "@koto/transport";
 import { createDiskSpaceGuard, type DiskSpaceCheckOptions } from "./fs-atomic.ts";
 
-export const MACHINE_DB_SCHEMA_VERSION = 9;
+export const MACHINE_DB_SCHEMA_VERSION = 10;
 export const CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 export interface MachineStoreOptions {
@@ -74,6 +77,9 @@ interface ProjectRow {
   repo_identity: string | null;
   default_branch: string | null;
   max_runtime_mode: string | null;
+  authorization_level: string | null;
+  mind_max_runtime_mode: string | null;
+  allow_main_workspace_dispatch: number | null;
   worktree_setup_command: string | null;
   quick_scripts_json: string | null;
   created_at: string;
@@ -113,6 +119,8 @@ interface CodingSessionRow {
   thinking_level: string | null;
   available_thinking_levels_json: string | null;
   origin: string;
+  source_mind_session_id: string | null;
+  source_dispatch_proposal_id: string | null;
   handoff_from_session_id: string | null;
   handoff_source_json: string | null;
   capabilities_json: string;
@@ -292,6 +300,8 @@ export interface CreateCodingSessionInput {
   readonly thinkingLevel?: string;
   readonly availableThinkingLevels?: readonly HarnessThinkingOption[];
   readonly origin: SessionOrigin;
+  readonly sourceMindSessionId?: string;
+  readonly sourceDispatchProposalId?: string;
   readonly handoffFromSessionId?: string;
   readonly handoffSource?: HandoffSourceSummary;
   readonly capabilities: HarnessCapabilities;
@@ -381,6 +391,9 @@ export interface RegisterProjectInput {
   readonly repoIdentity?: string;
   readonly defaultBranch?: string;
   readonly maxRuntimeMode?: RuntimeMode;
+  readonly authorizationLevel?: AuthorizationLevel;
+  readonly mindMaxRuntimeMode?: RuntimeMode;
+  readonly allowMainWorkspaceDispatch?: boolean;
   readonly worktreeSetupCommand?: string;
   readonly quickScripts?: readonly ProjectQuickScript[];
   readonly clientActionId?: string;
@@ -390,6 +403,9 @@ export interface UpdateProjectInput {
   readonly projectId: string;
   readonly name?: string;
   readonly maxRuntimeMode?: RuntimeMode;
+  readonly authorizationLevel?: AuthorizationLevel;
+  readonly mindMaxRuntimeMode?: RuntimeMode;
+  readonly allowMainWorkspaceDispatch?: boolean;
   readonly worktreeSetupCommand?: string;
   readonly quickScripts?: readonly ProjectQuickScript[];
   readonly clientActionId?: string;
@@ -823,6 +839,33 @@ export class MachineStore {
           `);
         }
 
+        if (currentVersion < 10) {
+          const projectCols = this.db.prepare("PRAGMA table_info(projects)").all() as Array<{
+            name: string;
+          }>;
+          if (!projectCols.some((c) => c.name === "authorization_level")) {
+            this.db.exec("ALTER TABLE projects ADD COLUMN authorization_level TEXT;");
+          }
+          if (!projectCols.some((c) => c.name === "mind_max_runtime_mode")) {
+            this.db.exec("ALTER TABLE projects ADD COLUMN mind_max_runtime_mode TEXT;");
+          }
+          if (!projectCols.some((c) => c.name === "allow_main_workspace_dispatch")) {
+            this.db.exec("ALTER TABLE projects ADD COLUMN allow_main_workspace_dispatch INTEGER;");
+          }
+
+          const sessionCols = this.db.prepare("PRAGMA table_info(coding_sessions)").all() as Array<{
+            name: string;
+          }>;
+          if (!sessionCols.some((c) => c.name === "source_mind_session_id")) {
+            this.db.exec("ALTER TABLE coding_sessions ADD COLUMN source_mind_session_id TEXT;");
+          }
+          if (!sessionCols.some((c) => c.name === "source_dispatch_proposal_id")) {
+            this.db.exec(
+              "ALTER TABLE coding_sessions ADD COLUMN source_dispatch_proposal_id TEXT;",
+            );
+          }
+        }
+
         this.db.exec(`PRAGMA user_version = ${MACHINE_DB_SCHEMA_VERSION};`);
       });
     }
@@ -866,6 +909,50 @@ export class MachineStore {
     return this.latestSeq;
   }
 
+  getEffectiveMachinePolicy(): {
+    readonly authorizationLevel?: AuthorizationLevel;
+    readonly mindMaxRuntimeMode?: RuntimeMode;
+  } {
+    this.assertOpen();
+    const authRow = this.db
+      .prepare("SELECT value FROM machine_meta WHERE key = 'effective_authorization_level'")
+      .get() as { value: string } | undefined;
+    const modeRow = this.db
+      .prepare("SELECT value FROM machine_meta WHERE key = 'effective_mind_max_runtime_mode'")
+      .get() as { value: string } | undefined;
+    const parsedAuth =
+      authRow?.value !== undefined ? authorizationLevelSchema.safeParse(authRow.value) : null;
+    const parsedMode =
+      modeRow?.value !== undefined ? runtimeModeSchema.safeParse(modeRow.value) : null;
+    return {
+      ...(parsedAuth?.success === true ? { authorizationLevel: parsedAuth.data } : {}),
+      ...(parsedMode?.success === true ? { mindMaxRuntimeMode: parsedMode.data } : {}),
+    };
+  }
+
+  setEffectiveMachinePolicy(patch: {
+    readonly authorizationLevel?: AuthorizationLevel;
+    readonly mindMaxRuntimeMode?: RuntimeMode;
+  }): void {
+    this.assertOpen();
+    this.withTransaction(() => {
+      if (patch.authorizationLevel !== undefined) {
+        this.db
+          .prepare(
+            "INSERT OR REPLACE INTO machine_meta (key, value) VALUES ('effective_authorization_level', ?)",
+          )
+          .run(patch.authorizationLevel);
+      }
+      if (patch.mindMaxRuntimeMode !== undefined) {
+        this.db
+          .prepare(
+            "INSERT OR REPLACE INTO machine_meta (key, value) VALUES ('effective_mind_max_runtime_mode', ?)",
+          )
+          .run(patch.mindMaxRuntimeMode);
+      }
+    });
+  }
+
   getOldestRetainedSeq(): number | undefined {
     const row = this.db
       .prepare("SELECT MIN(seq) AS min_seq FROM machine_events WHERE epoch_id = ?")
@@ -904,7 +991,7 @@ export class MachineStore {
     this.assertOpen();
     const rows = this.db
       .prepare(
-        `SELECT project_id, machine_id, root_path, name, repo_identity, default_branch, max_runtime_mode, worktree_setup_command, quick_scripts_json, created_at, updated_at
+        `SELECT project_id, machine_id, root_path, name, repo_identity, default_branch, max_runtime_mode, authorization_level, mind_max_runtime_mode, allow_main_workspace_dispatch, worktree_setup_command, quick_scripts_json, created_at, updated_at
          FROM projects
          ORDER BY created_at ASC, project_id ASC`,
       )
@@ -916,7 +1003,7 @@ export class MachineStore {
     this.assertOpen();
     const row = this.db
       .prepare(
-        `SELECT project_id, machine_id, root_path, name, repo_identity, default_branch, max_runtime_mode, worktree_setup_command, quick_scripts_json, created_at, updated_at
+        `SELECT project_id, machine_id, root_path, name, repo_identity, default_branch, max_runtime_mode, authorization_level, mind_max_runtime_mode, allow_main_workspace_dispatch, worktree_setup_command, quick_scripts_json, created_at, updated_at
          FROM projects
          WHERE project_id = ?`,
       )
@@ -972,6 +1059,15 @@ export class MachineStore {
       ...(input.repoIdentity !== undefined ? { repoIdentity: input.repoIdentity } : {}),
       ...(input.defaultBranch !== undefined ? { defaultBranch: input.defaultBranch } : {}),
       ...(input.maxRuntimeMode !== undefined ? { maxRuntimeMode: input.maxRuntimeMode } : {}),
+      ...(input.authorizationLevel !== undefined
+        ? { authorizationLevel: input.authorizationLevel }
+        : {}),
+      ...(input.mindMaxRuntimeMode !== undefined
+        ? { mindMaxRuntimeMode: input.mindMaxRuntimeMode }
+        : {}),
+      ...(input.allowMainWorkspaceDispatch !== undefined
+        ? { allowMainWorkspaceDispatch: input.allowMainWorkspaceDispatch }
+        : {}),
       ...(input.worktreeSetupCommand !== undefined && input.worktreeSetupCommand.trim().length > 0
         ? { worktreeSetupCommand: input.worktreeSetupCommand.trim() }
         : {}),
@@ -984,8 +1080,8 @@ export class MachineStore {
       this.db
         .prepare(
           `INSERT INTO projects (
-            project_id, machine_id, root_path, name, repo_identity, default_branch, max_runtime_mode, worktree_setup_command, quick_scripts_json, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            project_id, machine_id, root_path, name, repo_identity, default_branch, max_runtime_mode, authorization_level, mind_max_runtime_mode, allow_main_workspace_dispatch, worktree_setup_command, quick_scripts_json, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           project.projectId,
@@ -995,6 +1091,13 @@ export class MachineStore {
           project.repoIdentity ?? null,
           project.defaultBranch ?? null,
           project.maxRuntimeMode ?? null,
+          project.authorizationLevel ?? null,
+          project.mindMaxRuntimeMode ?? null,
+          project.allowMainWorkspaceDispatch !== undefined
+            ? project.allowMainWorkspaceDispatch
+              ? 1
+              : 0
+            : null,
           project.worktreeSetupCommand ?? null,
           project.quickScripts !== undefined ? JSON.stringify(project.quickScripts) : null,
           project.createdAt,
@@ -1084,6 +1187,15 @@ export class MachineStore {
         ? { name: input.name.trim() }
         : {}),
       ...(input.maxRuntimeMode !== undefined ? { maxRuntimeMode: input.maxRuntimeMode } : {}),
+      ...(input.authorizationLevel !== undefined
+        ? { authorizationLevel: input.authorizationLevel }
+        : {}),
+      ...(input.mindMaxRuntimeMode !== undefined
+        ? { mindMaxRuntimeMode: input.mindMaxRuntimeMode }
+        : {}),
+      ...(input.allowMainWorkspaceDispatch !== undefined
+        ? { allowMainWorkspaceDispatch: input.allowMainWorkspaceDispatch }
+        : {}),
       ...(nextSetupCommand !== undefined ? { worktreeSetupCommand: nextSetupCommand } : {}),
       ...(nextQuickScripts !== undefined ? { quickScripts: nextQuickScripts } : {}),
       updatedAt: nowIso,
@@ -1093,12 +1205,19 @@ export class MachineStore {
       this.db
         .prepare(
           `UPDATE projects
-           SET name = ?, max_runtime_mode = ?, worktree_setup_command = ?, quick_scripts_json = ?, updated_at = ?
+           SET name = ?, max_runtime_mode = ?, authorization_level = ?, mind_max_runtime_mode = ?, allow_main_workspace_dispatch = ?, worktree_setup_command = ?, quick_scripts_json = ?, updated_at = ?
            WHERE project_id = ?`,
         )
         .run(
           updatedProject.name,
           updatedProject.maxRuntimeMode ?? null,
+          updatedProject.authorizationLevel ?? null,
+          updatedProject.mindMaxRuntimeMode ?? null,
+          updatedProject.allowMainWorkspaceDispatch !== undefined
+            ? updatedProject.allowMainWorkspaceDispatch
+              ? 1
+              : 0
+            : null,
           updatedProject.worktreeSetupCommand ?? null,
           updatedProject.quickScripts !== undefined
             ? JSON.stringify(updatedProject.quickScripts)
@@ -1371,6 +1490,12 @@ export class MachineStore {
         ? { availableThinkingLevels: [...input.availableThinkingLevels] }
         : {}),
       origin: input.origin,
+      ...(input.sourceMindSessionId !== undefined
+        ? { sourceMindSessionId: input.sourceMindSessionId }
+        : {}),
+      ...(input.sourceDispatchProposalId !== undefined
+        ? { sourceDispatchProposalId: input.sourceDispatchProposalId }
+        : {}),
       ...(input.handoffFromSessionId !== undefined
         ? { handoffFromSessionId: input.handoffFromSessionId }
         : {}),
@@ -1392,10 +1517,11 @@ export class MachineStore {
             session_id, project_id, machine_id, harness_id, harness_session_id,
             title, cwd, worktree_id, worktree_path, branch, status, runtime_mode, interaction_mode,
             model, thinking_level, available_thinking_levels_json, origin,
+            source_mind_session_id, source_dispatch_proposal_id,
             handoff_from_session_id, handoff_source_json, capabilities_json, latest_session_seq,
             active_turn_id, queued_turn_count, pending_runtime_request_count, harness_loaded,
             created_at, updated_at, last_activity_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           session.sessionId,
@@ -1417,6 +1543,8 @@ export class MachineStore {
             ? JSON.stringify(session.availableThinkingLevels)
             : null,
           session.origin,
+          session.sourceMindSessionId ?? null,
+          session.sourceDispatchProposalId ?? null,
           session.handoffFromSessionId ?? null,
           session.handoffSource !== undefined ? JSON.stringify(session.handoffSource) : null,
           JSON.stringify(session.capabilities),
@@ -2828,6 +2956,13 @@ export class MachineStore {
       ...(row.repo_identity !== null ? { repoIdentity: row.repo_identity } : {}),
       ...(row.default_branch !== null ? { defaultBranch: row.default_branch } : {}),
       ...(row.max_runtime_mode !== null ? { maxRuntimeMode: row.max_runtime_mode } : {}),
+      ...(row.authorization_level !== null ? { authorizationLevel: row.authorization_level } : {}),
+      ...(row.mind_max_runtime_mode !== null
+        ? { mindMaxRuntimeMode: row.mind_max_runtime_mode }
+        : {}),
+      ...(row.allow_main_workspace_dispatch !== null
+        ? { allowMainWorkspaceDispatch: row.allow_main_workspace_dispatch === 1 }
+        : {}),
       ...(row.worktree_setup_command !== null
         ? { worktreeSetupCommand: row.worktree_setup_command }
         : {}),
@@ -3032,6 +3167,12 @@ export class MachineStore {
           }
         : {}),
       origin: row.origin,
+      ...(row.source_mind_session_id !== null
+        ? { sourceMindSessionId: row.source_mind_session_id }
+        : {}),
+      ...(row.source_dispatch_proposal_id !== null
+        ? { sourceDispatchProposalId: row.source_dispatch_proposal_id }
+        : {}),
       ...(row.handoff_from_session_id !== null
         ? { handoffFromSessionId: row.handoff_from_session_id }
         : {}),

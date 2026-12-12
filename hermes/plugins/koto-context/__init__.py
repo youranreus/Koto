@@ -160,6 +160,25 @@ def _format_situation_snapshot(payload: dict[str, Any]) -> Optional[str]:
         for item in highlighted:
             lines.append(_format_session_line(item))
 
+    proposals_block = payload.get("dispatchProposals")
+    if isinstance(proposals_block, dict):
+        pending_proposals_raw = proposals_block.get("pending")
+        pending_proposals = (
+            [p for p in pending_proposals_raw if isinstance(p, dict)]
+            if isinstance(pending_proposals_raw, list)
+            else []
+        )
+        pending_proposal_count = int(
+            proposals_block.get("pendingCount", len(pending_proposals)) or 0
+        )
+        lines.append(f"Dispatch Proposals: {pending_proposal_count} pending approval")
+        for item in pending_proposals[:5]:
+            pid = str(item.get("proposalId") or "?")
+            action = str(item.get("action") or "dispatch")
+            machine_name = str(item.get("targetMachineName") or item.get("targetMachineId") or "?")
+            project_name = str(item.get("targetProjectName") or item.get("targetProjectId") or "?")
+            lines.append(f"- [{action}] {machine_name}/{project_name} ({pid})")
+
     tasks_block = payload.get("tasks")
     if isinstance(tasks_block, dict):
         pending_review = int(tasks_block.get("pendingReviewCount", 0) or 0)
@@ -175,8 +194,8 @@ def _format_situation_snapshot(payload: dict[str, Any]) -> Optional[str]:
             lines.append("Tasks (Kanban): summary temporarily unavailable")
 
     lines.append(
-        "Tip: Use Koto Hub MCP read-only tools for session search, transcripts, diff summaries, "
-        "or live project files/git status."
+        "Tip: Use Koto Hub MCP tools for cross-machine search, transcripts, diffs, "
+        "live project files/git status, and the 4 managed Coding Session dispatch primitives."
     )
 
     rendered = "\n".join(lines).strip()

@@ -9,6 +9,29 @@ export const AUTHORIZATION_LEVELS = [
 export const authorizationLevelSchema = z.enum(AUTHORIZATION_LEVELS);
 export type AuthorizationLevel = z.infer<typeof authorizationLevelSchema>;
 
+export function authorizationLevelRank(level: AuthorizationLevel): number {
+  return AUTHORIZATION_LEVELS.indexOf(level);
+}
+
+export function isAuthorizationLevelAtMost(
+  level: AuthorizationLevel,
+  ceiling: AuthorizationLevel,
+): boolean {
+  return authorizationLevelRank(level) <= authorizationLevelRank(ceiling);
+}
+
+export function minAuthorizationLevel(
+  ...levels: ReadonlyArray<AuthorizationLevel | undefined>
+): AuthorizationLevel {
+  let lowest: AuthorizationLevel = "auto-dispatch";
+  for (const level of levels) {
+    if (level !== undefined && authorizationLevelRank(level) < authorizationLevelRank(lowest)) {
+      lowest = level;
+    }
+  }
+  return lowest;
+}
+
 export const RUNTIME_MODES = [
   "approval-required",
   "auto-accept-edits",
@@ -17,6 +40,42 @@ export const RUNTIME_MODES = [
 ] as const;
 export const runtimeModeSchema = z.enum(RUNTIME_MODES);
 export type RuntimeMode = z.infer<typeof runtimeModeSchema>;
+
+export function runtimeModeRank(mode: RuntimeMode): number {
+  return RUNTIME_MODES.indexOf(mode);
+}
+
+export function isRuntimeModeAtMost(mode: RuntimeMode, ceiling: RuntimeMode): boolean {
+  return runtimeModeRank(mode) <= runtimeModeRank(ceiling);
+}
+
+export function minRuntimeMode(...modes: ReadonlyArray<RuntimeMode | undefined>): RuntimeMode {
+  let lowest: RuntimeMode = "full-access";
+  for (const mode of modes) {
+    if (mode !== undefined && runtimeModeRank(mode) < runtimeModeRank(lowest)) {
+      lowest = mode;
+    }
+  }
+  return lowest;
+}
+
+export const RPC_ACTOR_KINDS = ["user", "mind"] as const;
+export const rpcActorKindSchema = z.enum(RPC_ACTOR_KINDS);
+export type RpcActorKind = z.infer<typeof rpcActorKindSchema>;
+
+export const DISPATCH_AUTHORIZATION_MODES = ["approved_proposal", "auto_dispatch"] as const;
+export const dispatchAuthorizationModeSchema = z.enum(DISPATCH_AUTHORIZATION_MODES);
+export type DispatchAuthorizationMode = z.infer<typeof dispatchAuthorizationModeSchema>;
+
+export const mindDispatchMetadataSchema = z.object({
+  actor: z.literal("mind"),
+  mode: dispatchAuthorizationModeSchema,
+  sourceMindSessionId: z.string().min(1),
+  sourceDispatchProposalId: z.string().min(1).optional(),
+  approvedByDeviceId: z.string().min(1).optional(),
+  approvedAt: z.iso.datetime().optional(),
+});
+export type MindDispatchMetadata = z.infer<typeof mindDispatchMetadataSchema>;
 
 export const INTERACTION_MODES = ["default", "plan"] as const;
 export const interactionModeSchema = z.enum(INTERACTION_MODES);

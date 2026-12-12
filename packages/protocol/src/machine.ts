@@ -11,6 +11,7 @@ import {
   RUNTIME_MODES,
   type RuntimeMode,
   resyncReasonSchema,
+  rpcActorKindSchema,
   runtimeModeSchema,
 } from "./enums.ts";
 import {
@@ -52,6 +53,7 @@ export const MACHINE_EVENT_TYPES = [
   "worktree.created",
   "worktree.removed",
   "machine.status_changed",
+  "machine.policy.updated",
   "harness.catalog.updated",
   "session.created",
   "session.updated",
@@ -89,8 +91,10 @@ export const machineStateSchema = z.object({
   epochId: nonEmptyString,
   machineSeq: nonNegativeInt,
   localCeiling: authorizationLevelSchema,
+  effectiveAuthorizationLevel: authorizationLevelSchema.optional(),
   maxRuntimeMode: runtimeModeSchema,
   mindMaxRuntimeMode: runtimeModeSchema,
+  effectiveMindMaxRuntimeMode: runtimeModeSchema.optional(),
   allowRemoteTerminal: z.boolean(),
   startedAt: isoTimestamp,
   version: nonEmptyString.optional(),
@@ -105,6 +109,9 @@ export const projectSchema = z.object({
   repoIdentity: nonEmptyString.optional(),
   defaultBranch: nonEmptyString.optional(),
   maxRuntimeMode: runtimeModeSchema.optional(),
+  authorizationLevel: authorizationLevelSchema.optional(),
+  mindMaxRuntimeMode: runtimeModeSchema.optional(),
+  allowMainWorkspaceDispatch: z.boolean().optional(),
   worktreeSetupCommand: nonEmptyString.optional(),
   quickScripts: z.array(projectQuickScriptSchema).optional(),
   createdAt: isoTimestamp,
@@ -173,6 +180,9 @@ export const projectRegisterParamsSchema = z.object({
   rootPath: nonEmptyString,
   name: nonEmptyString.optional(),
   maxRuntimeMode: runtimeModeSchema.optional(),
+  authorizationLevel: authorizationLevelSchema.optional(),
+  mindMaxRuntimeMode: runtimeModeSchema.optional(),
+  allowMainWorkspaceDispatch: z.boolean().optional(),
   worktreeSetupCommand: nonEmptyString.optional(),
   quickScripts: z.array(projectQuickScriptSchema).optional(),
 });
@@ -189,6 +199,9 @@ export const projectUpdateParamsSchema = z.object({
   projectId: nonEmptyString,
   name: nonEmptyString.optional(),
   maxRuntimeMode: runtimeModeSchema.optional(),
+  authorizationLevel: authorizationLevelSchema.optional(),
+  mindMaxRuntimeMode: runtimeModeSchema.optional(),
+  allowMainWorkspaceDispatch: z.boolean().optional(),
   worktreeSetupCommand: z.string().optional(),
   quickScripts: z.array(projectQuickScriptSchema).optional(),
 });
@@ -229,8 +242,10 @@ export type MachineStatusResult = z.infer<typeof machineStatusResultSchema>;
 export const machineConfigViewSchema = z.object({
   name: nonEmptyString,
   localCeiling: authorizationLevelSchema,
+  effectiveAuthorizationLevel: authorizationLevelSchema.optional(),
   maxRuntimeMode: runtimeModeSchema,
   mindMaxRuntimeMode: runtimeModeSchema,
+  effectiveMindMaxRuntimeMode: runtimeModeSchema.optional(),
   allowRemoteTerminal: z.boolean(),
   harnesses: z.array(harnessConfigRecordSchema).optional(),
 });
@@ -347,6 +362,8 @@ export const projectFileReadParamsSchema = z.object({
   startLine: positiveInt.optional(),
   endLine: positiveInt.optional(),
   maxBytes: z.number().int().min(1).max(PROJECT_FILE_READ_MAX_BYTES).optional(),
+  actor: rpcActorKindSchema.optional(),
+  sourceMindSessionId: nonEmptyString.optional(),
 });
 export type ProjectFileReadParams = z.infer<typeof projectFileReadParamsSchema>;
 
@@ -378,6 +395,8 @@ export type ProjectGitStatusEntry = z.infer<typeof projectGitStatusEntrySchema>;
 export const projectGitStatusParamsSchema = z.object({
   projectId: nonEmptyString,
   sessionId: nonEmptyString.optional(),
+  actor: rpcActorKindSchema.optional(),
+  sourceMindSessionId: nonEmptyString.optional(),
 });
 export type ProjectGitStatusParams = z.infer<typeof projectGitStatusParamsSchema>;
 

@@ -23,11 +23,13 @@ export const FORBIDDEN_REMOTE_RPC_METHODS = new Set<string>(["machine.config.upd
 export const PROXIABLE_MACHINE_RPC_METHODS = new Set<string>([
   "machine.status",
   "machine.config.get",
+  "machine.policy.update",
   "harness.catalog.get",
   "harness.catalog.refresh",
   "project.list",
   "project.register",
   "project.update",
+  "project.policy.update",
   "project.remove",
   "project.branches.list",
   "project.file.read",
@@ -78,6 +80,13 @@ interface PendingProxyCall {
 export interface MachineProxyRouterOptions {
   readonly defaultTimeoutMs?: number;
   readonly worktreeTimeoutMs?: number;
+  readonly onSecurityDenial?: (event: {
+    readonly eventType: "remote_pty.denied" | "runtime_request.proxy_denied" | "policy.denied";
+    readonly machineId: string;
+    readonly method: string;
+    readonly reason: string;
+    readonly details?: JsonObject;
+  }) => void;
 }
 
 export function isPtyRpcMethod(method: string): boolean {
@@ -115,12 +124,16 @@ export function isWorktreeProxyMethod(method: string, params?: JsonObject): bool
 export class MachineProxyRouter {
   private readonly defaultTimeoutMs: number;
   private readonly worktreeTimeoutMs: number;
+  private readonly onSecurityDenial?: MachineProxyRouterOptions["onSecurityDenial"];
   private readonly connectedMachines = new Map<string, ConnectedMachineHandle>();
   private readonly pendingByMachine = new Map<string, Set<PendingProxyCall>>();
 
   constructor(options: MachineProxyRouterOptions = {}) {
     this.defaultTimeoutMs = options.defaultTimeoutMs ?? HUB_PROXY_DEFAULT_TIMEOUT_MS;
     this.worktreeTimeoutMs = options.worktreeTimeoutMs ?? HUB_PROXY_WORKTREE_TIMEOUT_MS;
+    if (options.onSecurityDenial !== undefined) {
+      this.onSecurityDenial = options.onSecurityDenial;
+    }
   }
 
   registerMachine(handle: ConnectedMachineHandle): ConnectedMachineHandle | undefined {
@@ -233,12 +246,43 @@ export class MachineProxyRouter {
 
     // Defense-in-depth: strictly local-loopback methods are forbidden over Hub remote proxy (ADR-0005 / ADR-0009)
     if (isForbiddenRemoteRpcMethod(method)) {
+      this.onSecurityDenial?.({
+        eventType: "policy.denied",
+        machineId,
+        method,
+        reason: "forbidden_remote_rpc_method",
+      });
       throw new KotoTransportError(
         createKotoError(
           "forbidden",
           `${method} is strictly forbidden over Hub remote proxy`,
           false,
           { machineId, method },
+        ),
+      );
+    }
+
+    // Two-layer permission decoupling red line (Hub side): Mind may NEVER proxy-approve Runtime Requests (ADR-0005)
+    if (
+      method === "session.runtime_request.respond" &&
+      params !== undefined &&
+      (params.actor === "mind" ||
+        params.origin === "mind" ||
+        params.mindDispatch !== undefined ||
+        params.sourceMindSessionId !== undefined)
+    ) {
+      this.onSecurityDenial?.({
+        eventType: "runtime_request.proxy_denied",
+        machineId,
+        method,
+        reason: "mind_runtime_request_proxy_forbidden",
+      });
+      throw new KotoTransportError(
+        createKotoError(
+          "forbidden",
+          "Mind is strictly forbidden from approving or responding to Harness Runtime Requests (ADR-0005)",
+          false,
+          { machineId, method, reason: "mind_runtime_request_proxy_forbidden" },
         ),
       );
     }
@@ -250,6 +294,13 @@ export class MachineProxyRouter {
       const allowRemoteTerminal =
         live !== undefined ? live.allowRemoteTerminal : (stored?.allowRemoteTerminal ?? false);
       if (!allowRemoteTerminal) {
+        this.onSecurityDenial?.({
+          eventType: "remote_pty.denied",
+          machineId,
+          method,
+          reason: "remote_terminal_disabled",
+          details: { allowRemoteTerminal: false },
+        });
         throw new KotoTransportError(
           createKotoError(
             "forbidden",

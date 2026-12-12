@@ -489,6 +489,28 @@ extension KotoStore {
              .kanbanBoardSynced:
             reduceKanbanHubEvent(eventType, frame: frame)
 
+        case .machinePolicyUpdated, .dispatchPolicyUpdated:
+            if let payload = try? KotoJSONCodec.decode(KotoDispatchPolicyUpdatedPayload.self, from: frame.payload) {
+                if let updatedMachine = payload.machine, updatedMachine.machineId != localId {
+                    machinesById[updatedMachine.machineId] = updatedMachine
+                    try? cache?.upsertMachine(updatedMachine, isLocal: false)
+                }
+                if let updatedProject = payload.project, updatedProject.machineId != localId {
+                    projectsById[updatedProject.projectId] = updatedProject
+                    try? cache?.upsertProject(updatedProject)
+                }
+            } else if let payload = try? KotoJSONCodec.decode(KotoMachineStatusChangedPayload.self, from: frame.payload),
+                      payload.machine.machineId != localId {
+                machinesById[payload.machine.machineId] = payload.machine
+                try? cache?.upsertMachine(payload.machine, isLocal: false)
+            }
+
+        case .dispatchProposalCreated,
+             .dispatchProposalUpdated,
+             .dispatchProposalResolved,
+             .dispatchProposalExpired:
+            break
+
         case .deviceEnrolled, .deviceRevoked, .syncResyncRequired:
             break
 

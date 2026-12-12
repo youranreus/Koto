@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { interactionModeSchema, resyncReasonSchema, runtimeModeSchema } from "./enums.ts";
+import { dispatchProposalSchema } from "./dispatch.ts";
+import {
+  interactionModeSchema,
+  mindDispatchMetadataSchema,
+  resyncReasonSchema,
+  runtimeModeSchema,
+} from "./enums.ts";
 import { eventFrameSchema } from "./frames.ts";
 import { harnessIdSchema } from "./harness.ts";
 import { jsonObjectSchema } from "./json.ts";
@@ -52,6 +58,7 @@ export const HUB_EVENT_TYPES = [
   "machine.connected",
   "machine.disconnected",
   "machine.status_changed",
+  "machine.policy.updated",
   "project.registered",
   "project.updated",
   "project.removed",
@@ -75,6 +82,11 @@ export const HUB_EVENT_TYPES = [
   "kanban.task.commented",
   "kanban.task.unblocked",
   "kanban.board.synced",
+  "dispatch.proposal.created",
+  "dispatch.proposal.updated",
+  "dispatch.proposal.resolved",
+  "dispatch.proposal.expired",
+  "dispatch.policy.updated",
 ] as const;
 export const hubEventTypeSchema = z.enum(HUB_EVENT_TYPES);
 export type HubEventType = z.infer<typeof hubEventTypeSchema>;
@@ -127,6 +139,7 @@ export const hubDirectorySnapshotSchema = z.object({
   machines: z.array(machineStateSchema),
   projects: z.array(projectSchema),
   sessions: z.array(codingSessionSchema).optional(),
+  pendingDispatchProposals: z.array(dispatchProposalSchema).optional(),
   excludedMachineIds: z.array(nonEmptyString).optional(),
   generatedAt: isoTimestamp,
 });
@@ -445,6 +458,9 @@ export const hubSessionHandoffParamsSchema = z.object({
   model: nonEmptyString.optional(),
   thinkingLevel: nonEmptyString.optional(),
   origin: sessionOriginSchema.optional(),
+  sourceMindSessionId: nonEmptyString.optional(),
+  sourceDispatchProposalId: nonEmptyString.optional(),
+  mindDispatch: mindDispatchMetadataSchema.optional(),
   worktreeId: nonEmptyString.optional(),
   createWorktree: sessionCreateWorktreeSpecSchema.optional(),
   useMainWorkspace: z.boolean().optional(),

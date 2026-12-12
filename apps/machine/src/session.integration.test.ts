@@ -605,6 +605,7 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
     saveMachineConfig(
       join(userdataDir, "config.json"),
       createDefaultMachineConfig({
+        localCeiling: "auto-dispatch",
         maxRuntimeMode: "full-access",
         mindMaxRuntimeMode: "approval-required",
       }),

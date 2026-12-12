@@ -23,7 +23,7 @@ import {
 } from "@koto/transport";
 import { afterEach, describe, expect, it } from "vitest";
 import { HubDaemon } from "../daemon.ts";
-import { HUB_MCP_READ_ONLY_TOOL_NAMES } from "./mcp-server.ts";
+import { HUB_MCP_ALL_TOOL_NAMES } from "./mcp-server.ts";
 
 const thisDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(thisDir, "../../../..");
@@ -530,10 +530,8 @@ describe("End-to-end koto-context pre_llm_call, Hub Loopback Read-Only MCP, and 
     expect(replyText).toContain("SQLite WAL Stall Analysis");
     expect(replyText).toContain("1 pending review");
 
-    // 2. Hub loopback MCP server exposed strictly the 7 read-only tools (zero write/PTY)!
-    expect(replyText).toContain(
-      `[MCP_TOOLS]\n${JSON.stringify([...HUB_MCP_READ_ONLY_TOOL_NAMES])}`,
-    );
+    // 2. Hub loopback MCP server exposed strictly the 7 read-only + 4 managed Coding Session write tools (zero bare shell/file write/PTY)!
+    expect(replyText).toContain(`[MCP_TOOLS]\n${JSON.stringify([...HUB_MCP_ALL_TOOL_NAMES])}`);
 
     // 3. Offline FTS5 search hit the disconnected Cloud Box transcript!
     expect(replyText).toContain("sess-cloud-wal");

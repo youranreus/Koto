@@ -164,6 +164,184 @@ public enum KotoAttachmentStatus: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoAuditEventType: Codable, Sendable, Equatable {
+    case dispatchRequested
+    case dispatchProposalCreated
+    case dispatchProposalApproved
+    case dispatchProposalRejected
+    case dispatchProposalExpired
+    case dispatchExecuted
+    case dispatchDenied
+    case policyUpdated
+    case policyDenied
+    case sourceReadAllowed
+    case sourceReadDenied
+    case runtimeRequestProxyDenied
+    case remotePtyDenied
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "dispatch.requested":
+            self = .dispatchRequested
+        case "dispatch.proposal.created":
+            self = .dispatchProposalCreated
+        case "dispatch.proposal.approved":
+            self = .dispatchProposalApproved
+        case "dispatch.proposal.rejected":
+            self = .dispatchProposalRejected
+        case "dispatch.proposal.expired":
+            self = .dispatchProposalExpired
+        case "dispatch.executed":
+            self = .dispatchExecuted
+        case "dispatch.denied":
+            self = .dispatchDenied
+        case "policy.updated":
+            self = .policyUpdated
+        case "policy.denied":
+            self = .policyDenied
+        case "source_read.allowed":
+            self = .sourceReadAllowed
+        case "source_read.denied":
+            self = .sourceReadDenied
+        case "runtime_request.proxy_denied":
+            self = .runtimeRequestProxyDenied
+        case "remote_pty.denied":
+            self = .remotePtyDenied
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .dispatchRequested:
+            try container.encode("dispatch.requested")
+        case .dispatchProposalCreated:
+            try container.encode("dispatch.proposal.created")
+        case .dispatchProposalApproved:
+            try container.encode("dispatch.proposal.approved")
+        case .dispatchProposalRejected:
+            try container.encode("dispatch.proposal.rejected")
+        case .dispatchProposalExpired:
+            try container.encode("dispatch.proposal.expired")
+        case .dispatchExecuted:
+            try container.encode("dispatch.executed")
+        case .dispatchDenied:
+            try container.encode("dispatch.denied")
+        case .policyUpdated:
+            try container.encode("policy.updated")
+        case .policyDenied:
+            try container.encode("policy.denied")
+        case .sourceReadAllowed:
+            try container.encode("source_read.allowed")
+        case .sourceReadDenied:
+            try container.encode("source_read.denied")
+        case .runtimeRequestProxyDenied:
+            try container.encode("runtime_request.proxy_denied")
+        case .remotePtyDenied:
+            try container.encode("remote_pty.denied")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoAuditOutcome: Codable, Sendable, Equatable {
+    case allowed
+    case pendingApproval
+    case approved
+    case rejected
+    case denied
+    case expired
+    case cancelled
+    case failed
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "allowed":
+            self = .allowed
+        case "pending_approval":
+            self = .pendingApproval
+        case "approved":
+            self = .approved
+        case "rejected":
+            self = .rejected
+        case "denied":
+            self = .denied
+        case "expired":
+            self = .expired
+        case "cancelled":
+            self = .cancelled
+        case "failed":
+            self = .failed
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .allowed:
+            try container.encode("allowed")
+        case .pendingApproval:
+            try container.encode("pending_approval")
+        case .approved:
+            try container.encode("approved")
+        case .rejected:
+            try container.encode("rejected")
+        case .denied:
+            try container.encode("denied")
+        case .expired:
+            try container.encode("expired")
+        case .cancelled:
+            try container.encode("cancelled")
+        case .failed:
+            try container.encode("failed")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoAuditSide: Codable, Sendable, Equatable {
+    case hub
+    case machine
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "hub":
+            self = .hub
+        case "machine":
+            self = .machine
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .hub:
+            try container.encode("hub")
+        case .machine:
+            try container.encode("machine")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoAuthorizationLevel: Codable, Sendable, Equatable {
     case contextOnly
     case readOnly
@@ -358,6 +536,237 @@ public enum KotoDiffViewMode: Codable, Sendable, Equatable {
             try container.encode("split")
         case .unified:
             try container.encode("unified")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoDispatchAuthorizationMode: Codable, Sendable, Equatable {
+    case approvedProposal
+    case autoDispatch
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "approved_proposal":
+            self = .approvedProposal
+        case "auto_dispatch":
+            self = .autoDispatch
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .approvedProposal:
+            try container.encode("approved_proposal")
+        case .autoDispatch:
+            try container.encode("auto_dispatch")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoDispatchEventType: Codable, Sendable, Equatable {
+    case dispatchProposalCreated
+    case dispatchProposalUpdated
+    case dispatchProposalResolved
+    case dispatchProposalExpired
+    case dispatchPolicyUpdated
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "dispatch.proposal.created":
+            self = .dispatchProposalCreated
+        case "dispatch.proposal.updated":
+            self = .dispatchProposalUpdated
+        case "dispatch.proposal.resolved":
+            self = .dispatchProposalResolved
+        case "dispatch.proposal.expired":
+            self = .dispatchProposalExpired
+        case "dispatch.policy.updated":
+            self = .dispatchPolicyUpdated
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .dispatchProposalCreated:
+            try container.encode("dispatch.proposal.created")
+        case .dispatchProposalUpdated:
+            try container.encode("dispatch.proposal.updated")
+        case .dispatchProposalResolved:
+            try container.encode("dispatch.proposal.resolved")
+        case .dispatchProposalExpired:
+            try container.encode("dispatch.proposal.expired")
+        case .dispatchPolicyUpdated:
+            try container.encode("dispatch.policy.updated")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoDispatchProposalAction: Codable, Sendable, Equatable {
+    case createCodingSession
+    case continueCodingSession
+    case handoffCodingSession
+    case interruptCodingSession
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "create_coding_session":
+            self = .createCodingSession
+        case "continue_coding_session":
+            self = .continueCodingSession
+        case "handoff_coding_session":
+            self = .handoffCodingSession
+        case "interrupt_coding_session":
+            self = .interruptCodingSession
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .createCodingSession:
+            try container.encode("create_coding_session")
+        case .continueCodingSession:
+            try container.encode("continue_coding_session")
+        case .handoffCodingSession:
+            try container.encode("handoff_coding_session")
+        case .interruptCodingSession:
+            try container.encode("interrupt_coding_session")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoDispatchProposalDecision: Codable, Sendable, Equatable {
+    case approve
+    case reject
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "approve":
+            self = .approve
+        case "reject":
+            self = .reject
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .approve:
+            try container.encode("approve")
+        case .reject:
+            try container.encode("reject")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoDispatchProposalStatus: Codable, Sendable, Equatable {
+    case pending
+    case approved
+    case rejected
+    case expired
+    case cancelled
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "pending":
+            self = .pending
+        case "approved":
+            self = .approved
+        case "rejected":
+            self = .rejected
+        case "expired":
+            self = .expired
+        case "cancelled":
+            self = .cancelled
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .pending:
+            try container.encode("pending")
+        case .approved:
+            try container.encode("approved")
+        case .rejected:
+            try container.encode("rejected")
+        case .expired:
+            try container.encode("expired")
+        case .cancelled:
+            try container.encode("cancelled")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoDispatchWorkspaceTarget: Codable, Sendable, Equatable {
+    case main
+    case newWorktree
+    case existingWorktree
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "main":
+            self = .main
+        case "new_worktree":
+            self = .newWorktree
+        case "existing_worktree":
+            self = .existingWorktree
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .main:
+            try container.encode("main")
+        case .newWorktree:
+            try container.encode("new_worktree")
+        case .existingWorktree:
+            try container.encode("existing_worktree")
         case .unknown(let rawValue):
             try container.encode(rawValue)
         }
@@ -592,6 +1001,7 @@ public enum KotoHubEventType: Codable, Sendable, Equatable {
     case machineConnected
     case machineDisconnected
     case machineStatusChanged
+    case machinePolicyUpdated
     case projectRegistered
     case projectUpdated
     case projectRemoved
@@ -615,6 +1025,11 @@ public enum KotoHubEventType: Codable, Sendable, Equatable {
     case kanbanTaskCommented
     case kanbanTaskUnblocked
     case kanbanBoardSynced
+    case dispatchProposalCreated
+    case dispatchProposalUpdated
+    case dispatchProposalResolved
+    case dispatchProposalExpired
+    case dispatchPolicyUpdated
     case unknown(String)
 
     public init(from decoder: Decoder) throws {
@@ -633,6 +1048,8 @@ public enum KotoHubEventType: Codable, Sendable, Equatable {
             self = .machineDisconnected
         case "machine.status_changed":
             self = .machineStatusChanged
+        case "machine.policy.updated":
+            self = .machinePolicyUpdated
         case "project.registered":
             self = .projectRegistered
         case "project.updated":
@@ -679,6 +1096,16 @@ public enum KotoHubEventType: Codable, Sendable, Equatable {
             self = .kanbanTaskUnblocked
         case "kanban.board.synced":
             self = .kanbanBoardSynced
+        case "dispatch.proposal.created":
+            self = .dispatchProposalCreated
+        case "dispatch.proposal.updated":
+            self = .dispatchProposalUpdated
+        case "dispatch.proposal.resolved":
+            self = .dispatchProposalResolved
+        case "dispatch.proposal.expired":
+            self = .dispatchProposalExpired
+        case "dispatch.policy.updated":
+            self = .dispatchPolicyUpdated
         default:
             self = .unknown(rawValue)
         }
@@ -699,6 +1126,8 @@ public enum KotoHubEventType: Codable, Sendable, Equatable {
             try container.encode("machine.disconnected")
         case .machineStatusChanged:
             try container.encode("machine.status_changed")
+        case .machinePolicyUpdated:
+            try container.encode("machine.policy.updated")
         case .projectRegistered:
             try container.encode("project.registered")
         case .projectUpdated:
@@ -745,6 +1174,16 @@ public enum KotoHubEventType: Codable, Sendable, Equatable {
             try container.encode("kanban.task.unblocked")
         case .kanbanBoardSynced:
             try container.encode("kanban.board.synced")
+        case .dispatchProposalCreated:
+            try container.encode("dispatch.proposal.created")
+        case .dispatchProposalUpdated:
+            try container.encode("dispatch.proposal.updated")
+        case .dispatchProposalResolved:
+            try container.encode("dispatch.proposal.resolved")
+        case .dispatchProposalExpired:
+            try container.encode("dispatch.proposal.expired")
+        case .dispatchPolicyUpdated:
+            try container.encode("dispatch.policy.updated")
         case .unknown(let rawValue):
             try container.encode(rawValue)
         }
@@ -1275,6 +1714,7 @@ public enum KotoMachineEventType: Codable, Sendable, Equatable {
     case worktreeCreated
     case worktreeRemoved
     case machineStatusChanged
+    case machinePolicyUpdated
     case harnessCatalogUpdated
     case sessionCreated
     case sessionUpdated
@@ -1298,6 +1738,8 @@ public enum KotoMachineEventType: Codable, Sendable, Equatable {
             self = .worktreeRemoved
         case "machine.status_changed":
             self = .machineStatusChanged
+        case "machine.policy.updated":
+            self = .machinePolicyUpdated
         case "harness.catalog.updated":
             self = .harnessCatalogUpdated
         case "session.created":
@@ -1328,6 +1770,8 @@ public enum KotoMachineEventType: Codable, Sendable, Equatable {
             try container.encode("worktree.removed")
         case .machineStatusChanged:
             try container.encode("machine.status_changed")
+        case .machinePolicyUpdated:
+            try container.encode("machine.policy.updated")
         case .harnessCatalogUpdated:
             try container.encode("harness.catalog.updated")
         case .sessionCreated:
@@ -1492,6 +1936,42 @@ public enum KotoMindContextReferenceKind: Codable, Sendable, Equatable {
             try container.encode("session")
         case .kanban:
             try container.encode("kanban")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoMindDispatchOutcomeStatus: Codable, Sendable, Equatable {
+    case pendingApproval
+    case dispatched
+    case rejected
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "pending_approval":
+            self = .pendingApproval
+        case "dispatched":
+            self = .dispatched
+        case "rejected":
+            self = .rejected
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .pendingApproval:
+            try container.encode("pending_approval")
+        case .dispatched:
+            try container.encode("dispatched")
+        case .rejected:
+            try container.encode("rejected")
         case .unknown(let rawValue):
             try container.encode(rawValue)
         }
@@ -2076,6 +2556,37 @@ public enum KotoResyncReason: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoRpcActorKind: Codable, Sendable, Equatable {
+    case user
+    case mind
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "user":
+            self = .user
+        case "mind":
+            self = .mind
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .user:
+            try container.encode("user")
+        case .mind:
+            try container.encode("mind")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoRuntimeMode: Codable, Sendable, Equatable {
     case approvalRequired
     case autoAcceptEdits
@@ -2620,6 +3131,79 @@ public struct KotoAttachmentUploadResponse: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoAuditLogEntry: Codable, Sendable, Equatable {
+    public let seq: Int
+    public let side: KotoAuditSide
+    public let eventType: KotoAuditEventType
+    public let outcome: KotoAuditOutcome
+    public let timestamp: String
+    public let machineId: String?
+    public let projectId: String?
+    public let sessionId: String?
+    public let proposalId: String?
+    public let sourceMindSessionId: String?
+    public let actor: KotoRpcActorKind?
+    public let deviceId: String?
+    public let clientActionId: String?
+    public let method: String?
+    public let action: String?
+    public let requestedRuntimeMode: KotoRuntimeMode?
+    public let effectiveAuthorizationLevel: KotoAuthorizationLevel?
+    public let localCeiling: KotoAuthorizationLevel?
+    public let reason: String?
+    public let details: [String: KotoJSONValue]?
+    public let prevHash: String
+    public let entryHash: String
+
+    public init(
+        seq: Int,
+        side: KotoAuditSide,
+        eventType: KotoAuditEventType,
+        outcome: KotoAuditOutcome,
+        timestamp: String,
+        machineId: String? = nil,
+        projectId: String? = nil,
+        sessionId: String? = nil,
+        proposalId: String? = nil,
+        sourceMindSessionId: String? = nil,
+        actor: KotoRpcActorKind? = nil,
+        deviceId: String? = nil,
+        clientActionId: String? = nil,
+        method: String? = nil,
+        action: String? = nil,
+        requestedRuntimeMode: KotoRuntimeMode? = nil,
+        effectiveAuthorizationLevel: KotoAuthorizationLevel? = nil,
+        localCeiling: KotoAuthorizationLevel? = nil,
+        reason: String? = nil,
+        details: [String: KotoJSONValue]? = nil,
+        prevHash: String,
+        entryHash: String
+    ) {
+        self.seq = seq
+        self.side = side
+        self.eventType = eventType
+        self.outcome = outcome
+        self.timestamp = timestamp
+        self.machineId = machineId
+        self.projectId = projectId
+        self.sessionId = sessionId
+        self.proposalId = proposalId
+        self.sourceMindSessionId = sourceMindSessionId
+        self.actor = actor
+        self.deviceId = deviceId
+        self.clientActionId = clientActionId
+        self.method = method
+        self.action = action
+        self.requestedRuntimeMode = requestedRuntimeMode
+        self.effectiveAuthorizationLevel = effectiveAuthorizationLevel
+        self.localCeiling = localCeiling
+        self.reason = reason
+        self.details = details
+        self.prevHash = prevHash
+        self.entryHash = entryHash
+    }
+}
+
 public struct KotoCodingSession: Codable, Sendable, Equatable {
     public let sessionId: String
     public let projectId: String
@@ -2638,6 +3222,8 @@ public struct KotoCodingSession: Codable, Sendable, Equatable {
     public let thinkingLevel: String?
     public let availableThinkingLevels: [KotoHarnessThinkingOption]?
     public let origin: KotoSessionOrigin
+    public let sourceMindSessionId: String?
+    public let sourceDispatchProposalId: String?
     public let handoffFromSessionId: String?
     public let handoffSource: KotoHandoffSourceSummary?
     public let capabilities: KotoHarnessCapabilities
@@ -2668,6 +3254,8 @@ public struct KotoCodingSession: Codable, Sendable, Equatable {
         thinkingLevel: String? = nil,
         availableThinkingLevels: [KotoHarnessThinkingOption]? = nil,
         origin: KotoSessionOrigin,
+        sourceMindSessionId: String? = nil,
+        sourceDispatchProposalId: String? = nil,
         handoffFromSessionId: String? = nil,
         handoffSource: KotoHandoffSourceSummary? = nil,
         capabilities: KotoHarnessCapabilities,
@@ -2697,6 +3285,8 @@ public struct KotoCodingSession: Codable, Sendable, Equatable {
         self.thinkingLevel = thinkingLevel
         self.availableThinkingLevels = availableThinkingLevels
         self.origin = origin
+        self.sourceMindSessionId = sourceMindSessionId
+        self.sourceDispatchProposalId = sourceDispatchProposalId
         self.handoffFromSessionId = handoffFromSessionId
         self.handoffSource = handoffSource
         self.capabilities = capabilities
@@ -2745,6 +3335,352 @@ public struct KotoDaemonDiscoveryInfo: Codable, Sendable, Equatable {
         self.epochId = epochId
         self.protocolVersion = protocolVersion
         self.startedAt = startedAt
+    }
+}
+
+public struct KotoDispatchPolicyUpdatedPayload: Codable, Sendable, Equatable {
+    public let machineId: String
+    public let projectId: String?
+    public let localCeiling: KotoAuthorizationLevel
+    public let effectiveAuthorizationLevel: KotoAuthorizationLevel
+    public let effectiveMindMaxRuntimeMode: KotoRuntimeMode
+    public let machine: KotoMachineState?
+    public let project: KotoProject?
+    public let updatedAt: String
+
+    public init(
+        machineId: String,
+        projectId: String? = nil,
+        localCeiling: KotoAuthorizationLevel,
+        effectiveAuthorizationLevel: KotoAuthorizationLevel,
+        effectiveMindMaxRuntimeMode: KotoRuntimeMode,
+        machine: KotoMachineState? = nil,
+        project: KotoProject? = nil,
+        updatedAt: String
+    ) {
+        self.machineId = machineId
+        self.projectId = projectId
+        self.localCeiling = localCeiling
+        self.effectiveAuthorizationLevel = effectiveAuthorizationLevel
+        self.effectiveMindMaxRuntimeMode = effectiveMindMaxRuntimeMode
+        self.machine = machine
+        self.project = project
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct KotoDispatchProposal: Codable, Sendable, Equatable {
+    public let proposalId: String
+    public let status: KotoDispatchProposalStatus
+    public let action: KotoDispatchProposalAction
+    public let sourceMindSessionId: String
+    public let sourceMindTurnId: String?
+    public let targetMachineId: String
+    public let targetMachineName: String
+    public let targetProjectId: String
+    public let targetProjectName: String
+    public let targetSessionId: String?
+    public let sourceSessionId: String?
+    public let sourceMachineId: String?
+    public let targetHarnessId: KotoHarnessId?
+    public let title: String?
+    public let prompt: String
+    public let editedPrompt: String?
+    public let workspace: KotoDispatchProposalWorkspace
+    public let requestedRuntimeMode: KotoRuntimeMode
+    public let requestedInteractionMode: KotoInteractionMode
+    public let mindMaxRuntimeMode: KotoRuntimeMode
+    public let approvedRuntimeMode: KotoRuntimeMode?
+    public let approvedInteractionMode: KotoInteractionMode?
+    public let model: String?
+    public let thinkingLevel: String?
+    public let reason: String?
+    public let ttlSeconds: Int
+    public let createdAt: String
+    public let expiresAt: String
+    public let resolvedAt: String?
+    public let resolvedByDeviceId: String?
+    public let resolvedByClientActionId: String?
+    public let resolutionReason: String?
+    public let dispatchedSessionId: String?
+    public let dispatchedTurnId: String?
+    public let updatedAt: String
+
+    public init(
+        proposalId: String,
+        status: KotoDispatchProposalStatus,
+        action: KotoDispatchProposalAction,
+        sourceMindSessionId: String,
+        sourceMindTurnId: String? = nil,
+        targetMachineId: String,
+        targetMachineName: String,
+        targetProjectId: String,
+        targetProjectName: String,
+        targetSessionId: String? = nil,
+        sourceSessionId: String? = nil,
+        sourceMachineId: String? = nil,
+        targetHarnessId: KotoHarnessId? = nil,
+        title: String? = nil,
+        prompt: String,
+        editedPrompt: String? = nil,
+        workspace: KotoDispatchProposalWorkspace,
+        requestedRuntimeMode: KotoRuntimeMode,
+        requestedInteractionMode: KotoInteractionMode,
+        mindMaxRuntimeMode: KotoRuntimeMode,
+        approvedRuntimeMode: KotoRuntimeMode? = nil,
+        approvedInteractionMode: KotoInteractionMode? = nil,
+        model: String? = nil,
+        thinkingLevel: String? = nil,
+        reason: String? = nil,
+        ttlSeconds: Int,
+        createdAt: String,
+        expiresAt: String,
+        resolvedAt: String? = nil,
+        resolvedByDeviceId: String? = nil,
+        resolvedByClientActionId: String? = nil,
+        resolutionReason: String? = nil,
+        dispatchedSessionId: String? = nil,
+        dispatchedTurnId: String? = nil,
+        updatedAt: String
+    ) {
+        self.proposalId = proposalId
+        self.status = status
+        self.action = action
+        self.sourceMindSessionId = sourceMindSessionId
+        self.sourceMindTurnId = sourceMindTurnId
+        self.targetMachineId = targetMachineId
+        self.targetMachineName = targetMachineName
+        self.targetProjectId = targetProjectId
+        self.targetProjectName = targetProjectName
+        self.targetSessionId = targetSessionId
+        self.sourceSessionId = sourceSessionId
+        self.sourceMachineId = sourceMachineId
+        self.targetHarnessId = targetHarnessId
+        self.title = title
+        self.prompt = prompt
+        self.editedPrompt = editedPrompt
+        self.workspace = workspace
+        self.requestedRuntimeMode = requestedRuntimeMode
+        self.requestedInteractionMode = requestedInteractionMode
+        self.mindMaxRuntimeMode = mindMaxRuntimeMode
+        self.approvedRuntimeMode = approvedRuntimeMode
+        self.approvedInteractionMode = approvedInteractionMode
+        self.model = model
+        self.thinkingLevel = thinkingLevel
+        self.reason = reason
+        self.ttlSeconds = ttlSeconds
+        self.createdAt = createdAt
+        self.expiresAt = expiresAt
+        self.resolvedAt = resolvedAt
+        self.resolvedByDeviceId = resolvedByDeviceId
+        self.resolvedByClientActionId = resolvedByClientActionId
+        self.resolutionReason = resolutionReason
+        self.dispatchedSessionId = dispatchedSessionId
+        self.dispatchedTurnId = dispatchedTurnId
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct KotoDispatchProposalCreatedPayload: Codable, Sendable, Equatable {
+    public let proposal: KotoDispatchProposal
+
+    public init(
+        proposal: KotoDispatchProposal
+    ) {
+        self.proposal = proposal
+    }
+}
+
+public struct KotoDispatchProposalExpiredPayload: Codable, Sendable, Equatable {
+    public let proposal: KotoDispatchProposal
+
+    public init(
+        proposal: KotoDispatchProposal
+    ) {
+        self.proposal = proposal
+    }
+}
+
+public struct KotoDispatchProposalGetParams: Codable, Sendable, Equatable {
+    public let proposalId: String
+
+    public init(
+        proposalId: String
+    ) {
+        self.proposalId = proposalId
+    }
+}
+
+public struct KotoDispatchProposalGetResult: Codable, Sendable, Equatable {
+    public let proposal: KotoDispatchProposal
+    public let targetMachineStatus: KotoMachineStatus
+    public let epochId: String
+    public let hubSeq: Int
+
+    public init(
+        proposal: KotoDispatchProposal,
+        targetMachineStatus: KotoMachineStatus,
+        epochId: String,
+        hubSeq: Int
+    ) {
+        self.proposal = proposal
+        self.targetMachineStatus = targetMachineStatus
+        self.epochId = epochId
+        self.hubSeq = hubSeq
+    }
+}
+
+public struct KotoDispatchProposalListParams: Codable, Sendable, Equatable {
+    public let status: KotoDispatchProposalStatus?
+    public let machineId: String?
+    public let projectId: String?
+    public let sourceMindSessionId: String?
+    public let limit: Int?
+    public let offset: Int?
+
+    public init(
+        status: KotoDispatchProposalStatus? = nil,
+        machineId: String? = nil,
+        projectId: String? = nil,
+        sourceMindSessionId: String? = nil,
+        limit: Int? = nil,
+        offset: Int? = nil
+    ) {
+        self.status = status
+        self.machineId = machineId
+        self.projectId = projectId
+        self.sourceMindSessionId = sourceMindSessionId
+        self.limit = limit
+        self.offset = offset
+    }
+}
+
+public struct KotoDispatchProposalListResult: Codable, Sendable, Equatable {
+    public let proposals: [KotoDispatchProposal]
+    public let pendingCount: Int
+    public let totalCount: Int
+    public let epochId: String
+    public let hubSeq: Int
+
+    public init(
+        proposals: [KotoDispatchProposal],
+        pendingCount: Int,
+        totalCount: Int,
+        epochId: String,
+        hubSeq: Int
+    ) {
+        self.proposals = proposals
+        self.pendingCount = pendingCount
+        self.totalCount = totalCount
+        self.epochId = epochId
+        self.hubSeq = hubSeq
+    }
+}
+
+public struct KotoDispatchProposalResolvedPayload: Codable, Sendable, Equatable {
+    public let proposal: KotoDispatchProposal
+
+    public init(
+        proposal: KotoDispatchProposal
+    ) {
+        self.proposal = proposal
+    }
+}
+
+public struct KotoDispatchProposalRespondParams: Codable, Sendable, Equatable {
+    public let proposalId: String
+    public let decision: KotoDispatchProposalDecision
+    public let prompt: String?
+    public let runtimeMode: KotoRuntimeMode?
+    public let interactionMode: KotoInteractionMode?
+    public let model: String?
+    public let thinkingLevel: String?
+    public let reason: String?
+
+    public init(
+        proposalId: String,
+        decision: KotoDispatchProposalDecision,
+        prompt: String? = nil,
+        runtimeMode: KotoRuntimeMode? = nil,
+        interactionMode: KotoInteractionMode? = nil,
+        model: String? = nil,
+        thinkingLevel: String? = nil,
+        reason: String? = nil
+    ) {
+        self.proposalId = proposalId
+        self.decision = decision
+        self.prompt = prompt
+        self.runtimeMode = runtimeMode
+        self.interactionMode = interactionMode
+        self.model = model
+        self.thinkingLevel = thinkingLevel
+        self.reason = reason
+    }
+}
+
+public struct KotoDispatchProposalRespondResult: Codable, Sendable, Equatable {
+    public let proposal: KotoDispatchProposal
+    public let dispatched: Bool
+    public let session: KotoCodingSession?
+    public let turn: KotoSessionTurn?
+    public let cancelled: Bool?
+    public let epochId: String
+    public let hubSeq: Int
+
+    public init(
+        proposal: KotoDispatchProposal,
+        dispatched: Bool,
+        session: KotoCodingSession? = nil,
+        turn: KotoSessionTurn? = nil,
+        cancelled: Bool? = nil,
+        epochId: String,
+        hubSeq: Int
+    ) {
+        self.proposal = proposal
+        self.dispatched = dispatched
+        self.session = session
+        self.turn = turn
+        self.cancelled = cancelled
+        self.epochId = epochId
+        self.hubSeq = hubSeq
+    }
+}
+
+public struct KotoDispatchProposalUpdatedPayload: Codable, Sendable, Equatable {
+    public let proposal: KotoDispatchProposal
+
+    public init(
+        proposal: KotoDispatchProposal
+    ) {
+        self.proposal = proposal
+    }
+}
+
+public struct KotoDispatchProposalWorkspace: Codable, Sendable, Equatable {
+    public let target: KotoDispatchWorkspaceTarget
+    public let branch: String?
+    public let dirty: Bool?
+    public let changedFilesCount: Int?
+    public let worktreeId: String?
+    public let createWorktree: KotoSessionCreateWorktreeSpec?
+    public let useMainWorkspace: Bool?
+
+    public init(
+        target: KotoDispatchWorkspaceTarget,
+        branch: String? = nil,
+        dirty: Bool? = nil,
+        changedFilesCount: Int? = nil,
+        worktreeId: String? = nil,
+        createWorktree: KotoSessionCreateWorktreeSpec? = nil,
+        useMainWorkspace: Bool? = nil
+    ) {
+        self.target = target
+        self.branch = branch
+        self.dirty = dirty
+        self.changedFilesCount = changedFilesCount
+        self.worktreeId = worktreeId
+        self.createWorktree = createWorktree
+        self.useMainWorkspace = useMainWorkspace
     }
 }
 
@@ -3388,6 +4324,7 @@ public struct KotoHubDirectorySnapshot: Codable, Sendable, Equatable {
     public let machines: [KotoMachineState]
     public let projects: [KotoProject]
     public let sessions: [KotoCodingSession]?
+    public let pendingDispatchProposals: [KotoDispatchProposal]?
     public let excludedMachineIds: [String]?
     public let generatedAt: String
 
@@ -3398,6 +4335,7 @@ public struct KotoHubDirectorySnapshot: Codable, Sendable, Equatable {
         machines: [KotoMachineState],
         projects: [KotoProject],
         sessions: [KotoCodingSession]? = nil,
+        pendingDispatchProposals: [KotoDispatchProposal]? = nil,
         excludedMachineIds: [String]? = nil,
         generatedAt: String
     ) {
@@ -3407,6 +4345,7 @@ public struct KotoHubDirectorySnapshot: Codable, Sendable, Equatable {
         self.machines = machines
         self.projects = projects
         self.sessions = sessions
+        self.pendingDispatchProposals = pendingDispatchProposals
         self.excludedMachineIds = excludedMachineIds
         self.generatedAt = generatedAt
     }
@@ -3929,6 +4868,9 @@ public struct KotoHubSessionHandoffParams: Codable, Sendable, Equatable {
     public let model: String?
     public let thinkingLevel: String?
     public let origin: KotoSessionOrigin?
+    public let sourceMindSessionId: String?
+    public let sourceDispatchProposalId: String?
+    public let mindDispatch: KotoMindDispatchMetadata?
     public let worktreeId: String?
     public let createWorktree: KotoSessionCreateWorktreeSpec?
     public let useMainWorkspace: Bool?
@@ -3947,6 +4889,9 @@ public struct KotoHubSessionHandoffParams: Codable, Sendable, Equatable {
         model: String? = nil,
         thinkingLevel: String? = nil,
         origin: KotoSessionOrigin? = nil,
+        sourceMindSessionId: String? = nil,
+        sourceDispatchProposalId: String? = nil,
+        mindDispatch: KotoMindDispatchMetadata? = nil,
         worktreeId: String? = nil,
         createWorktree: KotoSessionCreateWorktreeSpec? = nil,
         useMainWorkspace: Bool? = nil,
@@ -3964,6 +4909,9 @@ public struct KotoHubSessionHandoffParams: Codable, Sendable, Equatable {
         self.model = model
         self.thinkingLevel = thinkingLevel
         self.origin = origin
+        self.sourceMindSessionId = sourceMindSessionId
+        self.sourceDispatchProposalId = sourceDispatchProposalId
+        self.mindDispatch = mindDispatch
         self.worktreeId = worktreeId
         self.createWorktree = createWorktree
         self.useMainWorkspace = useMainWorkspace
@@ -4753,23 +5701,29 @@ public struct KotoMachineConfigUpdateResult: Codable, Sendable, Equatable {
 public struct KotoMachineConfigView: Codable, Sendable, Equatable {
     public let name: String
     public let localCeiling: KotoAuthorizationLevel
+    public let effectiveAuthorizationLevel: KotoAuthorizationLevel?
     public let maxRuntimeMode: KotoRuntimeMode
     public let mindMaxRuntimeMode: KotoRuntimeMode
+    public let effectiveMindMaxRuntimeMode: KotoRuntimeMode?
     public let allowRemoteTerminal: Bool
     public let harnesses: [KotoHarnessConfigRecord]?
 
     public init(
         name: String,
         localCeiling: KotoAuthorizationLevel,
+        effectiveAuthorizationLevel: KotoAuthorizationLevel? = nil,
         maxRuntimeMode: KotoRuntimeMode,
         mindMaxRuntimeMode: KotoRuntimeMode,
+        effectiveMindMaxRuntimeMode: KotoRuntimeMode? = nil,
         allowRemoteTerminal: Bool,
         harnesses: [KotoHarnessConfigRecord]? = nil
     ) {
         self.name = name
         self.localCeiling = localCeiling
+        self.effectiveAuthorizationLevel = effectiveAuthorizationLevel
         self.maxRuntimeMode = maxRuntimeMode
         self.mindMaxRuntimeMode = mindMaxRuntimeMode
+        self.effectiveMindMaxRuntimeMode = effectiveMindMaxRuntimeMode
         self.allowRemoteTerminal = allowRemoteTerminal
         self.harnesses = harnesses
     }
@@ -4891,6 +5845,53 @@ public struct KotoMachineMetricsUnsubscribeResult: Codable, Sendable, Equatable 
     }
 }
 
+public struct KotoMachinePolicyUpdateParams: Codable, Sendable, Equatable {
+    public let machineId: String?
+    public let authorizationLevel: KotoAuthorizationLevel?
+    public let mindMaxRuntimeMode: KotoRuntimeMode?
+
+    public init(
+        machineId: String? = nil,
+        authorizationLevel: KotoAuthorizationLevel? = nil,
+        mindMaxRuntimeMode: KotoRuntimeMode? = nil
+    ) {
+        self.machineId = machineId
+        self.authorizationLevel = authorizationLevel
+        self.mindMaxRuntimeMode = mindMaxRuntimeMode
+    }
+}
+
+public struct KotoMachinePolicyUpdateResult: Codable, Sendable, Equatable {
+    public let machineId: String
+    public let localCeiling: KotoAuthorizationLevel
+    public let effectiveAuthorizationLevel: KotoAuthorizationLevel
+    public let mindMaxRuntimeMode: KotoRuntimeMode
+    public let effectiveMindMaxRuntimeMode: KotoRuntimeMode
+    public let machine: KotoMachineState?
+    public let epochId: String
+    public let seq: Int
+
+    public init(
+        machineId: String,
+        localCeiling: KotoAuthorizationLevel,
+        effectiveAuthorizationLevel: KotoAuthorizationLevel,
+        mindMaxRuntimeMode: KotoRuntimeMode,
+        effectiveMindMaxRuntimeMode: KotoRuntimeMode,
+        machine: KotoMachineState? = nil,
+        epochId: String,
+        seq: Int
+    ) {
+        self.machineId = machineId
+        self.localCeiling = localCeiling
+        self.effectiveAuthorizationLevel = effectiveAuthorizationLevel
+        self.mindMaxRuntimeMode = mindMaxRuntimeMode
+        self.effectiveMindMaxRuntimeMode = effectiveMindMaxRuntimeMode
+        self.machine = machine
+        self.epochId = epochId
+        self.seq = seq
+    }
+}
+
 public struct KotoMachineState: Codable, Sendable, Equatable {
     public let machineId: String
     public let name: String
@@ -4900,8 +5901,10 @@ public struct KotoMachineState: Codable, Sendable, Equatable {
     public let epochId: String
     public let machineSeq: Int
     public let localCeiling: KotoAuthorizationLevel
+    public let effectiveAuthorizationLevel: KotoAuthorizationLevel?
     public let maxRuntimeMode: KotoRuntimeMode
     public let mindMaxRuntimeMode: KotoRuntimeMode
+    public let effectiveMindMaxRuntimeMode: KotoRuntimeMode?
     public let allowRemoteTerminal: Bool
     public let startedAt: String
     public let version: String?
@@ -4915,8 +5918,10 @@ public struct KotoMachineState: Codable, Sendable, Equatable {
         epochId: String,
         machineSeq: Int,
         localCeiling: KotoAuthorizationLevel,
+        effectiveAuthorizationLevel: KotoAuthorizationLevel? = nil,
         maxRuntimeMode: KotoRuntimeMode,
         mindMaxRuntimeMode: KotoRuntimeMode,
+        effectiveMindMaxRuntimeMode: KotoRuntimeMode? = nil,
         allowRemoteTerminal: Bool,
         startedAt: String,
         version: String? = nil
@@ -4929,8 +5934,10 @@ public struct KotoMachineState: Codable, Sendable, Equatable {
         self.epochId = epochId
         self.machineSeq = machineSeq
         self.localCeiling = localCeiling
+        self.effectiveAuthorizationLevel = effectiveAuthorizationLevel
         self.maxRuntimeMode = maxRuntimeMode
         self.mindMaxRuntimeMode = mindMaxRuntimeMode
+        self.effectiveMindMaxRuntimeMode = effectiveMindMaxRuntimeMode
         self.allowRemoteTerminal = allowRemoteTerminal
         self.startedAt = startedAt
         self.version = version
@@ -5038,6 +6045,31 @@ public struct KotoMindContextReferenceInput: Codable, Sendable, Equatable {
     ) {
         self.uri = uri
         self.label = label
+    }
+}
+
+public struct KotoMindDispatchMetadata: Codable, Sendable, Equatable {
+    public let actor: String
+    public let mode: KotoDispatchAuthorizationMode
+    public let sourceMindSessionId: String
+    public let sourceDispatchProposalId: String?
+    public let approvedByDeviceId: String?
+    public let approvedAt: String?
+
+    public init(
+        actor: String = "mind",
+        mode: KotoDispatchAuthorizationMode,
+        sourceMindSessionId: String,
+        sourceDispatchProposalId: String? = nil,
+        approvedByDeviceId: String? = nil,
+        approvedAt: String? = nil
+    ) {
+        self.actor = actor
+        self.mode = mode
+        self.sourceMindSessionId = sourceMindSessionId
+        self.sourceDispatchProposalId = sourceDispatchProposalId
+        self.approvedByDeviceId = approvedByDeviceId
+        self.approvedAt = approvedAt
     }
 }
 
@@ -5935,6 +6967,9 @@ public struct KotoProject: Codable, Sendable, Equatable {
     public let repoIdentity: String?
     public let defaultBranch: String?
     public let maxRuntimeMode: KotoRuntimeMode?
+    public let authorizationLevel: KotoAuthorizationLevel?
+    public let mindMaxRuntimeMode: KotoRuntimeMode?
+    public let allowMainWorkspaceDispatch: Bool?
     public let worktreeSetupCommand: String?
     public let quickScripts: [KotoProjectQuickScript]?
     public let createdAt: String
@@ -5948,6 +6983,9 @@ public struct KotoProject: Codable, Sendable, Equatable {
         repoIdentity: String? = nil,
         defaultBranch: String? = nil,
         maxRuntimeMode: KotoRuntimeMode? = nil,
+        authorizationLevel: KotoAuthorizationLevel? = nil,
+        mindMaxRuntimeMode: KotoRuntimeMode? = nil,
+        allowMainWorkspaceDispatch: Bool? = nil,
         worktreeSetupCommand: String? = nil,
         quickScripts: [KotoProjectQuickScript]? = nil,
         createdAt: String,
@@ -5960,6 +6998,9 @@ public struct KotoProject: Codable, Sendable, Equatable {
         self.repoIdentity = repoIdentity
         self.defaultBranch = defaultBranch
         self.maxRuntimeMode = maxRuntimeMode
+        self.authorizationLevel = authorizationLevel
+        self.mindMaxRuntimeMode = mindMaxRuntimeMode
+        self.allowMainWorkspaceDispatch = allowMainWorkspaceDispatch
         self.worktreeSetupCommand = worktreeSetupCommand
         self.quickScripts = quickScripts
         self.createdAt = createdAt
@@ -6006,6 +7047,8 @@ public struct KotoProjectFileReadParams: Codable, Sendable, Equatable {
     public let startLine: Int?
     public let endLine: Int?
     public let maxBytes: Int?
+    public let actor: KotoRpcActorKind?
+    public let sourceMindSessionId: String?
 
     public init(
         projectId: String,
@@ -6013,7 +7056,9 @@ public struct KotoProjectFileReadParams: Codable, Sendable, Equatable {
         sessionId: String? = nil,
         startLine: Int? = nil,
         endLine: Int? = nil,
-        maxBytes: Int? = nil
+        maxBytes: Int? = nil,
+        actor: KotoRpcActorKind? = nil,
+        sourceMindSessionId: String? = nil
     ) {
         self.projectId = projectId
         self.path = path
@@ -6021,6 +7066,8 @@ public struct KotoProjectFileReadParams: Codable, Sendable, Equatable {
         self.startLine = startLine
         self.endLine = endLine
         self.maxBytes = maxBytes
+        self.actor = actor
+        self.sourceMindSessionId = sourceMindSessionId
     }
 }
 
@@ -6092,13 +7139,19 @@ public struct KotoProjectGitStatusEntry: Codable, Sendable, Equatable {
 public struct KotoProjectGitStatusParams: Codable, Sendable, Equatable {
     public let projectId: String
     public let sessionId: String?
+    public let actor: KotoRpcActorKind?
+    public let sourceMindSessionId: String?
 
     public init(
         projectId: String,
-        sessionId: String? = nil
+        sessionId: String? = nil,
+        actor: KotoRpcActorKind? = nil,
+        sourceMindSessionId: String? = nil
     ) {
         self.projectId = projectId
         self.sessionId = sessionId
+        self.actor = actor
+        self.sourceMindSessionId = sourceMindSessionId
     }
 }
 
@@ -6167,6 +7220,62 @@ public struct KotoProjectListResult: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoProjectPolicyUpdateParams: Codable, Sendable, Equatable {
+    public let machineId: String?
+    public let projectId: String
+    public let authorizationLevel: KotoAuthorizationLevel?
+    public let mindMaxRuntimeMode: KotoRuntimeMode?
+    public let maxRuntimeMode: KotoRuntimeMode?
+    public let allowMainWorkspaceDispatch: Bool?
+
+    public init(
+        machineId: String? = nil,
+        projectId: String,
+        authorizationLevel: KotoAuthorizationLevel? = nil,
+        mindMaxRuntimeMode: KotoRuntimeMode? = nil,
+        maxRuntimeMode: KotoRuntimeMode? = nil,
+        allowMainWorkspaceDispatch: Bool? = nil
+    ) {
+        self.machineId = machineId
+        self.projectId = projectId
+        self.authorizationLevel = authorizationLevel
+        self.mindMaxRuntimeMode = mindMaxRuntimeMode
+        self.maxRuntimeMode = maxRuntimeMode
+        self.allowMainWorkspaceDispatch = allowMainWorkspaceDispatch
+    }
+}
+
+public struct KotoProjectPolicyUpdateResult: Codable, Sendable, Equatable {
+    public let machineId: String
+    public let projectId: String
+    public let localCeiling: KotoAuthorizationLevel
+    public let effectiveAuthorizationLevel: KotoAuthorizationLevel
+    public let effectiveMindMaxRuntimeMode: KotoRuntimeMode
+    public let project: KotoProject
+    public let epochId: String
+    public let seq: Int
+
+    public init(
+        machineId: String,
+        projectId: String,
+        localCeiling: KotoAuthorizationLevel,
+        effectiveAuthorizationLevel: KotoAuthorizationLevel,
+        effectiveMindMaxRuntimeMode: KotoRuntimeMode,
+        project: KotoProject,
+        epochId: String,
+        seq: Int
+    ) {
+        self.machineId = machineId
+        self.projectId = projectId
+        self.localCeiling = localCeiling
+        self.effectiveAuthorizationLevel = effectiveAuthorizationLevel
+        self.effectiveMindMaxRuntimeMode = effectiveMindMaxRuntimeMode
+        self.project = project
+        self.epochId = epochId
+        self.seq = seq
+    }
+}
+
 public struct KotoProjectQuickScript: Codable, Sendable, Equatable {
     public let scriptId: String
     public let name: String
@@ -6193,6 +7302,9 @@ public struct KotoProjectRegisterParams: Codable, Sendable, Equatable {
     public let rootPath: String
     public let name: String?
     public let maxRuntimeMode: KotoRuntimeMode?
+    public let authorizationLevel: KotoAuthorizationLevel?
+    public let mindMaxRuntimeMode: KotoRuntimeMode?
+    public let allowMainWorkspaceDispatch: Bool?
     public let worktreeSetupCommand: String?
     public let quickScripts: [KotoProjectQuickScript]?
 
@@ -6200,12 +7312,18 @@ public struct KotoProjectRegisterParams: Codable, Sendable, Equatable {
         rootPath: String,
         name: String? = nil,
         maxRuntimeMode: KotoRuntimeMode? = nil,
+        authorizationLevel: KotoAuthorizationLevel? = nil,
+        mindMaxRuntimeMode: KotoRuntimeMode? = nil,
+        allowMainWorkspaceDispatch: Bool? = nil,
         worktreeSetupCommand: String? = nil,
         quickScripts: [KotoProjectQuickScript]? = nil
     ) {
         self.rootPath = rootPath
         self.name = name
         self.maxRuntimeMode = maxRuntimeMode
+        self.authorizationLevel = authorizationLevel
+        self.mindMaxRuntimeMode = mindMaxRuntimeMode
+        self.allowMainWorkspaceDispatch = allowMainWorkspaceDispatch
         self.worktreeSetupCommand = worktreeSetupCommand
         self.quickScripts = quickScripts
     }
@@ -6383,6 +7501,9 @@ public struct KotoProjectUpdateParams: Codable, Sendable, Equatable {
     public let projectId: String
     public let name: String?
     public let maxRuntimeMode: KotoRuntimeMode?
+    public let authorizationLevel: KotoAuthorizationLevel?
+    public let mindMaxRuntimeMode: KotoRuntimeMode?
+    public let allowMainWorkspaceDispatch: Bool?
     public let worktreeSetupCommand: String?
     public let quickScripts: [KotoProjectQuickScript]?
 
@@ -6390,12 +7511,18 @@ public struct KotoProjectUpdateParams: Codable, Sendable, Equatable {
         projectId: String,
         name: String? = nil,
         maxRuntimeMode: KotoRuntimeMode? = nil,
+        authorizationLevel: KotoAuthorizationLevel? = nil,
+        mindMaxRuntimeMode: KotoRuntimeMode? = nil,
+        allowMainWorkspaceDispatch: Bool? = nil,
         worktreeSetupCommand: String? = nil,
         quickScripts: [KotoProjectQuickScript]? = nil
     ) {
         self.projectId = projectId
         self.name = name
         self.maxRuntimeMode = maxRuntimeMode
+        self.authorizationLevel = authorizationLevel
+        self.mindMaxRuntimeMode = mindMaxRuntimeMode
+        self.allowMainWorkspaceDispatch = allowMainWorkspaceDispatch
         self.worktreeSetupCommand = worktreeSetupCommand
         self.quickScripts = quickScripts
     }
@@ -6740,13 +7867,16 @@ public struct KotoSessionAssistantMessagePayload: Codable, Sendable, Equatable {
 public struct KotoSessionCancelParams: Codable, Sendable, Equatable {
     public let sessionId: String
     public let turnId: String?
+    public let mindDispatch: KotoMindDispatchMetadata?
 
     public init(
         sessionId: String,
-        turnId: String? = nil
+        turnId: String? = nil,
+        mindDispatch: KotoMindDispatchMetadata? = nil
     ) {
         self.sessionId = sessionId
         self.turnId = turnId
+        self.mindDispatch = mindDispatch
     }
 }
 
@@ -6781,6 +7911,9 @@ public struct KotoSessionCreateParams: Codable, Sendable, Equatable {
     public let model: String?
     public let thinkingLevel: String?
     public let origin: KotoSessionOrigin?
+    public let sourceMindSessionId: String?
+    public let sourceDispatchProposalId: String?
+    public let mindDispatch: KotoMindDispatchMetadata?
     public let handoffFromSessionId: String?
     public let worktreeId: String?
     public let createWorktree: KotoSessionCreateWorktreeSpec?
@@ -6796,6 +7929,9 @@ public struct KotoSessionCreateParams: Codable, Sendable, Equatable {
         model: String? = nil,
         thinkingLevel: String? = nil,
         origin: KotoSessionOrigin? = nil,
+        sourceMindSessionId: String? = nil,
+        sourceDispatchProposalId: String? = nil,
+        mindDispatch: KotoMindDispatchMetadata? = nil,
         handoffFromSessionId: String? = nil,
         worktreeId: String? = nil,
         createWorktree: KotoSessionCreateWorktreeSpec? = nil,
@@ -6810,6 +7946,9 @@ public struct KotoSessionCreateParams: Codable, Sendable, Equatable {
         self.model = model
         self.thinkingLevel = thinkingLevel
         self.origin = origin
+        self.sourceMindSessionId = sourceMindSessionId
+        self.sourceDispatchProposalId = sourceDispatchProposalId
+        self.mindDispatch = mindDispatch
         self.handoffFromSessionId = handoffFromSessionId
         self.worktreeId = worktreeId
         self.createWorktree = createWorktree
@@ -7292,6 +8431,9 @@ public struct KotoSessionHandoffParams: Codable, Sendable, Equatable {
     public let model: String?
     public let thinkingLevel: String?
     public let origin: KotoSessionOrigin?
+    public let sourceMindSessionId: String?
+    public let sourceDispatchProposalId: String?
+    public let mindDispatch: KotoMindDispatchMetadata?
     public let worktreeId: String?
     public let createWorktree: KotoSessionCreateWorktreeSpec?
     public let useMainWorkspace: Bool?
@@ -7308,6 +8450,9 @@ public struct KotoSessionHandoffParams: Codable, Sendable, Equatable {
         model: String? = nil,
         thinkingLevel: String? = nil,
         origin: KotoSessionOrigin? = nil,
+        sourceMindSessionId: String? = nil,
+        sourceDispatchProposalId: String? = nil,
+        mindDispatch: KotoMindDispatchMetadata? = nil,
         worktreeId: String? = nil,
         createWorktree: KotoSessionCreateWorktreeSpec? = nil,
         useMainWorkspace: Bool? = nil,
@@ -7323,6 +8468,9 @@ public struct KotoSessionHandoffParams: Codable, Sendable, Equatable {
         self.model = model
         self.thinkingLevel = thinkingLevel
         self.origin = origin
+        self.sourceMindSessionId = sourceMindSessionId
+        self.sourceDispatchProposalId = sourceDispatchProposalId
+        self.mindDispatch = mindDispatch
         self.worktreeId = worktreeId
         self.createWorktree = createWorktree
         self.useMainWorkspace = useMainWorkspace
@@ -7342,6 +8490,9 @@ public struct KotoSessionHandoffReceiveParams: Codable, Sendable, Equatable {
     public let model: String?
     public let thinkingLevel: String?
     public let origin: KotoSessionOrigin?
+    public let sourceMindSessionId: String?
+    public let sourceDispatchProposalId: String?
+    public let mindDispatch: KotoMindDispatchMetadata?
     public let worktreeId: String?
     public let createWorktree: KotoSessionCreateWorktreeSpec?
     public let useMainWorkspace: Bool?
@@ -7358,6 +8509,9 @@ public struct KotoSessionHandoffReceiveParams: Codable, Sendable, Equatable {
         model: String? = nil,
         thinkingLevel: String? = nil,
         origin: KotoSessionOrigin? = nil,
+        sourceMindSessionId: String? = nil,
+        sourceDispatchProposalId: String? = nil,
+        mindDispatch: KotoMindDispatchMetadata? = nil,
         worktreeId: String? = nil,
         createWorktree: KotoSessionCreateWorktreeSpec? = nil,
         useMainWorkspace: Bool? = nil,
@@ -7373,6 +8527,9 @@ public struct KotoSessionHandoffReceiveParams: Codable, Sendable, Equatable {
         self.model = model
         self.thinkingLevel = thinkingLevel
         self.origin = origin
+        self.sourceMindSessionId = sourceMindSessionId
+        self.sourceDispatchProposalId = sourceDispatchProposalId
+        self.mindDispatch = mindDispatch
         self.worktreeId = worktreeId
         self.createWorktree = createWorktree
         self.useMainWorkspace = useMainWorkspace
@@ -7506,6 +8663,7 @@ public struct KotoSessionPromptParams: Codable, Sendable, Equatable {
     public let interactionMode: KotoInteractionMode?
     public let model: String?
     public let thinkingLevel: String?
+    public let mindDispatch: KotoMindDispatchMetadata?
 
     public init(
         sessionId: String,
@@ -7514,7 +8672,8 @@ public struct KotoSessionPromptParams: Codable, Sendable, Equatable {
         runtimeMode: KotoRuntimeMode? = nil,
         interactionMode: KotoInteractionMode? = nil,
         model: String? = nil,
-        thinkingLevel: String? = nil
+        thinkingLevel: String? = nil,
+        mindDispatch: KotoMindDispatchMetadata? = nil
     ) {
         self.sessionId = sessionId
         self.prompt = prompt
@@ -7523,6 +8682,7 @@ public struct KotoSessionPromptParams: Codable, Sendable, Equatable {
         self.interactionMode = interactionMode
         self.model = model
         self.thinkingLevel = thinkingLevel
+        self.mindDispatch = mindDispatch
     }
 }
 
@@ -7739,19 +8899,25 @@ public struct KotoSessionRuntimeRequestRespondParams: Codable, Sendable, Equatab
     public let decision: KotoRuntimeRequestDecision
     public let selectedOptionId: String?
     public let responsePayload: [String: KotoJSONValue]?
+    public let actor: KotoRpcActorKind?
+    public let mindDispatch: KotoMindDispatchMetadata?
 
     public init(
         sessionId: String,
         requestId: String,
         decision: KotoRuntimeRequestDecision,
         selectedOptionId: String? = nil,
-        responsePayload: [String: KotoJSONValue]? = nil
+        responsePayload: [String: KotoJSONValue]? = nil,
+        actor: KotoRpcActorKind? = nil,
+        mindDispatch: KotoMindDispatchMetadata? = nil
     ) {
         self.sessionId = sessionId
         self.requestId = requestId
         self.decision = decision
         self.selectedOptionId = selectedOptionId
         self.responsePayload = responsePayload
+        self.actor = actor
+        self.mindDispatch = mindDispatch
     }
 }
 

@@ -42,6 +42,15 @@ private struct GoldenVectorsFile: Decodable {
         let steeredUserMessage: KotoJSONValue
     }
 
+    struct DispatchVectors: Decodable {
+        let proposal: KotoJSONValue
+        let respondParams: KotoJSONValue
+        let respondResult: KotoJSONValue
+        let machinePolicyUpdateParams: KotoJSONValue
+        let projectPolicyUpdateResult: KotoJSONValue
+        let mindCodingSession: KotoJSONValue
+    }
+
     let frames: [FrameVector]
     let errors: [ErrorVector]
     let unknownEnumVectors: [UnknownEnumVector]
@@ -49,6 +58,7 @@ private struct GoldenVectorsFile: Decodable {
     let resyncPayloads: [ResyncPayloadVector]
     let sessionSnapshots: [SessionSnapshotVector]
     let sessionRichEvents: SessionRichEventsVectors
+    let dispatchVectors: DispatchVectors
 }
 
 private func findFixtureURL(startingAt filePath: String) throws -> URL {
@@ -987,4 +997,63 @@ private func reencodeAsJSONValue<T: Encodable>(_ value: T) throws -> KotoJSONVal
 
     #expect(try decoder.decode(KotoMindContextReferenceKind.self, from: Data("\"worktree\"".utf8)) == .unknown("worktree"))
     #expect(try decoder.decode(KotoMindReferenceSource.self, from: Data("\"auto_inferred\"".utf8)) == .unknown("auto_inferred"))
+}
+
+@Test func goldenVectorDispatchProposalsPolicyAndMindProvenanceRoundTripLosslessly() throws {
+    let vectors = try loadGoldenVectors()
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
+
+    let proposalData = try encoder.encode(vectors.dispatchVectors.proposal)
+    let proposal = try decoder.decode(KotoDispatchProposal.self, from: proposalData)
+    #expect(try reencodeAsJSONValue(proposal) == vectors.dispatchVectors.proposal)
+    #expect(proposal.status == .pending)
+    #expect(proposal.action == .createCodingSession)
+    #expect(proposal.ttlSeconds == 900)
+    #expect(proposal.sourceMindSessionId == "mind-sess-golden-01")
+    #expect(proposal.workspace.target == .newWorktree)
+    #expect(proposal.workspace.dirty == true)
+
+    let respondParamsData = try encoder.encode(vectors.dispatchVectors.respondParams)
+    let respondParams = try decoder.decode(KotoDispatchProposalRespondParams.self, from: respondParamsData)
+    #expect(try reencodeAsJSONValue(respondParams) == vectors.dispatchVectors.respondParams)
+    #expect(respondParams.decision == .approve)
+    #expect(respondParams.runtimeMode == .approvalRequired)
+    #expect(respondParams.interactionMode == .plan)
+
+    let respondResultData = try encoder.encode(vectors.dispatchVectors.respondResult)
+    let respondResult = try decoder.decode(KotoDispatchProposalRespondResult.self, from: respondResultData)
+    #expect(try reencodeAsJSONValue(respondResult) == vectors.dispatchVectors.respondResult)
+    #expect(respondResult.proposal.status == .approved)
+    #expect(respondResult.dispatched == true)
+
+    let machPolicyData = try encoder.encode(vectors.dispatchVectors.machinePolicyUpdateParams)
+    let machPolicy = try decoder.decode(KotoMachinePolicyUpdateParams.self, from: machPolicyData)
+    #expect(try reencodeAsJSONValue(machPolicy) == vectors.dispatchVectors.machinePolicyUpdateParams)
+    #expect(machPolicy.authorizationLevel == .readOnly)
+
+    let projPolicyData = try encoder.encode(vectors.dispatchVectors.projectPolicyUpdateResult)
+    let projPolicy = try decoder.decode(KotoProjectPolicyUpdateResult.self, from: projPolicyData)
+    #expect(try reencodeAsJSONValue(projPolicy) == vectors.dispatchVectors.projectPolicyUpdateResult)
+    #expect(projPolicy.project.authorizationLevel == .readOnly)
+    #expect(projPolicy.project.allowMainWorkspaceDispatch == false)
+
+    let mindSessionData = try encoder.encode(vectors.dispatchVectors.mindCodingSession)
+    let mindSession = try decoder.decode(KotoCodingSession.self, from: mindSessionData)
+    #expect(try reencodeAsJSONValue(mindSession) == vectors.dispatchVectors.mindCodingSession)
+    #expect(mindSession.origin == .mind)
+    #expect(mindSession.sourceMindSessionId == "mind-sess-golden-01")
+    #expect(mindSession.sourceDispatchProposalId == "prop-golden-01")
+
+    // Verify open enum safe fallback for all new Dispatch / Audit enums
+    #expect(try decoder.decode(KotoDispatchProposalStatus.self, from: Data("\"deferred\"".utf8)) == .unknown("deferred"))
+    #expect(try decoder.decode(KotoDispatchProposalAction.self, from: Data("\"rebase_coding_session\"".utf8)) == .unknown("rebase_coding_session"))
+    #expect(try decoder.decode(KotoDispatchProposalDecision.self, from: Data("\"escalate\"".utf8)) == .unknown("escalate"))
+    #expect(try decoder.decode(KotoDispatchWorkspaceTarget.self, from: Data("\"ephemeral_clone\"".utf8)) == .unknown("ephemeral_clone"))
+    #expect(try decoder.decode(KotoDispatchAuthorizationMode.self, from: Data("\"delegated\"".utf8)) == .unknown("delegated"))
+    #expect(try decoder.decode(KotoDispatchEventType.self, from: Data("\"dispatch.future\"".utf8)) == .unknown("dispatch.future"))
+    #expect(try decoder.decode(KotoRpcActorKind.self, from: Data("\"system\"".utf8)) == .unknown("system"))
+    #expect(try decoder.decode(KotoAuditSide.self, from: Data("\"client\"".utf8)) == .unknown("client"))
+    #expect(try decoder.decode(KotoAuditOutcome.self, from: Data("\"throttled\"".utf8)) == .unknown("throttled"))
+    #expect(try decoder.decode(KotoAuditEventType.self, from: Data("\"panic.triggered\"".utf8)) == .unknown("panic.triggered"))
 }

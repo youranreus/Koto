@@ -3,7 +3,9 @@ import { ATTACHMENT_MAX_PER_MESSAGE, attachmentMetadataSchema } from "./attachme
 import {
   interactionModeSchema,
   machineSubscribeModeSchema,
+  mindDispatchMetadataSchema,
   resyncReasonSchema,
+  rpcActorKindSchema,
   runtimeModeSchema,
 } from "./enums.ts";
 import { eventFrameSchema } from "./frames.ts";
@@ -160,6 +162,8 @@ export const codingSessionSchema = z.object({
   thinkingLevel: nonEmptyString.optional(),
   availableThinkingLevels: z.array(harnessThinkingOptionSchema).optional(),
   origin: sessionOriginSchema,
+  sourceMindSessionId: nonEmptyString.optional(),
+  sourceDispatchProposalId: nonEmptyString.optional(),
   handoffFromSessionId: nonEmptyString.optional(),
   handoffSource: handoffSourceSummarySchema.optional(),
   capabilities: harnessCapabilitiesSchema,
@@ -531,6 +535,9 @@ export const sessionCreateParamsSchema = z.object({
   model: nonEmptyString.optional(),
   thinkingLevel: nonEmptyString.optional(),
   origin: sessionOriginSchema.optional(),
+  sourceMindSessionId: nonEmptyString.optional(),
+  sourceDispatchProposalId: nonEmptyString.optional(),
+  mindDispatch: mindDispatchMetadataSchema.optional(),
   handoffFromSessionId: nonEmptyString.optional(),
   worktreeId: nonEmptyString.optional(),
   createWorktree: sessionCreateWorktreeSpecSchema.optional(),
@@ -583,6 +590,7 @@ export const sessionPromptParamsSchema = z.object({
   interactionMode: interactionModeSchema.optional(),
   model: nonEmptyString.optional(),
   thinkingLevel: nonEmptyString.optional(),
+  mindDispatch: mindDispatchMetadataSchema.optional(),
 });
 export type SessionPromptParams = z.infer<typeof sessionPromptParamsSchema>;
 
@@ -599,6 +607,7 @@ export type SessionPromptResult = z.infer<typeof sessionPromptResultSchema>;
 export const sessionCancelParamsSchema = z.object({
   sessionId: nonEmptyString,
   turnId: nonEmptyString.optional(),
+  mindDispatch: mindDispatchMetadataSchema.optional(),
 });
 export type SessionCancelParams = z.infer<typeof sessionCancelParamsSchema>;
 
@@ -622,6 +631,8 @@ export const sessionRuntimeRequestRespondParamsSchema = z.object({
   decision: runtimeRequestDecisionSchema,
   selectedOptionId: nonEmptyString.optional(),
   responsePayload: jsonObjectSchema.optional(),
+  actor: rpcActorKindSchema.optional(),
+  mindDispatch: mindDispatchMetadataSchema.optional(),
 });
 export type SessionRuntimeRequestRespondParams = z.infer<
   typeof sessionRuntimeRequestRespondParamsSchema
@@ -676,6 +687,9 @@ export const sessionHandoffParamsSchema = z.object({
   model: nonEmptyString.optional(),
   thinkingLevel: nonEmptyString.optional(),
   origin: sessionOriginSchema.optional(),
+  sourceMindSessionId: nonEmptyString.optional(),
+  sourceDispatchProposalId: nonEmptyString.optional(),
+  mindDispatch: mindDispatchMetadataSchema.optional(),
   worktreeId: nonEmptyString.optional(),
   createWorktree: sessionCreateWorktreeSpecSchema.optional(),
   useMainWorkspace: z.boolean().optional(),
@@ -705,6 +719,9 @@ export const sessionHandoffReceiveParamsSchema = z.object({
   model: nonEmptyString.optional(),
   thinkingLevel: nonEmptyString.optional(),
   origin: sessionOriginSchema.optional(),
+  sourceMindSessionId: nonEmptyString.optional(),
+  sourceDispatchProposalId: nonEmptyString.optional(),
+  mindDispatch: mindDispatchMetadataSchema.optional(),
   worktreeId: nonEmptyString.optional(),
   createWorktree: sessionCreateWorktreeSpecSchema.optional(),
   useMainWorkspace: z.boolean().optional(),

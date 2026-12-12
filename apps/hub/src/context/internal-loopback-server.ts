@@ -7,6 +7,8 @@ import {
 } from "node:http";
 import type { AddressInfo } from "node:net";
 import { isLoopbackHostname } from "@koto/transport";
+import type { HubAppendOnlyAuditLogger } from "../audit-logger.ts";
+import type { DispatchEngine } from "../dispatch/dispatch-engine.ts";
 import type { MachineProxyRouter } from "../machine-proxy.ts";
 import type { HubStore } from "../store.ts";
 import { HubReadOnlyMcpServer } from "./mcp-server.ts";
@@ -27,6 +29,8 @@ export interface HubInternalLoopbackInfo {
 export interface HubInternalLoopbackServerOptions {
   readonly store: HubStore;
   readonly proxyRouter: MachineProxyRouter;
+  readonly dispatchEngine?: DispatchEngine;
+  readonly audit?: HubAppendOnlyAuditLogger;
   readonly version: string;
   readonly port?: number;
   readonly authToken?: string;
@@ -89,6 +93,7 @@ export class HubInternalLoopbackServer {
   readonly mcpServer: HubReadOnlyMcpServer;
 
   private readonly store: HubStore;
+  private readonly dispatchEngine?: DispatchEngine;
   private readonly port: number;
   private readonly authToken: string;
   private readonly now: () => number;
@@ -99,6 +104,9 @@ export class HubInternalLoopbackServer {
 
   constructor(options: HubInternalLoopbackServerOptions) {
     this.store = options.store;
+    if (options.dispatchEngine !== undefined) {
+      this.dispatchEngine = options.dispatchEngine;
+    }
     this.port = options.port ?? 0;
     this.authToken = options.authToken ?? randomBytes(32).toString("hex");
     this.now = options.now ?? (() => Date.now());
@@ -108,6 +116,8 @@ export class HubInternalLoopbackServer {
     this.mcpServer = new HubReadOnlyMcpServer({
       store: options.store,
       proxyRouter: options.proxyRouter,
+      ...(options.dispatchEngine !== undefined ? { dispatchEngine: options.dispatchEngine } : {}),
+      ...(options.audit !== undefined ? { audit: options.audit } : {}),
       version: options.version,
       now: this.now,
     });
@@ -232,6 +242,7 @@ export class HubInternalLoopbackServer {
       }
       const snapshot = await buildHubSituationSnapshot({
         store: this.store,
+        ...(this.dispatchEngine !== undefined ? { dispatchEngine: this.dispatchEngine } : {}),
         ...(this.getTaskSummary !== undefined ? { getTaskSummary: this.getTaskSummary } : {}),
         nowMs: this.now(),
       });

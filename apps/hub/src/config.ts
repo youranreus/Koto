@@ -19,6 +19,7 @@ export interface HubConfigInput {
   readonly dataDir?: string;
   readonly dbPath?: string;
   readonly attachmentsDir?: string;
+  readonly auditDir?: string;
   readonly host?: string;
   readonly port?: number;
   readonly publicUrl?: string;
@@ -45,6 +46,7 @@ export interface ResolvedHubConfig {
   readonly dataDir: string;
   readonly dbPath: string;
   readonly attachmentsDir: string;
+  readonly auditDir: string;
   readonly host: string;
   readonly port: number;
   readonly publicUrl?: string;
@@ -77,6 +79,7 @@ export function resolveHubConfig(
   const dbPath = input?.dbPath ?? env.KOTO_HUB_DB_PATH ?? join(dataDir, "hub.db");
   const attachmentsDir =
     input?.attachmentsDir ?? env.KOTO_HUB_ATTACHMENTS_DIR ?? join(dataDir, "attachments");
+  const auditDir = input?.auditDir ?? env.KOTO_HUB_AUDIT_DIR ?? join(dataDir, "audit");
   const host = input?.host ?? env.KOTO_HUB_HOST ?? DEFAULT_HUB_HOST;
 
   const envPortRaw = env.KOTO_HUB_PORT;
@@ -138,6 +141,7 @@ export function resolveHubConfig(
     dataDir,
     dbPath,
     attachmentsDir,
+    auditDir,
     host,
     port,
     ...(publicUrl !== undefined ? { publicUrl } : {}),

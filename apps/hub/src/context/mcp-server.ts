@@ -3,29 +3,36 @@ import {
   CODING_SESSION_STATUSES,
   codingSessionStatusSchema,
   formatKotoUri,
+  HARNESS_IDS,
   HUB_SEARCH_SCOPES,
+  harnessIdSchema,
   hubMachinesListParamsSchema,
   hubProjectsListParamsSchema,
   hubSearchScopeSchema,
   hubSessionDiffSummaryParamsSchema,
   hubSessionTranscriptParamsSchema,
+  INTERACTION_MODES,
+  interactionModeSchema,
   type JsonObject,
   type JsonValue,
   MACHINE_STATUSES,
+  minAuthorizationLevel,
   PROJECT_FILE_READ_MAX_BYTES,
   PROJECT_FILE_READ_MAX_LINES,
   projectFileReadParamsSchema,
   projectGitStatusParamsSchema,
+  RUNTIME_MODES,
+  runtimeModeSchema,
+  sessionCreateWorktreeSpecSchema,
 } from "@koto/protocol";
 import { createKotoError, isKotoTransportError, KotoTransportError } from "@koto/transport";
+import type { HubAppendOnlyAuditLogger } from "../audit-logger.ts";
+import type { DispatchEngine } from "../dispatch/dispatch-engine.ts";
 import type { MachineProxyRouter } from "../machine-proxy.ts";
 import type { HubStore } from "../store.ts";
 
 /**
- * Strictly read-only M3 Hub MCP tool catalog (ADR-0002, ADR-0003).
- *
- * M3 invariant: ZERO cross-machine write primitives and ZERO remote PTY tools are registered
- * or dispatched by this server.
+ * Hub MCP read-only context tool catalog (ADR-0002, ADR-0003).
  */
 export const HUB_MCP_READ_ONLY_TOOL_NAMES = [
   "koto_list_machines",
@@ -37,7 +44,28 @@ export const HUB_MCP_READ_ONLY_TOOL_NAMES = [
   "koto_get_project_git_status",
 ] as const;
 
+/**
+ * Hub MCP managed Coding Session write primitives (ADR-0005 / M4).
+ *
+ * Security invariant: Mind cross-machine writes are STRICTLY bounded to these 4 managed
+ * Coding Session primitives — ZERO bare shell, ZERO direct file write, ZERO PTY, and
+ * ZERO Harness RuntimeRequest approval tools may ever be registered.
+ */
+export const HUB_MCP_WRITE_TOOL_NAMES = [
+  "create_coding_session",
+  "continue_coding_session",
+  "handoff_coding_session",
+  "interrupt_coding_session",
+] as const;
+
+export const HUB_MCP_ALL_TOOL_NAMES = [
+  ...HUB_MCP_READ_ONLY_TOOL_NAMES,
+  ...HUB_MCP_WRITE_TOOL_NAMES,
+] as const;
+
 export type HubMcpReadOnlyToolName = (typeof HUB_MCP_READ_ONLY_TOOL_NAMES)[number];
+export type HubMcpWriteToolName = (typeof HUB_MCP_WRITE_TOOL_NAMES)[number];
+export type HubMcpToolName = (typeof HUB_MCP_ALL_TOOL_NAMES)[number];
 
 export const MCP_DEFAULT_PROTOCOL_VERSION = "2025-03-26";
 export const MCP_MAX_ACTIVE_SESSIONS = 128;
@@ -136,14 +164,14 @@ function parseProtocolSchema<T>(
 }
 
 interface McpToolDescriptor {
-  readonly name: HubMcpReadOnlyToolName;
+  readonly name: HubMcpToolName;
   readonly description: string;
   readonly inputSchema: Record<string, unknown>;
   readonly annotations: {
-    readonly readOnlyHint: true;
-    readonly destructiveHint: false;
-    readonly idempotentHint: true;
-    readonly openWorldHint: false;
+    readonly readOnlyHint: boolean;
+    readonly destructiveHint: boolean;
+    readonly idempotentHint: boolean;
+    readonly openWorldHint: boolean;
   };
 }
 
@@ -154,7 +182,14 @@ const READ_ONLY_ANNOTATIONS = {
   openWorldHint: false,
 } as const;
 
-export const HUB_MCP_TOOL_DESCRIPTORS: readonly McpToolDescriptor[] = [
+const MANAGED_WRITE_ANNOTATIONS = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: false,
+} as const;
+
+export const HUB_MCP_READ_ONLY_TOOL_DESCRIPTORS: readonly McpToolDescriptor[] = [
   {
     name: "koto_list_machines",
     description:
@@ -339,9 +374,170 @@ export const HUB_MCP_TOOL_DESCRIPTORS: readonly McpToolDescriptor[] = [
   },
 ];
 
+export const HUB_MCP_WRITE_TOOL_DESCRIPTORS: readonly McpToolDescriptor[] = [
+  {
+    name: "create_coding_session",
+    description:
+      "Request creation of a new managed Coding Session on an online Koto Machine/Project. Under approve-required policy, immediately returns non-blocking pending_approval with a 15-minute TTL Dispatch Proposal; under context-only/read-only returns forbidden; if target Machine is offline returns machine_disconnected.",
+    inputSchema: {
+      type: "object",
+      required: ["projectId", "prompt"],
+      properties: {
+        projectId: { type: "string", description: "Target registered Project ID." },
+        machineId: { type: "string", description: "Optional Machine ID." },
+        harnessId: {
+          type: "string",
+          enum: [...HARNESS_IDS],
+          description: "Optional Harness adapter ID.",
+        },
+        title: { type: "string", description: "Optional Coding Session title." },
+        prompt: { type: "string", description: "Full instruction prompt for the Coding Session." },
+        runtimeMode: {
+          type: "string",
+          enum: [...RUNTIME_MODES],
+          description: "Requested RuntimeMode (bounded by target mindMaxRuntimeMode).",
+        },
+        interactionMode: {
+          type: "string",
+          enum: [...INTERACTION_MODES],
+          description: "Requested InteractionMode (default or plan).",
+        },
+        model: { type: "string", description: "Optional model identifier." },
+        thinkingLevel: { type: "string", description: "Optional thinking/effort level." },
+        worktreeId: { type: "string", description: "Optional existing managed Worktree ID." },
+        createWorktree: {
+          type: "object",
+          description: "Optional specification to create a new managed Git Worktree.",
+          properties: {
+            branch: { type: "string" },
+            baseBranch: { type: "string" },
+            slug: { type: "string" },
+            runSetupCommand: { type: "boolean" },
+          },
+          additionalProperties: false,
+        },
+        useMainWorkspace: {
+          type: "boolean",
+          description: "Optional flag requesting main workspace instead of managed Worktree.",
+        },
+        sourceMindSessionId: {
+          type: "string",
+          description: "Originating Mind Session ID for bidirectional provenance.",
+        },
+        sourceMindTurnId: { type: "string", description: "Optional originating Mind turn ID." },
+      },
+      additionalProperties: false,
+    },
+    annotations: MANAGED_WRITE_ANNOTATIONS,
+  },
+  {
+    name: "continue_coding_session",
+    description:
+      "Request sending a follow-up prompt to an existing managed Coding Session on an online Koto Machine. Subject to target Machine localCeiling and Project policy (non-blocking Dispatch Proposal under approve-required).",
+    inputSchema: {
+      type: "object",
+      required: ["sessionId", "prompt"],
+      properties: {
+        sessionId: { type: "string", description: "Target Coding Session ID." },
+        machineId: { type: "string", description: "Optional Machine ID." },
+        prompt: { type: "string", description: "Follow-up instruction prompt." },
+        runtimeMode: {
+          type: "string",
+          enum: [...RUNTIME_MODES],
+          description: "Optional RuntimeMode override (bounded by mindMaxRuntimeMode).",
+        },
+        interactionMode: {
+          type: "string",
+          enum: [...INTERACTION_MODES],
+          description: "Optional InteractionMode override (default or plan).",
+        },
+        model: { type: "string" },
+        thinkingLevel: { type: "string" },
+        sourceMindSessionId: {
+          type: "string",
+          description: "Originating Mind Session ID for provenance.",
+        },
+        sourceMindTurnId: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+    annotations: MANAGED_WRITE_ANNOTATIONS,
+  },
+  {
+    name: "handoff_coding_session",
+    description:
+      "Request a structured Handoff from an existing Coding Session to a target Project and Harness on an online Koto Machine. Subject to target Machine localCeiling and Project policy (non-blocking Dispatch Proposal under approve-required).",
+    inputSchema: {
+      type: "object",
+      required: ["sourceSessionId", "targetProjectId", "targetHarnessId"],
+      properties: {
+        sourceSessionId: { type: "string", description: "Source Coding Session ID." },
+        sourceMachineId: { type: "string", description: "Optional source Machine ID." },
+        targetMachineId: { type: "string", description: "Optional target Machine ID." },
+        targetProjectId: { type: "string", description: "Target registered Project ID." },
+        targetHarnessId: {
+          type: "string",
+          enum: [...HARNESS_IDS],
+          description: "Target Harness adapter ID.",
+        },
+        title: { type: "string" },
+        note: { type: "string", description: "Handoff instructions / focus note." },
+        prompt: { type: "string", description: "Alias for handoff note." },
+        runtimeMode: { type: "string", enum: [...RUNTIME_MODES] },
+        interactionMode: { type: "string", enum: [...INTERACTION_MODES] },
+        model: { type: "string" },
+        thinkingLevel: { type: "string" },
+        worktreeId: { type: "string" },
+        createWorktree: {
+          type: "object",
+          properties: {
+            branch: { type: "string" },
+            baseBranch: { type: "string" },
+            slug: { type: "string" },
+            runSetupCommand: { type: "boolean" },
+          },
+          additionalProperties: false,
+        },
+        useMainWorkspace: { type: "boolean" },
+        autoStartTurn: { type: "boolean" },
+        sourceMindSessionId: { type: "string" },
+        sourceMindTurnId: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+    annotations: MANAGED_WRITE_ANNOTATIONS,
+  },
+  {
+    name: "interrupt_coding_session",
+    description:
+      "Request interrupting an active or queued turn on a managed Coding Session on an online Koto Machine. Subject to target Machine localCeiling and Project policy (non-blocking Dispatch Proposal under approve-required).",
+    inputSchema: {
+      type: "object",
+      required: ["sessionId"],
+      properties: {
+        sessionId: { type: "string", description: "Target Coding Session ID." },
+        machineId: { type: "string", description: "Optional Machine ID." },
+        turnId: { type: "string", description: "Optional specific turn ID to cancel." },
+        reason: { type: "string", description: "Reason for interrupting the session." },
+        sourceMindSessionId: { type: "string" },
+        sourceMindTurnId: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+    annotations: MANAGED_WRITE_ANNOTATIONS,
+  },
+];
+
+export const HUB_MCP_TOOL_DESCRIPTORS: readonly McpToolDescriptor[] = [
+  ...HUB_MCP_READ_ONLY_TOOL_DESCRIPTORS,
+  ...HUB_MCP_WRITE_TOOL_DESCRIPTORS,
+];
+
 export interface HubMcpServerOptions {
   readonly store: HubStore;
   readonly proxyRouter: MachineProxyRouter;
+  readonly dispatchEngine?: DispatchEngine;
+  readonly audit?: HubAppendOnlyAuditLogger;
   readonly version: string;
   readonly now?: () => number;
   readonly maxSessions?: number;
@@ -385,6 +581,8 @@ function makeToolError(error: {
 export class HubReadOnlyMcpServer {
   private readonly store: HubStore;
   private readonly proxyRouter: MachineProxyRouter;
+  private readonly dispatchEngine?: DispatchEngine;
+  private readonly audit?: HubAppendOnlyAuditLogger;
   private readonly version: string;
   private readonly now: () => number;
   private readonly maxSessions: number;
@@ -394,6 +592,12 @@ export class HubReadOnlyMcpServer {
   constructor(options: HubMcpServerOptions) {
     this.store = options.store;
     this.proxyRouter = options.proxyRouter;
+    if (options.dispatchEngine !== undefined) {
+      this.dispatchEngine = options.dispatchEngine;
+    }
+    if (options.audit !== undefined) {
+      this.audit = options.audit;
+    }
     this.version = options.version;
     this.now = options.now ?? (() => Date.now());
     this.maxSessions = Math.max(1, options.maxSessions ?? MCP_MAX_ACTIVE_SESSIONS);
@@ -542,7 +746,10 @@ export class HubReadOnlyMcpServer {
             jsonrpc: "2.0",
             id,
             result: {
-              tools: HUB_MCP_TOOL_DESCRIPTORS,
+              tools:
+                this.dispatchEngine !== undefined
+                  ? HUB_MCP_TOOL_DESCRIPTORS
+                  : HUB_MCP_READ_ONLY_TOOL_DESCRIPTORS,
             },
           },
         };
@@ -762,6 +969,7 @@ export class HubReadOnlyMcpServer {
         case "koto_read_project_file": {
           const obj = expectPlainObject(rawArgs, toolName);
           const explicitMachineId = optionalNonEmptyString(obj, "machineId", toolName);
+          const sourceMindSessionId = optionalNonEmptyString(obj, "sourceMindSessionId", toolName);
           const parsedParams = parseProtocolSchema(projectFileReadParamsSchema, obj, toolName);
           if (
             parsedParams.startLine !== undefined &&
@@ -780,6 +988,13 @@ export class HubReadOnlyMcpServer {
             explicitMachineId,
             parsedParams.sessionId,
           );
+          this.assertSourceReadAllowed(
+            "project.file.read",
+            resolvedMachineId,
+            parsedParams.projectId,
+            parsedParams.path,
+            sourceMindSessionId,
+          );
           const effectiveEndLine =
             parsedParams.endLine !== undefined
               ? Math.min(
@@ -790,6 +1005,8 @@ export class HubReadOnlyMcpServer {
           const rpcParams = projectFileReadParamsSchema.parse({
             ...parsedParams,
             ...(effectiveEndLine !== undefined ? { endLine: effectiveEndLine } : {}),
+            actor: "mind",
+            ...(sourceMindSessionId !== undefined ? { sourceMindSessionId } : {}),
           });
 
           const rawResult = await this.proxyRouter.forwardRpc({
@@ -798,17 +1015,45 @@ export class HubReadOnlyMcpServer {
             method: "project.file.read",
             params: rpcParams as unknown as JsonObject,
           });
+          this.audit?.append({
+            eventType: "source_read.allowed",
+            outcome: "allowed",
+            machineId: resolvedMachineId,
+            projectId: parsedParams.projectId,
+            ...(parsedParams.sessionId !== undefined ? { sessionId: parsedParams.sessionId } : {}),
+            ...(sourceMindSessionId !== undefined ? { sourceMindSessionId } : {}),
+            actor: "mind",
+            method: "project.file.read",
+            details: { path: parsedParams.path },
+            nowMs: this.now(),
+          });
           return makeToolSuccess(this.ensureObjectResult(rawResult, "project.file.read"));
         }
 
         case "koto_get_project_git_status": {
           const obj = expectPlainObject(rawArgs, toolName);
           const explicitMachineId = optionalNonEmptyString(obj, "machineId", toolName);
-          const rpcParams = parseProtocolSchema(projectGitStatusParamsSchema, obj, toolName);
+          const sourceMindSessionId = optionalNonEmptyString(obj, "sourceMindSessionId", toolName);
+          const rpcParams = parseProtocolSchema(
+            projectGitStatusParamsSchema,
+            {
+              ...obj,
+              actor: "mind",
+              ...(sourceMindSessionId !== undefined ? { sourceMindSessionId } : {}),
+            },
+            toolName,
+          );
           const resolvedMachineId = this.resolveReadTargetMachineId(
             rpcParams.projectId,
             explicitMachineId,
             rpcParams.sessionId,
+          );
+          this.assertSourceReadAllowed(
+            "project.git.status",
+            resolvedMachineId,
+            rpcParams.projectId,
+            undefined,
+            sourceMindSessionId,
           );
 
           const rawResult = await this.proxyRouter.forwardRpc({
@@ -817,13 +1062,237 @@ export class HubReadOnlyMcpServer {
             method: "project.git.status",
             params: rpcParams as unknown as JsonObject,
           });
+          this.audit?.append({
+            eventType: "source_read.allowed",
+            outcome: "allowed",
+            machineId: resolvedMachineId,
+            projectId: rpcParams.projectId,
+            ...(rpcParams.sessionId !== undefined ? { sessionId: rpcParams.sessionId } : {}),
+            ...(sourceMindSessionId !== undefined ? { sourceMindSessionId } : {}),
+            actor: "mind",
+            method: "project.git.status",
+            nowMs: this.now(),
+          });
           return makeToolSuccess(this.ensureObjectResult(rawResult, "project.git.status"));
         }
 
+        case "create_coding_session": {
+          const engine = this.requireDispatchEngine(toolName);
+          const obj = expectPlainObject(rawArgs, toolName);
+          const projectId = optionalNonEmptyString(obj, "projectId", toolName);
+          if (projectId === undefined) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", '"projectId" is required', false, { toolName }),
+            );
+          }
+          if (typeof obj.prompt !== "string" || obj.prompt.trim().length === 0) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", '"prompt" must be a non-empty string', false, {
+                toolName,
+              }),
+            );
+          }
+          const machineId = optionalNonEmptyString(obj, "machineId", toolName);
+          const harnessId =
+            obj.harnessId !== undefined
+              ? parseProtocolSchema(harnessIdSchema, obj.harnessId, toolName)
+              : undefined;
+          const title = optionalNonEmptyString(obj, "title", toolName);
+          const runtimeMode =
+            obj.runtimeMode !== undefined
+              ? parseProtocolSchema(runtimeModeSchema, obj.runtimeMode, toolName)
+              : undefined;
+          const interactionMode =
+            obj.interactionMode !== undefined
+              ? parseProtocolSchema(interactionModeSchema, obj.interactionMode, toolName)
+              : undefined;
+          const model = optionalNonEmptyString(obj, "model", toolName);
+          const thinkingLevel = optionalNonEmptyString(obj, "thinkingLevel", toolName);
+          const worktreeId = optionalNonEmptyString(obj, "worktreeId", toolName);
+          const createWorktree =
+            obj.createWorktree !== undefined
+              ? parseProtocolSchema(sessionCreateWorktreeSpecSchema, obj.createWorktree, toolName)
+              : undefined;
+          const useMainWorkspace =
+            typeof obj.useMainWorkspace === "boolean" ? obj.useMainWorkspace : undefined;
+          const sourceMindSessionId =
+            optionalNonEmptyString(obj, "sourceMindSessionId", toolName) ?? "mind-session-unknown";
+          const sourceMindTurnId = optionalNonEmptyString(obj, "sourceMindTurnId", toolName);
+
+          const res = await engine.requestCreateCodingSession({
+            projectId,
+            ...(machineId !== undefined ? { machineId } : {}),
+            ...(harnessId !== undefined ? { harnessId } : {}),
+            ...(title !== undefined ? { title } : {}),
+            prompt: obj.prompt,
+            ...(runtimeMode !== undefined ? { runtimeMode } : {}),
+            ...(interactionMode !== undefined ? { interactionMode } : {}),
+            ...(model !== undefined ? { model } : {}),
+            ...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
+            ...(worktreeId !== undefined ? { worktreeId } : {}),
+            ...(createWorktree !== undefined ? { createWorktree } : {}),
+            ...(useMainWorkspace !== undefined ? { useMainWorkspace } : {}),
+            sourceMindSessionId,
+            ...(sourceMindTurnId !== undefined ? { sourceMindTurnId } : {}),
+          });
+          return makeToolSuccess(res as unknown as Record<string, unknown>);
+        }
+
+        case "continue_coding_session": {
+          const engine = this.requireDispatchEngine(toolName);
+          const obj = expectPlainObject(rawArgs, toolName);
+          const sessionId = optionalNonEmptyString(obj, "sessionId", toolName);
+          if (sessionId === undefined) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", '"sessionId" is required', false, { toolName }),
+            );
+          }
+          if (typeof obj.prompt !== "string" || obj.prompt.trim().length === 0) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", '"prompt" must be a non-empty string', false, {
+                toolName,
+              }),
+            );
+          }
+          const machineId = optionalNonEmptyString(obj, "machineId", toolName);
+          const runtimeMode =
+            obj.runtimeMode !== undefined
+              ? parseProtocolSchema(runtimeModeSchema, obj.runtimeMode, toolName)
+              : undefined;
+          const interactionMode =
+            obj.interactionMode !== undefined
+              ? parseProtocolSchema(interactionModeSchema, obj.interactionMode, toolName)
+              : undefined;
+          const model = optionalNonEmptyString(obj, "model", toolName);
+          const thinkingLevel = optionalNonEmptyString(obj, "thinkingLevel", toolName);
+          const sourceMindSessionId =
+            optionalNonEmptyString(obj, "sourceMindSessionId", toolName) ?? "mind-session-unknown";
+          const sourceMindTurnId = optionalNonEmptyString(obj, "sourceMindTurnId", toolName);
+
+          const res = await engine.requestContinueCodingSession({
+            sessionId,
+            ...(machineId !== undefined ? { machineId } : {}),
+            prompt: obj.prompt,
+            ...(runtimeMode !== undefined ? { runtimeMode } : {}),
+            ...(interactionMode !== undefined ? { interactionMode } : {}),
+            ...(model !== undefined ? { model } : {}),
+            ...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
+            sourceMindSessionId,
+            ...(sourceMindTurnId !== undefined ? { sourceMindTurnId } : {}),
+          });
+          return makeToolSuccess(res as unknown as Record<string, unknown>);
+        }
+
+        case "handoff_coding_session": {
+          const engine = this.requireDispatchEngine(toolName);
+          const obj = expectPlainObject(rawArgs, toolName);
+          const sourceSessionId = optionalNonEmptyString(obj, "sourceSessionId", toolName);
+          const targetProjectId = optionalNonEmptyString(obj, "targetProjectId", toolName);
+          if (sourceSessionId === undefined || targetProjectId === undefined) {
+            throw new KotoTransportError(
+              createKotoError(
+                "invalid_request",
+                '"sourceSessionId" and "targetProjectId" are required',
+                false,
+                { toolName },
+              ),
+            );
+          }
+          const targetHarnessId = parseProtocolSchema(
+            harnessIdSchema,
+            obj.targetHarnessId,
+            toolName,
+          );
+          const sourceMachineId = optionalNonEmptyString(obj, "sourceMachineId", toolName);
+          const targetMachineId = optionalNonEmptyString(obj, "targetMachineId", toolName);
+          const title = optionalNonEmptyString(obj, "title", toolName);
+          const note = typeof obj.note === "string" ? obj.note : undefined;
+          const prompt = typeof obj.prompt === "string" ? obj.prompt : undefined;
+          const runtimeMode =
+            obj.runtimeMode !== undefined
+              ? parseProtocolSchema(runtimeModeSchema, obj.runtimeMode, toolName)
+              : undefined;
+          const interactionMode =
+            obj.interactionMode !== undefined
+              ? parseProtocolSchema(interactionModeSchema, obj.interactionMode, toolName)
+              : undefined;
+          const model = optionalNonEmptyString(obj, "model", toolName);
+          const thinkingLevel = optionalNonEmptyString(obj, "thinkingLevel", toolName);
+          const worktreeId = optionalNonEmptyString(obj, "worktreeId", toolName);
+          const createWorktree =
+            obj.createWorktree !== undefined
+              ? parseProtocolSchema(sessionCreateWorktreeSpecSchema, obj.createWorktree, toolName)
+              : undefined;
+          const useMainWorkspace =
+            typeof obj.useMainWorkspace === "boolean" ? obj.useMainWorkspace : undefined;
+          const autoStartTurn =
+            typeof obj.autoStartTurn === "boolean" ? obj.autoStartTurn : undefined;
+          const sourceMindSessionId =
+            optionalNonEmptyString(obj, "sourceMindSessionId", toolName) ?? "mind-session-unknown";
+          const sourceMindTurnId = optionalNonEmptyString(obj, "sourceMindTurnId", toolName);
+
+          const res = await engine.requestHandoffCodingSession({
+            sourceSessionId,
+            ...(sourceMachineId !== undefined ? { sourceMachineId } : {}),
+            ...(targetMachineId !== undefined ? { targetMachineId } : {}),
+            targetProjectId,
+            targetHarnessId,
+            ...(title !== undefined ? { title } : {}),
+            ...(note !== undefined ? { note } : {}),
+            ...(prompt !== undefined ? { prompt } : {}),
+            ...(runtimeMode !== undefined ? { runtimeMode } : {}),
+            ...(interactionMode !== undefined ? { interactionMode } : {}),
+            ...(model !== undefined ? { model } : {}),
+            ...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
+            ...(worktreeId !== undefined ? { worktreeId } : {}),
+            ...(createWorktree !== undefined ? { createWorktree } : {}),
+            ...(useMainWorkspace !== undefined ? { useMainWorkspace } : {}),
+            ...(autoStartTurn !== undefined ? { autoStartTurn } : {}),
+            sourceMindSessionId,
+            ...(sourceMindTurnId !== undefined ? { sourceMindTurnId } : {}),
+          });
+          return makeToolSuccess(res as unknown as Record<string, unknown>);
+        }
+
+        case "interrupt_coding_session": {
+          const engine = this.requireDispatchEngine(toolName);
+          const obj = expectPlainObject(rawArgs, toolName);
+          const sessionId = optionalNonEmptyString(obj, "sessionId", toolName);
+          if (sessionId === undefined) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", '"sessionId" is required', false, { toolName }),
+            );
+          }
+          const machineId = optionalNonEmptyString(obj, "machineId", toolName);
+          const turnId = optionalNonEmptyString(obj, "turnId", toolName);
+          const reason = optionalNonEmptyString(obj, "reason", toolName);
+          const sourceMindSessionId =
+            optionalNonEmptyString(obj, "sourceMindSessionId", toolName) ?? "mind-session-unknown";
+          const sourceMindTurnId = optionalNonEmptyString(obj, "sourceMindTurnId", toolName);
+
+          const res = await engine.requestInterruptCodingSession({
+            sessionId,
+            ...(machineId !== undefined ? { machineId } : {}),
+            ...(turnId !== undefined ? { turnId } : {}),
+            ...(reason !== undefined ? { reason } : {}),
+            sourceMindSessionId,
+            ...(sourceMindTurnId !== undefined ? { sourceMindTurnId } : {}),
+          });
+          return makeToolSuccess(res as unknown as Record<string, unknown>);
+        }
+
         default: {
+          this.audit?.append({
+            eventType: "dispatch.denied",
+            outcome: "denied",
+            actor: "mind",
+            action: toolName,
+            reason: "forbidden_mcp_tool",
+            nowMs: this.now(),
+          });
           return makeToolError({
             code: "forbidden",
-            message: `Tool "${toolName}" is not exposed by Koto Hub M3 read-only MCP server`,
+            message: `Tool "${toolName}" is strictly forbidden by Koto Hub MCP server`,
             retryable: false,
             details: { toolName },
           });
@@ -845,6 +1314,68 @@ export class HubReadOnlyMcpServer {
         message: err instanceof Error ? err.message : String(err),
         retryable: false,
       });
+    }
+  }
+
+  private requireDispatchEngine(toolName: string): DispatchEngine {
+    if (this.dispatchEngine === undefined) {
+      throw new KotoTransportError(
+        createKotoError(
+          "forbidden",
+          `Tool "${toolName}" is not enabled in read-only Hub MCP mode`,
+          false,
+          { toolName },
+        ),
+      );
+    }
+    return this.dispatchEngine;
+  }
+
+  private assertSourceReadAllowed(
+    method: "project.file.read" | "project.git.status",
+    machineId: string,
+    projectId: string,
+    path?: string,
+    sourceMindSessionId?: string,
+  ): void {
+    const machine = this.store.getMachine(machineId);
+    if (machine === undefined) {
+      return;
+    }
+    const project = this.store.getProject(projectId);
+    const effectiveLevel = minAuthorizationLevel(
+      machine.localCeiling,
+      machine.effectiveAuthorizationLevel,
+      project?.authorizationLevel,
+    );
+    if (effectiveLevel === "context-only") {
+      this.audit?.append({
+        eventType: "source_read.denied",
+        outcome: "denied",
+        machineId,
+        projectId,
+        ...(sourceMindSessionId !== undefined ? { sourceMindSessionId } : {}),
+        actor: "mind",
+        method,
+        effectiveAuthorizationLevel: effectiveLevel,
+        localCeiling: machine.localCeiling,
+        reason: "policy_context_only",
+        ...(path !== undefined ? { details: { path } } : {}),
+        nowMs: this.now(),
+      });
+      throw new KotoTransportError(
+        createKotoError(
+          "forbidden",
+          `Online source read "${method}" is forbidden under "context-only" policy`,
+          false,
+          {
+            machineId,
+            projectId,
+            effectiveAuthorizationLevel: effectiveLevel,
+            localCeiling: machine.localCeiling,
+          },
+        ),
+      );
     }
   }
 

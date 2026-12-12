@@ -1828,11 +1828,16 @@ public final class KotoStore {
                 worktreesById.removeValue(forKey: payload.worktreeId)
                 try? cache?.deleteWorktree(worktreeId: payload.worktreeId)
             }
-        case .machineStatusChanged:
+        case .machineStatusChanged, .machinePolicyUpdated:
             if let payload = try? KotoJSONCodec.decode(KotoMachineStatusChangedPayload.self, from: frame.payload) {
                 machine = payload.machine
                 machinesById[payload.machine.machineId] = payload.machine
                 observeLocalMachineId(payload.machine.machineId)
+            } else if let payload = try? KotoJSONCodec.decode(KotoDispatchPolicyUpdatedPayload.self, from: frame.payload),
+                      let updatedMachine = payload.machine {
+                machine = updatedMachine
+                machinesById[updatedMachine.machineId] = updatedMachine
+                observeLocalMachineId(updatedMachine.machineId)
             }
         case .harnessCatalogUpdated:
             if let payload = try? KotoJSONCodec.decode(KotoHarnessCatalogUpdatedPayload.self, from: frame.payload) {

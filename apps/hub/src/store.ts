@@ -10,6 +10,12 @@ import {
   type CodingSession,
   codingSessionSchema,
   type DeviceStatus,
+  type DispatchProposal,
+  type DispatchProposalListParams,
+  type DispatchProposalListResult,
+  type DispatchProposalStatus,
+  dispatchProposalListResultSchema,
+  dispatchProposalSchema,
   type EnrollRole,
   type EventFrame,
   eventFrameSchema,
@@ -74,7 +80,7 @@ import {
   parseLogicalChannel,
 } from "@koto/transport";
 
-export const HUB_DB_SCHEMA_VERSION = 7;
+export const HUB_DB_SCHEMA_VERSION = 8;
 export const HUB_CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 const SCRYPT_KEYLEN = 32;
@@ -894,6 +900,37 @@ export class HubStore {
 
             CREATE INDEX IF NOT EXISTS idx_mind_session_pins_session
               ON mind_session_pins (mind_session_id, position ASC, pinned_at ASC);
+          `);
+        }
+
+        if (currentVersion < 8) {
+          this.db.exec(`
+            CREATE TABLE IF NOT EXISTS dispatch_proposals (
+              proposal_id TEXT PRIMARY KEY,
+              status TEXT NOT NULL,
+              action TEXT NOT NULL,
+              source_mind_session_id TEXT NOT NULL,
+              target_machine_id TEXT NOT NULL,
+              target_project_id TEXT NOT NULL,
+              target_session_id TEXT,
+              source_session_id TEXT,
+              proposal_json TEXT NOT NULL,
+              created_at_ms INTEGER NOT NULL,
+              expires_at_ms INTEGER NOT NULL,
+              resolved_at_ms INTEGER,
+              resolved_by_device_id TEXT,
+              resolved_by_client_action_id TEXT,
+              updated_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_dispatch_proposals_status_expires
+              ON dispatch_proposals (status, expires_at_ms);
+
+            CREATE INDEX IF NOT EXISTS idx_dispatch_proposals_machine_status
+              ON dispatch_proposals (target_machine_id, status, created_at_ms DESC);
+
+            CREATE INDEX IF NOT EXISTS idx_dispatch_proposals_mind_session
+              ON dispatch_proposals (source_mind_session_id, created_at_ms DESC);
           `);
         }
 
@@ -2837,6 +2874,19 @@ export class HubStore {
         break;
       }
 
+      case "machine.policy.updated": {
+        const parsed = machineStateSchema.safeParse(payload.machine);
+        if (parsed.success && parsed.data.machineId === machineId) {
+          this.upsertMachineInTx(parsed.data, nowMs);
+          if (priority !== "backfill") {
+            broadcastEvents.push(
+              this.insertEventInTx("machine.policy.updated", payload, nowMs, machineId),
+            );
+          }
+        }
+        break;
+      }
+
       default:
         break;
     }
@@ -2978,6 +3028,9 @@ export class HubStore {
       .map((row) => codingSessionSchema.parse(JSON.parse(row.session_json)))
       .filter((s) => excluded === null || !excluded.has(s.machineId));
 
+    const nowMs = options?.nowMs ?? Date.now();
+    const pendingProposals = this.listPendingDispatchProposals(100, nowMs);
+
     return hubDirectorySnapshotSchema.parse({
       epochId: this.epochId,
       hubSeq: this.latestSeq,
@@ -2985,8 +3038,9 @@ export class HubStore {
       machines,
       projects,
       ...(sessions.length > 0 ? { sessions } : {}),
+      ...(pendingProposals.length > 0 ? { pendingDispatchProposals: pendingProposals } : {}),
       ...(excluded !== null ? { excludedMachineIds: [...excluded] } : {}),
-      generatedAt: new Date(options?.nowMs ?? Date.now()).toISOString(),
+      generatedAt: new Date(nowMs).toISOString(),
     });
   }
 
@@ -3760,5 +3814,383 @@ export class HubStore {
     this.withTransaction(() => {
       this.db.prepare("DELETE FROM mind_session_pins WHERE mind_session_id = ?").run(mindSessionId);
     });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Dispatch Proposals & Atomic CAS (M4 / ADR-0005)
+  // ---------------------------------------------------------------------------
+
+  createDispatchProposal(
+    proposal: DispatchProposal,
+    expiresAtMs: number,
+    nowMs: number = Date.now(),
+  ): { readonly proposal: DispatchProposal; readonly event: EventFrame } {
+    this.assertOpen();
+    const parsed = dispatchProposalSchema.parse(proposal);
+    const createdAtMs = Date.parse(parsed.createdAt) || nowMs;
+
+    const event = this.withTransaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO dispatch_proposals (
+            proposal_id, status, action, source_mind_session_id,
+            target_machine_id, target_project_id, target_session_id, source_session_id,
+            proposal_json, created_at_ms, expires_at_ms, resolved_at_ms,
+            resolved_by_device_id, resolved_by_client_action_id, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?)`,
+        )
+        .run(
+          parsed.proposalId,
+          parsed.status,
+          parsed.action,
+          parsed.sourceMindSessionId,
+          parsed.targetMachineId,
+          parsed.targetProjectId,
+          parsed.targetSessionId ?? null,
+          parsed.sourceSessionId ?? null,
+          JSON.stringify(parsed),
+          createdAtMs,
+          expiresAtMs,
+          parsed.updatedAt,
+        );
+
+      const inserted = this.insertEventInTx(
+        "dispatch.proposal.created",
+        { proposal: parsed as unknown as JsonObject },
+        nowMs,
+      );
+      this.pruneInTx(nowMs);
+      return inserted;
+    });
+
+    this.latestSeq = event.seq;
+    return { proposal: parsed, event };
+  }
+
+  getDispatchProposal(proposalId: string): DispatchProposal | undefined {
+    this.assertOpen();
+    const row = this.db
+      .prepare("SELECT proposal_json FROM dispatch_proposals WHERE proposal_id = ?")
+      .get(proposalId) as { proposal_json: string } | undefined;
+    if (row === undefined) {
+      return undefined;
+    }
+    return dispatchProposalSchema.parse(JSON.parse(row.proposal_json));
+  }
+
+  listPendingDispatchProposals(limit = 100, nowMs: number = Date.now()): DispatchProposal[] {
+    this.assertOpen();
+    const rows = this.db
+      .prepare(
+        `SELECT proposal_json FROM dispatch_proposals
+         WHERE status = 'pending' AND expires_at_ms > ?
+         ORDER BY created_at_ms DESC, proposal_id ASC
+         LIMIT ?`,
+      )
+      .all(nowMs, limit) as unknown as Array<{ proposal_json: string }>;
+    return rows.map((r) => dispatchProposalSchema.parse(JSON.parse(r.proposal_json)));
+  }
+
+  countPendingDispatchProposals(nowMs: number = Date.now()): number {
+    this.assertOpen();
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM dispatch_proposals
+         WHERE status = 'pending' AND expires_at_ms > ?`,
+      )
+      .get(nowMs) as { cnt: number } | undefined;
+    return row?.cnt ?? 0;
+  }
+
+  listDispatchProposals(
+    params: DispatchProposalListParams = {},
+    nowMs: number = Date.now(),
+  ): DispatchProposalListResult {
+    this.assertOpen();
+    const clauses: string[] = [];
+    const args: Array<string | number> = [];
+
+    if (params.status !== undefined) {
+      clauses.push("status = ?");
+      args.push(params.status);
+    }
+    if (params.machineId !== undefined) {
+      clauses.push("target_machine_id = ?");
+      args.push(params.machineId);
+    }
+    if (params.projectId !== undefined) {
+      clauses.push("target_project_id = ?");
+      args.push(params.projectId);
+    }
+    if (params.sourceMindSessionId !== undefined) {
+      clauses.push("source_mind_session_id = ?");
+      args.push(params.sourceMindSessionId);
+    }
+
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const limit = params.limit ?? 50;
+    const offset = params.offset ?? 0;
+
+    const totalRow = this.db
+      .prepare(`SELECT COUNT(*) AS cnt FROM dispatch_proposals ${where}`)
+      .get(...args) as { cnt: number } | undefined;
+    const totalCount = totalRow?.cnt ?? 0;
+
+    const rows = this.db
+      .prepare(
+        `SELECT proposal_json FROM dispatch_proposals
+         ${where}
+         ORDER BY created_at_ms DESC, proposal_id ASC
+         LIMIT ? OFFSET ?`,
+      )
+      .all(...args, limit, offset) as unknown as Array<{ proposal_json: string }>;
+
+    const proposals = rows.map((r) => dispatchProposalSchema.parse(JSON.parse(r.proposal_json)));
+    const pendingCount = this.countPendingDispatchProposals(nowMs);
+
+    return dispatchProposalListResultSchema.parse({
+      proposals,
+      pendingCount,
+      totalCount,
+      epochId: this.epochId,
+      hubSeq: this.latestSeq,
+    });
+  }
+
+  expireDueDispatchProposals(
+    nowMs: number = Date.now(),
+  ): Array<{ readonly proposal: DispatchProposal; readonly event: EventFrame }> {
+    this.assertOpen();
+    const nowIso = new Date(nowMs).toISOString();
+
+    const expired = this.withTransaction(() => {
+      const dueRows = this.db
+        .prepare(
+          `SELECT proposal_id, proposal_json FROM dispatch_proposals
+           WHERE status = 'pending' AND expires_at_ms <= ?
+           ORDER BY expires_at_ms ASC`,
+        )
+        .all(nowMs) as unknown as Array<{ proposal_id: string; proposal_json: string }>;
+
+      const outcomes: Array<{ readonly proposal: DispatchProposal; readonly event: EventFrame }> =
+        [];
+
+      for (const row of dueRows) {
+        const current = dispatchProposalSchema.parse(JSON.parse(row.proposal_json));
+        const nextProposal = dispatchProposalSchema.parse({
+          ...current,
+          status: "expired",
+          resolvedAt: nowIso,
+          resolutionReason: "ttl_expired",
+          updatedAt: nowIso,
+        });
+        const res = this.db
+          .prepare(
+            `UPDATE dispatch_proposals
+             SET status = 'expired',
+                 proposal_json = ?,
+                 resolved_at_ms = ?,
+                 updated_at = ?
+             WHERE proposal_id = ? AND status = 'pending'`,
+          )
+          .run(JSON.stringify(nextProposal), nowMs, nowIso, current.proposalId);
+
+        if (Number(res.changes) === 1) {
+          const ev = this.insertEventInTx(
+            "dispatch.proposal.expired",
+            { proposal: nextProposal as unknown as JsonObject },
+            nowMs,
+          );
+          outcomes.push({ proposal: nextProposal, event: ev });
+        }
+      }
+
+      if (outcomes.length > 0) {
+        this.pruneInTx(nowMs);
+      }
+      return outcomes;
+    });
+
+    const last = expired[expired.length - 1];
+    if (last !== undefined) {
+      this.latestSeq = last.event.seq;
+    }
+    return expired;
+  }
+
+  /**
+   * Strict atomic SQLite CAS for First-Response-Wins Dispatch Proposal resolution (ADR-0005 / ADR-0008).
+   * At most ONE concurrent caller can ever observe `won: true` on a given pending proposal.
+   */
+  claimDispatchProposalCas(input: {
+    readonly proposalId: string;
+    readonly nextStatus: Extract<DispatchProposalStatus, "approved" | "rejected">;
+    readonly deviceId: string;
+    readonly clientActionId: string;
+    readonly editedPrompt?: string;
+    readonly approvedRuntimeMode?: DispatchProposal["approvedRuntimeMode"];
+    readonly approvedInteractionMode?: DispatchProposal["approvedInteractionMode"];
+    readonly resolutionReason?: string;
+    readonly nowMs?: number;
+  }):
+    | { readonly won: true; readonly proposal: DispatchProposal }
+    | {
+        readonly won: false;
+        readonly currentProposal?: DispatchProposal;
+        readonly expiredEvent?: EventFrame;
+      } {
+    this.assertOpen();
+    const nowMs = input.nowMs ?? Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+
+    const outcome = this.withTransaction(() => {
+      const row = this.db
+        .prepare(
+          "SELECT proposal_json, expires_at_ms FROM dispatch_proposals WHERE proposal_id = ?",
+        )
+        .get(input.proposalId) as { proposal_json: string; expires_at_ms: number } | undefined;
+
+      if (row === undefined) {
+        return { won: false as const };
+      }
+
+      const current = dispatchProposalSchema.parse(JSON.parse(row.proposal_json));
+
+      if (current.status === "pending" && row.expires_at_ms <= nowMs) {
+        const expiredProposal = dispatchProposalSchema.parse({
+          ...current,
+          status: "expired",
+          resolvedAt: nowIso,
+          resolutionReason: "ttl_expired",
+          updatedAt: nowIso,
+        });
+        const expireRes = this.db
+          .prepare(
+            `UPDATE dispatch_proposals
+             SET status = 'expired',
+                 proposal_json = ?,
+                 resolved_at_ms = ?,
+                 updated_at = ?
+             WHERE proposal_id = ? AND status = 'pending'`,
+          )
+          .run(JSON.stringify(expiredProposal), nowMs, nowIso, current.proposalId);
+
+        if (Number(expireRes.changes) === 1) {
+          const expiredEvent = this.insertEventInTx(
+            "dispatch.proposal.expired",
+            { proposal: expiredProposal as unknown as JsonObject },
+            nowMs,
+          );
+          this.pruneInTx(nowMs);
+          return {
+            won: false as const,
+            currentProposal: expiredProposal,
+            expiredEvent,
+          };
+        }
+      }
+
+      if (current.status !== "pending") {
+        return { won: false as const, currentProposal: current };
+      }
+
+      const claimed = dispatchProposalSchema.parse({
+        ...current,
+        status: input.nextStatus,
+        ...(input.editedPrompt !== undefined ? { editedPrompt: input.editedPrompt } : {}),
+        ...(input.approvedRuntimeMode !== undefined
+          ? { approvedRuntimeMode: input.approvedRuntimeMode }
+          : {}),
+        ...(input.approvedInteractionMode !== undefined
+          ? { approvedInteractionMode: input.approvedInteractionMode }
+          : {}),
+        resolvedAt: nowIso,
+        resolvedByDeviceId: input.deviceId,
+        resolvedByClientActionId: input.clientActionId,
+        ...(input.resolutionReason !== undefined
+          ? { resolutionReason: input.resolutionReason }
+          : {}),
+        updatedAt: nowIso,
+      });
+
+      const updateRes = this.db
+        .prepare(
+          `UPDATE dispatch_proposals
+           SET status = ?,
+               proposal_json = ?,
+               resolved_at_ms = ?,
+               resolved_by_device_id = ?,
+               resolved_by_client_action_id = ?,
+               updated_at = ?
+           WHERE proposal_id = ? AND status = 'pending' AND expires_at_ms > ?`,
+        )
+        .run(
+          claimed.status,
+          JSON.stringify(claimed),
+          nowMs,
+          input.deviceId,
+          input.clientActionId,
+          nowIso,
+          input.proposalId,
+          nowMs,
+        );
+
+      if (Number(updateRes.changes) !== 1) {
+        const latestRow = this.db
+          .prepare("SELECT proposal_json FROM dispatch_proposals WHERE proposal_id = ?")
+          .get(input.proposalId) as { proposal_json: string } | undefined;
+        return {
+          won: false as const,
+          ...(latestRow !== undefined
+            ? { currentProposal: dispatchProposalSchema.parse(JSON.parse(latestRow.proposal_json)) }
+            : {}),
+        };
+      }
+
+      return { won: true as const, proposal: claimed };
+    });
+
+    if (!outcome.won && outcome.expiredEvent !== undefined) {
+      this.latestSeq = outcome.expiredEvent.seq;
+    }
+    return outcome;
+  }
+
+  finalizeDispatchProposal(
+    proposal: DispatchProposal,
+    options?: { readonly clientActionId?: string; readonly nowMs?: number },
+  ): { readonly proposal: DispatchProposal; readonly event: EventFrame } {
+    this.assertOpen();
+    const nowMs = options?.nowMs ?? Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const parsed = dispatchProposalSchema.parse({
+      ...proposal,
+      updatedAt: nowIso,
+    });
+
+    const event = this.withTransaction(() => {
+      this.db
+        .prepare(
+          `UPDATE dispatch_proposals
+           SET status = ?,
+               proposal_json = ?,
+               updated_at = ?
+           WHERE proposal_id = ?`,
+        )
+        .run(parsed.status, JSON.stringify(parsed), parsed.updatedAt, parsed.proposalId);
+
+      const inserted = this.insertEventInTx(
+        "dispatch.proposal.resolved",
+        { proposal: parsed as unknown as JsonObject },
+        nowMs,
+        undefined,
+        options?.clientActionId,
+      );
+      this.pruneInTx(nowMs);
+      return inserted;
+    });
+
+    this.latestSeq = event.seq;
+    return { proposal: parsed, event };
   }
 }

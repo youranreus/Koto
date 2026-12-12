@@ -1,4 +1,5 @@
-import { type CodingSession, formatKotoUri } from "@koto/protocol";
+import { type CodingSession, type DispatchProposal, formatKotoUri } from "@koto/protocol";
+import type { DispatchEngine } from "../dispatch/dispatch-engine.ts";
 import type { HubStore } from "../store.ts";
 
 export interface SituationTaskSummary {
@@ -34,6 +35,17 @@ export interface SituationCodingSessionSummary {
   readonly updatedAt: string;
 }
 
+export interface SituationDispatchProposalSummary {
+  readonly proposalId: string;
+  readonly action: string;
+  readonly targetMachineId: string;
+  readonly targetMachineName: string;
+  readonly targetProjectId: string;
+  readonly targetProjectName: string;
+  readonly sourceMindSessionId: string;
+  readonly expiresAt: string;
+}
+
 export interface HubSituationSnapshot {
   readonly generatedAt: string;
   readonly hubEpochId: string;
@@ -47,12 +59,30 @@ export interface HubSituationSnapshot {
     readonly totalAttentionCount: number;
     readonly totalPendingApprovalCount: number;
   };
+  readonly dispatchProposals: {
+    readonly pendingCount: number;
+    readonly pending: readonly SituationDispatchProposalSummary[];
+  };
   readonly tasks: SituationTaskSummary;
 }
 
 const MAX_ACTIVE_SESSIONS_IN_SNAPSHOT = 10;
 const MAX_ATTENTION_SESSIONS_IN_SNAPSHOT = 10;
 const MAX_PENDING_APPROVAL_SESSIONS_IN_SNAPSHOT = 10;
+const MAX_PENDING_PROPOSALS_IN_SNAPSHOT = 10;
+
+function toDispatchProposalSummary(proposal: DispatchProposal): SituationDispatchProposalSummary {
+  return {
+    proposalId: proposal.proposalId,
+    action: proposal.action,
+    targetMachineId: proposal.targetMachineId,
+    targetMachineName: proposal.targetMachineName,
+    targetProjectId: proposal.targetProjectId,
+    targetProjectName: proposal.targetProjectName,
+    sourceMindSessionId: proposal.sourceMindSessionId,
+    expiresAt: proposal.expiresAt,
+  };
+}
 
 function toSessionSummary(
   session: CodingSession,
@@ -82,11 +112,23 @@ function toSessionSummary(
 
 export async function buildHubSituationSnapshot(options: {
   readonly store: HubStore;
+  readonly dispatchEngine?: DispatchEngine;
   readonly getTaskSummary?: () => Promise<SituationTaskSummary> | SituationTaskSummary;
   readonly nowMs?: number;
 }): Promise<HubSituationSnapshot> {
   const { store } = options;
-  const nowIso = new Date(options.nowMs ?? Date.now()).toISOString();
+  const effectiveNowMs = options.nowMs ?? Date.now();
+  const nowIso = new Date(effectiveNowMs).toISOString();
+
+  if (options.dispatchEngine !== undefined) {
+    options.dispatchEngine.expireDueProposals();
+  } else {
+    store.expireDueDispatchProposals(effectiveNowMs);
+  }
+  const pendingProposalCount = store.countPendingDispatchProposals(effectiveNowMs);
+  const pendingProposals = store
+    .listPendingDispatchProposals(MAX_PENDING_PROPOSALS_IN_SNAPSHOT, effectiveNowMs)
+    .map(toDispatchProposalSummary);
 
   const { machines } = store.listMachines({});
   const { projects } = store.listProjects({});
@@ -160,6 +202,10 @@ export async function buildHubSituationSnapshot(options: {
       totalActiveCount: situationSessions.totalActiveCount,
       totalAttentionCount: situationSessions.totalAttentionCount,
       totalPendingApprovalCount: situationSessions.totalPendingApprovalCount,
+    },
+    dispatchProposals: {
+      pendingCount: pendingProposalCount,
+      pending: pendingProposals,
     },
     tasks,
   };

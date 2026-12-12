@@ -23,6 +23,38 @@ import {
   sessionGitFileActionParamsSchema,
   sessionGitFileActionResultSchema,
 } from "./diff.ts";
+import {
+  auditEventTypeSchema,
+  auditLogEntrySchema,
+  auditOutcomeSchema,
+  auditSideSchema,
+  dispatchAuthorizationModeSchema,
+  dispatchEventTypeSchema,
+  dispatchPolicyUpdatedPayloadSchema,
+  dispatchProposalActionSchema,
+  dispatchProposalCreatedPayloadSchema,
+  dispatchProposalDecisionSchema,
+  dispatchProposalExpiredPayloadSchema,
+  dispatchProposalGetParamsSchema,
+  dispatchProposalGetResultSchema,
+  dispatchProposalListParamsSchema,
+  dispatchProposalListResultSchema,
+  dispatchProposalResolvedPayloadSchema,
+  dispatchProposalRespondParamsSchema,
+  dispatchProposalRespondResultSchema,
+  dispatchProposalSchema,
+  dispatchProposalStatusSchema,
+  dispatchProposalUpdatedPayloadSchema,
+  dispatchProposalWorkspaceSchema,
+  dispatchWorkspaceTargetSchema,
+  machinePolicyUpdateParamsSchema,
+  machinePolicyUpdateResultSchema,
+  mindDispatchMetadataSchema,
+  mindDispatchOutcomeStatusSchema,
+  projectPolicyUpdateParamsSchema,
+  projectPolicyUpdateResultSchema,
+  rpcActorKindSchema,
+} from "./dispatch.ts";
 import { interactionModeSchema } from "./enums.ts";
 import { kotoErrorCodeSchema, kotoErrorSchema } from "./errors.ts";
 import {
@@ -683,6 +715,36 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(kanbanTaskOpenMindSessionResultSchema, { id: "KanbanTaskOpenMindSessionResult" });
   registry.add(kanbanTaskEventPayloadSchema, { id: "KanbanTaskEventPayload" });
   registry.add(kanbanTaskDeletedPayloadSchema, { id: "KanbanTaskDeletedPayload" });
+  registry.add(rpcActorKindSchema, { id: "RpcActorKind" });
+  registry.add(dispatchAuthorizationModeSchema, { id: "DispatchAuthorizationMode" });
+  registry.add(mindDispatchMetadataSchema, { id: "MindDispatchMetadata" });
+  registry.add(dispatchProposalStatusSchema, { id: "DispatchProposalStatus" });
+  registry.add(dispatchProposalActionSchema, { id: "DispatchProposalAction" });
+  registry.add(dispatchProposalDecisionSchema, { id: "DispatchProposalDecision" });
+  registry.add(dispatchWorkspaceTargetSchema, { id: "DispatchWorkspaceTarget" });
+  registry.add(mindDispatchOutcomeStatusSchema, { id: "MindDispatchOutcomeStatus" });
+  registry.add(dispatchEventTypeSchema, { id: "DispatchEventType" });
+  registry.add(dispatchProposalWorkspaceSchema, { id: "DispatchProposalWorkspace" });
+  registry.add(dispatchProposalSchema, { id: "DispatchProposal" });
+  registry.add(dispatchProposalListParamsSchema, { id: "DispatchProposalListParams" });
+  registry.add(dispatchProposalListResultSchema, { id: "DispatchProposalListResult" });
+  registry.add(dispatchProposalGetParamsSchema, { id: "DispatchProposalGetParams" });
+  registry.add(dispatchProposalGetResultSchema, { id: "DispatchProposalGetResult" });
+  registry.add(dispatchProposalRespondParamsSchema, { id: "DispatchProposalRespondParams" });
+  registry.add(dispatchProposalRespondResultSchema, { id: "DispatchProposalRespondResult" });
+  registry.add(machinePolicyUpdateParamsSchema, { id: "MachinePolicyUpdateParams" });
+  registry.add(machinePolicyUpdateResultSchema, { id: "MachinePolicyUpdateResult" });
+  registry.add(projectPolicyUpdateParamsSchema, { id: "ProjectPolicyUpdateParams" });
+  registry.add(projectPolicyUpdateResultSchema, { id: "ProjectPolicyUpdateResult" });
+  registry.add(dispatchProposalCreatedPayloadSchema, { id: "DispatchProposalCreatedPayload" });
+  registry.add(dispatchProposalUpdatedPayloadSchema, { id: "DispatchProposalUpdatedPayload" });
+  registry.add(dispatchProposalResolvedPayloadSchema, { id: "DispatchProposalResolvedPayload" });
+  registry.add(dispatchProposalExpiredPayloadSchema, { id: "DispatchProposalExpiredPayload" });
+  registry.add(dispatchPolicyUpdatedPayloadSchema, { id: "DispatchPolicyUpdatedPayload" });
+  registry.add(auditSideSchema, { id: "AuditSide" });
+  registry.add(auditOutcomeSchema, { id: "AuditOutcome" });
+  registry.add(auditEventTypeSchema, { id: "AuditEventType" });
+  registry.add(auditLogEntrySchema, { id: "AuditLogEntry" });
 
   const exported = z.toJSONSchema(registry, {
     uri: (id) => `#/$defs/${id}`,

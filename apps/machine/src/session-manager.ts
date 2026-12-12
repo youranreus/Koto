@@ -295,9 +295,15 @@ export class SessionManager {
 
   private getEffectiveRuntimeModeCeiling(origin: SessionOrigin, projectId: string): RuntimeMode {
     const machineCeiling = this.getMaxRuntimeMode();
-    const projectCeiling = this.store.getProject(projectId)?.maxRuntimeMode;
+    const project = this.store.getProject(projectId);
+    const projectCeiling = project?.maxRuntimeMode;
     return origin === "mind"
-      ? minRuntimeMode(machineCeiling, projectCeiling, this.getMindMaxRuntimeMode())
+      ? minRuntimeMode(
+          machineCeiling,
+          projectCeiling,
+          this.getMindMaxRuntimeMode(),
+          project?.mindMaxRuntimeMode,
+        )
       : minRuntimeMode(machineCeiling, projectCeiling);
   }
 
@@ -777,6 +783,11 @@ export class SessionManager {
         : (autoTitle ?? formatDefaultSessionTitle(project.name, harnessId));
     const initialCapabilities = adapter.getDefaultCapabilities();
 
+    const sourceMindSessionId =
+      params.sourceMindSessionId ?? params.mindDispatch?.sourceMindSessionId;
+    const sourceDispatchProposalId =
+      params.sourceDispatchProposalId ?? params.mindDispatch?.sourceDispatchProposalId;
+
     const created = this.store.createSession({
       projectId: project.projectId,
       harnessId,
@@ -793,6 +804,8 @@ export class SessionManager {
         ? { availableThinkingLevels: initialThinkingLevels }
         : {}),
       origin,
+      ...(sourceMindSessionId !== undefined ? { sourceMindSessionId } : {}),
+      ...(sourceDispatchProposalId !== undefined ? { sourceDispatchProposalId } : {}),
       ...(params.handoffFromSessionId !== undefined
         ? { handoffFromSessionId: params.handoffFromSessionId }
         : {}),
@@ -1042,6 +1055,11 @@ export class SessionManager {
     const title = params.title?.trim() || `${sourceSession.title} → ${targetHarnessId}`;
     const initialCapabilities = adapter.getDefaultCapabilities();
 
+    const handoffSourceMindSessionId =
+      params.sourceMindSessionId ?? params.mindDispatch?.sourceMindSessionId;
+    const handoffSourceDispatchProposalId =
+      params.sourceDispatchProposalId ?? params.mindDispatch?.sourceDispatchProposalId;
+
     const created = this.store.createSession({
       projectId: project.projectId,
       harnessId: targetHarnessId,
@@ -1058,6 +1076,12 @@ export class SessionManager {
         ? { availableThinkingLevels: initialThinkingLevels }
         : {}),
       origin,
+      ...(handoffSourceMindSessionId !== undefined
+        ? { sourceMindSessionId: handoffSourceMindSessionId }
+        : {}),
+      ...(handoffSourceDispatchProposalId !== undefined
+        ? { sourceDispatchProposalId: handoffSourceDispatchProposalId }
+        : {}),
       handoffFromSessionId: sourceSession.sessionId,
       handoffSource,
       capabilities: initialCapabilities,
@@ -1279,6 +1303,11 @@ export class SessionManager {
     const title = params.title?.trim() || `${params.handoffSource.title} → ${targetHarnessId}`;
     const initialCapabilities = adapter.getDefaultCapabilities();
 
+    const receiveSourceMindSessionId =
+      params.sourceMindSessionId ?? params.mindDispatch?.sourceMindSessionId;
+    const receiveSourceDispatchProposalId =
+      params.sourceDispatchProposalId ?? params.mindDispatch?.sourceDispatchProposalId;
+
     const created = this.store.createSession({
       projectId: project.projectId,
       harnessId: targetHarnessId,
@@ -1295,6 +1324,12 @@ export class SessionManager {
         ? { availableThinkingLevels: initialThinkingLevels }
         : {}),
       origin,
+      ...(receiveSourceMindSessionId !== undefined
+        ? { sourceMindSessionId: receiveSourceMindSessionId }
+        : {}),
+      ...(receiveSourceDispatchProposalId !== undefined
+        ? { sourceDispatchProposalId: receiveSourceDispatchProposalId }
+        : {}),
       handoffFromSessionId: params.handoffSource.sessionId,
       handoffSource: params.handoffSource,
       capabilities: initialCapabilities,
@@ -1450,7 +1485,11 @@ export class SessionManager {
 
     const runtimeMode = params.runtimeMode ?? session.runtimeMode;
     const interactionMode = params.interactionMode ?? session.interactionMode;
-    this.assertRuntimeModeAllowed(runtimeMode, session.origin, session.projectId);
+    this.assertRuntimeModeAllowed(
+      runtimeMode,
+      params.mindDispatch !== undefined ? "mind" : session.origin,
+      session.projectId,
+    );
 
     if (
       (params.model !== undefined && params.model !== session.model) ||
