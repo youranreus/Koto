@@ -785,7 +785,6 @@ export class HermesSidecarService {
       this.activeTurnIdBySessionId.set(params.sessionId, turnId);
     }
 
-    this.activeTurnIdBySessionId.delete(params.sessionId);
     const existing = this.sessionCache.get(params.sessionId);
     if (existing !== undefined) {
       const updated = this.buildMindSession({
