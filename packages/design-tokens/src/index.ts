@@ -39,6 +39,7 @@ export interface KotoDesignTokenDocument {
     readonly scale: Record<string, TypeScaleEntry>;
     readonly lineSpacing: Record<string, number>;
   };
+  readonly ade: Record<string, number>;
   readonly colors: {
     readonly surfaces: Record<string, AdaptiveColor>;
     readonly fills: Record<string, AdaptiveColor>;
@@ -158,6 +159,10 @@ export function generateCssTokens(tokens: KotoDesignTokenDocument): string {
     lines.push(`  --koto-font-size-${toKebabCase(key)}: ${entry.size}px;`);
     lines.push(`  --koto-line-height-${toKebabCase(key)}: ${entry.lineHeight}px;`);
   }
+  for (const [key, val] of Object.entries(tokens.ade)) {
+    const unit = key.endsWith("Ms") ? "ms" : "px";
+    lines.push(`  --koto-ade-${toKebabCase(key)}: ${val}${unit};`);
+  }
 
   lines.push("");
   for (const entry of colorEntries) {
@@ -224,6 +229,15 @@ export function generateSwiftTokens(tokens: KotoDesignTokenDocument): string {
 
   const lineSpacingLines = Object.entries(tokens.typography.lineSpacing)
     .map(([key, val]) => `        public static let ${key}: CGFloat = ${val}`)
+    .join("\n");
+
+  const adeLines = Object.entries(tokens.ade)
+    .map(([key, val]) => {
+      if (key.endsWith("Ms")) {
+        return `        public static let ${key}: Int = ${val}`;
+      }
+      return `        public static let ${key}: CGFloat = ${val}`;
+    })
     .join("\n");
 
   const hueBlocks = Object.entries(tokens.colors.hues)
@@ -297,6 +311,10 @@ ${typeScaleLines}
 
     public enum LineSpacing: Sendable {
 ${lineSpacingLines}
+    }
+
+    public enum ADE: Sendable {
+${adeLines}
     }
 
 ${emitSwiftColorGroup("Surfaces", tokens.colors.surfaces)}

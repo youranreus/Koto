@@ -25,6 +25,8 @@ struct KotoIOSCodingSessionDetailView: View {
     @State private var isUserScrollDragging = false
     @State private var scrollToBottomToken = 0
     @State private var edgeSwipeOffset: CGFloat = 0
+    @State private var observedRunningTurnIds: Set<String> = []
+    @State private var freshlyCompletedTurnIds: Set<String> = []
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -215,7 +217,7 @@ struct KotoIOSCodingSessionDetailView: View {
 
         return ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: KotoDesignTokens.ADE.rowGap) {
                     if let inlineError = model.codingInlineErrorMessage, !inlineError.isEmpty {
                         inlineErrorCard(inlineError)
                     }
@@ -224,19 +226,16 @@ struct KotoIOSCodingSessionDetailView: View {
                         handoffLineageBanner(session: session, sourceSessionId: sourceSessionId)
                     }
 
-                    if timeline.items.isEmpty && timeline.activeStream == nil && timeline.pendingRuntimeRequests.isEmpty {
+                    if timeline.adeSegments.isEmpty && timeline.pendingRuntimeRequests.isEmpty {
                         emptySessionTimelinePlaceholder(session: session)
                     } else {
-                        ForEach(timeline.items) { item in
-                            timelineItemRow(
-                                item,
-                                annotateAsMindDispatched: isMindOrigin && (item.id == firstUserEntryId),
+                        ForEach(timeline.adeSegments) { segment in
+                            adeSegmentRow(
+                                segment,
+                                annotateAsMindDispatched: isMindOrigin && (segment.id == firstUserEntryId),
                                 sourceMindSessionId: session?.sourceMindSessionId
                             )
-                        }
-
-                        if let activeStream = timeline.activeStream {
-                            activeStreamingBlock(activeStream)
+                            .id(segment.id)
                         }
 
                         ForEach(timeline.pendingRuntimeRequests, id: \.requestId) { request in
@@ -286,8 +285,25 @@ struct KotoIOSCodingSessionDetailView: View {
                 isUserScrollDragging = (newPhase == .interacting || newPhase == .decelerating)
             }
             .onChange(of: model.activeCodingSessionId) { _, _ in
+                observedRunningTurnIds.removeAll()
+                freshlyCompletedTurnIds.removeAll()
                 scrollFollowState.resetForSessionSwitch()
                 proxy.scrollTo("ios-coding-bottom", anchor: .bottom)
+            }
+            .onChange(of: timeline.activeStream?.turnId, initial: true) { _, runningTurnId in
+                if let runningTurnId {
+                    observedRunningTurnIds.insert(runningTurnId)
+                }
+            }
+            .onChange(of: timeline.adeSegments) { _, segments in
+                for segment in segments {
+                    if case .assistantTurn(let turn) = segment,
+                       !turn.isRunning,
+                       let turnId = turn.turnId,
+                       observedRunningTurnIds.contains(turnId) {
+                        freshlyCompletedTurnIds.insert(turnId)
+                    }
+                }
             }
             .onChange(of: streamSignature) { _, _ in
                 guard scrollFollowState.isPinnedToBottom else { return }
@@ -318,18 +334,14 @@ struct KotoIOSCodingSessionDetailView: View {
     }
 
     @ViewBuilder
-    private func timelineItemRow(
-        _ item: KotoTimelineItem,
+    private func adeSegmentRow(
+        _ segment: KotoADETimelineSegment,
         annotateAsMindDispatched: Bool,
         sourceMindSessionId: String?
     ) -> some View {
-        switch item {
-        case .toolCallGroup(_, let toolCalls):
-            KotoToolCallGroupDisclosure(toolCalls: toolCalls)
-
-        case .entry(let entry):
-            switch entry.kind {
-            case .userMessage(let text, let attachments, _, let deliveryState):
+        switch segment {
+        case .userMessage(let entry):
+            if case .userMessage(let text, let attachments, _, let deliveryState) = entry.kind {
                 userMessageBubble(
                     entryId: entry.id,
                     text: text,
@@ -338,24 +350,23 @@ struct KotoIOSCodingSessionDetailView: View {
                     annotateAsMindDispatched: annotateAsMindDispatched,
                     sourceMindSessionId: sourceMindSessionId
                 )
+            }
 
-            case .assistantMessage(let text):
-                KotoStreamingMarkdownView(markdown: text, isStreaming: false)
+        case .assistantTurn(let turn):
+            let unfoldInitially = turn.turnId.map { freshlyCompletedTurnIds.contains($0) } ?? false
+            KotoADEAssistantTurnView(
+                turn: turn,
+                unfoldWorkGroupInitially: unfoldInitially
+            )
 
-            case .thinking(let text):
-                KotoThinkingDisclosure(text: text, isStreaming: false, initiallyExpanded: false)
-
-            case .toolCall(let summary):
-                KotoToolCallDisclosure(toolCall: summary, initiallyExpanded: false)
-
-            case .turnStatus(let status, let stopReason, let errorMessage):
+        case .turnStatus(let entry):
+            if case .turnStatus(let status, let stopReason, let errorMessage) = entry.kind {
                 turnStatusRow(status: status, stopReason: stopReason, errorMessage: errorMessage)
+            }
 
-            case .handoffReceived(let brief):
+        case .handoffReceived(let entry):
+            if case .handoffReceived(let brief) = entry.kind {
                 handoffBriefCard(brief)
-
-            case .runtimeRequest, .strategyUpdated, .harnessLifecycle:
-                EmptyView()
             }
         }
     }
@@ -456,25 +467,6 @@ struct KotoIOSCodingSessionDetailView: View {
         }
     }
 
-    private func activeStreamingBlock(_ stream: KotoActiveStreamPresentation) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !stream.thinking.isEmpty {
-                KotoThinkingDisclosure(text: stream.thinking, isStreaming: stream.isRunning, initiallyExpanded: false)
-            }
-            if !stream.toolCalls.isEmpty {
-                if stream.toolCalls.count == 1 {
-                    KotoToolCallDisclosure(toolCall: stream.toolCalls[0], initiallyExpanded: false)
-                } else {
-                    KotoToolCallGroupDisclosure(toolCalls: stream.toolCalls)
-                }
-            }
-            if !stream.markdown.isEmpty {
-                KotoStreamingMarkdownView(markdown: stream.markdown, isStreaming: stream.isRunning)
-            } else if stream.isRunning {
-                KotoStreamingPulseIndicator()
-            }
-        }
-    }
 
     @ViewBuilder
     private func turnStatusRow(status: KotoTurnStatus, stopReason: String?, errorMessage: String?) -> some View {

@@ -33,7 +33,7 @@ public enum KotoDesignTokens: Sendable {
         Radius.composer,
         Radius.settingsCard,
     ]
-    /// Canonical 0.5pt semantic hairline stroke width (§5.3 visual restraint contract).
+    /// Canonical 1pt subtle semantic border width (Grok Build ADE calibrated).
     public static let hairlineWidth: CGFloat = KotoGeneratedTokens.hairlineWidth
 
     /// Unified Kubai Line icon stroke width (locked to 2.0 on the 24-grid) and size scale.
@@ -82,6 +82,31 @@ public enum KotoDesignTokens: Sendable {
         public static let lg: CGFloat = KotoGeneratedTokens.Spacing.lg
         public static let xl: CGFloat = KotoGeneratedTokens.Spacing.xl
         public static let xxl: CGFloat = KotoGeneratedTokens.Spacing.xxl
+    }
+
+    /// Grok Build ADE Agent Reply layout & interaction metrics (Coding Session document lane).
+    public enum ADE: Sendable {
+        public static let laneMaxWidth: CGFloat = KotoGeneratedTokens.ADE.laneMaxWidth
+        public static let laneWideMaxWidth: CGFloat = KotoGeneratedTokens.ADE.laneWideMaxWidth
+        public static let rowGap: CGFloat = KotoGeneratedTokens.ADE.rowGap
+        public static let paragraphGap: CGFloat = KotoGeneratedTokens.ADE.paragraphGap
+        public static let listItemGap: CGFloat = KotoGeneratedTokens.ADE.listItemGap
+        public static let listIndent: CGFloat = KotoGeneratedTokens.ADE.listIndent
+        public static let inlineCodePaddingBlock: CGFloat = KotoGeneratedTokens.ADE.inlineCodePaddingBlock
+        public static let inlineCodePaddingInline: CGFloat = KotoGeneratedTokens.ADE.inlineCodePaddingInline
+        public static let codeBlockPaddingBlock: CGFloat = KotoGeneratedTokens.ADE.codeBlockPaddingBlock
+        public static let codeBlockPaddingInline: CGFloat = KotoGeneratedTokens.ADE.codeBlockPaddingInline
+        public static let codeBlockCopySize: CGFloat = KotoGeneratedTokens.ADE.codeBlockCopySize
+        public static let blockquoteBarWidth: CGFloat = KotoGeneratedTokens.ADE.blockquoteBarWidth
+        public static let stepRowGap: CGFloat = KotoGeneratedTokens.ADE.stepRowGap
+        public static let stepPeekMaxHeight: CGFloat = KotoGeneratedTokens.ADE.stepPeekMaxHeight
+        public static let stepPeekFadeHeight: CGFloat = KotoGeneratedTokens.ADE.stepPeekFadeHeight
+        public static let stepDetailMaxHeight: CGFloat = KotoGeneratedTokens.ADE.stepDetailMaxHeight
+        public static let footerCopySizeDesktop: CGFloat = KotoGeneratedTokens.ADE.footerCopySizeDesktop
+        public static let footerCopySizeTouch: CGFloat = KotoGeneratedTokens.ADE.footerCopySizeTouch
+        public static let footerCopyIconSize: CGFloat = KotoGeneratedTokens.ADE.footerCopyIconSize
+        public static let footerTimestampGap: CGFloat = KotoGeneratedTokens.ADE.footerTimestampGap
+        public static let copyFeedbackDurationMs: Int = KotoGeneratedTokens.ADE.copyFeedbackDurationMs
     }
 
     /// Zero-tint neutral surface, translucent fill, hairline border, and semantic color tokens
@@ -191,6 +216,10 @@ public enum KotoDesignTokens: Sendable {
 
         public static var fillQuaternary: Color {
             adaptive(KotoGeneratedTokens.Fills.quaternary)
+        }
+
+        public static var inlineCodeBackground: Color {
+            adaptive(KotoGeneratedTokens.Fills.inlineCode)
         }
 
         public static var bubbleAgent: Color {
@@ -313,6 +342,10 @@ public enum KotoDesignTokens: Sendable {
             adaptive(KotoGeneratedTokens.Accent.tint)
         }
 
+        public static var linkHoverBackground: Color {
+            adaptive(KotoGeneratedTokens.Accent.linkHover)
+        }
+
         public static var statusOnline: Color {
             adaptive(KotoGeneratedTokens.Status.online)
         }
@@ -420,6 +453,7 @@ public enum KotoDesignTokens: Sendable {
             public static let body: CGFloat = KotoGeneratedTokens.LineSpacing.body
             public static let compact: CGFloat = KotoGeneratedTokens.LineSpacing.compact
             public static let code: CGFloat = KotoGeneratedTokens.LineSpacing.code
+            public static let transcript: CGFloat = KotoGeneratedTokens.LineSpacing.transcript
         }
 
         public static let displayMetric: Font = .system(
@@ -441,6 +475,47 @@ public enum KotoDesignTokens: Sendable {
             size: KotoGeneratedTokens.TypographyScale.lg.size,
             weight: .regular,
             design: .default
+        )
+
+        public static let transcriptBody: Font = .system(
+            size: KotoGeneratedTokens.TypographyScale.transcript.size,
+            weight: .regular,
+            design: .default
+        )
+        public static let markdownH1: Font = .system(
+            size: KotoGeneratedTokens.TypographyScale.heading1.size,
+            weight: .semibold,
+            design: .default
+        )
+        public static let markdownH2: Font = .system(
+            size: KotoGeneratedTokens.TypographyScale.heading2.size,
+            weight: .semibold,
+            design: .default
+        )
+        public static let markdownH3: Font = .system(
+            size: KotoGeneratedTokens.TypographyScale.heading3.size,
+            weight: .semibold,
+            design: .default
+        )
+        public static let markdownH4: Font = .system(
+            size: KotoGeneratedTokens.TypographyScale.heading4.size,
+            weight: .semibold,
+            design: .default
+        )
+        public static let markdownH5: Font = .system(
+            size: KotoGeneratedTokens.TypographyScale.heading5.size,
+            weight: .semibold,
+            design: .default
+        )
+        public static let inlineCode: Font = .system(
+            size: KotoGeneratedTokens.TypographyScale.inlineCode.size,
+            weight: .regular,
+            design: .monospaced
+        )
+        public static let codeBlock: Font = .system(
+            size: KotoGeneratedTokens.TypographyScale.codeBlock.size,
+            weight: .regular,
+            design: .monospaced
         )
         public static let headerCapsuleTitle: Font = .system(
             size: KotoGeneratedTokens.TypographyScale.base.size,

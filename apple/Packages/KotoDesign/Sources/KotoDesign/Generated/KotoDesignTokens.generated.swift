@@ -38,7 +38,7 @@ public struct KotoTokenTypeStep: Equatable, Sendable {
 public enum KotoGeneratedTokens: Sendable {
     public static let version: String = "1.0.0"
     public static let accentHex: String = "#1680F3"
-    public static let hairlineWidth: CGFloat = 0.5
+    public static let hairlineWidth: CGFloat = 1
     public static let iconStrokeWidth: Double = 2
 
     public enum IconSize: Sendable {
@@ -86,12 +86,45 @@ public enum KotoGeneratedTokens: Sendable {
         public static let xl = KotoTokenTypeStep(size: 17, lineHeight: 24, letterSpacingEm: -0.008)
         public static let xxl = KotoTokenTypeStep(size: 22, lineHeight: 28, letterSpacingEm: -0.012)
         public static let xxxl = KotoTokenTypeStep(size: 26, lineHeight: 32, letterSpacingEm: -0.015)
+        public static let transcript = KotoTokenTypeStep(size: 15, lineHeight: 24, letterSpacingEm: 0)
+        public static let heading1 = KotoTokenTypeStep(size: 22, lineHeight: 28, letterSpacingEm: -0.012)
+        public static let heading2 = KotoTokenTypeStep(size: 19, lineHeight: 26, letterSpacingEm: -0.008)
+        public static let heading3 = KotoTokenTypeStep(size: 17, lineHeight: 24, letterSpacingEm: -0.004)
+        public static let heading4 = KotoTokenTypeStep(size: 15, lineHeight: 24, letterSpacingEm: 0)
+        public static let heading5 = KotoTokenTypeStep(size: 13, lineHeight: 18, letterSpacingEm: 0)
+        public static let inlineCode = KotoTokenTypeStep(size: 13, lineHeight: 13, letterSpacingEm: 0)
+        public static let codeBlock = KotoTokenTypeStep(size: 12, lineHeight: 20, letterSpacingEm: 0)
     }
 
     public enum LineSpacing: Sendable {
         public static let body: CGFloat = 4
         public static let compact: CGFloat = 2.5
         public static let code: CGFloat = 3
+        public static let transcript: CGFloat = 6
+    }
+
+    public enum ADE: Sendable {
+        public static let laneMaxWidth: CGFloat = 780
+        public static let laneWideMaxWidth: CGFloat = 1200
+        public static let rowGap: CGFloat = 14
+        public static let paragraphGap: CGFloat = 12
+        public static let listItemGap: CGFloat = 6
+        public static let listIndent: CGFloat = 24
+        public static let inlineCodePaddingBlock: CGFloat = 1
+        public static let inlineCodePaddingInline: CGFloat = 2
+        public static let codeBlockPaddingBlock: CGFloat = 10
+        public static let codeBlockPaddingInline: CGFloat = 12
+        public static let codeBlockCopySize: CGFloat = 20
+        public static let blockquoteBarWidth: CGFloat = 3
+        public static let stepRowGap: CGFloat = 6
+        public static let stepPeekMaxHeight: CGFloat = 144
+        public static let stepPeekFadeHeight: CGFloat = 32
+        public static let stepDetailMaxHeight: CGFloat = 260
+        public static let footerCopySizeDesktop: CGFloat = 24
+        public static let footerCopySizeTouch: CGFloat = 28
+        public static let footerCopyIconSize: CGFloat = 13
+        public static let footerTimestampGap: CGFloat = 8
+        public static let copyFeedbackDurationMs: Int = 2000
     }
 
     public enum Surfaces: Sendable {
@@ -169,6 +202,10 @@ public enum KotoGeneratedTokens: Sendable {
         public static let quaternary = KotoTokenAdaptiveColor(
             light: KotoTokenRGBA(rgb: 0x1C1C1C, alpha: 0.0392),
             dark: KotoTokenRGBA(rgb: 0xF5F5F5, alpha: 0.0196)
+        )
+        public static let inlineCode = KotoTokenAdaptiveColor(
+            light: KotoTokenRGBA(rgb: 0x1C1C1C, alpha: 0.0784),
+            dark: KotoTokenRGBA(rgb: 0xF5F5F5, alpha: 0.0784)
         )
     }
 
@@ -338,6 +375,10 @@ public enum KotoGeneratedTokens: Sendable {
         public static let tint = KotoTokenAdaptiveColor(
             light: KotoTokenRGBA(rgb: 0x1E86FC, alpha: 0.0902),
             dark: KotoTokenRGBA(rgb: 0x1884FC, alpha: 0.0706)
+        )
+        public static let linkHover = KotoTokenAdaptiveColor(
+            light: KotoTokenRGBA(rgb: 0x1E86FC, alpha: 0.1216),
+            dark: KotoTokenRGBA(rgb: 0x1884FC, alpha: 0.1216)
         )
     }
 

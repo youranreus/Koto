@@ -17,6 +17,8 @@ struct KotoSessionCanvasView: View {
     @State private var scrollFollowState = KotoStreamScrollFollowState()
     @State private var isUserScrollDragging = false
     @State private var scrollToBottomRequestToken = 0
+    @State private var observedRunningTurnIds: Set<String> = []
+    @State private var freshlyCompletedTurnIds: Set<String> = []
 
     private var infoPanelMode: KotoProjectInfoPresentationMode {
         KotoProjectInfoLayoutPolicy.presentationMode(
@@ -672,7 +674,7 @@ struct KotoSessionCanvasView: View {
                 Color.clear
                     .frame(height: 12)
             }
-            .frame(maxWidth: 760, alignment: .leading)
+            .frame(maxWidth: KotoDesignTokens.ADE.laneMaxWidth, alignment: .leading)
             .padding(.horizontal, KotoDesignTokens.Spacing.xl)
             .padding(.top, 76)
             .padding(.bottom, KotoDesignTokens.Spacing.xl)
@@ -704,18 +706,13 @@ struct KotoSessionCanvasView: View {
 
         return ScrollViewReader { proxy in
             ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.lg) {
-                    if timeline.items.isEmpty && timeline.activeStream == nil {
+                VStack(alignment: .leading, spacing: KotoDesignTokens.ADE.rowGap) {
+                    if timeline.adeSegments.isEmpty {
                         emptySessionHint(for: session)
                     } else {
-                        ForEach(timeline.items) { item in
-                            timelineItemView(item)
-                                .id(item.id)
-                        }
-
-                        if let stream = timeline.activeStream {
-                            activeStreamView(stream)
-                                .id("active-stream-\(stream.turnId)")
+                        ForEach(timeline.adeSegments) { segment in
+                            adeSegmentView(segment)
+                                .id(segment.id)
                         }
                     }
 
@@ -739,7 +736,7 @@ struct KotoSessionCanvasView: View {
                         .frame(height: 12)
                         .id("session-bottom")
                 }
-                .frame(maxWidth: 760, alignment: .leading)
+                .frame(maxWidth: KotoDesignTokens.ADE.laneMaxWidth, alignment: .leading)
                 .padding(.horizontal, KotoDesignTokens.Spacing.xl)
                 .padding(.top, 76)
                 .padding(.bottom, KotoDesignTokens.Spacing.xl)
@@ -772,7 +769,24 @@ struct KotoSessionCanvasView: View {
                 resetScrollForSessionSwitch(proxy: proxy)
             }
             .onChange(of: session.sessionId) { _, _ in
+                observedRunningTurnIds.removeAll()
+                freshlyCompletedTurnIds.removeAll()
                 resetScrollForSessionSwitch(proxy: proxy)
+            }
+            .onChange(of: timeline.activeStream?.turnId, initial: true) { _, runningTurnId in
+                if let runningTurnId {
+                    observedRunningTurnIds.insert(runningTurnId)
+                }
+            }
+            .onChange(of: timeline.adeSegments) { _, segments in
+                for segment in segments {
+                    if case .assistantTurn(let turn) = segment,
+                       !turn.isRunning,
+                       let turnId = turn.turnId,
+                       observedRunningTurnIds.contains(turnId) {
+                        freshlyCompletedTurnIds.insert(turnId)
+                    }
+                }
             }
             .onChange(of: latestPendingUserEntryId) { _, newPendingId in
                 guard newPendingId != nil else { return }
@@ -814,53 +828,44 @@ struct KotoSessionCanvasView: View {
     }
 
     @ViewBuilder
-    private func timelineItemView(_ item: KotoTimelineItem) -> some View {
-        switch item {
-        case .entry(let entry):
-            transcriptEntryView(entry)
-        case .toolCallGroup(_, let toolCalls):
-            KotoToolCallGroupDisclosure(toolCalls: toolCalls)
-        }
-    }
-
-    @ViewBuilder
-    private func transcriptEntryView(_ entry: TranscriptEntry) -> some View {
-        switch entry.kind {
-        case .userMessage(let text, let attachments, _, let deliveryState):
-            KotoUserMessageRowView(
-                text: text,
-                deliveryState: deliveryState,
-                isReadOnly: model.isActiveTargetReadOnly,
-                offlineSubject: model.activeTargetOfflineSubject,
-                isRetrying: model.retryingMessageEntryIds.contains(entry.id),
-                onRetry: {
-                    model.retryFailedUserMessage(entryId: entry.id)
-                }
-            ) {
-                if !attachments.isEmpty {
-                    messageAttachmentsGrid(attachments)
+    private func adeSegmentView(_ segment: KotoADETimelineSegment) -> some View {
+        switch segment {
+        case .userMessage(let entry):
+            if case .userMessage(let text, let attachments, _, let deliveryState) = entry.kind {
+                KotoUserMessageRowView(
+                    text: text,
+                    deliveryState: deliveryState,
+                    isReadOnly: model.isActiveTargetReadOnly,
+                    offlineSubject: model.activeTargetOfflineSubject,
+                    isRetrying: model.retryingMessageEntryIds.contains(entry.id),
+                    onRetry: {
+                        model.retryFailedUserMessage(entryId: entry.id)
+                    }
+                ) {
+                    if !attachments.isEmpty {
+                        messageAttachmentsGrid(attachments)
+                    }
                 }
             }
 
-        case .assistantMessage(let text):
-            KotoAssistantMessageRowView(text: text)
+        case .assistantTurn(let turn):
+            let unfoldInitially = turn.turnId.map { freshlyCompletedTurnIds.contains($0) } ?? false
+            KotoADEAssistantTurnView(
+                turn: turn,
+                unfoldWorkGroupInitially: unfoldInitially
+            )
 
-        case .thinking(let text):
-            KotoThinkingDisclosure(text: text, isStreaming: false)
-
-        case .toolCall(let summary):
-            KotoToolCallDisclosure(toolCall: summary)
-
-        case .turnStatus(let status, let stopReason, let errorMessage):
-            if status == .failed || status == .interrupted || status == .cancelled {
-                turnStatusChip(status: status, stopReason: stopReason, errorMessage: errorMessage)
+        case .turnStatus(let entry):
+            if case .turnStatus(let status, let stopReason, let errorMessage) = entry.kind {
+                if status == .failed || status == .interrupted || status == .cancelled {
+                    turnStatusChip(status: status, stopReason: stopReason, errorMessage: errorMessage)
+                }
             }
 
-        case .handoffReceived(let brief):
-            KotoHandoffLineageCardView(brief: brief)
-
-        case .runtimeRequest, .strategyUpdated, .harnessLifecycle:
-            EmptyView()
+        case .handoffReceived(let entry):
+            if case .handoffReceived(let brief) = entry.kind {
+                KotoHandoffLineageCardView(brief: brief)
+            }
         }
     }
 
@@ -1056,32 +1061,6 @@ struct KotoSessionCanvasView: View {
         }
     }
 
-    private func activeStreamView(_ stream: KotoActiveStreamPresentation) -> some View {
-        VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
-            if !stream.thinking.isEmpty {
-                KotoThinkingDisclosure(
-                    text: stream.thinking,
-                    isStreaming: stream.isRunning,
-                    initiallyExpanded: false
-                )
-            }
-
-            if stream.toolCalls.count > 1 {
-                KotoToolCallGroupDisclosure(
-                    toolCalls: stream.toolCalls,
-                    initiallyExpanded: false
-                )
-            } else if let singleToolCall = stream.toolCalls.first {
-                KotoToolCallDisclosure(toolCall: singleToolCall)
-            }
-
-            KotoStreamingMarkdownView(
-                markdown: stream.markdown,
-                isStreaming: stream.isRunning
-            )
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
 
     private func turnStatusChip(
         status: KotoTurnStatus,
@@ -1327,44 +1306,6 @@ private struct KotoUserMessageRowView<AttachmentsContent: View>: View {
     }
 }
 
-private struct KotoAssistantMessageRowView: View {
-    let text: String
-    @State private var isHovered = false
-    @State private var isCopyFeedbackActive = false
-
-    private var hasCopyableText: Bool {
-        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            KotoStreamingMarkdownView(markdown: text, isStreaming: false)
-
-            if hasCopyableText {
-                HStack(spacing: 6) {
-                    KotoCopyFeedbackButton(
-                        text: text,
-                        label: "复制",
-                        helpText: "复制回复全文",
-                        onCopiedStateChange: { active in
-                            isCopyFeedbackActive = active
-                        }
-                    )
-                    Spacer(minLength: 0)
-                }
-                .frame(minHeight: 20)
-                .opacity(isHovered || isCopyFeedbackActive ? 1.0 : 0.0)
-                .allowsHitTesting(isHovered || isCopyFeedbackActive)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .onHover { hovering in
-            withAnimation(.easeInOut(duration: 0.14)) {
-                isHovered = hovering
-            }
-        }
-    }
-}
 
 private struct AttachmentPreviewSheetItem: Identifiable {
     let attachment: KotoAttachmentMetadata

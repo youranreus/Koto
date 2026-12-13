@@ -39,7 +39,10 @@ import Testing
 }
 
 @Test func hairlineAndTypographyRhythmTokensAreCalibrated() {
-    #expect(KotoDesignTokens.hairlineWidth == 0.5)
+    #expect(KotoDesignTokens.hairlineWidth == 1.0)
+    #expect(KotoDesignTokens.ADE.laneMaxWidth == 780)
+    #expect(KotoDesignTokens.ADE.stepPeekMaxHeight == 144)
+    #expect(KotoDesignTokens.ADE.copyFeedbackDurationMs == 2000)
     #expect(KotoDesignTokens.Typography.LineSpacing.body > KotoDesignTokens.Typography.LineSpacing.compact)
     #expect(KotoDesignTokens.Typography.LineSpacing.compact > 0)
     #expect(KotoDesignTokens.Typography.LineSpacing.code > 0)

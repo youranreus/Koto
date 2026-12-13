@@ -1,55 +1,289 @@
 import SwiftUI
 import Textual
 
-/// Solid-surface code block style for Textual `StructuredText`.
-/// Strictly avoids Liquid Glass and horizontal divider lines; uses Grok solid surface tokens.
+// MARK: - Grok Build ADE Document Style for Textual `StructuredText`
+
+/// Heading scale calibrated to 15pt transcript base:
+/// H1 22/28, H2 19/26, H3 17/24, H4 15/24, H5/H6 13/18 (all Semibold 600, no GitHub bottom rules).
+public struct KotoADEHeadingStyle: StructuredText.HeadingStyle {
+    private static let fontScales: [CGFloat] = [
+        22.0 / 15.0,
+        19.0 / 15.0,
+        17.0 / 15.0,
+        15.0 / 15.0,
+        13.0 / 15.0,
+        13.0 / 15.0,
+    ]
+
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        let level = min(max(configuration.headingLevel, 1), 6)
+        let scale = Self.fontScales[level - 1]
+        let topSpacing: CGFloat = level == 1 ? 28 : 24
+        let bottomSpacing: CGFloat = level <= 2 ? 12 : 6
+
+        configuration.label
+            .textual.fontScale(scale)
+            .textual.lineSpacing(.fontScaled(0.22))
+            .fontWeight(.semibold)
+            .foregroundStyle(
+                level >= 5
+                    ? KotoDesignTokens.Colors.textSecondary
+                    : KotoDesignTokens.Colors.textPrimary
+            )
+            .textual.blockSpacing(.init(top: topSpacing, bottom: bottomSpacing))
+    }
+}
+
+/// Paragraph style calibrated to 15/24 (1.6×) rhythm and 12pt vertical spacing.
+public struct KotoADEParagraphStyle: StructuredText.ParagraphStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .textual.lineSpacing(.fontScaled(0.38))
+            .textual.blockSpacing(.init(top: 0, bottom: KotoDesignTokens.ADE.paragraphGap))
+    }
+}
+
+/// Blockquote style with a 3pt full-pill leading bar (`borderSecondary`), 24pt leading indent, and `textSecondary` text.
+public struct KotoADEBlockQuoteStyle: StructuredText.BlockQuoteStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 0) {
+            Capsule(style: .continuous)
+                .fill(KotoDesignTokens.Colors.borderSecondary)
+                .frame(width: KotoDesignTokens.ADE.blockquoteBarWidth)
+
+            configuration.label
+                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                .padding(.leading, KotoDesignTokens.ADE.listIndent - KotoDesignTokens.ADE.blockquoteBarWidth)
+        }
+        .textual.blockSpacing(.init(top: 8, bottom: 20))
+    }
+}
+
+/// List item style applying muted `textTertiary` markers and 6pt ADE vertical rhythm.
+public struct KotoADEListItemStyle: StructuredText.ListItemStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            configuration.marker
+                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                .monospacedDigit()
+            configuration.block
+        }
+        .padding(.bottom, KotoDesignTokens.ADE.listItemGap)
+    }
+}
+
+/// Table style with 8pt continuous corner radius, 1pt `borderSecondary` grid, and `fillQuaternary` header background.
+public struct KotoADETableStyle: StructuredText.TableStyle {
+    private static let borderWidth: CGFloat = KotoDesignTokens.hairlineWidth
+
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+        configuration.label
+            .textual.tableCellSpacing(horizontal: Self.borderWidth, vertical: Self.borderWidth)
+            .textual.blockSpacing(.init(top: 8, bottom: 20))
+            .textual.tableBackground { layout in
+                Canvas { context, _ in
+                    if let firstRow = layout.rowIndices.first {
+                        let headerRect = layout.rowBounds(firstRow)
+                        context.fill(
+                            Path(headerRect.integral),
+                            with: .style(KotoDesignTokens.Colors.fillQuaternary)
+                        )
+                    }
+                }
+            }
+            .textual.tableOverlay { layout in
+                Canvas { context, _ in
+                    for divider in layout.dividers() {
+                        context.fill(
+                            Path(divider),
+                            with: .style(KotoDesignTokens.Colors.borderSecondary)
+                        )
+                    }
+                }
+            }
+            .clipShape(shape)
+            .overlay(
+                shape.strokeBorder(KotoDesignTokens.Colors.borderSecondary, lineWidth: Self.borderWidth)
+            )
+    }
+}
+
+public struct KotoADETableCellStyle: StructuredText.TableCellStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .fontWeight(configuration.row == 0 ? .medium : .regular)
+            .foregroundStyle(
+                configuration.row == 0
+                    ? KotoDesignTokens.Colors.textSecondary
+                    : KotoDesignTokens.Colors.textPrimary
+            )
+            .padding(.vertical, 6)
+            .padding(.horizontal, 10)
+            .textual.lineSpacing(.fontScaled(0.22))
+    }
+}
+
+public struct KotoADEThematicBreakStyle: StructuredText.ThematicBreakStyle {
+    public init() {}
+
+    public func makeBody(configuration _: Configuration) -> some View {
+        Rectangle()
+            .fill(KotoDesignTokens.Colors.borderTertiary)
+            .frame(height: KotoDesignTokens.hairlineWidth)
+            .textual.blockSpacing(.init(top: 20, bottom: 20))
+    }
+}
+
+/// Solid-surface ADE code block style (12/20pt, 8pt radius, 1pt `borderSecondary`).
+/// Pure language code blocks omit any persistent top header bar and instead present a top-right
+/// 20×20pt icon-only copy button (hover-revealed on macOS, subtly always-visible on iOS).
 public struct KotoCodeBlockStyle: StructuredText.CodeBlockStyle {
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: KotoDesignTokens.Spacing.sm) {
-                Text(configuration.languageHint?.isEmpty == false ? configuration.languageHint! : "code")
-                    .font(KotoDesignTokens.Typography.monoCaption)
-                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                    .textCase(.lowercase)
-                Spacer(minLength: 0)
-                KotoCopyFeedbackButton(
-                    label: "复制",
-                    copiedLabel: "已复制",
-                    helpText: "复制代码"
-                ) {
-                    configuration.codeBlock.copyToPasteboard()
-                }
-            }
-            .padding(.horizontal, KotoDesignTokens.Spacing.md)
-            .padding(.top, KotoDesignTokens.Spacing.sm)
-            .padding(.bottom, KotoDesignTokens.Spacing.xxs)
-
-            Overflow {
-                configuration.label
-                    .textual.lineSpacing(.fontScaled(KotoDesignTokens.Typography.LineSpacing.code / 12.5))
-                    .textual.fontScale(0.88)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .monospaced()
-                    .padding(.horizontal, KotoDesignTokens.Spacing.md)
-                    .padding(.vertical, KotoDesignTokens.Spacing.sm)
-            }
-        }
-        .background(
-            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                .fill(KotoDesignTokens.Colors.codeBlockBackground)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                .strokeBorder(KotoDesignTokens.Colors.borderSecondary, lineWidth: KotoDesignTokens.hairlineWidth)
-        )
-        .textual.blockSpacing(.init(top: 4, bottom: 12))
+        KotoADECodeBlockBodyView(configuration: configuration)
     }
 }
 
-/// Streaming Markdown view backed by `Textual` (`StructuredText`).
-/// Renders solid-surface rich Markdown with SF Pro / SF Mono typography and optional streaming pulse.
+private struct KotoADECodeBlockBodyView: View {
+    let configuration: StructuredText.CodeBlockStyleConfiguration
+    @State private var isHovered = false
+    @State private var isCopied = false
+    @State private var resetTask: Task<Void, Never>?
+
+    private var showsCopyButton: Bool {
+        #if os(iOS)
+        return true
+        #else
+        return isHovered || isCopied
+        #endif
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+
+        ZStack(alignment: .topTrailing) {
+            Overflow {
+                configuration.label
+                    .textual.fontScale(12.0 / 15.0)
+                    .textual.lineSpacing(.fontScaled(0.42))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .monospaced()
+                    .padding(.horizontal, KotoDesignTokens.ADE.codeBlockPaddingInline)
+                    .padding(.vertical, KotoDesignTokens.ADE.codeBlockPaddingBlock)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            Button {
+                guard !isCopied else { return }
+                configuration.codeBlock.copyToPasteboard()
+                triggerCopiedFeedback()
+            } label: {
+                KotoIcon(
+                    isCopied ? .check : .copy,
+                    trigger: isCopied,
+                    size: 12
+                )
+                .foregroundStyle(
+                    isCopied
+                        ? KotoDesignTokens.Colors.iconSecondary
+                        : KotoDesignTokens.Colors.iconTertiary
+                )
+                .frame(
+                    width: KotoDesignTokens.ADE.codeBlockCopySize,
+                    height: KotoDesignTokens.ADE.codeBlockCopySize
+                )
+                .background(
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
+                        .fill(KotoDesignTokens.Colors.codeBlockBackground)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
+                        .strokeBorder(KotoDesignTokens.Colors.borderSecondary, lineWidth: KotoDesignTokens.hairlineWidth)
+                )
+            }
+            .buttonStyle(.plain)
+            .kotoPointerCursor()
+            .help(isCopied ? "已复制" : "复制代码")
+            .padding(.top, 8)
+            .padding(.trailing, 8)
+            .opacity(showsCopyButton ? 1.0 : 0.0)
+            .allowsHitTesting(showsCopyButton)
+            .animation(.easeInOut(duration: 0.12), value: showsCopyButton)
+        }
+        .background(shape.fill(KotoDesignTokens.Colors.codeBlockBackground))
+        .overlay(shape.strokeBorder(KotoDesignTokens.Colors.borderSecondary, lineWidth: KotoDesignTokens.hairlineWidth))
+        .textual.blockSpacing(.init(top: 8, bottom: 20))
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .onDisappear {
+            resetTask?.cancel()
+            resetTask = nil
+        }
+    }
+
+    private func triggerCopiedFeedback() {
+        resetTask?.cancel()
+        withAnimation(.easeInOut(duration: 0.12)) {
+            isCopied = true
+        }
+        let durationMs = KotoDesignTokens.ADE.copyFeedbackDurationMs
+        resetTask = Task {
+            try? await Task.sleep(for: .milliseconds(durationMs))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.14)) {
+                isCopied = false
+            }
+        }
+    }
+}
+
+/// Complete Grok Build ADE StructuredText document style.
+public struct KotoADEDocumentStyle: StructuredText.Style {
+    public let inlineStyle: InlineStyle = InlineStyle()
+        .code(
+            .monospaced,
+            .fontScale(13.0 / 15.0),
+            .backgroundColor(KotoDesignTokens.Colors.inlineCodeBackground)
+        )
+        .strong(.fontWeight(.semibold))
+        .strikethrough(
+            .strikethroughStyle(.single),
+            .foregroundColor(KotoDesignTokens.Colors.textTertiary)
+        )
+        .link(.foregroundColor(KotoDesignTokens.Colors.accentText))
+
+    public let headingStyle = KotoADEHeadingStyle()
+    public let paragraphStyle = KotoADEParagraphStyle()
+    public let blockQuoteStyle = KotoADEBlockQuoteStyle()
+    public let codeBlockStyle = KotoCodeBlockStyle()
+    public let listItemStyle = KotoADEListItemStyle()
+    public let unorderedListMarker: StructuredText.HierarchicalSymbolListMarker = .hierarchical(.disc, .circle, .square)
+    public let orderedListMarker: StructuredText.DecimalListMarker = .decimal
+    public let tableStyle = KotoADETableStyle()
+    public let tableCellStyle = KotoADETableCellStyle()
+    public let thematicBreakStyle = KotoADEThematicBreakStyle()
+
+    public init() {}
+}
+
+// MARK: - Streaming Markdown View
+
+/// Streaming Markdown view backed by `Textual` (`StructuredText`) calibrated to Grok Build ADE 15/24pt scale.
 public struct KotoStreamingMarkdownView: View {
     private let markdown: String
     private let isStreaming: Bool
@@ -63,11 +297,10 @@ public struct KotoStreamingMarkdownView: View {
         VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.xs) {
             if !markdown.isEmpty {
                 StructuredText(markdown: markdown)
-                    .font(KotoDesignTokens.Typography.messageBody)
-                    .lineSpacing(KotoDesignTokens.Typography.LineSpacing.body)
+                    .font(KotoDesignTokens.Typography.transcriptBody)
+                    .lineSpacing(KotoDesignTokens.Typography.LineSpacing.transcript)
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                    .textual.structuredTextStyle(.gitHub)
-                    .textual.codeBlockStyle(KotoCodeBlockStyle())
+                    .textual.structuredTextStyle(KotoADEDocumentStyle())
                     .textual.overflowMode(.scroll)
                     .textual.textSelection(.enabled)
                     .tint(KotoDesignTokens.Colors.accentText)
@@ -99,21 +332,12 @@ public struct KotoStreamingPulseIndicator: View {
                 .font(KotoDesignTokens.Typography.caption)
                 .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
         }
+        .padding(.top, 2)
         .onAppear {
-            syncPulseAnimation()
-        }
-        .onChange(of: reduceMotion) { _, _ in
-            syncPulseAnimation()
-        }
-    }
-
-    private func syncPulseAnimation() {
-        guard KotoMotion.allowsContinuousPulse(reduceMotion: reduceMotion) else {
-            isPulsing = false
-            return
-        }
-        withAnimation(.easeInOut(duration: 0.85).repeatForever(autoreverses: true)) {
-            isPulsing = true
+            guard KotoMotion.allowsContinuousPulse(reduceMotion: reduceMotion) else { return }
+            withAnimation(.easeInOut(duration: 0.75).repeatForever(autoreverses: true)) {
+                isPulsing = true
+            }
         }
     }
 }

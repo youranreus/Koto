@@ -44,9 +44,9 @@ describe("@koto/design-tokens", () => {
     expect(darkPane).toBeLessThan(darkElevated);
   });
 
-  it("preserves concentric radius math, 0.5pt hairline, and 2.0 Kubai Line icon stroke contract", () => {
+  it("preserves concentric radius math, 1pt subtle border, ADE reply tokens, and 2.0 Kubai Line icon stroke contract", () => {
     const tokens = loadDesignTokens();
-    expect(tokens.stroke.hairline).toBe(0.5);
+    expect(tokens.stroke.hairline).toBe(1);
     expect(tokens.stroke.icon).toBe(2);
     expect(tokens.iconSize).toEqual({
       xs: 12,
@@ -60,6 +60,28 @@ describe("@koto/design-tokens", () => {
     expect((tokens.radius.composer ?? 0) - (tokens.spacing.md ?? 0)).toBe(tokens.radius.menuRow);
     expect(tokens.radius.bubble).toBe(18);
     expect(tokens.radius.settingsCard).toBe(24);
+    expect(tokens.typography.scale.transcript).toEqual({
+      size: 15,
+      lineHeight: 24,
+      letterSpacingEm: 0,
+    });
+    expect(tokens.typography.scale.inlineCode).toEqual({
+      size: 13,
+      lineHeight: 13,
+      letterSpacingEm: 0,
+    });
+    expect(tokens.typography.scale.codeBlock).toEqual({
+      size: 12,
+      lineHeight: 20,
+      letterSpacingEm: 0,
+    });
+    expect(tokens.ade.laneMaxWidth).toBe(780);
+    expect(tokens.ade.rowGap).toBe(14);
+    expect(tokens.ade.stepPeekMaxHeight).toBe(144);
+    expect(tokens.ade.stepDetailMaxHeight).toBe(260);
+    expect(tokens.ade.footerCopySizeDesktop).toBe(24);
+    expect(tokens.ade.footerCopySizeTouch).toBe(28);
+    expect(tokens.ade.copyFeedbackDurationMs).toBe(2000);
   });
 
   it("maintains zero drift between tokens.json and committed generated Swift/CSS/TS outputs", () => {

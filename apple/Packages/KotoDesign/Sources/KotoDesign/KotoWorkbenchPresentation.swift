@@ -662,6 +662,7 @@ public enum KotoTimelineItem: Sendable, Equatable, Identifiable {
 public struct KotoTimelinePresentation: Sendable, Equatable {
     public let entries: [TranscriptEntry]
     public let items: [KotoTimelineItem]
+    public let adeSegments: [KotoADETimelineSegment]
     public let activeStream: KotoActiveStreamPresentation?
     public let pendingRuntimeRequests: [KotoRuntimeRequest]
 
@@ -673,6 +674,7 @@ public struct KotoTimelinePresentation: Sendable, Equatable {
             return KotoTimelinePresentation(
                 entries: [],
                 items: [],
+                adeSegments: [],
                 activeStream: nil,
                 pendingRuntimeRequests: []
             )
@@ -711,10 +713,16 @@ public struct KotoTimelinePresentation: Sendable, Equatable {
         }
 
         let groupedItems = Self.groupTimelineItems(from: detail.transcript)
+        let adeSegments = KotoADETimelineBuilder.build(
+            entries: detail.transcript,
+            activeStream: activeStream,
+            turns: [detail.activeTurn].compactMap { $0 }
+        )
 
         return KotoTimelinePresentation(
             entries: detail.transcript,
             items: groupedItems,
+            adeSegments: adeSegments,
             activeStream: activeStream,
             pendingRuntimeRequests: detail.pendingRuntimeRequests
         )

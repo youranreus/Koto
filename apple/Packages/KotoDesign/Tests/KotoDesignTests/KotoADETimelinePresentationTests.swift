@@ -1,0 +1,147 @@
+import Foundation
+import KotoCore
+import KotoProtocol
+import Testing
+@testable import KotoDesign
+
+@Suite("ADE Agent Reply Timeline & Aggregators")
+struct KotoADETimelinePresentationTests {
+    @Test func durationFormatterFollowsNarrowCeilRules() {
+        #expect(KotoADEDurationFormatter.formatNarrow(durationMs: nil) == nil)
+        #expect(KotoADEDurationFormatter.formatNarrow(durationMs: 0) == nil)
+        #expect(KotoADEDurationFormatter.formatNarrow(durationMs: 250) == "1秒")
+        #expect(KotoADEDurationFormatter.formatNarrow(durationMs: 32_100) == "33秒")
+        #expect(KotoADEDurationFormatter.formatNarrow(durationMs: 120_000) == "2分钟")
+        #expect(KotoADEDurationFormatter.formatNarrow(durationMs: 125_000) == "2分钟5秒")
+        #expect(KotoADEDurationFormatter.formatNarrow(durationMs: 3_780_000) == "1小时3分钟")
+        #expect(KotoADEDurationFormatter.formatWorkHeaderDetails(durationMs: 33_000) == "用时 33秒")
+        #expect(KotoADEDurationFormatter.formatTooltipSubtitle(durationMs: 33_000) == "已工作 33秒")
+    }
+
+    @Test func relativeTimestampFormatterUsesGrokBuildBucketsWithoutWeekBucket() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(KotoADETimestampFormatter.formatRelative(date: now.addingTimeInterval(-12), now: now) == "刚刚")
+        #expect(KotoADETimestampFormatter.formatRelative(date: now.addingTimeInterval(-300), now: now) == "5分钟前")
+        #expect(KotoADETimestampFormatter.formatRelative(date: now.addingTimeInterval(-7_200), now: now) == "2小时前")
+        #expect(KotoADETimestampFormatter.formatRelative(date: now.addingTimeInterval(-86_400), now: now) == "1天前")
+        #expect(KotoADETimestampFormatter.formatRelative(date: now.addingTimeInterval(-14 * 86_400), now: now) == "14天前")
+        #expect(KotoADETimestampFormatter.formatRelative(date: now.addingTimeInterval(-29 * 86_400), now: now) == "29天前")
+        #expect(KotoADETimestampFormatter.formatRelative(date: now.addingTimeInterval(-65 * 86_400), now: now) == "2个月前")
+        #expect(KotoADETimestampFormatter.formatRelative(date: now.addingTimeInterval(-400 * 86_400), now: now) == "1年前")
+    }
+
+    @Test func stepGroupAggregatorMatchesSlotOrderAndDedupeContract() {
+        var steps: [KotoADEStepItem] = []
+        // 10 file reads (intentionally reading the same file twice to verify reads are NOT deduped)
+        for index in 0..<10 {
+            let path = index < 2 ? "/repo/A.swift" : "/repo/File\(index).swift"
+            steps.append(
+                .toolCall(
+                    id: "r-\(index)",
+                    summary: KotoToolCallSummary(
+                        toolCallId: "r-\(index)",
+                        title: "Read",
+                        kind: "read",
+                        status: .completed,
+                        rawInput: .object(["path": .string(path)])
+                    )
+                )
+            )
+        }
+        for index in 0..<3 {
+            steps.append(.toolCall(id: "s-\(index)", summary: KotoToolCallSummary(toolCallId: "s-\(index)", title: "Grep", kind: "grep", status: .completed)))
+        }
+        steps.append(.toolCall(id: "f-0", summary: KotoToolCallSummary(toolCallId: "f-0", title: "WebFetch", kind: "web_fetch", status: .completed)))
+        for index in 0..<2 {
+            steps.append(.toolCall(id: "c-\(index)", summary: KotoToolCallSummary(toolCallId: "c-\(index)", title: "bash", kind: "command", status: .completed)))
+        }
+
+        let header = KotoADEStepGroupAggregator.summarize(steps: steps)
+        #expect(header.action == "已探索")
+        #expect(header.details == "10 个文件, 3 次搜索, 1 次获取, 运行了 2 个命令")
+        #expect(header.combinedText == "已探索 10 个文件, 3 次搜索, 1 次获取, 运行了 2 个命令")
+    }
+
+    @Test func stepGroupAggregatorDeduplicatesEditsAndHandlesMixedVerbAndFallback() {
+        let edit1 = KotoToolCallSummary(
+            toolCallId: "e-1",
+            title: "Edit",
+            kind: "edit",
+            status: .completed,
+            rawInput: .object(["path": .string("/repo/KotoDesign.swift")])
+        )
+        let edit2SamePath = KotoToolCallSummary(
+            toolCallId: "e-2",
+            title: "Edit",
+            kind: "edit",
+            status: .completed,
+            rawInput: .object(["path": .string("/repo/KotoDesign.swift")])
+        )
+        let read1 = KotoToolCallSummary(toolCallId: "r-1", title: "Read", kind: "read", status: .completed, rawInput: .object(["path": .string("/repo/A.swift")]))
+        let read2 = KotoToolCallSummary(toolCallId: "r-2", title: "Read", kind: "read", status: .completed, rawInput: .object(["path": .string("/repo/B.swift")]))
+        let customUnknown = KotoToolCallSummary(toolCallId: "u-1", title: "CustomWidget", kind: "mystery_op", status: .completed)
+
+        let header = KotoADEStepGroupAggregator.summarize(
+            steps: [
+                .toolCall(id: "e-1", summary: edit1),
+                .toolCall(id: "e-2", summary: edit2SamePath),
+                .toolCall(id: "r-1", summary: read1),
+                .toolCall(id: "r-2", summary: read2),
+                .toolCall(id: "u-1", summary: customUnknown),
+            ]
+        )
+
+        #expect(header.action == "已编辑")
+        #expect(header.details == "KotoDesign.swift, 已探索 2 个文件, 1 个工具")
+    }
+
+    @Test func timelineBuilderProjectsTwoTierGroupsUnwrapsSingleToolAndCollectsRawMarkdown() {
+        let entries: [TranscriptEntry] = [
+            TranscriptEntry(id: "u1", seq: 1, turnId: "t1", timestamp: "2026-10-12T10:00:00Z", kind: .userMessage(text: "Check status", attachments: [], clientActionId: nil, deliveryState: .confirmed(seq: 1))),
+            TranscriptEntry(id: "th1", seq: 2, turnId: "t1", timestamp: "2026-10-12T10:00:01Z", kind: .thinking(text: "Inspecting files")),
+            TranscriptEntry(id: "tc1", seq: 3, turnId: "t1", timestamp: "2026-10-12T10:00:05Z", kind: .toolCall(KotoToolCallSummary(toolCallId: "tc1", title: "Read A", kind: "read", status: .completed))),
+            TranscriptEntry(id: "tc2", seq: 4, turnId: "t1", timestamp: "2026-10-12T10:00:10Z", kind: .toolCall(KotoToolCallSummary(toolCallId: "tc2", title: "Subagent", kind: "task", status: .completed))),
+            TranscriptEntry(id: "tc3", seq: 5, turnId: "t1", timestamp: "2026-10-12T10:00:15Z", kind: .toolCall(KotoToolCallSummary(toolCallId: "tc3", title: "Grep B", kind: "grep", status: .completed))),
+            TranscriptEntry(id: "a1", seq: 6, turnId: "t1", timestamp: "2026-10-12T10:00:25Z", kind: .assistantMessage(text: "First paragraph.")),
+            TranscriptEntry(id: "a2", seq: 7, turnId: "t1", timestamp: "2026-10-12T10:00:34Z", kind: .assistantMessage(text: "Second paragraph.")),
+            TranscriptEntry(id: "u2", seq: 8, turnId: "t2", timestamp: "2026-10-12T10:01:00Z", kind: .userMessage(text: "Quick read", attachments: [], clientActionId: nil, deliveryState: .confirmed(seq: 8))),
+            TranscriptEntry(id: "tc4", seq: 9, turnId: "t2", timestamp: "2026-10-12T10:01:01Z", kind: .toolCall(KotoToolCallSummary(toolCallId: "tc4", title: "Read README", kind: "read", status: .completed))),
+            TranscriptEntry(id: "a3", seq: 10, turnId: "t2", timestamp: "2026-10-12T10:01:04Z", kind: .assistantMessage(text: "All clear.")),
+        ]
+
+        let segments = KotoADETimelineBuilder.build(entries: entries)
+        #expect(segments.count == 4)
+
+        // Turn 1: historical turn with WorkGroup (33s), task breaking StepGroups, raw markdown joined by \n\n
+        if case .assistantTurn(let turn1) = segments[1] {
+            #expect(turn1.isLatestCompletedTurn == false)
+            #expect(turn1.workGroup != nil)
+            #expect(turn1.workGroup?.headerDetails == "用时 33秒")
+            // Work items: stepGroup([th1, tc1]), standaloneTool(tc2 task), singleStep(tc3)
+            #expect(turn1.workGroup?.items.count == 3)
+            if case .stepGroup(_, let steps, _) = turn1.workGroup?.items[0] {
+                #expect(steps.count == 2)
+            } else {
+                Issue.record("Expected first work item to be StepGroup([thinking, read])")
+            }
+            if case .standaloneTool(_, let summary) = turn1.workGroup?.items[1] {
+                #expect(summary.toolCallId == "tc2")
+            } else {
+                Issue.record("Expected task tool call to break StepGroup as standaloneTool")
+            }
+            #expect(turn1.copyableMarkdown == "First paragraph.\n\nSecond paragraph.")
+        } else {
+            Issue.record("Expected segment[1] to be assistantTurn")
+        }
+
+        // Turn 2: latest completed turn, single standalone tool NOT wrapped in WorkGroup (oZe anti-nesting)
+        if case .assistantTurn(let turn2) = segments[3] {
+            #expect(turn2.isLatestCompletedTurn == true)
+            #expect(turn2.workGroup == nil)
+            #expect(turn2.unwrappedWorkItems.count == 1)
+            #expect(turn2.copyableMarkdown == "All clear.")
+        } else {
+            Issue.record("Expected segment[3] to be assistantTurn")
+        }
+    }
+}
