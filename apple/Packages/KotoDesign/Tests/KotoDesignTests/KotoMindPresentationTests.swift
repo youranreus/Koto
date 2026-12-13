@@ -899,3 +899,41 @@ private func makeMindSettings(
         Issue.record("Expected freshly completed assistant turn")
     }
 }
+
+@Test func stripInjectedContextPrefixMirrorsHubNormalization() {
+    let plain = "帮我检查一下今天的构建状态"
+    #expect(KotoMindPresentation.stripInjectedContextPrefix(plain) == plain)
+
+    let inline = "Why does [Koto Focused Context References] appear in logs?"
+    #expect(KotoMindPresentation.stripInjectedContextPrefix(inline) == inline)
+
+    let notFollowedByNewline = "[Koto Focused Context References] is mentioned here\n\nSecond paragraph"
+    #expect(KotoMindPresentation.stripInjectedContextPrefix(notFollowedByNewline) == notFollowedByNewline)
+
+    let injected = [
+        "[Koto Focused Context References]",
+        "The user attached or pinned the following cross-machine Koto objects for this turn:",
+        "- [project | pinned] Koto (koto://machine/m1/project/p1)",
+        "  machine:MacBook (online) | root:/Users/dev/Koto",
+        "- [session | referenced] \"Fix UI\" (koto://machine/m1/project/p1/session/s1)",
+        "  Status: idle | Harness: claude",
+        "",
+        "帮我总结一下当前进度",
+        "",
+        "顺便列出下一步计划",
+    ].joined(separator: "\n")
+
+    #expect(
+        KotoMindPresentation.stripInjectedContextPrefix(injected)
+            == "帮我总结一下当前进度\n\n顺便列出下一步计划"
+    )
+
+    let crlfInjected = "[Koto Focused Context References]\r\nThe user attached or pinned:\r\n- [machine | pinned] Mac\r\n\r\n你好"
+    #expect(KotoMindPresentation.stripInjectedContextPrefix(crlfInjected) == "你好")
+
+    let emptyRemainder = "[Koto Focused Context References]\n- [machine | pinned] Mac\n\n   \n"
+    #expect(KotoMindPresentation.stripInjectedContextPrefix(emptyRemainder) == emptyRemainder)
+
+    let noDoubleNewline = "[Koto Focused Context References]\n- [machine | pinned] Mac"
+    #expect(KotoMindPresentation.stripInjectedContextPrefix(noDoubleNewline) == noDoubleNewline)
+}

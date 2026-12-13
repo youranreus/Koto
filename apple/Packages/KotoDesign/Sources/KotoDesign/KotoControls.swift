@@ -154,7 +154,7 @@ private struct KotoIconButtonStyle: ButtonStyle {
             }
             .shadow(
                 color: variant == .elevated
-                    ? KotoDesignTokens.Colors.adaptive(KotoGeneratedTokens.Elevation.controlShadow)
+                    ? Color.black.opacity(0.05)
                     : .clear,
                 radius: variant == .elevated ? 2 : 0,
                 x: 0,
@@ -284,11 +284,22 @@ public struct KotoSegmentedOption<Selection: Hashable>: Identifiable {
     }
 }
 
-/// Shared Grok-calibrated capsule segmented control (`fillTertiary` track + elevated active pill).
+/// Visual styles for `KotoSegmentedControl`.
+public enum KotoSegmentedControlStyle: String, CaseIterable, Hashable, Sendable {
+    /// Traditional Grok capsule segmented control (`fillTertiary` track + elevated active pill).
+    case segmented
+    /// Borderless transparent track where the active tab gets a soft `fillActive` capsule pill
+    /// (matching Grok Bot's right panel tabs, e.g. 动态 / 资料库).
+    case pillTabs
+}
+
+/// Shared Grok-calibrated capsule segmented control (`fillTertiary` track + elevated active pill),
+/// also supporting borderless `.pillTabs` mode.
 public struct KotoSegmentedControl<Selection: Hashable>: View {
     @Binding private var selection: Selection
     private let options: [KotoSegmentedOption<Selection>]
     private let size: KotoSegmentedControlSize
+    private let style: KotoSegmentedControlStyle
 
     @Namespace private var activePillNamespace
     @State private var hoveredValue: Selection?
@@ -297,27 +308,38 @@ public struct KotoSegmentedControl<Selection: Hashable>: View {
     public init(
         selection: Binding<Selection>,
         options: [KotoSegmentedOption<Selection>],
-        size: KotoSegmentedControlSize = .sm
+        size: KotoSegmentedControlSize = .sm,
+        style: KotoSegmentedControlStyle = .segmented
     ) {
         self._selection = selection
         self.options = options
         self.size = size
+        self.style = style
     }
 
     public var body: some View {
-        HStack(spacing: 0) {
-            ForEach(options) { option in
-                segmentButton(for: option)
+        switch style {
+        case .segmented:
+            HStack(spacing: 0) {
+                ForEach(options) { option in
+                    segmentButton(for: option)
+                }
+            }
+            .padding(2)
+            .background(Capsule().fill(KotoDesignTokens.Colors.fillTertiary))
+            .overlay(
+                Capsule().strokeBorder(
+                    KotoDesignTokens.Colors.borderTertiary,
+                    lineWidth: KotoDesignTokens.hairlineWidth
+                )
+            )
+        case .pillTabs:
+            HStack(spacing: KotoDesignTokens.Spacing.xxs) {
+                ForEach(options) { option in
+                    pillTabButton(for: option)
+                }
             }
         }
-        .padding(2)
-        .background(Capsule().fill(KotoDesignTokens.Colors.fillTertiary))
-        .overlay(
-            Capsule().strokeBorder(
-                KotoDesignTokens.Colors.borderTertiary,
-                lineWidth: KotoDesignTokens.hairlineWidth
-            )
-        )
     }
 
     private func segmentButton(for option: KotoSegmentedOption<Selection>) -> some View {
@@ -349,15 +371,9 @@ public struct KotoSegmentedControl<Selection: Hashable>: View {
                 if isSelected {
                     Capsule()
                         .fill(KotoDesignTokens.Colors.surfaceElevated)
-                        .overlay(
-                            Capsule().strokeBorder(
-                                KotoDesignTokens.Colors.borderTertiary,
-                                lineWidth: KotoDesignTokens.hairlineWidth
-                            )
-                        )
                         .shadow(
-                            color: KotoDesignTokens.Colors.adaptive(KotoGeneratedTokens.Elevation.controlShadow),
-                            radius: 2,
+                            color: Color.black.opacity(0.08),
+                            radius: 2.5,
                             x: 0,
                             y: 1
                         )
@@ -376,18 +392,117 @@ public struct KotoSegmentedControl<Selection: Hashable>: View {
             }
         }
     }
+
+    private func pillTabButton(for option: KotoSegmentedOption<Selection>) -> some View {
+        let isSelected = selection == option.value
+        let isHovered = hoveredValue == option.value
+
+        return Button {
+            guard selection != option.value else { return }
+            withAnimation(KotoMotion.quick(reduceMotion: reduceMotion)) {
+                selection = option.value
+            }
+        } label: {
+            HStack(spacing: 5) {
+                if let icon = option.icon {
+                    KotoIcon(icon, size: size.iconSize)
+                }
+                Text(option.label)
+                    .font(size.font)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(
+                isSelected || isHovered
+                    ? KotoDesignTokens.Colors.textPrimary
+                    : KotoDesignTokens.Colors.textSecondary
+            )
+            .padding(.horizontal, size.horizontalPadding)
+            .frame(height: size.itemHeight)
+            .background {
+                if isSelected {
+                    Capsule()
+                        .fill(KotoDesignTokens.Colors.fillActive)
+                        .matchedGeometryEffect(id: "koto-pill-tab-active", in: activePillNamespace)
+                } else if isHovered {
+                    Capsule()
+                        .fill(KotoDesignTokens.Colors.fillHover)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .kotoPointerCursor()
+        .onHover { hovering in
+            if hovering {
+                hoveredValue = option.value
+            } else if hoveredValue == option.value {
+                hoveredValue = nil
+            }
+        }
+    }
 }
 
-// MARK: - KotoSelectTrigger
+/// Borderless transparent-track pill tab bar matching Grok Bot's right panel tabs (e.g. 动态 / 资料库).
+public struct KotoPillTabBar<Selection: Hashable>: View {
+    @Binding private var selection: Selection
+    private let options: [KotoSegmentedOption<Selection>]
+    private let size: KotoSegmentedControlSize
 
-/// Standard Grok select trigger (`minHeight: 32`, `Radius.base`, `surfaceElevated`, `1pt borderSecondary`).
-/// Designed to work directly as the `label` of a SwiftUI `Menu`.
+    public init(
+        selection: Binding<Selection>,
+        options: [KotoSegmentedOption<Selection>],
+        size: KotoSegmentedControlSize = .sm
+    ) {
+        self._selection = selection
+        self.options = options
+        self.size = size
+    }
+
+    public var body: some View {
+        KotoSegmentedControl(
+            selection: $selection,
+            options: options,
+            size: size,
+            style: .pillTabs
+        )
+    }
+}
+
+// MARK: - KotoSelectTrigger, KotoMenuPopover & KotoSelect
+
+/// Visual trigger styles for `KotoSelectTrigger` and `KotoSelect`.
+public enum KotoSelectTriggerStyle: String, CaseIterable, Hashable, Sendable {
+    /// Elevated surface trigger (`Radius.base` 8pt, `1pt borderSecondary`, `minHeight: 32`, 14pt trailing chevron).
+    case standard
+    /// Compact inline trigger for composer pills and metadata rows (hover `fillHover` pill + 12pt trailing chevron).
+    case subtle
+    /// Borderless compact inline trigger (hover `fillHover` pill + 12pt trailing chevron).
+    case borderless
+
+    public var trailingIconSize: CGFloat {
+        switch self {
+        case .standard: return KotoDesignTokens.Icon.Size.sm
+        case .subtle, .borderless: return KotoDesignTokens.Icon.Size.xs
+        }
+    }
+
+    public var minHeight: CGFloat {
+        switch self {
+        case .standard: return 32
+        case .subtle, .borderless: return 26
+        }
+    }
+}
+
+/// Standard Grok select trigger (`minHeight: 32`, `Radius.base`, `surfaceElevated`, `1pt borderSecondary`),
+/// or compact `.subtle` / `.borderless` inline trigger for composer pills and metadata rows.
 public struct KotoSelectTrigger: View {
     private let title: String
     private let leadingIcon: KotoIconName?
     private let trailingIcon: KotoIconName
     private let isPlaceholder: Bool
     private let isActive: Bool
+    private let style: KotoSelectTriggerStyle
     private let minWidth: CGFloat?
     private let maxWidth: CGFloat?
 
@@ -397,9 +512,10 @@ public struct KotoSelectTrigger: View {
     public init(
         _ title: String,
         leadingIcon: KotoIconName? = nil,
-        trailingIcon: KotoIconName = .chevronsUpDown,
+        trailingIcon: KotoIconName = .chevronDown,
         isPlaceholder: Bool = false,
         isActive: Bool = false,
+        style: KotoSelectTriggerStyle = .standard,
         minWidth: CGFloat? = nil,
         maxWidth: CGFloat? = nil
     ) {
@@ -408,14 +524,24 @@ public struct KotoSelectTrigger: View {
         self.trailingIcon = trailingIcon
         self.isPlaceholder = isPlaceholder
         self.isActive = isActive
+        self.style = style
         self.minWidth = minWidth
         self.maxWidth = maxWidth
     }
 
     public var body: some View {
+        switch style {
+        case .standard:
+            standardBody
+        case .subtle, .borderless:
+            compactInlineBody
+        }
+    }
+
+    private var standardBody: some View {
         let shape = RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
 
-        HStack(spacing: KotoDesignTokens.Spacing.xs) {
+        return HStack(spacing: KotoDesignTokens.Spacing.xs) {
             if let leadingIcon {
                 KotoIcon(leadingIcon, size: KotoDesignTokens.Icon.Size.sm)
                     .foregroundStyle(KotoDesignTokens.Colors.iconSecondary)
@@ -435,14 +561,14 @@ public struct KotoSelectTrigger: View {
                 Spacer(minLength: KotoDesignTokens.Spacing.xxs)
             }
 
-            KotoIcon(trailingIcon, size: KotoDesignTokens.Icon.Size.sm)
+            KotoIcon(trailingIcon, size: style.trailingIconSize)
                 .foregroundStyle(KotoDesignTokens.Colors.iconTertiary)
         }
         .padding(.top, 5)
         .padding(.bottom, 5)
         .padding(.leading, 10)
         .padding(.trailing, 8)
-        .frame(minWidth: minWidth, maxWidth: maxWidth, minHeight: 32, alignment: .leading)
+        .frame(minWidth: minWidth, maxWidth: maxWidth, minHeight: style.minHeight, alignment: .leading)
         .background {
             ZStack {
                 shape.fill(KotoDesignTokens.Colors.surfaceElevated)
@@ -465,6 +591,278 @@ public struct KotoSelectTrigger: View {
         .animation(.easeOut(duration: 0.12), value: isHovered)
         .onHover { hovering in
             isHovered = hovering
+        }
+    }
+
+    private var compactInlineBody: some View {
+        let shape = Capsule()
+
+        return HStack(spacing: KotoDesignTokens.Spacing.xxs) {
+            if let leadingIcon {
+                KotoIcon(leadingIcon, size: KotoDesignTokens.Icon.Size.xs)
+                    .foregroundStyle(KotoDesignTokens.Colors.iconSecondary)
+            }
+
+            Text(title)
+                .font(KotoDesignTokens.Typography.bodyCompact)
+                .foregroundStyle(
+                    isPlaceholder
+                        ? KotoDesignTokens.Colors.textTertiary
+                        : (isHovered || isActive
+                            ? KotoDesignTokens.Colors.textPrimary
+                            : KotoDesignTokens.Colors.textSecondary)
+                )
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            if maxWidth == .infinity {
+                Spacer(minLength: KotoDesignTokens.Spacing.xxs)
+            }
+
+            KotoIcon(trailingIcon, size: style.trailingIconSize)
+                .foregroundStyle(KotoDesignTokens.Colors.iconTertiary)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .frame(minWidth: minWidth, maxWidth: maxWidth, minHeight: style.minHeight, alignment: .leading)
+        .background {
+            if (isHovered || isActive) && isEnabled {
+                shape.fill(KotoDesignTokens.Colors.fillHover)
+            }
+        }
+        .opacity(isEnabled ? 1.0 : 0.5)
+        .contentShape(shape)
+        .kotoPointerCursor()
+        .animation(.easeOut(duration: 0.12), value: isHovered)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+    }
+}
+
+/// Reusable Grok popover menu surface (`Radius.xxl` 16pt, `6pt` inner padding, `surfaceElevated`,
+/// `1pt borderSecondary`, `.kotoElevation(.popover)`, `minWidth: 180`).
+/// Pairs with `KotoMenuPopoverRow` (`Radius.menuRow` 10pt) for strict concentric corner geometry.
+public struct KotoMenuPopoverSurface<Content: View>: View {
+    public static var defaultMinWidth: CGFloat { 180 }
+
+    private let minWidth: CGFloat
+    private let maxWidth: CGFloat?
+    private let content: Content
+
+    public init(
+        minWidth: CGFloat = KotoMenuPopoverSurface.defaultMinWidth,
+        maxWidth: CGFloat? = nil,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.minWidth = minWidth
+        self.maxWidth = maxWidth
+        self.content = content()
+    }
+
+    public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xxl, style: .continuous)
+
+        VStack(alignment: .leading, spacing: 2) {
+            content
+        }
+        .padding(KotoDesignTokens.Spacing.xs)
+        .frame(minWidth: minWidth, maxWidth: maxWidth, alignment: .leading)
+        .background(shape.fill(KotoDesignTokens.Colors.surfaceElevated))
+        .overlay(
+            shape.strokeBorder(
+                KotoDesignTokens.Colors.borderSecondary,
+                lineWidth: KotoDesignTokens.hairlineWidth
+            )
+        )
+        .kotoElevation(.popover, cornerRadius: KotoDesignTokens.Radius.xxl)
+    }
+}
+
+/// Reusable Grok popover menu row (`minHeight: 32`, `Radius.menuRow` 10pt, `10×6pt` padding,
+/// hover `fillHover`, `14pt` label, optional `12pt` subtitle, trailing `14pt` check when selected).
+public struct KotoMenuPopoverRow: View {
+    private let title: String
+    private let subtitle: String?
+    private let leadingIcon: KotoIconName?
+    private let isSelected: Bool
+    private let isDestructive: Bool
+    private let action: () -> Void
+
+    @State private var isHovered = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    public init(
+        _ title: String,
+        subtitle: String? = nil,
+        leadingIcon: KotoIconName? = nil,
+        isSelected: Bool = false,
+        isDestructive: Bool = false,
+        action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.leadingIcon = leadingIcon
+        self.isSelected = isSelected
+        self.isDestructive = isDestructive
+        self.action = action
+    }
+
+    public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.menuRow, style: .continuous)
+
+        Button(action: action) {
+            HStack(spacing: KotoDesignTokens.Spacing.sm) {
+                if let leadingIcon {
+                    KotoIcon(leadingIcon, size: KotoDesignTokens.Icon.Size.sm)
+                        .foregroundStyle(
+                            isDestructive
+                                ? KotoDesignTokens.Colors.statusDangerText
+                                : (isHovered ? KotoDesignTokens.Colors.iconPrimary : KotoDesignTokens.Colors.iconSecondary)
+                        )
+                }
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: KotoGeneratedTokens.TypographyScale.base.size, weight: .regular))
+                        .foregroundStyle(
+                            isDestructive
+                                ? KotoDesignTokens.Colors.statusDangerText
+                                : KotoDesignTokens.Colors.textPrimary
+                        )
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.system(size: KotoGeneratedTokens.TypographyScale.xs.size, weight: .regular))
+                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+
+                Spacer(minLength: KotoDesignTokens.Spacing.sm)
+
+                if isSelected {
+                    KotoIcon(.check, size: KotoDesignTokens.Icon.Size.sm)
+                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(minHeight: 32, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                if isHovered && isEnabled {
+                    shape.fill(KotoDesignTokens.Colors.fillHover)
+                }
+            }
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .opacity(isEnabled ? 1.0 : 0.45)
+        .kotoPointerCursor()
+        .animation(.easeOut(duration: 0.1), value: isHovered)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+    }
+}
+
+/// Subtle horizontal divider for grouping sections inside `KotoMenuPopoverSurface`.
+public struct KotoMenuPopoverDivider: View {
+    public init() {}
+
+    public var body: some View {
+        Rectangle()
+            .fill(KotoDesignTokens.Colors.borderTertiary)
+            .frame(height: KotoDesignTokens.hairlineWidth)
+            .padding(.horizontal, KotoDesignTokens.Spacing.xs)
+            .padding(.vertical, KotoDesignTokens.Spacing.xxs)
+    }
+}
+
+/// Reusable Grok-styled select control with a custom SwiftUI popover menu (replacing native grey NSMenu).
+public struct KotoSelect<Option: Hashable>: View {
+    @Binding private var selection: Option
+    private let options: [Option]
+    private let label: (Option) -> String
+    private let subtitle: ((Option) -> String?)?
+    private let leadingIcon: KotoIconName?
+    private let optionIcon: ((Option) -> KotoIconName?)?
+    private let placeholder: String?
+    private let style: KotoSelectTriggerStyle
+    private let minWidth: CGFloat?
+    private let maxWidth: CGFloat?
+    private let popoverMinWidth: CGFloat
+    private let arrowEdge: Edge
+
+    @State private var isPresented = false
+
+    public init(
+        selection: Binding<Option>,
+        options: [Option],
+        label: @escaping (Option) -> String,
+        subtitle: ((Option) -> String?)? = nil,
+        leadingIcon: KotoIconName? = nil,
+        optionIcon: ((Option) -> KotoIconName?)? = nil,
+        placeholder: String? = nil,
+        style: KotoSelectTriggerStyle = .standard,
+        minWidth: CGFloat? = nil,
+        maxWidth: CGFloat? = nil,
+        popoverMinWidth: CGFloat = KotoMenuPopoverSurface<EmptyView>.defaultMinWidth,
+        arrowEdge: Edge = .bottom
+    ) {
+        self._selection = selection
+        self.options = options
+        self.label = label
+        self.subtitle = subtitle
+        self.leadingIcon = leadingIcon
+        self.optionIcon = optionIcon
+        self.placeholder = placeholder
+        self.style = style
+        self.minWidth = minWidth
+        self.maxWidth = maxWidth
+        self.popoverMinWidth = popoverMinWidth
+        self.arrowEdge = arrowEdge
+    }
+
+    public var body: some View {
+        let resolvedLabel = label(selection)
+        let showingPlaceholder = resolvedLabel.isEmpty && placeholder != nil
+
+        Button {
+            isPresented.toggle()
+        } label: {
+            KotoSelectTrigger(
+                showingPlaceholder ? (placeholder ?? "") : resolvedLabel,
+                leadingIcon: leadingIcon ?? optionIcon?(selection),
+                trailingIcon: .chevronDown,
+                isPlaceholder: showingPlaceholder,
+                isActive: isPresented,
+                style: style,
+                minWidth: minWidth,
+                maxWidth: maxWidth
+            )
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $isPresented, arrowEdge: arrowEdge) {
+            KotoMenuPopoverSurface(minWidth: popoverMinWidth) {
+                ForEach(options, id: \.self) { option in
+                    KotoMenuPopoverRow(
+                        label(option),
+                        subtitle: subtitle?(option),
+                        leadingIcon: optionIcon?(option),
+                        isSelected: option == selection
+                    ) {
+                        selection = option
+                        isPresented = false
+                    }
+                }
+            }
+            .presentationBackground(.clear)
+            .presentationCompactAdaptation(.popover)
         }
     }
 }

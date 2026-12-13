@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import KotoDesign
 
@@ -75,4 +76,62 @@ import Testing
     let documentView = KotoStreamingMarkdownView(markdown: "Hello **world**")
     let huggingView = KotoStreamingMarkdownView(markdown: "短回复", isStreaming: true, hugging: true)
     _ = (documentView, huggingView)
+}
+
+@MainActor
+@Test func selectAndMenuPopoverControlsConstructAcrossStyles() {
+    #expect(KotoSelectTriggerStyle.standard.minHeight == 32)
+    #expect(KotoSelectTriggerStyle.standard.trailingIconSize == KotoDesignTokens.Icon.Size.sm)
+    #expect(KotoSelectTriggerStyle.subtle.minHeight == 26)
+    #expect(KotoSelectTriggerStyle.subtle.trailingIconSize == KotoDesignTokens.Icon.Size.xs)
+    #expect(KotoSelectTriggerStyle.borderless.minHeight == 26)
+    #expect(KotoSelectTriggerStyle.borderless.trailingIconSize == KotoDesignTokens.Icon.Size.xs)
+    #expect(KotoMenuPopoverSurface<EmptyView>.defaultMinWidth == 180)
+
+    var selected = "blue"
+    let binding = Binding(get: { selected }, set: { selected = $0 })
+
+    let standardSelect = KotoSelect(
+        selection: binding,
+        options: ["mono", "blue"],
+        label: { $0 == "blue" ? "Koto 蓝" : "纯黑白" },
+        subtitle: { $0 == "blue" ? "默认强调色" : nil },
+        style: .standard
+    )
+    let subtleSelect = KotoSelect(
+        selection: binding,
+        options: ["main", "feat/ui"],
+        label: { $0 },
+        leadingIcon: .gitBranch,
+        style: .subtle
+    )
+    let borderlessSelect = KotoSelect(
+        selection: binding,
+        options: ["claude", "codex"],
+        label: { $0 },
+        style: .borderless
+    )
+    let customPopover = KotoMenuPopoverSurface {
+        KotoMenuPopoverRow("主分支", subtitle: "origin/main", leadingIcon: .gitBranch, isSelected: true) {}
+        KotoMenuPopoverDivider()
+        KotoMenuPopoverRow("删除", leadingIcon: .trash, isDestructive: true) {}
+    }
+    _ = (standardSelect, subtleSelect, borderlessSelect, customPopover)
+}
+
+@MainActor
+@Test func pillTabBarAndSegmentedControlStylesConstructCleanly() {
+    #expect(KotoSegmentedControlStyle.allCases == [.segmented, .pillTabs])
+
+    var tab = "activity"
+    let binding = Binding(get: { tab }, set: { tab = $0 })
+    let options = [
+        KotoSegmentedOption(value: "activity", label: "动态"),
+        KotoSegmentedOption(value: "library", label: "资料库", icon: .bookOpen),
+    ]
+
+    let segmented = KotoSegmentedControl(selection: binding, options: options, size: .sm, style: .segmented)
+    let pillTabsViaSegmented = KotoSegmentedControl(selection: binding, options: options, size: .md, style: .pillTabs)
+    let pillTabBar = KotoPillTabBar(selection: binding, options: options, size: .sm)
+    _ = (segmented, pillTabsViaSegmented, pillTabBar)
 }

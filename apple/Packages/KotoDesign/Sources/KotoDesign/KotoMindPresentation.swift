@@ -1770,3 +1770,46 @@ public enum KotoMindTurnGrouping: Sendable {
         return segments
     }
 }
+
+// MARK: - KotoMindPresentation Utilities
+
+/// Shared presentation helpers for Mind conversation rendering.
+public enum KotoMindPresentation: Sendable {
+    public static let injectedContextHeader = "[Koto Focused Context References]"
+
+    /// Defensively strips the Hub-injected `[Koto Focused Context References]` prompt prefix
+    /// from user messages so user bubbles never show raw internal context blocks even when
+    /// connected to an un-redeployed Hub.
+    ///
+    /// Mirrors Hub's `stripInjectedMindContextBlock`: when `text` starts with the header line,
+    /// locates the double-newline boundary after the reference lines and returns the remaining
+    /// user text trimmed. If not prefixed or nothing remains, returns `text`.
+    public static func stripInjectedContextPrefix(_ text: String) -> String {
+        let prefixLF = "\(injectedContextHeader)\n"
+        let prefixCRLF = "\(injectedContextHeader)\r\n"
+        guard text.hasPrefix(prefixLF) || text.hasPrefix(prefixCRLF) else {
+            return text
+        }
+
+        let boundaryRange: Range<String.Index>?
+        let lfBoundary = text.range(of: "\n\n")
+        let crlfBoundary = text.range(of: "\r\n\r\n")
+        switch (lfBoundary, crlfBoundary) {
+        case let (lf?, crlf?):
+            boundaryRange = lf.lowerBound <= crlf.lowerBound ? lf : crlf
+        case let (lf?, nil):
+            boundaryRange = lf
+        case let (nil, crlf?):
+            boundaryRange = crlf
+        case (nil, nil):
+            boundaryRange = nil
+        }
+
+        guard let boundaryRange else {
+            return text
+        }
+
+        let remaining = text[boundaryRange.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        return remaining.isEmpty ? text : remaining
+    }
+}
