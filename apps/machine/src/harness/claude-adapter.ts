@@ -19,6 +19,7 @@ import {
   type HarnessCapabilities,
   type HarnessId,
   type HarnessModelInfo,
+  type HarnessSkillEntry,
   harnessCapabilitiesSchema,
   harnessModelInfoSchema,
   harnessThinkingOptionSchema,
@@ -70,6 +71,76 @@ export interface ClaudeHarnessAdapterOptions {
   readonly model?: string;
   readonly cliPath?: string;
   readonly promptTimeoutMs?: number;
+  readonly listSkills?: (cwd: string) => Promise<readonly HarnessSkillEntry[]>;
+}
+
+/**
+ * Translates `$skill-name` tokens in a prompt to Claude's native `/skill-name` syntax.
+ * Only tokens matching discovered Claude skills are translated, so shell variables
+ * (`$PATH`, `$HOME`), currency (`$5`), and unknown tokens are left untouched.
+ *
+ * For multi-skill prompts or embedded `userInvocationOnly` (`disable-model-invocation: true`)
+ * skills, appends explicit `SKILL.md` path references so Claude can reliably load all
+ * invoked skill instructions in a single turn (ADR-0010).
+ */
+export function translateClaudeSkillPrompt(
+  prompt: string,
+  skills: readonly HarnessSkillEntry[],
+): string {
+  if (skills.length === 0 || !prompt.includes("$")) {
+    return prompt;
+  }
+
+  const skillsByName = new Map<string, HarnessSkillEntry>();
+  for (const skill of skills) {
+    if (!skillsByName.has(skill.name)) {
+      skillsByName.set(skill.name, skill);
+    }
+  }
+
+  const tokenRegex = /(^|[^A-Za-z0-9_])\$([A-Za-z0-9][A-Za-z0-9._:-]*)/g;
+  const matchedInOrder: Array<{
+    readonly skill: HarnessSkillEntry;
+    readonly isLeading: boolean;
+  }> = [];
+  const matchedUnique = new Map<string, HarnessSkillEntry>();
+
+  const translated = prompt.replace(
+    tokenRegex,
+    (fullMatch: string, prefix: string, candidateName: string, offset: number) => {
+      const skill = skillsByName.get(candidateName);
+      if (skill === undefined) {
+        return fullMatch;
+      }
+      const tokenStart = offset + prefix.length;
+      const isLeading = prompt.slice(0, tokenStart).trim().length === 0;
+      matchedInOrder.push({ skill, isLeading });
+      if (!matchedUnique.has(skill.name)) {
+        matchedUnique.set(skill.name, skill);
+      }
+      return `${prefix}/${skill.name}`;
+    },
+  );
+
+  if (matchedUnique.size === 0) {
+    return prompt;
+  }
+
+  const hasMultipleSkills = matchedUnique.size > 1;
+  const hasEmbeddedUserOnlySkill = matchedInOrder.some(
+    (m) => m.skill.userInvocationOnly && !m.isLeading,
+  );
+
+  if (!hasMultipleSkills && !hasEmbeddedUserOnlySkill) {
+    return translated;
+  }
+
+  const guidanceLines = [...matchedUnique.values()].map((skill) =>
+    skill.userInvocationOnly
+      ? `- /${skill.name}: ${skill.path} (user-invocation-only; read this SKILL.md directly)`
+      : `- /${skill.name}: ${skill.path}`,
+  );
+  return `${translated}\n\n[Invoked skills — read and follow these SKILL.md files:\n${guidanceLines.join("\n")}\n]`;
 }
 
 export interface ClaudeDerivedPolicy {
@@ -490,6 +561,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
   private readonly defaultCliPath?: string;
   private cliPath?: string;
   private readonly promptTimeoutMs: number;
+  private readonly listSkillsFn?: (cwd: string) => Promise<readonly HarnessSkillEntry[]>;
 
   private readonly sessions = new Map<string, ActiveClaudeSession>();
 
@@ -503,6 +575,9 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
     if (options.cliPath !== undefined) {
       this.defaultCliPath = options.cliPath;
       this.cliPath = options.cliPath;
+    }
+    if (options.listSkills !== undefined) {
+      this.listSkillsFn = options.listSkills;
     }
     this.promptTimeoutMs = options.promptTimeoutMs ?? 0;
   }
@@ -796,8 +871,18 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       promptTimer.unref();
     }
 
+    let effectivePrompt = input.prompt;
+    if (this.listSkillsFn !== undefined && effectivePrompt.includes("$")) {
+      try {
+        const skills = await this.listSkillsFn(session.cwd);
+        effectivePrompt = translateClaudeSkillPrompt(effectivePrompt, skills);
+      } catch {
+        // Best-effort skill translation; fall back to raw prompt on discovery failure
+      }
+    }
+
     const attachmentNotes = (input.attachments ?? []).map(formatAttachmentFallbackNote);
-    const combinedPrompt = [input.prompt, ...attachmentNotes]
+    const combinedPrompt = [effectivePrompt, ...attachmentNotes]
       .filter((s) => s.length > 0)
       .join("\n\n");
 

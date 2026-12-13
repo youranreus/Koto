@@ -579,6 +579,33 @@ rl.on("line", (line) => {
       break;
     }
 
+    case "skills/list": {
+      const cwds = Array.isArray(params?.cwds)
+        ? params.cwds
+        : typeof params?.cwd === "string"
+          ? [params.cwd]
+          : [process.cwd()];
+      let skills = [];
+      if (typeof process.env.FAKE_CODEX_SKILLS_JSON === "string") {
+        try {
+          const parsed = JSON.parse(process.env.FAKE_CODEX_SKILLS_JSON);
+          if (Array.isArray(parsed)) {
+            skills = parsed;
+          }
+        } catch {
+          skills = [];
+        }
+      }
+      send({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          data: cwds.map((cwd) => ({ cwd, skills })),
+        },
+      });
+      break;
+    }
+
     case "thread/start": {
       const threadId = `fake-codex-thread-${nextThreadNum++}`;
       const requestedModel =

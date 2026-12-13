@@ -114,6 +114,7 @@ export {
   type ClaudeQueryFn,
   createDefaultClaudeCapabilities,
   deriveClaudePermissionPolicy,
+  translateClaudeSkillPrompt,
 } from "./harness/claude-adapter.ts";
 export {
   type CodexDerivedPolicy,
@@ -124,6 +125,15 @@ export {
   DEFAULT_CODEX_COMMAND,
   deriveCodexPolicy,
 } from "./harness/codex-adapter.ts";
+export {
+  type CodexSkillsLister,
+  DEFAULT_CLAUDE_MANAGED_SKILL_DIRS,
+  DEFAULT_SKILL_CACHE_TTL_MS,
+  type HarnessSkillDiscoveryOptions,
+  HarnessSkillDiscoveryService,
+  type ParsedSkillFrontmatter,
+  parseSkillFrontmatter,
+} from "./harness/skill-discovery.ts";
 export {
   DEFAULT_STREAM_THROTTLE_INTERVAL_MS,
   DEFAULT_STREAM_THROTTLE_MAX_BYTES,
@@ -283,6 +293,15 @@ export {
   type UpdateCodingSessionPatch,
   type UpdateTurnPatch,
 } from "./store.ts";
+export {
+  DEFAULT_MAX_INDEXED_FILES,
+  DEFAULT_MAX_THUMBNAIL_RAW_BYTES,
+  DEFAULT_WORKSPACE_FILE_CACHE_TTL_MS,
+  DEFAULT_WORKSPACE_FILE_SEARCH_LIMIT,
+  MAX_WORKSPACE_FILE_SEARCH_LIMIT,
+  WorkspaceFileManager,
+  type WorkspaceFileManagerOptions,
+} from "./workspace-files.ts";
 export {
   DEFAULT_GIT_COMMAND_TIMEOUT_MS,
   DEFAULT_WORKTREE_SETUP_TIMEOUT_MS,
