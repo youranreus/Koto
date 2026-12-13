@@ -22,6 +22,7 @@ struct KotoMindCanvasView: View {
     @State private var wasMindRunning = false
     @State private var baselineAssistantTurnIdWhenRunStarted: String?
     @State private var awaitingFreshTurnEntryAfterRun = false
+    @State private var isHeaderPillHovered = false
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -90,13 +91,14 @@ struct KotoMindCanvasView: View {
                 LinearGradient(
                     stops: [
                         .init(color: KotoDesignTokens.Colors.canvasBackground, location: 0.0),
-                        .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.88), location: 0.55),
-                        .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.0), location: 1.0),
+                        .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.92), location: 0.42),
+                        .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.45), location: 0.72),
+                        .init(color: Color.clear, location: 1.0),
                     ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                .frame(height: 68)
+                .frame(height: 100)
                 .allowsHitTesting(false)
 
                 mindTopHeaderBar
@@ -129,14 +131,25 @@ struct KotoMindCanvasView: View {
                     .font(KotoDesignTokens.Typography.headerCapsuleTitle)
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                     .lineLimit(1)
+
+                if isHeaderPillHovered {
+                    KotoIcon(.chevronRight, size: KotoDesignTokens.Icon.Size.sm)
+                        .foregroundStyle(KotoDesignTokens.Colors.iconSecondary)
+                        .transition(.opacity.combined(with: .move(edge: .leading)))
+                }
             }
             .padding(.leading, 7)
-            .padding(.trailing, 14)
+            .padding(.trailing, isHeaderPillHovered ? 10 : 14)
             .frame(height: Self.topbarCapsuleHeight)
             .kotoFloatingControlGlass(interactive: true)
         }
         .buttonStyle(.plain)
         .kotoPointerCursor()
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.16)) {
+                isHeaderPillHovered = hovering
+            }
+        }
         .help(model.isMindDrawerOpen ? "收起右侧抽屉" : "打开右侧抽屉")
         .frame(maxWidth: .infinity, alignment: .center)
     }
@@ -249,7 +262,7 @@ struct KotoMindCanvasView: View {
                         .id("mind-timeline-bottom")
                 }
                 .frame(maxWidth: 740, alignment: .leading)
-                .padding(.top, 64)
+                .padding(.top, 72)
                 .padding(.bottom, bottomInsetHeight + KotoDesignTokens.Spacing.md)
                 .padding(.horizontal, KotoDesignTokens.Spacing.xl)
                 .frame(maxWidth: .infinity, alignment: .center)

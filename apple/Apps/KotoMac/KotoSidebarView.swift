@@ -78,13 +78,13 @@ struct KotoSidebarView: View {
         let avatarConfig = KotoAssistantAvatarStore.shared.config
         let tileShape = RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
 
-        return ZStack(alignment: .topTrailing) {
+        let tile = ZStack(alignment: .topTrailing) {
             VStack(spacing: KotoDesignTokens.Spacing.xs) {
                 KotoAssistantAvatarView(
                     displayName: model.assistantDisplayName,
                     config: avatarConfig,
                     size: KotoAssistantAvatarView.StandardSize.sidebarTile,
-                    showStarBadge: true,
+                    showStarBadge: false,
                     badgeCutoutColor: KotoDesignTokens.Colors.sidebarBackground
                 )
 
@@ -105,22 +105,22 @@ struct KotoSidebarView: View {
                     }
                 }
             }
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 8)
             .padding(.vertical, 10)
+            .frame(width: 84)
 
             if anchor.showsDispatchProposalBadge {
                 Text("\(anchor.pendingDispatchProposalCount)")
                     .font(.system(size: KotoGeneratedTokens.TypographyScale.xxs.size, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(KotoDesignTokens.Colors.textOnPrimary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
                     .background(
                         Capsule()
                             .fill(KotoDesignTokens.Colors.statusDanger)
                     )
-                    .padding(8)
+                    .padding(4)
                     .help("待审批派发请求")
             }
         }
@@ -140,6 +140,12 @@ struct KotoSidebarView: View {
         }
         .kotoPointerCursor()
         .help("切换到\(model.assistantDisplayName)（⌘1）")
+
+        return HStack(spacing: 0) {
+            Spacer(minLength: 0)
+            tile
+            Spacer(minLength: 0)
+        }
     }
 
     // MARK: - Active Status-Grouped Session List

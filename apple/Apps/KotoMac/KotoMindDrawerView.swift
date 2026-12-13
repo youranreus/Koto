@@ -127,10 +127,8 @@ struct KotoMindDrawerView: View {
                 }
             }
             .help("自定义\(model.assistantDisplayName)头像")
-            .popover(isPresented: $isAvatarPickerPresented, arrowEdge: .bottom) {
+            .kotoFloatingMenu(isPresented: $isAvatarPickerPresented, edge: .bottom, alignment: .center) {
                 avatarPickerPopover
-                    .presentationBackground(.clear)
-                    .presentationCompactAdaptation(.popover)
             }
 
             // Centered Assistant Name (hover pill, click to inline rename)
@@ -204,12 +202,6 @@ struct KotoMindDrawerView: View {
                 Text(errorMessage)
                     .font(KotoDesignTokens.Typography.caption)
                     .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 4)
-            } else if let feedback = model.mindSettingsFeedbackMessage {
-                Text(feedback)
-                    .font(KotoDesignTokens.Typography.caption)
-                    .foregroundStyle(KotoDesignTokens.Colors.statusOnline)
                     .multilineTextAlignment(.center)
                     .padding(.top, 4)
             }

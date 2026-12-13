@@ -221,7 +221,7 @@ struct KotoProjectInfoPopoverView: View {
             .disabled(!hasPath)
             .padding(.trailing, 2)
             .help("切换默认外部编辑器")
-            .popover(isPresented: $isEditorPickerPresented, arrowEdge: .bottom) {
+            .kotoFloatingMenu(isPresented: $isEditorPickerPresented, edge: .bottom, alignment: .trailing) {
                 KotoMenuPopoverSurface(minWidth: 180) {
                     ForEach(model.availableExternalEditors) { item in
                         KotoMenuPopoverRow(
@@ -233,8 +233,6 @@ struct KotoProjectInfoPopoverView: View {
                         }
                     }
                 }
-                .presentationBackground(.clear)
-                .presentationCompactAdaptation(.popover)
             }
         }
         .frame(height: KotoProjectInfoLayoutPolicy.rowHeight)
@@ -326,10 +324,8 @@ struct KotoProjectInfoPopoverView: View {
         } action: {
             isBranchPopoverPresented.toggle()
         }
-        .popover(isPresented: $isBranchPopoverPresented, arrowEdge: .bottom) {
+        .kotoFloatingMenu(isPresented: $isBranchPopoverPresented, edge: .bottom, alignment: .trailing) {
             branchWorktreePopover
-                .presentationBackground(.clear)
-                .presentationCompactAdaptation(.popover)
         }
     }
 

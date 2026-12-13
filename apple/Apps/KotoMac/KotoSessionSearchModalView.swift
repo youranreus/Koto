@@ -21,7 +21,7 @@ struct KotoSessionSearchModalView: View {
     var body: some View {
         GeometryReader { proxy in
             let panelWidth = min(580, max(360, proxy.size.width - 48))
-            let panelMaxHeight = min(520, max(280, proxy.size.height - 96))
+            let panelHeight = min(460, max(280, proxy.size.height - 96))
 
             ZStack {
                 KotoDesignTokens.Colors.modalScrim
@@ -30,7 +30,7 @@ struct KotoSessionSearchModalView: View {
                         model.dismissSessionSearch()
                     }
 
-                palettePanel(width: panelWidth, maxHeight: panelMaxHeight)
+                palettePanel(width: panelWidth, height: panelHeight)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -59,7 +59,7 @@ struct KotoSessionSearchModalView: View {
 
     // MARK: - Panel Layout
 
-    private func palettePanel(width: CGFloat, maxHeight: CGFloat) -> some View {
+    private func palettePanel(width: CGFloat, height: CGFloat) -> some View {
         let result = searchResult
         let panelShape = RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.bubble, style: .continuous)
 
@@ -78,8 +78,8 @@ struct KotoSessionSearchModalView: View {
 
             footerHints
         }
-        .frame(width: width)
-        .frame(maxHeight: maxHeight)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(width: width, height: height, alignment: .top)
         .background(panelShape.fill(KotoDesignTokens.Colors.surfaceElevated))
         .overlay(
             panelShape.strokeBorder(
@@ -151,7 +151,7 @@ struct KotoSessionSearchModalView: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func sectionBlock(_ section: KotoSessionSearchSection) -> some View {
@@ -260,8 +260,8 @@ struct KotoSessionSearchModalView: View {
             .font(KotoDesignTokens.Typography.rowMeta)
             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 40)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, 24)
     }
 
     // MARK: - Footer Keyboard Hints

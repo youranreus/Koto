@@ -783,7 +783,7 @@ public struct KotoMenuPopoverDivider: View {
     }
 }
 
-/// Reusable Grok-styled select control with a custom SwiftUI popover menu (replacing native grey NSMenu).
+/// Reusable Grok-styled select control with an arrowless floating menu (replacing native grey NSMenu & beaked NSPopover).
 public struct KotoSelect<Option: Hashable>: View {
     @Binding private var selection: Option
     private let options: [Option]
@@ -831,6 +831,7 @@ public struct KotoSelect<Option: Hashable>: View {
     public var body: some View {
         let resolvedLabel = label(selection)
         let showingPlaceholder = resolvedLabel.isEmpty && placeholder != nil
+        let verticalEdge: VerticalEdge = arrowEdge == .top ? .top : .bottom
 
         Button {
             isPresented.toggle()
@@ -847,7 +848,7 @@ public struct KotoSelect<Option: Hashable>: View {
             )
         }
         .buttonStyle(.plain)
-        .popover(isPresented: $isPresented, arrowEdge: arrowEdge) {
+        .kotoFloatingMenu(isPresented: $isPresented, edge: verticalEdge, alignment: .leading) {
             KotoMenuPopoverSurface(minWidth: popoverMinWidth) {
                 ForEach(options, id: \.self) { option in
                     KotoMenuPopoverRow(
@@ -861,11 +862,405 @@ public struct KotoSelect<Option: Hashable>: View {
                     }
                 }
             }
-            .presentationBackground(.clear)
-            .presentationCompactAdaptation(.popover)
         }
     }
 }
+
+// MARK: - Native Arrowless Floating Menu (macOS Borderless NSPanel / iOS Popover Fallback)
+
+public extension View {
+    /// Presents a Grok-style arrowless floating menu anchored to this view.
+    ///
+    /// On macOS, renders inside a borderless, transparent, non-activating `NSPanel` so the menu
+    /// shows crisp continuous `16pt` corners and a soft `.kotoElevation(.popover)` drop shadow with
+    /// zero `NSPopover` beak arrow. On iOS, falls back to SwiftUI `.popover`.
+    func kotoFloatingMenu<MenuContent: View>(
+        isPresented: Binding<Bool>,
+        edge: VerticalEdge = .bottom,
+        alignment: HorizontalAlignment = .leading,
+        @ViewBuilder content: @escaping () -> MenuContent
+    ) -> some View {
+        modifier(
+            KotoFloatingMenuModifier(
+                isPresented: isPresented,
+                edge: edge,
+                alignment: alignment,
+                menuContent: content
+            )
+        )
+    }
+}
+
+private struct KotoFloatingMenuModifier<MenuContent: View>: ViewModifier {
+    @Binding var isPresented: Bool
+    let edge: VerticalEdge
+    let alignment: HorizontalAlignment
+    let menuContent: () -> MenuContent
+
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content
+            .background {
+                KotoFloatingMenuAnchorRepresentable(
+                    isPresented: $isPresented,
+                    edge: edge,
+                    alignment: alignment,
+                    menuContent: menuContent
+                )
+                .allowsHitTesting(false)
+            }
+        #else
+        content
+            .popover(isPresented: $isPresented, arrowEdge: edge == .top ? .top : .bottom) {
+                menuContent()
+                    .presentationBackground(.clear)
+                    .presentationCompactAdaptation(.popover)
+            }
+        #endif
+    }
+}
+
+#if os(macOS)
+private final class KotoFloatingMenuPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+private struct KotoFloatingMenuAnchorRepresentable<MenuContent: View>: NSViewRepresentable {
+    @Binding var isPresented: Bool
+    let edge: VerticalEdge
+    let alignment: HorizontalAlignment
+    let menuContent: () -> MenuContent
+
+    func makeCoordinator() -> KotoFloatingMenuCoordinator {
+        KotoFloatingMenuCoordinator(isPresented: $isPresented)
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        view.wantsLayer = false
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.isPresentedBinding = $isPresented
+        context.coordinator.edge = edge
+        context.coordinator.alignment = alignment
+        context.coordinator.anchorView = nsView
+        context.coordinator.updatePresentation(
+            isPresented: isPresented,
+            content: AnyView(menuContent())
+        )
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: KotoFloatingMenuCoordinator) {
+        coordinator.tearDown()
+    }
+}
+
+@MainActor
+private final class KotoFloatingMenuCoordinator {
+    private static let shadowPadding: CGFloat = 16
+    private static let anchorGap: CGFloat = 4
+    private static let screenMargin: CGFloat = 8
+    private static let escapeKeyCode: UInt16 = 53
+
+    var isPresentedBinding: Binding<Bool>
+    var edge: VerticalEdge = .bottom
+    var alignment: HorizontalAlignment = .leading
+    weak var anchorView: NSView?
+
+    private var panel: KotoFloatingMenuPanel?
+    private var hostingView: NSHostingView<AnyView>?
+    private weak var parentWindow: NSWindow?
+    private var localEventMonitor: Any?
+    private var notificationObservers: [NSObjectProtocol] = []
+
+    init(isPresented: Binding<Bool>) {
+        self.isPresentedBinding = isPresented
+    }
+
+    isolated deinit {
+        tearDown()
+    }
+
+    func updatePresentation(isPresented: Bool, content: AnyView) {
+        if isPresented {
+            let wrapped = wrapContent(content)
+            if let panel, let hostingView {
+                hostingView.rootView = wrapped
+                repositionPanel(panel, hostingView: hostingView)
+            } else {
+                presentPanel(with: wrapped)
+            }
+        } else {
+            tearDown()
+        }
+    }
+
+    private func wrapContent(_ content: AnyView) -> AnyView {
+        AnyView(
+            content
+                .padding(Self.shadowPadding)
+                .background(Color.clear)
+        )
+    }
+
+    private func presentPanel(with wrappedContent: AnyView) {
+        guard let anchorView, let parentWindow = anchorView.window else {
+            return
+        }
+
+        tearDown()
+        self.parentWindow = parentWindow
+
+        let hosting = NSHostingView(rootView: wrappedContent)
+        hosting.sizingOptions = [.intrinsicContentSize]
+
+        let panel = KotoFloatingMenuPanel(
+            contentRect: .zero,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.level = .popUpMenu
+        panel.collectionBehavior = [.transient, .ignoresCycle]
+        panel.isReleasedWhenClosed = false
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.hidesOnDeactivate = false
+        panel.appearance = parentWindow.effectiveAppearance
+        panel.contentView = hosting
+
+        self.panel = panel
+        self.hostingView = hosting
+
+        repositionPanel(panel, hostingView: hosting)
+
+        panel.alphaValue = 0
+        parentWindow.addChildWindow(panel, ordered: .above)
+        panel.orderFront(nil)
+
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.12
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().alphaValue = 1
+        }
+
+        installMonitors(for: parentWindow)
+    }
+
+    private func repositionPanel(_ panel: NSPanel, hostingView: NSHostingView<AnyView>) {
+        guard let anchorView, let parentWindow = anchorView.window else { return }
+
+        panel.appearance = parentWindow.effectiveAppearance
+        hostingView.layoutSubtreeIfNeeded()
+        var panelSize = hostingView.fittingSize
+        if panelSize.width <= 0 || panelSize.height <= 0 {
+            panelSize = NSSize(width: 220, height: 80)
+        }
+
+        let anchorRect = anchorScreenRect(for: anchorView, in: parentWindow)
+        let screen = parentWindow.screen ?? NSScreen.main
+        let visibleFrame = (screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900))
+            .insetBy(dx: Self.screenMargin, dy: Self.screenMargin)
+
+        let pad = Self.shadowPadding
+        let cardWidth = max(0, panelSize.width - pad * 2)
+        let cardHeight = max(0, panelSize.height - pad * 2)
+
+        let rawCardX: CGFloat
+        switch alignment {
+        case .trailing:
+            rawCardX = anchorRect.maxX - cardWidth
+        case .center:
+            rawCardX = anchorRect.midX - cardWidth / 2
+        default:
+            rawCardX = anchorRect.minX
+        }
+
+        let belowY = anchorRect.minY - Self.anchorGap - cardHeight
+        let aboveY = anchorRect.maxY + Self.anchorGap
+        let rawCardY: CGFloat
+        switch edge {
+        case .top:
+            if aboveY + cardHeight <= visibleFrame.maxY || belowY < visibleFrame.minY {
+                rawCardY = aboveY
+            } else {
+                rawCardY = belowY
+            }
+        case .bottom:
+            if belowY >= visibleFrame.minY || aboveY + cardHeight > visibleFrame.maxY {
+                rawCardY = belowY
+            } else {
+                rawCardY = aboveY
+            }
+        }
+
+        let maxCardX = max(visibleFrame.minX, visibleFrame.maxX - cardWidth)
+        let maxCardY = max(visibleFrame.minY, visibleFrame.maxY - cardHeight)
+        let clampedCardX = min(max(rawCardX, visibleFrame.minX), maxCardX)
+        let clampedCardY = min(max(rawCardY, visibleFrame.minY), maxCardY)
+
+        let panelFrame = NSRect(
+            x: (clampedCardX - pad).rounded(),
+            y: (clampedCardY - pad).rounded(),
+            width: panelSize.width.rounded(.up),
+            height: panelSize.height.rounded(.up)
+        )
+        panel.setFrame(panelFrame, display: true)
+    }
+
+    private func anchorScreenRect(for view: NSView, in window: NSWindow) -> NSRect {
+        let rectInWindow = view.convert(view.bounds, to: nil)
+        return window.convertToScreen(rectInWindow)
+    }
+
+    private func installMonitors(for parentWindow: NSWindow) {
+        removeMonitors()
+
+        localEventMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]
+        ) { [weak self] event in
+            let eventType = event.type
+            let keyCode = event.keyCode
+            let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let eventWindowNumber = event.windowNumber
+            let consumed = MainActor.assumeIsolated { () -> Bool in
+                guard let self, let panel = self.panel else { return false }
+
+                if eventType == .keyDown {
+                    if keyCode == Self.escapeKeyCode, modifiers.isEmpty {
+                        self.dismiss()
+                        return true
+                    }
+                    return false
+                }
+
+                let mouseLocation = NSEvent.mouseLocation
+                if eventWindowNumber == panel.windowNumber {
+                    let cardRect = panel.frame.insetBy(dx: Self.shadowPadding, dy: Self.shadowPadding)
+                    if cardRect.contains(mouseLocation) {
+                        return false
+                    }
+                    self.dismiss()
+                    return true
+                }
+
+                // Clicked outside the floating menu panel.
+                let clickedAnchor: Bool
+                if let anchorView = self.anchorView, let win = anchorView.window {
+                    clickedAnchor = self.anchorScreenRect(for: anchorView, in: win).contains(mouseLocation)
+                } else {
+                    clickedAnchor = false
+                }
+
+                self.dismiss()
+                // Swallow click on the trigger itself so its toggle action doesn't immediately reopen the menu.
+                return clickedAnchor
+            }
+            return consumed ? nil : event
+        }
+
+        let center = NotificationCenter.default
+        notificationObservers.append(
+            center.addObserver(
+                forName: NSApplication.didResignActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.dismiss()
+                }
+            }
+        )
+        notificationObservers.append(
+            center.addObserver(
+                forName: NSWindow.didResignKeyNotification,
+                object: parentWindow,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, let panel = self.panel else { return }
+                    if NSApp.keyWindow !== panel && NSApp.keyWindow !== self.parentWindow {
+                        self.dismiss()
+                    }
+                }
+            }
+        )
+        notificationObservers.append(
+            center.addObserver(
+                forName: NSWindow.willCloseNotification,
+                object: parentWindow,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.dismiss()
+                }
+            }
+        )
+        notificationObservers.append(
+            center.addObserver(
+                forName: NSWindow.didResizeNotification,
+                object: parentWindow,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let panel = self.panel, let hostingView = self.hostingView else { return }
+                    self.repositionPanel(panel, hostingView: hostingView)
+                }
+            }
+        )
+        notificationObservers.append(
+            center.addObserver(
+                forName: NSWindow.didMoveNotification,
+                object: parentWindow,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let panel = self.panel, let hostingView = self.hostingView else { return }
+                    self.repositionPanel(panel, hostingView: hostingView)
+                }
+            }
+        )
+    }
+
+    private func removeMonitors() {
+        if let localEventMonitor {
+            NSEvent.removeMonitor(localEventMonitor)
+            self.localEventMonitor = nil
+        }
+        let center = NotificationCenter.default
+        for observer in notificationObservers {
+            center.removeObserver(observer)
+        }
+        notificationObservers.removeAll()
+    }
+
+    private func dismiss() {
+        tearDown()
+        if isPresentedBinding.wrappedValue {
+            isPresentedBinding.wrappedValue = false
+        }
+    }
+
+    func tearDown() {
+        removeMonitors()
+        if let panel {
+            if let parentWindow {
+                parentWindow.removeChildWindow(panel)
+            }
+            panel.orderOut(nil)
+            panel.close()
+        }
+        panel = nil
+        hostingView = nil
+        parentWindow = nil
+    }
+}
+#endif
 
 // MARK: - KotoTextField & Input Field Style
 

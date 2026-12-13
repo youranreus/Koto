@@ -147,7 +147,7 @@ struct KotoFloatingComposerView: View {
             .buttonStyle(.plain)
             .disabled(disableStrategyChanges)
             .help("权限策略（上限：\(KotoStrategyPolicy.displayName(for: ceiling))）")
-            .popover(isPresented: $isRuntimeModePopoverPresented, arrowEdge: .top) {
+            .kotoFloatingMenu(isPresented: $isRuntimeModePopoverPresented, edge: .top, alignment: .leading) {
                 KotoMenuPopoverSurface(minWidth: 184) {
                     ForEach(Array(KotoStrategyPolicy.allRuntimeModes.enumerated()), id: \.offset) { _, mode in
                         let allowed = KotoStrategyPolicy.isAllowed(mode, ceiling: ceiling)
@@ -163,8 +163,6 @@ struct KotoFloatingComposerView: View {
                         .disabled(!allowed)
                     }
                 }
-                .presentationBackground(.clear)
-                .presentationCompactAdaptation(.popover)
             }
 
             // InteractionMode Grok popover selector
@@ -181,7 +179,7 @@ struct KotoFloatingComposerView: View {
             .buttonStyle(.plain)
             .disabled(disableStrategyChanges)
             .help("交互模式（默认 / 计划）")
-            .popover(isPresented: $isInteractionModePopoverPresented, arrowEdge: .top) {
+            .kotoFloatingMenu(isPresented: $isInteractionModePopoverPresented, edge: .top, alignment: .leading) {
                 KotoMenuPopoverSurface(minWidth: 150) {
                     ForEach(Array(KotoStrategyPolicy.allInteractionModes.enumerated()), id: \.offset) { _, mode in
                         KotoMenuPopoverRow(
@@ -194,8 +192,6 @@ struct KotoFloatingComposerView: View {
                         }
                     }
                 }
-                .presentationBackground(.clear)
-                .presentationCompactAdaptation(.popover)
             }
 
             Spacer(minLength: 8)

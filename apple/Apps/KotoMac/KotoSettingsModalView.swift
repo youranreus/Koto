@@ -103,22 +103,18 @@ struct KotoSettingsModalView: View {
         .background(KotoDesignTokens.Colors.modalNavBackground)
     }
 
-    // MARK: - Right Content Pane (52pt Sticky Top Bar + Scrollable Content)
+    // MARK: - Right Content Pane (Floating 52pt Top Bar + 76pt Top Gradient Fade + Scrollable Content)
 
     private var rightContentPane: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            rightStickyTopBar
-
-            if let errorMessage = model.settingsErrorMessage {
-                KotoInlineErrorBanner(message: errorMessage) {
-                    model.settingsErrorMessage = nil
-                }
-                .padding(.horizontal, 32)
-                .padding(.bottom, 12)
-            }
-
+        ZStack(alignment: .top) {
             ScrollView(.vertical, showsIndicators: true) {
                 VStack(alignment: .leading, spacing: 22) {
+                    if let errorMessage = model.settingsErrorMessage {
+                        KotoInlineErrorBanner(message: errorMessage) {
+                            model.settingsErrorMessage = nil
+                        }
+                    }
+
                     Text(model.selectedSettingsTab.title)
                         .font(KotoDesignTokens.Typography.settingsTitle)
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
@@ -137,8 +133,24 @@ struct KotoSettingsModalView: View {
                     }
                 }
                 .padding(.horizontal, 32)
-                .padding(.top, 4)
+                .padding(.top, 52)
                 .padding(.bottom, 32)
+            }
+
+            ZStack(alignment: .top) {
+                LinearGradient(
+                    stops: [
+                        .init(color: KotoDesignTokens.Colors.modalBackground, location: 0.0),
+                        .init(color: KotoDesignTokens.Colors.modalBackground.opacity(0.92), location: 0.52),
+                        .init(color: KotoDesignTokens.Colors.modalBackground.opacity(0.0), location: 1.0),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 76)
+                .allowsHitTesting(false)
+
+                rightStickyTopBar
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -2438,7 +2450,7 @@ private struct SettingsExternalEditorSelect: View {
             }
         }
         .buttonStyle(.plain)
-        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+        .kotoFloatingMenu(isPresented: $isPresented, edge: .bottom, alignment: .trailing) {
             KotoMenuPopoverSurface(minWidth: 180) {
                 ForEach(editors) { editor in
                     SettingsExternalEditorPopoverRow(
@@ -2450,8 +2462,6 @@ private struct SettingsExternalEditorSelect: View {
                     }
                 }
             }
-            .presentationBackground(.clear)
-            .presentationCompactAdaptation(.popover)
         }
     }
 }
@@ -2525,7 +2535,7 @@ private struct SettingsProviderPresetSelect: View {
             )
         }
         .buttonStyle(.plain)
-        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+        .kotoFloatingMenu(isPresented: $isPresented, edge: .bottom, alignment: .trailing) {
             KotoMenuPopoverSurface(minWidth: 180) {
                 ForEach(providers, id: \.self) { provider in
                     KotoMenuPopoverRow(
@@ -2537,8 +2547,6 @@ private struct SettingsProviderPresetSelect: View {
                     }
                 }
             }
-            .presentationBackground(.clear)
-            .presentationCompactAdaptation(.popover)
         }
     }
 }
@@ -2621,8 +2629,11 @@ private struct KotoModalEscapeDismissModifier: ViewModifier {
                       event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty else {
                     return event
                 }
-                // Do not steal Escape from modal system panels (e.g. NSOpenPanel) or active text input / IME
+                // Do not steal Escape from modal system panels (e.g. NSOpenPanel), open floating menus, or active IME
                 if event.window is NSPanel {
+                    return event
+                }
+                if event.window?.childWindows?.contains(where: { $0.isVisible && $0.level == .popUpMenu }) == true {
                     return event
                 }
                 if let textView = event.window?.firstResponder as? NSTextView, textView.hasMarkedText() {

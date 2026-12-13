@@ -114,13 +114,14 @@ struct KotoSessionCanvasView: View {
                 LinearGradient(
                     stops: [
                         .init(color: KotoDesignTokens.Colors.canvasBackground, location: 0.0),
-                        .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.88), location: 0.55),
-                        .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.0), location: 1.0),
+                        .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.92), location: 0.42),
+                        .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.45), location: 0.72),
+                        .init(color: Color.clear, location: 1.0),
                     ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                .frame(height: 68)
+                .frame(height: 100)
                 .allowsHitTesting(false)
 
                 topLeftFloatingHeader
@@ -682,7 +683,7 @@ struct KotoSessionCanvasView: View {
             }
             .frame(maxWidth: KotoDesignTokens.ADE.laneMaxWidth, alignment: .leading)
             .padding(.horizontal, KotoDesignTokens.Spacing.xl)
-            .padding(.top, 64)
+            .padding(.top, 72)
             .padding(.bottom, bottomInsetHeight + KotoDesignTokens.Spacing.md)
             .frame(maxWidth: .infinity)
         }
@@ -744,7 +745,7 @@ struct KotoSessionCanvasView: View {
                 }
                 .frame(maxWidth: KotoDesignTokens.ADE.laneMaxWidth, alignment: .leading)
                 .padding(.horizontal, KotoDesignTokens.Spacing.xl)
-                .padding(.top, 64)
+                .padding(.top, 72)
                 .padding(.bottom, bottomInsetHeight + KotoDesignTokens.Spacing.md)
                 .frame(maxWidth: .infinity)
             }
