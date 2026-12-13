@@ -14,6 +14,7 @@ struct KotoMindCanvasView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: KotoMacWorkbenchModel
     private let avatarStore = KotoAssistantAvatarStore.shared
+    @State private var bottomInsetHeight: CGFloat = 140
     @State private var scrollFollowState = KotoStreamScrollFollowState()
     @State private var isUserScrollDragging = false
     @State private var scrollToBottomRequestToken = 0
@@ -35,23 +36,15 @@ struct KotoMindCanvasView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .safeAreaBar(edge: .top, spacing: 0) {
-            mindTopHeaderBar
-                .padding(.top, 10)
-                .padding(.bottom, 6)
-                .padding(.horizontal, 16)
-        }
-        .overlay(alignment: .bottom) {
-            if model.activeMindSession != nil && scrollFollowState.showsScrollToBottomButton {
-                scrollToBottomFloatingButton
-                    .padding(.bottom, 6)
-                    .transition(.scale(scale: 0.85).combined(with: .opacity))
-            }
-        }
-        .safeAreaBar(edge: .bottom, spacing: 0) {
+
+            // Bottom smooth gradient fade + floating composer dock & notices
             if model.store.isHubConfigured || !model.store.mindSessions.isEmpty {
                 VStack(spacing: KotoDesignTokens.Spacing.sm) {
+                    if model.activeMindSession != nil && scrollFollowState.showsScrollToBottomButton {
+                        scrollToBottomFloatingButton
+                            .transition(.scale(scale: 0.85).combined(with: .opacity))
+                    }
+
                     if let notice = model.store.lastNotice {
                         KotoTransientNoticeToastView(notice: notice) {
                             if model.store.lastNotice == notice {
@@ -69,17 +62,62 @@ struct KotoMindCanvasView: View {
                 }
                 .padding(.horizontal, KotoDesignTokens.Spacing.xl)
                 .padding(.bottom, KotoDesignTokens.Spacing.md)
-                .padding(.top, KotoDesignTokens.Spacing.sm)
+                .padding(.top, 28)
+                .background(alignment: .bottom) {
+                    LinearGradient(
+                        stops: [
+                            .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.0), location: 0.0),
+                            .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.9), location: 0.35),
+                            .init(color: KotoDesignTokens.Colors.canvasBackground, location: 1.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .allowsHitTesting(false)
+                }
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.height
+                } action: { newHeight in
+                    if newHeight > 0 {
+                        bottomInsetHeight = newHeight
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             }
+
+            // Top smooth gradient fade + centered clickable Liquid Glass identity capsule
+            ZStack(alignment: .top) {
+                LinearGradient(
+                    stops: [
+                        .init(color: KotoDesignTokens.Colors.canvasBackground, location: 0.0),
+                        .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.88), location: 0.55),
+                        .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.0), location: 1.0),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 68)
+                .allowsHitTesting(false)
+
+                mindTopHeaderBar
+                    .padding(.top, 10)
+                    .padding(.bottom, 6)
+                    .padding(.horizontal, 16)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: scrollFollowState.showsScrollToBottomButton)
         .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.store.lastNotice)
     }
 
-    // MARK: - Top Compact Centered Header + Standalone Right Drawer Toggle
+    // MARK: - Top Compact Centered Clickable Identity Capsule
 
     private var mindTopHeaderBar: some View {
-        ZStack {
+        Button {
+            withAnimation(KotoMotion.drawer(reduceMotion: reduceMotion)) {
+                model.toggleMindDrawer()
+            }
+        } label: {
             HStack(spacing: 8) {
                 KotoAssistantAvatarView(
                     displayName: model.assistantDisplayName,
@@ -95,26 +133,12 @@ struct KotoMindCanvasView: View {
             .padding(.leading, 7)
             .padding(.trailing, 14)
             .frame(height: Self.topbarCapsuleHeight)
-            .kotoFloatingControlGlass(interactive: false)
-
-            HStack {
-                Spacer(minLength: 0)
-
-                Button {
-                    withAnimation(KotoMotion.drawer(reduceMotion: reduceMotion)) {
-                        model.toggleMindDrawer()
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        KotoIcon(.panelRight, size: KotoDesignTokens.Icon.Size.sm)
-                        Text("概览")
-                    }
-                }
-                .buttonStyle(KotoCapsuleButtonStyle(variant: model.isMindDrawerOpen ? .outline : .secondary, size: .md))
-                .help(model.isMindDrawerOpen ? "收起右侧抽屉" : "打开右侧抽屉")
-            }
+            .kotoFloatingControlGlass(interactive: true)
         }
-        .frame(maxWidth: .infinity)
+        .buttonStyle(.plain)
+        .kotoPointerCursor()
+        .help(model.isMindDrawerOpen ? "收起右侧抽屉" : "打开右侧抽屉")
+        .frame(maxWidth: .infinity, alignment: .center)
     }
 
     // MARK: - Calm Unpaired / Offline Setup Prompt
@@ -225,13 +249,11 @@ struct KotoMindCanvasView: View {
                         .id("mind-timeline-bottom")
                 }
                 .frame(maxWidth: 740, alignment: .leading)
-                .padding(.top, KotoDesignTokens.Spacing.md)
-                .padding(.bottom, 24)
+                .padding(.top, 64)
+                .padding(.bottom, bottomInsetHeight + KotoDesignTokens.Spacing.md)
                 .padding(.horizontal, KotoDesignTokens.Spacing.xl)
                 .frame(maxWidth: .infinity, alignment: .center)
             }
-            .scrollEdgeEffectStyle(.soft, for: .top)
-            .scrollEdgeEffectStyle(.soft, for: .bottom)
             .onScrollGeometryChange(for: KotoScrollGeometrySnapshot.self) { geometry in
                 KotoScrollGeometrySnapshot(
                     contentOffsetY: geometry.contentOffset.y,
@@ -330,7 +352,7 @@ struct KotoMindCanvasView: View {
                 }
             }
 
-            Text("你可以直接询问各台设备上的项目进展、复查待办任务，或在下方输入 `@` 引用任意跨设备项目、会话或任务，点击右上角「概览」可随时打开右侧抽屉。")
+            Text("你可以直接询问各台设备上的项目进展、复查待办任务，或在下方输入 `@` 引用任意跨设备项目、会话或任务，点击顶部「\(model.assistantDisplayName)」胶囊可随时打开右侧抽屉。")
                 .font(KotoDesignTokens.Typography.bodyCompact)
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -646,6 +668,7 @@ private struct KotoMindUserMessageRow: View {
 
     var body: some View {
         let chips = uniqueChipPresentations
+        let displayText = KotoMindPresentation.stripInjectedContextPrefix(text)
 
         HStack {
             Spacer(minLength: 48)
@@ -661,7 +684,7 @@ private struct KotoMindUserMessageRow: View {
                     .frame(maxWidth: 520, alignment: .trailing)
                 }
 
-                Text(text)
+                Text(displayText)
                     .textSelection(.enabled)
                     .kotoUserBubble(accented: true)
                     .frame(maxWidth: 560, alignment: .trailing)
@@ -697,7 +720,7 @@ private struct KotoMindUserMessageRow: View {
                     }
 
                     KotoCopyFeedbackButton(
-                        text: text,
+                        text: displayText,
                         label: "复制",
                         helpText: "复制消息",
                         onCopiedStateChange: { active in

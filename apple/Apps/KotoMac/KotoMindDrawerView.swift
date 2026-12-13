@@ -12,24 +12,28 @@ struct KotoMindDrawerView: View {
     @Bindable var model: KotoMacWorkbenchModel
     private let avatarStore = KotoAssistantAvatarStore.shared
 
+    @State private var isAvatarHovered = false
+    @State private var isAvatarPickerPresented = false
+    @State private var isNameHovered = false
+    @State private var isEditingName = false
+    @State private var didFinishNameEdit = false
+    @FocusState private var isNameFieldFocused: Bool
+
     var body: some View {
         HStack(spacing: 0) {
             Rectangle()
-                .fill(KotoDesignTokens.Colors.borderSecondary)
+                .fill(KotoDesignTokens.Colors.borderQuaternary)
                 .frame(width: KotoDesignTokens.hairlineWidth)
 
             VStack(alignment: .leading, spacing: 0) {
                 drawerHeader
                     .padding(.horizontal, 14)
-                    .frame(height: 54)
+                    .frame(height: 52)
 
-                tabBar
+                centeredProfileHeader
                     .padding(.horizontal, 14)
-                    .padding(.bottom, 10)
-
-                Rectangle()
-                    .fill(KotoDesignTokens.Colors.borderTertiary)
-                    .frame(height: KotoDesignTokens.hairlineWidth)
+                    .padding(.top, 2)
+                    .padding(.bottom, 12)
 
                 Group {
                     switch model.selectedMindDrawerTab {
@@ -53,33 +57,13 @@ struct KotoMindDrawerView: View {
         }
     }
 
-    // MARK: - Header & Segmented Tab Switcher
+    // MARK: - Top Bar (Grok Bot Minimal Header)
 
     private var drawerHeader: some View {
-        let anchor = model.mindAnchorPresentation
-        return HStack(spacing: 8) {
-            KotoAssistantAvatarView(
-                displayName: model.assistantDisplayName,
-                config: avatarStore.config,
-                size: KotoAssistantAvatarView.StandardSize.header
-            )
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(model.assistantDisplayName)
-                    .font(KotoDesignTokens.Typography.headerCapsuleTitle)
-                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                    .lineLimit(1)
-                Text("Hub · \(anchor.hubStatusLabel)")
-                    .font(KotoDesignTokens.Typography.rowMeta)
-                    .foregroundStyle(anchor.hubStatusTint)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 0)
-
+        HStack(spacing: 8) {
             KotoIconButton(
                 .settings,
-                size: .md,
+                size: .lg,
                 variant: .ghost,
                 shape: .circle,
                 accessibilityLabel: "打开\(model.assistantDisplayName)设置"
@@ -88,21 +72,11 @@ struct KotoMindDrawerView: View {
             }
             .help("在全局设置中管理模型、API Key 与人格")
 
-            KotoIconButton(
-                .rotateCw,
-                size: .md,
-                variant: .ghost,
-                shape: .circle,
-                accessibilityLabel: "刷新状态与任务看板"
-            ) {
-                model.refreshMindWorkbenchState()
-            }
-            .disabled(!model.store.isHubConnected)
-            .help("刷新状态、设置与任务看板")
+            Spacer(minLength: 0)
 
             KotoIconButton(
                 .x,
-                size: .md,
+                size: .lg,
                 variant: .ghost,
                 shape: .circle,
                 accessibilityLabel: "收起抽屉"
@@ -115,20 +89,299 @@ struct KotoMindDrawerView: View {
         }
     }
 
+    // MARK: - Centered Profile Header (Avatar + Inline Name + Borderless Pill Tabs)
+
+    private var centeredProfileHeader: some View {
+        let canEditName = model.store.isHubConnected && !model.isSavingMindSettings
+
+        return VStack(alignment: .center, spacing: 0) {
+            // Centered 64pt Avatar with hover edit overlay & Grok Avatar Picker Popover
+            Button {
+                isAvatarPickerPresented.toggle()
+            } label: {
+                ZStack {
+                    KotoAssistantAvatarView(
+                        displayName: model.assistantDisplayName,
+                        config: avatarStore.config,
+                        size: 64
+                    )
+
+                    if isAvatarHovered || isAvatarPickerPresented {
+                        Circle()
+                            .fill(Color.black.opacity(0.42))
+                            .frame(width: 64, height: 64)
+                            .overlay {
+                                KotoIcon(.pencil, size: KotoDesignTokens.Icon.Size.base, color: KotoDesignTokens.Colors.textOnPrimary)
+                            }
+                            .transition(.opacity)
+                    }
+                }
+                .frame(width: 64, height: 64)
+                .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .kotoPointerCursor()
+            .onHover { hovering in
+                withAnimation(.easeOut(duration: 0.12)) {
+                    isAvatarHovered = hovering
+                }
+            }
+            .help("自定义\(model.assistantDisplayName)头像")
+            .popover(isPresented: $isAvatarPickerPresented, arrowEdge: .bottom) {
+                avatarPickerPopover
+                    .presentationBackground(.clear)
+                    .presentationCompactAdaptation(.popover)
+            }
+
+            // Centered Assistant Name (hover pill, click to inline rename)
+            Group {
+                if isEditingName {
+                    TextField("默认「助理」", text: $model.mindSettingsDisplayNameDraft)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                        .multilineTextAlignment(.center)
+                        .focused($isNameFieldFocused)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .frame(maxWidth: 200)
+                        .background(
+                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                                .fill(KotoDesignTokens.Colors.surfaceElevated)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                                .strokeBorder(KotoDesignTokens.Colors.borderPrimary, lineWidth: KotoDesignTokens.hairlineWidth)
+                        )
+                        .onSubmit {
+                            finishInlineNameEdit(commit: true)
+                        }
+                        .onExitCommand {
+                            finishInlineNameEdit(commit: false)
+                        }
+                        .onAppear {
+                            didFinishNameEdit = false
+                            isNameFieldFocused = true
+                        }
+                        .onChange(of: isNameFieldFocused) { wasFocused, nowFocused in
+                            if wasFocused && !nowFocused {
+                                finishInlineNameEdit(commit: true)
+                            }
+                        }
+                } else {
+                    Button {
+                        guard canEditName else { return }
+                        model.mindSettingsDisplayNameDraft = model.store.mindSettings?.displayName ?? model.assistantDisplayName
+                        isEditingName = true
+                    } label: {
+                        Text(model.assistantDisplayName)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(
+                                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                                    .fill(isNameHovered && canEditName ? KotoDesignTokens.Colors.fillHover : .clear)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canEditName)
+                    .kotoPointerCursor(canEditName)
+                    .onHover { hovering in
+                        withAnimation(.easeOut(duration: 0.12)) {
+                            isNameHovered = hovering
+                        }
+                    }
+                    .help(canEditName ? "点击重命名\(model.assistantDisplayName)" : "连接 Hub 后可修改名称")
+                }
+            }
+            .padding(.top, 10)
+
+            if let errorMessage = model.mindSettingsErrorMessage {
+                Text(errorMessage)
+                    .font(KotoDesignTokens.Typography.caption)
+                    .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 4)
+            } else if let feedback = model.mindSettingsFeedbackMessage {
+                Text(feedback)
+                    .font(KotoDesignTokens.Typography.caption)
+                    .foregroundStyle(KotoDesignTokens.Colors.statusOnline)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 4)
+            }
+
+            // Borderless Grok Pill Tabs
+            tabBar
+                .padding(.top, 12)
+        }
+        .frame(maxWidth: .infinity, alignment: .center)
+    }
+
+    private func finishInlineNameEdit(commit: Bool) {
+        guard !didFinishNameEdit else { return }
+        didFinishNameEdit = true
+        isEditingName = false
+        if commit {
+            if model.hasUnsavedAssistantDisplayNameChange {
+                model.saveAssistantDisplayName()
+            }
+        } else {
+            model.mindSettingsDisplayNameDraft = model.store.mindSettings?.displayName ?? ""
+        }
+    }
+
+    // MARK: - Grok-Style Avatar Picker Popover
+
+    private var avatarPickerPopover: some View {
+        let config = avatarStore.config
+        let isIconMode = config.imagePath == nil
+
+        return KotoMenuPopoverSurface(minWidth: 260, maxWidth: 260) {
+            VStack(alignment: .leading, spacing: 12) {
+                // Top action pills: 图标 / 上传 / 重置
+                HStack(spacing: 6) {
+                    avatarModePill(title: "图标", isActive: isIconMode) {
+                        if config.imagePath != nil {
+                            avatarStore.updateImageURL(nil)
+                        }
+                    }
+
+                    avatarModePill(title: "上传", isActive: !isIconMode) {
+                        isAvatarPickerPresented = false
+                        chooseAvatarImageFromPanel()
+                    }
+
+                    Spacer(minLength: 0)
+
+                    avatarModePill(title: "重置", isActive: false, isDisabled: config == .default) {
+                        avatarStore.reset()
+                    }
+                }
+
+                // Icon / Initial grid
+                LazyVGrid(
+                    columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6),
+                    spacing: 6
+                ) {
+                    ForEach(KotoAssistantAvatarGlyph.allCases, id: \.self) { glyph in
+                        let isSelected = config.imagePath == nil && config.glyph == glyph
+                        Button {
+                            avatarStore.updateGlyph(glyph)
+                        } label: {
+                            Group {
+                                if let iconName = glyph.iconName {
+                                    KotoIcon(iconName, size: KotoDesignTokens.Icon.Size.sm)
+                                } else {
+                                    Text(KotoAssistantAvatarConfig.initialLetter(for: model.assistantDisplayName))
+                                        .font(KotoDesignTokens.Typography.caption)
+                                }
+                            }
+                            .foregroundStyle(
+                                isSelected
+                                    ? KotoDesignTokens.Colors.textPrimary
+                                    : KotoDesignTokens.Colors.textSecondary
+                            )
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 32)
+                            .background(
+                                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                                    .fill(isSelected ? KotoDesignTokens.Colors.fillActive : KotoDesignTokens.Colors.fillTertiary)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+                                    .strokeBorder(
+                                        isSelected ? KotoDesignTokens.Colors.borderPrimary : Color.clear,
+                                        lineWidth: KotoDesignTokens.hairlineWidth
+                                    )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .kotoPointerCursor()
+                        .help(glyph.displayName)
+                    }
+                }
+
+                // 6 preset color swatches
+                HStack(spacing: 0) {
+                    ForEach(KotoAssistantAvatarColorPreset.allCases, id: \.self) { preset in
+                        let isSelected = config.colorPreset == preset
+                        Button {
+                            avatarStore.updateColorPreset(preset)
+                        } label: {
+                            ZStack {
+                                Circle()
+                                    .fill(preset.backgroundColor)
+                                    .frame(width: 26, height: 26)
+                                if isSelected {
+                                    KotoIcon(.check, size: KotoDesignTokens.Icon.Size.xs)
+                                        .foregroundStyle(preset.foregroundColor)
+                                }
+                            }
+                            .padding(2)
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(
+                                        isSelected ? KotoDesignTokens.Colors.borderPrimary : Color.clear,
+                                        lineWidth: KotoDesignTokens.hairlineWidth
+                                    )
+                            )
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.plain)
+                        .kotoPointerCursor()
+                        .help(preset.displayName)
+                    }
+                }
+            }
+            .padding(8)
+        }
+    }
+
+    private func avatarModePill(
+        title: String,
+        isActive: Bool,
+        isDisabled: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(KotoDesignTokens.Typography.caption)
+                .foregroundStyle(
+                    isDisabled
+                        ? KotoDesignTokens.Colors.textTertiary
+                        : (isActive ? KotoDesignTokens.Colors.textPrimary : KotoDesignTokens.Colors.textSecondary)
+                )
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    Capsule()
+                        .fill(isActive ? KotoDesignTokens.Colors.fillActive : KotoDesignTokens.Colors.fillTertiary)
+                )
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .kotoPointerCursor(!isDisabled)
+    }
+
     private var tabBar: some View {
         let options: [KotoSegmentedOption<KotoMindDrawerTab>] = KotoMindDrawerTab.allCases.map { tab in
             let suffix: String
             if tab == .overview && model.pendingDispatchProposalCount > 0 {
-                suffix = " (\(model.pendingDispatchProposalCount))"
+                suffix = " \(model.pendingDispatchProposalCount)"
             } else if tab == .kanban && model.mindAnchorPresentation.reviewPendingTaskCount > 0 {
-                suffix = " (\(model.mindAnchorPresentation.reviewPendingTaskCount))"
+                suffix = " \(model.mindAnchorPresentation.reviewPendingTaskCount)"
             } else {
                 suffix = ""
             }
-            return KotoSegmentedOption(value: tab, label: "\(tab.title)\(suffix)", icon: tab.icon)
+            return KotoSegmentedOption(value: tab, label: "\(tab.title)\(suffix)")
         }
 
-        return KotoSegmentedControl(
+        return KotoPillTabBar(
             selection: Binding(
                 get: { model.selectedMindDrawerTab },
                 set: { model.selectMindDrawerTab($0) }
@@ -136,7 +389,6 @@ struct KotoMindDrawerView: View {
             options: options,
             size: .sm
         )
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: - Tab 1: 概览
@@ -144,237 +396,11 @@ struct KotoMindDrawerView: View {
     private var overviewTab: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 18) {
-                assistantProfileCard
-
-                sectionDivider
-
-                globalPanicControlSection
-
-                sectionDivider
-
                 pendingDispatchProposalsSection
 
-                sectionDivider
-
-                sidecarStatusSection
-
-                if let settings = model.store.mindSettings {
-                    sectionDivider
-                    managedConstraintsSection(settings)
-                }
+                globalPanicControlSection
             }
             .padding(14)
-        }
-    }
-
-    // MARK: - Anthropomorphic Basic Profile Card
-
-    private var assistantProfileCard: some View {
-        let canEditName = model.store.isHubConnected && !model.isSavingMindSettings
-        let config = avatarStore.config
-
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("\(model.assistantDisplayName)资料")
-                    .font(KotoDesignTokens.Typography.sectionLabel)
-                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                Spacer(minLength: 0)
-                if model.isLoadingMindSettings {
-                    ProgressView()
-                        .controlSize(.mini)
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 12) {
-                    KotoAssistantAvatarView(
-                        displayName: model.assistantDisplayName,
-                        config: config,
-                        size: KotoAssistantAvatarView.StandardSize.drawerPreview
-                    )
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("\(model.assistantDisplayName)名称")
-                            .font(KotoDesignTokens.Typography.caption)
-                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-
-                        HStack(spacing: 6) {
-                            KotoTextField(
-                                "默认「助理」",
-                                text: $model.mindSettingsDisplayNameDraft,
-                                onSubmit: {
-                                    if canEditName && model.hasUnsavedAssistantDisplayNameChange {
-                                        model.saveAssistantDisplayName()
-                                    }
-                                }
-                            )
-                            .disabled(!canEditName)
-
-                            Button(model.isSavingMindSettings ? "保存中…" : "保存") {
-                                model.saveAssistantDisplayName()
-                            }
-                            .buttonStyle(KotoCapsuleButtonStyle(variant: .accent, size: .sm))
-                            .disabled(!canEditName || !model.hasUnsavedAssistantDisplayNameChange)
-                        }
-                    }
-                }
-
-                if let errorMessage = model.mindSettingsErrorMessage {
-                    Text(errorMessage)
-                        .font(KotoDesignTokens.Typography.caption)
-                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
-                } else if let feedback = model.mindSettingsFeedbackMessage {
-                    Text(feedback)
-                        .font(KotoDesignTokens.Typography.caption)
-                        .foregroundStyle(KotoDesignTokens.Colors.statusOnline)
-                }
-
-                // 6 preset color swatches
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("头像配色")
-                        .font(KotoDesignTokens.Typography.caption)
-                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-
-                    HStack(spacing: 8) {
-                        ForEach(KotoAssistantAvatarColorPreset.allCases, id: \.self) { preset in
-                            let isSelected = config.colorPreset == preset
-                            Button {
-                                avatarStore.updateColorPreset(preset)
-                            } label: {
-                                ZStack {
-                                    Circle()
-                                        .fill(preset.backgroundColor)
-                                        .frame(width: 24, height: 24)
-                                    if isSelected {
-                                        KotoIcon(.check, size: KotoDesignTokens.Icon.Size.xs)
-                                            .foregroundStyle(preset.foregroundColor)
-                                    }
-                                }
-                                .padding(2)
-                                .overlay(
-                                    Circle()
-                                        .strokeBorder(
-                                            isSelected ? KotoDesignTokens.Colors.borderPrimary : Color.clear,
-                                            lineWidth: KotoDesignTokens.hairlineWidth
-                                        )
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .kotoPointerCursor()
-                            .help(preset.displayName)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                }
-
-                // Glyph / Initial picker
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("头像样式")
-                        .font(KotoDesignTokens.Typography.caption)
-                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-
-                    HStack(spacing: 6) {
-                        ForEach(KotoAssistantAvatarGlyph.allCases, id: \.self) { glyph in
-                            let isSelected = config.imagePath == nil && config.glyph == glyph
-                            Button {
-                                avatarStore.updateGlyph(glyph)
-                            } label: {
-                                Group {
-                                    if let iconName = glyph.iconName {
-                                        KotoIcon(iconName, size: KotoDesignTokens.Icon.Size.sm)
-                                    } else {
-                                        Text(KotoAssistantAvatarConfig.initialLetter(for: model.assistantDisplayName))
-                                            .font(KotoDesignTokens.Typography.caption)
-                                    }
-                                }
-                                .foregroundStyle(
-                                    isSelected
-                                        ? KotoDesignTokens.Colors.textPrimary
-                                        : KotoDesignTokens.Colors.textSecondary
-                                )
-                                .frame(width: 30, height: 28)
-                                .background(
-                                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                                        .fill(isSelected ? KotoDesignTokens.Colors.fillActive : KotoDesignTokens.Colors.fillTertiary)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                                        .strokeBorder(
-                                            isSelected ? KotoDesignTokens.Colors.borderPrimary : KotoDesignTokens.Colors.borderTertiary,
-                                            lineWidth: KotoDesignTokens.hairlineWidth
-                                        )
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .kotoPointerCursor()
-                            .help(glyph.displayName)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                }
-
-                // Local image picker & reset
-                HStack(spacing: 8) {
-                    Button {
-                        chooseAvatarImageFromPanel()
-                    } label: {
-                        HStack(spacing: 5) {
-                            KotoIcon(.image, size: KotoDesignTokens.Icon.Size.xs)
-                            Text("选择图片…")
-                        }
-                    }
-                    .buttonStyle(KotoCapsuleButtonStyle(variant: .secondary, size: .sm))
-
-                    if config != .default {
-                        Button("恢复默认") {
-                            avatarStore.reset()
-                        }
-                        .buttonStyle(KotoCapsuleButtonStyle(variant: .outline, size: .sm))
-                    }
-
-                    Spacer(minLength: 0)
-                }
-
-                Rectangle()
-                    .fill(KotoDesignTokens.Colors.borderTertiary)
-                    .frame(height: KotoDesignTokens.hairlineWidth)
-
-                Button {
-                    model.openSettings(tab: .assistant)
-                } label: {
-                    HStack(spacing: 8) {
-                        KotoIcon(.settings, size: KotoDesignTokens.Icon.Size.sm)
-                            .foregroundStyle(KotoDesignTokens.Colors.iconSecondary)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("模型与人格设置…")
-                                .font(KotoDesignTokens.Typography.rowTitle)
-                                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                            if let settings = model.store.mindSettings {
-                                Text("\(settings.provider) · \(settings.model)")
-                                    .font(KotoDesignTokens.Typography.monoCaption)
-                                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                                    .lineLimit(1)
-                            }
-                        }
-                        Spacer(minLength: 0)
-                        KotoIcon(.chevronRight, size: KotoDesignTokens.Icon.Size.xs)
-                            .foregroundStyle(KotoDesignTokens.Colors.iconTertiary)
-                    }
-                    .padding(.vertical, 2)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .kotoPointerCursor()
-            }
-            .padding(12)
-            .background(
-                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
-                    .fill(KotoDesignTokens.Colors.surfaceElevated)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
-                    .strokeBorder(KotoDesignTokens.Colors.borderTertiary, lineWidth: KotoDesignTokens.hairlineWidth)
-            )
         }
     }
 
@@ -397,7 +423,7 @@ struct KotoMindDrawerView: View {
         let isHubConnected = model.store.isHubConnected
         let isBusy = model.isMutatingGlobalPanic
 
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 KotoIcon(
                     isGlobalLocked ? .octagonAlert : .shieldHalf,
@@ -430,7 +456,7 @@ struct KotoMindDrawerView: View {
             }
 
             if isGlobalLocked {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 10) {
                     Text("全局紧急停止已激活：所有设备的\(model.assistantDisplayName)派发已降级锁定为只读，待审批派发请求已作废，\(model.assistantDisplayName)发起的活跃会话已中断。")
                         .font(KotoDesignTokens.Typography.rowMeta)
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
@@ -444,9 +470,6 @@ struct KotoMindDrawerView: View {
                     }
 
                     if model.isConfirmingGlobalPanicClear {
-                        sectionDivider
-                            .padding(.vertical, 2)
-
                         VStack(alignment: .leading, spacing: 8) {
                             Text("确认环境安全并解除全局锁定？（如单台设备存在独立本机锁定，仍需在对应设备单独解除）")
                                 .font(KotoDesignTokens.Typography.rowMeta)
@@ -466,6 +489,7 @@ struct KotoMindDrawerView: View {
                                 .buttonStyle(KotoCapsuleButtonStyle(variant: .secondary, size: .sm))
                             }
                         }
+                        .padding(.top, 2)
                     } else {
                         Button {
                             model.isConfirmingGlobalPanicClear = true
@@ -480,17 +504,17 @@ struct KotoMindDrawerView: View {
                         .disabled(!isHubConnected || isBusy)
                     }
                 }
-                .padding(10)
+                .padding(12)
                 .background(
-                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
                         .fill(KotoDesignTokens.Colors.statusDanger.opacity(0.08))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
                         .strokeBorder(KotoDesignTokens.Colors.statusDanger.opacity(0.35), lineWidth: KotoDesignTokens.hairlineWidth)
                 )
             } else if model.isConfirmingGlobalPanicTrigger {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 10) {
                     Text("确认触发全局紧急停止？将立即把全部在线设备锁定为只读、作废全部待审批派发请求，并中断所有\(model.assistantDisplayName)发起的活跃会话。")
                         .font(KotoDesignTokens.Typography.rowMeta)
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
@@ -516,17 +540,17 @@ struct KotoMindDrawerView: View {
                         .buttonStyle(KotoCapsuleButtonStyle(variant: .secondary, size: .sm))
                     }
                 }
-                .padding(10)
+                .padding(12)
                 .background(
-                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
                         .fill(KotoDesignTokens.Colors.statusDanger.opacity(0.07))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
                         .strokeBorder(KotoDesignTokens.Colors.statusDanger.opacity(0.35), lineWidth: KotoDesignTokens.hairlineWidth)
                 )
             } else {
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     Text("一键暂停全部跨设备派发并中断\(model.assistantDisplayName)活跃会话")
                         .font(KotoDesignTokens.Typography.rowMeta)
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
@@ -547,6 +571,15 @@ struct KotoMindDrawerView: View {
                     .disabled(!isHubConnected || isBusy)
                     .help(isHubConnected ? "触发全局紧急停止（需二次确认）" : "Hub 未连接，无法触发全局紧急停止；本机单机紧急停止可前往「设备状态」页操作")
                 }
+                .padding(12)
+                .background(
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
+                        .fill(KotoDesignTokens.Colors.surfaceElevated)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
+                        .strokeBorder(KotoDesignTokens.Colors.borderTertiary, lineWidth: KotoDesignTokens.hairlineWidth)
+                )
             }
         }
     }
@@ -587,6 +620,16 @@ struct KotoMindDrawerView: View {
                 Text("当前无待审批的跨设备派发请求。")
                     .font(KotoDesignTokens.Typography.rowMeta)
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .background(
+                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
+                            .fill(KotoDesignTokens.Colors.surfaceElevated)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
+                            .strokeBorder(KotoDesignTokens.Colors.borderTertiary, lineWidth: KotoDesignTokens.hairlineWidth)
+                    )
             } else {
                 TimelineView(.periodic(from: .now, by: 1.0)) { context in
                     VStack(alignment: .leading, spacing: 8) {
@@ -598,11 +641,10 @@ struct KotoMindDrawerView: View {
             }
 
             if !recentResolved.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 6) {
                     Text("最近处理记录")
                         .font(KotoDesignTokens.Typography.caption)
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                        .padding(.top, 2)
 
                     ForEach(Array(recentResolved), id: \.proposalId) { proposal in
                         let statusInfo = KotoDispatchProposalPresentation.statusPresentation(for: proposal.status)
@@ -636,6 +678,15 @@ struct KotoMindDrawerView: View {
                         .padding(.vertical, 2)
                     }
                 }
+                .padding(12)
+                .background(
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
+                        .fill(KotoDesignTokens.Colors.surfaceElevated)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
+                        .strokeBorder(KotoDesignTokens.Colors.borderTertiary, lineWidth: KotoDesignTokens.hairlineWidth)
+                )
             }
         }
     }
@@ -709,97 +760,15 @@ struct KotoMindDrawerView: View {
                 }
             }
         }
-        .padding(10)
+        .padding(12)
         .background(
-            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                .fill(KotoDesignTokens.Colors.cardSelected)
+            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
+                .fill(KotoDesignTokens.Colors.surfaceElevated)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
+            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
                 .strokeBorder(KotoDesignTokens.Colors.statusAttention.opacity(0.35), lineWidth: KotoDesignTokens.hairlineWidth)
         )
-    }
-
-    private var sidecarStatusSection: some View {
-        let sidecar = model.store.mindSidecar
-        let badge = sidecar.map { KotoMindSettingsPresentation.sidecarBadge(for: $0.status) }
-
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("\(model.assistantDisplayName)服务状态")
-                    .font(KotoDesignTokens.Typography.sectionLabel)
-                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                Spacer(minLength: 0)
-                if let badge {
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(badge.tint)
-                            .frame(width: 6, height: 6)
-                        Text(badge.label)
-                            .font(KotoDesignTokens.Typography.caption)
-                            .foregroundStyle(badge.tint)
-                    }
-                } else {
-                    Text(model.store.isHubConnected ? "未上报" : "Hub 离线")
-                        .font(KotoDesignTokens.Typography.rowMeta)
-                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                }
-            }
-
-            if let sidecar {
-                HStack(spacing: 12) {
-                    if let profile = sidecar.profileId, !profile.isEmpty {
-                        HStack(spacing: 4) {
-                            KotoIcon(.userRound, size: KotoDesignTokens.Icon.Size.xs)
-                            Text(profile)
-                        }
-                    }
-                    if sidecar.restartCount > 0 {
-                        HStack(spacing: 4) {
-                            KotoIcon(.rotateCcw, size: KotoDesignTokens.Icon.Size.xs)
-                            Text("重启 \(sidecar.restartCount) 次")
-                        }
-                    }
-                }
-                .font(KotoDesignTokens.Typography.rowMeta)
-                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-
-                if let lastError = sidecar.lastError, !lastError.isEmpty {
-                    Text(lastError)
-                        .font(KotoDesignTokens.Typography.rowMeta)
-                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
-                        .lineLimit(2)
-                }
-            }
-        }
-    }
-
-    private func managedConstraintsSection(_ settings: KotoMindSettings) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
-                KotoIcon(.shieldLock, size: KotoDesignTokens.Icon.Size.xs)
-                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                Text("安全基线（只读）")
-                    .font(KotoDesignTokens.Typography.sectionLabel)
-                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-            }
-
-            Text("外部消息通道与非本机端口已由 Hub 强制关闭，仅在 Hub 内部安全运行。")
-                .font(KotoDesignTokens.Typography.rowMeta)
-                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if !settings.managedLockedKeys.isEmpty {
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(settings.managedLockedKeys, id: \.self) { key in
-                        Text("• \(KotoMindSettingsPresentation.lockedKeyDescription(for: key))")
-                            .font(KotoDesignTokens.Typography.monoCaption)
-                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                    }
-                }
-                .padding(.top, 2)
-            }
-        }
     }
 
     // MARK: - Tab 2: 设备状态
@@ -919,8 +888,6 @@ struct KotoMindDrawerView: View {
             .font(KotoDesignTokens.Typography.rowMeta)
 
             if isGlobalPanicActive {
-                sectionDivider
-
                 HStack(spacing: 6) {
                     KotoIcon(.shieldLock, size: 11, variant: .fill)
                         .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
@@ -934,9 +901,8 @@ struct KotoMindDrawerView: View {
                     }
                     .buttonStyle(KotoCapsuleButtonStyle(variant: .secondary, size: .sm))
                 }
+                .padding(.top, 4)
             } else if isConfirmingPanic {
-                sectionDivider
-
                 VStack(alignment: .leading, spacing: 6) {
                     Text(
                         isMachineIndividuallyLocked
@@ -1037,25 +1003,19 @@ struct KotoMindDrawerView: View {
                 }
             }
         }
-        .padding(11)
+        .padding(12)
         .background(
-            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                .fill(KotoDesignTokens.Colors.cardSelected)
+            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
+                .fill(KotoDesignTokens.Colors.surfaceElevated)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
+            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
                 .strokeBorder(
                     item.isPanicLocked
                         ? KotoDesignTokens.Colors.statusDanger.opacity(0.45)
-                        : (isHighlighted ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.borderSecondary),
+                        : (isHighlighted ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.borderTertiary),
                     lineWidth: KotoDesignTokens.hairlineWidth
                 )
         )
-    }
-
-    private var sectionDivider: some View {
-        Rectangle()
-            .fill(KotoDesignTokens.Colors.borderTertiary)
-            .frame(height: KotoDesignTokens.hairlineWidth)
     }
 }

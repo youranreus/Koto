@@ -32,7 +32,7 @@ struct KotoSidebarView: View {
         .background(KotoDesignTokens.Colors.sidebarBackground)
         .overlay(alignment: .trailing) {
             Rectangle()
-                .fill(KotoDesignTokens.Colors.borderTertiary)
+                .fill(KotoDesignTokens.Colors.borderQuaternary)
                 .frame(width: KotoDesignTokens.hairlineWidth)
         }
     }
@@ -477,6 +477,7 @@ private struct KotoSidebarSessionRow: View {
                         quickLifecycleButton
                     }
                 }
+                .frame(height: 20, alignment: .trailing)
             }
 
             // Line 2: Project · Machine (· 离线 if remote offline) + optional origin/attention/running + muted Harness icon
@@ -642,7 +643,7 @@ private struct KotoSidebarSessionRow: View {
 
     private var quickLifecycleButton: some View {
         let isActionEnabled = isSettled ? (!isReadOnly && !isLifecycleBusy) : (canSettle && !isLifecycleBusy)
-        let icon: KotoIconName = isSettled ? .undo2 : .circleCheck
+        let icon: KotoIconName = isSettled ? .undo2 : .check
         let helpText: String
         if isSettled {
             helpText = "重新打开会话"

@@ -13,10 +13,6 @@ struct KotoDiffSidebarView: View {
         VStack(alignment: .leading, spacing: 0) {
             headerTitleBar
 
-            Rectangle()
-                .fill(KotoDesignTokens.Colors.borderTertiary)
-                .frame(height: KotoDesignTokens.hairlineWidth)
-
             VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.md) {
                 headerControls
 
@@ -70,7 +66,7 @@ struct KotoDiffSidebarView: View {
         .background(KotoDesignTokens.Colors.sidebarBackground)
         .overlay(alignment: .leading) {
             Rectangle()
-                .fill(KotoDesignTokens.Colors.borderSecondary)
+                .fill(KotoDesignTokens.Colors.borderQuaternary)
                 .frame(width: KotoDesignTokens.hairlineWidth)
         }
         .onChange(of: model.activeSessionDetail?.latestDiff?.diffHash) { _, _ in

@@ -15,7 +15,8 @@ struct KotoProjectInfoPopoverView: View {
     let mode: KotoProjectInfoPresentationMode
     let maxHeight: CGFloat
 
-    @State private var isBranchPanelExpanded: Bool = false
+    @State private var isEditorPickerPresented: Bool = false
+    @State private var isBranchPopoverPresented: Bool = false
     @State private var isCommitFormExpanded: Bool = false
     @State private var newBranchName: String = ""
     @State private var measuredContentHeight: CGFloat = 0
@@ -36,7 +37,8 @@ struct KotoProjectInfoPopoverView: View {
         .frame(width: KotoProjectInfoLayoutPolicy.panelWidth, alignment: .top)
         .modifier(PanelSurfaceModifier(mode: mode))
         .onChange(of: model.selectedSession?.sessionId) { _, _ in
-            isBranchPanelExpanded = false
+            isEditorPickerPresented = false
+            isBranchPopoverPresented = false
             isCommitFormExpanded = false
             newBranchName = ""
         }
@@ -81,7 +83,7 @@ struct KotoProjectInfoPopoverView: View {
 
     private var groupDivider: some View {
         Rectangle()
-            .fill(KotoDesignTokens.Colors.borderSecondary)
+            .fill(KotoDesignTokens.Colors.borderQuaternary)
             .frame(height: KotoDesignTokens.hairlineWidth)
             .padding(.horizontal, KotoDesignTokens.Spacing.sm)
             .padding(.vertical, KotoDesignTokens.Spacing.xxs)
@@ -172,7 +174,7 @@ struct KotoProjectInfoPopoverView: View {
         let hasPath = model.activeWorkingDirectoryPath != nil
         let editor = model.defaultExternalEditor
 
-        return HStack(spacing: 0) {
+        return HStack(spacing: 4) {
             Button {
                 model.openInDefaultExternalEditor()
             } label: {
@@ -205,38 +207,35 @@ struct KotoProjectInfoPopoverView: View {
             .disabled(!hasPath)
             .kotoPointerCursor(hasPath)
 
-            Rectangle()
-                .fill(KotoDesignTokens.Colors.borderSecondary)
-                .frame(width: KotoDesignTokens.hairlineWidth, height: 14)
-
-            Menu {
-                ForEach(model.availableExternalEditors) { item in
-                    Button {
-                        model.selectAndOpenExternalEditor(item)
-                    } label: {
-                        if item == editor {
-                            KotoIconLabel(item.displayName, icon: .check)
-                        } else {
-                            Text(item.displayName)
+            KotoIconButton(
+                .chevronDown,
+                size: .sm,
+                variant: .ghost,
+                shape: .circle,
+                iconSize: 12,
+                isActive: isEditorPickerPresented,
+                accessibilityLabel: "切换默认外部编辑器"
+            ) {
+                isEditorPickerPresented.toggle()
+            }
+            .disabled(!hasPath)
+            .padding(.trailing, 2)
+            .help("切换默认外部编辑器")
+            .popover(isPresented: $isEditorPickerPresented, arrowEdge: .bottom) {
+                KotoMenuPopoverSurface(minWidth: 180) {
+                    ForEach(model.availableExternalEditors) { item in
+                        KotoMenuPopoverRow(
+                            item.displayName,
+                            isSelected: item == editor
+                        ) {
+                            model.selectAndOpenExternalEditor(item)
+                            isEditorPickerPresented = false
                         }
                     }
                 }
-            } label: {
-                KotoIcon(.chevronDown, size: 11)
-                    .foregroundStyle(
-                        hasPath
-                            ? KotoDesignTokens.Colors.textSecondary
-                            : KotoDesignTokens.Colors.textTertiary.opacity(0.5)
-                    )
-                    .frame(width: 28, height: KotoProjectInfoLayoutPolicy.rowHeight)
-                    .contentShape(Rectangle())
+                .presentationBackground(.clear)
+                .presentationCompactAdaptation(.popover)
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .disabled(!hasPath)
-            .kotoPointerCursor(hasPath)
-            .help("切换默认外部编辑器")
         }
         .frame(height: KotoProjectInfoLayoutPolicy.rowHeight)
     }
@@ -289,9 +288,6 @@ struct KotoProjectInfoPopoverView: View {
 
         return VStack(alignment: .leading, spacing: 2) {
             branchWorktreeRow
-            if isBranchPanelExpanded {
-                branchWorktreeInlinePanel
-            }
 
             commitRow(canExpand: canCommitRowExpand)
             if isCommitFormExpanded && canCommitRowExpand {
@@ -323,77 +319,62 @@ struct KotoProjectInfoPopoverView: View {
                     ProgressView()
                         .controlSize(.mini)
                 } else {
-                    KotoIcon(isBranchPanelExpanded ? .chevronUp : .chevronDown, size: 11)
+                    KotoIcon(.chevronDown, size: 12)
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                 }
             }
         } action: {
-            withAnimation(.easeInOut(duration: 0.16)) {
-                isBranchPanelExpanded.toggle()
-            }
+            isBranchPopoverPresented.toggle()
+        }
+        .popover(isPresented: $isBranchPopoverPresented, arrowEdge: .bottom) {
+            branchWorktreePopover
+                .presentationBackground(.clear)
+                .presentationCompactAdaptation(.popover)
         }
     }
 
-    private var branchWorktreeInlinePanel: some View {
+    private var branchWorktreePopover: some View {
         let localBranches = (model.selectedProjectBranches?.branches ?? []).filter { !$0.isRemote }
         let worktrees = model.selectedProjectWorktrees
 
-        return VStack(alignment: .leading, spacing: 6) {
+        return KotoMenuPopoverSurface(minWidth: 240, maxWidth: 280) {
             if let branchesResult = model.selectedProjectBranches, branchesResult.isGitRepository {
                 if !localBranches.isEmpty {
-                    VStack(alignment: .leading, spacing: 1) {
-                        ForEach(localBranches.prefix(8), id: \.name) { branch in
-                            let isCurrent = branch.name == model.selectedSession?.branch
-                            Button {
-                                guard !isCurrent else { return }
-                                model.checkoutBranch(branch.name, createBranch: false)
-                                withAnimation(.easeInOut(duration: 0.16)) {
-                                    isBranchPanelExpanded = false
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(localBranches, id: \.name) { branch in
+                                let isCurrent = branch.name == model.selectedSession?.branch
+                                KotoMenuPopoverRow(
+                                    branch.name,
+                                    leadingIcon: .gitBranch,
+                                    isSelected: isCurrent
+                                ) {
+                                    guard !isCurrent else {
+                                        isBranchPopoverPresented = false
+                                        return
+                                    }
+                                    model.checkoutBranch(branch.name, createBranch: false)
+                                    isBranchPopoverPresented = false
                                 }
-                            } label: {
-                                HStack(spacing: 6) {
-                                    KotoIcon(isCurrent ? .check : .gitBranch, size: 11)
-                                        .foregroundStyle(
-                                            isCurrent
-                                                ? KotoDesignTokens.accentColor
-                                                : KotoDesignTokens.Colors.textTertiary
-                                        )
-                                        .frame(width: 12)
-                                    Text(branch.name)
-                                        .font(KotoDesignTokens.Typography.monoCaption)
-                                        .foregroundStyle(
-                                            isCurrent
-                                                ? KotoDesignTokens.Colors.textPrimary
-                                                : KotoDesignTokens.Colors.textSecondary
-                                        )
-                                        .lineLimit(1)
-                                    Spacer(minLength: 0)
-                                }
-                                .padding(.horizontal, 6)
-                                .frame(height: 24)
-                                .contentShape(Rectangle())
+                                .disabled(model.isActiveTargetReadOnly || model.isSwitchingBranch)
                             }
-                            .buttonStyle(FlatRowButtonStyle(isEnabled: !model.isActiveTargetReadOnly && !model.isSwitchingBranch))
-                            .disabled(model.isActiveTargetReadOnly || model.isSwitchingBranch)
-                            .kotoPointerCursor(!model.isActiveTargetReadOnly && !model.isSwitchingBranch && !isCurrent)
                         }
                     }
+                    .frame(maxHeight: 220)
+
+                    KotoMenuPopoverDivider()
                 }
 
                 HStack(spacing: 6) {
-                    TextField("新建分支名…", text: $newBranchName)
-                        .textFieldStyle(.plain)
-                        .font(KotoDesignTokens.Typography.monoCaption)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
-                        .background(
-                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
-                                .strokeBorder(KotoDesignTokens.Colors.borderSecondary, lineWidth: KotoDesignTokens.hairlineWidth)
-                        )
-                        .disabled(model.isActiveTargetReadOnly || model.isSwitchingBranch)
-                        .onSubmit {
+                    KotoTextField(
+                        "新建分支名…",
+                        text: $newBranchName,
+                        monospaced: true,
+                        onSubmit: {
                             createNewBranchIfValid()
                         }
+                    )
+                    .disabled(model.isActiveTargetReadOnly || model.isSwitchingBranch)
 
                     Button("新建") {
                         createNewBranchIfValid()
@@ -401,23 +382,25 @@ struct KotoProjectInfoPopoverView: View {
                     .buttonStyle(KotoCapsuleButtonStyle(variant: .accent, size: .sm))
                     .disabled(!canCreateNewBranch)
                 }
+                .padding(.horizontal, 4)
+                .padding(.vertical, 4)
             } else {
                 Text("当前目录不是 Git 仓库")
                     .font(KotoDesignTokens.Typography.rowMeta)
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
             }
 
             if !worktrees.isEmpty {
-                Rectangle()
-                    .fill(KotoDesignTokens.Colors.borderTertiary)
-                    .frame(height: KotoDesignTokens.hairlineWidth)
-                    .padding(.vertical, 2)
+                KotoMenuPopoverDivider()
 
                 Text("受管 Worktree")
                     .font(KotoDesignTokens.Typography.caption)
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 4)
+                    .padding(.bottom, 2)
 
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(worktrees, id: \.worktreeId) { wt in
@@ -429,7 +412,7 @@ struct KotoProjectInfoPopoverView: View {
                                 variant: isCurrent ? .fill : .outline
                             )
                             .foregroundStyle(isCurrent ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textTertiary)
-                            .frame(width: 12)
+                            .frame(width: 14)
 
                             Text(wt.branch)
                                 .font(KotoDesignTokens.Typography.monoCaption)
@@ -439,12 +422,12 @@ struct KotoProjectInfoPopoverView: View {
                             Spacer(minLength: 0)
 
                             if isCurrent {
-                                Text("当前")
-                                    .font(KotoDesignTokens.Typography.caption)
-                                    .foregroundStyle(KotoDesignTokens.accentColor)
+                                KotoIcon(.check, size: KotoDesignTokens.Icon.Size.sm)
+                                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                             } else {
                                 Button("切换") {
                                     model.openOrCreateSession(in: wt)
+                                    isBranchPopoverPresented = false
                                 }
                                 .buttonStyle(.plain)
                                 .font(KotoDesignTokens.Typography.caption)
@@ -452,31 +435,30 @@ struct KotoProjectInfoPopoverView: View {
                                 .kotoPointerCursor()
                             }
 
-                            Button {
+                            KotoIconButton(
+                                .trash,
+                                size: .xs,
+                                variant: .ghost,
+                                shape: .circle,
+                                accessibilityLabel: "回收受管 Worktree"
+                            ) {
                                 model.requestRemoveWorktree(wt.worktreeId, force: false)
-                            } label: {
-                                KotoIcon(.trash, size: 11)
-                                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                                    .frame(width: 18, height: 18)
                             }
-                            .buttonStyle(.plain)
                             .disabled(model.isActiveTargetReadOnly || model.isRemovingWorktree)
-                            .kotoPointerCursor(!(model.isActiveTargetReadOnly || model.isRemovingWorktree))
                             .help("回收受管 Worktree")
                         }
-                        .padding(.horizontal, 6)
-                        .frame(height: 24)
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
                     }
                 }
             }
 
             if let branchErr = model.branchSwitchErrorMessage {
                 inlineFeedbackText(branchErr, isError: true)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 4)
             }
         }
-        .padding(.leading, 18)
-        .padding(.trailing, 6)
-        .padding(.vertical, 6)
     }
 
     private var canCreateNewBranch: Bool {
@@ -490,9 +472,7 @@ struct KotoProjectInfoPopoverView: View {
         guard !name.isEmpty, !model.isActiveTargetReadOnly, !model.isSwitchingBranch else { return }
         model.checkoutBranch(name, createBranch: true)
         newBranchName = ""
-        withAnimation(.easeInOut(duration: 0.16)) {
-            isBranchPanelExpanded = false
-        }
+        isBranchPopoverPresented = false
     }
 
     private func commitRow(canExpand: Bool) -> some View {
