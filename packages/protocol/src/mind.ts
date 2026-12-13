@@ -419,6 +419,7 @@ export const mindProviderApiKeyStatusSchema = z.object({
 export type MindProviderApiKeyStatus = z.infer<typeof mindProviderApiKeyStatusSchema>;
 
 export const mindSettingsSchema = z.object({
+  displayName: nonEmptyString.optional(),
   model: z.string(),
   provider: z.string(),
   reasoningEffort: nonEmptyString.optional(),
@@ -455,6 +456,7 @@ export const mindSettingsGetResultSchema = z.object({
 export type MindSettingsGetResult = z.infer<typeof mindSettingsGetResultSchema>;
 
 export const mindSettingsUpdateParamsSchema = z.object({
+  displayName: z.string().optional(),
   model: nonEmptyString.optional(),
   provider: nonEmptyString.optional(),
   reasoningEffort: z.string().optional(),

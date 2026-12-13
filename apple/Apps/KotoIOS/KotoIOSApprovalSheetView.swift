@@ -13,8 +13,8 @@ private enum KotoIOSApprovalFilter: String, CaseIterable, Identifiable {
     var label: String {
         switch self {
         case .all: return "全部"
-        case .proposals: return "跨机派发"
-        case .runtimeRequests: return "会话权限"
+        case .proposals: return "派发请求"
+        case .runtimeRequests: return "权限与提问"
         }
     }
 }
@@ -102,7 +102,7 @@ struct KotoIOSApprovalSheetView: View {
                         } else {
                             if (selectedFilter == .all || selectedFilter == .proposals), hasProposals {
                                 VStack(alignment: .leading, spacing: 10) {
-                                    Text("跨机派发审批 · Dispatch Proposals (\(orderedProposals.count))")
+                                    Text("\(model.assistantDisplayName)派发请求 (\(orderedProposals.count))")
                                         .font(KotoDesignTokens.Typography.sectionLabel)
                                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
 
@@ -134,7 +134,7 @@ struct KotoIOSApprovalSheetView: View {
                             if (selectedFilter == .all || selectedFilter == .runtimeRequests), hasRuntimeItems {
                                 VStack(alignment: .leading, spacing: 10) {
                                     HStack(spacing: 6) {
-                                        Text("会话内权限审批 · Runtime Requests (\(max(model.store.pendingRuntimeRequestCount, orderedRuntimeRequests.count)))")
+                                        Text("权限请求与补充提问 (\(max(model.store.pendingRuntimeRequestCount, orderedRuntimeRequests.count)))")
                                             .font(KotoDesignTokens.Typography.sectionLabel)
                                             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                                         if model.isHydratingApprovals {
@@ -263,7 +263,7 @@ struct KotoIOSApprovalSheetView: View {
             if isWakingInParallel {
                 ProgressView()
                     .controlSize(.mini)
-                Text("已通过 1-RTT 优先拉取快照 · 正在后台并行追平 Hub 实时连接…")
+                Text("已获取最新审批快照 · 正在后台恢复实时连接…")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
             } else {
@@ -302,7 +302,7 @@ struct KotoIOSApprovalSheetView: View {
                     HStack(spacing: 8) {
                         ProgressView()
                             .controlSize(.small)
-                        Text("正在 1-RTT 获取最新审批快照…")
+                        Text("正在获取最新审批快照…")
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                     }
@@ -331,7 +331,7 @@ struct KotoIOSApprovalSheetView: View {
             } else if !snapshot.machineOnline {
                 HStack(spacing: 8) {
                     KotoIcon(.monitorX, size: KotoDesignTokens.Icon.Size.sm, color: KotoDesignTokens.Colors.statusAttention)
-                    Text("目标 Machine「\(snapshot.machineName ?? snapshot.machineId)」当前离线，已禁用批准操作。")
+                    Text("目标设备「\(snapshot.machineName ?? snapshot.machineId)」当前离线，已禁用批准操作。")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                 }
@@ -350,7 +350,7 @@ struct KotoIOSApprovalSheetView: View {
         case .failed(_, let message):
             HStack(spacing: 8) {
                 KotoIcon(.triangleAlert, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.Colors.statusAttention)
-                Text("1-RTT 快照拉取失败（正在通过 Hub 实时连接追平）：\(message)")
+                Text("审批快照拉取失败（正在通过 Hub 实时连接恢复）：\(message)")
                     .font(.system(size: 12))
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
             }
@@ -378,7 +378,7 @@ struct KotoIOSApprovalSheetView: View {
                     Text(info.title)
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                    Text("\(snapshot.projectName ?? snapshot.projectId ?? "Project") · \(snapshot.machineName ?? snapshot.machineId)")
+                    Text("\(snapshot.projectName ?? snapshot.projectId ?? "项目") · \(snapshot.machineName ?? snapshot.machineId)")
                         .font(.system(size: 11.5))
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                 }
@@ -407,7 +407,7 @@ struct KotoIOSApprovalSheetView: View {
                 } label: {
                     HStack(spacing: 5) {
                         KotoIcon(.squareArrowUpRight, size: KotoDesignTokens.Icon.Size.xs)
-                        Text("查看关联 Coding Session")
+                        Text("查看关联会话")
                     }
                     .font(.system(size: 12.5, weight: .medium))
                 }
@@ -534,7 +534,7 @@ struct KotoIOSApprovalSheetView: View {
             Text("当前无待审批事项")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-            Text("当 Mind 发起跨机派发（Dispatch Proposal）或远程 Harness 请求工具权限（Runtime Request）时，审批球将实时高亮并在此汇聚。")
+            Text("当\(model.assistantDisplayName)发起跨设备派发请求，或远程智能体请求工具权限与补充提问时，审批球将实时高亮并在此汇聚。")
                 .font(KotoDesignTokens.Typography.bodyCompact)
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                 .multilineTextAlignment(.center)
@@ -626,9 +626,9 @@ struct KotoIOSApprovalSheetView: View {
         case .resolved:
             return (.circleCheck, .fill, "该会话权限请求已在另一台设备处理", KotoDesignTokens.Colors.statusOnline)
         case .expired:
-            return (.clockAlert, .outline, "该审批已过期（15 分钟 TTL）", KotoDesignTokens.Colors.statusAttention)
+            return (.clockAlert, .outline, "该审批已超过 15 分钟有效期", KotoDesignTokens.Colors.statusAttention)
         case .cancelled:
-            return (.circleSlash, .fill, "该审批已作废（Panic Stop / 会话取消）", KotoDesignTokens.Colors.statusDanger)
+            return (.circleSlash, .fill, "该审批已作废（紧急停止或会话取消）", KotoDesignTokens.Colors.statusDanger)
         case .pending, .unknown:
             return (.info, .outline, "审批状态已更新", KotoDesignTokens.accentColor)
         }

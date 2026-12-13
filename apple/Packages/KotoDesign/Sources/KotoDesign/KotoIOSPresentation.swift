@@ -15,19 +15,27 @@ public enum KotoIOSTab: String, CaseIterable, Identifiable, Sendable {
 
     /// Compact label inside the floating bottom 3-tab Liquid Glass capsule.
     public var tabTitle: String {
+        tabTitle(assistantDisplayName: KotoStore.defaultAssistantDisplayName)
+    }
+
+    public func tabTitle(assistantDisplayName: String) -> String {
         switch self {
-        case .mind: return "Mind"
-        case .task: return "Task"
+        case .mind: return assistantDisplayName
+        case .task: return "任务"
         case .sessions: return "会话"
         }
     }
 
     /// Left-aligned top Liquid Glass header capsule title.
     public var headerTitle: String {
+        headerTitle(assistantDisplayName: KotoStore.defaultAssistantDisplayName)
+    }
+
+    public func headerTitle(assistantDisplayName: String) -> String {
         switch self {
-        case .mind: return "Mind"
-        case .task: return "Task 看板"
-        case .sessions: return "多机实时监看"
+        case .mind: return assistantDisplayName
+        case .task: return "任务看板"
+        case .sessions: return "会话"
         }
     }
 
@@ -216,7 +224,7 @@ public struct KotoIOSApprovalOrbPresentation: Sendable, Equatable {
             self.accessibilityLabel = "审批中心，当前无待审批事项"
         } else {
             self.badgeText = total > 99 ? "99+" : "\(total)"
-            self.accessibilityLabel = "审批中心，共 \(total) 项待审批（\(proposals) 项跨机派发，\(requests) 项会话权限）"
+            self.accessibilityLabel = "审批中心，共 \(total) 项待审批（\(proposals) 项派发请求，\(requests) 项权限与提问）"
         }
     }
 }
@@ -526,10 +534,10 @@ public struct KotoIOSSessionsListPresentation: Sendable, Equatable {
         }
 
         if session.pendingRuntimeRequestCount > 0 {
-            return "等待审批（\(session.pendingRuntimeRequestCount) 项 Runtime Request）"
+            return "等待审批（\(session.pendingRuntimeRequestCount) 项）"
         }
         if session.status == .running {
-            return "Harness 正在执行当前回合…"
+            return "智能体正在执行当前回合…"
         }
         if session.status == .interrupted {
             return "回合已中断"
@@ -733,9 +741,9 @@ public struct KotoIOSApprovalStackPresentation: Sendable, Equatable {
             return KotoIOSRuntimeRequestItem(
                 request: req,
                 sessionTitle: session?.title ?? req.sessionId,
-                projectName: project?.name ?? session?.projectId ?? "Project",
+                projectName: project?.name ?? session?.projectId ?? "项目",
                 machineId: session?.machineId,
-                machineName: machine?.name ?? session?.machineId ?? "Machine",
+                machineName: machine?.name ?? session?.machineId ?? "设备",
                 harnessId: session?.harnessId,
                 isTargetMachineOnline: online,
                 isActionable: online

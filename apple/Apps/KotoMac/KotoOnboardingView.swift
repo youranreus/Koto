@@ -125,7 +125,7 @@ struct KotoOnboardingView: View {
                 KotoPlainRefreshIconButton(
                     isRefreshing: model.isRefreshingAllHarnesses,
                     isDisabled: model.store.isLocalMachineReadOnly || model.isRefreshingAllHarnesses,
-                    helpText: "刷新全部智能体提供商"
+                    helpText: "刷新全部智能体"
                 ) {
                     model.refreshAllHarnesses(autoEnableReady: true)
                 }
@@ -207,7 +207,7 @@ struct KotoOnboardingView: View {
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                 .kotoPointerCursor()
             } else {
-                Button("启用本机 Machine") {
+                Button("启用本机后台服务") {
                     model.setLocalMachineEnabled(true)
                 }
                 .buttonStyle(.bordered)
@@ -227,38 +227,38 @@ struct KotoOnboardingView: View {
     private var onboardingLocalMachineTitle: String {
         switch model.localMachineSnapshot.state {
         case .appManagedRunning:
-            return "本机 Machine 已就绪（KotoMac 后台常驻）"
+            return "本机后台服务已就绪"
         case .externalCLI:
-            return "本机 Machine 已就绪（复用外部 CLI 实例）"
+            return "本机后台服务已就绪（复用外部 CLI）"
         case .appManagedStarting:
-            return "正在启动本机 Machine 后台服务…"
+            return "正在启动本机后台服务…"
         case .requiresApproval:
             return "需要在系统设置中允许 Koto 后台运行"
         case .needsMoveToApplications:
-            return "请将 KotoMac.app 移入「应用程序」文件夹"
+            return "请将 Koto 移入「应用程序」文件夹"
         case .disabled:
-            return "纯远程 Client 模式（本机 Machine 已关闭）"
+            return "仅远程模式（本机后台服务已关闭）"
         case .unavailableInDevelopmentBuild:
-            return "本地开发构建模式（连接外部 koto-machine）"
+            return "本地开发构建模式"
         case .draining:
-            return "正在优雅排空本机 Machine…"
+            return "正在安全停止本机后台服务…"
         case .error:
-            return "本机 Machine 启动异常"
+            return "本机后台服务启动异常"
         }
     }
 
     private var onboardingLocalMachineSubtitle: String {
         switch model.localMachineSnapshot.state {
         case .appManagedRunning, .externalCLI:
-            return "退出 KotoMac 后仍在后台保持在线，不中断 iOS、Mind 与活跃会话。"
+            return "退出 Koto 后仍在后台保持在线，不中断 iOS、\(model.assistantDisplayName)与活跃会话。"
         case .disabled:
-            return "仅连接自建 Hub 上的远端 Machine，随时可在「设置 → 通用」重新开启。"
+            return "仅连接自建 Hub 上的远程设备，随时可在「设置 → 通用」重新开启。"
         case .needsMoveToApplications(let path):
-            return "当前位置：\(path)。移入 /Applications 后即可启用 SMAppService 后台常驻。"
+            return "当前位置：\(path)。移入「应用程序」后即可启用后台常驻。"
         case .error(let msg):
             return msg
         default:
-            return "本地优先启动，无需先部署 Hub 即可直接使用本机 Coding Session。"
+            return "本地优先启动，无需先部署 Hub 即可直接使用本机工作台。"
         }
     }
 
@@ -353,10 +353,10 @@ struct KotoOnboardingView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("添加项目（可选）")
+                    Text("添加项目文件夹（可选）")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                    Text("可一次选择 1 个或多个目录，后续也可在「设置 → 项目」中管理。")
+                    Text("可一次选择 1 个或多个文件夹，后续也可在「设置 → 项目」中管理。")
                         .font(.system(size: 11.5))
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                 }
@@ -368,7 +368,7 @@ struct KotoOnboardingView: View {
                 } label: {
                     HStack(spacing: 5) {
                         KotoIcon(.folderPlus, size: KotoDesignTokens.Icon.Size.xs)
-                        Text("选择目录…")
+                        Text("添加项目文件夹…")
                             .font(.system(size: 12, weight: .medium))
                     }
                     .foregroundStyle(Color.white)
@@ -396,7 +396,7 @@ struct KotoOnboardingView: View {
                     Text("暂未添加任何项目")
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                    Text("可点击上方「选择目录…」，或直接开始使用 Koto。")
+                    Text("可点击上方「添加项目文件夹…」，或直接开始使用 Koto。")
                         .font(.system(size: 11.5))
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                 }
@@ -540,7 +540,7 @@ struct KotoOnboardingView: View {
             .help(
                 model.canCompleteOnboarding
                     ? "完成配置并进入 Koto 工作台"
-                    : "至少需要 1 个已启用且就绪的智能体提供商"
+                    : "至少需要 1 个已启用且就绪的智能体"
             )
         }
     }

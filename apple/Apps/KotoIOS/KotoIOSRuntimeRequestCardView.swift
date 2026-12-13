@@ -62,7 +62,7 @@ struct KotoIOSRuntimeRequestCardView: View {
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(request.kind == .elicitation ? "Runtime Request · 结构化追问" : "Runtime Request · 权限审批")
+                    Text(request.kind == .elicitation ? "补充提问" : "权限请求")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
                 }
@@ -90,7 +90,7 @@ struct KotoIOSRuntimeRequestCardView: View {
             if isReadOnly {
                 HStack(spacing: 6) {
                     KotoIcon(.wifiOff, size: KotoDesignTokens.Icon.Size.xs)
-                    Text(!isHubConnected ? "Hub 离线，暂不可批复该请求" : "所属 Machine 离线，暂不可批复该请求")
+                    Text(!isHubConnected ? "Hub 离线，暂不可处理该请求" : "所属设备离线，暂不可处理该请求")
                         .font(.system(size: 11.5, weight: .medium))
                 }
                 .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
@@ -203,7 +203,7 @@ struct KotoIOSRuntimeRequestCardView: View {
                         nil
                     )
                 } label: {
-                    Text("批准本次")
+                    Text("允许本次")
                         .font(.system(size: 12.5, weight: .semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)

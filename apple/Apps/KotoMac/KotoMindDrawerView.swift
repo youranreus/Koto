@@ -59,7 +59,7 @@ struct KotoMindDrawerView: View {
                 .foregroundStyle(KotoDesignTokens.accentColor)
 
             VStack(alignment: .leading, spacing: 1) {
-                Text("Mind 控制台")
+                Text("\(model.assistantDisplayName)设置与状态")
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                 Text("Hub · \(anchor.hubStatusLabel)")
@@ -79,7 +79,7 @@ struct KotoMindDrawerView: View {
             .buttonStyle(.plain)
             .disabled(!model.store.isHubConnected)
             .kotoPointerCursor(model.store.isHubConnected)
-            .help("刷新 Mind 状态、配置与看板")
+            .help("刷新状态、设置与任务看板")
 
             Button {
                 withAnimation(.easeInOut(duration: 0.18)) {
@@ -209,7 +209,7 @@ struct KotoMindDrawerView: View {
                 )
                 .foregroundStyle(isGlobalLocked ? KotoDesignTokens.Colors.statusDanger : KotoDesignTokens.Colors.textTertiary)
 
-                Text("紧急熔断（Panic Stop）")
+                Text("紧急停止")
                     .font(KotoDesignTokens.Typography.sectionLabel)
                     .foregroundStyle(isGlobalLocked ? KotoDesignTokens.Colors.statusDanger : KotoDesignTokens.Colors.textTertiary)
 
@@ -234,14 +234,14 @@ struct KotoMindDrawerView: View {
 
             if isGlobalLocked {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("全局 Panic Stop 已激活：所有 Machine 的 Mind 派发已降级锁定为 read-only，待批 Dispatch Proposal 已作废，Mind 发起的活跃会话已广播中断。")
+                    Text("全局紧急停止已激活：所有设备的\(model.assistantDisplayName)派发已降级锁定为只读，待审批派发请求已作废，\(model.assistantDisplayName)发起的活跃会话已中断。")
                         .font(.system(size: 11))
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
 
                     if let reason = model.store.globalPanic?.reason ?? model.store.hubState?.panicReason,
                        !reason.isEmpty {
-                        Text("熔断原因：\(reason)")
+                        Text("原因：\(reason)")
                             .font(.system(size: 10.5, design: .monospaced))
                             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                     }
@@ -251,7 +251,7 @@ struct KotoMindDrawerView: View {
                             .padding(.vertical, 2)
 
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("确认环境已核查安全并解除全局锁定？（如单台 Machine 存在独立本机熔断锁，仍需在对应 Machine 单独解除）")
+                            Text("确认环境安全并解除全局锁定？（如单台设备存在独立本机锁定，仍需在对应设备单独解除）")
                                 .font(.system(size: 11))
                                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -288,7 +288,7 @@ struct KotoMindDrawerView: View {
                         } label: {
                             HStack(spacing: 5) {
                                 KotoIcon(.lockOpen, size: KotoDesignTokens.Icon.Size.xs)
-                                Text("解除全局熔断锁定…")
+                                Text("解除全局锁定…")
                                     .font(.system(size: 11.5, weight: .semibold))
                             }
                             .foregroundStyle(isHubConnected ? KotoDesignTokens.Colors.statusDanger : KotoDesignTokens.Colors.textTertiary)
@@ -319,18 +319,18 @@ struct KotoMindDrawerView: View {
                 )
             } else if model.isConfirmingGlobalPanicTrigger {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("确认触发全局 Panic Stop？将立即把全部在线 Machine 锁定为 read-only、作废全部待批 Dispatch Proposal，并中断所有 Mind 发起的活跃 Coding Session。")
+                    Text("确认触发全局紧急停止？将立即把全部在线设备锁定为只读、作废全部待审批派发请求，并中断所有\(model.assistantDisplayName)发起的活跃会话。")
                         .font(.system(size: 11))
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    TextField("熔断原因（可选，记入双侧审计日志）", text: $model.globalPanicReasonDraft)
+                    TextField("停止原因（可选，记入审计日志）", text: $model.globalPanicReasonDraft)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 11.5))
                         .disabled(isBusy)
 
                     HStack(spacing: 8) {
-                        Button(isBusy ? "熔断中…" : "确认全局 Panic Stop") {
+                        Button(isBusy ? "执行中…" : "确认全局紧急停止") {
                             model.triggerGlobalPanicStop()
                         }
                         .buttonStyle(.plain)
@@ -366,7 +366,7 @@ struct KotoMindDrawerView: View {
                 )
             } else {
                 HStack(spacing: 8) {
-                    Text("一键锁回全部跨机派发并中断 Mind 活跃会话")
+                    Text("一键暂停全部跨设备派发并中断\(model.assistantDisplayName)活跃会话")
                         .font(.system(size: 11))
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                         .lineLimit(2)
@@ -379,7 +379,7 @@ struct KotoMindDrawerView: View {
                     } label: {
                         HStack(spacing: 4) {
                             KotoIcon(.octagonAlert, size: KotoDesignTokens.Icon.Size.xs)
-                            Text("全局 Panic Stop")
+                            Text("全局紧急停止")
                                 .font(.system(size: 11, weight: .semibold))
                         }
                         .foregroundStyle(isHubConnected ? KotoDesignTokens.Colors.statusDanger : KotoDesignTokens.Colors.textTertiary)
@@ -397,7 +397,7 @@ struct KotoMindDrawerView: View {
                     .buttonStyle(.plain)
                     .disabled(!isHubConnected || isBusy)
                     .kotoPointerCursor(isHubConnected && !isBusy)
-                    .help(isHubConnected ? "触发全局紧急熔断（需二次确认）" : "Hub 未连接，无法触发全局熔断；本机单机熔断可前往「Machine 态势」页操作")
+                    .help(isHubConnected ? "触发全局紧急停止（需二次确认）" : "Hub 未连接，无法触发全局紧急停止；本机单机紧急停止可前往「设备状态」页操作")
                 }
             }
         }
@@ -411,7 +411,7 @@ struct KotoMindDrawerView: View {
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("待审批 Dispatch Proposal（\(pending.count)）")
+                Text("待审批派发（\(pending.count)）")
                     .font(KotoDesignTokens.Typography.sectionLabel)
                     .foregroundStyle(
                         pending.isEmpty
@@ -430,12 +430,12 @@ struct KotoMindDrawerView: View {
                     }
                     .buttonStyle(.plain)
                     .kotoPointerCursor()
-                    .help("刷新待审批提案列表")
+                    .help("刷新待审批派发列表")
                 }
             }
 
             if pending.isEmpty {
-                Text("当前无待审批的跨机派发请求。")
+                Text("当前无待审批的跨设备派发请求。")
                     .font(KotoDesignTokens.Typography.rowMeta)
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
             } else {
@@ -538,7 +538,7 @@ struct KotoMindDrawerView: View {
                 Button {
                     model.jumpToDispatchProposalInMind(proposal)
                 } label: {
-                    Text("在对话中审阅")
+                    Text("在会话中审阅")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(KotoDesignTokens.accentColor)
                         .padding(.horizontal, 8)
@@ -571,7 +571,7 @@ struct KotoMindDrawerView: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(KotoDesignTokens.Colors.statusOffline)
                 } else if isLocked {
-                    Text("已熔断")
+                    Text("已紧急停止")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
                 }
@@ -594,7 +594,7 @@ struct KotoMindDrawerView: View {
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Mind 内核运行态")
+                Text("\(model.assistantDisplayName)服务状态")
                     .font(KotoDesignTokens.Typography.sectionLabel)
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                 Spacer(minLength: 0)
@@ -645,7 +645,7 @@ struct KotoMindDrawerView: View {
     private var mindSessionsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Mind Sessions（\(model.store.mindSessions.count)）")
+                Text("会话（\(model.store.mindSessions.count)）")
                     .font(KotoDesignTokens.Typography.sectionLabel)
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                 Spacer(minLength: 0)
@@ -665,7 +665,7 @@ struct KotoMindDrawerView: View {
             }
 
             if model.store.mindSessions.isEmpty {
-                Text("尚未创建 Mind Session。")
+                Text("还没有会话。")
                     .font(KotoDesignTokens.Typography.rowMeta)
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
             } else {
@@ -676,7 +676,7 @@ struct KotoMindDrawerView: View {
 
                         HStack(spacing: 6) {
                             if isRenaming {
-                                TextField("重命名 Mind Session", text: $model.mindRenameDraftTitle)
+                                TextField("重命名会话", text: $model.mindRenameDraftTitle)
                                     .textFieldStyle(.roundedBorder)
                                     .font(.system(size: 11.5))
                                     .onSubmit {
@@ -702,7 +702,7 @@ struct KotoMindDrawerView: View {
                                                         : KotoDesignTokens.Colors.textTertiary.opacity(0.45))
                                             )
                                             .frame(width: 6, height: 6)
-                                        Text(session.title.isEmpty ? "未命名 Mind Session" : session.title)
+                                        Text(session.title.isEmpty ? "未命名会话" : session.title)
                                             .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
                                             .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                                             .lineLimit(1)
@@ -757,7 +757,7 @@ struct KotoMindDrawerView: View {
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("用户可配层设置（/data/hermes/）")
+                Text("\(model.assistantDisplayName)设置")
                     .font(KotoDesignTokens.Typography.sectionLabel)
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                 Spacer(minLength: 0)
@@ -768,13 +768,24 @@ struct KotoMindDrawerView: View {
             }
 
             if !model.store.isHubConnected && settings == nil {
-                Text("连接 Hub 后可查看与修改 Mind 模型、API Key 与 SOUL.md。")
+                Text("连接 Hub 后可修改\(model.assistantDisplayName)名称、模型、API Key 与人格设置。")
                     .font(KotoDesignTokens.Typography.rowMeta)
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
             } else {
+                // Assistant Display Name
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("助理名称")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                    TextField("默认「助理」，留空恢复默认", text: $model.mindSettingsDisplayNameDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12))
+                        .disabled(!canEdit)
+                }
+
                 // Provider
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Provider")
+                    Text("模型服务商")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     HStack(spacing: 6) {
@@ -802,7 +813,7 @@ struct KotoMindDrawerView: View {
 
                 // Model
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("模型（Model）")
+                    Text("模型")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     TextField("例如：claude-sonnet-4-6 / gpt-5.4", text: $model.mindSettingsModelDraft)
@@ -813,7 +824,7 @@ struct KotoMindDrawerView: View {
 
                 // Reasoning Effort
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("推理深度（Reasoning Effort）")
+                    Text("思考深度")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     Picker("", selection: $model.mindSettingsEffortDraft) {
@@ -870,7 +881,7 @@ struct KotoMindDrawerView: View {
 
                 // SOUL.md editor
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("SOUL.md（Mind 人格与长期原则）")
+                    Text("人格与长期原则")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     TextEditor(text: $model.mindSettingsSoulDraft)
@@ -929,12 +940,12 @@ struct KotoMindDrawerView: View {
             HStack(spacing: 5) {
                 KotoIcon(.shieldLock, size: KotoDesignTokens.Icon.Size.xs)
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                Text("托管安全基线（只读 · HERMES_MANAGED_DIR）")
+                Text("安全基线（只读）")
                     .font(KotoDesignTokens.Typography.sectionLabel)
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
             }
 
-            Text("外部 IM 通道与非回环端口已由 Hub 托管层强制封锁，单一主 Profile「\(settings.managedProfile)」仅经 Hub 内部套接字对外服务。")
+            Text("外部消息通道与非本机端口已由 Hub 强制关闭，仅在 Hub 内部安全运行。")
                 .font(.system(size: 11))
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -960,7 +971,7 @@ struct KotoMindDrawerView: View {
         return ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("已接入 Machine（\(items.count)）")
+                    Text("已连接设备（\(items.count)）")
                         .font(KotoDesignTokens.Typography.sectionLabel)
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                     Spacer(minLength: 0)
@@ -974,7 +985,7 @@ struct KotoMindDrawerView: View {
                 }
 
                 if items.isEmpty {
-                    Text("当前尚未检测到已接入的 Machine。")
+                    Text("当前尚未检测到已连接的设备。")
                         .font(KotoDesignTokens.Typography.rowMeta)
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                         .padding(.vertical, 16)
@@ -1022,7 +1033,7 @@ struct KotoMindDrawerView: View {
                                 )
                         }
                         if item.isPanicLocked {
-                            Text("熔断锁定")
+                            Text("已紧急停止")
                                 .font(.system(size: 9.5, weight: .bold))
                                 .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
                                 .padding(.horizontal, 5)
@@ -1065,8 +1076,8 @@ struct KotoMindDrawerView: View {
                         )
                 }
                 HStack(spacing: 10) {
-                    Text("人工上限：\(item.maxRuntimeModeLabel)")
-                    Text("Mind 上限：\(item.effectiveMindMaxRuntimeModeLabel)")
+                    Text("手动上限：\(item.maxRuntimeModeLabel)")
+                    Text("\(model.assistantDisplayName)上限：\(item.effectiveMindMaxRuntimeModeLabel)")
                 }
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
             }
@@ -1078,7 +1089,7 @@ struct KotoMindDrawerView: View {
                 HStack(spacing: 6) {
                     KotoIcon(.shieldLock, size: 11, variant: .fill)
                         .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
-                    Text("受全局熔断锁定（请在概览解除全局熔断）")
+                    Text("受全局紧急停止锁定（请在概览解除锁定）")
                         .font(.system(size: 10.5))
                         .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1098,15 +1109,15 @@ struct KotoMindDrawerView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(
                         isMachineIndividuallyLocked
-                            ? "确认解除「\(item.name)」的单机 Panic Stop 锁定？（恢复至上限内配置策略）"
-                            : "确认对「\(item.name)」触发单机 Panic Stop？（锁回 read-only、作废该机待批提案并中断其 Mind 活跃会话）"
+                            ? "确认解除「\(item.name)」的单机紧急停止锁定？（恢复至上限内配置策略）"
+                            : "确认对「\(item.name)」触发单机紧急停止？（锁回只读、作废该设备待审批派发请求并中断\(model.assistantDisplayName)活跃会话）"
                     )
                     .font(.system(size: 10.5))
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
 
                     HStack(spacing: 8) {
-                        Button(isPanicBusy ? "处理中…" : (isMachineIndividuallyLocked ? "确认解除单机锁定" : "确认单机熔断")) {
+                        Button(isPanicBusy ? "处理中…" : (isMachineIndividuallyLocked ? "确认解除锁定" : "确认单机紧急停止")) {
                             if isMachineIndividuallyLocked {
                                 model.clearMachinePanicStop(machineId: item.machineId)
                             } else {
@@ -1164,7 +1175,7 @@ struct KotoMindDrawerView: View {
                 Spacer(minLength: 0)
 
                 if !isGlobalPanicActive && !isConfirmingPanic {
-                    Button(isMachineIndividuallyLocked ? "解除熔断" : "单机熔断") {
+                    Button(isMachineIndividuallyLocked ? "解除锁定" : "单机紧急停止") {
                         model.confirmingPanicMachineId = item.machineId
                         model.panicActionErrorMessage = nil
                     }
@@ -1179,8 +1190,8 @@ struct KotoMindDrawerView: View {
                     .kotoPointerCursor(canToggleMachinePanic)
                     .help(
                         item.isLocal
-                            ? "经本机回环触发/解除本机 Panic Stop"
-                            : "经 Hub 触发/解除该远端 Machine Panic Stop"
+                            ? "触发或解除本机紧急停止"
+                            : "经 Hub 触发或解除该远程设备紧急停止"
                     )
                 }
 

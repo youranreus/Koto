@@ -281,11 +281,11 @@ public struct KotoComposerGateState: Sendable, Equatable {
         case .connected:
             offlineNotice = nil
         case .connecting:
-            offlineNotice = "正在连接本机 koto-machine，草稿已保留…"
+            offlineNotice = "正在连接本机后台服务，草稿已保留…"
         case .reconnecting:
-            offlineNotice = "本机 koto-machine 已离线，正在自动重连（只读浏览缓存，草稿已保留）"
+            offlineNotice = "本机后台服务已离线，正在自动重连（只读浏览缓存，草稿已保留）"
         case .disconnected:
-            offlineNotice = "本机 koto-machine 未运行，当前为只读缓存浏览（草稿已保留）"
+            offlineNotice = "本机后台服务未运行，当前为只读缓存浏览（草稿已保留）"
         case .incompatible(let err):
             offlineNotice = "协议版本不兼容：\(err.message)"
         }
@@ -298,7 +298,7 @@ public struct KotoComposerGateState: Sendable, Equatable {
             willSteerActiveTurn = isRunningTurn && supportsSteerTurn
             willQueueNextTurn = isRunningTurn && !supportsSteerTurn
             if isReadOnly {
-                placeholder = "本机 Machine 离线，输入内容将作为草稿保留…"
+                placeholder = "本机后台服务离线，输入内容将作为草稿保留…"
             } else if willSteerActiveTurn {
                 placeholder = "回合执行中，输入消息将原地纠偏当前回合…"
             } else if willQueueNextTurn {
@@ -312,9 +312,9 @@ public struct KotoComposerGateState: Sendable, Equatable {
             willQueueNextTurn = false
             willSteerActiveTurn = false
             if projectId == nil {
-                placeholder = "请先添加并选择 Project…"
+                placeholder = "请先添加并选择项目…"
             } else {
-                placeholder = isReadOnly ? "本机 Machine 离线，首轮草稿将保留…" : "输入首条指令，Enter 发送…"
+                placeholder = isReadOnly ? "本机后台服务离线，首轮草稿将保留…" : "输入首条指令，Enter 发送…"
             }
         }
 
@@ -381,7 +381,7 @@ public struct KotoComposerGateState: Sendable, Equatable {
         let hasPayload = !trimmed.isEmpty || pendingAttachmentCount > 0
         let machineLabel = targetMachineName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
             ? targetMachineName!
-            : "远端 Machine"
+            : "远程设备"
 
         let isReadOnly: Bool
         let offlineNotice: String?
@@ -389,21 +389,21 @@ public struct KotoComposerGateState: Sendable, Equatable {
             isReadOnly = true
             switch hubConnectionState {
             case .connecting:
-                offlineNotice = "正在连接 Hub，远端会话当前为只读浏览（草稿已保留）…"
+                offlineNotice = "正在连接 Hub，远程会话当前为只读浏览（草稿已保留）…"
             case .reconnecting:
-                offlineNotice = "Hub 连接已断开，正在自动重连（只读浏览历史转录，草稿已保留）"
+                offlineNotice = "Hub 连接已断开，正在自动重连（只读浏览历史记录，草稿已保留）"
             case .unauthorized(let err):
                 offlineNotice = "Hub 凭证已失效（\(err.message)），请前往设置重新配对"
             case .incompatible(let err):
                 offlineNotice = "Hub 协议版本不兼容：\(err.message)"
             case .unconfigured, .disconnected:
-                offlineNotice = "Hub 未连接，远端会话当前为只读浏览（草稿已保留）"
+                offlineNotice = "Hub 未连接，远程会话当前为只读浏览（草稿已保留）"
             case .connected:
                 offlineNotice = nil
             }
         } else if targetMachineStatus == .offline {
             isReadOnly = true
-            offlineNotice = "远端 Machine「\(machineLabel)」已离线，当前为只读浏览历史转录与 Diff 摘要（草稿已保留）"
+            offlineNotice = "远程设备「\(machineLabel)」已离线，当前为只读浏览历史记录与变更摘要（草稿已保留）"
         } else {
             isReadOnly = false
             offlineNotice = nil
@@ -417,7 +417,7 @@ public struct KotoComposerGateState: Sendable, Equatable {
             willSteerActiveTurn = isRunningTurn && supportsSteerTurn
             willQueueNextTurn = isRunningTurn && !supportsSteerTurn
             if isReadOnly {
-                placeholder = "远端 Machine「\(machineLabel)」离线，输入内容将作为草稿保留…"
+                placeholder = "远程设备「\(machineLabel)」离线，输入内容将作为草稿保留…"
             } else if willSteerActiveTurn {
                 placeholder = "回合执行中，输入消息将原地纠偏当前回合…"
             } else if willQueueNextTurn {
@@ -431,9 +431,9 @@ public struct KotoComposerGateState: Sendable, Equatable {
             willQueueNextTurn = false
             willSteerActiveTurn = false
             if projectId == nil {
-                placeholder = "请先添加并选择 Project…"
+                placeholder = "请先添加并选择项目…"
             } else if isReadOnly {
-                placeholder = "远端 Machine「\(machineLabel)」离线，首轮草稿将保留…"
+                placeholder = "远程设备「\(machineLabel)」离线，首轮草稿将保留…"
             } else {
                 placeholder = "在「\(machineLabel)」输入首条指令，Enter 发送…"
             }
@@ -516,7 +516,7 @@ public enum KotoDraftProjectGrouper: Sendable {
                 status = isHubConnected ? (machine?.status ?? .offline) : .offline
             }
             let isWritable = isLocal ? isLocalConnected : (isHubConnected && status != .offline)
-            let name = machine?.name ?? (isLocal ? "本机 Machine" : machineId)
+            let name = machine?.name ?? (isLocal ? "本机" : machineId)
             let sortedProjects = items.sorted { lhs, rhs in
                 if lhs.name != rhs.name {
                     return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending

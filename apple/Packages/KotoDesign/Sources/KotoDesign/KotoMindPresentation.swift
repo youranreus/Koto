@@ -63,7 +63,8 @@ public struct KotoMindAnchorPresentation: Sendable, Equatable {
         machines: [KotoMachineState],
         onlineMachineCount: Int,
         tasks: [KotoKanbanTask],
-        pendingDispatchProposalCount: Int = 0
+        pendingDispatchProposalCount: Int = 0,
+        assistantDisplayName: String = KotoStore.defaultAssistantDisplayName
     ) -> KotoMindAnchorPresentation {
         let hubSummary = KotoHubConnectionPresentation.summary(for: hubConnectionState)
         let reviewCount = tasks.filter { $0.status == .review }.count
@@ -82,10 +83,10 @@ public struct KotoMindAnchorPresentation: Sendable, Equatable {
             if !machines.isEmpty {
                 subtitle = "\(onlineMachineCount)/\(machines.count) 台在线"
             } else {
-                subtitle = "跨机个人大脑就绪"
+                subtitle = "\(assistantDisplayName)已就绪"
             }
         } else if !isHubConfigured {
-            subtitle = "配对自建 Hub 启用跨机大脑"
+            subtitle = "配对 Hub 以启用\(assistantDisplayName)"
         } else {
             switch hubConnectionState {
             case .connecting:
@@ -99,7 +100,7 @@ public struct KotoMindAnchorPresentation: Sendable, Equatable {
             case .disconnected, .unconfigured:
                 subtitle = "Hub 离线 · 只读缓存"
             case .connected:
-                subtitle = "跨机个人大脑就绪"
+                subtitle = "\(assistantDisplayName)已就绪"
             }
         }
 
@@ -188,10 +189,10 @@ public enum KotoMindReferenceParser: Sendable {
 
     public static func kindLabel(for kind: KotoMindContextReferenceKind) -> String {
         switch kind {
-        case .session: return "Coding Session"
-        case .kanban: return "Task"
-        case .project: return "Project"
-        case .machine: return "Machine"
+        case .session: return "会话"
+        case .kanban: return "任务"
+        case .project: return "项目"
+        case .machine: return "设备"
         case .unknown(let raw): return raw
         }
     }
@@ -332,7 +333,7 @@ public enum KotoMindReferenceParser: Sendable {
                 canonicalURI: canonical,
                 kind: .kanban,
                 title: fallbackLabel ?? taskId,
-                subtitle: "Task",
+                subtitle: "任务",
                 icon: icon(for: .kanban),
                 target: target,
                 isUnavailable: resolved?.resolved != true
@@ -369,7 +370,7 @@ public enum KotoMindReferenceParser: Sendable {
                     canonicalURI: canonical,
                     kind: .machine,
                     title: machine.name,
-                    subtitle: "Machine · \(badge.label)",
+                    subtitle: "设备 · \(badge.label)",
                     icon: icon(for: .machine),
                     target: target,
                     isUnavailable: false
@@ -379,7 +380,7 @@ public enum KotoMindReferenceParser: Sendable {
                 canonicalURI: canonical,
                 kind: .machine,
                 title: fallbackLabel ?? machineId,
-                subtitle: "Machine",
+                subtitle: "设备",
                 icon: icon(for: .machine),
                 target: target,
                 isUnavailable: resolved?.resolved != true
@@ -769,14 +770,15 @@ public struct KotoMindUnknownTurnPresentation: Sendable, Equatable {
         from unknownTurn: KotoMindUnknownTurn,
         isResolving: Bool,
         errorMessage: String?,
-        isHubConnected: Bool = true
+        isHubConnected: Bool = true,
+        assistantDisplayName: String = KotoStore.defaultAssistantDisplayName
     ) -> KotoMindUnknownTurnPresentation {
         let reasonText = unknownTurn.reason?.trimmingCharacters(in: .whitespacesAndNewlines)
         let detail: String
         if let reasonText, !reasonText.isEmpty {
-            detail = "上一回合在执行期间中断（\(reasonText)）。为避免重复执行副作用，Koto 不会静默重放该回合，请显式确认恢复状态后再继续对话。"
+            detail = "上一回合在执行期间中断（\(reasonText)）。为避免重复执行操作，Koto 不会静默重放该回合，请确认恢复状态后再继续。"
         } else {
-            detail = "上一回合因 Mind 内核重启或断连导致状态未明。为避免重复执行副作用，Koto 不会静默重放该回合，请显式确认恢复状态后再继续对话。"
+            detail = "上一回合因\(assistantDisplayName)服务重启或断连导致状态未明。为避免重复执行操作，Koto 不会静默重放该回合，请确认恢复状态后再继续。"
         }
         var metaParts = [
             "admission: \(unknownTurn.admissionId)",
@@ -829,7 +831,8 @@ public struct KotoMindComposerGateState: Sendable, Equatable {
         pendingAttachmentCount: Int,
         stagedReferenceCount: Int,
         isSubmitting: Bool,
-        isUploadingAttachments: Bool
+        isUploadingAttachments: Bool,
+        assistantDisplayName: String = KotoStore.defaultAssistantDisplayName
     ) -> KotoMindComposerGateState {
         let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasPayload = !trimmed.isEmpty || pendingAttachmentCount > 0 || stagedReferenceCount > 0
@@ -840,15 +843,15 @@ public struct KotoMindComposerGateState: Sendable, Equatable {
         case .connected:
             isReadOnly = false
             if sidecarStatus == .restarting || sidecarStatus == .starting {
-                offlineNotice = "Mind 内核正在启动中，请稍候…"
+                offlineNotice = "\(assistantDisplayName)服务正在启动中，请稍候…"
             } else if sidecarStatus == .degraded || sidecarStatus == .stopped {
-                offlineNotice = "Mind 内核当前异常（\(KotoMindSettingsPresentation.sidecarBadge(for: sidecarStatus ?? .stopped).label)），发送可能失败"
+                offlineNotice = "\(assistantDisplayName)服务当前异常（\(KotoMindSettingsPresentation.sidecarBadge(for: sidecarStatus ?? .stopped).label)），发送可能失败"
             } else {
                 offlineNotice = nil
             }
         case .connecting:
             isReadOnly = true
-            offlineNotice = "正在连接 Hub，Mind 草稿已保留…"
+            offlineNotice = "正在连接 Hub，草稿已保留…"
         case .reconnecting:
             isReadOnly = true
             offlineNotice = "Hub 连接已断开，正在自动重连（只读浏览历史，草稿已保留）"
@@ -860,7 +863,7 @@ public struct KotoMindComposerGateState: Sendable, Equatable {
             offlineNotice = "Hub 协议版本不兼容：\(err.message)"
         case .unconfigured:
             isReadOnly = true
-            offlineNotice = "尚未配对自建 Hub，配对后即可与 Mind 对话"
+            offlineNotice = "尚未配对 Hub，配对后即可与\(assistantDisplayName)交流"
         case .disconnected:
             isReadOnly = true
             offlineNotice = "Hub 当前离线，只读浏览本地缓存（草稿已保留）"
@@ -872,7 +875,7 @@ public struct KotoMindComposerGateState: Sendable, Equatable {
         } else if hasUnknownTurn {
             placeholder = "请先在上方确认恢复未明回合状态…"
         } else {
-            placeholder = "向 Mind 提问，输入 @ 引用跨机 Machine / Project / 会话 / Task…"
+            placeholder = "向\(assistantDisplayName)提问，输入 @ 引用跨设备项目、会话、任务或设备…"
         }
 
         let canSend = !isReadOnly
@@ -1232,8 +1235,8 @@ public enum KotoMindDrawerTab: String, CaseIterable, Identifiable, Sendable {
     public var title: String {
         switch self {
         case .overview: return "概览与配置"
-        case .machines: return "Machine 态势"
-        case .kanban: return "Task 看板"
+        case .machines: return "设备状态"
+        case .kanban: return "任务看板"
         }
     }
 
@@ -1432,9 +1435,9 @@ public enum KotoMindSettingsPresentation: Sendable {
 
     public static let reasoningEffortOptions: [(value: String, label: String)] = [
         ("", "默认"),
-        ("low", "Low"),
-        ("medium", "Medium"),
-        ("high", "High"),
+        ("low", "低"),
+        ("medium", "中"),
+        ("high", "高"),
     ]
 
     public static func sidecarBadge(for status: KotoMindSidecarStatus) -> (label: String, tint: Color) {
@@ -1520,6 +1523,7 @@ public enum KotoMindSettingsPresentation: Sendable {
     /// back to default (`reasoningEffort: ""`).
     public static func buildUpdateParams(
         current: KotoMindSettings?,
+        displayName: String? = nil,
         model: String,
         provider: String,
         reasoningEffort: String,
@@ -1527,6 +1531,15 @@ public enum KotoMindSettingsPresentation: Sendable {
         shouldClearApiKey: Bool,
         soulMarkdown: String
     ) -> KotoMindSettingsUpdateParams? {
+        let nextDisplayName: String?
+        if let displayName {
+            let trimmedDisplayName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let currentDisplayName = current?.displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            nextDisplayName = (trimmedDisplayName != currentDisplayName) ? trimmedDisplayName : nil
+        } else {
+            nextDisplayName = nil
+        }
+
         let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedProvider = provider.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedEffort = reasoningEffort.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1553,11 +1566,12 @@ public enum KotoMindSettingsPresentation: Sendable {
 
         let nextSoul: String? = (soulMarkdown != current?.soulMarkdown) ? soulMarkdown : nil
 
-        if nextModel == nil && nextProvider == nil && nextEffort == nil && nextApiKey == nil && nextSoul == nil {
+        if nextDisplayName == nil && nextModel == nil && nextProvider == nil && nextEffort == nil && nextApiKey == nil && nextSoul == nil {
             return nil
         }
 
         return KotoMindSettingsUpdateParams(
+            displayName: nextDisplayName,
             model: nextModel,
             provider: nextProvider,
             reasoningEffort: nextEffort,

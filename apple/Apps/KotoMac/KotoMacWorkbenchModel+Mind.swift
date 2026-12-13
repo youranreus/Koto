@@ -19,7 +19,8 @@ extension KotoMacWorkbenchModel {
             machines: store.machines,
             onlineMachineCount: onlineCount,
             tasks: store.kanbanTasks,
-            pendingDispatchProposalCount: pendingDispatchProposalCount
+            pendingDispatchProposalCount: pendingDispatchProposalCount,
+            assistantDisplayName: assistantDisplayName
         )
     }
 
@@ -82,7 +83,8 @@ extension KotoMacWorkbenchModel {
             from: unknown,
             isResolving: isResolvingUnknownMindTurn,
             errorMessage: mindUnknownTurnErrorMessage,
-            isHubConnected: store.isHubConnected
+            isHubConnected: store.isHubConnected,
+            assistantDisplayName: assistantDisplayName
         )
     }
 
@@ -102,7 +104,8 @@ extension KotoMacWorkbenchModel {
             pendingAttachmentCount: currentMindPendingAttachments.count,
             stagedReferenceCount: currentMindStagedReferences.count,
             isSubmitting: isMindSubmitting,
-            isUploadingAttachments: isMindUploadingAttachments
+            isUploadingAttachments: isMindUploadingAttachments,
+            assistantDisplayName: assistantDisplayName
         )
     }
 
@@ -353,9 +356,9 @@ extension KotoMacWorkbenchModel {
                 isMindViewActive = true
                 isKanbanFullscreen = false
                 openMindSessionSerialized(result.session.sessionId, closingPreviousId: previousId)
-                showMindFeedback("已新建 Mind Session")
+                showMindFeedback("已新建会话")
             } catch {
-                mindInlineErrorMessage = "新建 Mind Session 失败：\(error.localizedDescription)"
+                mindInlineErrorMessage = "新建会话失败：\(error.localizedDescription)"
             }
         }
     }
@@ -383,7 +386,7 @@ extension KotoMacWorkbenchModel {
             defer { isMutatingMindSession = false }
             do {
                 _ = try await store.renameMindSession(sessionId: sessionId, title: trimmed)
-                showMindFeedback("已重命名 Mind Session")
+                showMindFeedback("已重命名会话")
             } catch {
                 mindInlineErrorMessage = "重命名失败：\(error.localizedDescription)"
             }
@@ -416,7 +419,7 @@ extension KotoMacWorkbenchModel {
                 }
                 showMindFeedback("已删除「\(target.title)」")
             } catch {
-                mindInlineErrorMessage = "删除 Mind Session 失败：\(error.localizedDescription)"
+                mindInlineErrorMessage = "删除会话失败：\(error.localizedDescription)"
             }
         }
     }
@@ -564,7 +567,7 @@ extension KotoMacWorkbenchModel {
                     executionGeneration: unknown.executionGeneration
                 )
                 if result.status == .unknownOutcome {
-                    mindUnknownTurnErrorMessage = "Mind 内核仍在恢复中，请稍后重试确认。"
+                    mindUnknownTurnErrorMessage = "\(assistantDisplayName)服务仍在恢复中，请稍后重试确认。"
                 } else {
                     if selectedMindSessionId == unknown.sessionId {
                         openMindSessionSerialized(unknown.sessionId)
@@ -701,7 +704,7 @@ extension KotoMacWorkbenchModel {
             return
         }
         if activeMindPinnedFocus.count >= KotoMindReferenceParser.maxPinsPerSession {
-            mindInlineErrorMessage = "单条 Mind Session 最多固定 \(KotoMindReferenceParser.maxPinsPerSession) 个聚焦对象"
+            mindInlineErrorMessage = "单条会话最多固定 \(KotoMindReferenceParser.maxPinsPerSession) 个聚焦上下文"
             return
         }
 
@@ -726,9 +729,9 @@ extension KotoMacWorkbenchModel {
                     selectedMindSessionId = targetSessionId
                     openMindSessionSerialized(targetSessionId)
                 }
-                showMindFeedback("已固定上下文到当前 Mind Session")
+                showMindFeedback("已固定上下文到当前会话")
             } catch {
-                mindInlineErrorMessage = "添加 Pin 聚焦失败：\(error.localizedDescription)"
+                mindInlineErrorMessage = "固定聚焦上下文失败：\(error.localizedDescription)"
             }
         }
     }
@@ -744,7 +747,7 @@ extension KotoMacWorkbenchModel {
             do {
                 _ = try await store.removeMindSessionPin(sessionId: sessionId, uri: canonical)
             } catch {
-                mindInlineErrorMessage = "移除 Pin 聚焦失败：\(error.localizedDescription)"
+                mindInlineErrorMessage = "移除聚焦上下文失败：\(error.localizedDescription)"
             }
         }
     }
@@ -786,7 +789,7 @@ extension KotoMacWorkbenchModel {
             if store.sessionsById[sessionId] != nil {
                 selectSession(sessionId)
             } else {
-                let message = "未在当前目录中找到 Coding Session（\(sessionId)），请尝试刷新同步"
+                let message = "未在当前目录中找到该会话（\(sessionId)），请尝试刷新同步"
                 if isMindViewActive {
                     mindInlineErrorMessage = message
                 }
@@ -806,7 +809,7 @@ extension KotoMacWorkbenchModel {
                         focusedKanbanTaskId = fetched.taskId
                         editingKanbanTaskId = fetched.taskId
                     } else {
-                        let message = "未找到 Task（\(taskId)）"
+                        let message = "未找到任务（\(taskId)）"
                         mindInlineErrorMessage = message
                         showGlobalFeedback(message, isError: true)
                     }
@@ -829,7 +832,7 @@ extension KotoMacWorkbenchModel {
                 beginNewSession()
                 selectDraftProject(projectId)
             } else {
-                let message = "未在当前目录中找到 Project（\(projectId)）"
+                let message = "未在当前目录中找到该项目（\(projectId)）"
                 if isMindViewActive {
                     mindInlineErrorMessage = message
                 }
@@ -1024,12 +1027,13 @@ extension KotoMacWorkbenchModel {
                     applyMindSettingsToDrafts(result.settings)
                 }
             } catch {
-                mindSettingsErrorMessage = "加载 Mind 配置失败：\(error.localizedDescription)"
+                mindSettingsErrorMessage = "加载\(assistantDisplayName)配置失败：\(error.localizedDescription)"
             }
         }
     }
 
     func applyMindSettingsToDrafts(_ settings: KotoMindSettings) {
+        mindSettingsDisplayNameDraft = settings.displayName ?? ""
         mindSettingsModelDraft = settings.model
         mindSettingsProviderDraft = settings.provider
         mindSettingsEffortDraft = settings.reasoningEffort ?? ""
@@ -1041,6 +1045,7 @@ extension KotoMacWorkbenchModel {
     var hasUnsavedMindSettingsChanges: Bool {
         KotoMindSettingsPresentation.buildUpdateParams(
             current: store.mindSettings,
+            displayName: mindSettingsDisplayNameDraft,
             model: mindSettingsModelDraft,
             provider: mindSettingsProviderDraft,
             reasoningEffort: mindSettingsEffortDraft,
@@ -1054,6 +1059,7 @@ extension KotoMacWorkbenchModel {
         guard store.isHubConnected, !isSavingMindSettings else { return }
         guard let params = KotoMindSettingsPresentation.buildUpdateParams(
             current: store.mindSettings,
+            displayName: mindSettingsDisplayNameDraft,
             model: mindSettingsModelDraft,
             provider: mindSettingsProviderDraft,
             reasoningEffort: mindSettingsEffortDraft,
@@ -1073,9 +1079,9 @@ extension KotoMacWorkbenchModel {
             do {
                 let updated = try await store.updateMindSettings(params)
                 applyMindSettingsToDrafts(updated)
-                mindSettingsFeedbackMessage = "已持久化至 /data/hermes/"
+                mindSettingsFeedbackMessage = "配置已保存"
             } catch {
-                mindSettingsErrorMessage = "保存 Mind 配置失败：\(error.localizedDescription)"
+                mindSettingsErrorMessage = "保存\(assistantDisplayName)配置失败：\(error.localizedDescription)"
             }
         }
     }
@@ -1100,7 +1106,7 @@ extension KotoMacWorkbenchModel {
             do {
                 let updated = try await store.updateMindSettings(params)
                 applyMindSettingsToDrafts(updated)
-                mindSettingsFeedbackMessage = "已清除当前 Provider API Key"
+                mindSettingsFeedbackMessage = "已清除当前 API Key"
             } catch {
                 mindSettingsErrorMessage = "清除 API Key 失败：\(error.localizedDescription)"
             }
@@ -1116,7 +1122,7 @@ extension KotoMacWorkbenchModel {
             do {
                 _ = try await store.refreshKanbanBoard(includeDone: true)
             } catch {
-                kanbanErrorMessage = "刷新 Task 看板失败：\(error.localizedDescription)"
+                kanbanErrorMessage = "刷新任务看板失败：\(error.localizedDescription)"
             }
         }
     }
@@ -1143,10 +1149,10 @@ extension KotoMacWorkbenchModel {
                 labels: labels.isEmpty ? nil : labels
             )
             focusedKanbanTaskId = created.taskId
-            showMindFeedback("已创建 Task：\(created.title)")
+            showMindFeedback("已创建任务：\(created.title)")
             return true
         } catch {
-            kanbanErrorMessage = "创建 Task 失败：\(error.localizedDescription)"
+            kanbanErrorMessage = "创建任务失败：\(error.localizedDescription)"
             return false
         }
     }
@@ -1173,10 +1179,10 @@ extension KotoMacWorkbenchModel {
                 priority: priority,
                 labels: labels
             )
-            showMindFeedback("已更新 Task")
+            showMindFeedback("已更新任务")
             return true
         } catch {
-            kanbanErrorMessage = "更新 Task 失败：\(error.localizedDescription)"
+            kanbanErrorMessage = "更新任务失败：\(error.localizedDescription)"
             return false
         }
     }
@@ -1189,9 +1195,9 @@ extension KotoMacWorkbenchModel {
             defer { inFlightKanbanTaskIds.remove(taskId) }
             do {
                 _ = try await store.transitionKanbanTask(taskId: taskId, status: status)
-                showMindFeedback("Task 已流转至「\(KotoKanbanTaskStatusPresentation.label(for: status))」")
+                showMindFeedback("任务已移至「\(KotoKanbanTaskStatusPresentation.label(for: status))」")
             } catch {
-                kanbanErrorMessage = "流转 Task 状态失败：\(error.localizedDescription)"
+                kanbanErrorMessage = "更新任务状态失败：\(error.localizedDescription)"
             }
         }
     }
@@ -1209,10 +1215,10 @@ extension KotoMacWorkbenchModel {
                 until: isoUntil,
                 reason: trimmedReason?.isEmpty == true ? nil : trimmedReason
             )
-            showMindFeedback("已定时挂起 Task")
+            showMindFeedback("已定时挂起任务")
             return true
         } catch {
-            kanbanErrorMessage = "定时挂起 Task 失败：\(error.localizedDescription)"
+            kanbanErrorMessage = "定时挂起任务失败：\(error.localizedDescription)"
             return false
         }
     }
@@ -1270,9 +1276,9 @@ extension KotoMacWorkbenchModel {
                 if editingKanbanTaskId == target.taskId {
                     editingKanbanTaskId = nil
                 }
-                showMindFeedback("已删除 Task「\(target.title)」")
+                showMindFeedback("已删除任务「\(target.title)」")
             } catch {
-                kanbanErrorMessage = "删除 Task 失败：\(error.localizedDescription)"
+                kanbanErrorMessage = "删除任务失败：\(error.localizedDescription)"
             }
         }
     }
@@ -1303,9 +1309,9 @@ extension KotoMacWorkbenchModel {
                         draftKey: "mind:\(result.session.sessionId)"
                     )
                 }
-                showMindFeedback("已切入关联 Mind Session（\(taskURI)）")
+                showMindFeedback("已切入关联\(assistantDisplayName)会话")
             } catch {
-                kanbanErrorMessage = "转入 Mind 对话失败：\(error.localizedDescription)"
+                kanbanErrorMessage = "转入\(assistantDisplayName)会话失败：\(error.localizedDescription)"
             }
         }
     }

@@ -2,6 +2,8 @@
 
 Koto 是一个面向单人多机场景的一体化个人智能体与开发工作台系统（"One mind across all your machines"），将分散在多台设备上的开发上下文统一到同一颗个人大脑之下。
 
+> 本词汇表仅约束工程、代码、协议与架构文档中的内部统一语言；面向用户的界面文案映射与禁用清单见 [`docs/agents/ui-copy.md`](./docs/agents/ui-copy.md)。
+
 ## Language
 
 **Mind**:

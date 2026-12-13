@@ -192,7 +192,7 @@ struct KotoSettingsModalView: View {
                 KotoPlainRefreshIconButton(
                     isRefreshing: model.isRefreshingAllHarnesses,
                     isDisabled: model.store.isLocalMachineReadOnly || model.isRefreshingAllHarnesses,
-                    helpText: "刷新全部智能体提供商"
+                    helpText: "刷新全部智能体"
                 ) {
                     model.refreshAllHarnesses()
                 }
@@ -200,7 +200,7 @@ struct KotoSettingsModalView: View {
                 KotoPlainRefreshIconButton(
                     isRefreshing: false,
                     isDisabled: false,
-                    helpText: "刷新 Hub 与远端设备状态"
+                    helpText: "刷新 Hub 与远程设备状态"
                 ) {
                     model.reconnectHubFromSettings()
                 }
@@ -210,7 +210,7 @@ struct KotoSettingsModalView: View {
                 } label: {
                     HStack(spacing: 5) {
                         KotoIcon(.folderPlus, size: KotoDesignTokens.Icon.Size.xs)
-                        Text("添加本地目录…")
+                        Text("添加项目文件夹…")
                             .font(.system(size: 11.5, weight: .medium))
                     }
                     .foregroundStyle(Color.white)
@@ -442,7 +442,7 @@ struct KotoSettingsModalView: View {
 
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("默认 Thinking 档位")
+                Text("默认思考深度")
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                 Text(levels.isEmpty ? "当前所选模型不提供离散思考档位" : "随所选模型动态匹配本机支持档位")
@@ -674,7 +674,7 @@ struct KotoSettingsModalView: View {
                                 Text("尚未配对 Hub（当前为纯本机模式）")
                                     .font(.system(size: 13, weight: .semibold))
                                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                                Text("在自建 VPS 上运行 `koto-hub enroll issue --role client` 获取一次性配对 URI 或配对码，即可将本机与远端 Machine 统一纳入工作台。")
+                                Text("在自建服务器上运行 `koto-hub enroll issue --role client` 获取一次性配对链接或配对码，即可连接多台设备与\(model.assistantDisplayName)。")
                                     .font(.system(size: 11))
                                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -716,7 +716,7 @@ struct KotoSettingsModalView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         if model.hubPairingMode == .uri {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("配对 URI（koto://enroll?...）")
+                                Text("配对链接（koto://enroll?...）")
                                     .font(.system(size: 11.5, weight: .medium))
                                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                                 TextField(
@@ -762,7 +762,7 @@ struct KotoSettingsModalView: View {
                             }
 
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("一次性 Client 配对码")
+                                Text("一次性客户端配对码")
                                     .font(.system(size: 11.5, weight: .medium))
                                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                                 TextField("粘贴 10 分钟内有效的一次性配对码", text: $model.hubManualCodeInput)
@@ -939,7 +939,7 @@ struct KotoSettingsModalView: View {
                                 .truncationMode(.middle)
                             Spacer(minLength: 4)
                             if let hubState = model.store.hubState {
-                                Text("在线 Machine: \(hubState.connectedMachineCount) · 在线 Client: \(hubState.connectedClientCount)")
+                                Text("在线设备：\(hubState.connectedMachineCount) · 在线客户端：\(hubState.connectedClientCount)")
                                     .font(.system(size: 10.5))
                                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                             }
@@ -952,7 +952,7 @@ struct KotoSettingsModalView: View {
                         settingsHairline
                         HStack(spacing: 10) {
                             KotoIcon(.triangleAlert, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.Colors.statusDanger)
-                            Text("确认解除与 Hub 的配对？本机钥匙串凭证与远端缓存将被清除，本机回环 ADE 不受影响。")
+                            Text("确认解除与 Hub 的配对？本机钥匙串凭证与远程缓存将被清除，本机工作台不受影响。")
                                 .font(.system(size: 11))
                                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -995,11 +995,11 @@ struct KotoSettingsModalView: View {
         let machines = model.store.machines
 
         return VStack(alignment: .leading, spacing: 8) {
-            sectionHeader("已接入 Machine（\(machines.count)）")
+            sectionHeader("已连接设备（\(machines.count)）")
 
             KotoSettingsCard {
                 if machines.isEmpty {
-                    Text("暂未发现已接入的 Machine。可使用下方按钮签发一次性 Machine 配对码接入新设备。")
+                    Text("暂未发现已连接的设备。可使用下方按钮签发一次性设备配对码接入新设备。")
                         .font(.system(size: 11.5))
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                         .padding(.horizontal, 14)
@@ -1049,7 +1049,7 @@ struct KotoSettingsModalView: View {
                             .lineLimit(1)
 
                         if isLocal {
-                            Text("本机回环")
+                            Text("本机")
                                 .font(.system(size: 9.5, weight: .semibold))
                                 .foregroundStyle(KotoDesignTokens.accentColor)
                                 .padding(.horizontal, 5)
@@ -1060,7 +1060,7 @@ struct KotoSettingsModalView: View {
                         }
 
                         if isPanicLocked {
-                            Text("熔断锁定")
+                            Text("已紧急停止")
                                 .font(.system(size: 9.5, weight: .bold))
                                 .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
                                 .padding(.horizontal, 5)
@@ -1071,7 +1071,7 @@ struct KotoSettingsModalView: View {
                         }
                     }
 
-                    Text("\(machine.platform)/\(machine.arch) · \(projectCount) Project · \(sessionCount) 会话")
+                    Text("\(machine.platform)/\(machine.arch) · \(projectCount) 个项目 · \(sessionCount) 条会话")
                         .font(.system(size: 10.5))
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                         .lineLimit(1)
@@ -1116,8 +1116,8 @@ struct KotoSettingsModalView: View {
             HStack(spacing: 8) {
                 HStack(spacing: 3.5) {
                     KotoIcon(.lock, size: 10, variant: .fill)
-                    Text("只读上限：\(KotoDispatchPolicyPresentation.rawLabel(for: machine.localCeiling)) / \(KotoStrategyPolicy.displayName(for: machine.mindMaxRuntimeMode))")
-                        .font(.system(size: 10.5, design: .monospaced))
+                    Text("上限：\(KotoDispatchPolicyPresentation.shortLabel(for: machine.localCeiling)) / \(KotoStrategyPolicy.displayName(for: machine.mindMaxRuntimeMode))")
+                        .font(.system(size: 10.5))
                 }
                 .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
 
@@ -1168,7 +1168,7 @@ struct KotoSettingsModalView: View {
                 }
 
                 HStack(spacing: 5) {
-                    Text("Mind 权限")
+                    Text("\(model.assistantDisplayName)权限")
                         .font(.system(size: 11))
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
 
@@ -1208,12 +1208,12 @@ struct KotoSettingsModalView: View {
 
     private var hubIssueMachineEnrollSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            sectionHeader("接入新的 Machine（端内代签一次性配对码）")
+            sectionHeader("接入新设备（端内签发一次性配对码）")
 
             KotoSettingsCard {
                 VStack(alignment: .leading, spacing: 0) {
                     VStack(alignment: .leading, spacing: 9) {
-                        Text("为另一台电脑或云主机签发 10 分钟一次性 `machine` 配对码。遵循安全约束（ADR-0009），端内仅可代签 `machine` 配对码，新增 `client` 配对码请仅在 VPS 终端执行 `koto-hub enroll issue --role client`。")
+                        Text("为另一台电脑或云服务器签发 10 分钟内有效的一次性设备配对码。端内仅可签发设备配对码，新增客户端配对码请在服务器终端执行 `koto-hub enroll issue --role client`。")
                             .font(.system(size: 11))
                             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1246,7 +1246,7 @@ struct KotoSettingsModalView: View {
                                     } else {
                                         KotoIcon(.qrCode, size: KotoDesignTokens.Icon.Size.xs)
                                     }
-                                    Text(model.isIssuingMachineEnrollCode ? "签发中…" : "签发 Machine 配对码")
+                                    Text(model.isIssuingMachineEnrollCode ? "签发中…" : "签发设备配对码")
                                         .font(.system(size: 11.5, weight: .semibold))
                                 }
                                 .foregroundStyle(.white)
@@ -1302,7 +1302,7 @@ struct KotoSettingsModalView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
-                    Text("一次性 Machine 配对凭证")
+                    Text("一次性设备配对凭证")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
 
@@ -1352,7 +1352,7 @@ struct KotoSettingsModalView: View {
                     } label: {
                         HStack(spacing: 4) {
                             KotoIcon(.copy, size: KotoDesignTokens.Icon.Size.xs)
-                            Text("复制 enroll 命令")
+                            Text("复制配对命令")
                                 .font(.system(size: 11, weight: .medium))
                         }
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
@@ -1372,9 +1372,9 @@ struct KotoSettingsModalView: View {
 
                     Button {
                         model.copyToPasteboard(issued.enrollUri)
-                        model.showSettingsFeedback("已复制配对 URI")
+                        model.showSettingsFeedback("已复制配对链接")
                     } label: {
-                        Text("复制 URI")
+                        Text("复制配对链接")
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                             .padding(.horizontal, 8)
@@ -1394,7 +1394,7 @@ struct KotoSettingsModalView: View {
 
     private var generalTabContent: some View {
         VStack(alignment: .leading, spacing: 14) {
-            sectionHeader("本机 Machine 后台服务")
+            sectionHeader("本机后台服务")
 
             localMachineServiceSettingsCard
 
@@ -1408,7 +1408,7 @@ struct KotoSettingsModalView: View {
                             Text("默认外部编辑器")
                                 .font(.system(size: 12.5, weight: .medium))
                                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                            Text("与项目信息浮层中的「在编辑器中打开」Split Row 共享同一偏好")
+                            Text("与项目信息浮层中的「在编辑器中打开」共享同一偏好")
                                 .font(.system(size: 11))
                                 .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                         }
@@ -1463,7 +1463,7 @@ struct KotoSettingsModalView: View {
                             Text("初始化引导")
                                 .font(.system(size: 12.5, weight: .medium))
                                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                            Text("重新配置本机智能体提供商或添加项目")
+                            Text("重新配置本机智能体或添加项目文件夹")
                                 .font(.system(size: 11))
                                 .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                         }
@@ -1494,7 +1494,7 @@ struct KotoSettingsModalView: View {
             }
 
             HStack(spacing: 8) {
-                sectionHeader("本机安全上限（ADR-0005 · 仅本机配置文件权威）")
+                sectionHeader("本机安全上限（仅本机配置文件可修改）")
                 Spacer(minLength: 0)
                 HStack(spacing: 4) {
                     KotoIcon(.lock, size: 10, variant: .fill)
@@ -1518,22 +1518,14 @@ struct KotoSettingsModalView: View {
                         }
                         HStack(spacing: 10) {
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(row.key)
-                                    .font(.system(size: 12, weight: .medium, design: .monospaced))
-                                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                                 Text(row.title)
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                             }
                             Spacer(minLength: 8)
-                            VStack(alignment: .trailing, spacing: 1) {
-                                Text(row.rawValue)
-                                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                                Text(row.displayValue)
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                            }
+                            Text(row.displayValue)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8.5)
@@ -1543,7 +1535,7 @@ struct KotoSettingsModalView: View {
 
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("为防远程或回环提权，以上安全上限不可在 UI 中修改，请直接编辑本机文件。")
+                            Text("为防远程或意外提权，以上安全上限不可在界面中修改，请直接编辑本机配置文件。")
                                 .font(.system(size: 11))
                                 .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                             Text(model.localConfigFileURL.path)
@@ -1560,7 +1552,7 @@ struct KotoSettingsModalView: View {
                         } label: {
                             HStack(spacing: 5) {
                                 KotoIcon(.fileText, size: KotoDesignTokens.Icon.Size.xs)
-                                Text("打开 config.json")
+                                Text("打开配置文件")
                                     .font(.system(size: 11.5, weight: .medium))
                             }
                             .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
@@ -1585,7 +1577,7 @@ struct KotoSettingsModalView: View {
             }
 
             if let localMachine = model.store.machine {
-                sectionHeader("本机 Mind 授权策略（上限内收紧）")
+                sectionHeader("本机\(model.assistantDisplayName)授权策略（上限内收紧）")
 
                 KotoSettingsCard {
                     machinePolicyControlsRow(for: localMachine)
@@ -1594,13 +1586,13 @@ struct KotoSettingsModalView: View {
                 }
             }
         }
-        .alert("确认重置本机 Machine 数据？", isPresented: $model.isResetLocalMachineDataConfirmPresented) {
+        .alert("确认重置本机数据？", isPresented: $model.isResetLocalMachineDataConfirmPresented) {
             Button("取消", role: .cancel) {}
             Button("停止服务并清空数据", role: .destructive) {
                 model.resetLocalMachineData()
             }
         } message: {
-            Text("该操作将停止本机 koto-machine 后台服务并删除 \(model.localMachineSnapshot.userdataDirectoryPath) 中的本地数据库、配置与 Hub 配对凭证，且不可恢复。")
+            Text("该操作将停止本机后台服务并删除 \(model.localMachineSnapshot.userdataDirectoryPath) 中的本地数据库、配置与 Hub 配对凭证，且不可恢复。")
         }
     }
 
@@ -1612,7 +1604,7 @@ struct KotoSettingsModalView: View {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            Text("启用本机 Machine（后台常驻）")
+                            Text("启用本机后台服务（后台常驻）")
                                 .font(.system(size: 12.5, weight: .medium))
                                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                             Text(localMachineStatusBadgeText(snapshot.state))
@@ -1653,7 +1645,7 @@ struct KotoSettingsModalView: View {
 
                     HStack(spacing: 8) {
                         if snapshot.state.isExternalCLI && snapshot.hasEmbeddedPayload {
-                            Button("一键切换为 App 托管") {
+                            Button("切换为 Koto 托管") {
                                 model.takeOverExternalCLILocalMachine()
                             }
                             .buttonStyle(.borderedProminent)
@@ -1698,7 +1690,7 @@ struct KotoSettingsModalView: View {
 
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("命令行工具软链（koto-machine）")
+                            Text("命令行工具软链")
                                 .font(.system(size: 12.5, weight: .medium))
                                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                             Text(snapshot.cliSymlinkPath)
@@ -1726,7 +1718,7 @@ struct KotoSettingsModalView: View {
                         Text("在菜单栏显示后台状态图标")
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                        Text("默认关闭；Cmd+Q 退出 KotoMac 时本机 Machine 仍会在后台常驻")
+                        Text("默认关闭；Cmd+Q 退出 Koto 后本机后台服务仍会在后台常驻")
                             .font(.system(size: 11))
                             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                     }
@@ -1752,10 +1744,10 @@ struct KotoSettingsModalView: View {
                 // Explicit dangerous action: Reset ~/.koto/userdata/
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("重置本机 Machine 数据")
+                        Text("重置本机数据")
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                        Text("关闭开关或卸载 App 默认保留 ~/.koto/userdata/；仅在此处可手动清空")
+                        Text("关闭服务或卸载应用默认保留本地数据；仅在此处可手动清空")
                             .font(.system(size: 11))
                             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                     }
@@ -1788,7 +1780,7 @@ struct KotoSettingsModalView: View {
         case .needsMoveToApplications:
             return "需移入应用程序"
         case .disabled:
-            return "纯远程 Client"
+            return "仅远程模式"
         case .unavailableInDevelopmentBuild:
             return "开发回退模式"
         case .draining(let turns):
@@ -1814,21 +1806,21 @@ struct KotoSettingsModalView: View {
     private func localMachineStatusSubtitle(_ state: LocalMachineServiceState) -> String {
         switch state {
         case .appManagedRunning:
-            return "由 SMAppService 后台常驻托管；退出 KotoMac 后继续保持本机与 iOS/Mind 联通。"
+            return "由系统后台常驻托管；退出 Koto 后继续保持本机与 iOS、\(model.assistantDisplayName) 联通。"
         case .externalCLI(_, let path):
-            return path.map { "已温和复用外部运行的 CLI 实例（\($0)）。" } ?? "已温和复用外部运行的 CLI 实例。"
+            return path.map { "已复用外部运行的命令行服务（\($0)）。" } ?? "已复用外部运行的命令行服务。"
         case .appManagedStarting:
-            return "正在等待本机 loopback daemon.json 就绪…"
+            return "正在启动本机后台服务，请稍候…"
         case .requiresApproval:
             return "请在「系统设置 → 通用 → 登录项与扩展」中允许 Koto 后台运行。"
         case .needsMoveToApplications(let path):
-            return "请将 KotoMac.app 从 \(path) 移入 /Applications 后再启用托管。"
+            return "请将 Koto 从 \(path) 移入「应用程序」后再启用托管。"
         case .disabled:
-            return "本机不运行 daemon，仅作为远程客户端访问自建 Hub 上的其他 Machine。"
+            return "本机不运行后台服务，仅作为远程客户端访问自建 Hub 上的其他设备。"
         case .unavailableInDevelopmentBuild:
-            return "当前为 Xcode 零 Node 开发构建，请外部运行 koto-machine 或使用 Release 归档包。"
+            return "当前为开发构建模式，请在终端手动运行本机后台服务或使用正式安装包。"
         case .draining:
-            return "正在优雅等待活跃 Coding Session 回合排空（最长 60 秒）…"
+            return "正在等待活跃会话回合安全收尾（最长 60 秒）…"
         case .error(let msg):
             return msg
         }
@@ -1849,7 +1841,7 @@ struct KotoSettingsModalView: View {
                             .font(.system(size: 11.5))
                             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                             .multilineTextAlignment(.center)
-                        Button("添加项目…") {
+                        Button("添加项目文件夹…") {
                             model.presentRegisterProjectPicker(allowsMultipleSelection: true)
                         }
                         .buttonStyle(.plain)
@@ -2008,7 +2000,7 @@ struct KotoSettingsModalView: View {
                             .buttonStyle(.plain)
                             .disabled(!isProjectWritable || isBusy)
                             .kotoPointerCursor(isProjectWritable && !isBusy)
-                            .help("移除项目（不会删除磁盘源码）")
+                            .help("移除项目（仅从列表移除，不删除本地文件）")
                         }
                     }
                 }
@@ -2018,7 +2010,7 @@ struct KotoSettingsModalView: View {
                 if isEditing {
                     settingsHairline
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("worktreeSetupCommand（新建受管 Worktree 后自动执行，留空则清除）")
+                        Text("Worktree 初始化脚本（新建受管 Worktree 后自动执行，留空则清除）")
                             .font(.system(size: 11))
                             .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
 
@@ -2130,7 +2122,7 @@ struct KotoSettingsModalView: View {
 
         return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 8) {
-                Text("Mind 跨机授权（受 Machine 上限封顶）")
+                Text("\(model.assistantDisplayName)跨设备授权（受设备上限封顶）")
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
 
@@ -2140,7 +2132,7 @@ struct KotoSettingsModalView: View {
                     ProgressView()
                         .controlSize(.mini)
                 } else if isPanicLocked {
-                    Text("已熔断锁定")
+                    Text("已紧急停止")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
                 } else if !model.store.canMutatePolicy(forMachineId: project.machineId) {
@@ -2185,7 +2177,7 @@ struct KotoSettingsModalView: View {
                 }
 
                 HStack(spacing: 5) {
-                    Text("Mind 权限")
+                    Text("\(model.assistantDisplayName)权限")
                         .font(.system(size: 11))
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
 
@@ -2229,7 +2221,7 @@ struct KotoSettingsModalView: View {
                         .controlSize(.mini)
                         .disabled(!canMutate)
                 }
-                .help("关闭时（默认），auto-dispatch 强制在受管 Worktree 中新建/Handoff 会话；开启后允许 Mind 直接在主工作区派发")
+                .help("关闭时（默认），自动派发强制在受管 Worktree 中新建或交接会话；开启后允许\(model.assistantDisplayName)直接在主工作区派发")
             }
         }
         .padding(.horizontal, 14)

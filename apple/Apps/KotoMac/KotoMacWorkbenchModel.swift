@@ -44,7 +44,7 @@ enum HubPairingInputMode: String, CaseIterable, Identifiable, Sendable {
 
     var label: String {
         switch self {
-        case .uri: return "粘贴配对 URI"
+        case .uri: return "配对链接"
         case .manual: return "手动输入"
         }
     }
@@ -292,6 +292,11 @@ final class KotoMacWorkbenchModel {
     var pendingMindSessionDeletion: KotoMindSession?
     var isMutatingMindSession: Bool = false
 
+    var assistantDisplayName: String {
+        store.assistantDisplayName
+    }
+
+    var mindSettingsDisplayNameDraft: String = ""
     var mindSettingsModelDraft: String = ""
     var mindSettingsProviderDraft: String = ""
     var mindSettingsEffortDraft: String = ""
@@ -503,13 +508,13 @@ final class KotoMacWorkbenchModel {
 
     var activeTargetOfflineSubject: String {
         if isActiveTargetLocalMachine {
-            return "本机 Machine 离线"
+            return "本机后台服务离线"
         }
         if let name = activeTargetMachine?.name.trimmingCharacters(in: .whitespacesAndNewlines),
            !name.isEmpty {
-            return "目标 Machine（\(name)）离线"
+            return "远程设备「\(name)」离线"
         }
-        return "目标 Machine 离线"
+        return "远程设备离线"
     }
 
     var canShowTerminalForSelectedSession: Bool {
@@ -881,9 +886,9 @@ final class KotoMacWorkbenchModel {
             isUpdatingLocalMachineService = false
             if enabled && snap.state.isLocalMachineAvailable {
                 store.refreshDirectory(includingSessionId: selectedSession?.sessionId)
-                showSettingsFeedback("本机 Machine 后台服务已启用")
+                showSettingsFeedback("本机后台服务已启用")
             } else if !enabled {
-                showSettingsFeedback("已切换为纯远程 Client 模式（已保留 ~/.koto/userdata 数据）")
+                showSettingsFeedback("已切换为仅远程模式（已保留本地数据）")
             }
         }
     }
@@ -901,7 +906,7 @@ final class KotoMacWorkbenchModel {
                 settingsErrorMessage = msg
             } else {
                 store.refreshDirectory(includingSessionId: selectedSession?.sessionId)
-                showSettingsFeedback("已切换为 KotoMac 托管的本机 Machine 服务")
+                showSettingsFeedback("已切换为由 Koto 托管的本机后台服务")
             }
         }
     }
@@ -932,7 +937,7 @@ final class KotoMacWorkbenchModel {
 
     func enrollLocalMachineWithActiveHub() {
         guard store.isHubConnected else {
-            settingsErrorMessage = "请先在「Hub 与远程」中连接你的自建 Hub。"
+            settingsErrorMessage = "请先在「Hub 与多机」中连接你的自建 Hub。"
             return
         }
         Task {
@@ -944,10 +949,10 @@ final class KotoMacWorkbenchModel {
                     deviceName: hostName,
                     force: true
                 )
-                showSettingsFeedback("本机 Machine 已一键配对至 Hub（\(result.hubId)）")
+                showSettingsFeedback("本机已一键配对至 Hub")
                 store.refreshDirectory(includingSessionId: selectedSession?.sessionId)
             } catch {
-                settingsErrorMessage = "本机 Machine 一键配对失败：\(error.localizedDescription)"
+                settingsErrorMessage = "本机一键配对失败：\(error.localizedDescription)"
             }
             isEnrollingLocalMachine = false
         }
@@ -962,7 +967,7 @@ final class KotoMacWorkbenchModel {
                     try? await store.requestLocalMachineShutdown(reason: "user_reset_data")
                 }
                 localMachineSnapshot = snap
-                showSettingsFeedback("已停止本机服务并重置 ~/.koto/userdata 数据")
+                showSettingsFeedback("已停止本机后台服务并重置本机数据")
             } catch {
                 settingsErrorMessage = "重置本机数据失败：\(error.localizedDescription)"
             }
@@ -1103,14 +1108,14 @@ final class KotoMacWorkbenchModel {
 
     func presentRegisterProjectPicker(allowsMultipleSelection: Bool = false) {
         guard !store.isLocalMachineReadOnly else {
-            let msg = "本机 koto-machine 离线，无法添加 Project"
+            let msg = "本机后台服务离线，无法添加项目文件夹"
             inlineErrorMessage = msg
             settingsErrorMessage = msg
             return
         }
 
         let panel = NSOpenPanel()
-        panel.title = "选择项目目录"
+        panel.title = "选择项目文件夹"
         panel.prompt = "添加项目"
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
@@ -1197,7 +1202,7 @@ final class KotoMacWorkbenchModel {
 
         case .newSession(let projectId):
             guard let projectId else {
-                inlineErrorMessage = "请先添加并选择 Project"
+                inlineErrorMessage = "请先添加并选择项目"
                 return
             }
             let clampedRuntimeMode = KotoStrategyPolicy.clamped(
@@ -1376,7 +1381,7 @@ final class KotoMacWorkbenchModel {
 
     func chooseAttachmentsFromPanel() {
         guard !isActiveTargetReadOnly else {
-            inlineErrorMessage = "目标 Machine 离线，暂不可上传附件"
+            inlineErrorMessage = "目标设备离线，暂不可上传附件"
             return
         }
         let remaining = KotoAttachmentLimits.maxPerMessage - currentPendingAttachments.count
@@ -1613,7 +1618,7 @@ final class KotoMacWorkbenchModel {
                 }
             } catch {
                 if case KotoCoreError.readOnlyDisconnected = error {
-                    attachmentLoadFailuresById[id] = "Machine 离线，未缓存预览不可用"
+                    attachmentLoadFailuresById[id] = "设备离线，未缓存的预览暂不可用"
                 } else {
                     attachmentLoadFailuresById[id] = "预览加载失败：\(error.localizedDescription)"
                 }
@@ -1920,7 +1925,7 @@ final class KotoMacWorkbenchModel {
                 }
                 showSettledUndoToast(sessionId: sessionId, title: displayTitle)
             } catch {
-                inlineErrorMessage = "设为完成失败：\(error.localizedDescription)"
+                inlineErrorMessage = "标记完成失败：\(error.localizedDescription)"
             }
         }
     }
@@ -2435,11 +2440,11 @@ final class KotoMacWorkbenchModel {
             ) {
                 var warnings: [String] = []
                 if gitStatus.dirty && !gitStatus.entries.isEmpty {
-                    warnings.append("源工作区存在 \(gitStatus.entries.count) 个未提交改动文件；跨机交接不会自动同步未提交源码。")
+                    warnings.append("源工作区存在 \(gitStatus.entries.count) 个未提交更改的文件；跨设备交接不会自动同步未提交源码。")
                 }
                 if gitStatus.ahead > 0 {
                     let branchLabel = gitStatus.branch.map { "（分支 \($0)）" } ?? ""
-                    warnings.append("源工作区存在 \(gitStatus.ahead) 次未 push 的本地提交\(branchLabel)。")
+                    warnings.append("源工作区存在 \(gitStatus.ahead) 次未推送的本地提交\(branchLabel)。")
                 }
                 let dirtyLines = gitStatus.entries.prefix(10).map { "\($0.indexStatus)\($0.worktreeStatus) \($0.path)" }
                 let dirtySummary = dirtyLines.isEmpty ? nil : dirtyLines.joined(separator: "\n")
@@ -2617,7 +2622,7 @@ final class KotoMacWorkbenchModel {
                 handoffLocalWorkspaceWarning = nil
                 selectSession(newSessionId)
             } catch {
-                handoffErrorMessage = "发起 Handoff 失败：\(error.localizedDescription)"
+                handoffErrorMessage = "发起交接失败：\(error.localizedDescription)"
             }
         }
     }
@@ -3006,7 +3011,10 @@ final class KotoMacWorkbenchModel {
     }
 
     var securityCeilingRows: [KotoSecurityCeilingRow] {
-        KotoSecurityCeilingPresentation.rows(for: store.machineConfig)
+        KotoSecurityCeilingPresentation.rows(
+            for: store.machineConfig,
+            assistantDisplayName: assistantDisplayName
+        )
     }
 
     func isProbingHarness(_ harnessId: KotoHarnessId) -> Bool {
@@ -3056,7 +3064,7 @@ final class KotoMacWorkbenchModel {
                 case .uri:
                     let uri = hubEnrollURIInput.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !uri.isEmpty else {
-                        settingsErrorMessage = "请粘贴 koto://enroll?... 配对 URI"
+                        settingsErrorMessage = "请粘贴 koto://enroll?... 配对链接"
                         return
                     }
                     _ = try await store.enrollHub(uriString: uri, deviceName: deviceName)
@@ -3070,7 +3078,7 @@ final class KotoMacWorkbenchModel {
                         return
                     }
                     guard !code.isEmpty else {
-                        settingsErrorMessage = "请输入一次性 client 配对码"
+                        settingsErrorMessage = "请输入一次性客户端配对码"
                         return
                     }
                     _ = try await store.enrollHub(hubURL: hubURL, code: code, deviceName: deviceName)
@@ -3078,7 +3086,7 @@ final class KotoMacWorkbenchModel {
                 }
                 issuedMachineEnrollResult = nil
                 isConfirmingHubUnpair = false
-                showSettingsFeedback("已配对 Hub 并开始同步多机上下文")
+                showSettingsFeedback("已配对 Hub 并开始同步多设备上下文")
             } catch {
                 settingsErrorMessage = "Hub 配对失败：\(error.localizedDescription)"
             }
@@ -3140,9 +3148,9 @@ final class KotoMacWorkbenchModel {
                     label: label.isEmpty ? nil : label
                 )
                 issuedMachineEnrollResult = result
-                showSettingsFeedback("已签发一次性 Machine 配对码（10 分钟内有效）")
+                showSettingsFeedback("已签发一次性设备配对码（10 分钟内有效）")
             } catch {
-                settingsErrorMessage = "签发 Machine 配对码失败：\(error.localizedDescription)"
+                settingsErrorMessage = "签发设备配对码失败：\(error.localizedDescription)"
             }
         }
     }
@@ -3193,7 +3201,7 @@ final class KotoMacWorkbenchModel {
 
     func refreshAllHarnesses(autoEnableReady: Bool = false) {
         guard !store.isLocalMachineReadOnly else {
-            settingsErrorMessage = "本机 koto-machine 离线，暂不可刷新智能体提供商"
+            settingsErrorMessage = "本机后台服务离线，暂不可刷新智能体"
             return
         }
         guard !isRefreshingAllHarnesses else { return }
@@ -3207,16 +3215,16 @@ final class KotoMacWorkbenchModel {
                 if autoEnableReady {
                     await autoEnableReadyHarnessesIfNeeded(from: snapshot.harnesses)
                 }
-                showSettingsFeedback("已刷新全部智能体提供商状态")
+                showSettingsFeedback("已刷新全部智能体状态")
             } catch {
-                settingsErrorMessage = "刷新智能体提供商失败：\(error.localizedDescription)"
+                settingsErrorMessage = "刷新智能体失败：\(error.localizedDescription)"
             }
         }
     }
 
     func refreshSingleHarness(_ harnessId: KotoHarnessId, autoEnableIfReady: Bool = false) {
         guard !store.isLocalMachineReadOnly else {
-            settingsErrorMessage = "本机 koto-machine 离线，暂不可刷新智能体提供商"
+            settingsErrorMessage = "本机后台服务离线，暂不可刷新智能体"
             return
         }
         let key = KotoHarnessSettingsPresentation.key(for: harnessId)
@@ -3241,7 +3249,7 @@ final class KotoMacWorkbenchModel {
 
     func setHarnessEnabled(_ harnessId: KotoHarnessId, enabled: Bool, fromOnboarding: Bool = false) {
         guard !store.isLocalMachineReadOnly else {
-            settingsErrorMessage = "本机 koto-machine 离线，无法修改智能体提供商开关"
+            settingsErrorMessage = "本机后台服务离线，无法修改智能体开关"
             return
         }
         if fromOnboarding && !onboardingManuallyToggledHarnesses.contains(harnessId) {
@@ -3254,7 +3262,7 @@ final class KotoMacWorkbenchModel {
 
     func setHarnessDefaultModel(entry: KotoHarnessCatalogEntry, modelId: String) {
         guard !store.isLocalMachineReadOnly else {
-            settingsErrorMessage = "本机 koto-machine 离线，无法修改默认模型"
+            settingsErrorMessage = "本机后台服务离线，无法修改默认模型"
             return
         }
         let patch = KotoHarnessModelSelectionPolicy.patchForModelSelection(
@@ -3267,17 +3275,17 @@ final class KotoMacWorkbenchModel {
 
     func setHarnessDefaultThinkingLevel(_ harnessId: KotoHarnessId, thinkingLevel: String) {
         guard !store.isLocalMachineReadOnly else {
-            settingsErrorMessage = "本机 koto-machine 离线，无法修改默认 Thinking 档位"
+            settingsErrorMessage = "本机后台服务离线，无法修改默认思考深度"
             return
         }
         let patch = KotoHarnessConfigPatch(harnessId: harnessId, defaultThinkingLevel: thinkingLevel)
-        applyHarnessConfigPatch(patch, successMessage: "默认 Thinking 档位已更新")
+        applyHarnessConfigPatch(patch, successMessage: "默认思考深度已更新")
     }
 
     @discardableResult
     func saveHarnessCliPath(_ harnessId: KotoHarnessId, cliPath: String) async -> Bool {
         guard !store.isLocalMachineReadOnly else {
-            settingsErrorMessage = "本机 koto-machine 离线，无法保存自定义 CLI 路径"
+            settingsErrorMessage = "本机后台服务离线，无法保存自定义 CLI 路径"
             return false
         }
         let trimmed = cliPath.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3327,7 +3335,7 @@ final class KotoMacWorkbenchModel {
     @discardableResult
     func updateProjectWorktreeSetupCommand(projectId: String, command: String) async -> Bool {
         guard store.isProjectWritable(projectId) else {
-            settingsErrorMessage = "所属 Machine 离线，无法修改项目配置"
+            settingsErrorMessage = "所属设备离线，无法修改项目配置"
             return false
         }
         guard !inFlightProjectMutationIds.contains(projectId) else { return false }
@@ -3352,7 +3360,7 @@ final class KotoMacWorkbenchModel {
 
     func removeRegisteredProject(projectId: String) {
         guard store.isProjectWritable(projectId) else {
-            settingsErrorMessage = "所属 Machine 离线，无法移除项目"
+            settingsErrorMessage = "所属设备离线，无法移除项目"
             return
         }
         guard !inFlightProjectMutationIds.contains(projectId) else { return }

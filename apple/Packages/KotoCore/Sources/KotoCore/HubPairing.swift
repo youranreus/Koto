@@ -237,13 +237,13 @@ public struct KotoEnrollURI: Sendable, Equatable {
     public static func parse(_ input: String) throws -> KotoEnrollURI {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            throw KotoCoreError.invalidEnrollURI("Enroll URI must not be empty")
+            throw KotoCoreError.invalidEnrollURI("配对链接不能为空")
         }
         guard !trimmed.contains("#") else {
-            throw KotoCoreError.invalidEnrollURI("Enroll URI must not contain a fragment")
+            throw KotoCoreError.invalidEnrollURI("配对链接不能包含 # 片段")
         }
         guard trimmed.lowercased().hasPrefix("koto://") else {
-            throw KotoCoreError.invalidEnrollURI("Unsupported URI scheme: expected koto://")
+            throw KotoCoreError.invalidEnrollURI("不支持的链接协议，需要以 koto:// 开头")
         }
 
         let remainder = String(trimmed.dropFirst("koto://".count))
@@ -253,13 +253,13 @@ public struct KotoEnrollURI: Sendable, Equatable {
 
         guard authorityAndPath.lowercased() == "enroll" else {
             if authorityAndPath.lowercased().hasPrefix("enroll/") {
-                throw KotoCoreError.invalidEnrollURI("koto://enroll must not include a path")
+                throw KotoCoreError.invalidEnrollURI("koto://enroll 链接不能包含额外路径")
             }
-            throw KotoCoreError.invalidEnrollURI("Expected koto://enroll authority, got \(authorityAndPath)")
+            throw KotoCoreError.invalidEnrollURI("需要 koto://enroll 链接，当前为 \(authorityAndPath)")
         }
 
         guard !rawQuery.isEmpty else {
-            throw KotoCoreError.invalidEnrollURI("koto://enroll requires hub, code, and role query parameters")
+            throw KotoCoreError.invalidEnrollURI("配对链接缺少 hub、code 或 role 参数")
         }
 
         let allowedKeys: Set<String> = ["hub", "code", "role"]
@@ -268,40 +268,40 @@ public struct KotoEnrollURI: Sendable, Equatable {
         for pair in rawQuery.split(separator: "&", omittingEmptySubsequences: false) {
             let pairStr = String(pair)
             guard let eqIdx = pairStr.firstIndex(of: "="), eqIdx > pairStr.startIndex else {
-                throw KotoCoreError.invalidEnrollURI("Malformed query parameter: \(pairStr)")
+                throw KotoCoreError.invalidEnrollURI("配对链接参数格式无效：\(pairStr)")
             }
             let rawKey = String(pairStr[..<eqIdx])
             let rawVal = String(pairStr[pairStr.index(after: eqIdx)...])
 
             guard let key = rawKey.removingPercentEncoding,
                   let value = rawVal.removingPercentEncoding else {
-                throw KotoCoreError.invalidEnrollURI("Malformed percent-encoding in query parameter \(rawKey)")
+                throw KotoCoreError.invalidEnrollURI("配对链接参数编码无效：\(rawKey)")
             }
             guard allowedKeys.contains(key) else {
-                throw KotoCoreError.invalidEnrollURI("Unexpected query parameter \"\(key)\" in koto://enroll URI")
+                throw KotoCoreError.invalidEnrollURI("配对链接包含未知参数「\(key)」")
             }
             guard params[key] == nil else {
-                throw KotoCoreError.invalidEnrollURI("Duplicate query parameter \"\(key)\" in koto://enroll URI")
+                throw KotoCoreError.invalidEnrollURI("配对链接包含重复参数「\(key)」")
             }
             params[key] = value
         }
 
         guard let hubRaw = params["hub"], let code = params["code"], let roleRaw = params["role"] else {
-            throw KotoCoreError.invalidEnrollURI("koto://enroll requires hub, code, and role query parameters")
+            throw KotoCoreError.invalidEnrollURI("配对链接缺少 hub、code 或 role 参数")
         }
         guard !code.isEmpty else {
-            throw KotoCoreError.invalidEnrollURI("Enrollment code must not be empty")
+            throw KotoCoreError.invalidEnrollURI("配对码不能为空")
         }
 
         guard let hubURL = URL(string: hubRaw),
               let scheme = hubURL.scheme?.lowercased(),
               scheme == "https" || scheme == "http",
               let host = hubURL.host, !host.isEmpty else {
-            throw KotoCoreError.invalidEnrollURI("Enrollment hub must be a valid http(s) URL")
+            throw KotoCoreError.invalidEnrollURI("Hub 地址必须是有效的 http(s) URL")
         }
         if scheme == "http", !URLSessionHubWebSocketDialer.isLoopbackHost(host) {
             throw KotoCoreError.invalidEnrollURI(
-                "Refusing insecure http:// Hub URL for non-loopback host \(host); use https://"
+                "非本机地址 \(host) 禁止使用不安全的 http://，请改用 https://"
             )
         }
 
@@ -312,7 +312,7 @@ public struct KotoEnrollURI: Sendable, Equatable {
         case "machine":
             role = .machine
         default:
-            throw KotoCoreError.invalidEnrollURI("Invalid enroll role \"\(roleRaw)\": expected client or machine")
+            throw KotoCoreError.invalidEnrollURI("无效的配对角色「\(roleRaw)」，应为 client 或 machine")
         }
 
         return KotoEnrollURI(hubURL: hubURL, code: code, role: role)
@@ -544,7 +544,7 @@ public struct HubEnrollmentClient: Sendable {
         let trimmedName = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else {
             throw KotoCoreError.wire(
-                KotoError(code: .invalidRequest, message: "deviceName must not be empty", retryable: false)
+                KotoError(code: .invalidRequest, message: "设备名称不能为空", retryable: false)
             )
         }
 
@@ -588,7 +588,7 @@ public struct HubEnrollmentClient: Sendable {
             throw KotoCoreError.wire(
                 KotoError(
                     code: code,
-                    message: "Hub enrollment failed (HTTP \(httpResponse.statusCode))",
+                    message: "Hub 配对失败（HTTP \(httpResponse.statusCode)）",
                     retryable: httpResponse.statusCode >= 500 || httpResponse.statusCode == 429
                 )
             )
@@ -624,14 +624,14 @@ public struct HubEnrollmentClient: Sendable {
 
     public static func validateHubHTTPURL(_ url: URL) throws {
         guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else {
-            throw KotoCoreError.invalidHubEndpoint("Hub URL scheme must be https (or loopback http)")
+            throw KotoCoreError.invalidHubEndpoint("Hub 地址必须以 https:// 开头（本机回环支持 http://）")
         }
         guard let host = url.host, !host.isEmpty else {
-            throw KotoCoreError.invalidHubEndpoint("Hub URL must include a host")
+            throw KotoCoreError.invalidHubEndpoint("Hub 地址缺少主机名")
         }
         if scheme == "http", !URLSessionHubWebSocketDialer.isLoopbackHost(host) {
             throw KotoCoreError.invalidHubEndpoint(
-                "Refusing insecure http:// Hub URL for non-loopback host \(host); use https://"
+                "非本机地址 \(host) 禁止使用不安全的 http://，请改用 https://"
             )
         }
     }
@@ -639,14 +639,14 @@ public struct HubEnrollmentClient: Sendable {
     private static func buildEnrollEndpointURL(baseURL: URL) throws -> URL {
         try validateHubHTTPURL(baseURL)
         guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
-            throw KotoCoreError.invalidHubEndpoint("Malformed Hub URL: \(baseURL.absoluteString)")
+            throw KotoCoreError.invalidHubEndpoint("Hub 地址格式无效：\(baseURL.absoluteString)")
         }
         let trimmedBase = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         components.path = trimmedBase.isEmpty ? "/api/v1/enroll" : "/\(trimmedBase)/api/v1/enroll"
         components.query = nil
         components.fragment = nil
         guard let url = components.url else {
-            throw KotoCoreError.invalidHubEndpoint("Failed to construct Hub enroll URL")
+            throw KotoCoreError.invalidHubEndpoint("无法构造 Hub 配对接口地址")
         }
         return url
     }

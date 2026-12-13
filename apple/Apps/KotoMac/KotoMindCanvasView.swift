@@ -80,7 +80,7 @@ struct KotoMindCanvasView: View {
         .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: scrollFollowState.showsScrollToBottomButton)
         .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.store.lastNotice)
         .alert(
-            "删除 Mind Session",
+            "删除会话",
             isPresented: Binding(
                 get: { model.pendingMindSessionDeletion != nil },
                 set: { if !$0 { model.pendingMindSessionDeletion = nil } }
@@ -94,7 +94,7 @@ struct KotoMindCanvasView: View {
                 model.confirmDeleteMindSession()
             }
         } message: { session in
-            Text("确定要删除「\(session.title)」吗？该 Mind Session 的历史对话记录将被永久移除。")
+            Text("确定要删除「\(session.title)」吗？该会话的历史记录将被永久移除。")
         }
     }
 
@@ -119,7 +119,7 @@ struct KotoMindCanvasView: View {
                         .foregroundStyle(KotoDesignTokens.accentColor)
                 }
 
-                Text("Mind")
+                Text(model.assistantDisplayName)
                     .font(KotoDesignTokens.Typography.headerCapsuleTitle)
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
 
@@ -140,7 +140,7 @@ struct KotoMindCanvasView: View {
                     .frame(width: 6, height: 6)
 
                 if model.store.isGlobalPanicActive {
-                    Text("已熔断")
+                    Text("已紧急停止")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
                         .padding(.horizontal, 5.5)
@@ -189,7 +189,7 @@ struct KotoMindCanvasView: View {
         .buttonStyle(.plain)
         .kotoFloatingControlGlass(interactive: true)
         .kotoPointerCursor()
-        .help(model.isMindDrawerOpen ? "收起右侧 Mind 抽屉" : "打开右侧 Mind 抽屉（管理 Mind Sessions、配置、Machine 态势与 Task 看板）")
+        .help(model.isMindDrawerOpen ? "收起右侧抽屉" : "打开右侧抽屉（管理会话、设置、设备状态与任务看板）")
         .frame(maxWidth: .infinity, alignment: .center)
     }
 
@@ -206,11 +206,11 @@ struct KotoMindCanvasView: View {
             }
 
             VStack(spacing: KotoDesignTokens.Spacing.xs) {
-                Text("连接自建 Hub 以启用 Mind")
+                Text("连接 Hub 以启用\(model.assistantDisplayName)")
                     .font(KotoDesignTokens.Typography.pageTitle)
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
 
-                Text("Mind 常驻于你的自建 Hub，跨所有已接入 Machine 持有长期记忆、自主 Task 看板与全局开发上下文。未配对时本机 ADE 工作台仍可独立使用。")
+                Text("\(model.assistantDisplayName)运行在你的自建 Hub 上，跨所有已连接设备持有长期记忆、任务看板与全局开发上下文。未配对时本机工作台仍可独立使用。")
                     .font(KotoDesignTokens.Typography.bodyCompact)
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     .multilineTextAlignment(.center)
@@ -359,7 +359,7 @@ struct KotoMindCanvasView: View {
                         .foregroundStyle(KotoDesignTokens.accentColor)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Mind · 跨机个人大脑")
+                    Text(model.assistantDisplayName)
                         .font(KotoDesignTokens.Typography.pageTitle)
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                     Text(anchor.subtitleText)
@@ -368,7 +368,7 @@ struct KotoMindCanvasView: View {
                 }
             }
 
-            Text("你可以直接询问各台 Machine 上的项目进展、复查待办 Task，或在下方输入 `@` 引用任意跨机 Coding Session / Project / Task，点击顶部「Mind」胶囊可随时打开右侧态势与看板抽屉。")
+            Text("你可以直接询问各台设备上的项目进展、复查待办任务，或在下方输入 `@` 引用任意跨设备项目、会话或任务，点击顶部「\(model.assistantDisplayName)」胶囊可随时打开右侧抽屉。")
                 .font(KotoDesignTokens.Typography.bodyCompact)
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -568,6 +568,7 @@ struct KotoMindCanvasView: View {
     private func dispatchProposalCard(_ proposal: KotoDispatchProposal) -> some View {
         KotoDispatchProposalCardView(
             proposal: proposal,
+            assistantDisplayName: model.assistantDisplayName,
             isHubConnected: model.store.isHubConnected,
             isTargetMachineOnline: model.isTargetMachineOnline(for: proposal),
             isTargetMachinePanicLocked: model.isTargetMachinePanicLocked(for: proposal),
@@ -597,17 +598,17 @@ struct KotoMindCanvasView: View {
                 .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("全局 Panic Stop 熔断已锁定")
+                Text("全局紧急停止已激活")
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
-                Text("所有跨机写派发已降级为 read-only，待批 Dispatch Proposal 已作废。确认安全后可在右侧 Mind 抽屉解除锁定。")
+                Text("所有跨设备派发已降级锁定为只读，待审批派发请求已作废。确认安全后可在右侧抽屉解除锁定。")
                     .font(.system(size: 11.5))
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
             }
 
             Spacer(minLength: 4)
 
-            Button("管理熔断") {
+            Button("管理锁定") {
                 model.selectMindDrawerTab(.overview)
             }
             .buttonStyle(.plain)

@@ -46,7 +46,7 @@ struct KotoSidebarView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Text("Mind")
+                        Text(model.assistantDisplayName)
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
 
@@ -78,7 +78,7 @@ struct KotoSidebarView: View {
                                     Capsule()
                                         .fill(KotoDesignTokens.Colors.statusDanger)
                                 )
-                                .help("待审批 Dispatch Proposal")
+                                .help("待审批派发请求")
                         }
                     }
 
@@ -94,7 +94,7 @@ struct KotoSidebarView: View {
                     if model.store.isGlobalPanicActive {
                         HStack(spacing: 4) {
                             KotoIcon(.octagonAlert, size: 11, variant: .fill)
-                            Text("熔断锁定")
+                            Text("已紧急停止")
                                 .font(.system(size: 10.5, weight: .semibold))
                         }
                         .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
@@ -126,7 +126,7 @@ struct KotoSidebarView: View {
                             Circle()
                                 .fill(KotoDesignTokens.Colors.statusAttention)
                                 .frame(width: 5, height: 5)
-                            Text("内核·\(sidecarLabel)")
+                            Text("服务·\(sidecarLabel)")
                                 .font(.system(size: 10, weight: .medium))
                                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                         }
@@ -169,7 +169,7 @@ struct KotoSidebarView: View {
             isBrandHovered = hovering
         }
         .kotoPointerCursor()
-        .help("切入统一大脑 Mind 对话、Machine 态势与 Task 看板")
+        .help("切换到\(model.assistantDisplayName)、设备状态与任务看板")
     }
 
     private func mindHeroIcon(isSelected: Bool) -> some View {
@@ -195,7 +195,7 @@ struct KotoSidebarView: View {
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
 
                 TextField(
-                    model.isMultiMachineActive ? "搜索会话 / Project / Machine / 分支…" : "搜索会话 / Project / 分支…",
+                    model.isMultiMachineActive ? "搜索会话 / 项目 / 设备 / 分支…" : "搜索会话 / 项目 / 分支…",
                     text: $model.searchQuery
                 )
                     .textFieldStyle(.plain)
@@ -227,7 +227,7 @@ struct KotoSidebarView: View {
             KotoSidebarIconButton(
                 icon: .squarePen,
                 isActive: !model.isMindViewActive && model.isComposingNewSession,
-                helpText: "新建对话"
+                helpText: "新建会话"
             ) {
                 model.beginNewSession()
             }
@@ -254,7 +254,7 @@ struct KotoSidebarView: View {
                 if activeSections.isEmpty && completedSessions.isEmpty {
                     emptySidebarNotice
                 } else if activeSections.isEmpty {
-                    Text(isSearchActive ? "活跃列表中无匹配会话" : "当前无进行中的 Coding Session")
+                    Text(isSearchActive ? "活跃列表中无匹配会话" : "当前无进行中的会话")
                         .font(.system(size: 11.5))
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                         .frame(maxWidth: .infinity, alignment: .center)
@@ -299,11 +299,11 @@ struct KotoSidebarView: View {
         VStack(alignment: .leading, spacing: 3) {
             ForEach(sessions, id: \.sessionId) { session in
                 let isSelected = !model.isMindViewActive && !model.isComposingNewSession && model.selectedSessionId == session.sessionId
-                let projectName = model.store.projectsById[session.projectId]?.name ?? "未命名 Project"
+                let projectName = model.store.projectsById[session.projectId]?.name ?? "未命名项目"
                 let isLocal = model.store.isLocalMachine(session.machineId)
                     || (model.store.localMachineId == nil && model.store.machine == nil && !model.store.isHubConfigured)
                 let sessionMachine = model.store.machinesById[session.machineId]
-                let machineName = sessionMachine?.name ?? (isLocal ? (model.store.machine?.name ?? "本机 Machine") : session.machineId)
+                let machineName = sessionMachine?.name ?? (isLocal ? (model.store.machine?.name ?? "本机") : session.machineId)
                 let isMachineOnline = model.store.isSessionWritable(session.sessionId)
                 let machineStatus: KotoMachineStatus = isLocal
                     ? (model.store.connectionState.isConnected ? (sessionMachine?.status ?? .online) : .offline)
@@ -325,6 +325,7 @@ struct KotoSidebarView: View {
                     isReadOnly: isSessionReadOnly,
                     canHandoff: canHandoff,
                     isMultiMachine: model.isMultiMachineActive,
+                    assistantDisplayName: model.assistantDisplayName,
                     isLifecycleBusy: isBusy,
                     canSettle: canSettle,
                     isRenaming: isRenaming,
@@ -369,12 +370,12 @@ struct KotoSidebarView: View {
 
     private var emptySidebarNotice: some View {
         VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.xs) {
-            Text(model.searchQuery.isEmpty ? "尚无 Coding Session" : "没有匹配的 Coding Session")
+            Text(model.searchQuery.isEmpty ? "还没有会话" : "没有匹配的会话")
                 .font(KotoDesignTokens.Typography.rowTitle)
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
             Text(
                 model.searchQuery.isEmpty
-                    ? "点击左下角添加一个 Project，或点右上角新建按钮开启对话。"
+                    ? "点击左下角「添加项目文件夹」，或点击右上角「新建会话」开始。"
                     : "尝试更换关键词或清空搜索。"
             )
             .font(KotoDesignTokens.Typography.rowMeta)
@@ -440,8 +441,8 @@ struct KotoSidebarView: View {
                 icon: .folderPlus,
                 isDisabled: model.store.isLocalMachineReadOnly,
                 helpText: model.store.isLocalMachineReadOnly
-                    ? "本机 Machine 离线，暂不可添加本地 Project"
-                    : "添加本地 Project"
+                    ? "本机后台服务离线，暂不可添加项目文件夹"
+                    : "添加项目文件夹"
             ) {
                 model.presentRegisterProjectPicker()
             }
@@ -462,7 +463,7 @@ struct KotoSidebarView: View {
 
             KotoSidebarIconButton(
                 icon: .rotateCw,
-                helpText: model.isMultiMachineActive ? "刷新本机与 Hub 多机状态" : "刷新本机 Machine 状态与会话列表"
+                helpText: model.isMultiMachineActive ? "刷新本机与远程设备状态" : "刷新本机状态与会话列表"
             ) {
                 model.refreshWorkbench()
             }
@@ -547,6 +548,7 @@ private struct KotoSidebarSessionRow: View {
     let isReadOnly: Bool
     let canHandoff: Bool
     let isMultiMachine: Bool
+    let assistantDisplayName: String
     let isLifecycleBusy: Bool
     let canSettle: Bool
     let isRenaming: Bool
@@ -683,13 +685,13 @@ private struct KotoSidebarSessionRow: View {
                             Button {
                                 onJumpToSourceMind()
                             } label: {
-                                KotoSessionOriginBadge(origin: session.origin)
+                                KotoSessionOriginBadge(origin: session.origin, assistantDisplayName: assistantDisplayName)
                             }
                             .buttonStyle(.plain)
                             .kotoPointerCursor()
-                            .help("点击跳回源 Mind Session")
+                            .help("跳回源\(assistantDisplayName)会话")
                         } else {
-                            KotoSessionOriginBadge(origin: session.origin)
+                            KotoSessionOriginBadge(origin: session.origin, assistantDisplayName: assistantDisplayName)
                         }
 
                         if let attentionLabel = attentionBadgeLabel {
@@ -746,7 +748,7 @@ private struct KotoSidebarSessionRow: View {
                 Button {
                     onSettle()
                 } label: {
-                    KotoIconLabel("设为完成", icon: .circleCheck)
+                    KotoIconLabel("标记完成", icon: .circleCheck)
                 }
                 .disabled(!canSettle || isLifecycleBusy)
             }
@@ -762,7 +764,7 @@ private struct KotoSidebarSessionRow: View {
                 onHandoff()
             } label: {
                 KotoIconLabel(
-                    isMultiMachine ? "Handoff（跨机 / 跨 Harness）…" : "跨 Harness Handoff…",
+                    "交接会话…",
                     icon: .arrowLeftRight
                 )
             }
@@ -772,7 +774,7 @@ private struct KotoSidebarSessionRow: View {
                 Button {
                     onJumpToSourceMind()
                 } label: {
-                    KotoIconLabel("跳回源 Mind Session", icon: .sparkles)
+                    KotoIconLabel("跳回源\(assistantDisplayName)会话", icon: .sparkles)
                 }
             }
 
@@ -810,9 +812,9 @@ private struct KotoSidebarSessionRow: View {
         if isSettled {
             helpText = "重新打开会话"
         } else if !canSettle {
-            helpText = "运行中或待审批会话不可设为完成"
+            helpText = "运行中或待审批会话不可标记完成"
         } else {
-            helpText = "设为完成"
+            helpText = "标记完成"
         }
 
         return Button {

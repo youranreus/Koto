@@ -90,7 +90,7 @@ extension KotoMacWorkbenchModel {
                     if result.dispatched {
                         showMindFeedback("已批准并派发至「\(proposal.targetMachineName)」")
                     } else {
-                        showMindFeedback("审批单已处理")
+                        showMindFeedback("派发请求已处理")
                     }
                 }
             } catch {
@@ -117,7 +117,7 @@ extension KotoMacWorkbenchModel {
                     reason: reason
                 )
                 if result != nil {
-                    showMindFeedback("已拒绝跨机派发审批单")
+                    showMindFeedback("已拒绝派发请求")
                 }
             } catch {
                 dispatchProposalErrorById[proposalId] = error.localizedDescription
@@ -157,7 +157,7 @@ extension KotoMacWorkbenchModel {
                 selectSession(targetSessionId)
             } else {
                 mindTransientFeedback = nil
-                mindInlineErrorMessage = "未找到目标 Coding Session（\(targetSessionId)），可能已被删除或所属 Machine 离线"
+                mindInlineErrorMessage = "未找到目标会话（\(targetSessionId)），可能已被删除或所属设备离线"
             }
         }
     }
@@ -189,9 +189,9 @@ extension KotoMacWorkbenchModel {
                 globalPanicReasonDraft = ""
                 let cancelledCount = result.cancelledProposalIds.count
                 let interruptedCount = result.interruptedSessionIds.count
-                showMindFeedback("全局 Panic Stop 已激活（作废 \(cancelledCount) 项提案，中断 \(interruptedCount) 条 Mind 会话）")
+                showMindFeedback("全局紧急停止已激活（作废 \(cancelledCount) 项派发请求，中断 \(interruptedCount) 条\(assistantDisplayName)派发会话）")
             } catch {
-                panicActionErrorMessage = "触发全局 Panic Stop 失败：\(error.localizedDescription)"
+                panicActionErrorMessage = "触发全局紧急停止失败：\(error.localizedDescription)"
             }
         }
     }
@@ -207,9 +207,9 @@ extension KotoMacWorkbenchModel {
             }
             do {
                 _ = try await store.clearPanicStop(scope: .global, reason: "client_manual_clear")
-                showMindFeedback("已解除全局 Panic Stop 锁定")
+                showMindFeedback("已解除全局紧急停止锁定")
             } catch {
-                panicActionErrorMessage = "解除全局 Panic Stop 失败：\(error.localizedDescription)"
+                panicActionErrorMessage = "解除全局紧急停止失败：\(error.localizedDescription)"
             }
         }
     }
@@ -218,8 +218,8 @@ extension KotoMacWorkbenchModel {
         let machineName = store.machinesById[machineId]?.name ?? machineId
         performMachinePanicStopMutation(
             machineId: machineId,
-            successMessage: "已对「\(machineName)」触发单机 Panic Stop",
-            errorPrefix: "单机 Panic Stop 失败"
+            successMessage: "已对「\(machineName)」触发单机紧急停止",
+            errorPrefix: "单机紧急停止失败"
         ) {
             _ = try await self.store.triggerPanicStop(
                 scope: .machine,
@@ -233,8 +233,8 @@ extension KotoMacWorkbenchModel {
         let machineName = store.machinesById[machineId]?.name ?? machineId
         performMachinePanicStopMutation(
             machineId: machineId,
-            successMessage: "已解除「\(machineName)」的单机 Panic Stop",
-            errorPrefix: "解除单机 Panic Stop 失败"
+            successMessage: "已解除「\(machineName)」的单机紧急停止",
+            errorPrefix: "解除单机紧急停止失败"
         ) {
             _ = try await self.store.clearPanicStop(
                 scope: .machine,
@@ -284,12 +284,12 @@ extension KotoMacWorkbenchModel {
         if let machine = store.machinesById[machineId] {
             if let authorizationLevel,
                !KotoDispatchPolicyPresentation.isAllowed(authorizationLevel, ceiling: machine.localCeiling) {
-                settingsErrorMessage = "策略档位不可超过本机只读上限（\(KotoDispatchPolicyPresentation.rawLabel(for: machine.localCeiling))）"
+                settingsErrorMessage = "授权等级不可超过本机上限（\(KotoDispatchPolicyPresentation.shortLabel(for: machine.localCeiling))）"
                 return
             }
             if let mindMaxRuntimeMode,
                !KotoStrategyPolicy.isAllowed(mindMaxRuntimeMode, ceiling: machine.mindMaxRuntimeMode) {
-                settingsErrorMessage = "Mind 运行权限上限不可超过本机只读上限（\(KotoStrategyPolicy.displayName(for: machine.mindMaxRuntimeMode))）"
+                settingsErrorMessage = "\(assistantDisplayName)运行权限上限不可超过本机上限（\(KotoStrategyPolicy.displayName(for: machine.mindMaxRuntimeMode))）"
                 return
             }
         }
@@ -304,9 +304,9 @@ extension KotoMacWorkbenchModel {
                     authorizationLevel: authorizationLevel,
                     mindMaxRuntimeMode: mindMaxRuntimeMode
                 )
-                showSettingsFeedback("已更新 Machine 授权策略")
+                showSettingsFeedback("已更新设备授权策略")
             } catch {
-                settingsErrorMessage = "更新 Machine 授权策略失败：\(error.localizedDescription)"
+                settingsErrorMessage = "更新设备授权策略失败：\(error.localizedDescription)"
             }
         }
     }

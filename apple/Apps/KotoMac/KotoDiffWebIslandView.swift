@@ -32,7 +32,7 @@ final class KotoDiffWebBridgeHost: NSObject, WKScriptMessageHandler {
 
     private func loadOfflineBundle() {
         guard let indexURL = KotoDiffWebBundle.indexHTMLURL else {
-            onRenderError?("找不到离线 KotoDiffWeb 资源包")
+            onRenderError?("找不到离线变更审阅资源包")
             return
         }
         page.load(indexURL)

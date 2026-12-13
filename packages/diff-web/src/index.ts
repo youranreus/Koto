@@ -32,11 +32,11 @@ export function createDiffWebAssets(bundledJs: string): DiffWebAssetBundle {
 
   return {
     "index.html": `<!doctype html>
-<html lang="en" data-theme="light">
+<html lang="zh-CN" data-theme="light">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Koto Diff Island</title>
+    <title>变更审阅</title>
     <link rel="stylesheet" href="./diff-web.css" />
   </head>
   <body>

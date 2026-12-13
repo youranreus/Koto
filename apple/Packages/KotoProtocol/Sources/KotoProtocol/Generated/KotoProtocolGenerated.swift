@@ -7412,6 +7412,7 @@ public struct KotoMindSessionUpdatedPayload: Codable, Sendable, Equatable {
 }
 
 public struct KotoMindSettings: Codable, Sendable, Equatable {
+    public let displayName: String?
     public let model: String
     public let provider: String
     public let reasoningEffort: String?
@@ -7425,6 +7426,7 @@ public struct KotoMindSettings: Codable, Sendable, Equatable {
     public let updatedAt: String
 
     public init(
+        displayName: String? = nil,
         model: String,
         provider: String,
         reasoningEffort: String? = nil,
@@ -7437,6 +7439,7 @@ public struct KotoMindSettings: Codable, Sendable, Equatable {
         managedLockedKeys: [String],
         updatedAt: String
     ) {
+        self.displayName = displayName
         self.model = model
         self.provider = provider
         self.reasoningEffort = reasoningEffort
@@ -7475,6 +7478,7 @@ public struct KotoMindSettingsGetResult: Codable, Sendable, Equatable {
 }
 
 public struct KotoMindSettingsUpdateParams: Codable, Sendable, Equatable {
+    public let displayName: String?
     public let model: String?
     public let provider: String?
     public let reasoningEffort: String?
@@ -7483,6 +7487,7 @@ public struct KotoMindSettingsUpdateParams: Codable, Sendable, Equatable {
     public let soulMarkdown: String?
 
     public init(
+        displayName: String? = nil,
         model: String? = nil,
         provider: String? = nil,
         reasoningEffort: String? = nil,
@@ -7490,6 +7495,7 @@ public struct KotoMindSettingsUpdateParams: Codable, Sendable, Equatable {
         apiKeyProvider: String? = nil,
         soulMarkdown: String? = nil
     ) {
+        self.displayName = displayName
         self.model = model
         self.provider = provider
         self.reasoningEffort = reasoningEffort

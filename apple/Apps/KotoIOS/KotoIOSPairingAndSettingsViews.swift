@@ -26,7 +26,7 @@ struct KotoIOSOnboardingView: View {
                             .font(.system(size: 26, weight: .bold))
                             .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
 
-                        Text("配对你的自建 Hub，随时随地与跨机个人大脑 Mind 对话、流转 Task 看板，并在移动端安全审批跨机派发。")
+                        Text("配对你的自建 Hub，随时随地与\(model.assistantDisplayName)交流、管理任务看板，并在移动端安全审批跨设备派发。")
                             .font(KotoDesignTokens.Typography.body)
                             .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     }
@@ -81,7 +81,7 @@ struct KotoIOSPairingFormSection: View {
 
             if model.pairingInputMode == .uri {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("koto://enroll 深度链接")
+                    Text("配对链接（koto://enroll?...）")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
 
@@ -150,7 +150,7 @@ struct KotoIOSPairingFormSection: View {
                     }
 
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("一次性 Client 配对码（由 VPS `koto-hub` CLI 签发）")
+                        Text("一次性客户端配对码（由服务器 `koto-hub` CLI 签发）")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                         TextField("一次性配对码", text: $model.pairingCodeDraft)
@@ -201,6 +201,7 @@ struct KotoIOSPairingFormSection: View {
 struct KotoIOSSettingsSheet: View {
     @Bindable var model: KotoIOSModel
     @Environment(\.dismiss) private var dismiss
+    @State private var assistantNameDraft: String = ""
 
     var body: some View {
         let hubSummary = KotoHubConnectionPresentation.summary(for: model.store.hubConnectionState)
@@ -231,7 +232,20 @@ struct KotoIOSSettingsSheet: View {
                     }
                 }
 
-                Section("Hub 连接与移动端生命周期") {
+                if model.store.isHubConfigured {
+                    Section("助理名称") {
+                        HStack(spacing: 8) {
+                            TextField("默认「助理」，留空恢复默认", text: $assistantNameDraft)
+                                .disabled(!model.store.isHubConnected || model.isSavingAssistantName)
+                            Button(model.isSavingAssistantName ? "保存中…" : "保存") {
+                                model.updateAssistantDisplayName(assistantNameDraft)
+                            }
+                            .disabled(!model.store.isHubConnected || model.isSavingAssistantName)
+                        }
+                    }
+                }
+
+                Section("Hub 连接") {
                     HStack {
                         Text("连接状态")
                         Spacer()
@@ -255,17 +269,18 @@ struct KotoIOSSettingsSheet: View {
                     }
 
                     HStack {
-                        Text("同步游标")
+                        Text("同步进度")
                         Spacer()
-                        Text("hubSeq \(model.store.lastHubSeq)")
-                            .font(.system(size: 13, design: .monospaced))
+                        Text("已同步至第 \(model.store.lastHubSeq) 条")
+                            .font(.system(size: 12.5))
+                            .monospacedDigit()
                             .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     }
 
                     HStack {
-                        Text("后台排空策略")
+                        Text("后台连接策略")
                         Spacer()
-                        Text("切后台 10s 排空断连 · 回前台/切网即刻重连")
+                        Text("切后台后短时保活 · 回前台或切网自动重连")
                             .font(.system(size: 12))
                             .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     }
@@ -274,7 +289,7 @@ struct KotoIOSSettingsSheet: View {
                         Button {
                             model.lifecycleController.triggerManualReconnect()
                         } label: {
-                            KotoIconLabel("立即重连并增量追平", icon: .sync, size: KotoDesignTokens.Icon.Size.sm)
+                            KotoIconLabel("立即重连并同步", icon: .sync, size: KotoDesignTokens.Icon.Size.sm)
                         }
                     }
                 }
@@ -327,7 +342,7 @@ struct KotoIOSSettingsSheet: View {
                 } header: {
                     Text("推送通知（APNs）")
                 } footer: {
-                    Text("仅推送待决审批（Dispatch Proposal 与 Runtime Request）。严守安全红线：锁屏通知仅提供「打开审阅」与「拒绝（1-RTT）」，批准写操作必须解锁进入端内审批 Sheet；未开启权限或 Hub 未配置 .p8 时自动优雅降级为端内实时审批。")
+                    Text("仅推送待审批的派发请求与权限请求。锁屏通知仅提供「打开审阅」与「拒绝」，批准操作必须解锁进入应用确认；未开启权限或 Hub 未配置推送证书时自动降级为端内实时审批。")
                         .font(.system(size: 11.5))
                 }
 
@@ -340,7 +355,7 @@ struct KotoIOSSettingsSheet: View {
                         Button(role: .destructive) {
                             model.isConfirmingUnpair = true
                         } label: {
-                            KotoIconLabel("解绑 Hub 并清除本地凭证与缓存", icon: .unlink, size: KotoDesignTokens.Icon.Size.sm)
+                            KotoIconLabel("解除配对并清除本地凭证与缓存", icon: .unlink, size: KotoDesignTokens.Icon.Size.sm)
                         }
                     }
                 } else {
@@ -351,7 +366,7 @@ struct KotoIOSSettingsSheet: View {
                 }
 
                 if !model.machinePostureItems.isEmpty {
-                    Section("已接入 Machine (\(model.machinePostureItems.count))") {
+                    Section("已连接设备 (\(model.machinePostureItems.count))") {
                         ForEach(model.machinePostureItems) { machine in
                             HStack {
                                 Circle()
@@ -365,7 +380,7 @@ struct KotoIOSSettingsSheet: View {
                                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                                 }
                                 Spacer()
-                                Text(machine.isPanicLocked ? "已熔断" : machine.statusLabel)
+                                Text(machine.isPanicLocked ? "已紧急停止" : machine.statusLabel)
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(machine.isPanicLocked ? KotoDesignTokens.Colors.statusDanger : machine.statusTint)
                             }
@@ -380,9 +395,15 @@ struct KotoIOSSettingsSheet: View {
                     Button("完成") { dismiss() }
                 }
             }
-            .alert("解绑自建 Hub", isPresented: $model.isConfirmingUnpair) {
+            .onAppear {
+                assistantNameDraft = model.store.mindSettings?.displayName ?? ""
+            }
+            .onChange(of: model.store.mindSettings?.displayName) { _, newValue in
+                assistantNameDraft = newValue ?? ""
+            }
+            .alert("解除 Hub 配对", isPresented: $model.isConfirmingUnpair) {
                 Button("取消", role: .cancel) {}
-                Button("确认解绑", role: .destructive) {
+                Button("确认解除", role: .destructive) {
                     model.unpairHub()
                 }
             } message: {
@@ -428,16 +449,16 @@ struct KotoIOSPanicStopSheet: View {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 8) {
                             KotoIcon(.shieldAlert, size: KotoDesignTokens.Icon.Size.lg, variant: .fill, color: KotoDesignTokens.Colors.statusDanger)
-                            Text(model.store.isGlobalPanicActive ? "全局 Panic Stop 已激活" : "全局紧急熔断（Panic Stop）")
+                            Text(model.store.isGlobalPanicActive ? "全局紧急停止已激活" : "全局紧急停止")
                                 .font(.headline)
                         }
 
-                        Text("触发后立即将所有已接入 Machine 锁回 `read-only`、批量作废全部待批 Dispatch Proposal，并强制中断所有由 Mind 发起的活跃 Coding Session。")
+                        Text("触发后立即将所有已连接设备锁回只读、作废全部待审批派发请求，并中断所有由\(model.assistantDisplayName)发起的活跃会话。")
                             .font(KotoDesignTokens.Typography.bodyCompact)
                             .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
 
                         if !model.store.isGlobalPanicActive {
-                            TextField("熔断原因（可选）", text: $model.globalPanicReasonDraft)
+                            TextField("停止原因（可选）", text: $model.globalPanicReasonDraft)
                                 .textFieldStyle(.roundedBorder)
                                 .disabled(!model.store.isHubConnected || model.isMutatingGlobalPanic)
 
@@ -446,7 +467,7 @@ struct KotoIOSPanicStopSheet: View {
                             } label: {
                                 HStack {
                                     if model.isMutatingGlobalPanic { ProgressView().tint(.white) }
-                                    Text("立即触发全局 Panic Stop")
+                                    Text("立即触发全局紧急停止")
                                         .fontWeight(.semibold)
                                 }
                                 .frame(maxWidth: .infinity)
@@ -461,7 +482,7 @@ struct KotoIOSPanicStopSheet: View {
                             } label: {
                                 HStack {
                                     if model.isMutatingGlobalPanic { ProgressView() }
-                                    Text("解除全局 Panic Stop 锁定")
+                                    Text("解除全局紧急停止锁定")
                                         .fontWeight(.semibold)
                                 }
                                 .frame(maxWidth: .infinity)
@@ -482,26 +503,26 @@ struct KotoIOSPanicStopSheet: View {
                 }
 
                 if !model.machinePostureItems.isEmpty {
-                    Section("单机熔断控制") {
+                    Section("单机紧急停止") {
                         ForEach(model.machinePostureItems) { machine in
                             let isBusy = model.inFlightPanicMachineIds.contains(machine.machineId)
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(machine.name)
                                         .font(.system(size: 14, weight: .semibold))
-                                    Text(machine.isPanicLocked ? "已熔断锁定" : machine.statusLabel)
+                                    Text(machine.isPanicLocked ? "已紧急停止" : machine.statusLabel)
                                         .font(.system(size: 11.5))
                                         .foregroundStyle(machine.isPanicLocked ? KotoDesignTokens.Colors.statusDanger : KotoDesignTokens.Colors.textSecondary)
                                 }
                                 Spacer()
                                 if machine.isPanicLocked {
-                                    Button("解除") {
+                                    Button("解除锁定") {
                                         model.clearMachinePanicStop(machineId: machine.machineId)
                                     }
                                     .buttonStyle(.bordered)
                                     .disabled(!model.store.isHubConnected || isBusy || model.store.isGlobalPanicActive)
                                 } else {
-                                    Button("熔断", role: .destructive) {
+                                    Button("紧急停止", role: .destructive) {
                                         model.triggerMachinePanicStop(machineId: machine.machineId)
                                     }
                                     .buttonStyle(.bordered)
@@ -512,7 +533,7 @@ struct KotoIOSPanicStopSheet: View {
                     }
                 }
             }
-            .navigationTitle("Panic Stop")
+            .navigationTitle("紧急停止")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

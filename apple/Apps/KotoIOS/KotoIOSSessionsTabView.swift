@@ -304,14 +304,14 @@ struct KotoIOSSessionsTabView: View {
                         model.jumpToSourceMindSession(sourceMindId)
                     } label: {
                         HStack(spacing: 2) {
-                            KotoSessionOriginBadge(origin: .mind)
+                            KotoSessionOriginBadge(origin: .mind, assistantDisplayName: model.assistantDisplayName)
                             KotoIcon(.arrowUpRight, size: 10, color: KotoDesignTokens.accentColor)
                         }
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("跳转回源 Mind Session")
+                    .accessibilityLabel("跳回源\(model.assistantDisplayName)会话")
                 } else {
-                    KotoSessionOriginBadge(origin: session.origin)
+                    KotoSessionOriginBadge(origin: session.origin, assistantDisplayName: model.assistantDisplayName)
                 }
             }
         }
@@ -329,20 +329,20 @@ struct KotoIOSSessionsTabView: View {
     private func emptyStateCard(totalCount: Int) -> some View {
         VStack(spacing: 8) {
             KotoIcon(.monitorSmartphone, size: KotoDesignTokens.Icon.Size.xl, color: KotoDesignTokens.Colors.textTertiary)
-            Text(totalCount == 0 ? "暂无跨机 Coding Session" : "当前筛选条件下暂无会话")
+            Text(totalCount == 0 ? "还没有会话" : "当前筛选条件下暂无会话")
                 .font(.system(size: 14.5, weight: .semibold))
                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
             Text(
                 totalCount == 0
-                    ? "在已接入 Hub 的 Machine 上创建会话，或通过 Mind 跨机派发后，此处将实时同步进度与审批状态。"
-                    : "切换上方 Machine 筛选器查看全部设备的 Coding Session。"
+                    ? "在已连接 Hub 的设备上创建会话，或通过\(model.assistantDisplayName)跨设备派发后，此处将实时同步进度与审批状态。"
+                    : "切换上方设备筛选器查看全部设备的会话。"
             )
             .font(KotoDesignTokens.Typography.bodyCompact)
             .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
             .multilineTextAlignment(.center)
 
             if model.selectedMachineFilterId != nil {
-                Button("显示全部 Machine") {
+                Button("显示全部设备") {
                     model.selectedMachineFilterId = nil
                 }
                 .font(.system(size: 13, weight: .semibold))

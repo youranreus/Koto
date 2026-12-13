@@ -87,13 +87,13 @@ import Testing
     let countdownNormal = KotoDispatchProposalPresentation.ttlCountdown(expiresAt: tenMinLater, now: baseDate)
     #expect(countdownNormal.isExpired == false)
     #expect(countdownNormal.isUrgent == false)
-    #expect(countdownNormal.text == "剩余 10m 05s")
+    #expect(countdownNormal.text == "剩余 10 分 05 秒")
 
     let fortySecLater = isoFormatter.string(from: baseDate.addingTimeInterval(40))
     let countdownUrgent = KotoDispatchProposalPresentation.ttlCountdown(expiresAt: fortySecLater, now: baseDate)
     #expect(countdownUrgent.isExpired == false)
     #expect(countdownUrgent.isUrgent == true)
-    #expect(countdownUrgent.text == "剩余 40s")
+    #expect(countdownUrgent.text == "剩余 40 秒")
 
     let past = isoFormatter.string(from: baseDate.addingTimeInterval(-5))
     let countdownExpired = KotoDispatchProposalPresentation.ttlCountdown(expiresAt: past, now: baseDate)
@@ -127,7 +127,7 @@ import Testing
         isTargetMachinePanicLocked: true,
         isExpired: false
     )
-    #expect(panicReason?.contains("Panic Stop") == true)
+    #expect(panicReason?.contains("紧急停止") == true)
 }
 
 @Test func machinePostureProjectsPanicLockAndPendingDispatchCount() {
@@ -165,5 +165,5 @@ import Testing
     #expect(items[0].pendingDispatchProposalCount == 2)
     #expect(items[0].localCeilingLabel == KotoDispatchPolicyPresentation.displayLabel(for: .autoDispatch))
     #expect(items[0].effectiveAuthorizationLabel == KotoDispatchPolicyPresentation.displayLabel(for: .readOnly))
-    #expect(KotoMindMachinePosturePresentation.authorizationLabel(for: .approveRequired) == "需审批 (approve-required)")
+    #expect(KotoMindMachinePosturePresentation.authorizationLabel(for: .approveRequired) == "需审批")
 }

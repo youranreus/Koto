@@ -124,8 +124,8 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
 
     private func startPty(store: KotoStore) async {
         guard !store.isLocalMachineReadOnly else {
-            status = .disconnected("本机 Machine 离线")
-            errorMessage = "本机 Machine 离线，终端暂不可用"
+            status = .disconnected("本机后台服务离线")
+            errorMessage = "本机后台服务离线，终端暂不可用"
             return
         }
 

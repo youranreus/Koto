@@ -157,7 +157,7 @@ extension KotoStore {
                 throw KotoCoreError.wire(
                     KotoError(
                         code: .forbidden,
-                        message: "目标 Machine 处于 Panic Stop 锁定态，已禁止跨机派发",
+                        message: "目标设备已处于紧急停止锁定状态，已禁止跨设备派发",
                         retryable: false,
                         details: ["machineId": .string(knownProposal.targetMachineId)]
                     )
@@ -167,7 +167,7 @@ extension KotoStore {
                 throw KotoCoreError.wire(
                     KotoError(
                         code: .machineDisconnected,
-                        message: "目标 Machine「\(knownProposal.targetMachineName)」当前离线，无法批准派发",
+                        message: "目标设备「\(knownProposal.targetMachineName)」当前离线，无法批准派发",
                         retryable: true,
                         details: ["machineId": .string(knownProposal.targetMachineId)]
                     )
@@ -329,7 +329,7 @@ extension KotoStore {
             throw KotoCoreError.wire(
                 KotoError(
                     code: .machineDisconnected,
-                    message: "目标 Machine「\(remoteState.name)」离线，无法修改授权策略",
+                    message: "目标设备「\(remoteState.name)」离线，无法修改授权策略",
                     retryable: true,
                     details: ["machineId": .string(machineId)]
                 )
@@ -378,7 +378,7 @@ extension KotoStore {
             throw KotoCoreError.wire(
                 KotoError(
                     code: .machineDisconnected,
-                    message: "目标 Machine「\(remoteState.name)」离线，无法修改 Project 授权策略",
+                    message: "目标设备「\(remoteState.name)」离线，无法修改项目授权策略",
                     retryable: true,
                     details: ["machineId": .string(remoteMachineId)]
                 )

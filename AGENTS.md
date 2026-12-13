@@ -19,3 +19,7 @@
 ### Icons
 
 使用 UI 图标、菜单/状态栏图标，或向 `packages/design-tokens/icons-manifest.json` / `custom-icons/` 增改图标前，先读 `docs/agents/icons.md`（统一使用 `KotoIcon` / `KotoIconLabel` 与 Kubai Icons `line` 风格）。
+
+### UI copy
+
+编写或修改任何面向用户的界面文案、提示语、菜单或报错信息前，先读 `docs/agents/ui-copy.md`（内部领域术语仅用于代码与架构文档，面向用户的文案必须遵循自然中文与产品术语映射，不得暴露内部术语、协议字段或 ADR 编号）。

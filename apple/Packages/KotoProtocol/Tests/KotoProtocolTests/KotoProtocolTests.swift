@@ -852,6 +852,7 @@ private func reencodeAsJSONValue<T: Encodable>(_ value: T) throws -> KotoJSONVal
 
     let settingsResult = KotoMindSettingsGetResult(
         settings: KotoMindSettings(
+            displayName: "小K",
             model: "claude-sonnet-4-6",
             provider: "anthropic",
             reasoningEffort: "medium",

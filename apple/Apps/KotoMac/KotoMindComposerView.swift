@@ -58,7 +58,7 @@ struct KotoMindReferenceChipButton: View {
                 }
                 .buttonStyle(.plain)
                 .kotoPointerCursor()
-                .help("固定到当前 Mind Session 聚焦上下文")
+                .help("固定到当前会话聚焦上下文")
             }
 
             if isRemovable, let onRemove {
@@ -314,7 +314,7 @@ struct KotoMindComposerView: View {
                 }
                 .buttonStyle(.plain)
                 .kotoPointerCursor()
-                .help("固定跨机 Machine / Project / Coding Session / Task 到当前 Mind Session")
+                .help("固定跨设备项目、会话、任务或设备到当前会话")
                 .popover(isPresented: $isPinPickerPresented, arrowEdge: .top) {
                     pinContextPickerPopover
                 }
@@ -339,7 +339,7 @@ struct KotoMindComposerView: View {
             HStack(spacing: 6) {
                 KotoIcon(.search, size: KotoDesignTokens.Icon.Size.xs)
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                TextField("搜索 Machine / Project / 会话 / Task…", text: $pinSearchQuery)
+                TextField("搜索设备 / 项目 / 会话 / 任务…", text: $pinSearchQuery)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
             }
@@ -351,7 +351,7 @@ struct KotoMindComposerView: View {
             )
 
             if candidates.isEmpty {
-                Text("无更多可固定的跨机上下文对象")
+                Text("没有更多可固定的跨设备上下文")
                     .font(.system(size: 11.5))
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                     .padding(.horizontal, 6)
@@ -404,7 +404,7 @@ struct KotoMindComposerView: View {
     private func mentionAutocompletePopover(candidates: [KotoMindMentionCandidate]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                Text("引用跨机上下文（@koto://）")
+                Text("引用跨设备上下文")
                     .font(KotoDesignTokens.Typography.sectionLabel)
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                 Spacer(minLength: 0)
@@ -477,7 +477,7 @@ struct KotoMindComposerView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .kotoPointerCursor()
-                                .help("固定到会话 Pin 聚焦栏")
+                                .help("固定到会话聚焦栏")
                             }
                         }
                         .padding(.horizontal, 10)
@@ -637,7 +637,7 @@ struct KotoMindComposerView: View {
             .buttonStyle(.plain)
             .disabled(gate.isReadOnly)
             .kotoPointerCursor(!gate.isReadOnly)
-            .help("插入 @koto:// 跨机对象引用")
+            .help("引用跨设备上下文")
 
             if let settings = model.store.mindSettings {
                 Button {
@@ -651,7 +651,7 @@ struct KotoMindComposerView: View {
                 }
                 .buttonStyle(.plain)
                 .kotoPointerCursor()
-                .help("在右侧 Mind 抽屉修改模型与 SOUL.md 配置")
+                .help("在右侧抽屉修改\(model.assistantDisplayName)名称、模型与人格设置")
             }
 
             Spacer(minLength: 8)
@@ -670,7 +670,7 @@ struct KotoMindComposerView: View {
                 }
                 .buttonStyle(.plain)
                 .kotoPointerCursor()
-                .help("中断当前 Mind 回合")
+                .help("停止\(model.assistantDisplayName)回复")
             }
 
             Button {

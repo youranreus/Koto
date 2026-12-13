@@ -9,6 +9,7 @@ import SwiftUI
 /// strictly capped by `mindMaxRuntimeMode`, offline/panic gating, and jump to Coding Session).
 struct KotoIOSDispatchProposalCardView: View {
     let proposal: KotoDispatchProposal
+    let assistantDisplayName: String
     let isHubConnected: Bool
     let isTargetMachineOnline: Bool
     let isTargetMachinePanicLocked: Bool
@@ -30,6 +31,7 @@ struct KotoIOSDispatchProposalCardView: View {
 
     init(
         proposal: KotoDispatchProposal,
+        assistantDisplayName: String = KotoStore.defaultAssistantDisplayName,
         isHubConnected: Bool,
         isTargetMachineOnline: Bool,
         isTargetMachinePanicLocked: Bool,
@@ -42,6 +44,7 @@ struct KotoIOSDispatchProposalCardView: View {
         onJumpToSession: (() -> Void)?
     ) {
         self.proposal = proposal
+        self.assistantDisplayName = assistantDisplayName
         self.isHubConnected = isHubConnected
         self.isTargetMachineOnline = isTargetMachineOnline
         self.isTargetMachinePanicLocked = isTargetMachinePanicLocked
@@ -141,7 +144,7 @@ struct KotoIOSDispatchProposalCardView: View {
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                     if isTargetMachinePanicLocked {
-                        Text("熔断锁定")
+                        Text("已紧急停止")
                             .font(.system(size: 9.5, weight: .semibold))
                             .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
                     } else if !isTargetMachineOnline {
@@ -172,8 +175,8 @@ struct KotoIOSDispatchProposalCardView: View {
                             .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     }
                     if let dirty = proposal.workspace.dirty {
-                        Text(dirty ? "dirty\(proposal.workspace.changedFilesCount.map { $0 > 0 ? " (\($0))" : "" } ?? "")" : "clean")
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        Text(dirty ? (proposal.workspace.changedFilesCount.map { $0 > 0 ? "有 \($0) 处未提交更改" : "有未提交更改" } ?? "有未提交更改") : "工作区干净")
+                            .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(dirty ? KotoDesignTokens.Colors.statusAttention : KotoDesignTokens.Colors.statusOnline)
                     }
                 }
@@ -257,7 +260,7 @@ struct KotoIOSDispatchProposalCardView: View {
                             Spacer(minLength: 4)
                             HStack(spacing: 3) {
                                 KotoIcon(.lock, size: 10, variant: .fill)
-                                Text("Mind 上限：\(KotoStrategyPolicy.displayName(for: proposal.mindMaxRuntimeMode))")
+                                Text("\(assistantDisplayName)上限：\(KotoStrategyPolicy.displayName(for: proposal.mindMaxRuntimeMode))")
                                     .font(.system(size: 10.5, weight: .medium))
                             }
                             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
@@ -404,7 +407,7 @@ struct KotoIOSDispatchProposalCardView: View {
                     } label: {
                         HStack(spacing: 5) {
                             KotoIcon(.squareArrowUpRight, size: KotoDesignTokens.Icon.Size.xs)
-                            Text("查看关联 Coding Session")
+                            Text("查看关联会话")
                         }
                         .font(.system(size: 12.5, weight: .semibold))
                     }
@@ -443,6 +446,7 @@ struct KotoIOSBoundDispatchProposalCardView: View {
     var body: some View {
         KotoIOSDispatchProposalCardView(
             proposal: proposal,
+            assistantDisplayName: model.assistantDisplayName,
             isHubConnected: model.store.isHubConnected,
             isTargetMachineOnline: phase1MachineOnlineOverride
                 ?? model.store.isTargetMachineOnlineForDispatch(proposal.targetMachineId),

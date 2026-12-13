@@ -92,12 +92,12 @@ struct KotoNewSessionSurfaceView: View {
             isProjectPickerHovered = hovering
         }
         .kotoPointerCursor(!model.store.isLocalMachineReadOnly)
-        .help("添加新项目")
+        .help("添加项目文件夹")
     }
 
     private var projectSelectorMenu: some View {
         let activeProject = model.selectedProject
-        let projectName = activeProject?.name ?? "选择 Project"
+        let projectName = activeProject?.name ?? "选择项目"
         let projectKey = activeProject?.projectId ?? projectName
         let machineGroups = model.draftProjectMachineGroups
         let showMachineGroups = machineGroups.count > 1 || model.isMultiMachineActive
@@ -153,7 +153,7 @@ struct KotoNewSessionSurfaceView: View {
             isProjectPickerHovered = hovering
         }
         .kotoPointerCursor()
-        .help("切换或添加 Project")
+        .help("切换或添加项目")
         .popover(isPresented: $isProjectPickerPresented, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 2) {
                 ScrollView(.vertical) {
@@ -217,7 +217,7 @@ struct KotoNewSessionSurfaceView: View {
                     .padding(.vertical, 4)
 
                 KotoProjectPickerActionRow(
-                    title: "添加本地 Project…",
+                    title: "添加项目文件夹…",
                     icon: .plus,
                     isDisabled: model.store.isLocalMachineReadOnly
                 ) {

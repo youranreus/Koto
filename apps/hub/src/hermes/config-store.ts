@@ -91,6 +91,7 @@ const ENV_KEY_TO_PROVIDER: Readonly<Record<string, string>> = {
 };
 
 interface SeedState {
+  displayName?: string;
   seededAt?: string;
   envSeededKeys: string[];
   userModifiedKeys: string[];
@@ -702,6 +703,7 @@ export class HermesConfigStore {
     const apiKeyConfigured = primaryRawKey !== undefined && primaryRawKey.trim().length > 0;
 
     return mindSettingsSchema.parse({
+      ...(state.displayName !== undefined ? { displayName: state.displayName } : {}),
       model,
       provider,
       ...(yaml.reasoningEffort !== undefined ? { reasoningEffort: yaml.reasoningEffort } : {}),
@@ -734,6 +736,17 @@ export class HermesConfigStore {
     let changedApiKeyEnvKey: string | undefined;
     let changedApiKeyProvider: string | undefined;
 
+    let nextDisplayName = state.displayName;
+    if (params.displayName !== undefined) {
+      const trimmed = params.displayName.trim();
+      if (trimmed.length === 0) {
+        nextDisplayName = undefined;
+      } else {
+        nextDisplayName = trimmed;
+      }
+      userModified.add("displayName");
+      envSeeded.delete("displayName");
+    }
     if (params.provider !== undefined) {
       yaml.provider = params.provider.trim();
       userModified.add("provider");
@@ -791,6 +804,7 @@ export class HermesConfigStore {
 
     const nowIso = new Date(this.now()).toISOString();
     const nextState: SeedState = {
+      ...(nextDisplayName !== undefined ? { displayName: nextDisplayName } : {}),
       seededAt: state.seededAt ?? nowIso,
       envSeededKeys: [...envSeeded].sort(),
       userModifiedKeys: [...userModified].sort(),
@@ -843,6 +857,9 @@ export class HermesConfigStore {
     try {
       const parsed = JSON.parse(readFileSync(this.seedStatePath, "utf8")) as Partial<SeedState>;
       return {
+        ...(typeof parsed.displayName === "string" && parsed.displayName.trim().length > 0
+          ? { displayName: parsed.displayName.trim() }
+          : {}),
         ...(typeof parsed.seededAt === "string" ? { seededAt: parsed.seededAt } : {}),
         envSeededKeys: Array.isArray(parsed.envSeededKeys)
           ? parsed.envSeededKeys.filter((v): v is string => typeof v === "string")

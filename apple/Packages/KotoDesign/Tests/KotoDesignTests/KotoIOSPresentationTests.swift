@@ -32,12 +32,14 @@ struct KotoIOSPresentationTests {
 
     @Test func iosTabsMatchSpecHeaderAndCapsuleLabels() {
         #expect(KotoIOSTab.allCases == [.mind, .task, .sessions])
-        #expect(KotoIOSTab.mind.tabTitle == "Mind")
-        #expect(KotoIOSTab.mind.headerTitle == "Mind")
-        #expect(KotoIOSTab.task.tabTitle == "Task")
-        #expect(KotoIOSTab.task.headerTitle == "Task 看板")
+        #expect(KotoIOSTab.mind.tabTitle == "助理")
+        #expect(KotoIOSTab.mind.headerTitle == "助理")
+        #expect(KotoIOSTab.mind.tabTitle(assistantDisplayName: "小K") == "小K")
+        #expect(KotoIOSTab.mind.headerTitle(assistantDisplayName: "小K") == "小K")
+        #expect(KotoIOSTab.task.tabTitle == "任务")
+        #expect(KotoIOSTab.task.headerTitle == "任务看板")
         #expect(KotoIOSTab.sessions.tabTitle == "会话")
-        #expect(KotoIOSTab.sessions.headerTitle == "多机实时监看")
+        #expect(KotoIOSTab.sessions.headerTitle == "会话")
     }
 
     @Test func taskBoardFilteringAndSortingCoverAllFiveFilterChips() {

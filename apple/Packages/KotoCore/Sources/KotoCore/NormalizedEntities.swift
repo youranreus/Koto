@@ -459,15 +459,15 @@ public enum TransientNotice: Sendable, Equatable, Identifiable {
         case .alreadyResolvedOnAnotherDevice:
             return "已在另一台设备处理"
         case .dispatchProposalExpired:
-            return "该派发提案已过期"
+            return "该派发请求已过期"
         case .dispatchProposalCancelled:
-            return "该派发提案已作废"
+            return "该派发请求已作废"
         case .resyncedDirectory(let reason):
             return "已从快照重新同步本机目录（\(reason)）"
         case .protocolIncompatible(let error):
             return error.message
         case .resyncedHubDirectory(let reason):
-            return "已从快照重新同步 Hub 与远端目录（\(reason)）"
+            return "已从快照重新同步 Hub 与远程设备目录（\(reason)）"
         case .hubProtocolIncompatible(let error):
             return error.message
         case .hubUnauthorized(let error):

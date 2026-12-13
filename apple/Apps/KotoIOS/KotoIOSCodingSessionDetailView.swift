@@ -118,7 +118,7 @@ struct KotoIOSCodingSessionDetailView: View {
         let session = model.activeCodingSession
         let titleText = (session?.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
             ? session!.title
-            : "Coding Session"
+            : "会话"
         let diffPresentation = model.activeCodingDiffPresentation
         let diffFileCount = diffPresentation.files.count
 
@@ -186,7 +186,7 @@ struct KotoIOSCodingSessionDetailView: View {
                     tint: model.isCodingDiffViewActive ? KotoDesignTokens.accentColor.opacity(0.2) : nil,
                     interactive: true
                 )
-                .accessibilityLabel(model.isCodingDiffViewActive ? "切回会话流" : "查看只读 Unified Diff")
+                .accessibilityLabel(model.isCodingDiffViewActive ? "切回会话流" : "查看变更审阅")
             }
             .padding(.horizontal, 16)
         }
@@ -390,7 +390,7 @@ struct KotoIOSCodingSessionDetailView: View {
                     } label: {
                         HStack(spacing: 4) {
                             KotoIcon(.sparkles, size: 11)
-                            Text("由 Mind 跨机派发")
+                            Text("由\(model.assistantDisplayName)派发")
                                 .font(.system(size: 11, weight: .semibold))
                             if sourceMindSessionId != nil {
                                 KotoIcon(.arrowUpRight, size: 10)
@@ -502,7 +502,7 @@ struct KotoIOSCodingSessionDetailView: View {
         } label: {
             HStack(spacing: 6) {
                 KotoIcon(.arrowLeftRight, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.Colors.statusAttention)
-                Text("Handoff 接力自 \(model.store.handoffSourceMachineName(for: session) ?? "前序会话")")
+                Text("交接自 \(model.store.handoffSourceMachineName(for: session) ?? "前序会话")")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     .lineLimit(1)
@@ -532,7 +532,7 @@ struct KotoIOSCodingSessionDetailView: View {
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 5) {
                 KotoIcon(.fileText, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.Colors.statusAttention)
-                Text("结构化 Handoff 简报 · \(brief.sourceTitle)")
+                Text("交接摘要 · \(brief.sourceTitle)")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                     .lineLimit(1)
@@ -565,8 +565,8 @@ struct KotoIOSCodingSessionDetailView: View {
                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
             Text(
                 model.isActiveCodingSessionWritable
-                    ? "输入指令即可追问或干预，点击右下角 Harness 图标可调整模型、Thinking 与执行策略。"
-                    : "目标 Machine 当前离线，仅支持查阅本地缓存的历史转录与 Diff 摘要。"
+                    ? "输入指令即可继续对话，点击右下角智能体图标可调整模型、思考深度与执行策略。"
+                    : "目标设备当前离线，仅支持查阅本地缓存的历史记录与变更摘要。"
             )
             .font(KotoDesignTokens.Typography.bodyCompact)
             .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
@@ -612,7 +612,7 @@ struct KotoIOSCodingSessionDetailView: View {
             VStack(alignment: .leading, spacing: 12) {
                 // Compact summary header (solid surface)
                 HStack(spacing: 8) {
-                    Text("只读 Unified Diff")
+                    Text("变更审阅（只读）")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
 
@@ -666,7 +666,7 @@ struct KotoIOSCodingSessionDetailView: View {
                 if diff.isOfflineIndexOnly {
                     HStack(spacing: 6) {
                         KotoIcon(.wifiOff, size: KotoDesignTokens.Icon.Size.xs)
-                        Text("目标 Machine 离线 · 仅展示只读变更索引与本地已缓存补丁")
+                        Text("目标设备离线 · 仅展示只读变更索引与本地已缓存补丁")
                             .font(.system(size: 11.5))
                     }
                     .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
@@ -684,13 +684,13 @@ struct KotoIOSCodingSessionDetailView: View {
                     diffEmptyCard(
                         icon: .folderSearch,
                         title: "非 Git 工作区",
-                        subtitle: "当前 Coding Session 工作目录未初始化为 Git 仓库。"
+                        subtitle: "当前会话工作目录未初始化为 Git 仓库。"
                     )
                 } else if diff.isEmpty {
                     diffEmptyCard(
                         icon: .circleCheck,
                         title: model.isLoadingCodingDiffSummary ? "正在读取工作区变更…" : "当前工作区无未提交变更",
-                        subtitle: "有代码改动后，点击文件名即可按 diffHash 按需展开只读 Unified Diff。"
+                        subtitle: "有代码更改后，点击文件名即可按需展开只读变更详情。"
                     )
                 } else {
                     LazyVStack(spacing: 10) {
@@ -775,7 +775,7 @@ struct KotoIOSCodingSessionDetailView: View {
                         HStack(spacing: 8) {
                             ProgressView()
                                 .controlSize(.small)
-                            Text("按 diffHash 拉取补丁中…")
+                            Text("正在加载变更补丁…")
                                 .font(.system(size: 12))
                                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                         }
@@ -792,7 +792,7 @@ struct KotoIOSCodingSessionDetailView: View {
                                 } label: {
                                     HStack(spacing: 5) {
                                         KotoIcon(.rotateCw, size: KotoDesignTokens.Icon.Size.xs)
-                                        Text("重新加载只读 Unified Diff")
+                                        Text("重新加载变更")
                                     }
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(KotoDesignTokens.accentColor)
@@ -839,7 +839,7 @@ struct KotoIOSCodingSessionDetailView: View {
                         } label: {
                             HStack(spacing: 5) {
                                 KotoIcon(.rotateCw, size: KotoDesignTokens.Icon.Size.xs)
-                                Text("重新加载只读 Unified Diff")
+                                Text("重新加载变更")
                             }
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(KotoDesignTokens.accentColor)

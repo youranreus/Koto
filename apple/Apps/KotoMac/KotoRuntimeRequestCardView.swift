@@ -74,7 +74,7 @@ struct KotoRuntimeRequestCardView: View {
                 ProgressView()
                     .controlSize(.mini)
             }
-            Text(request.kind == .elicitation ? "Runtime Request · 追问" : "Runtime Request · 审批")
+            Text(request.kind == .elicitation ? "补充提问" : "权限请求")
                 .font(KotoDesignTokens.Typography.monoCaption)
                 .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
                 .fixedSize()
@@ -91,7 +91,7 @@ struct KotoRuntimeRequestCardView: View {
             actionButton("允许本次", tint: KotoDesignTokens.accentColor, filled: true) {
                 onRespond(.accept, KotoRuntimeRequestPolicy.matchingOptionId(in: request, for: .accept), nil)
             }
-            actionButton("本次会话允许", tint: KotoDesignTokens.accentColor, filled: false) {
+            actionButton("本会话允许", tint: KotoDesignTokens.accentColor, filled: false) {
                 onRespond(.acceptForSession, KotoRuntimeRequestPolicy.matchingOptionId(in: request, for: .acceptForSession), nil)
             }
             actionButton("始终允许", tint: KotoDesignTokens.Colors.statusOnline, filled: false) {

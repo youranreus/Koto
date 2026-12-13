@@ -71,8 +71,8 @@ extension KotoIOSModel {
     }
 
     var activeCodingSubtitle: String {
-        let projectName = activeCodingProject?.name ?? activeCodingSession?.projectId ?? "Project"
-        let machineName = activeCodingMachine?.name ?? activeCodingSession?.machineId ?? "Machine"
+        let projectName = activeCodingProject?.name ?? activeCodingSession?.projectId ?? "项目"
+        let machineName = activeCodingMachine?.name ?? activeCodingSession?.machineId ?? "设备"
         return "\(projectName) · \(machineName)"
     }
 
@@ -304,7 +304,7 @@ extension KotoIOSModel {
                 if store.mindSessionsById[mindSessionId] != nil {
                     selectMindSession(mindSessionId)
                 } else {
-                    showFeedback("未找到源 Mind Session（\(mindSessionId)）")
+                    showFeedback("未找到源\(assistantDisplayName)会话")
                 }
             }
         }
@@ -332,7 +332,7 @@ extension KotoIOSModel {
                 refs.append(refInput)
                 mindStagedReferencesByKey[draftKey] = refs
             }
-            showFeedback("已交回 Mind 接管并携带会话引用")
+            showFeedback("已交回\(assistantDisplayName)并携带会话引用")
         }
 
         if let sourceMindId = session.sourceMindSessionId {
@@ -372,7 +372,7 @@ extension KotoIOSModel {
             let data = Data(split.attachmentText.utf8)
             guard isActiveCodingSessionWritable else {
                 activeCodingDraftText = newValue
-                showFeedback("目标 Machine 离线，超过 32 KiB 的文本已保留在草稿中")
+                showFeedback("目标设备离线，超过 32 KiB 的文本已保留在草稿中")
                 return
             }
             let existing = activeCodingPendingAttachments
@@ -405,7 +405,7 @@ extension KotoIOSModel {
         successFeedback: String? = nil
     ) {
         guard let sessionId = activeCodingSessionId, isActiveCodingSessionWritable else {
-            codingInlineErrorMessage = "目标 Machine 离线，暂不可上传附件"
+            codingInlineErrorMessage = "目标设备离线，暂不可上传附件"
             return
         }
         let existing = codingPendingAttachmentsBySessionId[sessionId] ?? []
@@ -480,7 +480,7 @@ extension KotoIOSModel {
                     clearDraft: true
                 )
                 if result.steered == true {
-                    showFeedback("已实时注入当前执行回合（steer）")
+                    showFeedback("已实时注入当前执行回合")
                 } else if result.queued {
                     showFeedback("已自动排队为下一轮发送")
                 }
@@ -631,7 +631,7 @@ extension KotoIOSModel {
         }
 
         guard store.isSessionWritable(sessionId) else {
-            diffFileErrorByPath[file.path] = "目标 Machine 离线且本地无此 diffHash 缓存，仅可查看变更文件统计"
+            diffFileErrorByPath[file.path] = "目标设备离线且本地暂无缓存，仅可查看变更文件统计"
             return
         }
 
@@ -777,7 +777,7 @@ extension KotoIOSModel {
             return
         }
         guard store.isMachineWritable(targetProject.machineId) else {
-            handoffErrorMessage = "目标 Machine 离线，无法发起 Handoff"
+            handoffErrorMessage = "目标设备离线，无法发起交接"
             return
         }
 
@@ -822,7 +822,7 @@ extension KotoIOSModel {
                 }
 
                 isHandoffSheetPresented = false
-                showFeedback("已完成 Handoff 并切换至新会话")
+                showFeedback("已完成交接并切换至新会话")
                 openCodingSession(newSessionId, refreshDirectoryIfMissing: true)
             } catch {
                 handoffErrorMessage = error.localizedDescription
@@ -853,7 +853,7 @@ extension KotoIOSModel {
         let requestId = request.requestId
         guard !inFlightRuntimeRequestIds.contains(requestId) else { return }
         guard store.isSessionWritable(request.sessionId) else {
-            runtimeRequestErrorById[requestId] = "目标 Machine 离线，暂不可批复该审批"
+            runtimeRequestErrorById[requestId] = "目标设备离线，暂不可处理该请求"
             return
         }
 
@@ -876,7 +876,7 @@ extension KotoIOSModel {
                 if !emittedNewNotice && !resolvedElsewhere {
                     switch decision {
                     case .accept:
-                        showFeedback("已批准本次执行")
+                        showFeedback("已允许本次执行")
                     case .acceptForSession:
                         showFeedback("已设为本会话允许")
                     case .acceptAlways:

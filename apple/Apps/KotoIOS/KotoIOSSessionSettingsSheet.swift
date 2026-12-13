@@ -65,9 +65,9 @@ struct KotoIOSSessionSettingsSheet: View {
                                 .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                         }
                     } header: {
-                        Text("执行器 · Harness")
+                        Text("智能体")
                     } footer: {
-                        Text("遵循 1 Coding Session ↔ 1 Harness 架构约定；如需切换 Harness 或 Machine，请使用下方「发起 Handoff」。")
+                        Text("每条会话固定绑定一个智能体；如需切换智能体或设备，请使用下方「交接会话」。")
                     }
 
                     // Model & Thinking Level within bound Harness
@@ -76,7 +76,7 @@ struct KotoIOSSessionSettingsSheet: View {
                             HStack {
                                 Text("当前模型")
                                 Spacer()
-                                Text(selectedModelId.isEmpty ? "Harness 默认" : selectedModelId)
+                                Text(selectedModelId.isEmpty ? "默认模型" : selectedModelId)
                                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                             }
                         } else {
@@ -104,7 +104,7 @@ struct KotoIOSSessionSettingsSheet: View {
                                     selectedThinkingLevel = newLevel
                                 }
                             )
-                            Picker("Thinking Level", selection: thinkingBinding) {
+                            Picker("思考深度", selection: thinkingBinding) {
                                 ForEach(availableThinkingLevels, id: \.value) { opt in
                                     Text(opt.label).tag(opt.value)
                                 }
@@ -125,7 +125,7 @@ struct KotoIOSSessionSettingsSheet: View {
                                 }
                             }
                         )
-                        Picker("执行权限 · RuntimeMode", selection: runtimeIndexBinding) {
+                        Picker("执行权限", selection: runtimeIndexBinding) {
                             ForEach(Array(allowedRuntimeModes.enumerated()), id: \.offset) { idx, mode in
                                 Text(KotoStrategyPolicy.displayName(for: mode)).tag(idx)
                             }
@@ -143,18 +143,18 @@ struct KotoIOSSessionSettingsSheet: View {
                                 }
                             }
                         )
-                        Picker("交互模式 · InteractionMode", selection: interactionIndexBinding) {
+                        Picker("交互模式", selection: interactionIndexBinding) {
                             ForEach(Array(interactionModes.enumerated()), id: \.offset) { idx, mode in
                                 Text(KotoStrategyPolicy.displayName(for: mode)).tag(idx)
                             }
                         }
                         .disabled(isReadOnly || model.isUpdatingSessionSettings)
                     } header: {
-                        Text("双轴执行策略")
+                        Text("执行策略")
                     } footer: {
                         let ceilingName = KotoStrategyPolicy.displayName(for: model.activeSessionEffectiveMaxRuntimeMode)
                         if isReadOnly {
-                            Text("目标 Machine 当前离线，策略与模型设置暂不可修改（上限：\(ceilingName)）。")
+                            Text("目标设备当前离线，策略与模型设置暂不可修改（上限：\(ceilingName)）。")
                         } else {
                             Text("\(KotoStrategyPolicy.shortDescription(for: selectedRuntimeMode)) · 上限：\(ceilingName)")
                         }
@@ -169,20 +169,20 @@ struct KotoIOSSessionSettingsSheet: View {
                     }
 
                     // Cross-boundary actions: Hand back to Mind / Handoff
-                    Section("上下文接力与接管") {
+                    Section("交接与接管") {
                         Button {
                             model.handBackCodingSessionToMind(session)
                         } label: {
                             HStack(spacing: 10) {
                                 KotoIcon(.sparkles, size: KotoDesignTokens.Icon.Size.base, color: KotoDesignTokens.accentColor)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text("交回 Mind 接管")
+                                    Text("交回\(model.assistantDisplayName)")
                                         .font(.system(size: 14.5, weight: .semibold))
                                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                                     Text(
                                         session.sourceMindSessionId != nil
-                                            ? "返回源 Mind Session 并携带本会话 @koto:// 引用"
-                                            : "切回 Mind 对话并携带本会话 @koto:// 引用"
+                                            ? "返回源\(model.assistantDisplayName)会话并携带本会话引用"
+                                            : "切回\(model.assistantDisplayName)会话并携带本会话引用"
                                     )
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
@@ -196,10 +196,10 @@ struct KotoIOSSessionSettingsSheet: View {
                             HStack(spacing: 10) {
                                 KotoIcon(.arrowLeftRight, size: KotoDesignTokens.Icon.Size.base, color: KotoDesignTokens.Colors.statusAttention)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text("发起 Handoff")
+                                    Text("交接会话")
                                         .font(.system(size: 14.5, weight: .semibold))
                                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                                    Text("生成结构化交接简报，在同机切换 Harness 或跨 Machine 续接")
+                                    Text("生成交接摘要，在同一设备切换智能体或跨设备继续")
                                         .font(.system(size: 11.5))
                                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                                 }
@@ -395,12 +395,12 @@ struct KotoIOSHandoffSheet: View {
                         }
                     }
 
-                    Section("目标 Machine 与 Project") {
+                    Section("目标设备与项目") {
                         if recommendations.isEmpty {
-                            Text("暂无可用目标 Project")
+                            Text("暂无可用目标项目")
                                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                         } else {
-                            Picker("目标 Project", selection: $selectedTargetProjectId) {
+                            Picker("目标项目", selection: $selectedTargetProjectId) {
                                 ForEach(recommendations) { rec in
                                     let machineLabel = rec.machine?.name ?? rec.project.machineId
                                     let statusSuffix = rec.isTargetOnline ? "" : "（离线）"
@@ -421,7 +421,7 @@ struct KotoIOSHandoffSheet: View {
                                 }
                             }
                         )
-                        Picker("目标 Harness", selection: harnessIndexBinding) {
+                        Picker("目标智能体", selection: harnessIndexBinding) {
                             ForEach(Array(supportedHarnesses.enumerated()), id: \.offset) { idx, harnessId in
                                 Text(KotoHarnessDescriptor.descriptor(for: harnessId).displayName)
                                     .tag(idx)
@@ -452,7 +452,7 @@ struct KotoIOSHandoffSheet: View {
                     }
                 }
             }
-            .navigationTitle("发起 Handoff")
+            .navigationTitle("交接会话")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -477,7 +477,7 @@ struct KotoIOSHandoffSheet: View {
                         if model.isExecutingHandoff {
                             ProgressView().controlSize(.small)
                         } else {
-                            Text("开始接力")
+                            Text("生成摘要并交接")
                                 .font(.system(size: 14, weight: .semibold))
                         }
                     }

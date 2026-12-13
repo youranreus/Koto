@@ -204,8 +204,8 @@ struct KotoFloatingComposerView: View {
                     isActive: isModelPickerPresented,
                     isDisabled: disableStrategyChanges,
                     helpText: picker.isHarnessLocked
-                        ? "切换当前 Harness 的模型与思考深度"
-                        : "选择执行 Harness、模型与思考深度",
+                        ? "切换当前智能体的模型与思考深度"
+                        : "选择智能体、模型与思考深度",
                     action: { isModelPickerPresented.toggle() }
                 ) {
                     HStack(spacing: 5) {
@@ -495,7 +495,7 @@ private struct KotoComposerModelPickerPopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if presentation.groups.isEmpty {
-                Text("暂无可用的智能体提供商，请在「设置」中启用并完成检测。")
+                Text("暂无可用的智能体，请在「设置 → 智能体」中启用并完成检测。")
                     .font(.system(size: 12))
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     .padding(14)
@@ -999,7 +999,7 @@ struct KotoComposerContextStripView: View {
             case .reuseExisting:
                 if projectWorktrees.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("当前 Project 暂无活跃受管 Worktree")
+                        Text("当前项目暂无活跃受管 Worktree")
                             .font(.system(size: 12))
                             .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                         Button {

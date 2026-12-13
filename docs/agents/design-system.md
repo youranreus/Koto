@@ -1,12 +1,13 @@
 # Design System（UI 视觉与 Token 规范）
 
-编写或修改 Koto 原生 Apple 界面（`apple/`）、离线 Web 岛（`packages/diff-web/`）或设计令牌（`packages/design-tokens/`）时遵守本规范。涉及领域概念时统一使用 [`GLOSSARY.md`](../../GLOSSARY.md) 术语。
+编写或修改 Koto 原生 Apple 界面（`apple/`）、离线 Web 岛（`packages/diff-web/`）或设计令牌（`packages/design-tokens/`）时遵守本规范。面向用户的界面文案与产品术语遵循 [`docs/agents/ui-copy.md`](./ui-copy.md)（不要将 [`GLOSSARY.md`](../../GLOSSARY.md) 中的内部工程术语直接暴露给用户）。
 
 ## 事实源与预览（环境即文档）
 
 - **单一令牌源**：[`packages/design-tokens/tokens.json`](../../packages/design-tokens/tokens.json)
 - **SwiftUI 消费入口**：[`KotoDesign.swift`](../../apple/Packages/KotoDesign/Sources/KotoDesign/KotoDesign.swift)（由 `Generated/KotoDesignTokens.generated.swift` 驱动）与 [`KotoLiquidGlass.swift`](../../apple/Packages/KotoDesign/Sources/KotoDesign/KotoLiquidGlass.swift)
 - **图标系统入口**：[`docs/agents/icons.md`](./icons.md)（`KotoIcon` / Kubai Line 渲染与清单同步规范）
+- **UI 文案与产品术语入口**：[`docs/agents/ui-copy.md`](./ui-copy.md)（内部领域术语 → 用户可见中文文案映射、助理动态名称规则与禁用清单）
 - **Web 消费入口**：`@koto/design-tokens/generated`（`KOTO_TOKENS_CSS` / `packages/design-tokens/generated/koto-tokens.css`）
 - **交互视觉验收页**：[`docs/design/design-system-demo.html`](../design/design-system-demo.html)（仅锁定视觉语言与原子样式，页面拓扑以现有 SwiftUI 视图与 [ADR-0006](../adr/0006-native-swiftui-client-and-shared-apple-core.md) 为准）
 - **原始取证背景**（仅需溯源设计成因时按需查阅）：[`docs/research/grokbot-design-system.md`](../research/grokbot-design-system.md)（基础表面与 **Mind Session** 气泡语言）、[`docs/research/grok-build-ade-agent-reply-design.md`](../research/grok-build-ade-agent-reply-design.md)（**Coding Session** ADE 回复与工具流语言）

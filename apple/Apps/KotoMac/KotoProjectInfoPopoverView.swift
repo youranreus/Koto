@@ -105,7 +105,7 @@ struct KotoProjectInfoPopoverView: View {
     private var machineAndFinderRow: some View {
         let hasPath = model.activeWorkingDirectoryPath != nil
         let isLocal = model.isActiveTargetLocalMachine
-        let machineName = model.activeTargetMachine?.name ?? (isLocal ? "本机 Machine" : (model.activeTargetMachineId ?? "远端 Machine"))
+        let machineName = model.activeTargetMachine?.name ?? (isLocal ? "本机" : (model.activeTargetMachineId ?? "远程设备"))
 
         return HStack(spacing: 8) {
             Circle()
@@ -119,7 +119,7 @@ struct KotoProjectInfoPopoverView: View {
                 .lineLimit(1)
 
             if !isLocal {
-                Text("远端")
+                Text("远程")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     .padding(.horizontal, 5)
@@ -167,7 +167,7 @@ struct KotoProjectInfoPopoverView: View {
                 }
                 .buttonStyle(HoverIconButtonStyle())
                 .kotoPointerCursor()
-                .help("复制远端路径：\(remotePath)")
+                .help("复制远程路径：\(remotePath)")
             }
         }
         .padding(.horizontal, 6)
@@ -251,7 +251,7 @@ struct KotoProjectInfoPopoverView: View {
         let isEnabled = model.selectedSession.map { model.canHandoffSession($0) } ?? false
         return FlatInfoActionRow(
             icon: .arrowLeftRight,
-            title: model.isMultiMachineActive ? "跨机 / 跨 Harness Handoff" : "跨 Harness Handoff",
+            title: "交接会话…",
             isEnabled: isEnabled
         ) {
             KotoIcon(.chevronRight, size: 11)
@@ -555,7 +555,7 @@ struct KotoProjectInfoPopoverView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
 
-                Toggle("Push", isOn: $model.commitShouldPush)
+                Toggle("推送", isOn: $model.commitShouldPush)
                     .toggleStyle(.checkbox)
                     .font(.system(size: 11))
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
@@ -630,7 +630,7 @@ struct KotoProjectInfoPopoverView: View {
         } action: {
             model.openDiffSidebar()
         }
-        .help("打开右侧 Diff 审阅岛")
+        .help("打开变更审阅")
     }
 
     // MARK: - 3. Capability-Gated Context Bar

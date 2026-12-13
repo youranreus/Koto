@@ -32,35 +32,40 @@ public enum KotoCoreError: Error, Sendable, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .wire(let err):
-            return "\(err.code): \(err.message)"
+            let trimmed = err.message.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? "服务请求失败（\(err.code)）" : trimmed
         case .protocolIncompatible(let err):
-            return "Protocol incompatible: \(err.message)"
+            let trimmed = err.message.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? "协议版本不兼容，请更新客户端或服务端" : "协议版本不兼容：\(trimmed)"
         case .hubUnauthorized(let err):
-            return "Hub unauthorized: \(err.message)"
+            let trimmed = err.message.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? "Hub 认证已失效，请重新配对" : "Hub 认证失败：\(trimmed)"
         case .readOnlyDisconnected:
-            return "Client is disconnected and in read-only mode"
+            return "当前未连接，仅可只读浏览"
         case .invalidLoopbackDiscovery(let detail):
-            return "Invalid local daemon discovery: \(detail)"
-        case .discoveryNotFound(let path):
-            return "Local daemon discovery file not found at \(path)"
+            return "本机后台服务配置异常：\(detail)"
+        case .discoveryNotFound:
+            return "未检测到本机后台服务，请先启动本机后台服务"
         case .hubNotConfigured(let detail):
-            return "Hub endpoint is not configured: \(detail)"
+            return "尚未配对 Hub：\(detail)"
         case .invalidHubEndpoint(let detail):
-            return "Invalid Hub endpoint: \(detail)"
+            return "Hub 地址无效：\(detail)"
         case .invalidEnrollURI(let detail):
-            return "Invalid koto://enroll URI: \(detail)"
+            return "配对链接无效：\(detail)"
         case .invalidEnrollRole(let expected, let actual):
-            return "Invalid enroll role: expected \(expected), got \(actual)"
+            let expectedLabel = expected == .client ? "客户端" : "设备"
+            let actualLabel = actual == .client ? "客户端" : "设备"
+            return "配对码角色不匹配：需要\(expectedLabel)配对码，当前为\(actualLabel)配对码"
         case .credentialStorageFailed(let detail):
-            return "Credential storage error: \(detail)"
+            return "钥匙串凭据读写失败：\(detail)"
         case .transportClosed(let detail):
-            return "Transport closed: \(detail)"
+            return "连接已断开：\(detail)"
         case .decodingFailed(let detail):
-            return "Failed to decode protocol payload: \(detail)"
+            return "响应数据解析失败：\(detail)"
         case .encodingFailed(let detail):
-            return "Failed to encode protocol payload: \(detail)"
+            return "请求数据编码失败：\(detail)"
         case .timeout(let detail):
-            return "Operation timed out: \(detail)"
+            return "操作超时：\(detail)"
         }
     }
 

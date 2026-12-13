@@ -273,7 +273,7 @@ struct KotoSessionCanvasView: View {
     }
 
     private var unifiedHeaderTitlePill: some View {
-        let projectName = model.selectedProject?.name ?? "未选择 Project"
+        let projectName = model.selectedProject?.name ?? "未选择项目"
         let projectKey = model.selectedProject?.projectId ?? projectName
         let isRemote = !model.isActiveTargetLocalMachine
         let remoteMachineName = model.activeTargetMachine?.name ?? model.activeTargetMachineId
@@ -402,7 +402,7 @@ struct KotoSessionCanvasView: View {
                 isActive: model.isDiffSidebarOpen && hasSession,
                 isDisabled: !hasSession,
                 badgeCount: hasSession && model.activeDiffFileCount > 0 ? model.activeDiffFileCount : nil,
-                helpText: "右侧 Diff 审阅岛"
+                helpText: "变更审阅"
             ) {
                 model.toggleDiffSidebar()
             }
@@ -419,7 +419,7 @@ struct KotoSessionCanvasView: View {
         if let pending = model.pendingNewSessionLaunch {
             return pending.title
         }
-        return "新建对话"
+        return "新建会话"
     }
 
     private func mindProvenanceBadge(for session: KotoCodingSession) -> some View {
@@ -432,7 +432,7 @@ struct KotoSessionCanvasView: View {
         } label: {
             HStack(spacing: 5) {
                 KotoIcon(.sparkles, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.accentColor)
-                Text(sourceMindTitle != nil ? "Mind 派发 · \(sourceMindTitle!)" : "Mind 派发")
+                Text(sourceMindTitle != nil ? "\(model.assistantDisplayName)派发 · \(sourceMindTitle!)" : "\(model.assistantDisplayName)派发")
                     .font(KotoDesignTokens.Typography.caption)
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                     .lineLimit(1)
@@ -448,8 +448,8 @@ struct KotoSessionCanvasView: View {
         .kotoPointerCursor()
         .help(
             sourceMindTitle != nil
-                ? "点击跳回源 Mind Session：\(sourceMindTitle!)"
-                : "由 Mind 跨机派发创建，点击跳回源 Mind Session"
+                ? "点击跳回源\(model.assistantDisplayName)会话：\(sourceMindTitle!)"
+                : "由\(model.assistantDisplayName)派发创建，点击跳回源\(model.assistantDisplayName)会话"
         )
     }
 
@@ -489,7 +489,7 @@ struct KotoSessionCanvasView: View {
         .buttonStyle(.plain)
         .disabled(!canJump)
         .kotoPointerCursor(canJump)
-        .help(canJump ? "点击跳回源 Coding Session：\(labelText)" : "源会话不在当前目录缓存中")
+        .help(canJump ? "点击跳回源会话：\(labelText)" : "源会话不在当前目录缓存中")
     }
 
     @ViewBuilder
@@ -501,7 +501,7 @@ struct KotoSessionCanvasView: View {
                 HStack(spacing: 5) {
                     KotoIcon(.squareArrowUpRight, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.accentColor)
                     KotoHarnessBadge(harnessId: child.harnessId, showsLabel: false)
-                    Text("下游 Handoff")
+                    Text("下游交接")
                         .font(KotoDesignTokens.Typography.caption)
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                         .lineLimit(1)
@@ -513,7 +513,7 @@ struct KotoSessionCanvasView: View {
             }
             .buttonStyle(.plain)
             .kotoPointerCursor()
-            .help("跳转到衍生 Handoff 会话：\(child.title)")
+            .help("跳转到下游交接会话：\(child.title)")
         } else {
             Menu {
                 ForEach(derived, id: \.sessionId) { child in
@@ -526,7 +526,7 @@ struct KotoSessionCanvasView: View {
             } label: {
                 HStack(spacing: 5) {
                     KotoIcon(.squareArrowUpRight, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.accentColor)
-                    Text("\(derived.count) 条 Handoff")
+                    Text("\(derived.count) 条交接")
                         .font(KotoDesignTokens.Typography.caption)
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                         .lineLimit(1)
@@ -538,7 +538,7 @@ struct KotoSessionCanvasView: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
             .kotoPointerCursor()
-            .help("查看并跳转到从此会话衍生的下游 Handoff 会话")
+            .help("查看并跳转到从此会话衍生的下游交接会话")
         }
     }
 
@@ -546,7 +546,7 @@ struct KotoSessionCanvasView: View {
         HStack(spacing: KotoDesignTokens.Spacing.sm) {
             KotoIcon(.circleCheck, size: KotoDesignTokens.Icon.Size.sm, variant: .fill, color: KotoDesignTokens.Colors.statusOnline)
 
-            Text("已将「\(toast.sessionTitle)」设为完成")
+            Text("已将「\(toast.sessionTitle)」标记完成")
                 .font(KotoDesignTokens.Typography.caption)
                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                 .lineLimit(1)

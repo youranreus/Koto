@@ -65,11 +65,11 @@ struct KotoHandoffSheetView: View {
             HStack(spacing: KotoDesignTokens.Spacing.sm) {
                 KotoIcon(.arrowLeftRight, size: KotoDesignTokens.Icon.Size.base)
                     .foregroundStyle(KotoDesignTokens.accentColor)
-                Text(model.isMultiMachineActive ? "跨 Machine / 跨 Harness 结构化 Handoff" : "跨 Harness 结构化 Handoff")
+                Text("交接会话")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
             }
-            Text("基于前序规范化转录与工作区变更摘要生成结构化交接简报，在目标环境开启新 Coding Session 并挂接可双向跳转的血缘指针。")
+            Text("基于前序记录与工作区变更生成交接摘要，在目标设备或智能体开启新会话并保留双向跳转关联。")
                 .font(KotoDesignTokens.Typography.caption)
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
         }
@@ -79,7 +79,7 @@ struct KotoHandoffSheetView: View {
 
     private func sourceSummaryCard(_ session: KotoCodingSession) -> some View {
         let sourceMachine = model.store.machinesById[session.machineId]
-        let sourceMachineName = sourceMachine?.name ?? (model.store.isLocalMachine(session.machineId) ? "本机 Machine" : session.machineId)
+        let sourceMachineName = sourceMachine?.name ?? (model.store.isLocalMachine(session.machineId) ? "本机" : session.machineId)
         let isSourceOnline = model.handoffPreview?.sourceMachineOnline ?? model.store.isMachineWritable(session.machineId)
 
         return HStack(spacing: KotoDesignTokens.Spacing.sm) {
@@ -143,7 +143,7 @@ struct KotoHandoffSheetView: View {
             HStack(spacing: 8) {
                 ProgressView()
                     .controlSize(.mini)
-                Text("正在实时检查源 Machine 工作区未提交改动与未推送状态…")
+                Text("正在实时检查源设备工作区未提交更改与未推送状态…")
                     .font(.system(size: 11.5))
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
             }
@@ -166,7 +166,7 @@ struct KotoHandoffSheetView: View {
                         variant: isUnverifiedOffline ? .outline : .fill
                     )
                     .foregroundStyle(tint)
-                    Text(isUnverifiedOffline ? "源 Machine 离线 · 无法验证原机工作区状态" : "源工作区存在未提交或未推送改动")
+                    Text(isUnverifiedOffline ? "源设备离线 · 无法验证原工作区状态" : "源工作区存在未提交或未推送更改")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(tint)
                 }
@@ -220,7 +220,7 @@ struct KotoHandoffSheetView: View {
         return VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.md) {
             if machines.count > 1 {
                 VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
-                    Text("目标 Machine")
+                    Text("目标设备")
                         .font(KotoDesignTokens.Typography.sectionLabel)
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
 
@@ -291,7 +291,7 @@ struct KotoHandoffSheetView: View {
 
             VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
                 HStack(spacing: 6) {
-                    Text("目标 Project")
+                    Text("目标项目")
                         .font(KotoDesignTokens.Typography.sectionLabel)
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                     if let sourceRepo = model.store.projectsById[sourceSession.projectId]?.repoIdentity, !sourceRepo.isEmpty {
@@ -304,7 +304,7 @@ struct KotoHandoffSheetView: View {
                 }
 
                 if machineRecs.isEmpty {
-                    Text("所选目标 Machine 上暂无已登记的 Project。")
+                    Text("该设备上还没有项目。")
                         .font(KotoDesignTokens.Typography.caption)
                         .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
                 } else {
@@ -386,7 +386,7 @@ struct KotoHandoffSheetView: View {
     private var targetHarnessSection: some View {
         let entries = model.handoffTargetHarnessEntries
         return VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
-            Text("目标 Harness")
+            Text("目标智能体")
                 .font(KotoDesignTokens.Typography.sectionLabel)
                 .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
 
@@ -394,7 +394,7 @@ struct KotoHandoffSheetView: View {
                 HStack(spacing: 8) {
                     ProgressView()
                         .controlSize(.small)
-                    Text("正在加载目标 Machine 的 Harness 目录…")
+                    Text("正在加载目标设备的智能体列表…")
                         .font(KotoDesignTokens.Typography.caption)
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                 }
@@ -533,7 +533,7 @@ struct KotoHandoffSheetView: View {
 
                 case .reuseExisting:
                     if projectWorktrees.isEmpty {
-                        Text("目标 Project 暂无活跃受管 Worktree。")
+                        Text("目标项目暂无活跃受管 Worktree。")
                             .font(KotoDesignTokens.Typography.caption)
                             .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     } else {
@@ -561,7 +561,7 @@ struct KotoHandoffSheetView: View {
                 .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
 
             TextField(
-                "例如：请先拉取远程分支，基于当前交接简报补齐单元测试…",
+                "例如：请先拉取远程分支，基于当前交接摘要补齐单元测试…",
                 text: $model.handoffNote,
                 axis: .vertical
             )
@@ -587,14 +587,14 @@ struct KotoHandoffSheetView: View {
 
     private var footerActions: some View {
         let submitLabel = model.isCrossMachineHandoffSelection
-            ? "确认并跨机交接"
-            : "生成简报并开启新会话"
+            ? "生成摘要并跨设备交接"
+            : "生成摘要并交接"
 
         return HStack(spacing: KotoDesignTokens.Spacing.sm) {
             if !model.handoffActiveWarnings.isEmpty {
                 HStack(spacing: 4) {
                     KotoIcon(.info, size: KotoDesignTokens.Icon.Size.xs)
-                    Text("源机状态已显式写入交接简报")
+                    Text("源设备状态已写入交接摘要")
                         .font(.system(size: 11))
                 }
                 .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
@@ -722,13 +722,13 @@ struct KotoHandoffLineageCardView: View {
                 }
 
                 if brief.workspace.workspaceVerified == false || brief.workspace.sourceMachineOnline == false {
-                    Text("原机离线·工作区未验证")
+                    Text("源设备离线·工作区未验证")
                         .font(KotoDesignTokens.Typography.caption)
                         .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
                 } else if brief.workspace.isGitRepository {
                     Text(
                         brief.workspace.isDirty
-                            ? "未提交改动：\(brief.workspace.changedFilesCount) 个文件"
+                            ? "未提交更改：\(brief.workspace.changedFilesCount) 个文件"
                             : "工作区干净"
                     )
                     .font(KotoDesignTokens.Typography.caption)
@@ -745,7 +745,7 @@ struct KotoHandoffLineageCardView: View {
                         .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
                 }
 
-                Text("转录片段：\(brief.recentTranscript.count) 条")
+                Text("历史记录：\(brief.recentTranscript.count) 条")
                     .font(KotoDesignTokens.Typography.caption)
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
             }
@@ -770,7 +770,7 @@ struct KotoHandoffLineageCardView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, KotoDesignTokens.Spacing.xs)
             } label: {
-                Text("查看注入的交接简报上下文")
+                Text("查看注入的交接摘要")
                     .font(KotoDesignTokens.Typography.caption)
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
             }

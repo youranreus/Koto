@@ -1197,14 +1197,14 @@ struct DispatchProposalAndPolicyStoreTests {
         #expect(driver.respondCalledForIds.contains("prop-past-ttl"))
         #expect(store.dispatchProposalsById["prop-past-ttl"]?.status == .expired)
         #expect(store.lastNotice == .dispatchProposalExpired(proposalId: "prop-past-ttl"))
-        #expect(store.lastNotice?.message == "该派发提案已过期")
+        #expect(store.lastNotice?.message == "该派发请求已过期")
 
         // 2. Cancelled proposal on already_resolved -> distinct cancelled notice
         let cancelledRes = try await store.respondToDispatchProposal(proposalId: "prop-cancelled", decision: .approve)
         #expect(cancelledRes == nil)
         #expect(store.dispatchProposalsById["prop-cancelled"]?.status == .cancelled)
         #expect(store.lastNotice == .dispatchProposalCancelled(proposalId: "prop-cancelled"))
-        #expect(store.lastNotice?.message == "该派发提案已作废")
+        #expect(store.lastNotice?.message == "该派发请求已作废")
 
         // 3. Rejected on another device -> alreadyResolvedOnAnotherDevice notice
         let rejectedRes = try await store.respondToDispatchProposal(proposalId: "prop-rejected-elsewhere", decision: .approve)

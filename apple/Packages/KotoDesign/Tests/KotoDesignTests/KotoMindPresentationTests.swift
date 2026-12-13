@@ -591,7 +591,7 @@ private func makeMindSettings(
     #expect(items[0].isLocal == true)
     #expect(items[0].activeCodingSessionCount == 1)
     #expect(items[0].runningSessionCount == 1)
-    #expect(items[0].localCeilingLabel.contains("read-only"))
+    #expect(items[0].localCeilingLabel == "只读")
 
     #expect(items[1].machineId == "m-vps")
     #expect(items[1].status == .degraded)

@@ -6592,6 +6592,10 @@
         "apiKeySource": {
           "$ref": "#/$defs/MindSettingSource"
         },
+        "displayName": {
+          "minLength": 1,
+          "type": "string"
+        },
         "managedLockedKeys": {
           "items": {
             "minLength": 1,
@@ -6677,6 +6681,9 @@
         },
         "apiKeyProvider": {
           "minLength": 1,
+          "type": "string"
+        },
+        "displayName": {
           "type": "string"
         },
         "model": {

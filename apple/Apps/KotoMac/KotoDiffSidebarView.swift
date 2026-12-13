@@ -22,7 +22,7 @@ struct KotoDiffSidebarView: View {
                     emptyState(
                         icon: .folderSearch,
                         title: "非 Git 工作区",
-                        subtitle: "当前 Coding Session 绑定的目录尚未初始化为 Git 仓库。"
+                        subtitle: "当前会话绑定的目录尚未初始化为 Git 仓库。"
                     )
                 } else if summary.files.isEmpty {
                     emptyState(
@@ -53,8 +53,8 @@ struct KotoDiffSidebarView: View {
             } else {
                 emptyState(
                     icon: .fileSearch,
-                    title: "Diff 审阅岛",
-                    subtitle: model.isActiveTargetReadOnly ? "所属 Machine 离线，暂不可读取实时 Git 变更。" : "点击刷新以加载当前工作区变更。"
+                    title: "变更审阅",
+                    subtitle: model.isActiveTargetReadOnly ? "所属设备离线，暂不可读取实时 Git 变更。" : "点击刷新以加载当前工作区变更。"
                 )
             }
         }
@@ -144,7 +144,7 @@ struct KotoDiffSidebarView: View {
                 }
                 .buttonStyle(.plain)
                 .kotoPointerCursor()
-                .help("关闭右侧 Diff 侧栏")
+                .help("关闭变更审阅")
             }
 
             HStack(spacing: KotoDesignTokens.Spacing.sm) {
@@ -193,8 +193,8 @@ struct KotoDiffSidebarView: View {
 
     private var viewModeToggleGroup: some View {
         HStack(spacing: 3) {
-            viewModeChip(title: "Split", icon: .columns2, mode: .split)
-            viewModeChip(title: "Unified", icon: .rows, mode: .unified)
+            viewModeChip(title: "双栏", icon: .columns2, mode: .split)
+            viewModeChip(title: "单栏", icon: .rows, mode: .unified)
         }
         .padding(3)
         .background(
@@ -323,7 +323,7 @@ struct KotoDiffSidebarView: View {
                     if file.unstaged {
                         fileActionButton(
                             icon: .circlePlus,
-                            help: "暂存此文件（Stage）",
+                            help: "暂存",
                             tint: KotoDesignTokens.Colors.statusOnline
                         ) {
                             model.performGitAction(.stage, path: file.path)
@@ -333,7 +333,7 @@ struct KotoDiffSidebarView: View {
                     if file.staged {
                         fileActionButton(
                             icon: .circleMinus,
-                            help: "取消暂存（Unstage）",
+                            help: "取消暂存",
                             tint: KotoDesignTokens.Colors.statusAttention
                         ) {
                             model.performGitAction(.unstage, path: file.path)
@@ -342,7 +342,7 @@ struct KotoDiffSidebarView: View {
 
                     fileActionButton(
                         icon: .undo2,
-                        help: "丢弃此文件更改（Discard）",
+                        help: "丢弃更改",
                         tint: KotoDesignTokens.Colors.statusDanger
                     ) {
                         model.performGitAction(.discard, path: file.path)
@@ -406,7 +406,7 @@ struct KotoDiffSidebarView: View {
             Button {
                 model.injectLineSelectionIntoComposer(selection)
             } label: {
-                Text("注入追问")
+                Text("引用追问")
                     .font(KotoDesignTokens.Typography.caption)
                     .foregroundStyle(.white)
                     .padding(.horizontal, 10)
@@ -484,10 +484,10 @@ struct KotoDiffSidebarView: View {
                     .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
                     .padding(.top, 1)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("远端 Machine 离线 · 只读 Diff 摘要")
+                    Text("远程设备离线 · 只读变更摘要")
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                    Text("仅展示 Hub 最近同步的紧凑变更清单（+\(record.totalAdditions) / -\(record.totalDeletions)），原机上线后可查看完整补丁与执行 Git 操作。")
+                    Text("仅展示 Hub 最近同步的变更清单（+\(record.totalAdditions) / -\(record.totalDeletions)），原设备上线后可查看完整补丁与执行 Git 操作。")
                         .font(.system(size: 10.5))
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)

@@ -248,7 +248,7 @@ public struct KotoMachineConnectionBadge: View {
         for connectionState: ConnectionRouterState,
         machineName: String?
     ) -> (title: String, stateLabel: String, color: Color) {
-        let name = machineName ?? "本机 Machine"
+        let name = machineName ?? "本机"
         switch connectionState {
         case .connected:
             return (name, "在线", KotoDesignTokens.Colors.statusOnline)
@@ -267,17 +267,22 @@ public struct KotoMachineConnectionBadge: View {
 /// Compact origin badge for Mind-dispatched or Handoff sessions.
 public struct KotoSessionOriginBadge: View {
     private let origin: KotoSessionOrigin
+    private let assistantDisplayName: String
 
-    public init(origin: KotoSessionOrigin) {
+    public init(
+        origin: KotoSessionOrigin,
+        assistantDisplayName: String = KotoStore.defaultAssistantDisplayName
+    ) {
         self.origin = origin
+        self.assistantDisplayName = assistantDisplayName
     }
 
     public var body: some View {
         switch origin {
         case .mind:
-            label("Mind 派发", icon: .sparkles, color: KotoDesignTokens.accentColor)
+            label("\(assistantDisplayName)派发", icon: .sparkles, color: KotoDesignTokens.accentColor)
         case .handoff:
-            label("Handoff", icon: nil, color: KotoDesignTokens.Colors.statusAttention)
+            label("交接", icon: nil, color: KotoDesignTokens.Colors.statusAttention)
         case .user, .unknown:
             EmptyView()
         }

@@ -16,7 +16,7 @@ public enum KotoSettingsTab: String, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .harness: return "智能体提供商"
+        case .harness: return "智能体"
         case .hub: return "Hub 与多机"
         case .general: return "通用"
         case .project: return "项目"
@@ -25,10 +25,10 @@ public enum KotoSettingsTab: String, CaseIterable, Identifiable, Sendable {
 
     public var subtitle: String {
         switch self {
-        case .harness: return "配置本机智能体提供商、启用开关与默认模型"
-        case .hub: return "配对自建 Hub、查看已接入设备与签发一次性 Machine 配对码"
-        case .general: return "默认外部编辑器、安全上限与初始化引导"
-        case .project: return "管理已添加的项目及 Worktree 初始化脚本"
+        case .harness: return "管理本机编码智能体、启用状态与默认模型"
+        case .hub: return "配对自建 Hub、查看已连接设备与签发一次性设备配对码"
+        case .general: return "后台服务、外部编辑器、安全上限与初始化引导"
+        case .project: return "管理已添加的项目文件夹及 Worktree 初始化脚本"
         }
     }
 
@@ -50,7 +50,7 @@ public enum KotoOnboardingStep: Int, CaseIterable, Identifiable, Sendable {
 
     public var shortTitle: String {
         switch self {
-        case .harnesses: return "配置智能体提供商"
+        case .harnesses: return "配置智能体"
         case .projects: return "添加首个项目（可选）"
         }
     }
@@ -365,13 +365,16 @@ public struct KotoSecurityCeilingRow: Identifiable, Equatable, Sendable {
 }
 
 public enum KotoSecurityCeilingPresentation: Sendable {
-    public static func rows(for config: KotoMachineConfigView?) -> [KotoSecurityCeilingRow] {
+    public static func rows(
+        for config: KotoMachineConfigView?,
+        assistantDisplayName: String = KotoStore.defaultAssistantDisplayName
+    ) -> [KotoSecurityCeilingRow] {
         guard let config else {
             return [
                 KotoSecurityCeilingRow(key: "localCeiling", title: "本机授权上限", rawValue: "—", displayValue: "未连接"),
-                KotoSecurityCeilingRow(key: "maxRuntimeMode", title: "人工会话权限上限", rawValue: "—", displayValue: "未连接"),
-                KotoSecurityCeilingRow(key: "mindMaxRuntimeMode", title: "Mind 派发权限上限", rawValue: "—", displayValue: "未连接"),
-                KotoSecurityCeilingRow(key: "allowRemoteTerminal", title: "允许远端终端", rawValue: "—", displayValue: "未连接"),
+                KotoSecurityCeilingRow(key: "maxRuntimeMode", title: "手动会话权限上限", rawValue: "—", displayValue: "未连接"),
+                KotoSecurityCeilingRow(key: "mindMaxRuntimeMode", title: "\(assistantDisplayName)派发权限上限", rawValue: "—", displayValue: "未连接"),
+                KotoSecurityCeilingRow(key: "allowRemoteTerminal", title: "允许远程终端", rawValue: "—", displayValue: "未连接"),
             ]
         }
 
@@ -384,19 +387,19 @@ public enum KotoSecurityCeilingPresentation: Sendable {
             ),
             KotoSecurityCeilingRow(
                 key: "maxRuntimeMode",
-                title: "人工会话权限上限",
+                title: "手动会话权限上限",
                 rawValue: rawString(for: config.maxRuntimeMode),
                 displayValue: KotoStrategyPolicy.displayName(for: config.maxRuntimeMode)
             ),
             KotoSecurityCeilingRow(
                 key: "mindMaxRuntimeMode",
-                title: "Mind 派发权限上限",
+                title: "\(assistantDisplayName)派发权限上限",
                 rawValue: rawString(for: config.mindMaxRuntimeMode),
                 displayValue: KotoStrategyPolicy.displayName(for: config.mindMaxRuntimeMode)
             ),
             KotoSecurityCeilingRow(
                 key: "allowRemoteTerminal",
-                title: "允许远端终端",
+                title: "允许远程终端",
                 rawValue: config.allowRemoteTerminal ? "true" : "false",
                 displayValue: config.allowRemoteTerminal ? "允许" : "禁止（默认）"
             ),
@@ -472,7 +475,7 @@ public enum KotoHubConnectionPresentation: Sendable {
         case .unconfigured:
             return KotoHubConnectionSummary(
                 label: "未配对",
-                detail: "当前运行于纯本机回环模式",
+                detail: "当前运行于纯本机模式",
                 tint: KotoDesignTokens.Colors.statusOffline,
                 isConnected: false
             )
@@ -486,7 +489,7 @@ public enum KotoHubConnectionPresentation: Sendable {
         case .connecting(let attempt):
             return KotoHubConnectionSummary(
                 label: "连接中",
-                detail: attempt > 1 ? "正在连接 Hub（第 \(attempt) 次尝试）…" : "正在建立 WSS 连接…",
+                detail: attempt > 1 ? "正在连接 Hub（第 \(attempt) 次尝试）…" : "正在建立连接…",
                 tint: KotoDesignTokens.Colors.statusRunning,
                 isConnected: false
             )

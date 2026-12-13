@@ -50,6 +50,13 @@ public final class KotoStore {
     public internal(set) var mindSessionsById: [String: KotoMindSession] = [:]
     public internal(set) var mindSessionDetailsById: [String: MindSessionDetailState] = [:]
     public internal(set) var mindSettings: KotoMindSettings?
+    nonisolated public static let defaultAssistantDisplayName = "助理"
+
+    /// Resolved user-facing display name for Mind (customizable by the user; falls back to `"助理"`).
+    public var assistantDisplayName: String {
+        let trimmed = mindSettings?.displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? Self.defaultAssistantDisplayName : trimmed
+    }
     public internal(set) var mindSidecar: KotoMindSidecarHealth?
 
     public internal(set) var kanbanBoard: KotoKanbanBoardSnapshot?

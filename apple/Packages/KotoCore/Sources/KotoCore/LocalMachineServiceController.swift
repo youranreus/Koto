@@ -496,7 +496,7 @@ public final class LocalMachineServiceController {
         do {
             try await probe.stopExternalCLIService()
         } catch {
-            snapshot = makeSnapshot(state: .error("Failed to stop external CLI service: \(error.localizedDescription)"))
+            snapshot = makeSnapshot(state: .error("停止外部 CLI 服务失败：\(error.localizedDescription)"))
             return snapshot
         }
 
@@ -537,7 +537,7 @@ public final class LocalMachineServiceController {
     @discardableResult
     public func installCLISymlink() throws -> LocalMachineServiceSnapshot {
         guard let target = probe.embeddedCLIBinaryPath else {
-            throw KotoCoreError.invalidLoopbackDiscovery("Embedded koto-machine CLI binary is unavailable in this build.")
+            throw KotoCoreError.invalidLoopbackDiscovery("当前构建未内置本机命令行工具")
         }
         try symlinkManager.install(target: target)
         snapshot = computeSnapshot()

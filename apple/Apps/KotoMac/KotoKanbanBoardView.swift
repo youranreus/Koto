@@ -19,7 +19,7 @@ struct KotoKanbanDrawerSectionView: View {
                 } label: {
                     HStack(spacing: 4) {
                         KotoIcon(.plus, size: KotoDesignTokens.Icon.Size.xs)
-                        Text("新建 Task")
+                        Text("新建任务")
                     }
                     .font(.system(size: 11.5, weight: .semibold))
                 }
@@ -49,7 +49,7 @@ struct KotoKanbanDrawerSectionView: View {
             HStack(spacing: 6) {
                 HStack(spacing: 5) {
                     KotoIcon(.search, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.Colors.textTertiary)
-                    TextField("筛选 Task…", text: $model.kanbanSearchQuery)
+                    TextField("筛选任务…", text: $model.kanbanSearchQuery)
                         .textFieldStyle(.plain)
                         .font(.system(size: 11.5))
                     if !model.kanbanSearchQuery.isEmpty {
@@ -82,10 +82,10 @@ struct KotoKanbanDrawerSectionView: View {
 
             if board.totalVisibleCount == 0 {
                 VStack(spacing: 6) {
-                    Text(model.store.kanbanTasks.isEmpty ? "尚无 Task" : "没有匹配的 Task")
+                    Text(model.store.kanbanTasks.isEmpty ? "还没有任务" : "没有匹配的任务")
                         .font(KotoDesignTokens.Typography.rowTitle)
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                    Text("Mind 的自主研究与个人待办将汇聚在此单一主看板中。")
+                    Text("\(model.assistantDisplayName)的自主研究与个人待办将汇聚在这里。")
                         .font(KotoDesignTokens.Typography.rowMeta)
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                         .multilineTextAlignment(.center)
@@ -145,7 +145,7 @@ struct KotoKanbanFullscreenBoardView: View {
             HStack(spacing: 12) {
                 HStack(spacing: 8) {
                     KotoIcon(.layoutTemplate, size: KotoDesignTokens.Icon.Size.base, color: KotoDesignTokens.accentColor)
-                    Text("Mind Task 看板")
+                    Text("任务看板")
                         .font(KotoDesignTokens.Typography.pageTitle)
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                 }
@@ -161,7 +161,7 @@ struct KotoKanbanFullscreenBoardView: View {
 
                 HStack(spacing: 6) {
                     KotoIcon(.search, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.Colors.textTertiary)
-                    TextField("搜索 Task 标题、标签…", text: $model.kanbanSearchQuery)
+                    TextField("搜索任务标题、标签…", text: $model.kanbanSearchQuery)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12))
                         .frame(width: 170)
@@ -202,7 +202,7 @@ struct KotoKanbanFullscreenBoardView: View {
                 } label: {
                     HStack(spacing: 4) {
                         KotoIcon(.plus, size: KotoDesignTokens.Icon.Size.xs)
-                        Text("新建 Task")
+                        Text("新建任务")
                     }
                     .font(.system(size: 12, weight: .semibold))
                 }
@@ -287,7 +287,7 @@ struct KotoKanbanFullscreenBoardView: View {
 
             ScrollView(.vertical, showsIndicators: false) {
                 if column.tasks.isEmpty {
-                    Text("此列暂无 Task")
+                    Text("此列暂无任务")
                         .font(KotoDesignTokens.Typography.rowMeta)
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                         .frame(maxWidth: .infinity, alignment: .center)
@@ -469,7 +469,7 @@ private struct KotoKanbanTaskTile: View {
                             .font(.system(size: 10.5))
                     }
                     .foregroundStyle(KotoDesignTokens.accentColor)
-                    .help("已双向关联 \(task.linkedMindSessionIds.count) 条 Mind Session")
+                    .help("已关联 \(task.linkedMindSessionIds.count) 条\(model.assistantDisplayName)会话")
                 }
 
                 Spacer(minLength: 4)
@@ -515,7 +515,7 @@ private struct KotoKanbanTaskTile: View {
                     Button(role: .destructive) {
                         model.pendingKanbanTaskDeletion = task
                     } label: {
-                        KotoIconLabel("删除 Task…", icon: .trash, size: KotoDesignTokens.Icon.Size.xs)
+                        KotoIconLabel("删除任务…", icon: .trash, size: KotoDesignTokens.Icon.Size.xs)
                     }
                 } label: {
                     KotoIcon(.moreHorizontal, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.Colors.textSecondary)
@@ -533,7 +533,7 @@ private struct KotoKanbanTaskTile: View {
                 } label: {
                     HStack(spacing: 4) {
                         KotoIcon(.sparkles, size: 10)
-                        Text("转入 Mind 对话")
+                        Text("转入\(model.assistantDisplayName)会话")
                             .font(.system(size: 11, weight: .medium))
                     }
                     .foregroundStyle(KotoDesignTokens.accentColor)
@@ -547,7 +547,7 @@ private struct KotoKanbanTaskTile: View {
                 .buttonStyle(.plain)
                 .disabled(!model.store.isHubConnected || isBusy)
                 .kotoPointerCursor(model.store.isHubConnected && !isBusy)
-                .help("自动新建或切入关联 Mind Session 并注入 koto://kanban/\(task.taskId)")
+                .help("新建或切入关联\(model.assistantDisplayName)会话并引用此任务")
             }
         }
         .padding(10)
@@ -628,7 +628,7 @@ private struct KotoKanbanSheetsModifier: ViewModifier {
                 KotoKanbanTaskScheduleSheet(model: model, task: item.task)
             }
             .alert(
-                "删除 Task",
+                "删除任务",
                 isPresented: Binding(
                     get: { model.pendingKanbanTaskDeletion != nil },
                     set: { if !$0 { model.pendingKanbanTaskDeletion = nil } }
@@ -642,7 +642,7 @@ private struct KotoKanbanSheetsModifier: ViewModifier {
                     model.confirmDeleteKanbanTask()
                 }
             } message: { task in
-                Text("确定要删除 Task「\(task.title)」吗？此操作无法撤销。")
+                Text("确定要删除任务「\(task.title)」吗？此操作无法撤销。")
             }
     }
 }
@@ -666,7 +666,7 @@ private struct KotoKanbanTaskCreateSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("新建 Task")
+            Text("新建任务")
                 .font(KotoDesignTokens.Typography.pageTitle)
                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
 
@@ -674,7 +674,7 @@ private struct KotoKanbanTaskCreateSheet: View {
                 Text("标题")
                     .font(KotoDesignTokens.Typography.sectionLabel)
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                TextField("输入 Task 标题…", text: $title)
+                TextField("输入任务标题…", text: $title)
                     .textFieldStyle(.roundedBorder)
             }
 
@@ -775,7 +775,7 @@ private struct KotoKanbanTaskCreateSheet: View {
                         if ok { dismiss() }
                     }
                 } label: {
-                    Text(model.isMutatingKanbanTask ? "创建中…" : "创建 Task")
+                    Text(model.isMutatingKanbanTask ? "创建中…" : "创建任务")
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(KotoDesignTokens.accentColor)
@@ -833,7 +833,7 @@ private struct KotoKanbanTaskDetailSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Task 详情与编辑")
+                    Text("任务详情")
                         .font(KotoDesignTokens.Typography.pageTitle)
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                     Text(current.uri)
@@ -850,7 +850,7 @@ private struct KotoKanbanTaskDetailSheet: View {
                 } label: {
                     HStack(spacing: 4) {
                         KotoIcon(.sparkles, size: KotoDesignTokens.Icon.Size.xs)
-                        Text("转入 Mind 对话")
+                        Text("转入\(model.assistantDisplayName)会话")
                     }
                     .font(.system(size: 12, weight: .semibold))
                 }
@@ -866,7 +866,7 @@ private struct KotoKanbanTaskDetailSheet: View {
                         Text("标题")
                             .font(KotoDesignTokens.Typography.sectionLabel)
                             .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                        TextField("Task 标题", text: $title)
+                        TextField("任务标题", text: $title)
                             .textFieldStyle(.roundedBorder)
                     }
 
@@ -1106,7 +1106,7 @@ private struct KotoKanbanTaskScheduleSheet: View {
         let minimumSelectableDate = min(Date(), untilDate)
 
         VStack(alignment: .leading, spacing: 14) {
-            Text("定时挂起 Task")
+            Text("定时挂起任务")
                 .font(KotoDesignTokens.Typography.pageTitle)
                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
 

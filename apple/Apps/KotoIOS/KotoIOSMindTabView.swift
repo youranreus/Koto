@@ -180,16 +180,16 @@ struct KotoIOSMindTabView: View {
                     KotoIcon(.sparkles, size: 18, color: KotoDesignTokens.accentColor)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Mind · 随身跨机大脑")
+                    Text(model.assistantDisplayName)
                         .font(KotoDesignTokens.Typography.pageTitle)
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                    Text("\(model.onlineMachineCount)/\(model.store.machines.count) 台 Machine 在线")
+                    Text("\(model.onlineMachineCount)/\(model.store.machines.count) 台设备在线")
                         .font(KotoDesignTokens.Typography.bodyCompact)
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                 }
             }
 
-            Text("随时查询各台 Machine 的编码进展、审批跨机派发提案，或在下方输入 `@` / 点击芯片引用任意 `koto://` 上下文。")
+            Text("随时查询各台设备的编码进展、审批跨设备派发请求，或在下方输入 `@` / 点击芯片引用任意跨设备上下文。")
                 .font(KotoDesignTokens.Typography.bodyCompact)
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -595,12 +595,12 @@ struct KotoIOSMindFloatingComposer: View {
                         Button {
                             isPhotosPickerPresented = true
                         } label: {
-                            KotoIconLabel("从相册选择图片", icon: .image, size: KotoDesignTokens.Icon.Size.base)
+                            KotoIconLabel("照片与截图", icon: .image, size: KotoDesignTokens.Icon.Size.base)
                         }
                         Button {
                             isFileImporterPresented = true
                         } label: {
-                            KotoIconLabel("选择文件附件", icon: .file, size: KotoDesignTokens.Icon.Size.base)
+                            KotoIconLabel("选择文件", icon: .file, size: KotoDesignTokens.Icon.Size.base)
                         }
                     } label: {
                         KotoIcon(
@@ -655,7 +655,7 @@ struct KotoIOSMindFloatingComposer: View {
                                 .background(Circle().fill(KotoDesignTokens.Colors.statusDanger))
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("停止 Mind 回复")
+                        .accessibilityLabel("停止\(model.assistantDisplayName)回复")
                     } else {
                         Button {
                             model.sendMindMessage()
@@ -673,7 +673,7 @@ struct KotoIOSMindFloatingComposer: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(!gate.canSend)
-                        .accessibilityLabel("发送给 Mind")
+                        .accessibilityLabel("发送给\(model.assistantDisplayName)")
                     }
                 }
             }
@@ -751,9 +751,9 @@ struct KotoIOSMindSessionSwitcherSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Mind Sessions") {
+                Section("会话") {
                     if model.store.mindSessions.isEmpty {
-                        Text("暂无 Mind Session，点击右上角新建或直接发送消息自动创建。")
+                        Text("还没有会话，点击右上角新建或直接发送消息自动创建。")
                             .font(KotoDesignTokens.Typography.bodyCompact)
                             .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     } else {
@@ -803,7 +803,7 @@ struct KotoIOSMindSessionSwitcherSheet: View {
                     }
                 }
             }
-            .navigationTitle("Mind 会话")
+            .navigationTitle("\(model.assistantDisplayName)会话")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -820,7 +820,7 @@ struct KotoIOSMindSessionSwitcherSheet: View {
                 }
             }
             .alert(
-                "重命名 Mind Session",
+                "重命名会话",
                 isPresented: Binding(
                     get: { model.renamingMindSession != nil },
                     set: { if !$0 { model.renamingMindSession = nil } }
@@ -835,7 +835,7 @@ struct KotoIOSMindSessionSwitcherSheet: View {
                 }
             }
             .alert(
-                "删除 Mind Session",
+                "删除会话",
                 isPresented: Binding(
                     get: { model.pendingMindSessionDeletion != nil },
                     set: { if !$0 { model.pendingMindSessionDeletion = nil } }
@@ -873,7 +873,7 @@ struct KotoIOSReferencePickerSheet: View {
         NavigationStack {
             List {
                 if candidates.isEmpty {
-                    Text("没有可引用的 Machine / Project / Coding Session / Task")
+                    Text("没有可引用的设备、项目、会话或任务")
                         .font(KotoDesignTokens.Typography.bodyCompact)
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                 } else {
@@ -912,8 +912,8 @@ struct KotoIOSReferencePickerSheet: View {
                     }
                 }
             }
-            .searchable(text: $searchQuery, prompt: "搜索 Machine / Project / 会话 / Task")
-            .navigationTitle("引用 @koto:// 上下文")
+            .searchable(text: $searchQuery, prompt: "搜索设备 / 项目 / 会话 / 任务")
+            .navigationTitle("引用跨设备上下文")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

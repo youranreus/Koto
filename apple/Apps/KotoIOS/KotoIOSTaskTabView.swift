@@ -18,7 +18,7 @@ struct KotoIOSTaskTabView: View {
                 HStack(spacing: 8) {
                     HStack(spacing: 6) {
                         KotoIcon(.search, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.Colors.textTertiary)
-                        TextField("搜索 Task 标题、标签或状态…", text: $model.taskSearchQuery)
+                        TextField("搜索任务标题、标签或状态…", text: $model.taskSearchQuery)
                             .font(KotoDesignTokens.Typography.bodyCompact)
                             .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                         if !model.taskSearchQuery.isEmpty {
@@ -53,7 +53,7 @@ struct KotoIOSTaskTabView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(!model.store.isHubConnected)
-                    .accessibilityLabel("新建 Task")
+                    .accessibilityLabel("新建任务")
                 }
 
                 // 5 status filter chips: 全部 / 待复查 / 自主研究 / 个人待办 / 已完成
@@ -297,7 +297,7 @@ struct KotoIOSTaskTabView: View {
                 )
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("携带 koto://kanban/\(task.taskId) 转入 Mind 追问")
+            .accessibilityLabel("转入\(model.assistantDisplayName)会话")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 11)
@@ -306,10 +306,10 @@ struct KotoIOSTaskTabView: View {
     private var emptyStateView: some View {
         VStack(spacing: 8) {
             KotoIcon(.listChecks, size: KotoDesignTokens.Icon.Size.xl, color: KotoDesignTokens.Colors.textTertiary)
-            Text("当前筛选下暂无 Task")
+            Text("当前筛选下暂无任务")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-            Text("点击右上角 + 创建待办，或在 Mind 对话中让个人大脑自动记录研究任务。")
+            Text("点击右上角 + 创建待办，或在\(model.assistantDisplayName)会话中自动记录研究任务。")
                 .font(KotoDesignTokens.Typography.bodyCompact)
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                 .multilineTextAlignment(.center)
@@ -385,7 +385,7 @@ struct KotoIOSTaskDetailSheet: View {
                         dismiss()
                         model.handOffTaskToMind(task)
                     } label: {
-                        KotoIconLabel("携带 koto://kanban/\(task.taskId) 转入 Mind 追问", icon: .sparkles, size: KotoDesignTokens.Icon.Size.sm)
+                        KotoIconLabel("转入\(model.assistantDisplayName)会话", icon: .sparkles, size: KotoDesignTokens.Icon.Size.sm)
                             .foregroundStyle(KotoDesignTokens.accentColor)
                     }
 
@@ -403,14 +403,14 @@ struct KotoIOSTaskDetailSheet: View {
                     Button {
                         model.editingTask = task
                     } label: {
-                        KotoIconLabel("编辑 Task", icon: .pencil, size: KotoDesignTokens.Icon.Size.sm)
+                        KotoIconLabel("编辑任务", icon: .pencil, size: KotoDesignTokens.Icon.Size.sm)
                     }
                     .disabled(!model.store.isHubConnected)
 
                     Button(role: .destructive) {
                         model.pendingTaskDeletion = task
                     } label: {
-                        KotoIconLabel("删除 Task", icon: .trash, size: KotoDesignTokens.Icon.Size.sm)
+                        KotoIconLabel("删除任务", icon: .trash, size: KotoDesignTokens.Icon.Size.sm)
                     }
                     .disabled(!model.store.isHubConnected)
                 }
@@ -444,7 +444,7 @@ struct KotoIOSTaskDetailSheet: View {
                     }
                 }
             }
-            .navigationTitle("Task 详情")
+            .navigationTitle("任务详情")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -467,7 +467,7 @@ struct KotoIOSTaskDetailSheet: View {
                 )
             }
             .alert(
-                "删除 Task",
+                "删除任务",
                 isPresented: Binding(
                     get: { model.pendingTaskDeletion != nil },
                     set: { if !$0 { model.pendingTaskDeletion = nil } }
@@ -481,7 +481,7 @@ struct KotoIOSTaskDetailSheet: View {
                     model.confirmDeleteTask()
                 }
             } message: { target in
-                Text("确定永久删除 Task「\(target.title)」？")
+                Text("确定永久删除任务「\(target.title)」？")
             }
         }
     }
@@ -566,7 +566,7 @@ struct KotoIOSTaskEditorSheet: View {
                         .autocorrectionDisabled()
                 }
             }
-            .navigationTitle(existingTask == nil ? "新建 Task" : "编辑 Task")
+            .navigationTitle(existingTask == nil ? "新建任务" : "编辑任务")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

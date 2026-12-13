@@ -122,15 +122,15 @@ public enum KotoDispatchPolicyPresentation: Sendable {
         if case .unknown(let raw) = level {
             return raw
         }
-        return "\(shortLabel(for: level)) (\(rawLabel(for: level)))"
+        return shortLabel(for: level)
     }
 
     public static func description(for level: KotoAuthorizationLevel) -> String {
         switch level {
-        case .contextOnly: return "仅消费 Hub 索引上下文，禁用在线读取与写派发"
-        case .readOnly: return "允许在线只读查询源码与 git 状态，禁止写派发"
-        case .approveRequired: return "跨机写操作生成 15 分钟异步 Dispatch Proposal 审批"
-        case .autoDispatch: return "在 4 条安全护栏内自动派发受管 Worktree 编码任务"
+        case .contextOnly: return "仅共享索引上下文，禁止在线读取源码与跨设备派发"
+        case .readOnly: return "允许在线只读查看源码与 Git 状态，禁止跨设备派发"
+        case .approveRequired: return "跨设备写操作会生成 15 分钟有效的派发请求，经批准后执行"
+        case .autoDispatch: return "在安全护栏内自动派发受管 Worktree 编码任务"
         case .unknown(let raw): return raw
         }
     }
@@ -172,10 +172,10 @@ public struct KotoDispatchProposalCountdown: Sendable, Equatable {
 public enum KotoDispatchProposalPresentation: Sendable {
     public static func actionLabel(for action: KotoDispatchProposalAction) -> String {
         switch action {
-        case .createCodingSession: return "新建 Coding Session"
-        case .continueCodingSession: return "续写 Coding Session"
-        case .handoffCodingSession: return "跨机 / 跨 Harness Handoff"
-        case .interruptCodingSession: return "中断 Coding Session"
+        case .createCodingSession: return "新建会话"
+        case .continueCodingSession: return "续写会话"
+        case .handoffCodingSession: return "跨设备或切换智能体交接"
+        case .interruptCodingSession: return "中断会话"
         case .unknown(let raw): return raw
         }
     }
@@ -240,12 +240,12 @@ public enum KotoDispatchProposalPresentation: Sendable {
         if let dirty = workspace.dirty {
             if dirty {
                 if let count = workspace.changedFilesCount, count > 0 {
-                    parts.append("dirty · \(count) 处未提交改动")
+                    parts.append("有 \(count) 处未提交更改")
                 } else {
-                    parts.append("dirty")
+                    parts.append("有未提交更改")
                 }
             } else {
-                parts.append("clean")
+                parts.append("工作区干净")
             }
         }
         if let path = worktreePath?.trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty {
@@ -260,7 +260,7 @@ public enum KotoDispatchProposalPresentation: Sendable {
     ) -> KotoDispatchProposalCountdown {
         guard let expiresDate = KotoStore.parseDispatchISO8601(expiresAt) else {
             return KotoDispatchProposalCountdown(
-                text: "15m TTL",
+                text: "15 分钟内有效",
                 remainingSeconds: 900,
                 isExpired: false,
                 isUrgent: false
@@ -279,9 +279,9 @@ public enum KotoDispatchProposalPresentation: Sendable {
         let seconds = delta % 60
         let formatted: String
         if minutes > 0 {
-            formatted = String(format: "剩余 %dm %02ds", minutes, seconds)
+            formatted = String(format: "剩余 %d 分 %02d 秒", minutes, seconds)
         } else {
-            formatted = "剩余 \(seconds)s"
+            formatted = "剩余 \(seconds) 秒"
         }
         return KotoDispatchProposalCountdown(
             text: formatted,
@@ -301,13 +301,13 @@ public enum KotoDispatchProposalPresentation: Sendable {
             return "Hub 未连接，当前处于离线只读模式，无法审批或派发"
         }
         if isExpired {
-            return "审批单已超过 15 分钟 TTL 自动失效"
+            return "派发请求已超过 15 分钟有效期，已自动失效"
         }
         if isTargetMachinePanicLocked {
-            return "目标 Machine 处于 Panic Stop 锁定态，请先解除熔断"
+            return "目标设备处于紧急停止锁定状态，请先解除锁定"
         }
         if !isTargetMachineOnline {
-            return "目标 Machine 当前离线，暂不可批准跨机派发（可选择拒绝）"
+            return "目标设备当前离线，暂不可批准跨设备派发（可选择拒绝）"
         }
         return nil
     }

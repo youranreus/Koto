@@ -137,7 +137,7 @@ struct KotoIOSRootView: View {
                 HStack(spacing: 7) {
                     KotoIcon(model.selectedTab.icon, size: KotoDesignTokens.Icon.Size.sm, color: KotoDesignTokens.accentColor)
 
-                    Text(model.selectedTab.headerTitle)
+                    Text(model.selectedTab.headerTitle(assistantDisplayName: model.assistantDisplayName))
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
 
@@ -204,7 +204,7 @@ struct KotoIOSRootView: View {
                         tint: model.store.isGlobalPanicActive ? KotoDesignTokens.Colors.statusDanger.opacity(0.28) : nil,
                         interactive: true
                     )
-                    .accessibilityLabel("Panic Stop 紧急熔断")
+                    .accessibilityLabel("紧急停止")
 
                     Button {
                         model.isSettingsSheetPresented = true
@@ -251,7 +251,7 @@ struct KotoIOSRootView: View {
             } label: {
                 HStack(spacing: 8) {
                     KotoIcon(.shieldLock, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.Colors.statusDanger)
-                    Text("全局 Panic Stop 已激活 · 所有跨机派发已锁回只读")
+                    Text("全局紧急停止已激活 · 所有跨设备派发已锁回只读")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
                         .lineLimit(1)
@@ -276,7 +276,7 @@ struct KotoIOSRootView: View {
             let hubSummary = KotoHubConnectionPresentation.summary(for: model.store.hubConnectionState)
             HStack(spacing: 8) {
                 KotoIcon(.wifiOff, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.Colors.statusAttention)
-                Text("\(hubSummary.label) · 本地 GRDB 只读缓存（草稿已保留）")
+                Text("\(hubSummary.label) · 本地只读缓存（草稿已保留）")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     .lineLimit(1)
@@ -385,7 +385,7 @@ struct KotoIOSRootView: View {
                             .offset(x: 5, y: -2)
                     }
                 }
-                Text(tab.tabTitle)
+                Text(tab.tabTitle(assistantDisplayName: model.assistantDisplayName))
                     .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
             }
             .foregroundStyle(

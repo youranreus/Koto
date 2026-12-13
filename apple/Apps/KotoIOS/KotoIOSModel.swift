@@ -14,7 +14,7 @@ enum KotoIOSPairingInputMode: String, CaseIterable, Identifiable, Sendable {
 
     var label: String {
         switch self {
-        case .uri: return "配对 URI"
+        case .uri: return "配对链接"
         case .manual: return "手动输入"
         }
     }
@@ -122,6 +122,26 @@ final class KotoIOSModel {
     var inFlightRuntimeRequestIds: Set<String> = []
     var runtimeRequestErrorById: [String: String] = [:]
     var isHydratingApprovals: Bool = false
+    var isSavingAssistantName: Bool = false
+
+    var assistantDisplayName: String {
+        store.assistantDisplayName
+    }
+
+    func updateAssistantDisplayName(_ rawName: String) {
+        guard store.isHubConnected, !isSavingAssistantName else { return }
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        isSavingAssistantName = true
+        Task {
+            defer { isSavingAssistantName = false }
+            do {
+                _ = try await store.updateMindSettings(KotoMindSettingsUpdateParams(displayName: trimmed))
+                showFeedback(trimmed.isEmpty ? "已恢复默认名称「助理」" : "已将助理改名为「\(trimmed)」")
+            } catch {
+                showFeedback("修改助理名称失败：\(error.localizedDescription)")
+            }
+        }
+    }
 
     // MARK: - Internal Tasks
 
@@ -343,7 +363,8 @@ final class KotoIOSModel {
             from: unknown,
             isResolving: isResolvingUnknownMindTurn,
             errorMessage: mindUnknownTurnErrorMessage,
-            isHubConnected: store.isHubConnected
+            isHubConnected: store.isHubConnected,
+            assistantDisplayName: assistantDisplayName
         )
     }
 
@@ -363,7 +384,8 @@ final class KotoIOSModel {
             pendingAttachmentCount: currentMindPendingAttachments.count,
             stagedReferenceCount: currentMindStagedReferences.count,
             isSubmitting: isMindSubmitting,
-            isUploadingAttachments: mindPendingUploadCount > 0
+            isUploadingAttachments: mindPendingUploadCount > 0,
+            assistantDisplayName: assistantDisplayName
         )
     }
 
@@ -475,7 +497,7 @@ final class KotoIOSModel {
             if store.kanbanTasksById[taskId] != nil {
                 selectedTaskIdForDetail = taskId
             } else {
-                showFeedback("Task \(taskId) 暂未同步至本地")
+                showFeedback("任务暂未同步至本地")
             }
 
         case .codingSession(_, _, let sessionId):
@@ -604,7 +626,7 @@ final class KotoIOSModel {
             lifecycleController.handlePairingStateChanged()
             isSettingsSheetPresented = false
             isConfirmingUnpair = false
-            showFeedback("已解绑自建 Hub 并清除本机凭证")
+            showFeedback("已解除 Hub 配对并清除本机凭证")
         }
     }
 
@@ -734,7 +756,7 @@ final class KotoIOSModel {
                 selectedTab = .mind
                 isMindSessionSwitcherPresented = false
                 openMindSessionSerialized(result.session.sessionId, closingPreviousId: previousId)
-                showFeedback("已新建 Mind Session")
+                showFeedback("已新建会话")
             } catch {
                 mindInlineErrorMessage = error.localizedDescription
             }
@@ -758,7 +780,7 @@ final class KotoIOSModel {
         Task {
             do {
                 _ = try await store.renameMindSession(sessionId: session.sessionId, title: trimmed)
-                showFeedback("已重命名 Mind Session")
+                showFeedback("已重命名会话")
             } catch {
                 mindInlineErrorMessage = error.localizedDescription
             }
@@ -782,7 +804,7 @@ final class KotoIOSModel {
                         openMindSessionSerialized(nextId)
                     }
                 }
-                showFeedback("已删除 Mind Session")
+                showFeedback("已删除会话")
             } catch {
                 mindInlineErrorMessage = error.localizedDescription
             }
@@ -885,7 +907,7 @@ final class KotoIOSModel {
         Task {
             do {
                 _ = try await store.interruptMindSession(sessionId: sessionId)
-                showFeedback("已中断当前 Mind 回复")
+                showFeedback("已停止\(assistantDisplayName)回复")
             } catch {
                 mindInlineErrorMessage = error.localizedDescription
             }
@@ -924,7 +946,7 @@ final class KotoIOSModel {
         Task {
             do {
                 _ = try await store.addMindSessionPin(sessionId: sessionId, uri: uri, label: label)
-                showFeedback("已 Pin 至当前 Mind 会话")
+                showFeedback("已固定至当前会话")
             } catch {
                 mindInlineErrorMessage = error.localizedDescription
             }
@@ -1094,7 +1116,7 @@ final class KotoIOSModel {
                     interactionMode: proposal.action == .interruptCodingSession ? nil : interactionMode
                 )
                 if let result {
-                    showFeedback(result.dispatched ? "已批准并派发至「\(proposal.targetMachineName)」" : "审批单已处理")
+                    showFeedback(result.dispatched ? "已批准并派发至「\(proposal.targetMachineName)」" : "派发请求已处理")
                 }
             } catch {
                 dispatchProposalErrorById[proposalId] = error.localizedDescription
@@ -1117,7 +1139,7 @@ final class KotoIOSModel {
                     reason: reason
                 )
                 if result != nil {
-                    showFeedback("已拒绝跨机派发审批单")
+                    showFeedback("已拒绝派发请求")
                 }
             } catch {
                 dispatchProposalErrorById[proposalId] = error.localizedDescription
@@ -1190,7 +1212,7 @@ final class KotoIOSModel {
                     labels: labels
                 )
                 isCreateTaskSheetPresented = false
-                showFeedback("已创建 Task")
+                showFeedback("已创建任务")
             } catch {
                 taskInlineErrorMessage = error.localizedDescription
             }
@@ -1221,7 +1243,7 @@ final class KotoIOSModel {
                     labels: labels
                 )
                 editingTask = nil
-                showFeedback("已更新 Task")
+                showFeedback("已更新任务")
             } catch {
                 taskInlineErrorMessage = error.localizedDescription
             }
@@ -1254,7 +1276,7 @@ final class KotoIOSModel {
                 if selectedTaskIdForDetail == task.taskId {
                     selectedTaskIdForDetail = nil
                 }
-                showFeedback("已删除 Task")
+                showFeedback("已删除任务")
             } catch {
                 taskInlineErrorMessage = error.localizedDescription
             }
@@ -1280,7 +1302,7 @@ final class KotoIOSModel {
                 mindStagedReferencesByKey[key] = refs
             }
             selectedTab = .mind
-            showFeedback("已携带 \(taskURI) 转入 Mind 追问")
+            showFeedback("已携带任务引用转入\(assistantDisplayName)会话")
         }
 
         // If offline, still attach the koto://kanban/<taskId> chip locally as a preserved draft
@@ -1324,7 +1346,7 @@ final class KotoIOSModel {
             do {
                 let result = try await store.triggerPanicStop(scope: .global, reason: reason)
                 globalPanicReasonDraft = ""
-                showFeedback("全局 Panic Stop 已触发（作废 \(result.cancelledProposalIds.count) 项提案）")
+                showFeedback("全局紧急停止已激活（作废 \(result.cancelledProposalIds.count) 项派发请求）")
             } catch {
                 panicActionErrorMessage = error.localizedDescription
             }
@@ -1339,7 +1361,7 @@ final class KotoIOSModel {
             defer { isMutatingGlobalPanic = false }
             do {
                 _ = try await store.clearPanicStop(scope: .global, reason: "ios_manual_clear")
-                showFeedback("已解除全局 Panic Stop")
+                showFeedback("已解除全局紧急停止锁定")
             } catch {
                 panicActionErrorMessage = error.localizedDescription
             }
@@ -1358,7 +1380,7 @@ final class KotoIOSModel {
                     machineId: machineId,
                     reason: "ios_manual_machine_panic"
                 )
-                showFeedback("已触发单机 Panic Stop")
+                showFeedback("已触发单机紧急停止")
             } catch {
                 panicActionErrorMessage = error.localizedDescription
             }
@@ -1377,7 +1399,7 @@ final class KotoIOSModel {
                     machineId: machineId,
                     reason: "ios_manual_machine_clear"
                 )
-                showFeedback("已解除单机 Panic Stop")
+                showFeedback("已解除单机紧急停止")
             } catch {
                 panicActionErrorMessage = error.localizedDescription
             }

@@ -237,4 +237,21 @@ describe("HermesConfigStore", () => {
     const leftoverTmp = readdirSync(home).filter((name) => name.includes(".tmp."));
     expect(leftoverTmp).toHaveLength(0);
   });
+
+  it("persists, trims, and clears custom assistant displayName in seed state", () => {
+    const home = createTempHome();
+    const store = new HermesConfigStore({ hermesHome: home });
+
+    expect(store.getSettings().displayName).toBeUndefined();
+
+    const updated = store.updateSettings({ displayName: "  小K  " });
+    expect(updated.settings.displayName).toBe("小K");
+
+    const reloaded = new HermesConfigStore({ hermesHome: home });
+    expect(reloaded.getSettings().displayName).toBe("小K");
+
+    const cleared = reloaded.updateSettings({ displayName: "   " });
+    expect(cleared.settings.displayName).toBeUndefined();
+    expect(new HermesConfigStore({ hermesHome: home }).getSettings().displayName).toBeUndefined();
+  });
 });

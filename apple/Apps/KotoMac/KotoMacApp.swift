@@ -15,13 +15,14 @@ final class KotoMacAppDelegate: NSObject, NSApplicationDelegate {
 
         let alert = NSAlert()
         alert.alertStyle = .informational
-        alert.messageText = "本机 Machine 将继续在后台运行"
+        alert.messageText = "本机后台服务将继续运行"
+        let assistantName = model.assistantDisplayName
         if model.hasActiveLocalCodingSessions {
-            alert.informativeText = "退出 KotoMac 窗口不会中断正在进行的 Coding Session，iOS 端与 Mind 仍可正常访问本机。如需停止本机服务，可在「设置 → 通用」中关闭本机 Machine。"
+            alert.informativeText = "退出 Koto 窗口不会中断正在进行的会话，iOS 端与\(assistantName)仍可正常访问本机。如需停止本机服务，可在「设置 → 通用」中关闭本机后台服务。"
         } else {
-            alert.informativeText = "退出 KotoMac 后，本机 koto-machine 守护进程仍会在后台保持在线，以便 iOS 端与 Mind 随时连接。"
+            alert.informativeText = "退出 Koto 后，本机后台服务仍会保持在线，以便 iOS 端与\(assistantName)随时连接。"
         }
-        alert.addButton(withTitle: "退出 KotoMac")
+        alert.addButton(withTitle: "退出 Koto")
         alert.addButton(withTitle: "取消")
 
         let response = alert.runModal()
@@ -85,7 +86,7 @@ struct KotoMacApp: App {
             }
 
             CommandGroup(replacing: .newItem) {
-                Button("新建 Coding Session") {
+                Button("新建会话") {
                     workbenchModel.beginNewSession()
                 }
                 .keyboardShortcut("n", modifiers: .command)
@@ -93,13 +94,13 @@ struct KotoMacApp: App {
             }
 
             CommandMenu("工作台") {
-                Button("切换到 Mind") {
+                Button("切换到\(workbenchModel.assistantDisplayName)") {
                     workbenchModel.selectMindView()
                 }
                 .keyboardShortcut("1", modifiers: .command)
                 .disabled(workbenchModel.isWorkbenchModalBlockingShortcuts)
 
-                Button("切换全屏 Task 看板") {
+                Button("切换全屏任务看板") {
                     if workbenchModel.isKanbanFullscreen {
                         workbenchModel.isKanbanFullscreen = false
                     } else {
@@ -124,7 +125,7 @@ struct KotoMacApp: App {
                 .keyboardShortcut("j", modifiers: .command)
                 .disabled(!workbenchModel.hasActiveCodingSessionForShortcuts || !workbenchModel.canShowTerminalForSelectedSession)
 
-                Button("右侧 Diff 审阅岛") {
+                Button("变更审阅") {
                     workbenchModel.toggleDiffSidebar()
                 }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
@@ -148,18 +149,18 @@ struct KotoMacApp: App {
         ) {
             Text(
                 workbenchModel.localMachineSnapshot.state.isLocalMachineAvailable
-                    ? "本机 Machine 运行中"
-                    : "本机 Machine 未运行"
+                    ? "本机后台服务运行中"
+                    : "本机后台服务未运行"
             )
             Divider()
-            Button("打开 KotoMac") {
+            Button("打开 Koto") {
                 NSApp.activate(ignoringOtherApps: true)
             }
             Button("隐藏菜单栏图标") {
                 workbenchModel.setShowMenuBarStatusItem(false)
             }
             Divider()
-            Button("退出 KotoMac") {
+            Button("退出 Koto") {
                 NSApp.terminate(nil)
             }
         } label: {
