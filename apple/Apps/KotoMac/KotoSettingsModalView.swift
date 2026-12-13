@@ -97,51 +97,10 @@ struct KotoSettingsModalView: View {
             }
 
             Spacer(minLength: 0)
-
-            navigationFooterSummary
-                .padding(.horizontal, 10)
-                .padding(.bottom, 4)
         }
         .padding(12)
         .frame(maxHeight: .infinity, alignment: .topLeading)
         .background(KotoDesignTokens.Colors.modalNavBackground)
-    }
-
-    private var navigationFooterSummary: some View {
-        let machineInfo = KotoMachineConnectionBadge.summary(
-            for: model.store.connectionState,
-            machineName: model.store.machine?.name
-        )
-        let hubInfo = KotoHubConnectionPresentation.summary(for: model.store.hubConnectionState)
-        let readyCount = model.readyEnabledHarnessCount
-        let totalCount = model.orderedHarnessEntries.count
-
-        return VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(machineInfo.color)
-                    .frame(width: 6, height: 6)
-                Text("本机 · \(machineInfo.stateLabel)")
-                    .font(KotoDesignTokens.Typography.caption)
-                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                    .lineLimit(1)
-            }
-            if model.store.isHubConfigured {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(hubInfo.tint)
-                        .frame(width: 6, height: 6)
-                    Text("Hub · \(hubInfo.label)")
-                        .font(KotoDesignTokens.Typography.caption)
-                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                        .lineLimit(1)
-                }
-            }
-            Text("\(readyCount) / \(totalCount) 个智能体已就绪")
-                .font(KotoDesignTokens.Typography.caption)
-                .monospacedDigit()
-                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-        }
     }
 
     // MARK: - Right Content Pane (52pt Sticky Top Bar + Scrollable Content)
@@ -279,26 +238,13 @@ struct KotoSettingsModalView: View {
                             title: "默认外部编辑器",
                             subtitle: "与项目信息中的「在编辑器中打开」共享同一偏好"
                         ) {
-                            Menu {
-                                ForEach(model.availableExternalEditors) { editor in
-                                    Button {
-                                        model.setDefaultExternalEditor(editor)
-                                    } label: {
-                                        if editor == model.defaultExternalEditor {
-                                            KotoIconLabel(editor.displayName, icon: .check, size: KotoDesignTokens.Icon.Size.xs)
-                                        } else {
-                                            Text(editor.displayName)
-                                        }
-                                    }
-                                }
-                            } label: {
-                                KotoSelectTrigger(
-                                    model.defaultExternalEditor.displayName,
-                                    minWidth: 148
-                                )
+                            SettingsExternalEditorSelect(
+                                selection: model.defaultExternalEditor,
+                                editors: model.availableExternalEditors,
+                                minWidth: 148
+                            ) { editor in
+                                model.setDefaultExternalEditor(editor)
                             }
-                            .menuStyle(.borderlessButton)
-                            .menuIndicator(.hidden)
                             .fixedSize()
                         }
 
@@ -576,7 +522,7 @@ struct KotoSettingsModalView: View {
                 settingsSection("模型与推理") {
                     KotoSettingsCard {
                         VStack(alignment: .leading, spacing: 0) {
-                            // Row 1: Provider (editable KotoTextField + quick provider Menu with KotoSelectTrigger)
+                            // Row 1: Provider (editable KotoTextField + quick provider KotoSelect popover)
                             settingsRow(
                                 title: "模型服务商",
                                 subtitle: "输入服务商标识或从常用预设快速填入"
@@ -589,23 +535,13 @@ struct KotoSettingsModalView: View {
                                     .frame(width: 220)
                                     .disabled(!canEdit)
 
-                                    Menu {
-                                        ForEach(KotoMindSettingsPresentation.commonProviders, id: \.self) { provider in
-                                            Button {
-                                                model.mindSettingsProviderDraft = provider
-                                            } label: {
-                                                if model.mindSettingsProviderDraft == provider {
-                                                    KotoIconLabel(provider, icon: .check, size: KotoDesignTokens.Icon.Size.xs)
-                                                } else {
-                                                    Text(provider)
-                                                }
-                                            }
-                                        }
-                                    } label: {
-                                        KotoSelectTrigger("预设", minWidth: 78)
+                                    SettingsProviderPresetSelect(
+                                        selectedProvider: model.mindSettingsProviderDraft,
+                                        providers: KotoMindSettingsPresentation.commonProviders,
+                                        minWidth: 78
+                                    ) { provider in
+                                        model.mindSettingsProviderDraft = provider
                                     }
-                                    .menuStyle(.borderlessButton)
-                                    .menuIndicator(.hidden)
                                     .fixedSize()
                                     .disabled(!canEdit)
                                 }
@@ -899,9 +835,14 @@ struct KotoSettingsModalView: View {
 
     private func harnessModelRow(_ entry: KotoHarnessCatalogEntry, isDisabled: Bool) -> some View {
         let effectiveId = KotoHarnessModelSelectionPolicy.effectiveModelId(for: entry)
-        let currentLabel = entry.models.first(where: { $0.id == effectiveId })?.name
-            ?? effectiveId
-            ?? "暂无可用模型"
+        let modelIds = entry.models.map(\.id)
+        let selectionBinding = Binding<String>(
+            get: { effectiveId ?? "" },
+            set: { newModelId in
+                guard !newModelId.isEmpty, newModelId != effectiveId else { return }
+                model.setHarnessDefaultModel(entry: entry, modelId: newModelId)
+            }
+        )
 
         return settingsRow(
             title: "默认模型",
@@ -909,27 +850,16 @@ struct KotoSettingsModalView: View {
                 ? "当前暂无可用模型"
                 : "新建会话时优先选用，共 \(entry.models.count) 个可用模型"
         ) {
-            Menu {
-                ForEach(entry.models, id: \.id) { modelInfo in
-                    Button {
-                        model.setHarnessDefaultModel(entry: entry, modelId: modelInfo.id)
-                    } label: {
-                        if modelInfo.id == effectiveId {
-                            KotoIconLabel(modelInfo.name, icon: .check, size: KotoDesignTokens.Icon.Size.xs)
-                        } else {
-                            Text(modelInfo.name)
-                        }
-                    }
-                }
-            } label: {
-                KotoSelectTrigger(
-                    currentLabel,
-                    isPlaceholder: entry.models.isEmpty,
-                    minWidth: 168
-                )
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
+            KotoSelect(
+                selection: selectionBinding,
+                options: modelIds,
+                label: { modelId in
+                    entry.models.first(where: { $0.id == modelId })?.name ?? modelId
+                },
+                placeholder: "暂无可用模型",
+                minWidth: 168,
+                popoverMinWidth: 220
+            )
             .fixedSize()
             .disabled(isDisabled || entry.models.isEmpty)
         }
@@ -938,9 +868,14 @@ struct KotoSettingsModalView: View {
     private func harnessThinkingRow(_ entry: KotoHarnessCatalogEntry, isDisabled: Bool) -> some View {
         let levels = KotoHarnessModelSelectionPolicy.supportedThinkingLevels(for: entry)
         let effectiveLevel = KotoHarnessModelSelectionPolicy.effectiveThinkingLevel(for: entry)
-        let currentLabel = levels.first(where: { $0.value == effectiveLevel })?.label
-            ?? effectiveLevel
-            ?? "不支持"
+        let levelValues = levels.map(\.value)
+        let selectionBinding = Binding<String>(
+            get: { effectiveLevel ?? "" },
+            set: { newLevel in
+                guard !newLevel.isEmpty, newLevel != effectiveLevel else { return }
+                model.setHarnessDefaultThinkingLevel(entry.harnessId, thinkingLevel: newLevel)
+            }
+        )
 
         return settingsRow(
             title: "默认思考深度",
@@ -948,27 +883,16 @@ struct KotoSettingsModalView: View {
                 ? "当前所选模型不提供思考深度档位"
                 : "随所选模型自动匹配支持的档位"
         ) {
-            Menu {
-                ForEach(levels, id: \.value) { option in
-                    Button {
-                        model.setHarnessDefaultThinkingLevel(entry.harnessId, thinkingLevel: option.value)
-                    } label: {
-                        if option.value == effectiveLevel {
-                            KotoIconLabel(option.label, icon: .check, size: KotoDesignTokens.Icon.Size.xs)
-                        } else {
-                            Text(option.label)
-                        }
-                    }
-                }
-            } label: {
-                KotoSelectTrigger(
-                    currentLabel,
-                    isPlaceholder: levels.isEmpty,
-                    minWidth: 120
-                )
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
+            KotoSelect(
+                selection: selectionBinding,
+                options: levelValues,
+                label: { value in
+                    levels.first(where: { $0.value == value })?.label ?? value
+                },
+                placeholder: "不支持",
+                minWidth: 120,
+                popoverMinWidth: 160
+            )
             .fixedSize()
             .disabled(isDisabled || levels.isEmpty)
         }
@@ -1456,63 +1380,41 @@ struct KotoSettingsModalView: View {
                             .controlSize(.small)
                     }
 
-                    Menu {
-                        ForEach(Array(allowedProjectAuths.enumerated()), id: \.offset) { _, level in
-                            Button {
+                    KotoSelect(
+                        selection: Binding<SettingsAuthLevelOption>(
+                            get: { SettingsAuthLevelOption(effectiveProjectAuth) },
+                            set: { option in
+                                guard option.level != effectiveProjectAuth else { return }
                                 model.updateProjectAuthorizationPolicy(
                                     projectId: project.projectId,
-                                    authorizationLevel: level
+                                    authorizationLevel: option.level
                                 )
-                            } label: {
-                                if level == effectiveProjectAuth {
-                                    KotoIconLabel(
-                                        KotoDispatchPolicyPresentation.shortLabel(for: level),
-                                        icon: .check,
-                                        size: KotoDesignTokens.Icon.Size.xs
-                                    )
-                                } else {
-                                    Text(KotoDispatchPolicyPresentation.shortLabel(for: level))
-                                }
                             }
-                        }
-                    } label: {
-                        KotoSelectTrigger(
-                            KotoDispatchPolicyPresentation.shortLabel(for: effectiveProjectAuth),
-                            minWidth: 108
-                        )
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
+                        ),
+                        options: allowedProjectAuths.map(SettingsAuthLevelOption.init),
+                        label: { KotoDispatchPolicyPresentation.shortLabel(for: $0.level) },
+                        minWidth: 108,
+                        popoverMinWidth: 180
+                    )
                     .fixedSize()
                     .disabled(!canMutate)
 
-                    Menu {
-                        ForEach(Array(allowedMindModes.enumerated()), id: \.offset) { _, mode in
-                            Button {
+                    KotoSelect(
+                        selection: Binding<SettingsRuntimeModeOption>(
+                            get: { SettingsRuntimeModeOption(effectiveProjectMindMode) },
+                            set: { option in
+                                guard option.mode != effectiveProjectMindMode else { return }
                                 model.updateProjectAuthorizationPolicy(
                                     projectId: project.projectId,
-                                    mindMaxRuntimeMode: mode
+                                    mindMaxRuntimeMode: option.mode
                                 )
-                            } label: {
-                                if mode == effectiveProjectMindMode {
-                                    KotoIconLabel(
-                                        KotoStrategyPolicy.displayName(for: mode),
-                                        icon: .check,
-                                        size: KotoDesignTokens.Icon.Size.xs
-                                    )
-                                } else {
-                                    Text(KotoStrategyPolicy.displayName(for: mode))
-                                }
                             }
-                        }
-                    } label: {
-                        KotoSelectTrigger(
-                            KotoStrategyPolicy.displayName(for: effectiveProjectMindMode),
-                            minWidth: 108
-                        )
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
+                        ),
+                        options: allowedMindModes.map(SettingsRuntimeModeOption.init),
+                        label: { KotoStrategyPolicy.displayName(for: $0.mode) },
+                        minWidth: 108,
+                        popoverMinWidth: 180
+                    )
                     .fixedSize()
                     .disabled(!canMutate)
                 }
@@ -1917,33 +1819,22 @@ struct KotoSettingsModalView: View {
                     .font(.system(size: 13))
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
 
-                Menu {
-                    ForEach(Array(allowedAuths.enumerated()), id: \.offset) { _, level in
-                        Button {
+                KotoSelect(
+                    selection: Binding<SettingsAuthLevelOption>(
+                        get: { SettingsAuthLevelOption(effectiveAuth) },
+                        set: { option in
+                            guard option.level != effectiveAuth else { return }
                             model.updateMachineAuthorizationPolicy(
                                 machineId: machine.machineId,
-                                authorizationLevel: level
+                                authorizationLevel: option.level
                             )
-                        } label: {
-                            if level == effectiveAuth {
-                                KotoIconLabel(
-                                    KotoDispatchPolicyPresentation.displayLabel(for: level),
-                                    icon: .check,
-                                    size: KotoDesignTokens.Icon.Size.xs
-                                )
-                            } else {
-                                Text(KotoDispatchPolicyPresentation.displayLabel(for: level))
-                            }
                         }
-                    }
-                } label: {
-                    KotoSelectTrigger(
-                        KotoDispatchPolicyPresentation.shortLabel(for: effectiveAuth),
-                        minWidth: 104
-                    )
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
+                    ),
+                    options: allowedAuths.map(SettingsAuthLevelOption.init),
+                    label: { KotoDispatchPolicyPresentation.shortLabel(for: $0.level) },
+                    minWidth: 104,
+                    popoverMinWidth: 180
+                )
                 .fixedSize()
                 .disabled(!canMutate)
             }
@@ -1953,33 +1844,22 @@ struct KotoSettingsModalView: View {
                     .font(.system(size: 13))
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
 
-                Menu {
-                    ForEach(Array(allowedMindModes.enumerated()), id: \.offset) { _, mode in
-                        Button {
+                KotoSelect(
+                    selection: Binding<SettingsRuntimeModeOption>(
+                        get: { SettingsRuntimeModeOption(effectiveMindMode) },
+                        set: { option in
+                            guard option.mode != effectiveMindMode else { return }
                             model.updateMachineAuthorizationPolicy(
                                 machineId: machine.machineId,
-                                mindMaxRuntimeMode: mode
+                                mindMaxRuntimeMode: option.mode
                             )
-                        } label: {
-                            if mode == effectiveMindMode {
-                                KotoIconLabel(
-                                    KotoStrategyPolicy.displayName(for: mode),
-                                    icon: .check,
-                                    size: KotoDesignTokens.Icon.Size.xs
-                                )
-                            } else {
-                                Text(KotoStrategyPolicy.displayName(for: mode))
-                            }
                         }
-                    }
-                } label: {
-                    KotoSelectTrigger(
-                        KotoStrategyPolicy.displayName(for: effectiveMindMode),
-                        minWidth: 104
-                    )
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
+                    ),
+                    options: allowedMindModes.map(SettingsRuntimeModeOption.init),
+                    label: { KotoStrategyPolicy.displayName(for: $0.mode) },
+                    minWidth: 104,
+                    popoverMinWidth: 180
+                )
                 .fixedSize()
                 .disabled(!canMutate)
             }
@@ -2454,6 +2334,212 @@ struct KotoHarnessCommandHelperBar: View {
             RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
                 .strokeBorder(KotoDesignTokens.Colors.borderSecondary, lineWidth: KotoDesignTokens.hairlineWidth)
         )
+    }
+}
+
+private struct SettingsAuthLevelOption: Hashable {
+    let rawKey: String
+    let level: KotoAuthorizationLevel
+
+    init(_ level: KotoAuthorizationLevel) {
+        self.rawKey = KotoDispatchPolicyPresentation.rawLabel(for: level)
+        self.level = level
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.rawKey == rhs.rawKey
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(rawKey)
+    }
+}
+
+private struct SettingsRuntimeModeOption: Hashable {
+    let rawKey: String
+    let mode: KotoRuntimeMode
+
+    init(_ mode: KotoRuntimeMode) {
+        self.mode = mode
+        switch mode {
+        case .approvalRequired: self.rawKey = "approval-required"
+        case .autoAcceptEdits: self.rawKey = "auto-accept-edits"
+        case .auto: self.rawKey = "auto"
+        case .fullAccess: self.rawKey = "full-access"
+        case .unknown(let raw): self.rawKey = "unknown:\(raw)"
+        }
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.rawKey == rhs.rawKey
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(rawKey)
+    }
+}
+
+private struct SettingsExternalEditorSelect: View {
+    let selection: KotoExternalEditorId
+    let editors: [KotoExternalEditorId]
+    var minWidth: CGFloat? = 148
+    let onSelect: (KotoExternalEditorId) -> Void
+
+    @State private var isPresented = false
+    @State private var isHovered = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+
+        Button {
+            isPresented.toggle()
+        } label: {
+            HStack(spacing: KotoDesignTokens.Spacing.xs) {
+                KotoExternalEditorIcon(editor: selection, size: KotoDesignTokens.Icon.Size.sm)
+                    .frame(width: KotoDesignTokens.Icon.Size.sm, height: KotoDesignTokens.Icon.Size.sm)
+
+                Text(selection.displayName)
+                    .font(KotoDesignTokens.Typography.bodyCompact)
+                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                KotoIcon(.chevronDown, size: KotoSelectTriggerStyle.standard.trailingIconSize)
+                    .foregroundStyle(KotoDesignTokens.Colors.iconTertiary)
+            }
+            .padding(.top, 5)
+            .padding(.bottom, 5)
+            .padding(.leading, 10)
+            .padding(.trailing, 8)
+            .frame(minWidth: minWidth, minHeight: KotoSelectTriggerStyle.standard.minHeight, alignment: .leading)
+            .background {
+                ZStack {
+                    shape.fill(KotoDesignTokens.Colors.surfaceElevated)
+                    if isHovered && isEnabled {
+                        shape.fill(KotoDesignTokens.Colors.fillHover)
+                    }
+                }
+            }
+            .overlay(
+                shape.strokeBorder(
+                    isPresented
+                        ? KotoDesignTokens.Colors.borderPrimary
+                        : KotoDesignTokens.Colors.borderSecondary,
+                    lineWidth: KotoDesignTokens.hairlineWidth
+                )
+            )
+            .opacity(isEnabled ? 1.0 : 0.5)
+            .contentShape(shape)
+            .kotoPointerCursor()
+            .animation(.easeOut(duration: 0.12), value: isHovered)
+            .onHover { hovering in
+                isHovered = hovering
+            }
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+            KotoMenuPopoverSurface(minWidth: 180) {
+                ForEach(editors) { editor in
+                    SettingsExternalEditorPopoverRow(
+                        editor: editor,
+                        isSelected: editor == selection
+                    ) {
+                        onSelect(editor)
+                        isPresented = false
+                    }
+                }
+            }
+            .presentationBackground(.clear)
+            .presentationCompactAdaptation(.popover)
+        }
+    }
+}
+
+private struct SettingsExternalEditorPopoverRow: View {
+    let editor: KotoExternalEditorId
+    let isSelected: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.menuRow, style: .continuous)
+
+        Button(action: action) {
+            HStack(spacing: KotoDesignTokens.Spacing.sm) {
+                KotoExternalEditorIcon(editor: editor, size: KotoDesignTokens.Icon.Size.sm)
+                    .frame(width: KotoDesignTokens.Icon.Size.sm, height: KotoDesignTokens.Icon.Size.sm)
+
+                Text(editor.displayName)
+                    .font(.system(size: KotoGeneratedTokens.TypographyScale.base.size, weight: .regular))
+                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Spacer(minLength: KotoDesignTokens.Spacing.sm)
+
+                if isSelected {
+                    KotoIcon(.check, size: KotoDesignTokens.Icon.Size.sm)
+                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(minHeight: 32, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                if isHovered && isEnabled {
+                    shape.fill(KotoDesignTokens.Colors.fillHover)
+                }
+            }
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .opacity(isEnabled ? 1.0 : 0.45)
+        .kotoPointerCursor()
+        .animation(.easeOut(duration: 0.1), value: isHovered)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+    }
+}
+
+private struct SettingsProviderPresetSelect: View {
+    let selectedProvider: String
+    let providers: [String]
+    var minWidth: CGFloat? = 78
+    let onSelect: (String) -> Void
+
+    @State private var isPresented = false
+
+    var body: some View {
+        Button {
+            isPresented.toggle()
+        } label: {
+            KotoSelectTrigger(
+                "预设",
+                isActive: isPresented,
+                minWidth: minWidth
+            )
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+            KotoMenuPopoverSurface(minWidth: 180) {
+                ForEach(providers, id: \.self) { provider in
+                    KotoMenuPopoverRow(
+                        provider,
+                        isSelected: selectedProvider == provider
+                    ) {
+                        onSelect(provider)
+                        isPresented = false
+                    }
+                }
+            }
+            .presentationBackground(.clear)
+            .presentationCompactAdaptation(.popover)
+        }
     }
 }
 
