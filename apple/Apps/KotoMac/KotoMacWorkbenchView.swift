@@ -129,6 +129,7 @@ struct KotoMacWorkbenchView: View {
         }
         .onChange(of: model.store.connectionState) { _, _ in
             model.refreshLocalMachineServiceStatus()
+            model.triggerPendingOnboardingProbeIfNeeded()
             model.evaluateAutoOnboardingIfNeeded()
         }
         .onChange(of: model.store.hubConnectionState.isConnected) { wasConnected, isConnected in

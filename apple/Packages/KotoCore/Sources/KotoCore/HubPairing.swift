@@ -107,59 +107,96 @@ public final class InMemoryHubCredentialStore: HubCredentialStore, @unchecked Se
 /// - Strictly disables iCloud Keychain sync (`kSecAttrSynchronizable = kCFBooleanFalse`).
 /// - Uses `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` so every Client device holds
 ///   an independent revocable credential that never replicates across devices.
+/// - On signed macOS builds, prefers the Data Protection Keychain (`kSecUseDataProtectionKeychain`)
+///   to avoid repeated legacy login-keychain ACL prompts across upgrades, with transparent migration
+///   and safe fallback to the legacy login keychain on unsigned/ad-hoc development builds.
 public struct KotoKeychainStore: HubCredentialStore, Sendable {
     public static let defaultService = "dev.koto.client.hub"
     public static let defaultAccount = "hub-client-credential"
 
     public let service: String
     public let account: String
+    public let preferDataProtectionKeychain: Bool
 
     public init(
         service: String = KotoKeychainStore.defaultService,
-        account: String = KotoKeychainStore.defaultAccount
+        account: String = KotoKeychainStore.defaultAccount,
+        preferDataProtectionKeychain: Bool = true
     ) {
         self.service = service
         self.account = account
+        self.preferDataProtectionKeychain = preferDataProtectionKeychain
     }
 
-    public static func buildBaseQuery(service: String, account: String) -> [String: Any] {
-        [
+    public static func buildBaseQuery(
+        service: String,
+        account: String,
+        useDataProtectionKeychain: Bool = false
+    ) -> [String: Any] {
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
             kSecAttrSynchronizable as String: kCFBooleanFalse!,
         ]
+        #if os(macOS)
+        if useDataProtectionKeychain {
+            query[kSecUseDataProtectionKeychain as String] = kCFBooleanTrue!
+        }
+        #else
+        _ = useDataProtectionKeychain
+        #endif
+        return query
     }
 
-    public static func buildAddAttributes(service: String, account: String, data: Data) -> [String: Any] {
-        var attrs = buildBaseQuery(service: service, account: account)
+    public static func buildAddAttributes(
+        service: String,
+        account: String,
+        data: Data,
+        useDataProtectionKeychain: Bool = false
+    ) -> [String: Any] {
+        var attrs = buildBaseQuery(
+            service: service,
+            account: account,
+            useDataProtectionKeychain: useDataProtectionKeychain
+        )
         attrs[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         attrs[kSecValueData as String] = data
         return attrs
     }
 
-    public func loadCredential() throws -> HubCredential? {
-        var query = Self.buildBaseQuery(service: service, account: account)
-        query[kSecReturnData as String] = kCFBooleanTrue!
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
+    public static func shouldFallbackFromDataProtectionKeychain(status: OSStatus) -> Bool {
+        status == errSecMissingEntitlement || status == errSecParam || status == errSecUnimplemented
+    }
 
-        var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound {
+    public func loadCredential() throws -> HubCredential? {
+        #if os(macOS)
+        if preferDataProtectionKeychain {
+            switch try readItem(useDataProtectionKeychain: true) {
+            case .found(let credential):
+                return credential
+            case .notFound:
+                // Transparently read legacy login-keychain credential and best-effort migrate
+                if case .found(let legacyCredential) = try readItem(useDataProtectionKeychain: false) {
+                    if let encoded = try? JSONEncoder().encode(legacyCredential),
+                       (try? writeItem(encoded, useDataProtectionKeychain: true)) == true {
+                        _ = try? deleteItem(useDataProtectionKeychain: false)
+                    }
+                    return legacyCredential
+                }
+                return nil
+            case .unavailable:
+                // Unsigned/ad-hoc development build without Data Protection entitlement -> legacy fallback
+                break
+            }
+        }
+        #endif
+
+        switch try readItem(useDataProtectionKeychain: false) {
+        case .found(let credential):
+            return credential
+        case .notFound, .unavailable:
             return nil
-        }
-        guard status == errSecSuccess else {
-            throw KotoCoreError.credentialStorageFailed(
-                "Keychain read failed with OSStatus \(status)"
-            )
-        }
-        guard let data = result as? Data else {
-            throw KotoCoreError.credentialStorageFailed("Keychain returned non-Data payload")
-        }
-        do {
-            return try JSONDecoder().decode(HubCredential.self, from: data)
-        } catch {
-            throw KotoCoreError.decodingFailed("Failed to decode HubCredential from Keychain: \(error)")
         }
     }
 
@@ -171,12 +208,91 @@ public struct KotoKeychainStore: HubCredentialStore, Sendable {
             throw KotoCoreError.encodingFailed("Failed to encode HubCredential for Keychain: \(error)")
         }
 
-        let baseQuery = Self.buildBaseQuery(service: service, account: account)
-        let addAttributes = Self.buildAddAttributes(service: service, account: account, data: data)
+        #if os(macOS)
+        if preferDataProtectionKeychain {
+            if try writeItem(data, useDataProtectionKeychain: true) {
+                // Remove any legacy duplicate so future reads never trigger legacy ACL dialogs
+                _ = try? deleteItem(useDataProtectionKeychain: false)
+                return
+            }
+        }
+        #endif
+
+        _ = try writeItem(data, useDataProtectionKeychain: false)
+    }
+
+    public func clearCredential() throws {
+        #if os(macOS)
+        if preferDataProtectionKeychain {
+            try deleteItem(useDataProtectionKeychain: true)
+        }
+        #endif
+        try deleteItem(useDataProtectionKeychain: false)
+    }
+
+    private enum KeychainReadOutcome {
+        case found(HubCredential)
+        case notFound
+        case unavailable
+    }
+
+    private func readItem(useDataProtectionKeychain: Bool) throws -> KeychainReadOutcome {
+        var query = Self.buildBaseQuery(
+            service: service,
+            account: account,
+            useDataProtectionKeychain: useDataProtectionKeychain
+        )
+        query[kSecReturnData as String] = kCFBooleanTrue!
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound {
+            return .notFound
+        }
+        if useDataProtectionKeychain && Self.shouldFallbackFromDataProtectionKeychain(status: status) {
+            return .unavailable
+        }
+        if status == errSecUserCanceled || status == errSecAuthFailed {
+            throw KotoCoreError.credentialStorageFailed(
+                "钥匙串访问已被取消或未通过验证（OSStatus \(status)）"
+            )
+        }
+        guard status == errSecSuccess else {
+            throw KotoCoreError.credentialStorageFailed(
+                "Keychain read failed with OSStatus \(status)"
+            )
+        }
+        guard let data = result as? Data else {
+            throw KotoCoreError.credentialStorageFailed("Keychain returned non-Data payload")
+        }
+        do {
+            return .found(try JSONDecoder().decode(HubCredential.self, from: data))
+        } catch {
+            throw KotoCoreError.decodingFailed("Failed to decode HubCredential from Keychain: \(error)")
+        }
+    }
+
+    @discardableResult
+    private func writeItem(_ data: Data, useDataProtectionKeychain: Bool) throws -> Bool {
+        let baseQuery = Self.buildBaseQuery(
+            service: service,
+            account: account,
+            useDataProtectionKeychain: useDataProtectionKeychain
+        )
+        let addAttributes = Self.buildAddAttributes(
+            service: service,
+            account: account,
+            data: data,
+            useDataProtectionKeychain: useDataProtectionKeychain
+        )
 
         let addStatus = SecItemAdd(addAttributes as CFDictionary, nil)
         if addStatus == errSecSuccess {
-            return
+            return true
+        }
+        if useDataProtectionKeychain && Self.shouldFallbackFromDataProtectionKeychain(status: addStatus) {
+            return false
         }
         if addStatus == errSecDuplicateItem {
             let updateAttributes: [String: Any] = [
@@ -184,26 +300,37 @@ public struct KotoKeychainStore: HubCredentialStore, Sendable {
                 kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
             ]
             let updateStatus = SecItemUpdate(baseQuery as CFDictionary, updateAttributes as CFDictionary)
+            if useDataProtectionKeychain && Self.shouldFallbackFromDataProtectionKeychain(status: updateStatus) {
+                return false
+            }
             guard updateStatus == errSecSuccess else {
                 throw KotoCoreError.credentialStorageFailed(
                     "Keychain update failed with OSStatus \(updateStatus)"
                 )
             }
-            return
+            return true
         }
         throw KotoCoreError.credentialStorageFailed(
             "Keychain save failed with OSStatus \(addStatus)"
         )
     }
 
-    public func clearCredential() throws {
-        let query = Self.buildBaseQuery(service: service, account: account)
+    private func deleteItem(useDataProtectionKeychain: Bool) throws {
+        let query = Self.buildBaseQuery(
+            service: service,
+            account: account,
+            useDataProtectionKeychain: useDataProtectionKeychain
+        )
         let status = SecItemDelete(query as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw KotoCoreError.credentialStorageFailed(
-                "Keychain delete failed with OSStatus \(status)"
-            )
+        if status == errSecSuccess || status == errSecItemNotFound {
+            return
         }
+        if useDataProtectionKeychain && Self.shouldFallbackFromDataProtectionKeychain(status: status) {
+            return
+        }
+        throw KotoCoreError.credentialStorageFailed(
+            "Keychain delete failed with OSStatus \(status)"
+        )
     }
 }
 

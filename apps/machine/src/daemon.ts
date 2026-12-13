@@ -277,6 +277,7 @@ export class MachineDaemon {
 
   private lock: SingleInstanceLock | null = null;
   private shellEnv: ShellEnvManager | null = null;
+  private initialShellEnvRefreshPromise: Promise<unknown> | null = null;
   private store: MachineStore | null = null;
   private auditLogger: AppendOnlyAuditLogger | null = null;
   private dispatchGuard: MachineDispatchGuard | null = null;
@@ -826,7 +827,15 @@ export class MachineDaemon {
         diskSpaceCheck,
       });
       this.shellEnv.loadCachedSync();
-      void this.shellEnv.refreshInBackground();
+      const shellRefresh = this.shellEnv
+        .refreshInBackground()
+        .catch(() => undefined)
+        .finally(() => {
+          if (this.initialShellEnvRefreshPromise === shellRefresh) {
+            this.initialShellEnvRefreshPromise = null;
+          }
+        });
+      this.initialShellEnvRefreshPromise = shellRefresh;
 
       // 3. Load config.json and cold-start exclusive machine-id secret
       this.config = loadOrCreateMachineConfig(this.paths.configPath, undefined, diskSpaceCheck);
@@ -1126,8 +1135,22 @@ export class MachineDaemon {
         }
       }
 
-      if (this.options.autoProbeHarnessesOnStart === true) {
-        void this.harnessCatalog?.refreshInBackground();
+      const shouldDeferFirstLaunchAppManagedProbe =
+        this.options.managedBy === "app" && !existsSync(this.paths.harnessCatalogCachePath);
+      if (
+        this.options.autoProbeHarnessesOnStart === true &&
+        !shouldDeferFirstLaunchAppManagedProbe
+      ) {
+        const pendingShellRefresh = this.initialShellEnvRefreshPromise;
+        if (pendingShellRefresh !== null) {
+          void pendingShellRefresh.finally(() => {
+            if (this.status === "online") {
+              void this.harnessCatalog?.refreshInBackground();
+            }
+          });
+        } else {
+          void this.harnessCatalog?.refreshInBackground();
+        }
       }
       return discovery;
     } catch (err) {
@@ -1371,6 +1394,7 @@ export class MachineDaemon {
       }
     }
 
+    this.initialShellEnvRefreshPromise = null;
     if (this.shellEnv !== null) {
       this.shellEnv.stop();
       this.shellEnv = null;
@@ -1869,6 +1893,9 @@ export class MachineDaemon {
             throw new KotoTransportError(
               createKotoError("invalid_request", parsed.error.message, false),
             );
+          }
+          if (this.initialShellEnvRefreshPromise !== null) {
+            await this.initialShellEnvRefreshPromise.catch(() => undefined);
           }
           const catalog = await this.harnessCatalog.refreshCatalog(parsed.data.harnessIds);
           return harnessCatalogRefreshResultSchema.parse({

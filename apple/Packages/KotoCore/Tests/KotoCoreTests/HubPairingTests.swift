@@ -49,6 +49,19 @@ struct HubPairingTests {
                 == (kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String)
         )
         #expect(addAttrs[kSecValueData as String] as? Data == payload)
+
+        #if os(macOS)
+        let dpQuery = KotoKeychainStore.buildBaseQuery(
+            service: "dev.koto.test.hub",
+            account: "hub-client",
+            useDataProtectionKeychain: true
+        )
+        #expect(dpQuery[kSecUseDataProtectionKeychain as String] as? Bool == true)
+        #expect(dpQuery[kSecAttrSynchronizable as String] as? Bool == false)
+        #endif
+
+        #expect(KotoKeychainStore.shouldFallbackFromDataProtectionKeychain(status: errSecMissingEntitlement) == true)
+        #expect(KotoKeychainStore.shouldFallbackFromDataProtectionKeychain(status: errSecUserCanceled) == false)
     }
 
     @Test func parsesValidClientEnrollURIAndRejectsMalformedOrMachineRoleURIs() throws {

@@ -41,12 +41,9 @@ struct KotoMindCanvasView: View {
 
             // Bottom smooth gradient fade + floating composer dock & notices
             if model.store.isHubConfigured || !model.store.mindSessions.isEmpty {
-                VStack(spacing: KotoDesignTokens.Spacing.sm) {
-                    if model.activeMindSession != nil && scrollFollowState.showsScrollToBottomButton {
-                        scrollToBottomFloatingButton
-                            .transition(.scale(scale: 0.85).combined(with: .opacity))
-                    }
+                let showsScrollToBottom = model.activeMindSession != nil && scrollFollowState.showsScrollToBottomButton
 
+                VStack(spacing: KotoDesignTokens.Spacing.sm) {
                     if let notice = model.store.lastNotice {
                         KotoTransientNoticeToastView(notice: notice) {
                             if model.store.lastNotice == notice {
@@ -83,6 +80,31 @@ struct KotoMindCanvasView: View {
                     if newHeight > 0 {
                         bottomInsetHeight = newHeight
                     }
+                }
+                .overlay(alignment: .top) {
+                    ZStack(alignment: .bottom) {
+                        LinearGradient(
+                            stops: [
+                                .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.0), location: 0.0),
+                                .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.82), location: 1.0),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: 52)
+                        .allowsHitTesting(false)
+
+                        scrollToBottomFloatingButton
+                            .padding(.bottom, 8)
+                    }
+                    .offset(y: -24)
+                    .opacity(showsScrollToBottom ? 1.0 : 0.0)
+                    .scaleEffect(showsScrollToBottom ? 1.0 : 0.92, anchor: .bottom)
+                    .allowsHitTesting(showsScrollToBottom)
+                    .animation(
+                        reduceMotion ? nil : .easeInOut(duration: 0.22),
+                        value: showsScrollToBottom
+                    )
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             }
@@ -627,19 +649,14 @@ struct KotoMindCanvasView: View {
             scrollFollowState.userDidTapScrollToBottom()
             scrollToBottomRequestToken += 1
         } label: {
-            HStack(spacing: 5) {
-                KotoIcon(.arrowDown, size: KotoDesignTokens.Icon.Size.xs)
-                Text("回到底部")
-                    .font(.system(size: 11.5, weight: .medium))
-            }
-            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            KotoIcon(.arrowDown, size: KotoDesignTokens.Icon.Size.sm, color: KotoDesignTokens.Colors.textPrimary)
+                .frame(width: 32, height: 32)
+                .kotoFloatingControlGlass(interactive: true)
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .kotoFloatingControlGlass(interactive: true)
         .kotoPointerCursor()
-        .shadow(color: Color.black.opacity(0.08), radius: 10, y: 4)
+        .help("回到底部")
     }
 }
 

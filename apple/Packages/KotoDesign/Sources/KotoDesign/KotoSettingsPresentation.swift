@@ -49,16 +49,31 @@ public enum KotoSettingsTab: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+public enum KotoOnboardingMode: String, CaseIterable, Identifiable, Sendable {
+    case localWorkbench
+    case remoteOnly
+
+    public var id: String { rawValue }
+}
+
 public enum KotoOnboardingStep: Int, CaseIterable, Identifiable, Sendable {
-    case harnesses = 1
-    case projects = 2
+    case welcome = 1
+    case permissions = 2
+    case keychain = 3
+    case harnesses = 4
+    case ready = 5
+    case remoteHub = 6
 
     public var id: Int { rawValue }
 
     public var shortTitle: String {
         switch self {
-        case .harnesses: return "配置智能体"
-        case .projects: return "添加首个项目（可选）"
+        case .welcome: return "欢迎"
+        case .permissions: return "系统权限"
+        case .keychain: return "钥匙串授权"
+        case .harnesses: return "编码智能体"
+        case .ready: return "添加项目"
+        case .remoteHub: return "连接自建 Hub"
         }
     }
 }
@@ -316,33 +331,63 @@ public enum KotoHarnessModelSelectionPolicy: Sendable {
     }
 }
 
-// MARK: - 2-Step Onboarding Policy
+// MARK: - 5-Step Onboarding Policy
 
 public enum KotoOnboardingPolicy: Sendable {
+    public static func steps(for mode: KotoOnboardingMode) -> [KotoOnboardingStep] {
+        switch mode {
+        case .localWorkbench:
+            return [.welcome, .permissions, .keychain, .harnesses, .ready]
+        case .remoteOnly:
+            return [.welcome, .remoteHub]
+        }
+    }
+
+    public static func stepIndex(of step: KotoOnboardingStep, in mode: KotoOnboardingMode) -> Int {
+        steps(for: mode).firstIndex(of: step) ?? 0
+    }
+
+    public static func nextStep(after step: KotoOnboardingStep, in mode: KotoOnboardingMode) -> KotoOnboardingStep? {
+        let sequence = steps(for: mode)
+        guard let index = sequence.firstIndex(of: step), index + 1 < sequence.count else {
+            return nil
+        }
+        return sequence[index + 1]
+    }
+
+    public static func previousStep(before step: KotoOnboardingStep, in mode: KotoOnboardingMode) -> KotoOnboardingStep? {
+        let sequence = steps(for: mode)
+        guard let index = sequence.firstIndex(of: step), index > 0 else {
+            return nil
+        }
+        return sequence[index - 1]
+    }
+
     public static func readyEnabledCount(in entries: [KotoHarnessCatalogEntry]) -> Int {
         entries.filter { $0.enabled && $0.status == .ready }.count
     }
 
+    /// Zero-dead-end policy: users can always finish onboarding and configure harnesses later.
     public static func canCompleteOnboarding(entries: [KotoHarnessCatalogEntry]) -> Bool {
-        readyEnabledCount(in: entries) > 0
+        _ = entries
+        return true
     }
 
+    /// Cold-start onboarding gate: presents immediately on first launch before local daemon/harness probes run.
+    /// Once completed or explicitly skipped & persisted, never auto-interrupts future launches.
     public static func shouldPresentAutomatically(
         hasCompletedOnboarding: Bool,
         hasSkippedThisLaunch: Bool,
         hasEvaluatedStartup: Bool = false,
-        isSettingsPresented: Bool = false,
-        isConnected: Bool,
-        hasReceivedCatalog: Bool,
-        entries: [KotoHarnessCatalogEntry]
+        isSettingsPresented: Bool = false
     ) -> Bool {
-        guard !hasEvaluatedStartup, !hasSkippedThisLaunch, !isSettingsPresented, isConnected, hasReceivedCatalog else {
+        guard !hasCompletedOnboarding,
+              !hasSkippedThisLaunch,
+              !hasEvaluatedStartup,
+              !isSettingsPresented else {
             return false
         }
-        if !hasCompletedOnboarding {
-            return true
-        }
-        return !canCompleteOnboarding(entries: entries)
+        return true
     }
 
     public static func harnessesToAutoEnable(

@@ -214,95 +214,73 @@ private func makeCatalogEntry(
     #expect(stayMax.defaultThinkingLevel == "max")
 }
 
-@Test func onboardingPolicyGatesAutomaticPresentationCompletionAndAutoEnable() {
+@Test func onboardingPolicyGatesAutomaticPresentationStepSequenceAndAutoEnable() {
     let readyEnabled = makeCatalogEntry(harnessId: .antigravity, enabled: true, status: .ready)
     let readyDisabled = makeCatalogEntry(harnessId: .codex, enabled: false, status: .ready)
     let notInstalled = makeCatalogEntry(harnessId: .claude, enabled: true, status: .notInstalled)
 
-    // Before connection / catalog arrival -> never auto-flash onboarding
+    // Cold-start first launch presents immediately without waiting for daemon/catalog
     #expect(
         KotoOnboardingPolicy.shouldPresentAutomatically(
             hasCompletedOnboarding: false,
-            hasSkippedThisLaunch: false,
-            isConnected: false,
-            hasReceivedCatalog: false,
-            entries: []
-        ) == false
-    )
-
-    // First launch (not completed), connected + catalog hydrated -> present even if ready harness exists
-    #expect(
-        KotoOnboardingPolicy.shouldPresentAutomatically(
-            hasCompletedOnboarding: false,
-            hasSkippedThisLaunch: false,
-            isConnected: true,
-            hasReceivedCatalog: true,
-            entries: [readyEnabled]
+            hasSkippedThisLaunch: false
         ) == true
     )
 
-    // Already completed + at least 1 ready & enabled harness -> do NOT present
+    // Already completed (or persisted skip) -> never auto-interrupt future launches even with 0 ready harnesses
     #expect(
         KotoOnboardingPolicy.shouldPresentAutomatically(
             hasCompletedOnboarding: true,
-            hasSkippedThisLaunch: false,
-            isConnected: true,
-            hasReceivedCatalog: true,
-            entries: [readyEnabled, notInstalled]
+            hasSkippedThisLaunch: false
         ) == false
-    )
-
-    // Already completed, BUT 0 ready & enabled harnesses -> present automatically
-    #expect(
-        KotoOnboardingPolicy.shouldPresentAutomatically(
-            hasCompletedOnboarding: true,
-            hasSkippedThisLaunch: false,
-            isConnected: true,
-            hasReceivedCatalog: true,
-            entries: [readyDisabled, notInstalled]
-        ) == true
     )
 
     // Skipped this launch -> suppressed until reopened manually
     #expect(
         KotoOnboardingPolicy.shouldPresentAutomatically(
             hasCompletedOnboarding: false,
-            hasSkippedThisLaunch: true,
-            isConnected: true,
-            hasReceivedCatalog: true,
-            entries: [notInstalled]
+            hasSkippedThisLaunch: true
         ) == false
     )
 
-    // Already evaluated at startup -> later Settings edits (disabling last ready Harness / changing CLI path) MUST NOT hijack screen
+    // Already evaluated at startup -> later state updates MUST NOT hijack screen
     #expect(
         KotoOnboardingPolicy.shouldPresentAutomatically(
-            hasCompletedOnboarding: true,
+            hasCompletedOnboarding: false,
             hasSkippedThisLaunch: false,
             hasEvaluatedStartup: true,
-            isSettingsPresented: false,
-            isConnected: true,
-            hasReceivedCatalog: true,
-            entries: [readyDisabled, notInstalled]
+            isSettingsPresented: false
         ) == false
     )
 
     // Settings modal open -> never auto-stack Onboarding on top
     #expect(
         KotoOnboardingPolicy.shouldPresentAutomatically(
-            hasCompletedOnboarding: true,
+            hasCompletedOnboarding: false,
             hasSkippedThisLaunch: false,
             hasEvaluatedStartup: false,
-            isSettingsPresented: true,
-            isConnected: true,
-            hasReceivedCatalog: true,
-            entries: [notInstalled]
+            isSettingsPresented: true
         ) == false
     )
 
-    // Completion gate requires >= 1 enabled & ready harness
-    #expect(KotoOnboardingPolicy.canCompleteOnboarding(entries: [readyDisabled, notInstalled]) == false)
-    #expect(KotoOnboardingPolicy.canCompleteOnboarding(entries: [readyEnabled, notInstalled]) == true)
+    // Step sequence branches cleanly between local workbench (5 steps) and remote-only (2 steps)
+    #expect(
+        KotoOnboardingPolicy.steps(for: .localWorkbench)
+            == [.welcome, .permissions, .keychain, .harnesses, .ready]
+    )
+    #expect(
+        KotoOnboardingPolicy.steps(for: .remoteOnly)
+            == [.welcome, .remoteHub]
+    )
+    #expect(KotoOnboardingPolicy.nextStep(after: .welcome, in: .localWorkbench) == .permissions)
+    #expect(KotoOnboardingPolicy.nextStep(after: .welcome, in: .remoteOnly) == .remoteHub)
+    #expect(KotoOnboardingPolicy.previousStep(before: .remoteHub, in: .remoteOnly) == .welcome)
+    #expect(KotoOnboardingPolicy.nextStep(after: .ready, in: .localWorkbench) == nil)
+
+    // Zero-dead-end completion policy allows entering workbench even with 0 ready harnesses
+    #expect(KotoOnboardingPolicy.readyEnabledCount(in: [readyDisabled, notInstalled]) == 0)
+    #expect(KotoOnboardingPolicy.readyEnabledCount(in: [readyEnabled, notInstalled]) == 1)
+    #expect(KotoOnboardingPolicy.canCompleteOnboarding(entries: [readyDisabled, notInstalled]) == true)
 
     // Auto-enable ready harnesses during onboarding probe, respecting user manual overrides
     let autoEnableAll = KotoOnboardingPolicy.harnessesToAutoEnable(
@@ -316,6 +294,11 @@ private func makeCatalogEntry(
         manuallyToggledHarnessIds: [.codex]
     )
     #expect(autoEnableRespectingManualToggle.isEmpty)
+}
+
+@Test func onboardingVisualAssetsAreBundledInKotoDesign() {
+    #expect(KotoOnboardingAssets.mascotURL != nil)
+    #expect(KotoOnboardingAssets.keychainPromptURL != nil)
 }
 
 @Test func securityCeilingPresentationFormatsReadOnlyFieldsAndResolvesConfigPath() {

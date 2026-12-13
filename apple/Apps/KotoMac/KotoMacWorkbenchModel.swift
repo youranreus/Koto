@@ -326,12 +326,16 @@ final class KotoMacWorkbenchModel {
     @ObservationIgnored private var settingsFeedbackDismissTask: Task<Void, Never>?
 
     var isOnboardingPresented: Bool = false
-    var onboardingStep: KotoOnboardingStep = .harnesses
+    var onboardingMode: KotoOnboardingMode = .localWorkbench
+    var onboardingStep: KotoOnboardingStep = .welcome
     var hasCompletedOnboarding: Bool = false
     var hasSkippedOnboardingThisLaunch: Bool = false
     var hasEvaluatedStartupOnboarding: Bool = false
     var hasTriggeredInitialOnboardingProbe: Bool = false
     var onboardingManuallyToggledHarnesses: [KotoHarnessId] = []
+    var onboardingShowOptionalHubPairing: Bool = false
+    var macPermissionsSnapshot: MacSystemPermissionsSnapshot = MacSystemPermissionsSnapshot()
+    var isRequestingTerminalAutomation: Bool = false
 
     var isProjectInfoPopoverOpen: Bool = false
     var preferredExternalEditorId: KotoExternalEditorId?
@@ -848,8 +852,11 @@ final class KotoMacWorkbenchModel {
     // MARK: - Navigation
 
     func start() {
+        evaluateAutoOnboardingIfNeeded()
         store.start()
-        bootstrapLocalMachineIfEnabled()
+        if !(isOnboardingPresented && onboardingStep == .welcome) {
+            bootstrapLocalMachineIfEnabled()
+        }
         if let selectedSessionId {
             Task {
                 try? await store.openSession(selectedSessionId)
@@ -890,6 +897,40 @@ final class KotoMacWorkbenchModel {
 
     func refreshLocalMachineServiceStatus() {
         localMachineSnapshot = localMachineService.refresh()
+    }
+
+    func refreshMacSystemPermissions() {
+        localMachineSnapshot = localMachineService.refresh()
+        Task {
+            let snapshot = await Task.detached(priority: .userInitiated) {
+                MacSystemPermissionsProbe.snapshot()
+            }.value
+            macPermissionsSnapshot = snapshot
+        }
+    }
+
+    func openFullDiskAccessSettings() {
+        MacSystemPermissionsProbe.openFullDiskAccessSettings()
+    }
+
+    func openApplicationsFolder() {
+        MacSystemPermissionsProbe.openApplicationsFolder()
+    }
+
+    func requestTerminalAutomationPermission() {
+        guard !isRequestingTerminalAutomation else { return }
+        isRequestingTerminalAutomation = true
+        Task {
+            defer { isRequestingTerminalAutomation = false }
+            let status = await MacSystemPermissionsProbe.requestTerminalAutomation()
+            macPermissionsSnapshot = MacSystemPermissionsSnapshot(
+                fullDiskAccess: macPermissionsSnapshot.fullDiskAccess,
+                terminalAutomation: status
+            )
+            if status == .granted {
+                showSettingsFeedback("已获得「终端」自动化权限")
+            }
+        }
     }
 
     func setLocalMachineEnabled(_ enabled: Bool) {
@@ -3469,62 +3510,136 @@ final class KotoMacWorkbenchModel {
     }
 
     func evaluateAutoOnboardingIfNeeded() {
-        guard !isOnboardingPresented,
-              !hasEvaluatedStartupOnboarding,
-              store.connectionState.isConnected,
-              store.harnessCatalog != nil else {
+        guard !isOnboardingPresented, !hasEvaluatedStartupOnboarding else {
             return
         }
         let shouldPresent = KotoOnboardingPolicy.shouldPresentAutomatically(
             hasCompletedOnboarding: hasCompletedOnboarding,
             hasSkippedThisLaunch: hasSkippedOnboardingThisLaunch,
             hasEvaluatedStartup: hasEvaluatedStartupOnboarding,
-            isSettingsPresented: isSettingsPresented,
-            isConnected: store.connectionState.isConnected,
-            hasReceivedCatalog: store.harnessCatalog != nil,
-            entries: store.harnesses
+            isSettingsPresented: isSettingsPresented
         )
         hasEvaluatedStartupOnboarding = true
         guard shouldPresent else { return }
-        presentOnboarding(triggerParallelProbe: !hasTriggeredInitialOnboardingProbe)
+        presentOnboarding()
     }
 
     func reopenOnboardingFromSettings() {
         closeSettings()
         hasSkippedOnboardingThisLaunch = false
-        presentOnboarding(triggerParallelProbe: true)
+        presentOnboarding()
     }
 
-    private func presentOnboarding(triggerParallelProbe: Bool) {
+    private func presentOnboarding() {
         if isSettingsPresented {
             closeSettings()
         }
         if isSessionSearchPresented {
             dismissSessionSearch()
         }
-        onboardingStep = .harnesses
+        onboardingMode = localMachineSnapshot.preferenceEnabled ? .localWorkbench : .remoteOnly
+        onboardingStep = .welcome
         onboardingManuallyToggledHarnesses = []
+        onboardingShowOptionalHubPairing = false
+        hasTriggeredInitialOnboardingProbe = false
         settingsErrorMessage = nil
         isOnboardingPresented = true
-        if triggerParallelProbe && !store.isLocalMachineReadOnly {
+        refreshMacSystemPermissions()
+    }
+
+    func beginOnboardingFlow() {
+        settingsErrorMessage = nil
+        switch onboardingMode {
+        case .localWorkbench:
+            onboardingStep = .permissions
+            if !localMachineSnapshot.preferenceEnabled {
+                setLocalMachineEnabled(true)
+            } else {
+                bootstrapLocalMachineIfEnabled()
+            }
+            refreshMacSystemPermissions()
+        case .remoteOnly:
+            if localMachineSnapshot.preferenceEnabled {
+                setLocalMachineEnabled(false)
+            }
+            onboardingStep = .remoteHub
+        }
+    }
+
+    func advanceOnboardingStep() {
+        settingsErrorMessage = nil
+        switch onboardingStep {
+        case .welcome:
+            beginOnboardingFlow()
+        case .permissions:
+            onboardingStep = .keychain
+        case .keychain:
+            beginOnboardingHarnessProbe()
+        case .harnesses:
+            onboardingStep = .ready
+        case .ready, .remoteHub:
+            completeOnboarding()
+        }
+    }
+
+    func goBackOnboardingStep() {
+        settingsErrorMessage = nil
+        if let previous = KotoOnboardingPolicy.previousStep(before: onboardingStep, in: onboardingMode) {
+            onboardingStep = previous
+            if previous == .permissions {
+                refreshMacSystemPermissions()
+            }
+        }
+    }
+
+    func beginOnboardingHarnessProbe() {
+        settingsErrorMessage = nil
+        onboardingStep = .harnesses
+        if !store.isLocalMachineReadOnly {
             hasTriggeredInitialOnboardingProbe = true
             refreshAllHarnesses(autoEnableReady: true)
         }
     }
 
+    func skipOnboardingHarnessProbe() {
+        settingsErrorMessage = nil
+        onboardingStep = .ready
+    }
+
+    func triggerPendingOnboardingProbeIfNeeded() {
+        guard isOnboardingPresented,
+              onboardingStep == .harnesses,
+              !hasTriggeredInitialOnboardingProbe,
+              store.connectionState.isConnected,
+              !store.isLocalMachineReadOnly else {
+            return
+        }
+        hasTriggeredInitialOnboardingProbe = true
+        refreshAllHarnesses(autoEnableReady: true)
+    }
+
     func completeOnboarding() {
-        guard canCompleteOnboarding else { return }
         hasCompletedOnboarding = true
         UserDefaults.standard.set(true, forKey: Self.onboardingCompletedKey)
         hasSkippedOnboardingThisLaunch = false
         isOnboardingPresented = false
+        onboardingShowOptionalHubPairing = false
         settingsErrorMessage = nil
+        if onboardingMode == .localWorkbench && localMachineSnapshot.preferenceEnabled {
+            bootstrapLocalMachineIfEnabled()
+        }
     }
 
     func skipOnboarding() {
+        hasCompletedOnboarding = true
+        UserDefaults.standard.set(true, forKey: Self.onboardingCompletedKey)
         hasSkippedOnboardingThisLaunch = true
         isOnboardingPresented = false
+        onboardingShowOptionalHubPairing = false
         settingsErrorMessage = nil
+        if onboardingMode == .localWorkbench && localMachineSnapshot.preferenceEnabled {
+            bootstrapLocalMachineIfEnabled()
+        }
     }
 
     private func autoEnableReadyHarnessesIfNeeded(from entries: [KotoHarnessCatalogEntry]) async {

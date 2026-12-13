@@ -3,12 +3,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   daemonDiscoveryInfoSchema,
+  type HarnessId,
+  harnessCapabilitiesSchema,
   machineEnrollResultSchema,
   machineShutdownResultSchema,
 } from "@koto/protocol";
 import { LocalLoopbackAdapter, type StreamMux, type TransportConnection } from "@koto/transport";
 import { afterEach, describe, expect, it } from "vitest";
 import { MachineDaemon } from "./daemon.ts";
+import type { HarnessAdapter } from "./harness/adapter.ts";
 
 const tempDirs: string[] = [];
 
@@ -156,6 +159,105 @@ describe("App-managed koto-machine discovery metadata and loopback lifecycle RPC
 
       await new Promise((resolve) => setTimeout(resolve, 60));
       expect(requestedReason).toBe("app_takeover");
+    } finally {
+      await conn?.close();
+      await daemon.shutdown({ reason: "test_cleanup" });
+    }
+  });
+
+  it("defers initial app-managed harness probe until explicit refresh and awaits shell env capture first", async () => {
+    const baseDir = createTempDir();
+    let probeCount = 0;
+    let observedPathAtProbe: string | undefined;
+    let resolveShellCapture!: (env: Record<string, string>) => void;
+    const shellCapturePromise = new Promise<Record<string, string>>((resolve) => {
+      resolveShellCapture = resolve;
+    });
+
+    const stubCapabilities = harnessCapabilitiesSchema.parse({
+      resumeSession: true,
+      loadSession: false,
+      listSessions: false,
+      cancelTurn: true,
+      steerTurn: false,
+      requestPermission: true,
+      thinkingStream: false,
+      planStream: false,
+      diffStream: false,
+      imageInput: false,
+      embeddedContext: false,
+      rewindCheckpoint: false,
+    });
+
+    const daemon = new MachineDaemon({
+      baseDir,
+      port: 0,
+      autoConnectHub: false,
+      autoProbeHarnessesOnStart: true,
+      managedBy: "app",
+      shellCapturer: async () => await shellCapturePromise,
+      harnessAdapters: new Map<HarnessId, HarnessAdapter>([
+        [
+          "codex",
+          {
+            harnessId: "codex",
+            getDefaultCapabilities: () => stubCapabilities,
+            probe: async () => {
+              probeCount += 1;
+              observedPathAtProbe = daemon.getShellEnv().PATH;
+              return {
+                status: "ready",
+                capabilities: stubCapabilities,
+                models: [
+                  {
+                    id: "gpt-5-codex",
+                    name: "GPT-5 Codex",
+                    isDefault: true,
+                    supportedThinkingLevels: [],
+                  },
+                ],
+              };
+            },
+            createSession: async () => {
+              throw new Error("not used");
+            },
+            resumeSession: async () => {
+              throw new Error("not used");
+            },
+            prompt: async () => {
+              throw new Error("not used");
+            },
+            cancel: async () => undefined,
+            unloadSession: async () => undefined,
+            isSessionLoaded: () => false,
+            dispose: async () => undefined,
+          },
+        ],
+      ]),
+    });
+
+    let conn: TransportConnection | null = null;
+    try {
+      const discovery = await daemon.start();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      // Must NOT auto-probe on first-ever app-managed launch before Keychain primer
+      expect(probeCount).toBe(0);
+
+      const connected = await connectLoopback(discovery.wsUrl, discovery.loopbackToken);
+      conn = connected.connection;
+
+      const refreshPromise = connected.mux.request("harness.catalog.refresh", {
+        harnessIds: ["codex"],
+      });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      // Still waiting on initial login-shell PATH capture
+      expect(probeCount).toBe(0);
+
+      resolveShellCapture({ PATH: "/opt/custom-shell-bin:/usr/bin" });
+      await refreshPromise;
+
+      expect(probeCount).toBe(1);
+      expect(observedPathAtProbe).toBe("/opt/custom-shell-bin:/usr/bin");
     } finally {
       await conn?.close();
       await daemon.shutdown({ reason: "test_cleanup" });

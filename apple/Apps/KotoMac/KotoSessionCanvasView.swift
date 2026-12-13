@@ -55,12 +55,9 @@ struct KotoSessionCanvasView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             // Bottom smooth gradient fade + floating composer dock & notices
-            VStack(spacing: KotoDesignTokens.Spacing.sm) {
-                if model.selectedSession != nil && scrollFollowState.showsScrollToBottomButton {
-                    scrollToBottomFloatingButton
-                        .transition(.scale(scale: 0.85).combined(with: .opacity))
-                }
+            let showsScrollToBottom = model.selectedSession != nil && scrollFollowState.showsScrollToBottomButton
 
+            VStack(spacing: KotoDesignTokens.Spacing.sm) {
                 if let notice = model.store.lastNotice {
                     KotoTransientNoticeToastView(notice: notice) {
                         if model.store.lastNotice == notice {
@@ -107,6 +104,31 @@ struct KotoSessionCanvasView: View {
                 if newHeight > 0 {
                     bottomInsetHeight = newHeight
                 }
+            }
+            .overlay(alignment: .top) {
+                ZStack(alignment: .bottom) {
+                    LinearGradient(
+                        stops: [
+                            .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.0), location: 0.0),
+                            .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.82), location: 1.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 52)
+                    .allowsHitTesting(false)
+
+                    scrollToBottomFloatingButton
+                        .padding(.bottom, 8)
+                }
+                .offset(y: -24)
+                .opacity(showsScrollToBottom ? 1.0 : 0.0)
+                .scaleEffect(showsScrollToBottom ? 1.0 : 0.92, anchor: .bottom)
+                .allowsHitTesting(showsScrollToBottom)
+                .animation(
+                    reduceMotion ? nil : .easeInOut(duration: 0.22),
+                    value: showsScrollToBottom
+                )
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
 
@@ -687,7 +709,7 @@ struct KotoSessionCanvasView: View {
                     .frame(height: bottomInsetHeight + KotoDesignTokens.Spacing.md)
                     .id("pending-bottom")
             }
-            .frame(maxWidth: KotoDesignTokens.ADE.laneMaxWidth, alignment: .leading)
+            .frame(maxWidth: 740, alignment: .leading)
             .padding(.horizontal, KotoDesignTokens.Spacing.xl)
             .padding(.top, 64)
             .frame(maxWidth: .infinity)
@@ -748,7 +770,7 @@ struct KotoSessionCanvasView: View {
                         .frame(height: bottomInsetHeight + KotoDesignTokens.Spacing.md)
                         .id("session-bottom")
                 }
-                .frame(maxWidth: KotoDesignTokens.ADE.laneMaxWidth, alignment: .leading)
+                .frame(maxWidth: 740, alignment: .leading)
                 .padding(.horizontal, KotoDesignTokens.Spacing.xl)
                 .padding(.top, 64)
                 .frame(maxWidth: .infinity)
@@ -1253,7 +1275,7 @@ private struct KotoUserMessageRowView<AttachmentsContent: View>: View {
                 if hasCopyableText {
                     Text(text)
                         .textSelection(.enabled)
-                        .kotoUserBubble(accented: false)
+                        .kotoUserBubble(accented: true)
                         .frame(maxWidth: 560, alignment: .trailing)
                 }
 
