@@ -146,6 +146,7 @@ struct KotoFloatingComposerView: View {
             }
             .buttonStyle(.plain)
             .disabled(disableStrategyChanges)
+            .kotoPointerCursor(!disableStrategyChanges)
             .help("权限策略（上限：\(KotoStrategyPolicy.displayName(for: ceiling))）")
             .kotoFloatingMenu(isPresented: $isRuntimeModePopoverPresented, edge: .top, alignment: .leading) {
                 KotoMenuPopoverSurface(minWidth: 184) {
@@ -178,6 +179,7 @@ struct KotoFloatingComposerView: View {
             }
             .buttonStyle(.plain)
             .disabled(disableStrategyChanges)
+            .kotoPointerCursor(!disableStrategyChanges)
             .help("交互模式（默认 / 计划）")
             .kotoFloatingMenu(isPresented: $isInteractionModePopoverPresented, edge: .top, alignment: .leading) {
                 KotoMenuPopoverSurface(minWidth: 150) {

@@ -238,6 +238,7 @@ private struct KotoWorkbenchMorphingHeaderView: View {
                         .font(KotoDesignTokens.Typography.headerCapsuleTitle)
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                         .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
 
                     if isMindPillHovered {
                         KotoIcon(.chevronRight, size: KotoDesignTokens.Icon.Size.sm)
@@ -252,7 +253,8 @@ private struct KotoWorkbenchMorphingHeaderView: View {
             }
             .buttonStyle(.plain)
             .kotoPointerCursor()
-            .matchedGeometryEffect(id: Self.morphPillId, in: headerMorphNamespace)
+            .matchedGeometryEffect(id: Self.morphPillId, in: headerMorphNamespace, properties: .position)
+            .transition(.opacity)
             .onHover { hovering in
                 withAnimation(.easeOut(duration: 0.16)) {
                     isMindPillHovered = hovering
@@ -270,7 +272,8 @@ private struct KotoWorkbenchMorphingHeaderView: View {
         KotoFloatingGlassGroup(spacing: KotoDesignTokens.Spacing.sm) {
             HStack(spacing: KotoDesignTokens.Spacing.sm) {
                 codingIdentityPill
-                    .matchedGeometryEffect(id: Self.morphPillId, in: headerMorphNamespace)
+                    .matchedGeometryEffect(id: Self.morphPillId, in: headerMorphNamespace, properties: .position)
+                    .transition(.opacity)
                     .layoutPriority(1)
 
                 if let session = model.selectedSession, session.origin == .mind {

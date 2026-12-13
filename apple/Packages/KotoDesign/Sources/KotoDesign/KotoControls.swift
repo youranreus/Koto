@@ -967,49 +967,57 @@ public struct KotoFloatingMenuOverlay: View {
     }
 
     public var body: some View {
-        Group {
+        GeometryReader { container in
             if let menu = host.activeMenu {
-                GeometryReader { container in
-                    let isMeasured = measuredMenuID == menu.id && measuredSize.width > 0 && measuredSize.height > 0
-                    let origin = Self.clampedOrigin(
-                        for: menu,
-                        menuSize: isMeasured ? measuredSize : CGSize(width: 220, height: 80),
-                        containerSize: container.size
-                    )
+                let isMeasured = measuredMenuID == menu.id && measuredSize.width > 0 && measuredSize.height > 0
+                let origin = Self.clampedOrigin(
+                    for: menu,
+                    menuSize: isMeasured ? measuredSize : CGSize(width: 220, height: 80),
+                    containerSize: container.size
+                )
 
-                    ZStack(alignment: .topLeading) {
-                        Color.clear
-                            .contentShape(Rectangle())
-                            .ignoresSafeArea()
-                            .onTapGesture {
-                                host.dismissActive()
-                            }
+                ZStack(alignment: .topLeading) {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            host.dismissActive()
+                        }
 
-                        menu.content
-                            .fixedSize()
-                            .onGeometryChange(for: CGSize.self) { proxy in
-                                proxy.size
-                            } action: { newSize in
-                                if newSize.width > 0 && newSize.height > 0 {
-                                    measuredSize = newSize
-                                    measuredMenuID = menu.id
-                                }
+                    menu.content
+                        .fixedSize()
+                        .onGeometryChange(for: CGSize.self) { proxy in
+                            proxy.size
+                        } action: { newSize in
+                            if newSize.width > 0 && newSize.height > 0 {
+                                measuredSize = newSize
+                                measuredMenuID = menu.id
                             }
-                            .offset(x: origin.x, y: origin.y)
-                            .opacity(isMeasured ? 1 : 0)
-                            .animation(.easeOut(duration: 0.12), value: isMeasured)
-                    }
-                    .frame(width: container.size.width, height: container.size.height, alignment: .topLeading)
+                        }
+                        .offset(x: origin.x, y: origin.y)
+                        .transaction { transaction in
+                            // Never animate menu position/offset when size is measured; fade opacity only.
+                            transaction.animation = nil
+                        }
+                        .opacity(isMeasured ? 1 : 0)
+                        .animation(.easeOut(duration: 0.14), value: isMeasured)
                 }
+                .frame(width: container.size.width, height: container.size.height, alignment: .topLeading)
+                .transition(.opacity)
                 .onKeyPress(.escape) {
                     host.dismissActive()
                     return .handled
                 }
             }
         }
+        .animation(.easeOut(duration: 0.14), value: host.activeMenu?.id)
+        .allowsHitTesting(host.isMenuPresented)
         #if os(macOS)
         .onChange(of: host.isMenuPresented, initial: true) { _, presented in
             updateEscapeMonitor(active: presented)
+            if !presented {
+                measuredMenuID = nil
+            }
         }
         .onDisappear {
             removeEscapeMonitor()
