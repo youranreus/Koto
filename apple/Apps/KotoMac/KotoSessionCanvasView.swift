@@ -123,7 +123,7 @@ struct KotoSessionCanvasView: View {
                         startPoint: .top,
                         endPoint: .bottom
                     )
-                    .frame(height: 100)
+                    .frame(height: 64)
                     .allowsHitTesting(false)
 
                     topLeftFloatingHeader
@@ -684,12 +684,12 @@ struct KotoSessionCanvasView: View {
                 }
 
                 Color.clear
-                    .frame(height: 12)
+                    .frame(height: bottomInsetHeight + KotoDesignTokens.Spacing.md)
+                    .id("pending-bottom")
             }
             .frame(maxWidth: KotoDesignTokens.ADE.laneMaxWidth, alignment: .leading)
             .padding(.horizontal, KotoDesignTokens.Spacing.xl)
-            .padding(.top, 72)
-            .padding(.bottom, bottomInsetHeight + KotoDesignTokens.Spacing.md)
+            .padding(.top, 64)
             .frame(maxWidth: .infinity)
         }
     }
@@ -745,13 +745,12 @@ struct KotoSessionCanvasView: View {
                     }
 
                     Color.clear
-                        .frame(height: 12)
+                        .frame(height: bottomInsetHeight + KotoDesignTokens.Spacing.md)
                         .id("session-bottom")
                 }
                 .frame(maxWidth: KotoDesignTokens.ADE.laneMaxWidth, alignment: .leading)
                 .padding(.horizontal, KotoDesignTokens.Spacing.xl)
-                .padding(.top, 72)
-                .padding(.bottom, bottomInsetHeight + KotoDesignTokens.Spacing.md)
+                .padding(.top, 64)
                 .frame(maxWidth: .infinity)
             }
             .onScrollPhaseChange { _, newPhase in
@@ -1605,7 +1604,11 @@ private struct KotoPopoverEscapeDismissModifier: ViewModifier {
             monitorToken = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                 guard event.keyCode == Self.escapeKeyCode else { return event }
                 MainActor.assumeIsolated {
-                    handler()
+                    if KotoFloatingMenuHost.shared.isMenuPresented {
+                        KotoFloatingMenuHost.shared.dismissActive()
+                    } else {
+                        handler()
+                    }
                 }
                 return nil
             }

@@ -111,7 +111,11 @@ struct KotoMacWorkbenchView: View {
                     .transition(.opacity)
                     .zIndex(30)
             }
+
+            KotoFloatingMenuOverlay()
+                .zIndex(100)
         }
+        .coordinateSpace(name: KotoFloatingMenuCoordinateSpace.name)
         .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.globalTransientFeedback)
         .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.isSessionSearchPresented)
         .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.isSettingsPresented)
@@ -191,7 +195,7 @@ private struct KotoWorkbenchMorphingHeaderView: View {
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .frame(height: 100)
+            .frame(height: 64)
             .allowsHitTesting(false)
 
             Group {

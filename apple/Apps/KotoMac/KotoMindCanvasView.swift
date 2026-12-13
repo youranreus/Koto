@@ -100,7 +100,7 @@ struct KotoMindCanvasView: View {
                         startPoint: .top,
                         endPoint: .bottom
                     )
-                    .frame(height: 100)
+                    .frame(height: 64)
                     .allowsHitTesting(false)
 
                     mindTopHeaderBar
@@ -261,12 +261,11 @@ struct KotoMindCanvasView: View {
                     }
 
                     Color.clear
-                        .frame(height: 12)
+                        .frame(height: bottomInsetHeight + KotoDesignTokens.Spacing.md)
                         .id("mind-timeline-bottom")
                 }
                 .frame(maxWidth: 740, alignment: .leading)
-                .padding(.top, 72)
-                .padding(.bottom, bottomInsetHeight + KotoDesignTokens.Spacing.md)
+                .padding(.top, 64)
                 .padding(.horizontal, KotoDesignTokens.Spacing.xl)
                 .frame(maxWidth: .infinity, alignment: .center)
             }

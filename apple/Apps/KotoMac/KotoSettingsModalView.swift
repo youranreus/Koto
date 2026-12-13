@@ -103,7 +103,7 @@ struct KotoSettingsModalView: View {
         .background(KotoDesignTokens.Colors.modalNavBackground)
     }
 
-    // MARK: - Right Content Pane (Floating 52pt Top Bar + 76pt Top Gradient Fade + Scrollable Content)
+    // MARK: - Right Content Pane (Floating 52pt Top Bar + 52pt Top Gradient Fade + Scrollable Content)
 
     private var rightContentPane: some View {
         ZStack(alignment: .top) {
@@ -147,7 +147,7 @@ struct KotoSettingsModalView: View {
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                .frame(height: 76)
+                .frame(height: 52)
                 .allowsHitTesting(false)
 
                 rightStickyTopBar
@@ -2625,18 +2625,19 @@ private struct KotoModalEscapeDismissModifier: ViewModifier {
                       event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty else {
                     return event
                 }
-                // Do not steal Escape from modal system panels (e.g. NSOpenPanel), open floating menus, or active IME
+                // Do not steal Escape from modal system panels (e.g. NSOpenPanel) or active IME
                 if event.window is NSPanel {
-                    return event
-                }
-                if event.window?.childWindows?.contains(where: { $0.isVisible && $0.level == .popUpMenu }) == true {
                     return event
                 }
                 if let textView = event.window?.firstResponder as? NSTextView, textView.hasMarkedText() {
                     return event
                 }
                 MainActor.assumeIsolated {
-                    handler()
+                    if KotoFloatingMenuHost.shared.isMenuPresented {
+                        KotoFloatingMenuHost.shared.dismissActive()
+                    } else {
+                        handler()
+                    }
                 }
                 return nil
             }

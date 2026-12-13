@@ -17,6 +17,7 @@ struct KotoMindDrawerView: View {
     @State private var isNameHovered = false
     @State private var isEditingName = false
     @State private var didFinishNameEdit = false
+    @State private var nameEditMouseMonitorToken: Any?
     @FocusState private var isNameFieldFocused: Bool
 
     var body: some View {
@@ -48,12 +49,26 @@ struct KotoMindDrawerView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            .background(KotoDesignTokens.Colors.sidebarBackground)
+            .background {
+                KotoDesignTokens.Colors.sidebarBackground
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if isEditingName {
+                            commitNameEdit()
+                        }
+                    }
+            }
         }
         .onAppear {
             if model.store.isHubConnected && !model.hasLoadedMindSettingsDraft {
                 model.loadMindSettings(forceSyncDraft: true)
             }
+        }
+        .onChange(of: isEditingName) { _, editing in
+            updateNameEditMouseMonitor(active: editing)
+        }
+        .onDisappear {
+            removeNameEditMouseMonitor()
         }
     }
 
@@ -141,8 +156,8 @@ struct KotoMindDrawerView: View {
                         .multilineTextAlignment(.center)
                         .focused($isNameFieldFocused)
                         .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
                         .frame(maxWidth: 200)
+                        .frame(height: 30)
                         .onSubmit {
                             commitNameEdit()
                         }
@@ -151,7 +166,9 @@ struct KotoMindDrawerView: View {
                         }
                         .onAppear {
                             didFinishNameEdit = false
-                            isNameFieldFocused = true
+                            DispatchQueue.main.async {
+                                isNameFieldFocused = true
+                            }
                         }
                         .onChange(of: isNameFieldFocused) { wasFocused, nowFocused in
                             if wasFocused && !nowFocused && isEditingName {
@@ -161,7 +178,7 @@ struct KotoMindDrawerView: View {
                 } else {
                     Button {
                         guard canEditName else { return }
-                        model.mindSettingsDisplayNameDraft = model.store.mindSettings?.displayName ?? model.assistantDisplayName
+                        model.mindSettingsDisplayNameDraft = model.store.mindSettings?.displayName ?? ""
                         isEditingName = true
                     } label: {
                         Text(model.assistantDisplayName)
@@ -170,7 +187,7 @@ struct KotoMindDrawerView: View {
                             .lineLimit(1)
                             .truncationMode(.tail)
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
+                            .frame(height: 30)
                             .background(
                                 RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
                                     .fill(isNameHovered && canEditName ? KotoDesignTokens.Colors.fillHover : .clear)
@@ -209,8 +226,9 @@ struct KotoMindDrawerView: View {
         guard !didFinishNameEdit else { return }
         didFinishNameEdit = true
         isEditingName = false
-        let trimmed = model.mindSettingsDisplayNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty && model.hasUnsavedAssistantDisplayNameChange {
+        isNameFieldFocused = false
+        removeNameEditMouseMonitor()
+        if model.hasUnsavedAssistantDisplayNameChange {
             model.saveAssistantDisplayName()
         } else {
             model.mindSettingsDisplayNameDraft = model.store.mindSettings?.displayName ?? ""
@@ -221,7 +239,41 @@ struct KotoMindDrawerView: View {
         guard !didFinishNameEdit else { return }
         didFinishNameEdit = true
         isEditingName = false
+        isNameFieldFocused = false
+        removeNameEditMouseMonitor()
         model.mindSettingsDisplayNameDraft = model.store.mindSettings?.displayName ?? ""
+    }
+
+    @MainActor
+    private func updateNameEditMouseMonitor(active: Bool) {
+        if active {
+            guard nameEditMouseMonitorToken == nil else { return }
+            nameEditMouseMonitorToken = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+                MainActor.assumeIsolated {
+                    guard isEditingName else { return }
+                    if let window = event.window,
+                       let fieldEditor = window.firstResponder as? NSTextView {
+                        let targetView: NSView = (fieldEditor.delegate as? NSView) ?? fieldEditor.superview ?? fieldEditor
+                        let pointInTarget = targetView.convert(event.locationInWindow, from: nil)
+                        if targetView.bounds.contains(pointInTarget) {
+                            return
+                        }
+                    }
+                    commitNameEdit()
+                }
+                return event
+            }
+        } else {
+            removeNameEditMouseMonitor()
+        }
+    }
+
+    @MainActor
+    private func removeNameEditMouseMonitor() {
+        if let token = nameEditMouseMonitorToken {
+            NSEvent.removeMonitor(token)
+            nameEditMouseMonitorToken = nil
+        }
     }
 
     // MARK: - Grok-Style Avatar Picker Popover
