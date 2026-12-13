@@ -586,6 +586,91 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     return this.processes.get(sessionId)?.client.isAlive() ?? false;
   }
 
+  async listSkills(
+    cwd: string,
+    options?: { readonly timeoutMs?: number },
+  ): Promise<readonly Record<string, unknown>[]> {
+    const timeoutMs = options?.timeoutMs ?? 8_000;
+    const extractSkillsFromResponse = (raw: unknown): Record<string, unknown>[] => {
+      const rec = asRecord(raw);
+      if (rec === null) {
+        return [];
+      }
+      const results: Record<string, unknown>[] = [];
+      if (Array.isArray(rec.data)) {
+        for (const item of rec.data) {
+          const entry = asRecord(item);
+          if (entry === null) {
+            continue;
+          }
+          if (Array.isArray(entry.skills)) {
+            for (const skill of entry.skills) {
+              const skillRec = asRecord(skill);
+              if (skillRec !== null) {
+                results.push(skillRec);
+              }
+            }
+          } else if (typeof entry.name === "string") {
+            results.push(entry);
+          }
+        }
+      } else if (Array.isArray(rec.skills)) {
+        for (const skill of rec.skills) {
+          const skillRec = asRecord(skill);
+          if (skillRec !== null) {
+            results.push(skillRec);
+          }
+        }
+      }
+      return results;
+    };
+
+    // Reuse an already-running codex app-server process if one is alive for this cwd (or any alive process).
+    for (const proc of this.processes.values()) {
+      if (proc.client.isAlive() && proc.cwd === cwd) {
+        const res = await proc.client.request<unknown>(
+          "skills/list",
+          { cwds: [cwd], forceReload: true },
+          timeoutMs,
+        );
+        return extractSkillsFromResponse(res);
+      }
+    }
+
+    const env = this.getEnv();
+    const resolvedCliPath = resolveExecutablePath(this.command, env);
+    if (resolvedCliPath === undefined) {
+      return [];
+    }
+
+    let tempClient: AcpJsonRpcClient | null = null;
+    try {
+      tempClient = new AcpJsonRpcClient({
+        command: this.command,
+        args: this.args,
+        cwd,
+        env,
+        requestTimeoutMs: timeoutMs,
+      });
+      await tempClient.request<CodexInitializeResponse>(
+        "initialize",
+        this.buildInitializePayload(),
+        timeoutMs,
+      );
+      tempClient.notify("initialized");
+      const res = await tempClient.request<unknown>(
+        "skills/list",
+        { cwds: [cwd], forceReload: true },
+        timeoutMs,
+      );
+      return extractSkillsFromResponse(res);
+    } finally {
+      if (tempClient !== null) {
+        await tempClient.close().catch(() => {});
+      }
+    }
+  }
+
   async createSession(input: HarnessCreateSessionInput): Promise<HarnessSessionHandle> {
     return this.openSession(input, async (proc) => {
       const policy = deriveCodexPolicy(input.runtimeMode, input.interactionMode, input.cwd);

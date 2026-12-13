@@ -12,6 +12,7 @@ import {
   harnessCatalogGetResultSchema,
   harnessCatalogRefreshParamsSchema,
   harnessCatalogRefreshResultSchema,
+  harnessSkillsListParamsSchema,
   type JsonObject,
   type JsonValue,
   type MachineDirectorySnapshot,
@@ -45,7 +46,9 @@ import {
   panicTriggerResultSchema,
   projectBranchesListParamsSchema,
   projectFileReadParamsSchema,
+  projectFilesSearchParamsSchema,
   projectGitStatusParamsSchema,
+  projectImageThumbnailParamsSchema,
   projectListResultSchema,
   projectPolicyUpdateParamsSchema,
   projectPolicyUpdateResultSchema,
@@ -139,6 +142,10 @@ import {
   type ClaudeHarnessAdapterOptions,
 } from "./harness/claude-adapter.ts";
 import { CodexHarnessAdapter, type CodexHarnessAdapterOptions } from "./harness/codex-adapter.ts";
+import {
+  type HarnessSkillDiscoveryOptions,
+  HarnessSkillDiscoveryService,
+} from "./harness/skill-discovery.ts";
 import { MachineHubAttachmentBridge } from "./hub-attachment-bridge.ts";
 import {
   enrollMachineWithHub,
@@ -163,6 +170,7 @@ import { deriveGitProjectMetadata } from "./repo-identity.ts";
 import { SessionManager } from "./session-manager.ts";
 import { type LoginShellCapturer, ShellEnvManager } from "./shell-env.ts";
 import { MachineStore } from "./store.ts";
+import { WorkspaceFileManager, type WorkspaceFileManagerOptions } from "./workspace-files.ts";
 import { WorktreeManager } from "./worktree-manager.ts";
 
 export const MACHINE_DAEMON_CAPABILITIES = [
@@ -238,6 +246,8 @@ export interface MachineDaemonOptions {
   readonly hubBackfillYieldMs?: number;
   readonly hubBackfillMaxBatchEvents?: number;
   readonly hubBackfillMaxBatchBytes?: number;
+  readonly skillDiscoveryOptions?: HarnessSkillDiscoveryOptions;
+  readonly workspaceFileOptions?: WorkspaceFileManagerOptions;
   readonly now?: () => number;
 }
 
@@ -284,11 +294,13 @@ export class MachineDaemon {
   private worktrees: WorktreeManager | null = null;
   private gitDiff: GitDiffManager | null = null;
   private harnessCatalog: HarnessCatalogManager | null = null;
+  private skillDiscovery: HarnessSkillDiscoveryService | null = null;
   private sessions: SessionManager | null = null;
   private ptyManager: PtyManager | null = null;
   private attachmentManager: AttachmentManager | null = null;
   private hubAttachmentBridge: MachineHubAttachmentBridge | null = null;
   private projectReader: ProjectReadManager | null = null;
+  private workspaceFiles: WorkspaceFileManager | null = null;
   private scriptRunner: ProjectScriptRunner | null = null;
   private metricsMonitor: MachineMetricsMonitor | null = null;
   private hubSyncClient: MachineHubSyncClient | null = null;
@@ -930,9 +942,25 @@ export class MachineDaemon {
             harnessId: "claude",
             ...this.options.claudeOptions,
             getEnv: () => this.getChildProcessEnv(),
+            ...(this.options.claudeOptions?.listSkills === undefined
+              ? {
+                  listSkills: async (cwd: string) =>
+                    this.skillDiscovery !== null
+                      ? (await this.skillDiscovery.listSkills({ harnessId: "claude", cwd })).skills
+                      : [],
+                }
+              : {}),
           }),
         );
       }
+
+      const codexAdapter = adapters.get("codex");
+      this.skillDiscovery = new HarnessSkillDiscoveryService({
+        getEnv: () => this.getChildProcessEnv(),
+        ...(codexAdapter instanceof CodexHarnessAdapter ? { codexAdapter } : {}),
+        now: nowFn,
+        ...this.options.skillDiscoveryOptions,
+      });
 
       this.worktrees = new WorktreeManager({
         store: this.store,
@@ -954,6 +982,12 @@ export class MachineDaemon {
       this.projectReader = new ProjectReadManager({
         store: this.store,
         getEnv: () => this.getChildProcessEnv(),
+      });
+
+      this.workspaceFiles = new WorkspaceFileManager({
+        getEnv: () => this.getChildProcessEnv(),
+        now: nowFn,
+        ...this.options.workspaceFileOptions,
       });
 
       this.scriptRunner = new ProjectScriptRunner({
@@ -1905,6 +1939,21 @@ export class MachineDaemon {
           }) as unknown as JsonObject;
         }
 
+        case "harness.skills.list": {
+          if (this.skillDiscovery === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Skill discovery service is not initialized", true),
+            );
+          }
+          const parsed = harnessSkillsListParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return (await this.skillDiscovery.listSkills(parsed.data)) as unknown as JsonObject;
+        }
+
         case "machine.directory.snapshot": {
           return this.getDirectorySnapshot() as unknown as JsonObject;
         }
@@ -2160,6 +2209,38 @@ export class MachineDaemon {
           const readResult = this.projectReader.readProjectFile(parsed.data);
           guard.recordOnlineSourceReadAllowed(readAuditMeta);
           return readResult as unknown as JsonObject;
+        }
+
+        case "project.files.search": {
+          if (this.workspaceFiles === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Workspace file manager is not initialized", true),
+            );
+          }
+          const parsed = projectFilesSearchParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return (await this.workspaceFiles.searchFiles(parsed.data)) as unknown as JsonObject;
+        }
+
+        case "project.image.thumbnail": {
+          if (this.workspaceFiles === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Workspace file manager is not initialized", true),
+            );
+          }
+          const parsed = projectImageThumbnailParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return (await this.workspaceFiles.readImageThumbnail(
+            parsed.data,
+          )) as unknown as JsonObject;
         }
 
         case "project.git.status": {

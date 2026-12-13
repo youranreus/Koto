@@ -28,6 +28,7 @@ export interface FakeClaudeSdkRecorder {
   readonly permissionModeHistory: ClaudeSdkPermissionMode[];
   readonly modelHistory: Array<string | undefined>;
   readonly appliedFlagSettingsHistory: Array<Record<string, unknown>>;
+  readonly receivedPrompts: string[];
   readonly interruptCalls: number[];
 }
 
@@ -99,6 +100,7 @@ export function createFakeClaudeSdk(fakeOptions: FakeClaudeSdkOptions = {}): Fak
   const permissionModeHistory: ClaudeSdkPermissionMode[] = [];
   const modelHistory: Array<string | undefined> = [];
   const appliedFlagSettingsHistory: Array<Record<string, unknown>> = [];
+  const receivedPrompts: string[] = [];
   const interruptCalls: number[] = [];
 
   const queryFn: ClaudeQueryFn = ({ prompt, options }) => {
@@ -529,13 +531,16 @@ export function createFakeClaudeSdk(fakeOptions: FakeClaudeSdkOptions = {}): Fak
     void (async () => {
       try {
         if (typeof prompt === "string") {
+          receivedPrompts.push(prompt);
           await runTurn(prompt);
         } else {
           for await (const userMsg of prompt) {
             if (closed) {
               break;
             }
-            await runTurn(extractPromptText(userMsg));
+            const promptText = extractPromptText(userMsg);
+            receivedPrompts.push(promptText);
+            await runTurn(promptText);
           }
         }
       } catch (err) {
@@ -618,6 +623,7 @@ export function createFakeClaudeSdk(fakeOptions: FakeClaudeSdkOptions = {}): Fak
     permissionModeHistory,
     modelHistory,
     appliedFlagSettingsHistory,
+    receivedPrompts,
     interruptCalls,
   };
 }
