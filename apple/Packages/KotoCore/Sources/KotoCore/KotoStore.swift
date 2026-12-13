@@ -525,6 +525,9 @@ public final class KotoStore {
     @ObservationIgnored internal var approvalWatermarksByKey: [ApprovalKey: ApprovalResolutionWatermark] = [:]
     @ObservationIgnored public var onApprovalTerminallyResolved: (@MainActor (_ kind: KotoApprovalKind, _ approvalId: String) -> Void)?
     @ObservationIgnored internal var diffPatchCache = DiffPatchCache()
+    internal var harnessSkillsCache: [HarnessSkillCacheKey: CachedHarnessSkillsEntry] = [:]
+    @ObservationIgnored internal var harnessSkillsCacheTTL: TimeInterval = 30
+    internal var projectImageThumbnailCache = ProjectImageThumbnailCache()
 
     internal var effectiveLocalMachineId: String? {
         localMachineId ?? machine?.machineId ?? lastKnownLocalMachineId
