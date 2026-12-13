@@ -7,7 +7,7 @@ Koto 是一个面向单人多机场景的一体化个人智能体与开发工作
 ## Language
 
 **Mind**:
-归属于单一用户的统一个人智能体（日常亦称 PA），跨所有设备持有长期记忆、自主 **Task** 看板与全局开发上下文。
+归属于单一用户的统一个人智能体（日常亦称 PA），跨所有设备持有长期记忆、自主 **Task** 看板与全局开发上下文，对用户表现为单一连续的主对话流。
 _Avoid_: Bot, Assistant
 
 **Hub**:
@@ -31,7 +31,7 @@ _Avoid_: Runner, Agent, Backend
 _Avoid_: Workspace, Repo
 
 **Session**:
-一次持续的对话与执行上下文；分为绑定特定 **Project** 与 **Harness** 的 **Coding Session**，以及与 **Mind** 对话的 **Mind Session**。
+一次持续的对话与执行上下文；分为绑定特定 **Project** 与 **Harness** 的 **Coding Session**，以及承载 **Mind** 单一主对话流的 **Mind Session**。
 _Avoid_: Thread, Chat, Conversation
 
 **Settled**:
