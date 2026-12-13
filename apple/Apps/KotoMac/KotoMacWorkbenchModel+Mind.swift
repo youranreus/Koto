@@ -24,11 +24,19 @@ extension KotoMacWorkbenchModel {
         )
     }
 
+    /// Single-thread PA primary Mind session: always prefers the primary session (`store.mindSessions.first`).
+    var primaryMindSession: KotoMindSession? {
+        store.mindSessions.first
+    }
+
     var activeMindSession: KotoMindSession? {
+        if let primary = primaryMindSession {
+            return primary
+        }
         if let selectedMindSessionId, let session = store.mindSessionsById[selectedMindSessionId] {
             return session
         }
-        return store.mindSessions.first
+        return nil
     }
 
     var activeMindSessionId: String? {
@@ -181,7 +189,10 @@ extension KotoMacWorkbenchModel {
         }
 
         if store.isHubConnected {
-            refreshMindWorkbenchState()
+            Task { @MainActor [weak self] in
+                await Task.yield()
+                self?.refreshMindWorkbenchState()
+            }
         }
     }
 
@@ -245,14 +256,18 @@ extension KotoMacWorkbenchModel {
             _ = try? await self.store.refreshMindSessions()
             guard !Task.isCancelled else { return }
 
-            if self.selectedMindSessionId == nil || self.store.mindSessionsById[self.selectedMindSessionId ?? ""] == nil {
-                if let first = self.store.mindSessions.first {
-                    self.selectedMindSessionId = first.sessionId
-                    self.openMindSessionSerialized(first.sessionId)
+            if let primary = self.store.mindSessions.first {
+                let previousId = self.selectedMindSessionId
+                self.selectedMindSessionId = primary.sessionId
+                if previousId != primary.sessionId || primary.sessionId == requestedSessionIdBeforeRefresh {
+                    self.openMindSessionSerialized(primary.sessionId, closingPreviousId: previousId)
                 }
-            } else if let currentId = self.selectedMindSessionId,
-                      currentId == requestedSessionIdBeforeRefresh {
-                self.openMindSessionSerialized(currentId)
+            } else if self.store.isHubConnected {
+                // Single-thread PA model: auto-create the primary Mind thread when none exists yet.
+                if let created = try? await self.store.createMindSession(), !Task.isCancelled {
+                    self.selectedMindSessionId = created.session.sessionId
+                    self.openMindSessionSerialized(created.session.sessionId)
+                }
             }
 
             _ = try? await self.store.refreshKanbanBoard(includeDone: true)
@@ -1055,6 +1070,38 @@ extension KotoMacWorkbenchModel {
         ) != nil
     }
 
+    var hasUnsavedAssistantDisplayNameChange: Bool {
+        let draft = mindSettingsDisplayNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let current = store.mindSettings?.displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return draft != current
+    }
+
+    func saveAssistantDisplayName() {
+        guard store.isHubConnected, !isSavingMindSettings else { return }
+        let trimmed = mindSettingsDisplayNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let current = store.mindSettings?.displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard trimmed != current else {
+            mindSettingsFeedbackMessage = "名称未发生变化"
+            return
+        }
+
+        isSavingMindSettings = true
+        mindSettingsErrorMessage = nil
+        mindSettingsFeedbackMessage = nil
+        Task {
+            defer { isSavingMindSettings = false }
+            do {
+                let params = KotoMindSettingsUpdateParams(displayName: trimmed)
+                let updated = try await store.updateMindSettings(params)
+                applyMindSettingsToDrafts(updated)
+                mindSettingsFeedbackMessage = "名称已保存"
+                showMindFeedback("已更新\(assistantDisplayName)名称")
+            } catch {
+                mindSettingsErrorMessage = userFacingMindErrorMessage(action: "保存名称", error: error)
+            }
+        }
+    }
+
     func saveMindSettings() {
         guard store.isHubConnected, !isSavingMindSettings else { return }
         guard let params = KotoMindSettingsPresentation.buildUpdateParams(
@@ -1283,7 +1330,7 @@ extension KotoMacWorkbenchModel {
         }
     }
 
-    /// One-click transition from a Task into a linked Mind Session with injected `koto://kanban/<taskId>` chip.
+    /// One-click transition from a Task into the single primary Mind thread with attached `koto://kanban/<taskId>` reference.
     func openMindSessionForKanbanTask(_ task: KotoKanbanTask) {
         guard store.isHubConnected, !inFlightKanbanTaskIds.contains(task.taskId) else { return }
         inFlightKanbanTaskIds.insert(task.taskId)
@@ -1292,28 +1339,67 @@ extension KotoMacWorkbenchModel {
         Task {
             defer { inFlightKanbanTaskIds.remove(task.taskId) }
             do {
-                let result = try await store.openMindSessionForTask(taskId: task.taskId)
+                let targetSessionId: String
+                if let existingPrimary = primaryMindSession ?? activeMindSession {
+                    targetSessionId = existingPrimary.sessionId
+                } else {
+                    let created = try await store.createMindSession()
+                    targetSessionId = created.session.sessionId
+                }
+
                 editingKanbanTaskId = nil
                 isKanbanFullscreen = false
                 isMindViewActive = true
+
                 let previousId = selectedMindSessionId
-                selectedMindSessionId = result.session.sessionId
-                openMindSessionSerialized(result.session.sessionId, closingPreviousId: previousId)
-                // Stage the bidirectional koto://kanban/<taskId> chip in the Mind composer if not already pinned
-                let taskURI = result.link.taskUri
+                selectedMindSessionId = targetSessionId
+                openMindSessionSerialized(targetSessionId, closingPreviousId: previousId)
+
+                let taskURI = KotoURIFormatter.kanban(taskId: task.taskId)
                 let alreadyPinned = activeMindPinnedFocus.contains(where: { $0.uri == taskURI })
                 if !alreadyPinned {
                     stageMindReference(
                         uri: taskURI,
                         label: task.title,
-                        draftKey: "mind:\(result.session.sessionId)"
+                        draftKey: "mind:\(targetSessionId)"
                     )
                 }
-                showMindFeedback("已切入关联\(assistantDisplayName)会话")
+                showMindFeedback("已将任务附加到\(assistantDisplayName)会话")
             } catch {
-                kanbanErrorMessage = "转入\(assistantDisplayName)会话失败：\(error.localizedDescription)"
+                kanbanErrorMessage = userFacingMindErrorMessage(action: "转入\(assistantDisplayName)会话", error: error)
             }
         }
+    }
+
+    private func userFacingMindErrorMessage(action: String, error: Error) -> String {
+        if let coreError = error as? KotoCoreError {
+            switch coreError {
+            case .readOnlyDisconnected:
+                return "\(action)失败：当前未连接，请检查网络或 Hub 连接"
+            case .hubUnauthorized:
+                return "\(action)失败：Hub 认证已失效，请重新配对"
+            case .hubNotConfigured:
+                return "\(action)失败：尚未配对 Hub"
+            case .protocolIncompatible:
+                return "\(action)失败：协议版本不兼容，请更新客户端或服务端"
+            case .timeout:
+                return "\(action)失败：请求超时，请稍后重试"
+            case .transportClosed:
+                return "\(action)失败：连接已断开，请稍后重试"
+            case .wire(let err):
+                let trimmed = err.message.trimmingCharacters(in: .whitespacesAndNewlines)
+                let containsCJK = trimmed.unicodeScalars.contains { scalar in
+                    (0x4E00...0x9FFF).contains(scalar.value)
+                }
+                if containsCJK {
+                    return "\(action)失败：\(trimmed)"
+                }
+                return "\(action)失败，请稍后重试"
+            default:
+                return "\(action)失败，请稍后重试"
+            }
+        }
+        return "\(action)失败，请稍后重试"
     }
 
     func showMindFeedback(_ message: String) {

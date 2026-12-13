@@ -15,6 +15,8 @@ struct KotoFloatingComposerView: View {
     @State private var editorHeight: CGFloat = 40
     @State private var isDropTargeted: Bool = false
     @State private var isModelPickerPresented: Bool = false
+    @State private var isRuntimeModePopoverPresented: Bool = false
+    @State private var isInteractionModePopoverPresented: Bool = false
     @State private var hasUncommittedEditorInput: Bool = false
     @State private var focusRequestToken: Int = 0
 
@@ -41,8 +43,8 @@ struct KotoFloatingComposerView: View {
                     ZStack(alignment: .topLeading) {
                         if model.currentDraftText.isEmpty && !hasUncommittedEditorInput {
                             Text(gate.placeholder)
-                                .font(.system(size: 13.5))
-                                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                                .font(KotoDesignTokens.Typography.body)
+                                .foregroundStyle(KotoDesignTokens.Colors.textQuaternary)
                                 .padding(.top, 2)
                                 .padding(.leading, 4)
                                 .allowsHitTesting(false)
@@ -83,10 +85,16 @@ struct KotoFloatingComposerView: View {
                     .padding(.horizontal, 10)
                     .padding(.bottom, 9)
                     .padding(.top, 2)
+                    .pointerStyle(.default)
+                    .onHover { hovering in
+                        if hovering {
+                            NSCursor.arrow.set()
+                        }
+                    }
             }
-            .kotoFloatingComposerGlass(cornerRadius: KotoDesignTokens.Radius.xxl)
+            .kotoFloatingComposerGlass(cornerRadius: KotoDesignTokens.Radius.composer)
             .overlay(
-                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xxl, style: .continuous)
+                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.composer, style: .continuous)
                     .strokeBorder(
                         isDropTargeted ? KotoDesignTokens.accentColor : Color.clear,
                         lineWidth: isDropTargeted ? 1.5 : 0
@@ -131,69 +139,67 @@ struct KotoFloatingComposerView: View {
                 .frame(width: 26, height: 26)
             }
 
-            // RuntimeMode lightweight menu
-            KotoComposerHoverMenu(
-                isDisabled: disableStrategyChanges,
-                helpText: "权限策略（上限：\(KotoStrategyPolicy.displayName(for: ceiling))）"
-            ) {
-                ForEach(Array(KotoStrategyPolicy.allRuntimeModes.enumerated()), id: \.offset) { _, mode in
-                    let allowed = KotoStrategyPolicy.isAllowed(mode, ceiling: ceiling)
-                    Button {
-                        model.updateStrategy(runtimeMode: mode)
-                    } label: {
-                        let modeTitle = allowed
-                            ? KotoStrategyPolicy.displayName(for: mode)
-                            : "\(KotoStrategyPolicy.displayName(for: mode))（超出上限）"
-                        if model.activeRuntimeMode == mode {
-                            KotoIconLabel(modeTitle, icon: .check, size: KotoDesignTokens.Icon.Size.xs)
-                        } else {
-                            Text(modeTitle)
-                        }
-                    }
-                    .disabled(!allowed)
-                }
+            // RuntimeMode Grok popover selector
+            Button {
+                isRuntimeModePopoverPresented.toggle()
             } label: {
-                HStack(spacing: 4) {
-                    KotoIcon(.shield, size: KotoDesignTokens.Icon.Size.xs)
-                    Text(KotoStrategyPolicy.displayName(for: model.activeRuntimeMode))
-                        .font(.system(size: 11.5, weight: .medium))
-                    KotoIcon(.chevronDown, size: 10, color: KotoDesignTokens.Colors.textTertiary)
+                KotoSelectTrigger(
+                    KotoStrategyPolicy.displayName(for: model.activeRuntimeMode),
+                    leadingIcon: .shield,
+                    isActive: isRuntimeModePopoverPresented,
+                    style: .subtle
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(disableStrategyChanges)
+            .kotoPointerCursor(!disableStrategyChanges)
+            .help("权限策略（上限：\(KotoStrategyPolicy.displayName(for: ceiling))）")
+            .kotoFloatingMenu(isPresented: $isRuntimeModePopoverPresented, edge: .top, alignment: .leading) {
+                KotoMenuPopoverSurface(minWidth: 184) {
+                    ForEach(Array(KotoStrategyPolicy.allRuntimeModes.enumerated()), id: \.offset) { _, mode in
+                        let allowed = KotoStrategyPolicy.isAllowed(mode, ceiling: ceiling)
+                        KotoMenuPopoverRow(
+                            KotoStrategyPolicy.displayName(for: mode),
+                            subtitle: allowed ? nil : "超出上限",
+                            leadingIcon: .shield,
+                            isSelected: model.activeRuntimeMode == mode
+                        ) {
+                            model.updateStrategy(runtimeMode: mode)
+                            isRuntimeModePopoverPresented = false
+                        }
+                        .disabled(!allowed)
+                    }
                 }
-                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 4)
             }
 
-            // InteractionMode lightweight menu
-            KotoComposerHoverMenu(
-                isDisabled: disableStrategyChanges,
-                helpText: "交互模式（默认 / 计划）"
-            ) {
-                ForEach(Array(KotoStrategyPolicy.allInteractionModes.enumerated()), id: \.offset) { _, mode in
-                    Button {
-                        model.updateStrategy(interactionMode: mode)
-                    } label: {
-                        let modeTitle = KotoStrategyPolicy.displayName(for: mode)
-                        if model.activeInteractionMode == mode {
-                            KotoIconLabel(modeTitle, icon: .check, size: KotoDesignTokens.Icon.Size.xs)
-                        } else {
-                            Text(modeTitle)
+            // InteractionMode Grok popover selector
+            Button {
+                isInteractionModePopoverPresented.toggle()
+            } label: {
+                KotoSelectTrigger(
+                    KotoStrategyPolicy.displayName(for: model.activeInteractionMode),
+                    leadingIcon: model.activeInteractionMode == .plan ? .clipboardCheck : .zap,
+                    isActive: isInteractionModePopoverPresented,
+                    style: .subtle
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(disableStrategyChanges)
+            .kotoPointerCursor(!disableStrategyChanges)
+            .help("交互模式（默认 / 计划）")
+            .kotoFloatingMenu(isPresented: $isInteractionModePopoverPresented, edge: .top, alignment: .leading) {
+                KotoMenuPopoverSurface(minWidth: 150) {
+                    ForEach(Array(KotoStrategyPolicy.allInteractionModes.enumerated()), id: \.offset) { _, mode in
+                        KotoMenuPopoverRow(
+                            KotoStrategyPolicy.displayName(for: mode),
+                            leadingIcon: mode == .plan ? .clipboardCheck : .zap,
+                            isSelected: model.activeInteractionMode == mode
+                        ) {
+                            model.updateStrategy(interactionMode: mode)
+                            isInteractionModePopoverPresented = false
                         }
                     }
                 }
-            } label: {
-                HStack(spacing: 4) {
-                    KotoIcon(
-                        model.activeInteractionMode == .plan ? .clipboardCheck : .zap,
-                        size: KotoDesignTokens.Icon.Size.xs
-                    )
-                    Text(KotoStrategyPolicy.displayName(for: model.activeInteractionMode))
-                        .font(.system(size: 11.5, weight: .medium))
-                    KotoIcon(.chevronDown, size: 10, color: KotoDesignTokens.Colors.textTertiary)
-                }
-                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 4)
             }
 
             Spacer(minLength: 8)
@@ -1383,6 +1389,8 @@ private struct KotoComposerTextView: NSViewRepresentable {
         scrollView.hasHorizontalScroller = false
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
+        scrollView.clipsToBounds = true
+        scrollView.documentCursor = nil
 
         let initialFrame = NSRect(x: 0, y: 0, width: 420, height: 38)
         let textView = KotoComposerNSTextView(frame: initialFrame)
@@ -1570,6 +1578,27 @@ private final class KotoComposerNSTextView: NSTextView {
 
     private var hasVisibleInput: Bool {
         hasMarkedText() || !string.isEmpty
+    }
+
+    override func resetCursorRects() {
+        if KotoFloatingMenuHost.shared.isMenuPresented {
+            discardCursorRects()
+            return
+        }
+        super.resetCursorRects()
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if KotoFloatingMenuHost.shared.isMenuPresented {
+            return
+        }
+        if let scrollView = enclosingScrollView {
+            let pointInScrollView = scrollView.convert(event.locationInWindow, from: nil)
+            guard scrollView.bounds.contains(pointInScrollView) else {
+                return
+            }
+        }
+        super.cursorUpdate(with: event)
     }
 
     override func viewDidMoveToWindow() {

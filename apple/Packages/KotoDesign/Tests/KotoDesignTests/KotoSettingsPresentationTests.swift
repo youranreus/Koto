@@ -49,6 +49,31 @@ private func makeCatalogEntry(
     )
 }
 
+@Test func settingsTabsOrderIconsAndCopyComplianceMatchFiveTabIA() {
+    let tabs = KotoSettingsTab.allCases
+    #expect(tabs == [.general, .assistant, .harness, .project, .hub])
+    #expect(KotoSettingsTab.harnesses == .harness)
+    #expect(KotoSettingsTab.projects == .project)
+
+    #expect(tabs.map(\.title) == ["通用", "助理", "智能体", "项目", "Hub 与多机"])
+    #expect(tabs.map(\.icon) == [.sliders, .sparkles, .zap, .folder, .network])
+
+    let forbiddenTerms = ["Mind", "Harness", "Machine", "Client", "Project", "ADE", "ADR-", "RuntimeMode"]
+    for tab in tabs {
+        #expect(!tab.subtitle.isEmpty)
+        #expect(!tab.subtitle.hasSuffix("。"))
+        for term in forbiddenTerms {
+            #expect(!tab.title.contains(term))
+            #expect(!tab.subtitle.contains(term))
+        }
+    }
+
+    #expect(KotoSecurityCeilingPresentation.displayName(for: .contextOnly) == "仅上下文")
+    #expect(KotoSecurityCeilingPresentation.displayName(for: .readOnly) == "只读")
+    #expect(KotoSecurityCeilingPresentation.displayName(for: .approveRequired) == "需审批")
+    #expect(KotoSecurityCeilingPresentation.displayName(for: .autoDispatch) == "自动派发")
+}
+
 @Test func harnessSettingsOrdersCanonicalFourTracksAndFillsMissingFallbacks() {
     let codex = makeCatalogEntry(harnessId: .codex, status: .ready)
     let claude = makeCatalogEntry(harnessId: .claude, status: .notAuthenticated)

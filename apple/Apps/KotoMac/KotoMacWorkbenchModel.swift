@@ -229,12 +229,13 @@ final class KotoMacWorkbenchModel {
     // MARK: - Settings Modal & 2-Step Onboarding State
 
     var isSettingsPresented: Bool = false
+    var isSessionSearchPresented: Bool = false
     var selectedSettingsTab: KotoSettingsTab = .harness
     var globalTransientFeedback: GlobalWorkbenchFeedback?
     @ObservationIgnored private var globalFeedbackDismissTask: Task<Void, Never>?
 
     var isWorkbenchModalBlockingShortcuts: Bool {
-        isOnboardingPresented || isSettingsPresented
+        isOnboardingPresented || isSettingsPresented || isSessionSearchPresented
     }
 
     var hasActiveCodingSessionForShortcuts: Bool {
@@ -551,8 +552,29 @@ final class KotoMacWorkbenchModel {
             sessions: store.sessions,
             projectsById: store.projectsById,
             machinesById: store.machinesById,
-            searchQuery: searchQuery
+            searchQuery: ""
         )
+    }
+
+    func sessionSearchResult(query: String) -> KotoSessionSearchResult {
+        KotoSessionSidebarGrouper.searchResult(
+            sessions: store.sessions,
+            projectsById: store.projectsById,
+            machinesById: store.machinesById,
+            searchQuery: query
+        )
+    }
+
+    func openSessionSearch() {
+        guard !isOnboardingPresented && !isSettingsPresented else { return }
+        if isProjectInfoPopoverOpen {
+            closeProjectInfoPopover()
+        }
+        isSessionSearchPresented = true
+    }
+
+    func dismissSessionSearch() {
+        isSessionSearchPresented = false
     }
 
     var composerTarget: KotoComposerTarget {
@@ -3033,6 +3055,9 @@ final class KotoMacWorkbenchModel {
         if isProjectInfoPopoverOpen {
             closeProjectInfoPopover()
         }
+        if isSessionSearchPresented {
+            dismissSessionSearch()
+        }
         settingsErrorMessage = nil
         isSettingsPresented = true
 
@@ -3167,6 +3192,9 @@ final class KotoMacWorkbenchModel {
         if isSettingsPresented {
             closeSettings()
         } else {
+            if isSessionSearchPresented {
+                dismissSessionSearch()
+            }
             openSettings()
         }
     }
@@ -3470,6 +3498,9 @@ final class KotoMacWorkbenchModel {
     private func presentOnboarding(triggerParallelProbe: Bool) {
         if isSettingsPresented {
             closeSettings()
+        }
+        if isSessionSearchPresented {
+            dismissSessionSearch()
         }
         onboardingStep = .harnesses
         onboardingManuallyToggledHarnesses = []

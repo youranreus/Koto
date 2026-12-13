@@ -7,37 +7,44 @@ import SwiftUI
 // MARK: - Settings Tabs & Onboarding Steps
 
 public enum KotoSettingsTab: String, CaseIterable, Identifiable, Sendable {
-    case harness
-    case hub
     case general
+    case assistant
+    case harness
     case project
+    case hub
+
+    public static let harnesses: KotoSettingsTab = .harness
+    public static let projects: KotoSettingsTab = .project
 
     public var id: String { rawValue }
 
     public var title: String {
         switch self {
-        case .harness: return "智能体"
-        case .hub: return "Hub 与多机"
         case .general: return "通用"
+        case .assistant: return "助理"
+        case .harness: return "智能体"
         case .project: return "项目"
+        case .hub: return "Hub 与多机"
         }
     }
 
     public var subtitle: String {
         switch self {
-        case .harness: return "管理本机编码智能体、启用状态与默认模型"
-        case .hub: return "配对自建 Hub、查看已连接设备与签发一次性设备配对码"
-        case .general: return "后台服务、外部编辑器、安全上限与初始化引导"
-        case .project: return "管理已添加的项目文件夹及 Worktree 初始化脚本"
+        case .general: return "外部编辑器、本机后台服务与初始化引导"
+        case .assistant: return "模型服务商、默认模型、思考深度与人格设定"
+        case .harness: return "管理本机编码智能体、默认模型与运行参数"
+        case .project: return "管理已添加的项目文件夹与 Worktree 初始化脚本"
+        case .hub: return "配对自建 Hub、管理设备授权策略与本机安全上限"
         }
     }
 
     public var icon: KotoIconName {
         switch self {
-        case .harness: return .zap
-        case .hub: return .network
         case .general: return .sliders
+        case .assistant: return .sparkles
+        case .harness: return .zap
         case .project: return .folder
+        case .hub: return .network
         }
     }
 }
@@ -436,8 +443,8 @@ public enum KotoSecurityCeilingPresentation: Sendable {
         switch level {
         case .contextOnly: return "仅上下文"
         case .readOnly: return "只读"
-        case .approveRequired: return "需审批派发"
-        case .autoDispatch: return "允许自动派发"
+        case .approveRequired: return "需审批"
+        case .autoDispatch: return "自动派发"
         case .unknown(let raw): return raw
         }
     }

@@ -58,7 +58,7 @@ struct KotoMindReferenceChipButton: View {
                 }
                 .buttonStyle(.plain)
                 .kotoPointerCursor()
-                .help("固定到当前会话聚焦上下文")
+                .help("固定为上下文")
             }
 
             if isRemovable, let onRemove {
@@ -86,8 +86,8 @@ struct KotoMindReferenceChipButton: View {
                 .strokeBorder(
                     isPinnedBadge
                         ? KotoDesignTokens.accentColor.opacity(0.35)
-                        : KotoDesignTokens.Colors.borderSubtle,
-                    lineWidth: 0.5
+                        : KotoDesignTokens.Colors.borderSecondary,
+                    lineWidth: KotoDesignTokens.hairlineWidth
                 )
         )
         .onHover { hovering in
@@ -143,8 +143,8 @@ struct KotoMindComposerView: View {
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
 
-            if model.store.isHubConnected || !model.activeMindPinnedFocus.isEmpty || !(model.activeMindSession?.linkedTaskIds.isEmpty ?? true) {
-                sessionPinFocusStrip
+            if hasPinnedOrLinkedContext {
+                pinnedContextStrip
             }
 
             // Minimalist Liquid Glass composer shell
@@ -161,8 +161,8 @@ struct KotoMindComposerView: View {
                     ZStack(alignment: .topLeading) {
                         if model.currentMindDraftText.isEmpty && !hasUncommittedEditorInput {
                             Text(gate.placeholder)
-                                .font(.system(size: 13.5))
-                                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                                .font(KotoDesignTokens.Typography.body)
+                                .foregroundStyle(KotoDesignTokens.Colors.textQuaternary)
                                 .padding(.top, 2)
                                 .padding(.leading, 4)
                                 .allowsHitTesting(false)
@@ -220,9 +220,9 @@ struct KotoMindComposerView: View {
                     .padding(.bottom, 9)
                     .padding(.top, 2)
             }
-            .kotoFloatingComposerGlass(cornerRadius: KotoDesignTokens.Radius.xxl)
+            .kotoFloatingComposerGlass(cornerRadius: KotoDesignTokens.Radius.composer)
             .overlay(
-                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xxl, style: .continuous)
+                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.composer, style: .continuous)
                     .strokeBorder(
                         isDropTargeted ? KotoDesignTokens.accentColor : Color.clear,
                         lineWidth: isDropTargeted ? 1.5 : 0
@@ -237,87 +237,63 @@ struct KotoMindComposerView: View {
         .animation(.easeInOut(duration: 0.14), value: showsAutocomplete)
     }
 
-    // MARK: - Session-Level Pin Focus Bar + Linked Task Chips
+    // MARK: - Pinned Context Chips (Only shown when non-empty)
 
-    private var sessionPinFocusStrip: some View {
-        let pinned = model.activeMindPinnedFocus
-        let pinnedURIs = Set(pinned.map(\.uri))
-        let linkedTaskIds = (model.activeMindSession?.linkedTaskIds ?? []).filter { taskId in
+    private var unpinnedLinkedTaskIds: [String] {
+        let pinnedURIs = Set(model.activeMindPinnedFocus.map(\.uri))
+        return (model.activeMindSession?.linkedTaskIds ?? []).filter { taskId in
             !pinnedURIs.contains(KotoURIFormatter.kanban(taskId: taskId))
         }
+    }
+
+    private var hasPinnedOrLinkedContext: Bool {
+        !model.activeMindPinnedFocus.isEmpty || !unpinnedLinkedTaskIds.isEmpty
+    }
+
+    private var pinnedContextStrip: some View {
+        let pinned = model.activeMindPinnedFocus
+        let linkedTaskIds = unpinnedLinkedTaskIds
 
         return HStack(spacing: 6) {
+            Text("已固定上下文")
+                .font(KotoDesignTokens.Typography.rowMeta)
+                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    if pinned.isEmpty && linkedTaskIds.isEmpty {
-                        Text("会话聚焦")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                    } else {
-                        ForEach(pinned, id: \.uri) { item in
-                            let chip = model.resolveReferenceChip(uri: item.uri, label: item.label)
-                            KotoMindReferenceChipButton(
-                                presentation: chip,
-                                isPinnedBadge: true,
-                                isRemovable: model.store.isHubConnected && !model.inFlightMindPinURIs.contains(item.uri),
-                                onTap: {
-                                    model.navigateToContextReference(uri: item.uri)
-                                },
-                                onRemove: {
-                                    model.removeMindSessionPin(uri: item.uri)
-                                }
-                            )
-                        }
+                    ForEach(pinned, id: \.uri) { item in
+                        let chip = model.resolveReferenceChip(uri: item.uri, label: item.label)
+                        KotoMindReferenceChipButton(
+                            presentation: chip,
+                            isPinnedBadge: true,
+                            isRemovable: model.store.isHubConnected && !model.inFlightMindPinURIs.contains(item.uri),
+                            onTap: {
+                                model.navigateToContextReference(uri: item.uri)
+                            },
+                            onRemove: {
+                                model.removeMindSessionPin(uri: item.uri)
+                            }
+                        )
+                    }
 
-                        ForEach(linkedTaskIds, id: \.self) { taskId in
-                            let uri = KotoURIFormatter.kanban(taskId: taskId)
-                            let chip = model.resolveReferenceChip(uri: uri)
-                            KotoMindReferenceChipButton(
-                                presentation: chip,
-                                isPinnedBadge: false,
-                                isRemovable: false,
-                                isPinActionAvailable: model.store.isHubConnected,
-                                onTap: {
-                                    model.navigateToContextReference(uri: uri)
-                                },
-                                onPin: {
-                                    model.addMindSessionPin(uri: uri, label: chip.title)
-                                }
-                            )
-                        }
+                    ForEach(linkedTaskIds, id: \.self) { taskId in
+                        let uri = KotoURIFormatter.kanban(taskId: taskId)
+                        let chip = model.resolveReferenceChip(uri: uri)
+                        KotoMindReferenceChipButton(
+                            presentation: chip,
+                            isPinnedBadge: false,
+                            isRemovable: false,
+                            isPinActionAvailable: model.store.isHubConnected,
+                            onTap: {
+                                model.navigateToContextReference(uri: uri)
+                            },
+                            onPin: {
+                                model.addMindSessionPin(uri: uri, label: chip.title)
+                            }
+                        )
                     }
                 }
                 .padding(.vertical, 1)
-            }
-
-            if model.store.isHubConnected {
-                Button {
-                    pinSearchQuery = ""
-                    isPinPickerPresented.toggle()
-                } label: {
-                    HStack(spacing: 4) {
-                        KotoIcon(.pin, size: 11)
-                        Text("Pin")
-                            .font(.system(size: 11, weight: .medium))
-                    }
-                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(KotoDesignTokens.Colors.surfaceSubtle)
-                    )
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
-                    )
-                }
-                .buttonStyle(.plain)
-                .kotoPointerCursor()
-                .help("固定跨设备项目、会话、任务或设备到当前会话")
-                .popover(isPresented: $isPinPickerPresented, arrowEdge: .top) {
-                    pinContextPickerPopover
-                }
             }
         }
         .padding(.horizontal, 4)
@@ -477,7 +453,7 @@ struct KotoMindComposerView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .kotoPointerCursor()
-                                .help("固定到会话聚焦栏")
+                                .help("固定上下文")
                             }
                         }
                         .padding(.horizontal, 10)
@@ -574,7 +550,7 @@ struct KotoMindComposerView: View {
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                            .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
+                            .strokeBorder(KotoDesignTokens.Colors.borderSecondary, lineWidth: KotoDesignTokens.hairlineWidth)
                     )
                 }
 
@@ -614,44 +590,62 @@ struct KotoMindComposerView: View {
             .kotoPointerCursor(canAttach)
             .help("上传 Hub 附件（单文件 ≤ 10 MiB，单消息最多 5 个）")
 
-            Button {
-                let current = model.currentMindDraftText
-                let suffix = current.isEmpty || current.last?.isWhitespace == true || current.last?.isNewline == true
-                    ? "@"
-                    : " @"
-                let next = current + suffix
-                cursorUTF16Offset = (next as NSString).length
-                model.handleMindDraftChange(next, cursorUTF16Offset: cursorUTF16Offset)
-                focusRequestToken += 1
+            Menu {
+                Button {
+                    let current = model.currentMindDraftText
+                    let suffix = current.isEmpty || current.last?.isWhitespace == true || current.last?.isNewline == true
+                        ? "@"
+                        : " @"
+                    let next = current + suffix
+                    cursorUTF16Offset = (next as NSString).length
+                    model.handleMindDraftChange(next, cursorUTF16Offset: cursorUTF16Offset)
+                    focusRequestToken += 1
+                } label: {
+                    KotoIconLabel("引用跨设备上下文", icon: .link, size: KotoDesignTokens.Icon.Size.xs)
+                }
+
+                Button {
+                    pinSearchQuery = ""
+                    isPinPickerPresented = true
+                } label: {
+                    KotoIconLabel("固定上下文…", icon: .pin, size: KotoDesignTokens.Icon.Size.xs)
+                }
+                .disabled(!model.store.isHubConnected)
             } label: {
                 HStack(spacing: 3) {
                     Text("@")
-                        .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                        .font(KotoDesignTokens.Typography.monoCaption)
                     Text("引用")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(KotoDesignTokens.Typography.caption)
                 }
                 .foregroundStyle(gate.isReadOnly ? KotoDesignTokens.Colors.textTertiary : KotoDesignTokens.Colors.textSecondary)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 4)
             }
-            .buttonStyle(.plain)
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
             .disabled(gate.isReadOnly)
             .kotoPointerCursor(!gate.isReadOnly)
-            .help("引用跨设备上下文")
+            .help("引用或固定跨设备上下文")
+            .popover(isPresented: $isPinPickerPresented, arrowEdge: .top) {
+                pinContextPickerPopover
+            }
 
             if let settings = model.store.mindSettings {
                 Button {
-                    model.selectMindDrawerTab(.overview)
+                    // Batch 4 will route to .assistant tab
+                    model.openSettings()
                 } label: {
                     Text("\(settings.provider) · \(settings.model)")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(KotoDesignTokens.Typography.rowMeta)
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
                 .buttonStyle(.plain)
                 .kotoPointerCursor()
-                .help("在右侧抽屉修改\(model.assistantDisplayName)名称、模型与人格设置")
+                .help("在全局设置中修改\(model.assistantDisplayName)模型与人格设置")
             }
 
             Spacer(minLength: 8)
@@ -821,6 +815,8 @@ private struct KotoMindComposerTextView: NSViewRepresentable {
         scrollView.hasHorizontalScroller = false
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
+        scrollView.clipsToBounds = true
+        scrollView.documentCursor = nil
 
         let initialFrame = NSRect(x: 0, y: 0, width: 420, height: 38)
         let textView = KotoMindComposerNSTextView(frame: initialFrame)
@@ -1006,6 +1002,26 @@ private final class KotoMindComposerScrollView: NSScrollView {
 }
 
 private final class KotoMindComposerNSTextView: NSTextView {
+    override func resetCursorRects() {
+        if KotoFloatingMenuHost.shared.isMenuPresented {
+            discardCursorRects()
+            return
+        }
+        super.resetCursorRects()
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if KotoFloatingMenuHost.shared.isMenuPresented {
+            return
+        }
+        if let scrollView = enclosingScrollView {
+            let pointInScrollView = scrollView.convert(event.locationInWindow, from: nil)
+            guard scrollView.bounds.contains(pointInScrollView) else {
+                return
+            }
+        }
+        super.cursorUpdate(with: event)
+    }
     static let composerFont = NSFont.systemFont(ofSize: 13.5)
     static let composerTypingAttributes: [NSAttributedString.Key: Any] = [
         .font: composerFont,

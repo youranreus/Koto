@@ -10,14 +10,15 @@ import Testing
 
         #expect(opaque.usesTranslucentMaterial == false)
         #expect(opaque.usesLiquidGlass == false)
+        #expect(opaque.borderLineWidth == KotoDesignTokens.hairlineWidth)
         #expect(opaque.borderLineWidth >= standard.borderLineWidth)
-        #expect(opaque.borderLineWidth >= 0.75)
 
         switch role {
         case .floatingHeaderGlass, .floatingComposerGlass, .floatingControlGlass, .floatingOrbGlass:
             #expect(standard.usesLiquidGlass == true)
             #expect(standard.usesTranslucentMaterial == false)
-            #expect(standard.borderLineWidth == KotoDesignTokens.hairlineWidth)
+            #expect(standard.borderLineWidth == 0)
+            #expect(standard.borderOpacity == 0)
         case .infoPopover:
             #expect(standard.usesLiquidGlass == false)
             #expect(standard.usesTranslucentMaterial == true)

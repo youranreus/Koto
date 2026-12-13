@@ -11,6 +11,7 @@ struct KotoSessionCanvasView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: KotoMacWorkbenchModel
+    var showsTopHeader: Bool = true
     @Namespace private var composerNamespace
     @State private var canvasSize: CGSize = .zero
     @State private var bottomInsetHeight: CGFloat = 156
@@ -53,67 +54,13 @@ struct KotoSessionCanvasView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            if model.isProjectInfoPopoverOpen && currentInfoMode == .popover {
-                Color.clear
-                    .contentShape(Rectangle())
-                    .ignoresSafeArea()
-                    .onTapGesture {
-                        model.closeProjectInfoPopover()
-                    }
-            }
-
-            topLeftFloatingHeader
-                .padding(.top, 10)
-                .padding(.leading, 16)
-                .padding(.trailing, 16)
-
-            if model.isProjectInfoPopoverOpen {
-                HStack(alignment: .top) {
-                    Spacer(minLength: 0)
-                    KotoProjectInfoPopoverView(
-                        model: model,
-                        mode: currentInfoMode,
-                        maxHeight: currentInfoMaxHeight
-                    )
-                }
-                .padding(.top, KotoProjectInfoLayoutPolicy.topHeaderClearance)
-                .padding(.trailing, 16)
-                .transition(.opacity)
-            }
-        }
-        .overlay(alignment: .bottom) {
-            if model.selectedSession != nil && scrollFollowState.showsScrollToBottomButton {
-                scrollToBottomFloatingButton
-                    .padding(.bottom, 2)
-                    .transition(.scale(scale: 0.85).combined(with: .opacity))
-            }
-        }
-        .modifier(
-            KotoPopoverEscapeDismissModifier(
-                isActive: model.isProjectInfoPopoverOpen
-                    && currentInfoMode == .popover
-                    && !model.isRenamingTopbarTitle
-                    && !model.isHandoffSheetPresented
-                    && model.pendingSessionDeletion == nil
-                    && model.previewingAttachment == nil,
-                onEscape: {
-                    model.closeProjectInfoPopover()
-                }
-            )
-        )
-        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.store.lastNotice)
-        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.settledUndoToast)
-        .animation(KotoMotion.drawer(reduceMotion: reduceMotion), value: model.isProjectInfoPopoverOpen)
-        .animation(KotoMotion.drawer(reduceMotion: reduceMotion), value: currentInfoMode)
-        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: scrollFollowState.showsScrollToBottomButton)
-        .onChange(of: model.store.connectionState.isConnected) { wasConnected, isConnected in
-            if !wasConnected && isConnected {
-                model.clearAttachmentLoadFailures()
-            }
-            model.syncMachineMetricsSubscription()
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+            // Bottom smooth gradient fade + floating composer dock & notices
             VStack(spacing: KotoDesignTokens.Spacing.sm) {
+                if model.selectedSession != nil && scrollFollowState.showsScrollToBottomButton {
+                    scrollToBottomFloatingButton
+                        .transition(.scale(scale: 0.85).combined(with: .opacity))
+                }
+
                 if let notice = model.store.lastNotice {
                     KotoTransientNoticeToastView(notice: notice) {
                         if model.store.lastNotice == notice {
@@ -139,14 +86,14 @@ struct KotoSessionCanvasView: View {
             }
             .padding(.horizontal, KotoDesignTokens.Spacing.xl)
             .padding(.bottom, model.isShowingConversationCanvas ? KotoDesignTokens.Spacing.md : KotoDesignTokens.Spacing.lg)
-            .padding(.top, model.isShowingConversationCanvas ? KotoDesignTokens.Spacing.md : KotoDesignTokens.Spacing.xs)
-            .background {
-                if model.isShowingConversationCanvas {
+            .padding(.top, model.isShowingConversationCanvas ? 28 : KotoDesignTokens.Spacing.xs)
+            .background(alignment: .bottom) {
+                if model.isShowingConversationCanvas || model.store.lastNotice != nil || model.settledUndoToast != nil {
                     LinearGradient(
                         stops: [
-                            .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0), location: 0.0),
-                            .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.82), location: 0.38),
-                            .init(color: KotoDesignTokens.Colors.canvasBackground, location: 0.72),
+                            .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.0), location: 0.0),
+                            .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.9), location: 0.35),
+                            .init(color: KotoDesignTokens.Colors.canvasBackground, location: 1.0),
                         ],
                         startPoint: .top,
                         endPoint: .bottom
@@ -161,6 +108,79 @@ struct KotoSessionCanvasView: View {
                     bottomInsetHeight = newHeight
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+
+            // Top smooth gradient fade + floating header capsules
+            if showsTopHeader {
+                ZStack(alignment: .top) {
+                    LinearGradient(
+                        stops: [
+                            .init(color: KotoDesignTokens.Colors.canvasBackground, location: 0.0),
+                            .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.92), location: 0.42),
+                            .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.45), location: 0.72),
+                            .init(color: Color.clear, location: 1.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 64)
+                    .allowsHitTesting(false)
+
+                    topLeftFloatingHeader
+                        .padding(.top, 10)
+                        .padding(.bottom, 6)
+                        .padding(.horizontal, 16)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
+
+            if model.isProjectInfoPopoverOpen && currentInfoMode == .popover {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        model.closeProjectInfoPopover()
+                    }
+            }
+
+            if model.isProjectInfoPopoverOpen {
+                HStack(alignment: .top) {
+                    Spacer(minLength: 0)
+                    KotoProjectInfoPopoverView(
+                        model: model,
+                        mode: currentInfoMode,
+                        maxHeight: currentInfoMaxHeight
+                    )
+                }
+                .padding(.top, Self.topbarCapsuleHeight + 16 + KotoDesignTokens.Spacing.xs)
+                .padding(.trailing, 16)
+                .transition(.opacity)
+            }
+        }
+        .modifier(
+            KotoPopoverEscapeDismissModifier(
+                isActive: !model.isMindViewActive
+                    && model.isProjectInfoPopoverOpen
+                    && currentInfoMode == .popover
+                    && !model.isRenamingTopbarTitle
+                    && !model.isHandoffSheetPresented
+                    && model.pendingSessionDeletion == nil
+                    && model.previewingAttachment == nil,
+                onEscape: {
+                    model.closeProjectInfoPopover()
+                }
+            )
+        )
+        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.store.lastNotice)
+        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.settledUndoToast)
+        .animation(KotoMotion.drawer(reduceMotion: reduceMotion), value: model.isProjectInfoPopoverOpen)
+        .animation(KotoMotion.drawer(reduceMotion: reduceMotion), value: currentInfoMode)
+        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: scrollFollowState.showsScrollToBottomButton)
+        .onChange(of: model.store.connectionState.isConnected) { wasConnected, isConnected in
+            if !wasConnected && isConnected {
+                model.clearAttachmentLoadFailures()
+            }
+            model.syncMachineMetricsSubscription()
         }
         .animation(KotoMotion.spring(reduceMotion: reduceMotion), value: model.isShowingConversationCanvas)
         .onGeometryChange(for: CGSize.self) { proxy in
@@ -274,26 +294,17 @@ struct KotoSessionCanvasView: View {
 
     private var unifiedHeaderTitlePill: some View {
         let projectName = model.selectedProject?.name ?? "未选择项目"
-        let projectKey = model.selectedProject?.projectId ?? projectName
         let isRemote = !model.isActiveTargetLocalMachine
         let remoteMachineName = model.activeTargetMachine?.name ?? model.activeTargetMachineId
 
         return HStack(spacing: 8) {
-            if model.selectedProject != nil {
-                KotoProjectMonogram(
-                    projectKey: projectKey,
-                    projectName: projectName,
-                    size: 18
-                )
-            }
-
             if isRemote, let remoteMachineName {
                 HStack(spacing: 4) {
                     Circle()
                         .fill(model.isActiveTargetReadOnly ? KotoDesignTokens.Colors.statusOffline : KotoDesignTokens.Colors.statusOnline)
                         .frame(width: 5.5, height: 5.5)
                     Text(remoteMachineName)
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(KotoDesignTokens.Typography.rowMeta)
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                         .lineLimit(1)
                 }
@@ -314,7 +325,7 @@ struct KotoSessionCanvasView: View {
 
             Text("/")
                 .font(KotoDesignTokens.Typography.headerCapsuleSubtitle)
-                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                .foregroundStyle(KotoDesignTokens.Colors.textQuaternary)
                 .fixedSize()
 
             if let session = model.selectedSession, model.isRenamingTopbarTitle {
@@ -336,6 +347,7 @@ struct KotoSessionCanvasView: View {
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .kotoPointerCursor(model.selectedSession != nil && !model.isActiveTargetReadOnly)
                     .onTapGesture(count: 2) {
                         model.beginTopbarRename()
                     }
@@ -672,12 +684,12 @@ struct KotoSessionCanvasView: View {
                 }
 
                 Color.clear
-                    .frame(height: 12)
+                    .frame(height: bottomInsetHeight + KotoDesignTokens.Spacing.md)
+                    .id("pending-bottom")
             }
             .frame(maxWidth: KotoDesignTokens.ADE.laneMaxWidth, alignment: .leading)
             .padding(.horizontal, KotoDesignTokens.Spacing.xl)
-            .padding(.top, 76)
-            .padding(.bottom, KotoDesignTokens.Spacing.xl)
+            .padding(.top, 64)
             .frame(maxWidth: .infinity)
         }
     }
@@ -733,13 +745,12 @@ struct KotoSessionCanvasView: View {
                     }
 
                     Color.clear
-                        .frame(height: 12)
+                        .frame(height: bottomInsetHeight + KotoDesignTokens.Spacing.md)
                         .id("session-bottom")
                 }
                 .frame(maxWidth: KotoDesignTokens.ADE.laneMaxWidth, alignment: .leading)
                 .padding(.horizontal, KotoDesignTokens.Spacing.xl)
-                .padding(.top, 76)
-                .padding(.bottom, KotoDesignTokens.Spacing.xl)
+                .padding(.top, 64)
                 .frame(maxWidth: .infinity)
             }
             .onScrollPhaseChange { _, newPhase in
@@ -1114,7 +1125,7 @@ struct KotoSessionCanvasView: View {
     }
 }
 
-private struct KotoTopRightControlButton: View {
+struct KotoTopRightControlButton: View {
     let icon: KotoIconName
     let isActive: Bool
     let isDisabled: Bool
@@ -1131,7 +1142,7 @@ private struct KotoTopRightControlButton: View {
         if isActive {
             return KotoDesignTokens.accentColor
         }
-        return isHovered ? KotoDesignTokens.Colors.textPrimary : KotoDesignTokens.Colors.textSecondary
+        return isHovered ? KotoDesignTokens.Colors.iconPrimary : KotoDesignTokens.Colors.iconSecondary
     }
 
     private var backgroundColor: Color {
@@ -1141,36 +1152,52 @@ private struct KotoTopRightControlButton: View {
         if isActive {
             return KotoDesignTokens.accentColor.opacity(isHovered ? 0.20 : 0.14)
         }
-        return isHovered ? Color.primary.opacity(0.09) : .clear
+        return isHovered ? KotoDesignTokens.Colors.fillSecondary : .clear
     }
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                KotoIcon(icon, size: KotoDesignTokens.Icon.Size.sm)
-                if let badgeCount {
-                    Text("\(badgeCount)")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(KotoDesignTokens.accentColor)
+        Group {
+            if !isActive && badgeCount == nil {
+                KotoIconButton(
+                    icon,
+                    size: .lg,
+                    variant: .ghost,
+                    shape: .circle,
+                    iconSize: KotoDesignTokens.Icon.Size.base,
+                    accessibilityLabel: helpText,
+                    action: action
+                )
+                .disabled(isDisabled)
+            } else {
+                Button(action: action) {
+                    HStack(spacing: 4) {
+                        KotoIcon(icon, size: KotoDesignTokens.Icon.Size.base)
+                        if let badgeCount {
+                            Text("\(badgeCount)")
+                                .font(KotoDesignTokens.Typography.monoCaption)
+                                .monospacedDigit()
+                                .foregroundStyle(KotoDesignTokens.accentColor)
+                        }
+                    }
+                    .foregroundStyle(foregroundColor)
+                    .frame(minWidth: KotoIconButtonSize.lg.dimension, minHeight: KotoIconButtonSize.lg.dimension)
+                    .padding(.horizontal, badgeCount == nil ? 0 : 8)
+                    .background(
+                        Capsule()
+                            .fill(backgroundColor)
+                    )
+                    .contentShape(Capsule())
                 }
-            }
-            .foregroundStyle(foregroundColor)
-            .frame(minWidth: 34, minHeight: 30)
-            .padding(.horizontal, badgeCount == nil ? 0 : 8)
-            .background(
-                Capsule()
-                    .fill(backgroundColor)
-            )
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .disabled(isDisabled)
-        .onHover { hovering in
-            withAnimation(.easeInOut(duration: 0.12)) {
-                isHovered = hovering
+                .buttonStyle(.plain)
+                .disabled(isDisabled)
+                .onHover { hovering in
+                    withAnimation(.easeInOut(duration: 0.12)) {
+                        isHovered = hovering
+                    }
+                }
+                .kotoPointerCursor(!isDisabled)
             }
         }
-        .kotoPointerCursor(!isDisabled)
         .help(helpText)
     }
 }
@@ -1577,7 +1604,11 @@ private struct KotoPopoverEscapeDismissModifier: ViewModifier {
             monitorToken = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                 guard event.keyCode == Self.escapeKeyCode else { return event }
                 MainActor.assumeIsolated {
-                    handler()
+                    if KotoFloatingMenuHost.shared.isMenuPresented {
+                        KotoFloatingMenuHost.shared.dismissActive()
+                    } else {
+                        handler()
+                    }
                 }
                 return nil
             }

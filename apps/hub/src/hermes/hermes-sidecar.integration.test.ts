@@ -845,12 +845,17 @@ describe("Managed Hermes Sidecar, Mind Session & Primary Task Board integration 
     expect(mindDetail.pinnedFocus?.some((p) => p.uri === `koto://kanban/${taskId}`)).toBe(true);
     const userMsgs = mindDetail.messages.filter((m) => m.role === "user");
     expect(userMsgs).toHaveLength(1);
-    expect(userMsgs[0]?.text).toContain("Summarize the WAL spike root cause");
-    expect(userMsgs[0]?.text).toContain("[Koto Focused Context References]");
-    expect(userMsgs[0]?.text).toContain(`koto://kanban/${taskId}`);
-    expect((userMsgs[0]?.text.match(new RegExp(`koto://kanban/${taskId}`, "g")) ?? []).length).toBe(
-      1,
-    );
+    expect(userMsgs[0]?.text).toBe("Summarize the WAL spike root cause");
+    expect(userMsgs[0]?.text).not.toContain("[Koto Focused Context References]");
+
+    const assistantMsgs = mindDetail.messages.filter((m) => m.role === "assistant");
+    expect(assistantMsgs).toHaveLength(1);
+    expect(assistantMsgs[0]?.text).toContain("Summarize the WAL spike root cause");
+    expect(assistantMsgs[0]?.text).toContain("[Koto Focused Context References]");
+    expect(assistantMsgs[0]?.text).toContain(`koto://kanban/${taskId}`);
+    expect(
+      (assistantMsgs[0]?.text.match(new RegExp(`koto://kanban/${taskId}`, "g")) ?? []).length,
+    ).toBe(1);
 
     // Verify bidirectional link persists on kanban.task.get
     const taskDetail = (await client.mux.request("kanban.task.get", {
@@ -867,17 +872,35 @@ describe("Managed Hermes Sidecar, Mind Session & Primary Task Board integration 
     expect(linked2.created).toBe(false);
     expect(linked2.session.sessionId).toBe(linked1.session.sessionId);
 
+    // Wait for follow-up turn to settle so assistant echo is persisted in history
+    await waitFor(
+      () =>
+        hubEvents.filter(
+          (e) =>
+            e.event === "mind.turn.completed" && e.payload.sessionId === linked1.session.sessionId,
+        ).length >= 2,
+      4_000,
+      "second mind.turn.completed after open_mind_session follow-up prompt",
+    );
+
     const mindDetailAfterExisting = (await client.mux.request("mind.session.get", {
       sessionId: linked1.session.sessionId,
     })) as unknown as MindSessionGetResult;
     const followUpUserMsg = mindDetailAfterExisting.messages.find(
       (m) => m.role === "user" && m.text.includes("Follow up on checkpoint timing"),
     );
-    expect(followUpUserMsg?.text).toContain(`koto://kanban/${taskId}`);
-    expect(followUpUserMsg?.text).toContain("[Koto Focused Context References]");
+    expect(followUpUserMsg?.text).toBe("Follow up on checkpoint timing");
+    expect(followUpUserMsg?.text).not.toContain("[Koto Focused Context References]");
     expect(followUpUserMsg?.text).not.toContain("[Koto Kanban Task Reference]");
+
+    const followUpAssistantMsg = mindDetailAfterExisting.messages.find(
+      (m) => m.role === "assistant" && m.text.includes("Follow up on checkpoint timing"),
+    );
+    expect(followUpAssistantMsg?.text).toContain(`koto://kanban/${taskId}`);
+    expect(followUpAssistantMsg?.text).toContain("[Koto Focused Context References]");
+    expect(followUpAssistantMsg?.text).not.toContain("[Koto Kanban Task Reference]");
     expect(
-      (followUpUserMsg?.text.match(new RegExp(`koto://kanban/${taskId}`, "g")) ?? []).length,
+      (followUpAssistantMsg?.text.match(new RegExp(`koto://kanban/${taskId}`, "g")) ?? []).length,
     ).toBe(1);
 
     // 4. Delete Task & confirm kanban.task.deleted broadcast + link cleanup

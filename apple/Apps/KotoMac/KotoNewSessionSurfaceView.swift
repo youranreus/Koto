@@ -23,7 +23,7 @@ struct KotoNewSessionSurfaceView: View {
                 KotoFloatingComposerView(
                     model: model,
                     showsContextStrip: true,
-                    autoFocusOnAppear: true
+                    autoFocusOnAppear: !model.isMindViewActive
                 )
                 .matchedGeometryEffect(id: "ade-composer-card", in: composerNamespace)
             }

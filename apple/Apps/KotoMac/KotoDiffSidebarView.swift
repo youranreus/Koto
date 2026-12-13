@@ -10,56 +10,65 @@ struct KotoDiffSidebarView: View {
     @Bindable var model: KotoMacWorkbenchModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.md) {
-            headerControls
+        VStack(alignment: .leading, spacing: 0) {
+            headerTitleBar
 
-            if let errorMessage = model.diffErrorMessage {
-                errorBanner(errorMessage)
-            }
+            VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.md) {
+                headerControls
 
-            if let summary = model.activeDiffSummary {
-                if !summary.isGitRepository {
-                    emptyState(
-                        icon: .folderSearch,
-                        title: "非 Git 工作区",
-                        subtitle: "当前会话绑定的目录尚未初始化为 Git 仓库。"
-                    )
-                } else if summary.files.isEmpty {
-                    emptyState(
-                        icon: .circleCheck,
-                        title: "工作区干净",
-                        subtitle: summary.branch.map { "分支 \($0) 当前没有未提交改动。" } ?? "当前没有未提交改动。"
-                    )
-                } else {
-                    fileListStrip(summary: summary)
+                if let errorMessage = model.diffErrorMessage {
+                    errorBanner(errorMessage)
+                }
 
-                    if let selection = model.activeLineSelection {
-                        lineSelectionBanner(selection)
+                if let summary = model.activeDiffSummary {
+                    if !summary.isGitRepository {
+                        emptyState(
+                            icon: .folderSearch,
+                            title: "非 Git 工作区",
+                            subtitle: "当前会话绑定的目录尚未初始化为 Git 仓库。"
+                        )
+                    } else if summary.files.isEmpty {
+                        emptyState(
+                            icon: .circleCheck,
+                            title: "工作区干净",
+                            subtitle: summary.branch.map { "分支 \($0) 当前没有未提交改动。" } ?? "当前没有未提交改动。"
+                        )
+                    } else {
+                        fileListStrip(summary: summary)
+
+                        if let selection = model.activeLineSelection {
+                            lineSelectionBanner(selection)
+                        }
+
+                        diffWebContent
                     }
-
-                    diffWebContent
+                } else if let indexed = model.activeRemoteIndexedDiffSummary {
+                    offlineCompactDiffSummaryView(indexed)
+                } else if model.isLoadingDiffSummary {
+                    VStack {
+                        Spacer()
+                        ProgressView("正在读取工作区变更…")
+                            .controlSize(.small)
+                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    emptyState(
+                        icon: .fileSearch,
+                        title: "变更审阅",
+                        subtitle: model.isActiveTargetReadOnly ? "所属设备离线，暂不可读取实时 Git 变更。" : "点击刷新以加载当前工作区变更。"
+                    )
                 }
-            } else if let indexed = model.activeRemoteIndexedDiffSummary {
-                offlineCompactDiffSummaryView(indexed)
-            } else if model.isLoadingDiffSummary {
-                VStack {
-                    Spacer()
-                    ProgressView("正在读取工作区变更…")
-                        .controlSize(.small)
-                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                    Spacer()
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                emptyState(
-                    icon: .fileSearch,
-                    title: "变更审阅",
-                    subtitle: model.isActiveTargetReadOnly ? "所属设备离线，暂不可读取实时 Git 变更。" : "点击刷新以加载当前工作区变更。"
-                )
             }
+            .padding(KotoDesignTokens.Spacing.md)
         }
-        .padding(KotoDesignTokens.Spacing.md)
         .background(KotoDesignTokens.Colors.sidebarBackground)
+        .overlay(alignment: .leading) {
+            Rectangle()
+                .fill(KotoDesignTokens.Colors.borderQuaternary)
+                .frame(width: KotoDesignTokens.hairlineWidth)
+        }
         .onChange(of: model.activeSessionDetail?.latestDiff?.diffHash) { _, _ in
             guard model.isDiffSidebarOpen else { return }
             Task {
@@ -88,145 +97,133 @@ struct KotoDiffSidebarView: View {
 
     // MARK: - Top Controls
 
-    private var headerControls: some View {
-        VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
-            HStack(spacing: KotoDesignTokens.Spacing.sm) {
-                Text("变更审阅")
-                    .font(KotoDesignTokens.Typography.headerCapsuleTitle)
-                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+    private var headerTitleBar: some View {
+        HStack(spacing: KotoDesignTokens.Spacing.sm) {
+            Text("变更审阅")
+                .font(KotoDesignTokens.Typography.headerCapsuleTitle)
+                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
 
-                if let summary = model.activeDiffSummary, summary.isGitRepository {
-                    HStack(spacing: 4) {
-                        Text("+\(summary.totalAdditions)")
-                            .foregroundStyle(KotoDesignTokens.Colors.statusOnline)
-                        Text("-\(summary.totalDeletions)")
-                            .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
-                    }
-                    .font(KotoDesignTokens.Typography.monoCaption)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(
-                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
-                            .fill(KotoDesignTokens.Colors.surfaceSubtle)
-                    )
+            if let summary = model.activeDiffSummary, summary.isGitRepository {
+                HStack(spacing: 4) {
+                    Text("+\(summary.totalAdditions)")
+                        .foregroundStyle(KotoDesignTokens.Colors.statusOnline)
+                    Text("-\(summary.totalDeletions)")
+                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
                 }
-
-                Spacer(minLength: 0)
-
-                Button {
-                    Task {
-                        await model.refreshDiffSummary()
-                    }
-                } label: {
-                    KotoIcon(.rotateCw, size: KotoDesignTokens.Icon.Size.xs)
-                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                        .frame(width: 26, height: 26)
-                        .background(
-                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
-                                .fill(KotoDesignTokens.Colors.surfaceSubtle)
-                        )
-                }
-                .buttonStyle(.plain)
-                .disabled(model.isActiveTargetReadOnly || model.isLoadingDiffSummary)
-                .kotoPointerCursor(!(model.isActiveTargetReadOnly || model.isLoadingDiffSummary))
-                .help("刷新工作区变更")
-
-                Button {
-                    model.toggleDiffSidebar()
-                } label: {
-                    KotoIcon(.x, size: KotoDesignTokens.Icon.Size.xs)
-                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                        .frame(width: 26, height: 26)
-                        .background(
-                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
-                                .fill(KotoDesignTokens.Colors.surfaceSubtle)
-                        )
-                }
-                .buttonStyle(.plain)
-                .kotoPointerCursor()
-                .help("关闭变更审阅")
-            }
-
-            HStack(spacing: KotoDesignTokens.Spacing.sm) {
-                scopeToggleGroup
-                Spacer(minLength: 0)
-                viewModeToggleGroup
-            }
-        }
-    }
-
-    private var scopeToggleGroup: some View {
-        HStack(spacing: 3) {
-            scopeChip(title: "全部", scope: .all)
-            scopeChip(title: "未暂存", scope: .unstaged)
-            scopeChip(title: "已暂存", scope: .staged)
-        }
-        .padding(3)
-        .background(
-            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                .fill(KotoDesignTokens.Colors.surfaceSubtle)
-        )
-    }
-
-    private func scopeChip(title: String, scope: KotoGitFileScope) -> some View {
-        let isSelected = model.diffScope == scope
-        return Button {
-            model.setDiffScope(scope)
-        } label: {
-            Text(title)
-                .font(KotoDesignTokens.Typography.caption)
-                .foregroundStyle(
-                    isSelected
-                        ? KotoDesignTokens.Colors.textPrimary
-                        : KotoDesignTokens.Colors.textSecondary
-                )
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
+                .font(KotoDesignTokens.Typography.monoCaption)
+                .monospacedDigit()
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
                 .background(
-                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
-                        .fill(isSelected ? KotoDesignTokens.Colors.canvasBackground : Color.clear)
+                    Capsule()
+                        .fill(KotoDesignTokens.Colors.surfaceSubtle)
                 )
-        }
-        .buttonStyle(.plain)
-        .kotoPointerCursor()
-    }
-
-    private var viewModeToggleGroup: some View {
-        HStack(spacing: 3) {
-            viewModeChip(title: "双栏", icon: .columns2, mode: .split)
-            viewModeChip(title: "单栏", icon: .rows, mode: .unified)
-        }
-        .padding(3)
-        .background(
-            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                .fill(KotoDesignTokens.Colors.surfaceSubtle)
-        )
-    }
-
-    private func viewModeChip(title: String, icon: KotoIconName, mode: KotoDiffViewMode) -> some View {
-        let isSelected = model.diffViewMode == mode
-        return Button {
-            model.setDiffViewMode(mode)
-        } label: {
-            HStack(spacing: 4) {
-                KotoIcon(icon, size: 11)
-                Text(title)
-                    .font(KotoDesignTokens.Typography.caption)
             }
-            .foregroundStyle(
-                isSelected
-                    ? KotoDesignTokens.Colors.textPrimary
-                    : KotoDesignTokens.Colors.textSecondary
+
+            Spacer(minLength: 0)
+
+            KotoIconButton(
+                .rotateCw,
+                size: .md,
+                variant: .ghost,
+                shape: .circle,
+                isLoading: model.isLoadingDiffSummary,
+                accessibilityLabel: "刷新工作区变更"
+            ) {
+                Task {
+                    await model.refreshDiffSummary()
+                }
+            }
+            .disabled(model.isActiveTargetReadOnly || model.isLoadingDiffSummary)
+            .help("刷新工作区变更")
+
+            KotoIconButton(
+                .x,
+                size: .md,
+                variant: .ghost,
+                shape: .circle,
+                accessibilityLabel: "关闭变更审阅"
+            ) {
+                model.toggleDiffSidebar()
+            }
+            .help("关闭变更审阅")
+        }
+        .padding(.horizontal, KotoDesignTokens.Spacing.md)
+        .frame(height: 54)
+    }
+
+    private enum DiffScopeSegment: Hashable {
+        case all
+        case unstaged
+        case staged
+
+        init(_ scope: KotoGitFileScope) {
+            switch scope {
+            case .all: self = .all
+            case .unstaged: self = .unstaged
+            case .staged: self = .staged
+            case .unknown: self = .all
+            }
+        }
+
+        var scope: KotoGitFileScope {
+            switch self {
+            case .all: return .all
+            case .unstaged: return .unstaged
+            case .staged: return .staged
+            }
+        }
+    }
+
+    private enum DiffViewModeSegment: Hashable {
+        case split
+        case unified
+
+        init(_ mode: KotoDiffViewMode) {
+            switch mode {
+            case .split: self = .split
+            case .unified: self = .unified
+            case .unknown: self = .split
+            }
+        }
+
+        var mode: KotoDiffViewMode {
+            switch self {
+            case .split: return .split
+            case .unified: return .unified
+            }
+        }
+    }
+
+    private var headerControls: some View {
+        HStack(spacing: KotoDesignTokens.Spacing.sm) {
+            KotoSegmentedControl(
+                selection: Binding(
+                    get: { DiffScopeSegment(model.diffScope) },
+                    set: { model.setDiffScope($0.scope) }
+                ),
+                options: [
+                    KotoSegmentedOption(value: DiffScopeSegment.all, label: "全部"),
+                    KotoSegmentedOption(value: DiffScopeSegment.unstaged, label: "未暂存"),
+                    KotoSegmentedOption(value: DiffScopeSegment.staged, label: "已暂存"),
+                ],
+                size: .sm
             )
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(
-                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
-                    .fill(isSelected ? KotoDesignTokens.Colors.canvasBackground : Color.clear)
+
+            Spacer(minLength: 0)
+
+            KotoSegmentedControl(
+                selection: Binding(
+                    get: { DiffViewModeSegment(model.diffViewMode) },
+                    set: { model.setDiffViewMode($0.mode) }
+                ),
+                options: [
+                    KotoSegmentedOption(value: DiffViewModeSegment.split, label: "双栏", icon: .columns2),
+                    KotoSegmentedOption(value: DiffViewModeSegment.unified, label: "单栏", icon: .rows),
+                ],
+                size: .sm
             )
         }
-        .buttonStyle(.plain)
-        .kotoPointerCursor()
     }
 
     // MARK: - Changed Files List with File-Level Stage / Unstage / Discard
@@ -403,21 +400,10 @@ struct KotoDiffSidebarView: View {
 
             Spacer(minLength: 0)
 
-            Button {
+            Button("引用追问") {
                 model.injectLineSelectionIntoComposer(selection)
-            } label: {
-                Text("引用追问")
-                    .font(KotoDesignTokens.Typography.caption)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(
-                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                            .fill(KotoDesignTokens.accentColor)
-                    )
             }
-            .buttonStyle(.plain)
-            .kotoPointerCursor()
+            .buttonStyle(KotoCapsuleButtonStyle(variant: .accent, size: .sm))
             .help("将选中代码行引用注入底部输入框")
 
             Button {
@@ -501,7 +487,10 @@ struct KotoDiffSidebarView: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                    .strokeBorder(KotoDesignTokens.Colors.statusAttention.opacity(0.28), lineWidth: 0.5)
+                    .strokeBorder(
+                        KotoDesignTokens.Colors.statusAttention.opacity(0.28),
+                        lineWidth: KotoDesignTokens.hairlineWidth
+                    )
             )
 
             if record.files.isEmpty {
@@ -538,7 +527,10 @@ struct KotoDiffSidebarView: View {
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                                    .strokeBorder(KotoDesignTokens.Colors.borderSubtle.opacity(0.6), lineWidth: 0.5)
+                                    .strokeBorder(
+                                        KotoDesignTokens.Colors.borderSecondary,
+                                        lineWidth: KotoDesignTokens.hairlineWidth
+                                    )
                             )
                         }
                     }

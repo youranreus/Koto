@@ -762,6 +762,7 @@ public struct KotoCapsuleButtonStyle: ButtonStyle {
             )
             .scaleEffect(configuration.isPressed && isEnabled ? 0.98 : 1.0)
             .opacity(isEnabled ? 1.0 : 0.45)
+            .kotoPointerCursor(isEnabled)
             .animation(.easeOut(duration: 0.12), value: isHovered)
             .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
             .onHover { hovering in

@@ -322,7 +322,7 @@ struct KotoOnboardingView: View {
                 Toggle("", isOn: isToggleEnabled)
                     .labelsHidden()
                     .toggleStyle(.switch)
-                    .controlSize(.small)
+                    .controlSize(.regular)
                     .disabled(model.store.isLocalMachineReadOnly || isUpdating)
             }
             .padding(.horizontal, 13)
