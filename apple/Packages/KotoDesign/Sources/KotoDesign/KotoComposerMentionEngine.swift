@@ -128,7 +128,10 @@ public enum KotoComposerMentionEngine: Sendable {
         "，。！？；：、（）【】《》「」『』“”‘’〈〉〔〕—…·"
     )
 
-    /// Characters that are valid preceding boundaries for `@` and `$` (excludes `/` so `//` or `a/b` stay excluded).
+    /// Characters that are valid preceding boundaries for `@`, `$`, and `/` triggers.
+    /// Allows whitespace, newlines, punctuation, and non-ASCII characters (e.g. CJK ideographs in
+    /// `请看@foo`, `用$review`, `执行/skill:tdd`) while blocking ASCII identifier/email/path characters
+    /// (`dev@example.com`, `foo$bar`, `a/b`).
     public static func isAllowedTriggerBoundary(_ character: Character, for kind: KotoComposerTriggerKind) -> Bool {
         if character.isWhitespace || character.isNewline {
             return true
@@ -139,7 +142,10 @@ public enum KotoComposerMentionEngine: Sendable {
         if character == "/" {
             return false
         }
-        return allowedPrecedingPunctuation.contains(character)
+        if allowedPrecedingPunctuation.contains(character) {
+            return true
+        }
+        return !character.isASCII
     }
 
     /// Detects an active `@`, `$`, or `/` trigger immediately preceding `cursorUTF16Offset` (or end of `text`).
@@ -197,6 +203,30 @@ public enum KotoComposerMentionEngine: Sendable {
                         // `/` containing a second `/` or `\` (e.g. `/usr/local/bin`, `/a/b`) must NOT trigger.
                         if query.contains("/") || query.contains("\\") {
                             return nil
+                        }
+                        // If `/` sits inside an `@path` query with a CJK folder (e.g. `请看@目录/App.swift`),
+                        // keep scanning backward so `@目录/App.swift` is matched as `.file`.
+                        var lookback = prev
+                        var hasFileTriggerEarlierInToken = false
+                        while lookback > prefix.startIndex {
+                            let earlier = prefix.index(before: lookback)
+                            let earlierChar = prefix[earlier]
+                            if earlierChar.isWhitespace || earlierChar.isNewline {
+                                break
+                            }
+                            if earlierChar == "@" {
+                                let atBoundary = earlier == prefix.startIndex
+                                    || isAllowedTriggerBoundary(prefix[prefix.index(before: earlier)], for: .file)
+                                if atBoundary {
+                                    hasFileTriggerEarlierInToken = true
+                                    break
+                                }
+                            }
+                            lookback = earlier
+                        }
+                        if hasFileTriggerEarlierInToken {
+                            scanIndex = prev
+                            continue
                         }
                     case .file:
                         break

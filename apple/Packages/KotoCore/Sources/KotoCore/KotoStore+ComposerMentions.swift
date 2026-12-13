@@ -185,7 +185,7 @@ extension KotoStore {
         let normalizedCwd = Self.normalizeComposerCwd(cwd)
         guard !normalizedCwd.isEmpty else { return [] }
 
-        let clampedLimit = max(1, limit)
+        let clampedLimit = max(1, min(limit, 200))
         do {
             let result: KotoProjectFilesSearchResult = try await sendRoutedMachineRequest(
                 targetMachineId: machineId,
@@ -261,7 +261,7 @@ extension KotoStore {
             return data
         }
 
-        let clampedDimension = max(16, min(maxDimension, 512))
+        let clampedDimension = max(16, min(maxDimension, 256))
         do {
             let result: KotoProjectImageThumbnailResult = try await sendRoutedMachineRequest(
                 targetMachineId: machineId,

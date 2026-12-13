@@ -308,7 +308,7 @@ struct KotoFloatingComposerView: View {
 
         switch trigger.kind {
         case .file:
-            queryWorkspaceFiles(for: trigger)
+            queryProjectFiles(for: trigger)
         case .skill, .slash:
             fileSearchTask?.cancel()
             fileSearchTask = nil
@@ -332,7 +332,7 @@ struct KotoFloatingComposerView: View {
         }
     }
 
-    private func queryWorkspaceFiles(for trigger: KotoComposerActiveTrigger) {
+    private func queryProjectFiles(for trigger: KotoComposerActiveTrigger) {
         fileSearchTask?.cancel()
         guard let cwd = activeProjectCwd, !cwd.isEmpty else {
             pickerState.update(trigger: trigger, items: [], isLoading: false)
@@ -1975,14 +1975,30 @@ private struct KotoComposerTextView: NSViewRepresentable {
             preferredPlainCaretOffset: Int,
             deferSkillAtCaret: Bool
         ) {
+            let segments = KotoInlineChipDocument.resolvedSegments(
+                from: plainText,
+                availableSkillNames: parent.availableSkillNames,
+                deferSkillTokenTouchingCaretUTF16Offset: deferSkillAtCaret ? preferredPlainCaretOffset : nil,
+                preservingMaterializedChipsIn: textView?.textStorage
+            )
+            projectSegments(
+                segments,
+                plainText: plainText,
+                preferredPlainCaretOffset: preferredPlainCaretOffset
+            )
+        }
+
+        private func projectSegments(
+            _ segments: [KotoComposerInlineSegment],
+            plainText: String,
+            preferredPlainCaretOffset: Int
+        ) {
             guard let textView, let storage = textView.textStorage else { return }
             isApplyingProgrammaticUpdate = true
             defer { isApplyingProgrammaticUpdate = false }
 
             let attributed = KotoInlineChipDocument.attributedString(
-                from: plainText,
-                availableSkillNames: parent.availableSkillNames,
-                deferSkillTokenTouchingCaretUTF16Offset: deferSkillAtCaret ? preferredPlainCaretOffset : nil,
+                from: segments,
                 style: .standard,
                 metrics: .composer,
                 textFont: KotoComposerNSTextView.composerFont,
@@ -2012,14 +2028,15 @@ private struct KotoComposerTextView: NSViewRepresentable {
             let desired = KotoInlineChipDocument.resolvedSegments(
                 from: plainText,
                 availableSkillNames: parent.availableSkillNames,
-                deferSkillTokenTouchingCaretUTF16Offset: deferSkillAtCaret ? plainCaretOffset : nil
+                deferSkillTokenTouchingCaretUTF16Offset: deferSkillAtCaret ? plainCaretOffset : nil,
+                preservingMaterializedChipsIn: storage
             )
             let current = KotoInlineChipDocument.currentSegments(in: storage)
             guard desired != current else { return }
-            projectPlainText(
-                plainText,
-                preferredPlainCaretOffset: plainCaretOffset,
-                deferSkillAtCaret: deferSkillAtCaret
+            projectSegments(
+                desired,
+                plainText: plainText,
+                preferredPlainCaretOffset: plainCaretOffset
             )
         }
 
@@ -2199,22 +2216,27 @@ private final class KotoComposerNSTextView: NSTextView {
         guard let storage = textStorage else {
             return super.writeSelection(to: pboard, types: types)
         }
-        let markdown = KotoInlineChipDocument.plainText(forSelectedRanges: selectedRanges, in: storage)
-        guard !markdown.isEmpty else { return false }
-        pboard.clearContents()
-        return pboard.setString(markdown, forType: .string)
+        return KotoInlineChipDocument.writeSelection(
+            selectedRanges: selectedRanges,
+            in: storage,
+            to: pboard
+        )
     }
 
     override func writeSelection(
         to pboard: NSPasteboard,
         type: NSPasteboard.PasteboardType
     ) -> Bool {
-        guard type == .string, let storage = textStorage else {
+        guard let storage = textStorage,
+              let handled = KotoInlineChipDocument.writeSelection(
+                  selectedRanges: selectedRanges,
+                  in: storage,
+                  to: pboard,
+                  type: type
+              ) else {
             return super.writeSelection(to: pboard, type: type)
         }
-        let markdown = KotoInlineChipDocument.plainText(forSelectedRanges: selectedRanges, in: storage)
-        guard !markdown.isEmpty else { return false }
-        return pboard.setString(markdown, forType: .string)
+        return handled
     }
 
     override func resetCursorRects() {

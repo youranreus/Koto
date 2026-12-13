@@ -220,6 +220,15 @@ export {
   resolveMachinePaths,
 } from "./paths.ts";
 export {
+  DEFAULT_MAX_INDEXED_FILES,
+  DEFAULT_MAX_THUMBNAIL_RAW_BYTES,
+  DEFAULT_PROJECT_FILE_CACHE_TTL_MS,
+  DEFAULT_PROJECT_FILE_SEARCH_LIMIT,
+  MAX_PROJECT_FILE_SEARCH_LIMIT,
+  ProjectFileManager,
+  type ProjectFileManagerOptions,
+} from "./project-files.ts";
+export {
   DEFAULT_PROJECT_READ_GIT_TIMEOUT_MS,
   ProjectReadManager,
   type ProjectReadManagerOptions,
@@ -293,15 +302,6 @@ export {
   type UpdateCodingSessionPatch,
   type UpdateTurnPatch,
 } from "./store.ts";
-export {
-  DEFAULT_MAX_INDEXED_FILES,
-  DEFAULT_MAX_THUMBNAIL_RAW_BYTES,
-  DEFAULT_WORKSPACE_FILE_CACHE_TTL_MS,
-  DEFAULT_WORKSPACE_FILE_SEARCH_LIMIT,
-  MAX_WORKSPACE_FILE_SEARCH_LIMIT,
-  WorkspaceFileManager,
-  type WorkspaceFileManagerOptions,
-} from "./workspace-files.ts";
 export {
   DEFAULT_GIT_COMMAND_TIMEOUT_MS,
   DEFAULT_WORKTREE_SETUP_TIMEOUT_MS,

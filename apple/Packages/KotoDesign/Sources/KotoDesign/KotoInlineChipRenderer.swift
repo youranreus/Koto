@@ -281,7 +281,7 @@ public enum KotoInlineChipRenderer {
             }
         case .skill:
             let template = KotoIconImage.nsImage(.cube, size: metrics.iconSize, scale: scale)
-            let tinted = tintTemplate(template, color: palette.text, size: metrics.iconSize)
+            let tinted = KotoFileTypeIconRenderer.tintTemplateImage(template, color: palette.text, size: metrics.iconSize)
             tinted.draw(in: iconRect)
         case .text:
             break
@@ -326,18 +326,6 @@ public enum KotoInlineChipRenderer {
         } else {
             thumbnail.draw(in: rect)
         }
-    }
-
-    private static func tintTemplate(_ template: NSImage, color: NSColor, size: CGFloat) -> NSImage {
-        let image = NSImage(size: NSSize(width: size, height: size))
-        image.lockFocus()
-        defer { image.unlockFocus() }
-        let rect = NSRect(x: 0, y: 0, width: size, height: size)
-        template.draw(in: rect)
-        color.set()
-        rect.fill(using: .sourceAtop)
-        image.isTemplate = false
-        return image
     }
 
     private static func resolveNSColors(

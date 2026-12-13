@@ -100,6 +100,27 @@ struct KotoComposerMentionsTests {
         let slashTrigger = KotoComposerMentionEngine.detectActiveTrigger(in: "运行 /skill:code-rev")
         #expect(slashTrigger?.kind == .slash)
         #expect(slashTrigger?.query == "skill:code-rev")
+
+        // Mid-Chinese-sentence triggers without intervening whitespace or punctuation (User Story 13)
+        let cjkFile = KotoComposerMentionEngine.detectActiveTrigger(in: "请看@foo")
+        #expect(cjkFile?.kind == .file)
+        #expect(cjkFile?.query == "foo")
+        #expect(cjkFile?.replaceUTF16Range == NSRange(location: 2, length: 4))
+
+        let cjkSkill = KotoComposerMentionEngine.detectActiveTrigger(in: "用$review")
+        #expect(cjkSkill?.kind == .skill)
+        #expect(cjkSkill?.query == "review")
+        #expect(cjkSkill?.replaceUTF16Range == NSRange(location: 1, length: 7))
+
+        let cjkSlash = KotoComposerMentionEngine.detectActiveTrigger(in: "执行/skill:tdd")
+        #expect(cjkSlash?.kind == .slash)
+        #expect(cjkSlash?.query == "skill:tdd")
+        #expect(cjkSlash?.replaceUTF16Range == NSRange(location: 2, length: 10))
+
+        // `@` path containing a CJK directory before `/` stays a `.file` trigger
+        let cjkFolderFile = KotoComposerMentionEngine.detectActiveTrigger(in: "请看@目录/App.swift")
+        #expect(cjkFolderFile?.kind == .file)
+        #expect(cjkFolderFile?.query == "目录/App.swift")
     }
 
     @Test func triggerDetectionExcludesCurrencyPathsEmailsAndIMEComposing() {
@@ -118,6 +139,7 @@ struct KotoComposerMentionsTests {
         // Mid-word symbols
         #expect(KotoComposerMentionEngine.detectActiveTrigger(in: "dev@example.com") == nil)
         #expect(KotoComposerMentionEngine.detectActiveTrigger(in: "foo$bar") == nil)
+        #expect(KotoComposerMentionEngine.detectActiveTrigger(in: "a/b") == nil)
         #expect(KotoComposerMentionEngine.detectActiveTrigger(in: "http://example.com") == nil)
 
         // IME composing state must never trigger
@@ -219,6 +241,49 @@ struct KotoComposerMentionsTests {
         #expect(segments.toPlainText() == prompt)
     }
 
+    @Test func inlineParserSupportsSpacesInFilePathsAndBalancedParens() {
+        let prompt = "查看 [My Notes.md](docs/My Notes.md) 和 [screen shot.png](assets/my folder/screen shot.png) 与 [Spec (v2).md](docs/Spec (v2).md)"
+        let segments = KotoComposerInlineParser.parse(prompt, availableSkillNames: [])
+
+        #expect(segments == [
+            .text("查看 "),
+            .file(basename: "My Notes.md", relativePath: "docs/My Notes.md", isImage: false),
+            .text(" 和 "),
+            .file(basename: "screen shot.png", relativePath: "assets/my folder/screen shot.png", isImage: true),
+            .text(" 与 "),
+            .file(basename: "Spec (v2).md", relativePath: "docs/Spec (v2).md", isImage: false),
+        ])
+        #expect(segments.toPlainText() == prompt)
+
+        // Reject whitespace-only, tab, or newline paths
+        #expect(KotoComposerInlineParser.parse("[bad](   )", availableSkillNames: []) == [.text("[bad](   )")])
+        #expect(KotoComposerInlineParser.parse("[bad](a\tb.md)", availableSkillNames: []) == [.text("[bad](a\tb.md)")])
+        #expect(KotoComposerInlineParser.parse("[bad](a\nb.md)", availableSkillNames: []) == [.text("[bad](a\nb.md)")])
+    }
+
+    @Test func inlineParserTrimsTrailingSentencePeriodAndColonFromSkillTokens() {
+        let skills: Set<String> = ["review", "ns:review", "v1.0"]
+
+        let periodSegments = KotoComposerInlineParser.parse("Please run $review.", availableSkillNames: skills)
+        #expect(periodSegments == [.text("Please run "), .skill(name: "review"), .text(".")])
+        #expect(periodSegments.toPlainText() == "Please run $review.")
+
+        let colonSegments = KotoComposerInlineParser.parse("$review: check auth.ts", availableSkillNames: skills)
+        #expect(colonSegments == [.skill(name: "review"), .text(": check auth.ts")])
+        #expect(colonSegments.toPlainText() == "$review: check auth.ts")
+
+        // Internal `.` and `:` remain intact while trailing `.` / `:` are trimmed
+        let internalSegments = KotoComposerInlineParser.parse("Use $ns:review. Also $v1.0:", availableSkillNames: skills)
+        #expect(internalSegments == [
+            .text("Use "),
+            .skill(name: "ns:review"),
+            .text(". Also "),
+            .skill(name: "v1.0"),
+            .text(":"),
+        ])
+        #expect(internalSegments.toPlainText() == "Use $ns:review. Also $v1.0:")
+    }
+
     // MARK: - Slice 4: Skill Filtering & Picker State Machine
 
     @Test func skillFilteringHandlesDollarAndSlashQueriesWithDeterministicRanking() {
@@ -288,7 +353,7 @@ struct KotoComposerMentionsTests {
         let skillTrigger = try #require(KotoComposerMentionEngine.detectActiveTrigger(in: "$nope"))
         state.update(trigger: skillTrigger, items: [])
         #expect(state.selectedItem == nil)
-        #expect(state.emptyMessage == "没有匹配的 Skill")
+        #expect(state.emptyMessage == "没有匹配的技能")
         state.moveDown()
         state.moveUp()
         #expect(state.selectedIndex == 0)
@@ -343,6 +408,16 @@ struct KotoComposerMentionsTests {
         #expect(KotoGeneratedTokens.Mentions.fileText.dark.rgb == 0x4D9BFF)
         #expect(KotoGeneratedTokens.Mentions.skillText.light.rgb == 0x7547D0)
         #expect(KotoGeneratedTokens.Mentions.skillText.dark.rgb == 0xA582FF)
+
+        // Verify all file-type badge specs load cleanly from bundled file-type-icons.json
+        for badge in KotoFileTypeBadge.allCases {
+            let spec = badge.visualSpec
+            #expect(!spec.label.isEmpty, "Missing label for \(badge.rawValue)")
+            #expect(!spec.accessibilityLabel.isEmpty, "Missing accessibilityLabel for \(badge.rawValue)")
+        }
+        #expect(KotoFileTypeBadge.swift.visualSpec.label == "Sw")
+        #expect(KotoFileTypeBadge.swift.visualSpec.backgroundRGB == 0xF05138)
+        #expect(KotoFileTypeBadge.typescript.visualSpec.label == "TS")
 
         // Verify required Kubai icons are loaded
         for icon: KotoIconName in [.folder, .user, .file, .image, .cube] {

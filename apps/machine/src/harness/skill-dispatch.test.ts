@@ -52,6 +52,39 @@ describe("translateClaudeSkillPrompt", () => {
     expect(out).toBe("请用，/review 检查代码");
   });
 
+  it("trims trailing ASCII period and colon from $skill-name while preserving internal punctuation", () => {
+    const withNamespacedSkills: readonly HarnessSkillEntry[] = [
+      ...SAMPLE_SKILLS,
+      {
+        name: "ns:review",
+        description: "Namespaced review",
+        scope: "project",
+        path: "/repo/.claude/skills/ns-review/SKILL.md",
+        userInvocationOnly: false,
+      },
+      {
+        name: "v1.0",
+        description: "Versioned skill",
+        scope: "project",
+        path: "/repo/.claude/skills/v1/SKILL.md",
+        userInvocationOnly: false,
+      },
+    ];
+
+    expect(translateClaudeSkillPrompt("Please run $review.", SAMPLE_SKILLS)).toBe(
+      "Please run /review.",
+    );
+    expect(translateClaudeSkillPrompt("$review: check auth.ts", SAMPLE_SKILLS)).toBe(
+      "/review: check auth.ts",
+    );
+    expect(translateClaudeSkillPrompt("Use $ns:review.", withNamespacedSkills)).toBe(
+      "Use /ns:review.",
+    );
+    expect(translateClaudeSkillPrompt("Check $v1.0: details", withNamespacedSkills)).toBe(
+      "Check /v1.0: details",
+    );
+  });
+
   it("translates leading userInvocationOnly skill directly and adds path guidance when embedded mid-sentence", () => {
     const leading = translateClaudeSkillPrompt("$deploy-prod now", SAMPLE_SKILLS);
     expect(leading).toBe("/deploy-prod now");

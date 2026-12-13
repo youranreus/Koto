@@ -652,4 +652,39 @@ struct ComposerMentionsStoreTests {
         )
         #expect(failed == nil)
     }
+
+    @Test func clampsSearchLimitAndThumbnailMaxDimensionToProtocolBounds() async throws {
+        let recorded = RecordedRPCs()
+        let expectedBytes = Data([0x89, 0x50, 0x4E, 0x47])
+        recorded.setRemoteThumbnailBase64(expectedBytes.base64EncodedString())
+
+        let (store, cleanup) = try await makeDualStore(recorded: recorded)
+        defer { Task { await cleanup() } }
+
+        // limit clamped to 1...200
+        _ = await store.searchProjectFiles(machineId: nil, cwd: "/repo", query: "a", limit: 999)
+        _ = await store.searchProjectFiles(machineId: nil, cwd: "/repo", query: "b", limit: 0)
+        let searchParams = try recorded.localRequests
+            .filter { $0.method == "project.files.search" }
+            .map { try KotoJSONCodec.decode(KotoProjectFilesSearchParams.self, from: $0.params ?? [:]) }
+        #expect(searchParams.map(\.limit) == [200, 1])
+
+        // maxDimension clamped to 16...256
+        _ = await store.loadProjectImageThumbnail(
+            machineId: "machine-remote",
+            cwd: "/srv/app",
+            relativePath: "img/large.png",
+            maxDimension: 1024
+        )
+        _ = await store.loadProjectImageThumbnail(
+            machineId: "machine-remote",
+            cwd: "/srv/app",
+            relativePath: "img/tiny.png",
+            maxDimension: 4
+        )
+        let thumbParams = try recorded.hubProxyRequests
+            .filter { $0.method == "project.image.thumbnail" }
+            .map { try KotoJSONCodec.decode(KotoProjectImageThumbnailParams.self, from: $0.params ?? [:]) }
+        #expect(thumbParams.map(\.maxDimension) == [256, 16])
+    }
 }

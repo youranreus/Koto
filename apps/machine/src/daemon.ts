@@ -163,6 +163,7 @@ import {
   writePanicLockAtomic,
 } from "./panic-lock.ts";
 import { ensureMachineDirectories, type MachinePaths, resolveMachinePaths } from "./paths.ts";
+import { ProjectFileManager, type ProjectFileManagerOptions } from "./project-files.ts";
 import { ProjectReadManager } from "./project-reader.ts";
 import { ProjectScriptRunner } from "./project-script-runner.ts";
 import { type PtyBackend, PtyManager } from "./pty-manager.ts";
@@ -170,7 +171,6 @@ import { deriveGitProjectMetadata } from "./repo-identity.ts";
 import { SessionManager } from "./session-manager.ts";
 import { type LoginShellCapturer, ShellEnvManager } from "./shell-env.ts";
 import { MachineStore } from "./store.ts";
-import { WorkspaceFileManager, type WorkspaceFileManagerOptions } from "./workspace-files.ts";
 import { WorktreeManager } from "./worktree-manager.ts";
 
 export const MACHINE_DAEMON_CAPABILITIES = [
@@ -247,7 +247,7 @@ export interface MachineDaemonOptions {
   readonly hubBackfillMaxBatchEvents?: number;
   readonly hubBackfillMaxBatchBytes?: number;
   readonly skillDiscoveryOptions?: HarnessSkillDiscoveryOptions;
-  readonly workspaceFileOptions?: WorkspaceFileManagerOptions;
+  readonly projectFileOptions?: ProjectFileManagerOptions;
   readonly now?: () => number;
 }
 
@@ -300,7 +300,7 @@ export class MachineDaemon {
   private attachmentManager: AttachmentManager | null = null;
   private hubAttachmentBridge: MachineHubAttachmentBridge | null = null;
   private projectReader: ProjectReadManager | null = null;
-  private workspaceFiles: WorkspaceFileManager | null = null;
+  private projectFiles: ProjectFileManager | null = null;
   private scriptRunner: ProjectScriptRunner | null = null;
   private metricsMonitor: MachineMetricsMonitor | null = null;
   private hubSyncClient: MachineHubSyncClient | null = null;
@@ -984,10 +984,10 @@ export class MachineDaemon {
         getEnv: () => this.getChildProcessEnv(),
       });
 
-      this.workspaceFiles = new WorkspaceFileManager({
+      this.projectFiles = new ProjectFileManager({
         getEnv: () => this.getChildProcessEnv(),
         now: nowFn,
-        ...this.options.workspaceFileOptions,
+        ...this.options.projectFileOptions,
       });
 
       this.scriptRunner = new ProjectScriptRunner({
@@ -2212,9 +2212,9 @@ export class MachineDaemon {
         }
 
         case "project.files.search": {
-          if (this.workspaceFiles === null) {
+          if (this.projectFiles === null) {
             throw new KotoTransportError(
-              createKotoError("internal_error", "Workspace file manager is not initialized", true),
+              createKotoError("internal_error", "Project file manager is not initialized", true),
             );
           }
           const parsed = projectFilesSearchParamsSchema.safeParse(req.params ?? {});
@@ -2223,13 +2223,13 @@ export class MachineDaemon {
               createKotoError("invalid_request", parsed.error.message, false),
             );
           }
-          return (await this.workspaceFiles.searchFiles(parsed.data)) as unknown as JsonObject;
+          return (await this.projectFiles.searchFiles(parsed.data)) as unknown as JsonObject;
         }
 
         case "project.image.thumbnail": {
-          if (this.workspaceFiles === null) {
+          if (this.projectFiles === null) {
             throw new KotoTransportError(
-              createKotoError("internal_error", "Workspace file manager is not initialized", true),
+              createKotoError("internal_error", "Project file manager is not initialized", true),
             );
           }
           const parsed = projectImageThumbnailParamsSchema.safeParse(req.params ?? {});
@@ -2238,9 +2238,7 @@ export class MachineDaemon {
               createKotoError("invalid_request", parsed.error.message, false),
             );
           }
-          return (await this.workspaceFiles.readImageThumbnail(
-            parsed.data,
-          )) as unknown as JsonObject;
+          return (await this.projectFiles.readImageThumbnail(parsed.data)) as unknown as JsonObject;
         }
 
         case "project.git.status": {

@@ -1336,7 +1336,7 @@ private struct KotoUserMessageRowView<AttachmentsContent: View>: View {
                             availableSkillNames: availableSkillNames,
                             style: .onAccentBubble,
                             metrics: .userMessage,
-                            textColor: .white,
+                            textColor: KotoDesignTokens.Colors.adaptiveNSColor(KotoGeneratedTokens.Text.onPrimary),
                             maxWidth: 536,
                             thumbnailRevision: thumbnailRevision,
                             thumbnailLookup: { relativePath in

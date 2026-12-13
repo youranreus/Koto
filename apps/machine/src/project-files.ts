@@ -25,9 +25,9 @@ import { createKotoError, KotoTransportError } from "@koto/transport";
 
 const execFileAsync = promisify(execFile);
 
-export const DEFAULT_WORKSPACE_FILE_CACHE_TTL_MS = 15_000;
-export const DEFAULT_WORKSPACE_FILE_SEARCH_LIMIT = 50;
-export const MAX_WORKSPACE_FILE_SEARCH_LIMIT = 200;
+export const DEFAULT_PROJECT_FILE_CACHE_TTL_MS = 15_000;
+export const DEFAULT_PROJECT_FILE_SEARCH_LIMIT = 50;
+export const MAX_PROJECT_FILE_SEARCH_LIMIT = 200;
 export const DEFAULT_MAX_INDEXED_FILES = 20_000;
 export const DEFAULT_MAX_THUMBNAIL_RAW_BYTES = 10 * 1024 * 1024; // 10 MiB
 const DEFAULT_GIT_LS_TIMEOUT_MS = 10_000;
@@ -94,7 +94,7 @@ const DEFAULT_FALLBACK_IGNORED_NAMES = new Set<string>([
   ".vscode",
 ]);
 
-export interface WorkspaceFileManagerOptions {
+export interface ProjectFileManagerOptions {
   readonly getEnv?: () => NodeJS.ProcessEnv;
   readonly cacheTtlMs?: number;
   readonly maxIndexedFiles?: number;
@@ -210,7 +210,7 @@ function scoreEntry(entry: ProjectFileSearchEntry, queryLower: string): number |
   return null;
 }
 
-export class WorkspaceFileManager {
+export class ProjectFileManager {
   private readonly getEnv: () => NodeJS.ProcessEnv;
   private readonly cacheTtlMs: number;
   private readonly maxIndexedFiles: number;
@@ -219,9 +219,9 @@ export class WorkspaceFileManager {
   private readonly now: () => number;
   private readonly indexCache = new Map<string, CachedWorkspaceIndex>();
 
-  constructor(options: WorkspaceFileManagerOptions = {}) {
+  constructor(options: ProjectFileManagerOptions = {}) {
     this.getEnv = options.getEnv ?? (() => process.env);
-    this.cacheTtlMs = options.cacheTtlMs ?? DEFAULT_WORKSPACE_FILE_CACHE_TTL_MS;
+    this.cacheTtlMs = options.cacheTtlMs ?? DEFAULT_PROJECT_FILE_CACHE_TTL_MS;
     this.maxIndexedFiles = options.maxIndexedFiles ?? DEFAULT_MAX_INDEXED_FILES;
     this.maxThumbnailRawBytes = options.maxThumbnailRawBytes ?? DEFAULT_MAX_THUMBNAIL_RAW_BYTES;
     this.gitTimeoutMs = options.gitTimeoutMs ?? DEFAULT_GIT_LS_TIMEOUT_MS;
@@ -232,7 +232,7 @@ export class WorkspaceFileManager {
     this.indexCache.clear();
   }
 
-  private resolveWorkspaceRoot(cwd: string): string {
+  private resolveProjectRoot(cwd: string): string {
     const trimmed = cwd.trim();
     if (trimmed.length === 0 || !existsSync(trimmed)) {
       throw new KotoTransportError(
@@ -345,11 +345,11 @@ export class WorkspaceFileManager {
   }
 
   async searchFiles(params: ProjectFilesSearchParams): Promise<ProjectFilesSearchResult> {
-    const realRoot = this.resolveWorkspaceRoot(params.cwd);
+    const realRoot = this.resolveProjectRoot(params.cwd);
     const entries = await this.getWorkspaceEntries(realRoot);
     const limit = Math.min(
-      Math.max(1, params.limit ?? DEFAULT_WORKSPACE_FILE_SEARCH_LIMIT),
-      MAX_WORKSPACE_FILE_SEARCH_LIMIT,
+      Math.max(1, params.limit ?? DEFAULT_PROJECT_FILE_SEARCH_LIMIT),
+      MAX_PROJECT_FILE_SEARCH_LIMIT,
     );
     const trimmedQuery = params.query.trim();
 
@@ -425,7 +425,7 @@ export class WorkspaceFileManager {
   async readImageThumbnail(
     params: ProjectImageThumbnailParams,
   ): Promise<ProjectImageThumbnailResult> {
-    const realRoot = this.resolveWorkspaceRoot(params.cwd);
+    const realRoot = this.resolveProjectRoot(params.cwd);
     const rawPath = params.relativePath.trim();
 
     if (
