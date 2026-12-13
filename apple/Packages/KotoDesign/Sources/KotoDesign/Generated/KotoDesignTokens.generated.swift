@@ -453,6 +453,57 @@ public enum KotoGeneratedTokens: Sendable {
         )
     }
 
+    public enum Mentions: Sendable {
+        public static let fileTint = KotoTokenAdaptiveColor(
+            light: KotoTokenRGBA(rgb: 0x1E86FC, alpha: 0.102),
+            dark: KotoTokenRGBA(rgb: 0x1884FC, alpha: 0.1412)
+        )
+        public static let fileBorder = KotoTokenAdaptiveColor(
+            light: KotoTokenRGBA(rgb: 0x1E86FC, alpha: 0.2196),
+            dark: KotoTokenRGBA(rgb: 0x4D9BFF, alpha: 0.2392)
+        )
+        public static let fileText = KotoTokenAdaptiveColor(
+            light: KotoTokenRGBA(rgb: 0x0B6DD3, alpha: 1.0),
+            dark: KotoTokenRGBA(rgb: 0x4D9BFF, alpha: 1.0)
+        )
+        public static let skillTint = KotoTokenAdaptiveColor(
+            light: KotoTokenRGBA(rgb: 0x8F59F9, alpha: 0.102),
+            dark: KotoTokenRGBA(rgb: 0x905AFB, alpha: 0.1412)
+        )
+        public static let skillBorder = KotoTokenAdaptiveColor(
+            light: KotoTokenRGBA(rgb: 0x8F59F9, alpha: 0.2196),
+            dark: KotoTokenRGBA(rgb: 0xA582FF, alpha: 0.2392)
+        )
+        public static let skillText = KotoTokenAdaptiveColor(
+            light: KotoTokenRGBA(rgb: 0x7547D0, alpha: 1.0),
+            dark: KotoTokenRGBA(rgb: 0xA582FF, alpha: 1.0)
+        )
+        public static let onAccentFileTint = KotoTokenAdaptiveColor(
+            light: KotoTokenRGBA(rgb: 0xFFFFFF, alpha: 0.1804),
+            dark: KotoTokenRGBA(rgb: 0xFFFFFF, alpha: 0.149)
+        )
+        public static let onAccentFileBorder = KotoTokenAdaptiveColor(
+            light: KotoTokenRGBA(rgb: 0xFFFFFF, alpha: 0.302),
+            dark: KotoTokenRGBA(rgb: 0xFFFFFF, alpha: 0.251)
+        )
+        public static let onAccentFileText = KotoTokenAdaptiveColor(
+            light: KotoTokenRGBA(rgb: 0xFFFFFF, alpha: 1.0),
+            dark: KotoTokenRGBA(rgb: 0xF5F5F5, alpha: 1.0)
+        )
+        public static let onAccentSkillTint = KotoTokenAdaptiveColor(
+            light: KotoTokenRGBA(rgb: 0xFFFFFF, alpha: 0.1804),
+            dark: KotoTokenRGBA(rgb: 0xFFFFFF, alpha: 0.149)
+        )
+        public static let onAccentSkillBorder = KotoTokenAdaptiveColor(
+            light: KotoTokenRGBA(rgb: 0xFFFFFF, alpha: 0.302),
+            dark: KotoTokenRGBA(rgb: 0xFFFFFF, alpha: 0.251)
+        )
+        public static let onAccentSkillText = KotoTokenAdaptiveColor(
+            light: KotoTokenRGBA(rgb: 0xFFFFFF, alpha: 1.0),
+            dark: KotoTokenRGBA(rgb: 0xF5F5F5, alpha: 1.0)
+        )
+    }
+
     public enum DataViz: Sendable {
         public static let series0 = KotoTokenAdaptiveColor(
             light: KotoTokenRGBA(rgb: 0x1084FE, alpha: 1.0),
