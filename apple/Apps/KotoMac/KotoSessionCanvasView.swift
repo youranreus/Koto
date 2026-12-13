@@ -621,6 +621,8 @@ struct KotoSessionCanvasView: View {
     private func pendingSessionStream(for pending: PendingNewSessionLaunch) -> some View {
         let harnessName = KotoHarnessDescriptor.descriptor(for: pending.harnessId).displayName
 
+        let pendingProject = model.store.projectsById[pending.projectId]
+
         return ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.lg) {
                 KotoUserMessageRowView(
@@ -629,6 +631,10 @@ struct KotoSessionCanvasView: View {
                     isReadOnly: model.isActiveTargetReadOnly,
                     offlineSubject: model.activeTargetOfflineSubject,
                     isRetrying: false,
+                    store: model.store,
+                    machineId: pendingProject?.machineId ?? model.activeTargetMachineId,
+                    harnessId: pending.harnessId,
+                    projectCwd: pendingProject?.rootPath,
                     onRetry: {}
                 ) {
                     if !pending.attachments.isEmpty {
@@ -871,6 +877,10 @@ struct KotoSessionCanvasView: View {
                     isReadOnly: model.isActiveTargetReadOnly,
                     offlineSubject: model.activeTargetOfflineSubject,
                     isRetrying: model.retryingMessageEntryIds.contains(entry.id),
+                    store: model.store,
+                    machineId: model.selectedSession?.machineId ?? model.activeTargetMachineId,
+                    harnessId: model.selectedSession?.harnessId ?? model.composerModelPicker.activeHarnessId,
+                    projectCwd: model.selectedSession?.cwd ?? model.selectedProject?.rootPath,
                     onRetry: {
                         model.retryFailedUserMessage(entryId: entry.id)
                     }
@@ -1256,14 +1266,61 @@ private struct KotoUserMessageRowView<AttachmentsContent: View>: View {
     let isReadOnly: Bool
     let offlineSubject: String
     let isRetrying: Bool
+    let store: KotoStore
+    let machineId: String?
+    let harnessId: KotoHarnessId
+    let projectCwd: String?
     let onRetry: () -> Void
     @ViewBuilder let attachmentsContent: AttachmentsContent
 
     @State private var isHovered = false
     @State private var isCopyFeedbackActive = false
+    @State private var thumbnailRevision = 0
 
     private var hasCopyableText: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var availableSkillNames: Set<String> {
+        guard let cwd = projectCwd, !cwd.isEmpty else { return [] }
+        return Set(
+            store.cachedHarnessSkills(
+                machineId: machineId,
+                harnessId: harnessId,
+                cwd: cwd
+            ).map(\.name)
+        )
+    }
+
+    private var parsedSegments: [KotoComposerInlineSegment] {
+        KotoComposerInlineParser.parse(text, availableSkillNames: availableSkillNames)
+    }
+
+    private var hasInlineChips: Bool {
+        parsedSegments.contains { segment in
+            if case .text = segment {
+                return false
+            }
+            return true
+        }
+    }
+
+    private var imagePaths: [String] {
+        var seen: Set<String> = []
+        var paths: [String] = []
+        for segment in parsedSegments {
+            if case .file(_, let relativePath, let isImage) = segment,
+               isImage,
+               seen.insert(relativePath).inserted
+            {
+                paths.append(relativePath)
+            }
+        }
+        return paths
+    }
+
+    private var thumbnailTaskKey: String {
+        "\(machineId ?? "__local__")|\(projectCwd ?? "")|\(imagePaths.joined(separator: ","))"
     }
 
     var body: some View {
@@ -1273,10 +1330,35 @@ private struct KotoUserMessageRowView<AttachmentsContent: View>: View {
                 attachmentsContent
 
                 if hasCopyableText {
-                    Text(text)
-                        .textSelection(.enabled)
+                    if hasInlineChips {
+                        KotoInlineChipMessageTextView(
+                            text: text,
+                            availableSkillNames: availableSkillNames,
+                            style: .onAccentBubble,
+                            metrics: .userMessage,
+                            textColor: .white,
+                            maxWidth: 536,
+                            thumbnailRevision: thumbnailRevision,
+                            thumbnailLookup: { relativePath in
+                                guard let cwd = projectCwd, !cwd.isEmpty,
+                                      let data = store.cachedProjectImageThumbnail(
+                                          machineId: machineId,
+                                          cwd: cwd,
+                                          relativePath: relativePath
+                                      ) else {
+                                    return nil
+                                }
+                                return NSImage(data: data)
+                            }
+                        )
                         .kotoUserBubble(accented: true)
                         .frame(maxWidth: 560, alignment: .trailing)
+                    } else {
+                        Text(text)
+                            .textSelection(.enabled)
+                            .kotoUserBubble(accented: true)
+                            .frame(maxWidth: 560, alignment: .trailing)
+                    }
                 }
 
                 HStack(spacing: 8) {
@@ -1350,6 +1432,31 @@ private struct KotoUserMessageRowView<AttachmentsContent: View>: View {
         .onHover { hovering in
             withAnimation(.easeInOut(duration: 0.14)) {
                 isHovered = hovering
+            }
+        }
+        .task(id: thumbnailTaskKey) {
+            guard let cwd = projectCwd, !cwd.isEmpty, !imagePaths.isEmpty else { return }
+            var loadedAny = false
+            for path in imagePaths {
+                guard !Task.isCancelled else { return }
+                if store.cachedProjectImageThumbnail(
+                    machineId: machineId,
+                    cwd: cwd,
+                    relativePath: path
+                ) != nil {
+                    continue
+                }
+                if await store.loadProjectImageThumbnail(
+                    machineId: machineId,
+                    cwd: cwd,
+                    relativePath: path,
+                    maxDimension: 64
+                ) != nil {
+                    loadedAny = true
+                }
+            }
+            if loadedAny && !Task.isCancelled {
+                thumbnailRevision += 1
             }
         }
     }
