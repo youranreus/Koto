@@ -1138,3 +1138,140 @@ private func reencodeAsJSONValue<T: Encodable>(_ value: T) throws -> KotoJSONVal
     #expect(try decoder.decode(KotoPanicScope.self, from: Data("\"project\"".utf8)) == .unknown("project"))
     #expect(try decoder.decode(KotoPanicSource.self, from: Data("\"hardware_button\"".utf8)) == .unknown("hardware_button"))
 }
+
+@Test func harnessSkillsListRoundTripDecodeEncode() throws {
+    let decoder = JSONDecoder()
+    let encoder = JSONEncoder()
+
+    let params = KotoHarnessSkillsListParams(
+        harnessId: .codex,
+        cwd: "/Users/dev/Koto",
+        forceRefresh: true
+    )
+    let decodedParams = try decoder.decode(
+        KotoHarnessSkillsListParams.self,
+        from: try encoder.encode(params)
+    )
+    #expect(decodedParams == params)
+
+    let minimalParamsJSON = Data(#"{"harnessId":"claude","cwd":"/Users/dev/Koto"}"#.utf8)
+    let minimalParams = try decoder.decode(KotoHarnessSkillsListParams.self, from: minimalParamsJSON)
+    #expect(minimalParams.harnessId == .claude)
+    #expect(minimalParams.cwd == "/Users/dev/Koto")
+    #expect(minimalParams.forceRefresh == nil)
+
+    let result = KotoHarnessSkillsListResult(
+        harnessId: .codex,
+        cwd: "/Users/dev/Koto",
+        skills: [
+            KotoHarnessSkillEntry(
+                name: "code-review",
+                description: "Review changes against standards and spec",
+                scope: .project,
+                path: "/Users/dev/Koto/.agents/skills/code-review/SKILL.md",
+                userInvocationOnly: false
+            ),
+            KotoHarnessSkillEntry(
+                name: "tdd",
+                description: "",
+                scope: .user,
+                path: "/Users/dev/.codex/skills/tdd/SKILL.md",
+                userInvocationOnly: true
+            ),
+        ],
+        refreshedAt: "2026-12-13T17:20:00.000Z"
+    )
+    let decodedResult = try decoder.decode(
+        KotoHarnessSkillsListResult.self,
+        from: try encoder.encode(result)
+    )
+    #expect(decodedResult == result)
+    #expect(
+        try decoder.decode(KotoHarnessSkillScope.self, from: Data("\"managed\"".utf8))
+            == .unknown("managed")
+    )
+}
+
+@Test func projectFilesSearchRoundTripDecodeEncode() throws {
+    let decoder = JSONDecoder()
+    let encoder = JSONEncoder()
+
+    let params = KotoProjectFilesSearchParams(
+        cwd: "/Users/dev/Koto",
+        query: "Logo",
+        limit: 50
+    )
+    let decodedParams = try decoder.decode(
+        KotoProjectFilesSearchParams.self,
+        from: try encoder.encode(params)
+    )
+    #expect(decodedParams == params)
+
+    let minimalParamsJSON = Data(#"{"cwd":"/Users/dev/Koto","query":""}"#.utf8)
+    let minimalParams = try decoder.decode(KotoProjectFilesSearchParams.self, from: minimalParamsJSON)
+    #expect(minimalParams.cwd == "/Users/dev/Koto")
+    #expect(minimalParams.query == "")
+    #expect(minimalParams.limit == nil)
+
+    let result = KotoProjectFilesSearchResult(
+        cwd: "/Users/dev/Koto",
+        query: "Logo",
+        files: [
+            KotoProjectFileSearchEntry(
+                relativePath: "apps/mac/Logo.png",
+                basename: "Logo.png",
+                directory: "apps/mac",
+                isImage: true,
+                fileExtension: "png"
+            ),
+            KotoProjectFileSearchEntry(
+                relativePath: "Makefile",
+                basename: "Makefile",
+                directory: "",
+                isImage: false
+            ),
+        ],
+        truncated: true
+    )
+    let decodedResult = try decoder.decode(
+        KotoProjectFilesSearchResult.self,
+        from: try encoder.encode(result)
+    )
+    #expect(decodedResult == result)
+}
+
+@Test func projectImageThumbnailRoundTripDecodeEncode() throws {
+    let decoder = JSONDecoder()
+    let encoder = JSONEncoder()
+
+    let params = KotoProjectImageThumbnailParams(
+        cwd: "/Users/dev/Koto",
+        relativePath: "assets/banner.png",
+        maxDimension: 128
+    )
+    let decodedParams = try decoder.decode(
+        KotoProjectImageThumbnailParams.self,
+        from: try encoder.encode(params)
+    )
+    #expect(decodedParams == params)
+
+    let minimalParamsJSON = Data(#"{"cwd":"/Users/dev/Koto","relativePath":"assets/banner.png"}"#.utf8)
+    let minimalParams = try decoder.decode(
+        KotoProjectImageThumbnailParams.self,
+        from: minimalParamsJSON
+    )
+    #expect(minimalParams.maxDimension == nil)
+
+    let result = KotoProjectImageThumbnailResult(
+        cwd: "/Users/dev/Koto",
+        relativePath: "assets/banner.png",
+        mimeType: "image/png",
+        base64Data: "iVBORw0KGgo=",
+        byteSize: 8
+    )
+    let decodedResult = try decoder.decode(
+        KotoProjectImageThumbnailResult.self,
+        from: try encoder.encode(result)
+    )
+    #expect(decodedResult == result)
+}

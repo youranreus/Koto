@@ -127,3 +127,31 @@ export const harnessCatalogRefreshResultSchema = z.object({
   machineSeq: nonNegativeInt,
 });
 export type HarnessCatalogRefreshResult = z.infer<typeof harnessCatalogRefreshResultSchema>;
+
+export const HARNESS_SKILL_SCOPES = ["project", "user"] as const;
+export const harnessSkillScopeSchema = z.enum(HARNESS_SKILL_SCOPES);
+export type HarnessSkillScope = z.infer<typeof harnessSkillScopeSchema>;
+
+export const harnessSkillEntrySchema = z.object({
+  name: nonEmptyString,
+  description: z.string(),
+  scope: harnessSkillScopeSchema,
+  path: nonEmptyString,
+  userInvocationOnly: z.boolean(),
+});
+export type HarnessSkillEntry = z.infer<typeof harnessSkillEntrySchema>;
+
+export const harnessSkillsListParamsSchema = z.object({
+  harnessId: harnessIdSchema,
+  cwd: nonEmptyString,
+  forceRefresh: z.boolean().optional(),
+});
+export type HarnessSkillsListParams = z.infer<typeof harnessSkillsListParamsSchema>;
+
+export const harnessSkillsListResultSchema = z.object({
+  harnessId: harnessIdSchema,
+  cwd: nonEmptyString,
+  skills: z.array(harnessSkillEntrySchema),
+  refreshedAt: nonEmptyString,
+});
+export type HarnessSkillsListResult = z.infer<typeof harnessSkillsListResultSchema>;

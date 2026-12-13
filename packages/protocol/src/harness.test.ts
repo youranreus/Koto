@@ -14,6 +14,10 @@ import {
   harnessConfigRecordSchema,
   harnessModelInfoSchema,
   harnessProbeStatusSchema,
+  harnessSkillEntrySchema,
+  harnessSkillScopeSchema,
+  harnessSkillsListParamsSchema,
+  harnessSkillsListResultSchema,
   harnessThinkingOptionSchema,
   machineConfigUpdateParamsSchema,
   machineConfigViewSchema,
@@ -302,6 +306,93 @@ describe("@koto/protocol Harness catalog, local config, and session model/thinki
       "HarnessCatalogGetResult",
       "HarnessCatalogRefreshParams",
       "HarnessCatalogRefreshResult",
+    ]) {
+      expect(defs[defName], defName).toBeDefined();
+    }
+  });
+
+  it("validates harness.skills.list params, entries, result, and schema registration", () => {
+    expect(harnessSkillScopeSchema.parse("project")).toBe("project");
+    expect(harnessSkillScopeSchema.parse("user")).toBe("user");
+    expect(() => harnessSkillScopeSchema.parse("workspace")).toThrow();
+
+    const skill = harnessSkillEntrySchema.parse({
+      name: "code-review",
+      description: "Review changes against standards and spec",
+      scope: "project",
+      path: "/repo/.agents/skills/code-review/SKILL.md",
+      userInvocationOnly: false,
+    });
+    expect(skill.name).toBe("code-review");
+    expect(skill.userInvocationOnly).toBe(false);
+
+    expect(
+      harnessSkillEntrySchema.safeParse({
+        name: "",
+        description: "",
+        scope: "user",
+        path: "/Users/dev/.claude/skills/tdd/SKILL.md",
+        userInvocationOnly: true,
+      }).success,
+    ).toBe(false);
+    expect(
+      harnessSkillEntrySchema.safeParse({
+        name: "tdd",
+        description: "",
+        scope: "user",
+        path: "",
+        userInvocationOnly: true,
+      }).success,
+    ).toBe(false);
+
+    const params = harnessSkillsListParamsSchema.parse({
+      harnessId: "codex",
+      cwd: "/Users/dev/Koto",
+      forceRefresh: true,
+    });
+    expect(params.forceRefresh).toBe(true);
+    expect(
+      harnessSkillsListParamsSchema.parse({
+        harnessId: "claude",
+        cwd: "/Users/dev/Koto",
+      }).forceRefresh,
+    ).toBeUndefined();
+    expect(
+      harnessSkillsListParamsSchema.safeParse({
+        harnessId: "codex",
+        cwd: "",
+      }).success,
+    ).toBe(false);
+    expect(
+      harnessSkillsListParamsSchema.safeParse({
+        harnessId: "unknown-harness",
+        cwd: "/Users/dev/Koto",
+      }).success,
+    ).toBe(false);
+
+    const result = harnessSkillsListResultSchema.parse({
+      harnessId: "codex",
+      cwd: "/Users/dev/Koto",
+      skills: [skill],
+      refreshedAt: "2026-12-13T17:20:00.000Z",
+    });
+    expect(result.skills).toHaveLength(1);
+    expect(
+      harnessSkillsListResultSchema.safeParse({
+        harnessId: "codex",
+        cwd: "/Users/dev/Koto",
+        skills: [],
+        refreshedAt: "",
+      }).success,
+    ).toBe(false);
+
+    const schema = buildProtocolJsonSchema();
+    const defs = schema.$defs as Record<string, unknown>;
+    for (const defName of [
+      "HarnessSkillScope",
+      "HarnessSkillEntry",
+      "HarnessSkillsListParams",
+      "HarnessSkillsListResult",
     ]) {
       expect(defs[defName], defName).toBeDefined();
     }

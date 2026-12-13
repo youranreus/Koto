@@ -32,6 +32,9 @@ describe("MachineProxyRouter method gating and session.handoff target resolution
     expect(isForbiddenRemoteRpcMethod("machine.config.update")).toBe(true);
     expect(isProxiableMachineRpcMethod("machine.config.update")).toBe(false);
     expect(isProxiableMachineRpcMethod("project.file.read")).toBe(true);
+    expect(isProxiableMachineRpcMethod("harness.skills.list")).toBe(true);
+    expect(isProxiableMachineRpcMethod("project.files.search")).toBe(true);
+    expect(isProxiableMachineRpcMethod("project.image.thumbnail")).toBe(true);
     expect(isProxiableMachineRpcMethod("session.handoff")).toBe(true);
   });
 
