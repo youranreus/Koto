@@ -53,68 +53,13 @@ struct KotoSessionCanvasView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            if model.isProjectInfoPopoverOpen && currentInfoMode == .popover {
-                Color.clear
-                    .contentShape(Rectangle())
-                    .ignoresSafeArea()
-                    .onTapGesture {
-                        model.closeProjectInfoPopover()
-                    }
-            }
-
-            if model.isProjectInfoPopoverOpen {
-                HStack(alignment: .top) {
-                    Spacer(minLength: 0)
-                    KotoProjectInfoPopoverView(
-                        model: model,
-                        mode: currentInfoMode,
-                        maxHeight: currentInfoMaxHeight
-                    )
-                }
-                .padding(.top, KotoDesignTokens.Spacing.xs)
-                .padding(.trailing, 16)
-                .transition(.opacity)
-            }
-        }
-        .safeAreaBar(edge: .top, spacing: 0) {
-            topLeftFloatingHeader
-                .padding(.top, 10)
-                .padding(.bottom, 6)
-                .padding(.horizontal, 16)
-        }
-        .overlay(alignment: .bottom) {
-            if model.selectedSession != nil && scrollFollowState.showsScrollToBottomButton {
-                scrollToBottomFloatingButton
-                    .padding(.bottom, 2)
-                    .transition(.scale(scale: 0.85).combined(with: .opacity))
-            }
-        }
-        .modifier(
-            KotoPopoverEscapeDismissModifier(
-                isActive: model.isProjectInfoPopoverOpen
-                    && currentInfoMode == .popover
-                    && !model.isRenamingTopbarTitle
-                    && !model.isHandoffSheetPresented
-                    && model.pendingSessionDeletion == nil
-                    && model.previewingAttachment == nil,
-                onEscape: {
-                    model.closeProjectInfoPopover()
-                }
-            )
-        )
-        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.store.lastNotice)
-        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.settledUndoToast)
-        .animation(KotoMotion.drawer(reduceMotion: reduceMotion), value: model.isProjectInfoPopoverOpen)
-        .animation(KotoMotion.drawer(reduceMotion: reduceMotion), value: currentInfoMode)
-        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: scrollFollowState.showsScrollToBottomButton)
-        .onChange(of: model.store.connectionState.isConnected) { wasConnected, isConnected in
-            if !wasConnected && isConnected {
-                model.clearAttachmentLoadFailures()
-            }
-            model.syncMachineMetricsSubscription()
-        }
-        .safeAreaBar(edge: .bottom, spacing: 0) {
+            // Bottom smooth gradient fade + floating composer dock & notices
             VStack(spacing: KotoDesignTokens.Spacing.sm) {
+                if model.selectedSession != nil && scrollFollowState.showsScrollToBottomButton {
+                    scrollToBottomFloatingButton
+                        .transition(.scale(scale: 0.85).combined(with: .opacity))
+                }
+
                 if let notice = model.store.lastNotice {
                     KotoTransientNoticeToastView(notice: notice) {
                         if model.store.lastNotice == notice {
@@ -140,7 +85,21 @@ struct KotoSessionCanvasView: View {
             }
             .padding(.horizontal, KotoDesignTokens.Spacing.xl)
             .padding(.bottom, model.isShowingConversationCanvas ? KotoDesignTokens.Spacing.md : KotoDesignTokens.Spacing.lg)
-            .padding(.top, model.isShowingConversationCanvas ? KotoDesignTokens.Spacing.sm : KotoDesignTokens.Spacing.xs)
+            .padding(.top, model.isShowingConversationCanvas ? 28 : KotoDesignTokens.Spacing.xs)
+            .background(alignment: .bottom) {
+                if model.isShowingConversationCanvas || model.store.lastNotice != nil || model.settledUndoToast != nil {
+                    LinearGradient(
+                        stops: [
+                            .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.0), location: 0.0),
+                            .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.9), location: 0.35),
+                            .init(color: KotoDesignTokens.Colors.canvasBackground, location: 1.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .allowsHitTesting(false)
+                }
+            }
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.size.height
             } action: { newHeight in
@@ -148,6 +107,75 @@ struct KotoSessionCanvasView: View {
                     bottomInsetHeight = newHeight
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+
+            // Top smooth gradient fade + floating header capsules
+            ZStack(alignment: .top) {
+                LinearGradient(
+                    stops: [
+                        .init(color: KotoDesignTokens.Colors.canvasBackground, location: 0.0),
+                        .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.88), location: 0.55),
+                        .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.0), location: 1.0),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 68)
+                .allowsHitTesting(false)
+
+                topLeftFloatingHeader
+                    .padding(.top, 10)
+                    .padding(.bottom, 6)
+                    .padding(.horizontal, 16)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+
+            if model.isProjectInfoPopoverOpen && currentInfoMode == .popover {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        model.closeProjectInfoPopover()
+                    }
+            }
+
+            if model.isProjectInfoPopoverOpen {
+                HStack(alignment: .top) {
+                    Spacer(minLength: 0)
+                    KotoProjectInfoPopoverView(
+                        model: model,
+                        mode: currentInfoMode,
+                        maxHeight: currentInfoMaxHeight
+                    )
+                }
+                .padding(.top, Self.topbarCapsuleHeight + 16 + KotoDesignTokens.Spacing.xs)
+                .padding(.trailing, 16)
+                .transition(.opacity)
+            }
+        }
+        .modifier(
+            KotoPopoverEscapeDismissModifier(
+                isActive: model.isProjectInfoPopoverOpen
+                    && currentInfoMode == .popover
+                    && !model.isRenamingTopbarTitle
+                    && !model.isHandoffSheetPresented
+                    && model.pendingSessionDeletion == nil
+                    && model.previewingAttachment == nil,
+                onEscape: {
+                    model.closeProjectInfoPopover()
+                }
+            )
+        )
+        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.store.lastNotice)
+        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.settledUndoToast)
+        .animation(KotoMotion.drawer(reduceMotion: reduceMotion), value: model.isProjectInfoPopoverOpen)
+        .animation(KotoMotion.drawer(reduceMotion: reduceMotion), value: currentInfoMode)
+        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: scrollFollowState.showsScrollToBottomButton)
+        .onChange(of: model.store.connectionState.isConnected) { wasConnected, isConnected in
+            if !wasConnected && isConnected {
+                model.clearAttachmentLoadFailures()
+            }
+            model.syncMachineMetricsSubscription()
         }
         .animation(KotoMotion.spring(reduceMotion: reduceMotion), value: model.isShowingConversationCanvas)
         .onGeometryChange(for: CGSize.self) { proxy in
@@ -654,12 +682,10 @@ struct KotoSessionCanvasView: View {
             }
             .frame(maxWidth: KotoDesignTokens.ADE.laneMaxWidth, alignment: .leading)
             .padding(.horizontal, KotoDesignTokens.Spacing.xl)
-            .padding(.top, KotoDesignTokens.Spacing.md)
-            .padding(.bottom, KotoDesignTokens.Spacing.xl)
+            .padding(.top, 64)
+            .padding(.bottom, bottomInsetHeight + KotoDesignTokens.Spacing.md)
             .frame(maxWidth: .infinity)
         }
-        .scrollEdgeEffectStyle(.soft, for: .top)
-        .scrollEdgeEffectStyle(.soft, for: .bottom)
     }
 
     // MARK: - Active Coding Session Stream
@@ -718,12 +744,10 @@ struct KotoSessionCanvasView: View {
                 }
                 .frame(maxWidth: KotoDesignTokens.ADE.laneMaxWidth, alignment: .leading)
                 .padding(.horizontal, KotoDesignTokens.Spacing.xl)
-                .padding(.top, KotoDesignTokens.Spacing.md)
-                .padding(.bottom, KotoDesignTokens.Spacing.xl)
+                .padding(.top, 64)
+                .padding(.bottom, bottomInsetHeight + KotoDesignTokens.Spacing.md)
                 .frame(maxWidth: .infinity)
             }
-            .scrollEdgeEffectStyle(.soft, for: .top)
-            .scrollEdgeEffectStyle(.soft, for: .bottom)
             .onScrollPhaseChange { _, newPhase in
                 isUserScrollDragging = (newPhase == .interacting || newPhase == .tracking)
             }
