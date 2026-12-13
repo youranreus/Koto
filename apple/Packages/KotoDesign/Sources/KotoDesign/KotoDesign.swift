@@ -402,6 +402,72 @@ public enum KotoDesignTokens: Sendable {
             adaptive(KotoGeneratedTokens.Status.offline)
         }
 
+        // MARK: - Inline Mentions & Skill Chips
+
+        public static var mentionFileTint: Color {
+            adaptive(KotoGeneratedTokens.Mentions.fileTint)
+        }
+
+        public static var mentionFileBorder: Color {
+            adaptive(KotoGeneratedTokens.Mentions.fileBorder)
+        }
+
+        public static var mentionFileText: Color {
+            adaptive(KotoGeneratedTokens.Mentions.fileText)
+        }
+
+        public static var mentionSkillTint: Color {
+            adaptive(KotoGeneratedTokens.Mentions.skillTint)
+        }
+
+        public static var mentionSkillBorder: Color {
+            adaptive(KotoGeneratedTokens.Mentions.skillBorder)
+        }
+
+        public static var mentionSkillText: Color {
+            adaptive(KotoGeneratedTokens.Mentions.skillText)
+        }
+
+        public static var mentionOnAccentFileTint: Color {
+            adaptive(KotoGeneratedTokens.Mentions.onAccentFileTint)
+        }
+
+        public static var mentionOnAccentFileBorder: Color {
+            adaptive(KotoGeneratedTokens.Mentions.onAccentFileBorder)
+        }
+
+        public static var mentionOnAccentFileText: Color {
+            adaptive(KotoGeneratedTokens.Mentions.onAccentFileText)
+        }
+
+        public static var mentionOnAccentSkillTint: Color {
+            adaptive(KotoGeneratedTokens.Mentions.onAccentSkillTint)
+        }
+
+        public static var mentionOnAccentSkillBorder: Color {
+            adaptive(KotoGeneratedTokens.Mentions.onAccentSkillBorder)
+        }
+
+        public static var mentionOnAccentSkillText: Color {
+            adaptive(KotoGeneratedTokens.Mentions.onAccentSkillText)
+        }
+
+        #if canImport(AppKit)
+        public static func adaptiveNSColor(_ pair: KotoTokenAdaptiveColor) -> NSColor {
+            NSColor(name: nil) { appearance in
+                let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                let token = isDark ? pair.dark : pair.light
+                let components = rgbComponents(token.rgb)
+                return NSColor(
+                    srgbRed: components.red,
+                    green: components.green,
+                    blue: components.blue,
+                    alpha: token.alpha
+                )
+            }
+        }
+        #endif
+
         public static func hex(_ rgb: UInt32, alpha: Double = 1.0) -> Color {
             let components = rgbComponents(rgb)
             return Color(red: components.red, green: components.green, blue: components.blue, opacity: alpha)
