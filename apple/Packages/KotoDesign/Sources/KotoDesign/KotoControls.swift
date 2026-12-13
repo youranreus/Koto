@@ -111,7 +111,7 @@ public struct KotoIconButton: View {
                 reduceMotion: reduceMotion
             )
         )
-        .kotoPointerCursor()
+        .kotoPointerCursor(isEnabled)
         .onHover { hovering in
             isHovered = hovering
         }
@@ -303,6 +303,7 @@ public struct KotoSegmentedControl<Selection: Hashable>: View {
 
     @Namespace private var activePillNamespace
     @State private var hoveredValue: Selection?
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(
@@ -383,7 +384,7 @@ public struct KotoSegmentedControl<Selection: Hashable>: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .kotoPointerCursor()
+        .kotoPointerCursor(isEnabled)
         .onHover { hovering in
             if hovering {
                 hoveredValue = option.value
@@ -431,7 +432,7 @@ public struct KotoSegmentedControl<Selection: Hashable>: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .kotoPointerCursor()
+        .kotoPointerCursor(isEnabled)
         .onHover { hovering in
             if hovering {
                 hoveredValue = option.value
@@ -564,10 +565,8 @@ public struct KotoSelectTrigger: View {
             KotoIcon(trailingIcon, size: style.trailingIconSize)
                 .foregroundStyle(KotoDesignTokens.Colors.iconTertiary)
         }
-        .padding(.top, 5)
-        .padding(.bottom, 5)
-        .padding(.leading, 10)
-        .padding(.trailing, 8)
+        .padding(.vertical, 5)
+        .padding(.horizontal, 10)
         .frame(minWidth: minWidth, maxWidth: maxWidth, minHeight: style.minHeight, alignment: .leading)
         .background {
             ZStack {
@@ -587,7 +586,7 @@ public struct KotoSelectTrigger: View {
         )
         .opacity(isEnabled ? 1.0 : 0.5)
         .contentShape(shape)
-        .kotoPointerCursor()
+        .kotoPointerCursor(isEnabled)
         .animation(.easeOut(duration: 0.12), value: isHovered)
         .onHover { hovering in
             isHovered = hovering
@@ -632,7 +631,7 @@ public struct KotoSelectTrigger: View {
         }
         .opacity(isEnabled ? 1.0 : 0.5)
         .contentShape(shape)
-        .kotoPointerCursor()
+        .kotoPointerCursor(isEnabled)
         .animation(.easeOut(duration: 0.12), value: isHovered)
         .onHover { hovering in
             isHovered = hovering
@@ -762,7 +761,7 @@ public struct KotoMenuPopoverRow: View {
         }
         .buttonStyle(.plain)
         .opacity(isEnabled ? 1.0 : 0.45)
-        .kotoPointerCursor()
+        .kotoPointerCursor(isEnabled)
         .animation(.easeOut(duration: 0.1), value: isHovered)
         .onHover { hovering in
             isHovered = hovering
@@ -797,6 +796,7 @@ public struct KotoSelect<Option: Hashable>: View {
     private let maxWidth: CGFloat?
     private let popoverMinWidth: CGFloat
     private let arrowEdge: Edge
+    private let alignment: HorizontalAlignment
 
     @State private var isPresented = false
 
@@ -812,7 +812,8 @@ public struct KotoSelect<Option: Hashable>: View {
         minWidth: CGFloat? = nil,
         maxWidth: CGFloat? = nil,
         popoverMinWidth: CGFloat = KotoMenuPopoverSurface<EmptyView>.defaultMinWidth,
-        arrowEdge: Edge = .bottom
+        arrowEdge: Edge = .bottom,
+        alignment: HorizontalAlignment = .trailing
     ) {
         self._selection = selection
         self.options = options
@@ -826,6 +827,7 @@ public struct KotoSelect<Option: Hashable>: View {
         self.maxWidth = maxWidth
         self.popoverMinWidth = popoverMinWidth
         self.arrowEdge = arrowEdge
+        self.alignment = alignment
     }
 
     public var body: some View {
@@ -848,7 +850,7 @@ public struct KotoSelect<Option: Hashable>: View {
             )
         }
         .buttonStyle(.plain)
-        .kotoFloatingMenu(isPresented: $isPresented, edge: verticalEdge, alignment: .leading) {
+        .kotoFloatingMenu(isPresented: $isPresented, edge: verticalEdge, alignment: alignment) {
             KotoMenuPopoverSurface(minWidth: popoverMinWidth) {
                 ForEach(options, id: \.self) { option in
                     KotoMenuPopoverRow(
@@ -921,6 +923,10 @@ private struct KotoFloatingMenuModifier<MenuContent: View>: ViewModifier {
 }
 
 #if os(macOS)
+private final class KotoFirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 private final class KotoFloatingMenuPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -974,6 +980,7 @@ private final class KotoFloatingMenuCoordinator {
     private var hostingView: NSHostingView<AnyView>?
     private weak var parentWindow: NSWindow?
     private var localEventMonitor: Any?
+    private var globalEventMonitor: Any?
     private var notificationObservers: [NSObjectProtocol] = []
 
     init(isPresented: Binding<Bool>) {
@@ -1014,7 +1021,7 @@ private final class KotoFloatingMenuCoordinator {
         tearDown()
         self.parentWindow = parentWindow
 
-        let hosting = NSHostingView(rootView: wrappedContent)
+        let hosting = KotoFirstMouseHostingView(rootView: wrappedContent)
         hosting.sizingOptions = [.intrinsicContentSize]
 
         let panel = KotoFloatingMenuPanel(
@@ -1127,7 +1134,6 @@ private final class KotoFloatingMenuCoordinator {
             let eventType = event.type
             let keyCode = event.keyCode
             let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            let eventWindowNumber = event.windowNumber
             let consumed = MainActor.assumeIsolated { () -> Bool in
                 guard let self, let panel = self.panel else { return false }
 
@@ -1140,13 +1146,8 @@ private final class KotoFloatingMenuCoordinator {
                 }
 
                 let mouseLocation = NSEvent.mouseLocation
-                if eventWindowNumber == panel.windowNumber {
-                    let cardRect = panel.frame.insetBy(dx: Self.shadowPadding, dy: Self.shadowPadding)
-                    if cardRect.contains(mouseLocation) {
-                        return false
-                    }
-                    self.dismiss()
-                    return true
+                if panel.frame.contains(mouseLocation) {
+                    return false
                 }
 
                 // Clicked outside the floating menu panel.
@@ -1162,6 +1163,14 @@ private final class KotoFloatingMenuCoordinator {
                 return clickedAnchor
             }
             return consumed ? nil : event
+        }
+
+        globalEventMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown]
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.dismiss()
+            }
         }
 
         let center = NotificationCenter.default
@@ -1231,6 +1240,10 @@ private final class KotoFloatingMenuCoordinator {
         if let localEventMonitor {
             NSEvent.removeMonitor(localEventMonitor)
             self.localEventMonitor = nil
+        }
+        if let globalEventMonitor {
+            NSEvent.removeMonitor(globalEventMonitor)
+            self.globalEventMonitor = nil
         }
         let center = NotificationCenter.default
         for observer in notificationObservers {

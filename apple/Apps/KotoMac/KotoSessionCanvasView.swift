@@ -11,6 +11,7 @@ struct KotoSessionCanvasView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: KotoMacWorkbenchModel
+    var showsTopHeader: Bool = true
     @Namespace private var composerNamespace
     @State private var canvasSize: CGSize = .zero
     @State private var bottomInsetHeight: CGFloat = 156
@@ -110,26 +111,28 @@ struct KotoSessionCanvasView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
 
             // Top smooth gradient fade + floating header capsules
-            ZStack(alignment: .top) {
-                LinearGradient(
-                    stops: [
-                        .init(color: KotoDesignTokens.Colors.canvasBackground, location: 0.0),
-                        .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.92), location: 0.42),
-                        .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.45), location: 0.72),
-                        .init(color: Color.clear, location: 1.0),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 100)
-                .allowsHitTesting(false)
+            if showsTopHeader {
+                ZStack(alignment: .top) {
+                    LinearGradient(
+                        stops: [
+                            .init(color: KotoDesignTokens.Colors.canvasBackground, location: 0.0),
+                            .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.92), location: 0.42),
+                            .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.45), location: 0.72),
+                            .init(color: Color.clear, location: 1.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 100)
+                    .allowsHitTesting(false)
 
-                topLeftFloatingHeader
-                    .padding(.top, 10)
-                    .padding(.bottom, 6)
-                    .padding(.horizontal, 16)
+                    topLeftFloatingHeader
+                        .padding(.top, 10)
+                        .padding(.bottom, 6)
+                        .padding(.horizontal, 16)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
             if model.isProjectInfoPopoverOpen && currentInfoMode == .popover {
                 Color.clear
@@ -156,7 +159,8 @@ struct KotoSessionCanvasView: View {
         }
         .modifier(
             KotoPopoverEscapeDismissModifier(
-                isActive: model.isProjectInfoPopoverOpen
+                isActive: !model.isMindViewActive
+                    && model.isProjectInfoPopoverOpen
                     && currentInfoMode == .popover
                     && !model.isRenamingTopbarTitle
                     && !model.isHandoffSheetPresented
@@ -343,6 +347,7 @@ struct KotoSessionCanvasView: View {
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .kotoPointerCursor(model.selectedSession != nil && !model.isActiveTargetReadOnly)
                     .onTapGesture(count: 2) {
                         model.beginTopbarRename()
                     }
@@ -1121,7 +1126,7 @@ struct KotoSessionCanvasView: View {
     }
 }
 
-private struct KotoTopRightControlButton: View {
+struct KotoTopRightControlButton: View {
     let icon: KotoIconName
     let isActive: Bool
     let isDisabled: Bool

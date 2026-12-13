@@ -13,6 +13,7 @@ struct KotoMindCanvasView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: KotoMacWorkbenchModel
+    var showsTopHeader: Bool = true
     private let avatarStore = KotoAssistantAvatarStore.shared
     @State private var bottomInsetHeight: CGFloat = 140
     @State private var scrollFollowState = KotoStreamScrollFollowState()
@@ -57,7 +58,7 @@ struct KotoMindCanvasView: View {
 
                     HStack {
                         Spacer(minLength: 0)
-                        KotoMindComposerView(model: model, autoFocusOnAppear: model.store.isHubConnected)
+                        KotoMindComposerView(model: model, autoFocusOnAppear: model.isMindViewActive && model.store.isHubConnected)
                         Spacer(minLength: 0)
                     }
                 }
@@ -87,26 +88,28 @@ struct KotoMindCanvasView: View {
             }
 
             // Top smooth gradient fade + centered clickable Liquid Glass identity capsule
-            ZStack(alignment: .top) {
-                LinearGradient(
-                    stops: [
-                        .init(color: KotoDesignTokens.Colors.canvasBackground, location: 0.0),
-                        .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.92), location: 0.42),
-                        .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.45), location: 0.72),
-                        .init(color: Color.clear, location: 1.0),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 100)
-                .allowsHitTesting(false)
+            if showsTopHeader {
+                ZStack(alignment: .top) {
+                    LinearGradient(
+                        stops: [
+                            .init(color: KotoDesignTokens.Colors.canvasBackground, location: 0.0),
+                            .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.92), location: 0.42),
+                            .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.45), location: 0.72),
+                            .init(color: Color.clear, location: 1.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 100)
+                    .allowsHitTesting(false)
 
-                mindTopHeaderBar
-                    .padding(.top, 10)
-                    .padding(.bottom, 6)
-                    .padding(.horizontal, 16)
+                    mindTopHeaderBar
+                        .padding(.top, 10)
+                        .padding(.bottom, 6)
+                        .padding(.horizontal, 16)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: scrollFollowState.showsScrollToBottomButton)
         .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.store.lastNotice)

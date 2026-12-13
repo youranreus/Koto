@@ -252,8 +252,7 @@ struct KotoSettingsModalView: View {
                         ) {
                             SettingsExternalEditorSelect(
                                 selection: model.defaultExternalEditor,
-                                editors: model.availableExternalEditors,
-                                minWidth: 148
+                                editors: model.availableExternalEditors
                             ) { editor in
                                 model.setDefaultExternalEditor(editor)
                             }
@@ -549,8 +548,7 @@ struct KotoSettingsModalView: View {
 
                                     SettingsProviderPresetSelect(
                                         selectedProvider: model.mindSettingsProviderDraft,
-                                        providers: KotoMindSettingsPresentation.commonProviders,
-                                        minWidth: 78
+                                        providers: KotoMindSettingsPresentation.commonProviders
                                     ) { provider in
                                         model.mindSettingsProviderDraft = provider
                                     }
@@ -869,8 +867,8 @@ struct KotoSettingsModalView: View {
                     entry.models.first(where: { $0.id == modelId })?.name ?? modelId
                 },
                 placeholder: "暂无可用模型",
-                minWidth: 168,
-                popoverMinWidth: 220
+                popoverMinWidth: 220,
+                alignment: .trailing
             )
             .fixedSize()
             .disabled(isDisabled || entry.models.isEmpty)
@@ -902,8 +900,8 @@ struct KotoSettingsModalView: View {
                     levels.first(where: { $0.value == value })?.label ?? value
                 },
                 placeholder: "不支持",
-                minWidth: 120,
-                popoverMinWidth: 160
+                popoverMinWidth: 160,
+                alignment: .trailing
             )
             .fixedSize()
             .disabled(isDisabled || levels.isEmpty)
@@ -1405,8 +1403,8 @@ struct KotoSettingsModalView: View {
                         ),
                         options: allowedProjectAuths.map(SettingsAuthLevelOption.init),
                         label: { KotoDispatchPolicyPresentation.shortLabel(for: $0.level) },
-                        minWidth: 108,
-                        popoverMinWidth: 180
+                        popoverMinWidth: 180,
+                        alignment: .trailing
                     )
                     .fixedSize()
                     .disabled(!canMutate)
@@ -1424,8 +1422,8 @@ struct KotoSettingsModalView: View {
                         ),
                         options: allowedMindModes.map(SettingsRuntimeModeOption.init),
                         label: { KotoStrategyPolicy.displayName(for: $0.mode) },
-                        minWidth: 108,
-                        popoverMinWidth: 180
+                        popoverMinWidth: 180,
+                        alignment: .trailing
                     )
                     .fixedSize()
                     .disabled(!canMutate)
@@ -1844,8 +1842,8 @@ struct KotoSettingsModalView: View {
                     ),
                     options: allowedAuths.map(SettingsAuthLevelOption.init),
                     label: { KotoDispatchPolicyPresentation.shortLabel(for: $0.level) },
-                    minWidth: 104,
-                    popoverMinWidth: 180
+                    popoverMinWidth: 180,
+                    alignment: .trailing
                 )
                 .fixedSize()
                 .disabled(!canMutate)
@@ -1869,8 +1867,8 @@ struct KotoSettingsModalView: View {
                     ),
                     options: allowedMindModes.map(SettingsRuntimeModeOption.init),
                     label: { KotoStrategyPolicy.displayName(for: $0.mode) },
-                    minWidth: 104,
-                    popoverMinWidth: 180
+                    popoverMinWidth: 180,
+                    alignment: .trailing
                 )
                 .fixedSize()
                 .disabled(!canMutate)
@@ -2394,7 +2392,7 @@ private struct SettingsRuntimeModeOption: Hashable {
 private struct SettingsExternalEditorSelect: View {
     let selection: KotoExternalEditorId
     let editors: [KotoExternalEditorId]
-    var minWidth: CGFloat? = 148
+    var minWidth: CGFloat? = nil
     let onSelect: (KotoExternalEditorId) -> Void
 
     @State private var isPresented = false
@@ -2420,10 +2418,8 @@ private struct SettingsExternalEditorSelect: View {
                 KotoIcon(.chevronDown, size: KotoSelectTriggerStyle.standard.trailingIconSize)
                     .foregroundStyle(KotoDesignTokens.Colors.iconTertiary)
             }
-            .padding(.top, 5)
-            .padding(.bottom, 5)
-            .padding(.leading, 10)
-            .padding(.trailing, 8)
+            .padding(.vertical, 5)
+            .padding(.horizontal, 10)
             .frame(minWidth: minWidth, minHeight: KotoSelectTriggerStyle.standard.minHeight, alignment: .leading)
             .background {
                 ZStack {
@@ -2443,7 +2439,7 @@ private struct SettingsExternalEditorSelect: View {
             )
             .opacity(isEnabled ? 1.0 : 0.5)
             .contentShape(shape)
-            .kotoPointerCursor()
+            .kotoPointerCursor(isEnabled)
             .animation(.easeOut(duration: 0.12), value: isHovered)
             .onHover { hovering in
                 isHovered = hovering
@@ -2519,7 +2515,7 @@ private struct SettingsExternalEditorPopoverRow: View {
 private struct SettingsProviderPresetSelect: View {
     let selectedProvider: String
     let providers: [String]
-    var minWidth: CGFloat? = 78
+    var minWidth: CGFloat? = nil
     let onSelect: (String) -> Void
 
     @State private var isPresented = false

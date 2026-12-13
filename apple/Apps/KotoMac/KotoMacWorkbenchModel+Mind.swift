@@ -189,7 +189,10 @@ extension KotoMacWorkbenchModel {
         }
 
         if store.isHubConnected {
-            refreshMindWorkbenchState()
+            Task { @MainActor [weak self] in
+                await Task.yield()
+                self?.refreshMindWorkbenchState()
+            }
         }
     }
 

@@ -143,27 +143,19 @@ struct KotoMindDrawerView: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
                         .frame(maxWidth: 200)
-                        .background(
-                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                                .fill(KotoDesignTokens.Colors.surfaceElevated)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                                .strokeBorder(KotoDesignTokens.Colors.borderPrimary, lineWidth: KotoDesignTokens.hairlineWidth)
-                        )
                         .onSubmit {
-                            finishInlineNameEdit(commit: true)
+                            commitNameEdit()
                         }
                         .onExitCommand {
-                            finishInlineNameEdit(commit: false)
+                            cancelNameEdit()
                         }
                         .onAppear {
                             didFinishNameEdit = false
                             isNameFieldFocused = true
                         }
                         .onChange(of: isNameFieldFocused) { wasFocused, nowFocused in
-                            if wasFocused && !nowFocused {
-                                finishInlineNameEdit(commit: true)
+                            if wasFocused && !nowFocused && isEditingName {
+                                commitNameEdit()
                             }
                         }
                 } else {
@@ -213,17 +205,23 @@ struct KotoMindDrawerView: View {
         .frame(maxWidth: .infinity, alignment: .center)
     }
 
-    private func finishInlineNameEdit(commit: Bool) {
+    private func commitNameEdit() {
         guard !didFinishNameEdit else { return }
         didFinishNameEdit = true
         isEditingName = false
-        if commit {
-            if model.hasUnsavedAssistantDisplayNameChange {
-                model.saveAssistantDisplayName()
-            }
+        let trimmed = model.mindSettingsDisplayNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty && model.hasUnsavedAssistantDisplayNameChange {
+            model.saveAssistantDisplayName()
         } else {
             model.mindSettingsDisplayNameDraft = model.store.mindSettings?.displayName ?? ""
         }
+    }
+
+    private func cancelNameEdit() {
+        guard !didFinishNameEdit else { return }
+        didFinishNameEdit = true
+        isEditingName = false
+        model.mindSettingsDisplayNameDraft = model.store.mindSettings?.displayName ?? ""
     }
 
     // MARK: - Grok-Style Avatar Picker Popover
