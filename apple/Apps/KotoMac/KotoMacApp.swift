@@ -94,6 +94,16 @@ struct KotoMacApp: App {
             }
 
             CommandMenu("工作台") {
+                Button("搜索会话…") {
+                    if workbenchModel.isSessionSearchPresented {
+                        workbenchModel.dismissSessionSearch()
+                    } else {
+                        workbenchModel.openSessionSearch()
+                    }
+                }
+                .keyboardShortcut("k", modifiers: .command)
+                .disabled(workbenchModel.isOnboardingPresented || workbenchModel.isSettingsPresented)
+
                 Button("切换到\(workbenchModel.assistantDisplayName)") {
                     workbenchModel.selectMindView()
                 }

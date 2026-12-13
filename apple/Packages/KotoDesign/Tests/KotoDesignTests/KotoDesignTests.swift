@@ -216,6 +216,88 @@ private func makeTestSession(
     #expect(byBranch.flatMap(\.sessions).map(\.sessionId) == ["s-a"])
 }
 
+@Test func sessionSearchResultAssignsSequentialIndicesAndCmd1Through9Shortcuts() {
+    let project = makeTestProject(id: "p-1", name: "Koto")
+    var sessions: [KotoCodingSession] = []
+
+    // 1 needsAttention, 9 inProgress, 1 completed => 11 total sessions
+    sessions.append(
+        makeTestSession(
+            id: "s-attn",
+            title: "Approval needed",
+            status: .awaitingApproval,
+            lastActivityAt: "2026-04-10T10:15:00Z"
+        )
+    )
+    for i in 1...9 {
+        let minute = String(format: "%02d", 10 + i)
+        sessions.append(
+            makeTestSession(
+                id: "s-run-\(i)",
+                title: "Session \(i)",
+                status: .idle,
+                lastActivityAt: "2026-04-10T10:\(minute):00Z"
+            )
+        )
+    }
+    sessions.append(
+        makeTestSession(
+            id: "s-done",
+            title: "Completed session",
+            status: .settled,
+            lastActivityAt: "2026-04-10T09:00:00Z"
+        )
+    )
+
+    let result = KotoSessionSidebarGrouper.searchResult(
+        sessions: sessions,
+        projectsById: [project.projectId: project],
+        searchQuery: ""
+    )
+
+    #expect(result.sections.map(\.group) == [.needsAttention, .inProgress, .completed])
+    #expect(result.flatItems.count == 11)
+    #expect(result.flatItems.map(\.globalIndex) == Array(0..<11))
+    #expect(result.flatItems.prefix(9).map(\.shortcutNumber) == [1, 2, 3, 4, 5, 6, 7, 8, 9])
+    #expect(result.flatItems[9].shortcutNumber == nil)
+    #expect(result.flatItems[10].shortcutNumber == nil)
+    #expect(result.sections[0].items.first?.shortcutNumber == 1)
+    #expect(result.sections[1].items.first?.shortcutNumber == 2)
+}
+
+@Test func sidebarSessionPresentationFormatsMetadataAndSearchSubtitles() {
+    #expect(
+        KotoSidebarSessionPresentation.rowMetadataText(
+            projectName: "Koto",
+            machineName: "MacBook Pro",
+            isRemoteOffline: false
+        ) == "Koto · MacBook Pro"
+    )
+    #expect(
+        KotoSidebarSessionPresentation.rowMetadataText(
+            projectName: "Koto",
+            machineName: "Linux Box",
+            isRemoteOffline: true
+        ) == "Koto · Linux Box · 离线"
+    )
+    #expect(
+        KotoSidebarSessionPresentation.searchSubtitleText(
+            projectName: "Koto",
+            machineName: "MacBook Pro",
+            branch: "feat/sidebar",
+            isRemoteOffline: false
+        ) == "Koto · MacBook Pro · feat/sidebar"
+    )
+    #expect(
+        KotoSidebarSessionPresentation.searchSubtitleText(
+            projectName: "Koto",
+            machineName: "Linux Box",
+            branch: "   ",
+            isRemoteOffline: true
+        ) == "Koto · Linux Box · 离线"
+    )
+}
+
 @Test func composerGateDisablesWriteWhenOfflineAndRequiresProjectForNewSession() {
     let connectedInfo = ConnectedMachineInfo(
         machineId: "mach-local",

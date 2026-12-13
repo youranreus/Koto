@@ -30,6 +30,7 @@
 		100000010000000000000054 /* KotoKanbanBoardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000054 /* KotoKanbanBoardView.swift */; };
 		100000010000000000000055 /* KotoMacWorkbenchModel+Dispatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000055 /* KotoMacWorkbenchModel+Dispatch.swift */; };
 		100000010000000000000056 /* KotoDispatchProposalCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000056 /* KotoDispatchProposalCardView.swift */; };
+		100000010000000000000059 /* KotoSessionSearchModalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000059 /* KotoSessionSearchModalView.swift */; };
 		100000010000000000000041 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000041 /* Assets.xcassets */; };
 		100000010000000000000002 /* KotoIOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000002 /* KotoIOSApp.swift */; };
 		100000010000000000000060 /* KotoIOSModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000060 /* KotoIOSModel.swift */; };
@@ -82,6 +83,7 @@
 		200000010000000000000054 /* KotoKanbanBoardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoKanbanBoardView.swift; sourceTree = "<group>"; };
 		200000010000000000000055 /* KotoMacWorkbenchModel+Dispatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KotoMacWorkbenchModel+Dispatch.swift"; sourceTree = "<group>"; };
 		200000010000000000000056 /* KotoDispatchProposalCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoDispatchProposalCardView.swift; sourceTree = "<group>"; };
+		200000010000000000000059 /* KotoSessionSearchModalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoSessionSearchModalView.swift; sourceTree = "<group>"; };
 		200000010000000000000057 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		200000010000000000000058 /* KotoMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = KotoMac.entitlements; sourceTree = "<group>"; };
 		200000010000000000000041 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -178,6 +180,7 @@
 				200000010000000000000054 /* KotoKanbanBoardView.swift */,
 				200000010000000000000055 /* KotoMacWorkbenchModel+Dispatch.swift */,
 				200000010000000000000056 /* KotoDispatchProposalCardView.swift */,
+				200000010000000000000059 /* KotoSessionSearchModalView.swift */,
 				200000010000000000000057 /* Info.plist */,
 				200000010000000000000058 /* KotoMac.entitlements */,
 				200000010000000000000041 /* Assets.xcassets */,
@@ -353,6 +356,7 @@
 				100000010000000000000054 /* KotoKanbanBoardView.swift in Sources */,
 				100000010000000000000055 /* KotoMacWorkbenchModel+Dispatch.swift in Sources */,
 				100000010000000000000056 /* KotoDispatchProposalCardView.swift in Sources */,
+				100000010000000000000059 /* KotoSessionSearchModalView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
