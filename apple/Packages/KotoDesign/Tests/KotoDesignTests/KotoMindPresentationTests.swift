@@ -758,3 +758,144 @@ private func makeMindSettings(
     #expect(KotoKanbanTaskStatusPresentation.formatScheduledSummary(isoTimestamp: "invalid") == "invalid")
     #expect(KotoKanbanTaskStatusPresentation.formatScheduledSummary(isoTimestamp: nil) == nil)
 }
+
+@Test func mindTurnGroupingCollapsesHistoricalMultiStepTurnAndPreservesToolNamesAndReply() {
+    let entries: [MindTranscriptEntry] = [
+        MindTranscriptEntry(
+            id: "u1",
+            turnId: "turn-1",
+            timestamp: "2026-04-12T09:00:00Z",
+            kind: .userMessage(
+                text: "帮我检查项目状态",
+                references: [],
+                resolvedReferences: [],
+                clientActionId: nil,
+                deliveryState: .confirmed(seq: 1)
+            )
+        ),
+        MindTranscriptEntry(
+            id: "a1-think",
+            turnId: "turn-1",
+            timestamp: "2026-04-12T09:00:01Z",
+            kind: .assistantMessage(text: "", reasoning: "先列出活跃会话和任务看板", status: nil)
+        ),
+        MindTranscriptEntry(
+            id: "t1",
+            turnId: "turn-1",
+            timestamp: "2026-04-12T09:00:02Z",
+            kind: .toolMessage(toolName: "list_sessions", toolCallId: "tc-1", text: "2 active sessions")
+        ),
+        MindTranscriptEntry(
+            id: "t2",
+            turnId: "turn-1",
+            timestamp: "2026-04-12T09:00:03Z",
+            kind: .toolMessage(toolName: "get_kanban_tasks", toolCallId: "tc-2", text: "3 open tasks")
+        ),
+        MindTranscriptEntry(
+            id: "a1-final",
+            turnId: "turn-1",
+            timestamp: "2026-04-12T09:00:05Z",
+            kind: .assistantMessage(
+                text: "当前有 2 个活跃会话和 3 个待处理任务。",
+                reasoning: "汇总结果回复用户",
+                status: nil
+            )
+        ),
+    ]
+
+    let segments = KotoMindTurnGrouping.group(entries: entries)
+    #expect(segments.count == 2)
+
+    guard case .userMessage(let userEntry) = segments[0] else {
+        Issue.record("Expected first segment to be userMessage")
+        return
+    }
+    #expect(userEntry.id == "u1")
+
+    guard case .assistantTurn(let group) = segments[1] else {
+        Issue.record("Expected second segment to be assistantTurn")
+        return
+    }
+    #expect(group.isCollapsedByDefault == true)
+    #expect(group.hasWorkItems == true)
+    #expect(group.thinkingStepCount == 2)
+    #expect(group.toolCallCount == 2)
+    #expect(group.workSummaryText == "已思考并调用 2 个工具")
+    #expect(group.finalReplyText == "当前有 2 个活跃会话和 3 个待处理任务。")
+    #expect(group.finalReplyEntryId == "a1-final")
+
+    let toolTitles = group.workItems.compactMap { item -> String? in
+        if case .toolCall(_, let summary) = item { return summary.title }
+        return nil
+    }
+    #expect(toolTitles == ["list_sessions", "get_kanban_tasks"])
+}
+
+@Test func mindTurnGroupingKeepsFreshlyCompletedTurnExpandedAndHandlesPlainReply() {
+    let entries: [MindTranscriptEntry] = [
+        MindTranscriptEntry(
+            id: "u1",
+            turnId: "turn-old",
+            timestamp: "2026-04-12T09:00:00Z",
+            kind: .userMessage(
+                text: "你好",
+                references: [],
+                resolvedReferences: [],
+                clientActionId: nil,
+                deliveryState: .confirmed(seq: 1)
+            )
+        ),
+        MindTranscriptEntry(
+            id: "a1",
+            turnId: "turn-old",
+            timestamp: "2026-04-12T09:00:01Z",
+            kind: .assistantMessage(text: "你好，有什么可以帮你？", reasoning: nil, status: nil)
+        ),
+        MindTranscriptEntry(
+            id: "u2",
+            turnId: "turn-live",
+            timestamp: "2026-04-12T09:01:00Z",
+            kind: .userMessage(
+                text: "查下设备",
+                references: [],
+                resolvedReferences: [],
+                clientActionId: nil,
+                deliveryState: .confirmed(seq: 2)
+            )
+        ),
+        MindTranscriptEntry(
+            id: "t2",
+            turnId: "turn-live",
+            timestamp: "2026-04-12T09:01:01Z",
+            kind: .toolMessage(toolName: "list_machines", toolCallId: "tc-9", text: "MacBook Pro online")
+        ),
+        MindTranscriptEntry(
+            id: "a2",
+            turnId: "turn-live",
+            timestamp: "2026-04-12T09:01:02Z",
+            kind: .assistantMessage(text: "MacBook Pro 当前在线。", reasoning: nil, status: nil)
+        ),
+    ]
+
+    let segments = KotoMindTurnGrouping.group(
+        entries: entries,
+        freshlyCompletedTurnIds: ["turn-live"]
+    )
+    #expect(segments.count == 4)
+
+    if case .assistantTurn(let plainGroup) = segments[1] {
+        #expect(plainGroup.hasWorkItems == false)
+        #expect(plainGroup.finalReplyText == "你好，有什么可以帮你？")
+    } else {
+        Issue.record("Expected plain assistant turn")
+    }
+
+    if case .assistantTurn(let liveGroup) = segments[3] {
+        #expect(liveGroup.isCollapsedByDefault == false)
+        #expect(liveGroup.toolCallCount == 1)
+        #expect(liveGroup.workSummaryText == "已调用 1 个工具")
+        #expect(liveGroup.finalReplyText == "MacBook Pro 当前在线。")
+    } else {
+        Issue.record("Expected freshly completed assistant turn")
+    }
+}

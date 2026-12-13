@@ -41,8 +41,8 @@ struct KotoFloatingComposerView: View {
                     ZStack(alignment: .topLeading) {
                         if model.currentDraftText.isEmpty && !hasUncommittedEditorInput {
                             Text(gate.placeholder)
-                                .font(.system(size: 13.5))
-                                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                                .font(KotoDesignTokens.Typography.body)
+                                .foregroundStyle(KotoDesignTokens.Colors.textQuaternary)
                                 .padding(.top, 2)
                                 .padding(.leading, 4)
                                 .allowsHitTesting(false)
@@ -84,9 +84,9 @@ struct KotoFloatingComposerView: View {
                     .padding(.bottom, 9)
                     .padding(.top, 2)
             }
-            .kotoFloatingComposerGlass(cornerRadius: KotoDesignTokens.Radius.xxl)
+            .kotoFloatingComposerGlass(cornerRadius: KotoDesignTokens.Radius.composer)
             .overlay(
-                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xxl, style: .continuous)
+                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.composer, style: .continuous)
                     .strokeBorder(
                         isDropTargeted ? KotoDesignTokens.accentColor : Color.clear,
                         lineWidth: isDropTargeted ? 1.5 : 0

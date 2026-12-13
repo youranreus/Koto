@@ -13,9 +13,12 @@ struct KotoMindCanvasView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: KotoMacWorkbenchModel
+    private let avatarStore = KotoAssistantAvatarStore.shared
     @State private var scrollFollowState = KotoStreamScrollFollowState()
     @State private var isUserScrollDragging = false
     @State private var scrollToBottomRequestToken = 0
+    @State private var freshlyCompletedTurnIds: Set<String> = []
+    @State private var wasMindRunning = false
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -30,9 +33,11 @@ struct KotoMindCanvasView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            centeredMindHeaderCapsule
+        }
+        .safeAreaBar(edge: .top, spacing: 0) {
+            mindTopHeaderBar
                 .padding(.top, 10)
+                .padding(.bottom, 6)
                 .padding(.horizontal, 16)
         }
         .overlay(alignment: .bottom) {
@@ -42,7 +47,7 @@ struct KotoMindCanvasView: View {
                     .transition(.scale(scale: 0.85).combined(with: .opacity))
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .safeAreaBar(edge: .bottom, spacing: 0) {
             if model.store.isHubConfigured || !model.store.mindSessions.isEmpty {
                 VStack(spacing: KotoDesignTokens.Spacing.sm) {
                     if let notice = model.store.lastNotice {
@@ -63,134 +68,51 @@ struct KotoMindCanvasView: View {
                 .padding(.horizontal, KotoDesignTokens.Spacing.xl)
                 .padding(.bottom, KotoDesignTokens.Spacing.md)
                 .padding(.top, KotoDesignTokens.Spacing.sm)
-                .background {
-                    LinearGradient(
-                        stops: [
-                            .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0), location: 0.0),
-                            .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.84), location: 0.36),
-                            .init(color: KotoDesignTokens.Colors.canvasBackground, location: 0.72),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .allowsHitTesting(false)
-                }
             }
         }
         .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: scrollFollowState.showsScrollToBottomButton)
         .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.store.lastNotice)
-        .alert(
-            "删除会话",
-            isPresented: Binding(
-                get: { model.pendingMindSessionDeletion != nil },
-                set: { if !$0 { model.pendingMindSessionDeletion = nil } }
-            ),
-            presenting: model.pendingMindSessionDeletion
-        ) { _ in
-            Button("取消", role: .cancel) {
-                model.pendingMindSessionDeletion = nil
-            }
-            Button("删除", role: .destructive) {
-                model.confirmDeleteMindSession()
-            }
-        } message: { session in
-            Text("确定要删除「\(session.title)」吗？该会话的历史记录将被永久移除。")
-        }
     }
 
-    // MARK: - Top Centered Liquid Glass Mind Capsule
+    // MARK: - Top Compact Centered Header + Standalone Right Drawer Toggle
 
-    private var centeredMindHeaderCapsule: some View {
-        let anchor = model.mindAnchorPresentation
-        let sessionTitle = model.activeMindSession?.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let hasSessionTitle = sessionTitle != nil && !(sessionTitle?.isEmpty ?? true)
-
-        return Button {
-            withAnimation(KotoMotion.drawer(reduceMotion: reduceMotion)) {
-                model.toggleMindDrawer()
-            }
-        } label: {
+    private var mindTopHeaderBar: some View {
+        ZStack {
             HStack(spacing: 8) {
-                ZStack {
-                    Circle()
-                        .fill(KotoDesignTokens.accentColor.opacity(0.14))
-                        .frame(width: 22, height: 22)
-                    KotoIcon(.sparkles, size: KotoDesignTokens.Icon.Size.xs)
-                        .foregroundStyle(KotoDesignTokens.accentColor)
-                }
+                KotoAssistantAvatarView(
+                    displayName: model.assistantDisplayName,
+                    config: avatarStore.config,
+                    size: KotoAssistantAvatarView.StandardSize.header
+                )
 
                 Text(model.assistantDisplayName)
                     .font(KotoDesignTokens.Typography.headerCapsuleTitle)
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-
-                if hasSessionTitle, let title = sessionTitle {
-                    Text("·")
-                        .font(KotoDesignTokens.Typography.headerCapsuleSubtitle)
-                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                    Text(title)
-                        .font(KotoDesignTokens.Typography.headerCapsuleSubtitle)
-                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(maxWidth: 220, alignment: .leading)
-                }
-
-                Circle()
-                    .fill(model.store.isGlobalPanicActive ? KotoDesignTokens.Colors.statusDanger : anchor.hubStatusTint)
-                    .frame(width: 6, height: 6)
-
-                if model.store.isGlobalPanicActive {
-                    Text("已紧急停止")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
-                        .padding(.horizontal, 5.5)
-                        .padding(.vertical, 1)
-                        .background(
-                            Capsule()
-                                .fill(KotoDesignTokens.Colors.statusDanger.opacity(0.14))
-                        )
-                }
-
-                if anchor.showsDispatchProposalBadge {
-                    Text("\(anchor.pendingDispatchProposalCount)")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 5.5)
-                        .padding(.vertical, 1)
-                        .background(
-                            Capsule()
-                                .fill(KotoDesignTokens.Colors.statusDanger)
-                        )
-                }
-
-                if anchor.reviewPendingTaskCount > 0 {
-                    Text("\(anchor.reviewPendingTaskCount)")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(
-                            Capsule()
-                                .fill(KotoDesignTokens.Colors.statusAttention.opacity(0.14))
-                        )
-                }
-
-                KotoIcon(model.isMindDrawerOpen ? .panelRight : .chevronDown, size: 11)
-                    .foregroundStyle(
-                        model.isMindDrawerOpen
-                            ? KotoDesignTokens.accentColor
-                            : KotoDesignTokens.Colors.textTertiary
-                    )
+                    .lineLimit(1)
             }
-            .padding(.horizontal, 14)
+            .padding(.leading, 7)
+            .padding(.trailing, 14)
             .frame(height: Self.topbarCapsuleHeight)
-            .contentShape(Capsule())
+            .kotoFloatingControlGlass(interactive: false)
+
+            HStack {
+                Spacer(minLength: 0)
+
+                Button {
+                    withAnimation(KotoMotion.drawer(reduceMotion: reduceMotion)) {
+                        model.toggleMindDrawer()
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        KotoIcon(.panelRight, size: KotoDesignTokens.Icon.Size.sm)
+                        Text("概览")
+                    }
+                }
+                .buttonStyle(KotoCapsuleButtonStyle(variant: model.isMindDrawerOpen ? .outline : .secondary, size: .md))
+                .help(model.isMindDrawerOpen ? "收起右侧抽屉" : "打开右侧抽屉")
+            }
         }
-        .buttonStyle(.plain)
-        .kotoFloatingControlGlass(interactive: true)
-        .kotoPointerCursor()
-        .help(model.isMindDrawerOpen ? "收起右侧抽屉" : "打开右侧抽屉（管理会话、设置、设备状态与任务看板）")
-        .frame(maxWidth: .infinity, alignment: .center)
+        .frame(maxWidth: .infinity)
     }
 
     // MARK: - Calm Unpaired / Offline Setup Prompt
@@ -224,13 +146,8 @@ struct KotoMindCanvasView: View {
                     KotoIcon(.network, size: KotoDesignTokens.Icon.Size.sm)
                     Text("前往设置配对 Hub")
                 }
-                .font(.system(size: 13, weight: .semibold))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 6)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(KotoDesignTokens.accentColor)
-            .kotoPointerCursor()
+            .buttonStyle(KotoCapsuleButtonStyle(variant: .accent, size: .lg))
         }
         .padding(KotoDesignTokens.Spacing.xxl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -241,6 +158,10 @@ struct KotoMindCanvasView: View {
     private var mindSessionBody: some View {
         let detail = model.activeMindSessionDetail
         let entries = detail?.transcript ?? []
+        let segments = KotoMindTurnGrouping.group(
+            entries: entries,
+            freshlyCompletedTurnIds: freshlyCompletedTurnIds
+        )
         let activeDraft = detail?.activeDraft
         let isRunning = model.isActiveMindSessionRunning
         let unknownBanner = model.activeMindUnknownTurnPresentation
@@ -270,11 +191,11 @@ struct KotoMindCanvasView: View {
                         unknownTurnRecoveryBanner(unknownBanner)
                     }
 
-                    if entries.isEmpty && sessionProposals.isEmpty && activeDraft == nil && !isRunning {
+                    if segments.isEmpty && sessionProposals.isEmpty && activeDraft == nil && !isRunning {
                         mindEmptySessionHero
                     } else {
-                        ForEach(entries) { entry in
-                            mindTranscriptEntryRow(entry)
+                        ForEach(segments) { segment in
+                            mindTranscriptSegmentRow(segment)
                         }
 
                         if !historicalSessionProposals.isEmpty {
@@ -302,11 +223,13 @@ struct KotoMindCanvasView: View {
                         .id("mind-timeline-bottom")
                 }
                 .frame(maxWidth: 740, alignment: .leading)
-                .padding(.top, 70)
+                .padding(.top, KotoDesignTokens.Spacing.md)
                 .padding(.bottom, 24)
                 .padding(.horizontal, KotoDesignTokens.Spacing.xl)
                 .frame(maxWidth: .infinity, alignment: .center)
             }
+            .scrollEdgeEffectStyle(.soft, for: .top)
+            .scrollEdgeEffectStyle(.soft, for: .bottom)
             .onScrollGeometryChange(for: KotoScrollGeometrySnapshot.self) { geometry in
                 KotoScrollGeometrySnapshot(
                     contentOffsetY: geometry.contentOffset.y,
@@ -322,8 +245,22 @@ struct KotoMindCanvasView: View {
                 isUserScrollDragging = (newPhase == .interacting || newPhase == .decelerating)
             }
             .onChange(of: model.activeMindSessionId) { _, _ in
+                freshlyCompletedTurnIds.removeAll()
+                wasMindRunning = model.isActiveMindSessionRunning
                 scrollFollowState.resetForSessionSwitch()
                 proxy.scrollTo("mind-timeline-bottom", anchor: .bottom)
+            }
+            .onChange(of: isRunning) { oldRunning, newRunning in
+                if oldRunning && !newRunning {
+                    let latestSegments = KotoMindTurnGrouping.group(entries: model.activeMindSessionDetail?.transcript ?? [])
+                    if let lastAssistant = latestSegments.reversed().first(where: {
+                        if case .assistantTurn = $0 { return true }
+                        return false
+                    }) {
+                        freshlyCompletedTurnIds.insert(lastAssistant.id)
+                    }
+                }
+                wasMindRunning = newRunning
             }
             .onChange(of: entries.count) { oldCount, newCount in
                 if newCount > oldCount, let last = entries.last, case .userMessage = last.kind {
@@ -368,7 +305,7 @@ struct KotoMindCanvasView: View {
                 }
             }
 
-            Text("你可以直接询问各台设备上的项目进展、复查待办任务，或在下方输入 `@` 引用任意跨设备项目、会话或任务，点击顶部「\(model.assistantDisplayName)」胶囊可随时打开右侧抽屉。")
+            Text("你可以直接询问各台设备上的项目进展、复查待办任务，或在下方输入 `@` 引用任意跨设备项目、会话或任务，点击右上角「概览」可随时打开右侧抽屉。")
                 .font(KotoDesignTokens.Typography.bodyCompact)
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -384,9 +321,7 @@ struct KotoMindCanvasView: View {
                     Button("Hub 设置") {
                         model.openSettings(tab: .hub)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .kotoPointerCursor()
+                    .buttonStyle(KotoCapsuleButtonStyle(variant: .secondary, size: .sm))
                 }
                 .padding(12)
                 .background(
@@ -443,13 +378,10 @@ struct KotoMindCanvasView: View {
                             KotoIcon(.shieldCheck, size: KotoDesignTokens.Icon.Size.xs)
                         }
                         Text(banner.confirmButtonTitle)
-                            .font(.system(size: 12, weight: .semibold))
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(KotoDesignTokens.Colors.statusAttention)
+                .buttonStyle(KotoCapsuleButtonStyle(variant: .accent, size: .md))
                 .disabled(!banner.canConfirm)
-                .kotoPointerCursor(banner.canConfirm)
 
                 Spacer(minLength: 0)
             }
@@ -461,38 +393,39 @@ struct KotoMindCanvasView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                .strokeBorder(KotoDesignTokens.Colors.statusAttention.opacity(0.35), lineWidth: 0.75)
+                .strokeBorder(KotoDesignTokens.Colors.statusAttention.opacity(0.35), lineWidth: KotoDesignTokens.hairlineWidth)
         )
     }
 
-    // MARK: - Transcript Rows
+    // MARK: - Transcript Segments
 
     @ViewBuilder
-    private func mindTranscriptEntryRow(_ entry: MindTranscriptEntry) -> some View {
-        switch entry.kind {
-        case .userMessage(let text, let references, let resolvedRefs, _, let deliveryState):
-            KotoMindUserMessageRow(
-                text: text,
-                references: references,
-                resolvedReferences: resolvedRefs,
-                deliveryState: deliveryState,
-                isRetrying: model.retryingMindEntryIds.contains(entry.id),
-                canRetry: model.store.isHubConnected,
-                resolveChip: { uri, label, resolved in
-                    model.resolveReferenceChip(uri: uri, label: label, resolved: resolved)
-                },
-                onTapReference: { uri in
-                    model.navigateToContextReference(uri: uri)
-                },
-                onRetry: {
-                    model.retryFailedMindUserMessage(entryId: entry.id, text: text, references: references)
-                }
-            )
+    private func mindTranscriptSegmentRow(_ segment: KotoMindTranscriptSegment) -> some View {
+        switch segment {
+        case .userMessage(let entry):
+            if case .userMessage(let text, let references, let resolvedRefs, _, let deliveryState) = entry.kind {
+                KotoMindUserMessageRow(
+                    text: text,
+                    references: references,
+                    resolvedReferences: resolvedRefs,
+                    deliveryState: deliveryState,
+                    isRetrying: model.retryingMindEntryIds.contains(entry.id),
+                    canRetry: model.store.isHubConnected,
+                    resolveChip: { uri, label, resolved in
+                        model.resolveReferenceChip(uri: uri, label: label, resolved: resolved)
+                    },
+                    onTapReference: { uri in
+                        model.navigateToContextReference(uri: uri)
+                    },
+                    onRetry: {
+                        model.retryFailedMindUserMessage(entryId: entry.id, text: text, references: references)
+                    }
+                )
+            }
 
-        case .assistantMessage(let text, let reasoning, _):
-            KotoMindReplyRow(
-                text: text,
-                reasoning: reasoning,
+        case .assistantTurn(let group):
+            KotoMindAssistantTurnRow(
+                group: group,
                 resolveChip: { uri in
                     model.resolveReferenceChip(uri: uri)
                 },
@@ -501,18 +434,9 @@ struct KotoMindCanvasView: View {
                 }
             )
 
-        case .toolMessage(let toolName, let toolCallId, let text):
-            KotoToolCallDisclosure(
-                toolCall: KotoMindToolDisclosureMapper.mapToolMessage(
-                    entryId: entry.id,
-                    toolName: toolName,
-                    toolCallId: toolCallId,
-                    text: text
-                )
-            )
-
-        case .systemMessage(let text):
-            if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        case .systemMessage(let entry):
+            if case .systemMessage(let text) = entry.kind,
+               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 KotoMindSystemMessageRow(
                     text: text,
                     resolveChip: { uri in
@@ -558,11 +482,14 @@ struct KotoMindCanvasView: View {
             }
 
             if !draft.text.isEmpty {
-                KotoStreamingMarkdownView(markdown: draft.text, isStreaming: isRunning)
+                KotoStreamingMarkdownView(markdown: draft.text, isStreaming: isRunning, hugging: true)
+                    .kotoAssistantBubble()
+                    .frame(maxWidth: 560, alignment: .leading)
             } else if isRunning {
                 KotoStreamingPulseIndicator()
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func dispatchProposalCard(_ proposal: KotoDispatchProposal) -> some View {
@@ -766,9 +693,8 @@ private struct KotoMindUserMessageRow: View {
     }
 }
 
-private struct KotoMindReplyRow: View {
-    let text: String
-    let reasoning: String?
+private struct KotoMindAssistantTurnRow: View {
+    let group: KotoMindAssistantTurnGroup
     let resolveChip: (String) -> KotoMindReferenceChipPresentation
     let onTapReference: (String) -> Void
 
@@ -776,21 +702,29 @@ private struct KotoMindReplyRow: View {
     @State private var isCopyFeedbackActive = false
 
     private var inlineChips: [KotoMindReferenceChipPresentation] {
-        KotoMindReferenceParser.extractReferenceURIs(from: text).map { resolveChip($0) }
+        KotoMindReferenceParser.extractReferenceURIs(from: group.finalReplyText).map { resolveChip($0) }
     }
 
     var body: some View {
         let chips = inlineChips
 
         VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
-            if let reasoning, !reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                KotoThinkingDisclosure(text: reasoning, isStreaming: false, initiallyExpanded: false)
+            if group.hasWorkItems {
+                KotoMindWorkGroupDisclosure(
+                    summaryText: group.workSummaryText,
+                    workItems: group.workItems,
+                    initiallyExpanded: !group.isCollapsedByDefault
+                )
             }
 
-            if !text.isEmpty {
-                KotoStreamingMarkdownView(markdown: text, isStreaming: false)
-                    .kotoAssistantBubble()
-                    .frame(maxWidth: 560, alignment: .leading)
+            if !group.finalReplyText.isEmpty {
+                KotoStreamingMarkdownView(
+                    markdown: group.finalReplyText,
+                    isStreaming: false,
+                    hugging: true
+                )
+                .kotoAssistantBubble()
+                .frame(maxWidth: 560, alignment: .leading)
             }
 
             if !chips.isEmpty {
@@ -804,10 +738,10 @@ private struct KotoMindReplyRow: View {
                 .padding(.top, 2)
             }
 
-            if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if !group.finalReplyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 HStack(spacing: 6) {
                     KotoCopyFeedbackButton(
-                        text: text,
+                        text: group.finalReplyText,
                         label: "复制",
                         helpText: "复制回复全文",
                         onCopiedStateChange: { active in
@@ -827,6 +761,94 @@ private struct KotoMindReplyRow: View {
                 isHovered = hovering
             }
         }
+    }
+}
+
+private struct KotoMindWorkGroupDisclosure: View {
+    let summaryText: String
+    let workItems: [KotoMindWorkItem]
+
+    @State private var isExpanded: Bool
+    @State private var isHovered: Bool = false
+
+    init(summaryText: String, workItems: [KotoMindWorkItem], initiallyExpanded: Bool) {
+        self.summaryText = summaryText
+        self.workItems = workItems
+        self._isExpanded = State(initialValue: initiallyExpanded)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.xs) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    KotoIcon(
+                        .sparkles,
+                        size: KotoDesignTokens.Icon.Size.xs,
+                        color: KotoDesignTokens.Colors.iconTertiary
+                    )
+
+                    Text(summaryText)
+                        .font(KotoDesignTokens.Typography.bodyCompact)
+                        .foregroundStyle(
+                            isHovered || isExpanded
+                                ? KotoDesignTokens.Colors.textPrimary
+                                : KotoDesignTokens.Colors.textSecondary
+                        )
+
+                    KotoIcon(
+                        .chevronRight,
+                        size: KotoDesignTokens.Icon.Size.xs,
+                        color: KotoDesignTokens.Colors.iconTertiary
+                    )
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .opacity(isHovered || isExpanded ? 1.0 : 0.65)
+                }
+                .padding(.vertical, 3)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .kotoPointerCursor()
+            .onHover { hovering in
+                isHovered = hovering
+            }
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.xs) {
+                    ForEach(workItems) { item in
+                        switch item {
+                        case .thinking(_, let text):
+                            KotoThinkingDisclosure(
+                                text: text,
+                                isStreaming: false,
+                                initiallyExpanded: workItems.count == 1
+                            )
+
+                        case .intermediateReply(_, let text):
+                            Text(text)
+                                .font(KotoDesignTokens.Typography.bodyCompact)
+                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                                .textSelection(.enabled)
+                                .padding(.vertical, 2)
+
+                        case .toolCall(_, let summary):
+                            KotoToolCallDisclosure(toolCall: summary)
+                        }
+                    }
+                }
+                .padding(.leading, 12)
+                .overlay(alignment: .leading) {
+                    Capsule()
+                        .fill(KotoDesignTokens.Colors.borderTertiary)
+                        .frame(width: 2)
+                        .padding(.vertical, 2)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
