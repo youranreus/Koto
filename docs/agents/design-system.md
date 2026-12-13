@@ -5,7 +5,7 @@
 ## 事实源与预览（环境即文档）
 
 - **单一令牌源**：[`packages/design-tokens/tokens.json`](../../packages/design-tokens/tokens.json)
-- **SwiftUI 消费入口**：[`KotoDesign.swift`](../../apple/Packages/KotoDesign/Sources/KotoDesign/KotoDesign.swift)（由 `Generated/KotoDesignTokens.generated.swift` 驱动）与 [`KotoLiquidGlass.swift`](../../apple/Packages/KotoDesign/Sources/KotoDesign/KotoLiquidGlass.swift)
+- **SwiftUI 消费入口**：[`KotoDesign.swift`](../../apple/Packages/KotoDesign/Sources/KotoDesign/KotoDesign.swift)（由 `Generated/KotoDesignTokens.generated.swift` 驱动）、[`KotoControls.swift`](../../apple/Packages/KotoDesign/Sources/KotoDesign/KotoControls.swift)（共享基础控件与无尖角浮层菜单）、[`KotoLiquidGlass.swift`](../../apple/Packages/KotoDesign/Sources/KotoDesign/KotoLiquidGlass.swift) 与 [`KotoPointerCursor.swift`](../../apple/Packages/KotoDesign/Sources/KotoDesign/KotoPointerCursor.swift)
 - **图标系统入口**：[`docs/agents/icons.md`](./icons.md)（`KotoIcon` / Kubai Line 渲染与清单同步规范）
 - **UI 文案与产品术语入口**：[`docs/agents/ui-copy.md`](./ui-copy.md)（内部领域术语 → 用户可见中文文案映射、助理动态名称规则与禁用清单）
 - **Web 消费入口**：`@koto/design-tokens/generated`（`KOTO_TOKENS_CSS` / `packages/design-tokens/generated/koto-tokens.css`）
@@ -19,13 +19,13 @@
 - **纯中性无色相阶梯**：所有中性背景、悬停态、文字与描边保持零色相偏向（`R == G == B`），暗色 Z 轴按 `sidebarBackground`（最沉）→ `canvasBackground`（主画布/弹窗）→ `paneBackground`（代码块/内嵌面）→ `surfaceElevated`（卡片/浮层）单调提亮。
 - **内容层实色，紧凑功能层 Liquid Glass**：
   - 左侧导航栏、**Mind Session** / **Coding Session** 对话流、消息气泡、代码块、Diff 审阅岛、居中设置浮窗全部使用 `KotoDesignTokens.Colors` 实色表面与半透明细边。
-  - 顶栏身份胶囊、紧凑工具条、悬浮 Composer 外壳与 iOS 26 底部标签胶囊/审批球统一经由 `KotoLiquidGlass.swift` 的语义 modifier（`.kotoFloatingHeaderGlass()`、`.kotoFloatingControlGlass()`、`.kotoFloatingComposerGlass()`、`.kotoFloatingOrbGlass()`）施加，自动兼容 `accessibilityReduceTransparency` 实色回退。
-  - 多行 Session 信息浮窗使用 `.kotoInfoPopoverSurface()`（或 `.kotoElevation(.popover)` 实色浮层）。
+  - 顶栏身份胶囊、紧凑工具条、悬浮 Composer 外壳与 iOS 26 底部标签胶囊/审批球统一经由 `KotoLiquidGlass.swift` 的语义 modifier（`.kotoFloatingHeaderGlass()`、`.kotoFloatingControlGlass()`、`.kotoFloatingComposerGlass()`、`.kotoFloatingOrbGlass()`）施加；系统 Liquid Glass 生效时依靠原生高光边缘呈现轮廓，仅在 `accessibilityReduceTransparency` 实色回退分支保留 `1pt` 描边。
+  - 多行 Session 信息浮窗使用 `.kotoInfoPopoverSurface()`（或 `.kotoElevation(.popover)` 实色浮层）；对话画布与设置页的顶部/底部滚动边缘采用平滑 `LinearGradient` 渐隐过渡（高度 `52–64pt`），保持无硬分割线的连续层次。
 
 ## 几何、描边与立体感
 
 - **连续曲率与同心圆角**：所有圆角矩形统一使用 `RoundedRectangle(cornerRadius: ..., style: .continuous)`，嵌套容器严格满足 `R_inner = R_outer - Padding`（例如 `xxl (16pt)` 弹出菜单内边距 `xs (6pt)` 配 `menuRow (10pt)` 行圆角；`composer (22pt)` 内边距 `md (12pt)` 配 `10pt` 缩略图圆角）。
-- **1pt 半透明细边**：全局细边统一采用 Grok Build 校准的 `KotoDesignTokens.hairlineWidth`（`1pt` / `1px`）搭配半透明 `borderPrimary` / `borderSecondary` / `borderTertiary` / `borderQuaternary`（或别名 `borderSubtle` / `borderStrong`），清晰克制且自动融入底层表面。
+- **1pt 半透明细边与克制分隔线**：全局细边统一采用 Grok Build 校准的 `KotoDesignTokens.hairlineWidth`（`1pt` / `1px`）搭配半透明 `borderPrimary` / `borderSecondary` / `borderTertiary` / `borderQuaternary`（或别名 `borderSubtle` / `borderStrong`）。面板与区块间优先依靠留白、表面色阶与圆角卡片建立层级，尽量减少横向与纵向分割线（仅在分组卡片内部行间保留左右内缩 `16pt` 的 `1pt` `borderTertiary`）。
 - **悬浮层级与暗色发光外环**：浮起控件、悬浮胶囊、弹出菜单与居中弹窗通过 `.kotoElevation(_:cornerRadius:)` 统一获得环境光 + 方向主投影 + 暗色 `12%` 发光细环（`shadowRing`）。
 
 ## 组件组合规则
@@ -34,7 +34,10 @@
   - **Mind Session（柔和气泡式）**：保留 Grok Bot 柔和气泡形态，正文 `15pt`，内边距 `7pt × 12pt`，单条圆角 `Radius.bubble`（`18pt`），同发送者连续消息贴合侧收窄为 `Radius.bubbleGrouped`（`6pt`）；助手气泡叠 `bubbleAgent` 与顶部 `specularSecondary` 微光，用户气泡按强调模式取 `bubbleUserAccent` 或 `bubbleUserMono`。
   - **Coding Session（ADE 无气泡文档轨道式）**：助手回复无气泡、无边框、无底色，直排于居中 `ADE.laneMaxWidth`（`780pt`，宽屏上限 `1200pt`）主轨道，跨行间距 `ADE.rowGap`（`14pt`）；仅用户消息气泡与 **Runtime Request** / **Dispatch Proposal** 审批卡使用容器表面区分角色。两类 Session 在 `KotoDesign` 中共用同一套 Markdown 排版、工具调用折叠件与底部操作组件。
 - **强调色与语义色纪律**：主交互默认锁定 `accentFill` / `accentHover` / `accentText`（亮色悬停变深、暗色悬停提亮）；**Coding Session** 画布保持纯中性底板，彩色仅用于运行态（`statusRunning`）、**Runtime Request** / **Dispatch Proposal** 待批（`statusAttention`）、在线/通过（`statusOnline`）、高危/熔断（`statusDanger`）与 **Handoff**（`statusHandoff`）。
-- **按钮与操作控件**：主要与次级操作按钮采用 `Capsule()` 全胶囊形态；高对比主 CTA 用 `fillPrimary` + `textInverted`，强调主按钮用 `accentFill` + `textOnPrimary`，次级外链/描边按钮用 `fillSecondary` + `1pt` `borderSecondary`；居中设置弹窗采用 `modal (20pt)` 外圆角与 `settingsCard (24pt)` 分组卡片，卡片内行高 `60pt`、行间使用左右内缩 `16pt` 的 `1pt` `borderTertiary` 分隔线。
+- **按钮、共享控件与交互手感**：
+  - 优先复用 `KotoControls.swift` 与 `KotoDesign.swift` 提供的共享原子控件：胶囊按钮用 `KotoCapsuleButtonStyle`（高对比主 CTA 用 `.primary`，强调主按钮用 `.accent`，次级描边用 `.secondary` / `.outline`）；图标按钮用 `KotoIconButton`；分段切换用 `KotoSegmentedControl`（选中滑块仅保留柔和投影，无外描边）或无边框 `KotoPillTabBar`；下拉选择用 `KotoSelect` / `.kotoFloatingMenu`（通过窗口根级 `KotoFloatingMenuOverlay` 呈现无尖角 `16pt` 浮层，触发器宽度贴合文本并默认右对齐）；输入框用 `KotoTextField` / `.kotoInputFieldStyle()`；快捷键键帽用 `KotoKeycap`；开关全应用统一使用 macOS 原生 `.toggleStyle(.switch).controlSize(.regular)`。
+  - **指针与默认动效**：macOS 上所有可点击按钮、列表行、标签与浮层选项统一施加 `.kotoPointerCursor()` 呈现手型指针；浮层与面板默认使用纯透明度渐显渐隐（`.opacity`，`0.12–0.16s easeOut`），坐标定位即时生效不做侧向飞入。
+  - **列表与状态克制**：侧栏会话行与底栏设备名在空闲/正常在线态保持纯净无绿点，仅运行中、待审批、异常或离线时展示语义提示；居中设置弹窗采用 `modal (20pt)` 外圆角与 `settingsCard (24pt)` 分组卡片，卡片内行高 `60pt`、行间使用左右内缩 `16pt` 的 `1pt` `borderTertiary` 分隔线。
 - **ADE Agent 回复规范（`KotoDesignTokens.ADE` + macOS / iOS 双端契约）**：
   - **双层工具调用折叠组**：
     1. **外层 `WorkGroup`**：轮次完成且最终正文前存在工作行时聚合为 `已工作 用时 XX秒 ⌄`（耗时向上取整至秒，按本地化窄单位格式化）；刚在眼前完成的最新 Turn 自动保持展开，历史 Turn 与冷启动回看默认收起；单条独立工具不套娃。
