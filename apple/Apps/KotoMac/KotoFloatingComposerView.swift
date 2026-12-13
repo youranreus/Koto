@@ -85,6 +85,12 @@ struct KotoFloatingComposerView: View {
                     .padding(.horizontal, 10)
                     .padding(.bottom, 9)
                     .padding(.top, 2)
+                    .pointerStyle(.default)
+                    .onHover { hovering in
+                        if hovering {
+                            NSCursor.arrow.set()
+                        }
+                    }
             }
             .kotoFloatingComposerGlass(cornerRadius: KotoDesignTokens.Radius.composer)
             .overlay(
