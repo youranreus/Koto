@@ -815,6 +815,8 @@ private struct KotoMindComposerTextView: NSViewRepresentable {
         scrollView.hasHorizontalScroller = false
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
+        scrollView.clipsToBounds = true
+        scrollView.documentCursor = nil
 
         let initialFrame = NSRect(x: 0, y: 0, width: 420, height: 38)
         let textView = KotoMindComposerNSTextView(frame: initialFrame)
@@ -1000,6 +1002,26 @@ private final class KotoMindComposerScrollView: NSScrollView {
 }
 
 private final class KotoMindComposerNSTextView: NSTextView {
+    override func resetCursorRects() {
+        if KotoFloatingMenuHost.shared.isMenuPresented {
+            discardCursorRects()
+            return
+        }
+        super.resetCursorRects()
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if KotoFloatingMenuHost.shared.isMenuPresented {
+            return
+        }
+        if let scrollView = enclosingScrollView {
+            let pointInScrollView = scrollView.convert(event.locationInWindow, from: nil)
+            guard scrollView.bounds.contains(pointInScrollView) else {
+                return
+            }
+        }
+        super.cursorUpdate(with: event)
+    }
     static let composerFont = NSFont.systemFont(ofSize: 13.5)
     static let composerTypingAttributes: [NSAttributedString.Key: Any] = [
         .font: composerFont,

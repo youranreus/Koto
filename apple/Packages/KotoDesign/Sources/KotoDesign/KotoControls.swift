@@ -917,6 +917,7 @@ public final class KotoFloatingMenuHost {
             content: content,
             dismiss: dismiss
         )
+        invalidateWindowCursorRects()
     }
 
     public func update(
@@ -937,12 +938,24 @@ public final class KotoFloatingMenuHost {
     public func dismiss(id: UUID) {
         guard activeMenu?.id == id else { return }
         activeMenu = nil
+        invalidateWindowCursorRects()
     }
 
     public func dismissActive() {
         guard let current = activeMenu else { return }
         activeMenu = nil
+        invalidateWindowCursorRects()
         current.dismiss()
+    }
+
+    private func invalidateWindowCursorRects() {
+        #if os(macOS)
+        DispatchQueue.main.async {
+            for window in NSApp.windows where window.isVisible {
+                window.resetCursorRects()
+            }
+        }
+        #endif
     }
 }
 

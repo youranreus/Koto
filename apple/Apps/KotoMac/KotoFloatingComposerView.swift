@@ -1389,6 +1389,8 @@ private struct KotoComposerTextView: NSViewRepresentable {
         scrollView.hasHorizontalScroller = false
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
+        scrollView.clipsToBounds = true
+        scrollView.documentCursor = nil
 
         let initialFrame = NSRect(x: 0, y: 0, width: 420, height: 38)
         let textView = KotoComposerNSTextView(frame: initialFrame)
@@ -1576,6 +1578,27 @@ private final class KotoComposerNSTextView: NSTextView {
 
     private var hasVisibleInput: Bool {
         hasMarkedText() || !string.isEmpty
+    }
+
+    override func resetCursorRects() {
+        if KotoFloatingMenuHost.shared.isMenuPresented {
+            discardCursorRects()
+            return
+        }
+        super.resetCursorRects()
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if KotoFloatingMenuHost.shared.isMenuPresented {
+            return
+        }
+        if let scrollView = enclosingScrollView {
+            let pointInScrollView = scrollView.convert(event.locationInWindow, from: nil)
+            guard scrollView.bounds.contains(pointInScrollView) else {
+                return
+            }
+        }
+        super.cursorUpdate(with: event)
     }
 
     override func viewDidMoveToWindow() {
