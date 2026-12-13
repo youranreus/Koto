@@ -29,29 +29,60 @@ public enum KotoInlineChipDocument {
         ]
     }
 
-    /// Computes the desired inline segments for `plainText`, optionally deferring a `$skill-name`
-    /// token that the user is still actively typing at `deferSkillTokenTouchingCaretUTF16Offset`.
+    /// Appends non-empty plain text to `segments`, coalescing with a trailing `.text` segment.
+    private static func appendText(_ value: String, to segments: inout [KotoComposerInlineSegment]) {
+        guard !value.isEmpty else { return }
+        if case .text(let existing) = segments.last {
+            segments[segments.count - 1] = .text(existing + value)
+        } else {
+            segments.append(.text(value))
+        }
+    }
+
+    /// Returns the set of plain-text UTF-16 ranges currently materialized as `KotoInlineChipAttachment`s
+    /// in `attributedString`.
+    private static func materializedChipPlainRanges(
+        in attributedString: NSAttributedString
+    ) -> Set<NSRange> {
+        guard attributedString.length > 0 else { return [] }
+        var ranges = Set<NSRange>()
+        var plainCursor = 0
+        let fullRange = NSRange(location: 0, length: attributedString.length)
+        attributedString.enumerateAttribute(.attachment, in: fullRange, options: []) { value, subrange, _ in
+            if let chip = value as? KotoInlineChipAttachment {
+                let tokenLength = (chip.plainTextRepresentation as NSString).length
+                for _ in 0..<subrange.length {
+                    ranges.insert(NSRange(location: plainCursor, length: tokenLength))
+                    plainCursor += tokenLength
+                }
+            } else {
+                plainCursor += subrange.length
+            }
+        }
+        return ranges
+    }
+
+    /// Computes the desired inline segments for `plainText`, optionally deferring a newly typed
+    /// plain-text `$skill-name` token that the user is still actively typing at
+    /// `deferSkillTokenTouchingCaretUTF16Offset`.
+    ///
+    /// When `preservingMaterializedChipsIn` is provided, any `.skill` token whose exact plain-text
+    /// range is already represented by a materialized `KotoInlineChipAttachment` is NEVER reverted
+    /// to plain text due to caret adjacency (preserving atomic arrow navigation and Backspace deletion).
     public static func resolvedSegments(
         from plainText: String,
         availableSkillNames: Set<String>,
-        deferSkillTokenTouchingCaretUTF16Offset: Int? = nil
+        deferSkillTokenTouchingCaretUTF16Offset: Int? = nil,
+        preservingMaterializedChipsIn existingAttributedString: NSAttributedString? = nil
     ) -> [KotoComposerInlineSegment] {
         let parsed = KotoComposerInlineParser.parse(plainText, availableSkillNames: availableSkillNames)
         guard let caret = deferSkillTokenTouchingCaretUTF16Offset else {
             return parsed
         }
 
+        let materializedRanges = existingAttributedString.map(materializedChipPlainRanges(in:)) ?? []
         var result: [KotoComposerInlineSegment] = []
         var plainCursor = 0
-
-        func appendText(_ value: String) {
-            guard !value.isEmpty else { return }
-            if case .text(let existing) = result.last {
-                result[result.count - 1] = .text(existing + value)
-            } else {
-                result.append(.text(value))
-            }
-        }
 
         for segment in parsed {
             let tokenLength = (segment.plainText as NSString).length
@@ -61,12 +92,14 @@ public enum KotoInlineChipDocument {
 
             switch segment {
             case .text(let value):
-                appendText(value)
+                appendText(value, to: &result)
             case .file:
                 result.append(segment)
             case .skill:
-                if caret > segStart && caret <= segEnd {
-                    appendText(segment.plainText)
+                let segRange = NSRange(location: segStart, length: tokenLength)
+                let isAlreadyMaterialized = materializedRanges.contains(segRange)
+                if !isAlreadyMaterialized && caret > segStart && caret <= segEnd {
+                    appendText(segment.plainText, to: &result)
                 } else {
                     result.append(segment)
                 }
@@ -83,22 +116,13 @@ public enum KotoInlineChipDocument {
         let nsString = attributedString.string as NSString
         var result: [KotoComposerInlineSegment] = []
 
-        func appendText(_ value: String) {
-            guard !value.isEmpty else { return }
-            if case .text(let existing) = result.last {
-                result[result.count - 1] = .text(existing + value)
-            } else {
-                result.append(.text(value))
-            }
-        }
-
         attributedString.enumerateAttribute(.attachment, in: fullRange, options: []) { value, range, _ in
             if let chip = value as? KotoInlineChipAttachment {
                 for _ in 0..<range.length {
                     result.append(chip.segment)
                 }
             } else {
-                appendText(nsString.substring(with: range))
+                appendText(nsString.substring(with: range), to: &result)
             }
         }
 
@@ -252,6 +276,32 @@ public enum KotoInlineChipDocument {
             .joined(separator: "\n")
     }
 
+    /// Writes the selected ranges in `storage` as lossless plain-text Markdown to `pboard`.
+    public static func writeSelection(
+        selectedRanges: [NSValue],
+        in storage: NSTextStorage,
+        to pboard: NSPasteboard
+    ) -> Bool {
+        let markdown = plainText(forSelectedRanges: selectedRanges, in: storage)
+        guard !markdown.isEmpty else { return false }
+        pboard.clearContents()
+        return pboard.setString(markdown, forType: .string)
+    }
+
+    /// Writes the selected ranges in `storage` for a single pasteboard `type`.
+    /// Returns `nil` when `type != .string` so callers can delegate to `super`.
+    public static func writeSelection(
+        selectedRanges: [NSValue],
+        in storage: NSTextStorage,
+        to pboard: NSPasteboard,
+        type: NSPasteboard.PasteboardType
+    ) -> Bool? {
+        guard type == .string else { return nil }
+        let markdown = plainText(forSelectedRanges: selectedRanges, in: storage)
+        guard !markdown.isEmpty else { return false }
+        return pboard.setString(markdown, forType: .string)
+    }
+
     /// Maps a UTF-16 offset in `NSTextStorage` (where each chip is 1 `U+FFFC`) to the corresponding
     /// UTF-16 offset in the lossless plain-text Markdown string.
     public static func plainUTF16Offset(
@@ -381,7 +431,7 @@ public struct KotoInlineChipMessageTextView: NSViewRepresentable {
         availableSkillNames: Set<String>,
         style: KotoInlineChipStyle = .onAccentBubble,
         metrics: KotoInlineChipMetrics = .userMessage,
-        textColor: NSColor = .white,
+        textColor: NSColor = KotoDesignTokens.Colors.adaptiveNSColor(KotoGeneratedTokens.Text.onPrimary),
         maxWidth: CGFloat = 536,
         thumbnailRevision: Int = 0,
         thumbnailLookup: @escaping (String) -> NSImage? = { _ in nil }
@@ -539,22 +589,27 @@ public final class KotoReadOnlyInlineChipNSTextView: NSTextView {
         guard let storage = textStorage else {
             return super.writeSelection(to: pboard, types: types)
         }
-        let markdown = KotoInlineChipDocument.plainText(forSelectedRanges: selectedRanges, in: storage)
-        guard !markdown.isEmpty else { return false }
-        pboard.clearContents()
-        return pboard.setString(markdown, forType: .string)
+        return KotoInlineChipDocument.writeSelection(
+            selectedRanges: selectedRanges,
+            in: storage,
+            to: pboard
+        )
     }
 
     public override func writeSelection(
         to pboard: NSPasteboard,
         type: NSPasteboard.PasteboardType
     ) -> Bool {
-        guard type == .string, let storage = textStorage else {
+        guard let storage = textStorage,
+              let handled = KotoInlineChipDocument.writeSelection(
+                  selectedRanges: selectedRanges,
+                  in: storage,
+                  to: pboard,
+                  type: type
+              ) else {
             return super.writeSelection(to: pboard, type: type)
         }
-        let markdown = KotoInlineChipDocument.plainText(forSelectedRanges: selectedRanges, in: storage)
-        guard !markdown.isEmpty else { return false }
-        return pboard.setString(markdown, forType: .string)
+        return handled
     }
 
     public override func resetCursorRects() {

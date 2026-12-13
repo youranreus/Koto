@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isKotoTransportError } from "@koto/transport";
 import { afterEach, describe, expect, it } from "vitest";
-import { WorkspaceFileManager } from "./workspace-files.ts";
+import { ProjectFileManager } from "./project-files.ts";
 
 // Valid 1x1 transparent PNG
 const TINY_PNG_BYTES = Buffer.from(
@@ -12,7 +12,7 @@ const TINY_PNG_BYTES = Buffer.from(
   "base64",
 );
 
-describe("WorkspaceFileManager", () => {
+describe("ProjectFileManager", () => {
   const tempDirs: string[] = [];
 
   function makeTempDir(prefix: string): string {
@@ -45,7 +45,7 @@ describe("WorkspaceFileManager", () => {
 
     execFileSync("git", ["add", ".gitignore", "README.md", "src/auth.ts"], { cwd: repoDir });
 
-    const manager = new WorkspaceFileManager({ getEnv: () => process.env });
+    const manager = new ProjectFileManager({ getEnv: () => process.env });
 
     // Empty query returns all non-ignored tracked + untracked files, excluding .git/ and ignored files
     const allResult = await manager.searchFiles({ cwd: repoDir, query: "" });
@@ -94,7 +94,7 @@ describe("WorkspaceFileManager", () => {
     writeFileSync(join(dir, "node_modules/pkg/index.js"), "module.exports = {};\n", "utf8");
     writeFileSync(join(dir, "dist/app.js"), "console.log(1);\n", "utf8");
 
-    const manager = new WorkspaceFileManager({ getEnv: () => process.env });
+    const manager = new ProjectFileManager({ getEnv: () => process.env });
     const res = await manager.searchFiles({ cwd: dir, query: "" });
     const paths = res.files.map((f) => f.relativePath);
     expect(paths).toEqual(["src/diagram.webp", "src/index.ts"]);
@@ -104,7 +104,7 @@ describe("WorkspaceFileManager", () => {
     expect(webp?.fileExtension).toBe("webp");
 
     // Hard entry cap prevents hanging on huge directories
-    const cappedManager = new WorkspaceFileManager({
+    const cappedManager = new ProjectFileManager({
       getEnv: () => process.env,
       maxIndexedFiles: 1,
     });
@@ -125,7 +125,7 @@ describe("WorkspaceFileManager", () => {
     writeFileSync(outsidePng, TINY_PNG_BYTES);
     symlinkSync(outsidePng, join(projectDir, "images/escape.png"));
 
-    const manager = new WorkspaceFileManager({
+    const manager = new ProjectFileManager({
       getEnv: () => process.env,
       maxThumbnailRawBytes: 1024,
     });

@@ -132,7 +132,7 @@ public enum KotoComposerInlineParser: Sendable {
         var parenDepth = 0
         while idx < text.endIndex {
             let ch = text[idx]
-            if ch.isWhitespace || ch.isNewline {
+            if ch.isNewline || (ch.isWhitespace && ch != " ") {
                 return nil
             }
             if ch == "(" {
@@ -151,6 +151,7 @@ public enum KotoComposerInlineParser: Sendable {
 
         let basename = String(text[labelStart..<labelEnd])
         let relativePath = String(text[pathStart..<pathEnd])
+        guard !relativePath.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
         let lowerPath = relativePath.lowercased()
         for scheme in excludedURLSchemes {
             if lowerPath.hasPrefix(scheme) {
@@ -203,6 +204,19 @@ public enum KotoComposerInlineParser: Sendable {
             idx = text.index(after: idx)
         }
 
+        // Trim trailing `.` / `:` sentence punctuation (e.g. `$review.` or `$review:`)
+        // while preserving internal `.` / `:` (e.g. `ns:review`, `v1.0`).
+        while idx > nameStart {
+            let prev = text.index(before: idx)
+            let ch = text[prev]
+            if ch == "." || ch == ":" {
+                idx = prev
+            } else {
+                break
+            }
+        }
+
+        guard idx > nameStart else { return nil }
         let candidate = String(text[nameStart..<idx])
         guard availableSkillNames.contains(candidate) else { return nil }
 

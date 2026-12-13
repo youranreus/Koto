@@ -70,91 +70,53 @@ public enum KotoFileTypeBadge: String, CaseIterable, Equatable, Hashable, Sendab
         }
     }
 
-    public var visualSpec: VisualSpec {
-        switch self {
-        case .swift:
-            return VisualSpec(label: "Sw", backgroundRGB: 0xF05138, foregroundRGB: 0xFFFFFF, accessibilityLabel: "Swift")
-        case .typescript:
-            return VisualSpec(label: "TS", backgroundRGB: 0x3178C6, foregroundRGB: 0xFFFFFF, accessibilityLabel: "TypeScript")
-        case .tsx:
-            return VisualSpec(label: "TX", backgroundRGB: 0x1D9BF0, foregroundRGB: 0xFFFFFF, accessibilityLabel: "TSX")
-        case .javascript:
-            return VisualSpec(label: "JS", backgroundRGB: 0xF7DF1E, foregroundRGB: 0x1C1C1C, accessibilityLabel: "JavaScript")
-        case .jsx:
-            return VisualSpec(label: "JX", backgroundRGB: 0x00B4D8, foregroundRGB: 0xFFFFFF, accessibilityLabel: "JSX")
-        case .python:
-            return VisualSpec(label: "Py", backgroundRGB: 0x3776AB, foregroundRGB: 0xFFD43B, accessibilityLabel: "Python")
-        case .rust:
-            return VisualSpec(label: "Rs", backgroundRGB: 0xCE422B, foregroundRGB: 0xFFFFFF, accessibilityLabel: "Rust")
-        case .go:
-            return VisualSpec(label: "Go", backgroundRGB: 0x00ADD8, foregroundRGB: 0xFFFFFF, accessibilityLabel: "Go")
-        case .ruby:
-            return VisualSpec(label: "Rb", backgroundRGB: 0xCC342D, foregroundRGB: 0xFFFFFF, accessibilityLabel: "Ruby")
-        case .java:
-            return VisualSpec(label: "Jv", backgroundRGB: 0xE76F00, foregroundRGB: 0xFFFFFF, accessibilityLabel: "Java")
-        case .kotlin:
-            return VisualSpec(label: "Kt", backgroundRGB: 0x7F52FF, foregroundRGB: 0xFFFFFF, accessibilityLabel: "Kotlin")
-        case .c:
-            return VisualSpec(label: "C", backgroundRGB: 0x5C6BC0, foregroundRGB: 0xFFFFFF, accessibilityLabel: "C")
-        case .cpp:
-            return VisualSpec(label: "C+", backgroundRGB: 0x00599C, foregroundRGB: 0xFFFFFF, accessibilityLabel: "C++")
-        case .header:
-            return VisualSpec(label: "H", backgroundRGB: 0x6D4C9E, foregroundRGB: 0xFFFFFF, accessibilityLabel: "Header")
-        case .csharp:
-            return VisualSpec(label: "C#", backgroundRGB: 0x68217A, foregroundRGB: 0xFFFFFF, accessibilityLabel: "C#")
-        case .php:
-            return VisualSpec(label: "P", backgroundRGB: 0x777BB4, foregroundRGB: 0xFFFFFF, accessibilityLabel: "PHP")
-        case .html:
-            return VisualSpec(label: "<>", backgroundRGB: 0xE34F26, foregroundRGB: 0xFFFFFF, accessibilityLabel: "HTML")
-        case .css:
-            return VisualSpec(label: "#", backgroundRGB: 0x264DE4, foregroundRGB: 0xFFFFFF, accessibilityLabel: "CSS")
-        case .scss:
-            return VisualSpec(label: "S", backgroundRGB: 0xCC6699, foregroundRGB: 0xFFFFFF, accessibilityLabel: "SCSS")
-        case .json:
-            return VisualSpec(label: "{}", backgroundRGB: 0xD99B00, foregroundRGB: 0xFFFFFF, accessibilityLabel: "JSON")
-        case .yaml:
-            return VisualSpec(label: "YM", backgroundRGB: 0xCB171E, foregroundRGB: 0xFFFFFF, accessibilityLabel: "YAML")
-        case .toml:
-            return VisualSpec(label: "TM", backgroundRGB: 0x9C4221, foregroundRGB: 0xFFFFFF, accessibilityLabel: "TOML")
-        case .xml:
-            return VisualSpec(label: "</", backgroundRGB: 0xE37933, foregroundRGB: 0xFFFFFF, accessibilityLabel: "XML")
-        case .markdown:
-            return VisualSpec(label: "M↓", backgroundRGB: 0x3B82F6, foregroundRGB: 0xFFFFFF, accessibilityLabel: "Markdown")
-        case .shell:
-            return VisualSpec(label: ">_", backgroundRGB: 0x2E8540, foregroundRGB: 0xFFFFFF, accessibilityLabel: "Shell")
-        case .sql:
-            return VisualSpec(label: "DB", backgroundRGB: 0x00758F, foregroundRGB: 0xFFFFFF, accessibilityLabel: "SQL")
-        case .graphql:
-            return VisualSpec(label: "GQ", backgroundRGB: 0xE10098, foregroundRGB: 0xFFFFFF, accessibilityLabel: "GraphQL")
-        case .vue:
-            return VisualSpec(label: "V", backgroundRGB: 0x41B883, foregroundRGB: 0xFFFFFF, accessibilityLabel: "Vue")
-        case .svelte:
-            return VisualSpec(label: "Sv", backgroundRGB: 0xFF3E00, foregroundRGB: 0xFFFFFF, accessibilityLabel: "Svelte")
-        case .astro:
-            return VisualSpec(label: "As", backgroundRGB: 0xFF5D01, foregroundRGB: 0xFFFFFF, accessibilityLabel: "Astro")
-        case .dart:
-            return VisualSpec(label: "Dt", backgroundRGB: 0x0175C2, foregroundRGB: 0xFFFFFF, accessibilityLabel: "Dart")
-        case .zig:
-            return VisualSpec(label: "Zg", backgroundRGB: 0xF7A41D, foregroundRGB: 0x1C1C1C, accessibilityLabel: "Zig")
-        case .lua:
-            return VisualSpec(label: "Lu", backgroundRGB: 0x000080, foregroundRGB: 0xFFFFFF, accessibilityLabel: "Lua")
-        case .elixir:
-            return VisualSpec(label: "Ex", backgroundRGB: 0x6E4A7E, foregroundRGB: 0xFFFFFF, accessibilityLabel: "Elixir")
-        case .docker:
-            return VisualSpec(label: "Dk", backgroundRGB: 0x2496ED, foregroundRGB: 0xFFFFFF, accessibilityLabel: "Docker")
-        case .makefile:
-            return VisualSpec(label: "Mk", backgroundRGB: 0x427819, foregroundRGB: 0xFFFFFF, accessibilityLabel: "Makefile")
-        case .packageSwift:
-            return VisualSpec(label: "SP", backgroundRGB: 0xF05138, foregroundRGB: 0xFFFFFF, accessibilityLabel: "Package.swift")
-        case .cargo:
-            return VisualSpec(label: "Cr", backgroundRGB: 0xDEA584, foregroundRGB: 0x1C1C1C, accessibilityLabel: "Cargo")
-        case .packageJson:
-            return VisualSpec(label: "Pk", backgroundRGB: 0x43A047, foregroundRGB: 0xFFFFFF, accessibilityLabel: "package.json")
-        case .env:
-            return VisualSpec(label: ".e", backgroundRGB: 0xEAB308, foregroundRGB: 0x1C1C1C, accessibilityLabel: "Env")
-        case .git:
-            return VisualSpec(label: "Gt", backgroundRGB: 0xF05032, foregroundRGB: 0xFFFFFF, accessibilityLabel: "Git")
+    private struct RawVisualSpec: Decodable {
+        let label: String
+        let backgroundHex: String
+        let foregroundHex: String
+        let accessibilityLabel: String
+    }
+
+    private static let loadedSpecs: [KotoFileTypeBadge: VisualSpec] = {
+        guard let url = Bundle.module.url(forResource: "file-type-icons", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode([String: RawVisualSpec].self, from: data) else {
+            return [:]
         }
+        var table: [KotoFileTypeBadge: VisualSpec] = [:]
+        table.reserveCapacity(decoded.count)
+        for (key, raw) in decoded {
+            guard let badge = KotoFileTypeBadge(rawValue: key),
+                  let bg = parseHexRGB(raw.backgroundHex),
+                  let fg = parseHexRGB(raw.foregroundHex) else {
+                continue
+            }
+            table[badge] = VisualSpec(
+                label: raw.label,
+                backgroundRGB: bg,
+                foregroundRGB: fg,
+                accessibilityLabel: raw.accessibilityLabel
+            )
+        }
+        return table
+    }()
+
+    private static func parseHexRGB(_ hex: String) -> UInt32? {
+        let cleaned = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
+        guard cleaned.count == 6 else { return nil }
+        return UInt32(cleaned, radix: 16)
+    }
+
+    public var visualSpec: VisualSpec {
+        if let spec = Self.loadedSpecs[self] {
+            return spec
+        }
+        return VisualSpec(
+            label: String(rawValue.prefix(2)).uppercased(),
+            backgroundRGB: KotoGeneratedTokens.Text.secondary.light.rgb,
+            foregroundRGB: KotoGeneratedTokens.Text.onPrimary.light.rgb,
+            accessibilityLabel: rawValue
+        )
     }
 }
 
@@ -461,7 +423,7 @@ public enum KotoFileTypeIconRenderer {
         return image
     }
 
-    private static func tintTemplateImage(_ template: NSImage, color: NSColor, size: CGFloat) -> NSImage {
+    internal static func tintTemplateImage(_ template: NSImage, color: NSColor, size: CGFloat) -> NSImage {
         let image = NSImage(size: NSSize(width: size, height: size))
         image.lockFocus()
         defer { image.unlockFocus() }
@@ -475,9 +437,9 @@ public enum KotoFileTypeIconRenderer {
 
     private static func nsColor(fromRGB rgb: UInt32) -> NSColor {
         NSColor(
-            srgbRed: CGFloat((rgb >> 16) & 0xFF) / 255.0,
-            green: CGFloat((rgb >> 8) & 0xFF) / 255.0,
-            blue: CGFloat(rgb & 0xFF) / 255.0,
+            srgbRed: CGFloat((rgb >> 16) & 255) / 255.0,
+            green: CGFloat((rgb >> 8) & 255) / 255.0,
+            blue: CGFloat(rgb & 255) / 255.0,
             alpha: 1.0
         )
     }

@@ -78,6 +78,55 @@ struct KotoInlineChipDocumentTests {
         #expect(caretMovedAway == [.text("Run "), .skill(name: "tdd")])
     }
 
+    @Test func preservesMaterializedSkillChipWhenCaretMovesAdjacentOrDeletesTrailingSpace() {
+        let plainWithSpace = "Run $tdd "
+        let skills: Set<String> = ["tdd", "tdd-strict"]
+
+        // Materialize `$tdd` as an atomic KotoInlineChipAttachment
+        let materialized = KotoInlineChipDocument.attributedString(
+            from: plainWithSpace,
+            availableSkillNames: skills,
+            deferSkillTokenTouchingCaretUTF16Offset: nil,
+            style: .standard,
+            metrics: .composer
+        )
+        #expect(KotoInlineChipDocument.currentSegments(in: materialized) == [.text("Run "), .skill(name: "tdd"), .text(" ")])
+
+        // 1. Pressing Left Arrow onto the chip's right edge (plain offset 8 == segEnd) must NOT explode the chip
+        let rightEdgePlainOffset = ("Run $tdd" as NSString).length
+        let segmentsAtRightEdge = KotoInlineChipDocument.resolvedSegments(
+            from: plainWithSpace,
+            availableSkillNames: skills,
+            deferSkillTokenTouchingCaretUTF16Offset: rightEdgePlainOffset,
+            preservingMaterializedChipsIn: materialized
+        )
+        #expect(segmentsAtRightEdge == [.text("Run "), .skill(name: "tdd"), .text(" ")])
+
+        // 2. Pressing Backspace to delete the trailing space leaves `[attachment($tdd)]` with caret at segEnd.
+        //    The already-materialized chip MUST stay atomic so the next Backspace deletes it in one keystroke.
+        let afterDeletingSpace = NSMutableAttributedString(attributedString: materialized)
+        afterDeletingSpace.deleteCharacters(in: NSRange(location: afterDeletingSpace.length - 1, length: 1))
+        let plainAfterDelete = KotoInlineChipDocument.plainText(from: afterDeletingSpace)
+        #expect(plainAfterDelete == "Run $tdd")
+        let segmentsAfterSpaceDelete = KotoInlineChipDocument.resolvedSegments(
+            from: plainAfterDelete,
+            availableSkillNames: skills,
+            deferSkillTokenTouchingCaretUTF16Offset: (plainAfterDelete as NSString).length,
+            preservingMaterializedChipsIn: afterDeletingSpace
+        )
+        #expect(segmentsAfterSpaceDelete == [.text("Run "), .skill(name: "tdd")])
+
+        // 3. Meanwhile, a newly typed plain-text `$tdd` (NOT yet materialized in storage) is still deferred
+        let unmaterialized = NSAttributedString(string: "Run $tdd")
+        let segmentsWhileTyping = KotoInlineChipDocument.resolvedSegments(
+            from: "Run $tdd",
+            availableSkillNames: skills,
+            deferSkillTokenTouchingCaretUTF16Offset: ("Run $tdd" as NSString).length,
+            preservingMaterializedChipsIn: unmaterialized
+        )
+        #expect(segmentsWhileTyping == [.text("Run $tdd")])
+    }
+
     @Test func mapsUTF16OffsetsAccuratelyAcrossMultipleChipsAndCJKText() {
         let plain = "查看 [App.swift](src/App.swift) 和 $tdd 然后 @Rea"
         let skills: Set<String> = ["tdd"]

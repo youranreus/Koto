@@ -108,7 +108,15 @@ export function translateClaudeSkillPrompt(
   const translated = prompt.replace(
     tokenRegex,
     (fullMatch: string, prefix: string, candidateName: string, offset: number) => {
-      const skill = skillsByName.get(candidateName);
+      // Trim trailing `.` / `:` sentence punctuation (e.g. `$review.` or `$review:`)
+      // while preserving internal `.` / `:` (e.g. `ns:review`, `v1.0`).
+      let trimmedName = candidateName;
+      let trailingPunct = "";
+      while (trimmedName.endsWith(".") || trimmedName.endsWith(":")) {
+        trailingPunct = `${trimmedName.slice(-1)}${trailingPunct}`;
+        trimmedName = trimmedName.slice(0, -1);
+      }
+      const skill = skillsByName.get(trimmedName);
       if (skill === undefined) {
         return fullMatch;
       }
@@ -118,7 +126,7 @@ export function translateClaudeSkillPrompt(
       if (!matchedUnique.has(skill.name)) {
         matchedUnique.set(skill.name, skill);
       }
-      return `${prefix}/${skill.name}`;
+      return `${prefix}/${skill.name}${trailingPunct}`;
     },
   );
 

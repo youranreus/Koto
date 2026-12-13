@@ -33,7 +33,7 @@ public struct KotoComposerPickerState: Equatable, Sendable {
         case .file:
             return "没有匹配的文件"
         case .skill, .slash, .none:
-            return "没有匹配的 Skill"
+            return "没有匹配的技能"
         }
     }
 
