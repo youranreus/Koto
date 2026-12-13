@@ -112,6 +112,115 @@ public enum KotoSessionSidebarGrouper: Sendable {
             return KotoSessionSidebarSection(group: group, sessions: items)
         }
     }
+
+    /// Builds grouped command-palette search results with deterministic flat indices and `⌘1`–`⌘9` shortcut slots.
+    public static func searchResult(
+        sessions: [KotoCodingSession],
+        projectsById: [String: KotoProject],
+        machinesById: [String: KotoMachineState] = [:],
+        searchQuery: String
+    ) -> KotoSessionSearchResult {
+        let grouped = sections(
+            sessions: sessions,
+            projectsById: projectsById,
+            machinesById: machinesById,
+            searchQuery: searchQuery
+        )
+
+        var flatItems: [KotoSessionSearchItem] = []
+        var resultSections: [KotoSessionSearchSection] = []
+        var nextIndex = 0
+
+        for section in grouped {
+            var sectionItems: [KotoSessionSearchItem] = []
+            sectionItems.reserveCapacity(section.sessions.count)
+            for session in section.sessions {
+                let shortcut = nextIndex < 9 ? (nextIndex + 1) : nil
+                let item = KotoSessionSearchItem(
+                    session: session,
+                    globalIndex: nextIndex,
+                    shortcutNumber: shortcut
+                )
+                sectionItems.append(item)
+                flatItems.append(item)
+                nextIndex += 1
+            }
+            resultSections.append(
+                KotoSessionSearchSection(group: section.group, items: sectionItems)
+            )
+        }
+
+        return KotoSessionSearchResult(sections: resultSections, flatItems: flatItems)
+    }
+}
+
+public struct KotoSessionSearchItem: Sendable, Equatable, Identifiable {
+    public let session: KotoCodingSession
+    public let globalIndex: Int
+    public let shortcutNumber: Int?
+
+    public var id: String { session.sessionId }
+
+    public init(session: KotoCodingSession, globalIndex: Int, shortcutNumber: Int?) {
+        self.session = session
+        self.globalIndex = globalIndex
+        self.shortcutNumber = shortcutNumber
+    }
+}
+
+public struct KotoSessionSearchSection: Sendable, Equatable, Identifiable {
+    public let group: KotoSessionSidebarGroup
+    public let items: [KotoSessionSearchItem]
+
+    public var id: String { group.id }
+
+    public init(group: KotoSessionSidebarGroup, items: [KotoSessionSearchItem]) {
+        self.group = group
+        self.items = items
+    }
+}
+
+public struct KotoSessionSearchResult: Sendable, Equatable {
+    public let sections: [KotoSessionSearchSection]
+    public let flatItems: [KotoSessionSearchItem]
+
+    public var isEmpty: Bool { flatItems.isEmpty }
+
+    public init(sections: [KotoSessionSearchSection], flatItems: [KotoSessionSearchItem]) {
+        self.sections = sections
+        self.flatItems = flatItems
+    }
+}
+
+/// Pure formatting helpers for compact 2-line sidebar session rows and the `⌘K` search palette.
+public enum KotoSidebarSessionPresentation: Sendable {
+    public static func rowMetadataText(
+        projectName: String,
+        machineName: String,
+        isRemoteOffline: Bool
+    ) -> String {
+        let base = "\(projectName) · \(machineName)"
+        return isRemoteOffline ? "\(base) · 离线" : base
+    }
+
+    public static func searchSubtitleText(
+        projectName: String,
+        machineName: String,
+        branch: String?,
+        isRemoteOffline: Bool
+    ) -> String {
+        var parts = [projectName, machineName]
+        if let branch {
+            let trimmed = branch.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                parts.append(trimmed)
+            }
+        }
+        if isRemoteOffline {
+            parts.append("离线")
+        }
+        return parts.joined(separator: " · ")
+    }
 }
 
 // MARK: - Dual-Axis Strategy Policy & Ceiling Enforcement

@@ -67,6 +67,12 @@ struct KotoMacWorkbenchView: View {
                 .zIndex(15)
             }
 
+            if model.isSessionSearchPresented {
+                KotoSessionSearchModalView(model: model)
+                    .transition(.opacity)
+                    .zIndex(18)
+            }
+
             if model.isSettingsPresented {
                 KotoSettingsModalView(model: model)
                     .transition(.opacity)
@@ -80,6 +86,7 @@ struct KotoMacWorkbenchView: View {
             }
         }
         .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.globalTransientFeedback)
+        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.isSessionSearchPresented)
         .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.isSettingsPresented)
         .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.isOnboardingPresented)
         .ignoresSafeArea(.container, edges: .top)
