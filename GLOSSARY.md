@@ -53,3 +53,7 @@ _Avoid_: Approval Ticket, Action Request, Pending Command
 **Runtime Request**:
 当某条 **Coding Session** 内的 **Harness** 尝试执行受策略限制的工具调用、高危命令或发起结构化追问时，由所属 **Machine** 实时挂起并推送至各在线 **Client** 的会话内交互审批单（独立于跨机派发层的 **Dispatch Proposal**）。
 _Avoid_: Tool Prompt, Permission Popup, Elicitation Dialog
+
+**Skill**:
+由特定 **Harness** 按其原生规则在用户级或 **Project** 级目录中发现的可复用能力说明包（含名称、描述与指令文档），在 **Coding Session** 中以规范化 `$skill-name` 语法显式唤起并由对应 **Harness** 适配执行。
+_Avoid_: Plugin, Preset, Prompt Template
