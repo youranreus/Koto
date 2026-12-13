@@ -892,6 +892,11 @@ public final class KotoFloatingMenuHost {
 
     public private(set) var activeMenu: ActiveMenu?
 
+    /// Resolved menu rectangle and overlay height in the root coordinate space, kept in sync by
+    /// `KotoFloatingMenuOverlay` so outside-click dismissal can hit-test without a blocking scrim.
+    @ObservationIgnored public var menuHitFrame: CGRect = .zero
+    @ObservationIgnored public var overlayHeight: CGFloat = 0
+
     public var isMenuPresented: Bool {
         activeMenu != nil
     }
@@ -941,6 +946,18 @@ public final class KotoFloatingMenuHost {
         invalidateWindowCursorRects()
     }
 
+    /// Dismisses the active menu when a pointer press lands outside both the menu and its trigger.
+    /// The press itself is never consumed: callers must still forward the event so the control under
+    /// the pointer reacts immediately (native popover behavior). Presses on the trigger are left alone
+    /// so its own toggle closes the menu instead of reopening it.
+    public func dismissIfPointerDownOutside(locationInWindow: CGPoint) {
+        guard let menu = activeMenu, overlayHeight > 0 else { return }
+        // The overlay fills the window content, so its bottom-left corner coincides with the window's.
+        let point = CGPoint(x: locationInWindow.x, y: overlayHeight - locationInWindow.y)
+        if menuHitFrame.contains(point) || menu.anchorFrame.contains(point) { return }
+        dismissActive()
+    }
+
     public func dismissActive() {
         guard let current = activeMenu else { return }
         activeMenu = nil
@@ -960,7 +977,7 @@ public final class KotoFloatingMenuHost {
 }
 
 /// Root-window SwiftUI overlay that renders the active `KotoFloatingMenuHost` menu with exact clamped positioning,
-/// reliable outside-click dismissal, and Escape key dismissal.
+/// pass-through outside-click dismissal (no blocking scrim), and Escape key dismissal.
 public struct KotoFloatingMenuOverlay: View {
     private static let anchorGap: CGFloat = 4
     private static let containerMargin: CGFloat = 8
@@ -968,11 +985,17 @@ public struct KotoFloatingMenuOverlay: View {
     private static let escapeKeyCode: UInt16 = 53
     #endif
 
+    private struct HitGeometry: Equatable {
+        var frame: CGRect
+        var overlayHeight: CGFloat
+    }
+
     private let host: KotoFloatingMenuHost
     @State private var measuredSize: CGSize = .zero
     @State private var measuredMenuID: UUID?
     #if os(macOS)
     @State private var escapeMonitorToken: Any?
+    @State private var pointerMonitorToken: Any?
     #endif
 
     public init(host: KotoFloatingMenuHost = .shared) {
@@ -990,13 +1013,6 @@ public struct KotoFloatingMenuOverlay: View {
                 )
 
                 ZStack(alignment: .topLeading) {
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .ignoresSafeArea()
-                        .onTapGesture {
-                            host.dismissActive()
-                        }
-
                     menu.content
                         .fixedSize()
                         .onGeometryChange(for: CGSize.self) { proxy in
@@ -1016,6 +1032,16 @@ public struct KotoFloatingMenuOverlay: View {
                         .animation(.easeOut(duration: 0.14), value: isMeasured)
                 }
                 .frame(width: container.size.width, height: container.size.height, alignment: .topLeading)
+                .onChange(
+                    of: HitGeometry(
+                        frame: CGRect(origin: origin, size: isMeasured ? measuredSize : .zero),
+                        overlayHeight: container.size.height
+                    ),
+                    initial: true
+                ) { _, geometry in
+                    host.menuHitFrame = geometry.frame
+                    host.overlayHeight = geometry.overlayHeight
+                }
                 .transition(.opacity)
                 .onKeyPress(.escape) {
                     host.dismissActive()
@@ -1027,13 +1053,13 @@ public struct KotoFloatingMenuOverlay: View {
         .allowsHitTesting(host.isMenuPresented)
         #if os(macOS)
         .onChange(of: host.isMenuPresented, initial: true) { _, presented in
-            updateEscapeMonitor(active: presented)
+            updateEventMonitors(active: presented)
             if !presented {
                 measuredMenuID = nil
             }
         }
         .onDisappear {
-            removeEscapeMonitor()
+            removeEventMonitors()
         }
         #endif
     }
@@ -1083,10 +1109,18 @@ public struct KotoFloatingMenuOverlay: View {
 
     #if os(macOS)
     @MainActor
-    private func updateEscapeMonitor(active: Bool) {
+    private func updateEventMonitors(active: Bool) {
         if active {
-            guard escapeMonitorToken == nil else { return }
-            let targetHost = host
+            installEventMonitors()
+        } else {
+            removeEventMonitors()
+        }
+    }
+
+    @MainActor
+    private func installEventMonitors() {
+        let targetHost = host
+        if escapeMonitorToken == nil {
             escapeMonitorToken = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                 guard event.keyCode == Self.escapeKeyCode,
                       event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty else {
@@ -1099,16 +1133,31 @@ public struct KotoFloatingMenuOverlay: View {
                 }
                 return handled ? nil : event
             }
-        } else {
-            removeEscapeMonitor()
+        }
+        if pointerMonitorToken == nil {
+            // Dismiss on any press outside the menu but always forward the event, so the first click
+            // on another control both closes the menu and reaches that control.
+            pointerMonitorToken = NSEvent.addLocalMonitorForEvents(
+                matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+            ) { event in
+                let location = event.locationInWindow
+                MainActor.assumeIsolated {
+                    targetHost.dismissIfPointerDownOutside(locationInWindow: location)
+                }
+                return event
+            }
         }
     }
 
     @MainActor
-    private func removeEscapeMonitor() {
+    private func removeEventMonitors() {
         if let token = escapeMonitorToken {
             NSEvent.removeMonitor(token)
             escapeMonitorToken = nil
+        }
+        if let token = pointerMonitorToken {
+            NSEvent.removeMonitor(token)
+            pointerMonitorToken = nil
         }
     }
     #endif

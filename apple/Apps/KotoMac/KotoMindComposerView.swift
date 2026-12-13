@@ -177,6 +177,7 @@ struct KotoMindComposerView: View {
                             canSubmit: gate.canSend,
                             isAutocompleteOpen: showsAutocomplete,
                             autoFocus: autoFocusOnAppear,
+                            isCanvasActive: model.isMindViewActive,
                             onCursorMove: { offset in
                                 model.updateMindMentionAutocomplete(
                                     text: model.currentMindDraftText,
@@ -797,6 +798,8 @@ private struct KotoMindComposerTextView: NSViewRepresentable {
     var canSubmit: Bool
     var isAutocompleteOpen: Bool
     var autoFocus: Bool
+    /// ADE 与 Mind 画布常驻叠放，仅用透明度切换；非当前画布里的 NSTextView 仍会向 AppKit 注册 I-beam 光标区域。
+    var isCanvasActive: Bool = true
     var onCursorMove: (Int) -> Void
     var onAutocompleteMove: (Int) -> Void
     var onAutocompleteAccept: () -> Bool
@@ -883,6 +886,7 @@ private struct KotoMindComposerTextView: NSViewRepresentable {
         context.coordinator.parent = self
         guard let textView = scrollView.documentView as? KotoMindComposerNSTextView else { return }
         textView.canSubmit = canSubmit
+        textView.setCanvasActive(isCanvasActive)
         textView.isAutocompleteOpen = isAutocompleteOpen
         textView.shouldAutoFocus = autoFocus
 
@@ -995,23 +999,38 @@ private final class KotoMindComposerScrollView: NSScrollView {
         super.mouseDown(with: event)
     }
 
-    override func resetCursorRects() {
-        super.resetCursorRects()
-        addCursorRect(bounds, cursor: .iBeam)
-    }
+    // 不要在这里自行 `addCursorRect(bounds, .iBeam)`：`layout()` 已保证 text view 铺满可视区，
+    // I-beam 只由 `KotoMindComposerNSTextView` 提供，这样“浮层打开时让出光标”只需在一处处理。
 }
 
 private final class KotoMindComposerNSTextView: NSTextView {
+    private var isCanvasActive = true
+
+    func setCanvasActive(_ active: Bool) {
+        guard isCanvasActive != active else { return }
+        isCanvasActive = active
+        window?.invalidateCursorRects(for: self)
+    }
+
     override func resetCursorRects() {
-        if KotoFloatingMenuHost.shared.isMenuPresented {
+        if KotoFloatingMenuHost.shared.isMenuPresented || !isCanvasActive {
             discardCursorRects()
             return
         }
         super.resetCursorRects()
     }
 
+    // `NSTextView` 的跟踪区域在 `mouseMoved` 里也会直接设置 I-beam；非激活画布（或浮层打开时）必须整体忽略，
+    // 否则隐藏的输入框会在另一个画布的相同位置抢光标。
+    override func mouseMoved(with event: NSEvent) {
+        if KotoFloatingMenuHost.shared.isMenuPresented || !isCanvasActive {
+            return
+        }
+        super.mouseMoved(with: event)
+    }
+
     override func cursorUpdate(with event: NSEvent) {
-        if KotoFloatingMenuHost.shared.isMenuPresented {
+        if KotoFloatingMenuHost.shared.isMenuPresented || !isCanvasActive {
             return
         }
         if let scrollView = enclosingScrollView {
