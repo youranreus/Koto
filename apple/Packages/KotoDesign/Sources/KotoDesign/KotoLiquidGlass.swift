@@ -91,39 +91,12 @@ public enum KotoSurfaceAppearancePolicy: Sendable {
         }
 
         switch role {
-        case .floatingHeaderGlass:
+        case .floatingHeaderGlass, .floatingComposerGlass, .floatingControlGlass, .floatingOrbGlass:
             return KotoSurfaceAppearanceSpec(
                 usesLiquidGlass: true,
                 usesTranslucentMaterial: false,
-                borderLineWidth: KotoDesignTokens.hairlineWidth,
-                borderOpacity: 0.72,
-                shadowRadius: 0,
-                shadowYOffset: 0
-            )
-        case .floatingComposerGlass:
-            return KotoSurfaceAppearanceSpec(
-                usesLiquidGlass: true,
-                usesTranslucentMaterial: false,
-                borderLineWidth: KotoDesignTokens.hairlineWidth,
-                borderOpacity: 0.85,
-                shadowRadius: 0,
-                shadowYOffset: 0
-            )
-        case .floatingControlGlass:
-            return KotoSurfaceAppearanceSpec(
-                usesLiquidGlass: true,
-                usesTranslucentMaterial: false,
-                borderLineWidth: KotoDesignTokens.hairlineWidth,
-                borderOpacity: 0.65,
-                shadowRadius: 0,
-                shadowYOffset: 0
-            )
-        case .floatingOrbGlass:
-            return KotoSurfaceAppearanceSpec(
-                usesLiquidGlass: true,
-                usesTranslucentMaterial: false,
-                borderLineWidth: KotoDesignTokens.hairlineWidth,
-                borderOpacity: 0.65,
+                borderLineWidth: 0,
+                borderOpacity: 0,
                 shadowRadius: 0,
                 shadowYOffset: 0
             )
@@ -194,12 +167,6 @@ private struct KotoRoundedGlassSurfaceModifier: ViewModifier {
         if spec.usesLiquidGlass {
             content
                 .glassEffect(.regular, in: shape)
-                .overlay(
-                    shape.strokeBorder(
-                        KotoDesignTokens.Colors.borderSubtle.opacity(spec.borderOpacity),
-                        lineWidth: spec.borderLineWidth
-                    )
-                )
         } else {
             content
                 .kotoOpaqueFallbackSurface(in: shape, spec: spec)
@@ -221,13 +188,6 @@ private struct KotoCapsuleControlGlassModifier: ViewModifier {
         if spec.usesLiquidGlass {
             content
                 .glassEffect(interactive ? .regular.interactive() : .regular, in: Capsule())
-                .overlay(
-                    Capsule()
-                        .strokeBorder(
-                            KotoDesignTokens.Colors.borderSubtle.opacity(spec.borderOpacity),
-                            lineWidth: spec.borderLineWidth
-                        )
-                )
         } else {
             content
                 .kotoOpaqueFallbackSurface(in: Capsule(), spec: spec)
@@ -251,23 +211,9 @@ private struct KotoOrbGlassModifier: ViewModifier {
             if let tint {
                 content
                     .glassEffect(interactive ? .regular.tint(tint).interactive() : .regular.tint(tint), in: Circle())
-                    .overlay(
-                        Circle()
-                            .strokeBorder(
-                                KotoDesignTokens.Colors.borderSubtle.opacity(spec.borderOpacity),
-                                lineWidth: spec.borderLineWidth
-                            )
-                    )
             } else {
                 content
                     .glassEffect(interactive ? .regular.interactive() : .regular, in: Circle())
-                    .overlay(
-                        Circle()
-                            .strokeBorder(
-                                KotoDesignTokens.Colors.borderSubtle.opacity(spec.borderOpacity),
-                                lineWidth: spec.borderLineWidth
-                            )
-                    )
             }
         } else {
             content
@@ -342,8 +288,8 @@ public extension View {
         modifier(KotoRoundedGlassSurfaceModifier(role: .floatingHeaderGlass, cornerRadius: cornerRadius))
     }
 
-    /// Applies native Liquid Glass to the bottom floating minimalist composer shell,
-    /// with a 0.5pt hairline semantic border so the edge remains crisp in light mode.
+    /// Applies native Liquid Glass to the bottom floating minimalist composer shell
+    /// (with opaque fallback + 1pt semantic border under Reduce Transparency).
     func kotoFloatingComposerGlass(cornerRadius: CGFloat = KotoDesignTokens.Radius.composer) -> some View {
         modifier(KotoRoundedGlassSurfaceModifier(role: .floatingComposerGlass, cornerRadius: cornerRadius))
     }

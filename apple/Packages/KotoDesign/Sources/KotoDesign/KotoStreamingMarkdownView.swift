@@ -47,6 +47,17 @@ public struct KotoADEParagraphStyle: StructuredText.ParagraphStyle {
     }
 }
 
+/// Compact bubble paragraph style calibrated to Grok Bot's 15/22pt rhythm and 8pt paragraph gap.
+public struct KotoBubbleParagraphStyle: StructuredText.ParagraphStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .textual.lineSpacing(.fontScaled(0.22))
+            .textual.blockSpacing(.init(top: 0, bottom: KotoDesignTokens.Spacing.sm))
+    }
+}
+
 /// Blockquote style with a 3pt full-pill leading bar (`borderSecondary`), 24pt leading indent, and `textSecondary` text.
 public struct KotoADEBlockQuoteStyle: StructuredText.BlockQuoteStyle {
     public init() {}
@@ -281,19 +292,61 @@ public struct KotoADEDocumentStyle: StructuredText.Style {
     public init() {}
 }
 
+/// Compact bubble StructuredText document style for Mind Session assistant bubbles.
+public struct KotoBubbleDocumentStyle: StructuredText.Style {
+    public let inlineStyle: InlineStyle = InlineStyle()
+        .code(
+            .monospaced,
+            .fontScale(13.0 / 15.0),
+            .backgroundColor(KotoDesignTokens.Colors.inlineCodeBackground)
+        )
+        .strong(.fontWeight(.semibold))
+        .strikethrough(
+            .strikethroughStyle(.single),
+            .foregroundColor(KotoDesignTokens.Colors.textTertiary)
+        )
+        .link(.foregroundColor(KotoDesignTokens.Colors.accentText))
+
+    public let headingStyle = KotoADEHeadingStyle()
+    public let paragraphStyle = KotoBubbleParagraphStyle()
+    public let blockQuoteStyle = KotoADEBlockQuoteStyle()
+    public let codeBlockStyle = KotoCodeBlockStyle()
+    public let listItemStyle = KotoADEListItemStyle()
+    public let unorderedListMarker: StructuredText.HierarchicalSymbolListMarker = .hierarchical(.disc, .circle, .square)
+    public let orderedListMarker: StructuredText.DecimalListMarker = .decimal
+    public let tableStyle = KotoADETableStyle()
+    public let tableCellStyle = KotoADETableCellStyle()
+    public let thematicBreakStyle = KotoADEThematicBreakStyle()
+
+    public init() {}
+}
+
 // MARK: - Streaming Markdown View
 
-/// Streaming Markdown view backed by `Textual` (`StructuredText`) calibrated to Grok Build ADE 15/24pt scale.
+/// Streaming Markdown view backed by `Textual` (`StructuredText`) calibrated to Grok Build ADE 15/24pt scale
+/// (or content-hugging 15/22pt bubble mode when `hugging: true`).
 public struct KotoStreamingMarkdownView: View {
     private let markdown: String
     private let isStreaming: Bool
+    private let hugging: Bool
 
-    public init(markdown: String, isStreaming: Bool = false) {
+    public init(markdown: String, isStreaming: Bool = false, hugging: Bool = false) {
         self.markdown = markdown
         self.isStreaming = isStreaming
+        self.hugging = hugging
     }
 
     public var body: some View {
+        if hugging {
+            bubbleContent
+        } else {
+            documentContent
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder
+    private var documentContent: some View {
         VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.xs) {
             if !markdown.isEmpty {
                 StructuredText(markdown: markdown)
@@ -310,7 +363,26 @@ public struct KotoStreamingMarkdownView: View {
                 KotoStreamingPulseIndicator()
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var bubbleContent: some View {
+        VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.xxs) {
+            if !markdown.isEmpty {
+                StructuredText(markdown: markdown)
+                    .font(KotoDesignTokens.Typography.messageBody)
+                    .lineSpacing(KotoDesignTokens.Typography.LineSpacing.body)
+                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                    .textual.structuredTextStyle(KotoBubbleDocumentStyle())
+                    .textual.overflowMode(.scroll)
+                    .textual.textSelection(.enabled)
+                    .tint(KotoDesignTokens.Colors.accentText)
+            }
+
+            if isStreaming {
+                KotoStreamingPulseIndicator()
+            }
+        }
     }
 }
 

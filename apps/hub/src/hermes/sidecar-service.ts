@@ -194,6 +194,63 @@ function normalizeMindRole(raw: unknown): MindMessageRole {
   return parsed.success ? parsed.data : "assistant";
 }
 
+const INJECTED_FOCUSED_CONTEXT_PREFIX_RE =
+  /^\[Koto Focused Context References\]\r?\n[\s\S]*?(?:\r?\n\r?\n|$)/;
+
+/**
+ * Strips the Hub-injected `[Koto Focused Context References]` prompt prefix from
+ * persisted historical user messages so clients never display internal prompt text
+ * in user bubbles.
+ */
+export function stripInjectedMindContextBlock(text: string): string {
+  if (!INJECTED_FOCUSED_CONTEXT_PREFIX_RE.test(text)) {
+    return text;
+  }
+  return text.replace(INJECTED_FOCUSED_CONTEXT_PREFIX_RE, "");
+}
+
+function resolveFirstNonEmptyString(...values: readonly unknown[]): string | undefined {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim().length > 0) {
+      return value.trim();
+    }
+  }
+  return undefined;
+}
+
+export function normalizeMindHistoryMessage(
+  sessionId: string,
+  raw: Record<string, unknown>,
+  index: number,
+  fallbackIso: string,
+): MindMessage {
+  const messageId = String(
+    raw.id ?? raw.message_id ?? raw._row_id ?? `${sessionId}-msg-${index + 1}`,
+  );
+  const role = normalizeMindRole(raw.role);
+  const rawText =
+    typeof raw.content === "string" ? raw.content : typeof raw.text === "string" ? raw.text : "";
+  const text = role === "user" ? stripInjectedMindContextBlock(rawText) : rawText;
+  const toolName =
+    role === "tool"
+      ? resolveFirstNonEmptyString(raw.tool_name, raw.name, raw.tool)
+      : resolveFirstNonEmptyString(raw.tool_name);
+
+  return mindMessageSchema.parse({
+    messageId,
+    sessionId,
+    role,
+    text,
+    ...(typeof raw.reasoning === "string" ? { reasoning: raw.reasoning } : {}),
+    ...(toolName !== undefined ? { toolName } : {}),
+    ...(typeof raw.tool_call_id === "string" && raw.tool_call_id.length > 0
+      ? { toolCallId: raw.tool_call_id }
+      : {}),
+    ...(typeof raw.turn_id === "string" && raw.turn_id.length > 0 ? { turnId: raw.turn_id } : {}),
+    createdAt: normalizeIsoTimestamp(raw.timestamp ?? raw.created_at, fallbackIso),
+  });
+}
+
 export function formatKanbanTaskReference(task: KanbanTask): string {
   const lines: string[] = [
     "[Koto Kanban Task Reference]",
@@ -1990,26 +2047,7 @@ export class HermesSidecarService {
     index: number,
     fallbackIso: string,
   ): MindMessage {
-    const messageId = String(
-      raw.id ?? raw.message_id ?? raw._row_id ?? `${sessionId}-msg-${index + 1}`,
-    );
-    const text =
-      typeof raw.content === "string" ? raw.content : typeof raw.text === "string" ? raw.text : "";
-    return mindMessageSchema.parse({
-      messageId,
-      sessionId,
-      role: normalizeMindRole(raw.role),
-      text,
-      ...(typeof raw.reasoning === "string" ? { reasoning: raw.reasoning } : {}),
-      ...(typeof raw.tool_name === "string" && raw.tool_name.length > 0
-        ? { toolName: raw.tool_name }
-        : {}),
-      ...(typeof raw.tool_call_id === "string" && raw.tool_call_id.length > 0
-        ? { toolCallId: raw.tool_call_id }
-        : {}),
-      ...(typeof raw.turn_id === "string" && raw.turn_id.length > 0 ? { turnId: raw.turn_id } : {}),
-      createdAt: normalizeIsoTimestamp(raw.timestamp ?? raw.created_at, fallbackIso),
-    });
+    return normalizeMindHistoryMessage(sessionId, raw, index, fallbackIso);
   }
 
   private parseUnknownTurn(

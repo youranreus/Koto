@@ -1,0 +1,853 @@
+import Foundation
+import Observation
+import SwiftUI
+#if canImport(AppKit)
+import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
+
+// MARK: - KotoIconButton
+
+/// Standard icon-only button sizes matching Grok Bot's `@sand/primitives` IconButton matrix.
+public enum KotoIconButtonSize: String, CaseIterable, Hashable, Sendable {
+    case xs
+    case sm
+    case md
+    case lg
+    case xl
+
+    public var dimension: CGFloat {
+        switch self {
+        case .xs: return 20
+        case .sm: return 24
+        case .md: return 28
+        case .lg: return 32
+        case .xl: return 36
+        }
+    }
+
+    public var defaultIconSize: CGFloat {
+        switch self {
+        case .xs: return KotoDesignTokens.Icon.Size.xs
+        case .sm: return KotoDesignTokens.Icon.Size.sm
+        case .md, .lg, .xl: return KotoDesignTokens.Icon.Size.base
+        }
+    }
+}
+
+/// Visual variants for `KotoIconButton`.
+public enum KotoIconButtonVariant: String, CaseIterable, Hashable, Sendable {
+    case ghost
+    case secondary
+    case elevated
+    case active
+}
+
+/// Shape variants for `KotoIconButton` (`circle` = full pill, `square` = `Radius.md` 6pt continuous).
+public enum KotoIconButtonShape: String, CaseIterable, Hashable, Sendable {
+    case circle
+    case square
+
+    public var cornerRadius: CGFloat {
+        switch self {
+        case .circle: return KotoGeneratedTokens.Radius.full
+        case .square: return KotoDesignTokens.Radius.md
+        }
+    }
+}
+
+/// Shared Grok-calibrated icon-only button backed by `KotoIcon`.
+public struct KotoIconButton: View {
+    private let icon: KotoIconName
+    private let size: KotoIconButtonSize
+    private let variant: KotoIconButtonVariant
+    private let shape: KotoIconButtonShape
+    private let iconSize: CGFloat
+    private let iconVariant: KubaiLineVariant
+    private let isActive: Bool
+    private let isLoading: Bool
+    private let accessibilityLabelText: String?
+    private let action: () -> Void
+
+    @State private var isHovered = false
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public init(
+        _ icon: KotoIconName,
+        size: KotoIconButtonSize = .md,
+        variant: KotoIconButtonVariant = .ghost,
+        shape: KotoIconButtonShape = .circle,
+        iconSize: CGFloat? = nil,
+        iconVariant: KubaiLineVariant = .outline,
+        isActive: Bool = false,
+        isLoading: Bool = false,
+        accessibilityLabel: String? = nil,
+        action: @escaping () -> Void
+    ) {
+        self.icon = icon
+        self.size = size
+        self.variant = variant
+        self.shape = shape
+        self.iconSize = iconSize ?? size.defaultIconSize
+        self.iconVariant = iconVariant
+        self.isActive = isActive
+        self.isLoading = isLoading
+        self.accessibilityLabelText = accessibilityLabel
+        self.action = action
+    }
+
+    public var body: some View {
+        Button(action: action) {
+            buttonContent
+        }
+        .buttonStyle(
+            KotoIconButtonStyle(
+                dimension: size.dimension,
+                variant: isActive ? .active : variant,
+                shape: shape,
+                isHovered: isHovered,
+                reduceMotion: reduceMotion
+            )
+        )
+        .kotoPointerCursor()
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .accessibilityLabel(Text(accessibilityLabelText ?? icon.rawValue))
+    }
+
+    @ViewBuilder
+    private var buttonContent: some View {
+        if isLoading {
+            ProgressView()
+                .controlSize(.mini)
+                .scaleEffect(size == .xs ? 0.65 : 0.78)
+                .frame(width: iconSize, height: iconSize)
+        } else {
+            KotoIcon(icon, size: iconSize, variant: iconVariant)
+        }
+    }
+}
+
+private struct KotoIconButtonStyle: ButtonStyle {
+    let dimension: CGFloat
+    let variant: KotoIconButtonVariant
+    let shape: KotoIconButtonShape
+    let isHovered: Bool
+    let reduceMotion: Bool
+
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let isPressed = configuration.isPressed && isEnabled
+
+        configuration.label
+            .foregroundStyle(foregroundColor)
+            .frame(width: dimension, height: dimension)
+            .background {
+                backgroundShape(isPressed: isPressed)
+            }
+            .overlay {
+                borderOverlay
+            }
+            .shadow(
+                color: variant == .elevated
+                    ? KotoDesignTokens.Colors.adaptive(KotoGeneratedTokens.Elevation.controlShadow)
+                    : .clear,
+                radius: variant == .elevated ? 2 : 0,
+                x: 0,
+                y: variant == .elevated ? 1 : 0
+            )
+            .scaleEffect(isPressed && !reduceMotion ? 0.98 : 1.0)
+            .opacity(isEnabled ? 1.0 : 0.45)
+            .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: isHovered)
+            .animation(.easeOut(duration: 0.08), value: isPressed)
+            .contentShape(hitShape)
+    }
+
+    private var foregroundColor: Color {
+        switch variant {
+        case .ghost, .secondary:
+            return isHovered ? KotoDesignTokens.Colors.iconPrimary : KotoDesignTokens.Colors.iconSecondary
+        case .elevated, .active:
+            return KotoDesignTokens.Colors.iconPrimary
+        }
+    }
+
+    private func fillColor(isPressed: Bool) -> Color {
+        switch variant {
+        case .ghost:
+            if isPressed { return KotoDesignTokens.Colors.fillSecondaryHover }
+            return isHovered ? KotoDesignTokens.Colors.fillSecondary : .clear
+        case .secondary:
+            if isPressed { return KotoDesignTokens.Colors.fillSecondaryActive }
+            return isHovered ? KotoDesignTokens.Colors.fillSecondaryHover : KotoDesignTokens.Colors.fillSecondary
+        case .elevated:
+            if isPressed || isHovered { return KotoDesignTokens.Colors.surfaceElevatedHover }
+            return KotoDesignTokens.Colors.surfaceElevated
+        case .active:
+            if isPressed { return KotoDesignTokens.Colors.fillSecondaryActive }
+            return isHovered ? KotoDesignTokens.Colors.fillSecondaryHover : KotoDesignTokens.Colors.fillActive
+        }
+    }
+
+    @ViewBuilder
+    private func backgroundShape(isPressed: Bool) -> some View {
+        switch shape {
+        case .circle:
+            Circle().fill(fillColor(isPressed: isPressed))
+        case .square:
+            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                .fill(fillColor(isPressed: isPressed))
+        }
+    }
+
+    @ViewBuilder
+    private var borderOverlay: some View {
+        if variant == .elevated {
+            switch shape {
+            case .circle:
+                Circle().strokeBorder(
+                    KotoDesignTokens.Colors.borderTertiary,
+                    lineWidth: KotoDesignTokens.hairlineWidth
+                )
+            case .square:
+                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+                    .strokeBorder(
+                        KotoDesignTokens.Colors.borderTertiary,
+                        lineWidth: KotoDesignTokens.hairlineWidth
+                    )
+            }
+        }
+    }
+
+    private var hitShape: AnyShape {
+        switch shape {
+        case .circle:
+            return AnyShape(Circle())
+        case .square:
+            return AnyShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous))
+        }
+    }
+}
+
+// MARK: - KotoSegmentedControl
+
+/// Sizes for `KotoSegmentedControl` (`sm` = 24pt, `md` = 28pt).
+public enum KotoSegmentedControlSize: String, CaseIterable, Hashable, Sendable {
+    case sm
+    case md
+
+    public var itemHeight: CGFloat {
+        switch self {
+        case .sm: return 24
+        case .md: return 28
+        }
+    }
+
+    public var horizontalPadding: CGFloat {
+        switch self {
+        case .sm: return 11
+        case .md: return 12
+        }
+    }
+
+    public var iconSize: CGFloat {
+        switch self {
+        case .sm: return KotoDesignTokens.Icon.Size.xs
+        case .md: return KotoDesignTokens.Icon.Size.sm
+        }
+    }
+
+    public var font: Font {
+        switch self {
+        case .sm: return KotoDesignTokens.Typography.caption
+        case .md: return KotoDesignTokens.Typography.rowTitle
+        }
+    }
+}
+
+/// Option descriptor for `KotoSegmentedControl`.
+public struct KotoSegmentedOption<Selection: Hashable>: Identifiable {
+    public let value: Selection
+    public let label: String
+    public let icon: KotoIconName?
+
+    public var id: Selection { value }
+
+    public init(value: Selection, label: String, icon: KotoIconName? = nil) {
+        self.value = value
+        self.label = label
+        self.icon = icon
+    }
+}
+
+/// Shared Grok-calibrated capsule segmented control (`fillTertiary` track + elevated active pill).
+public struct KotoSegmentedControl<Selection: Hashable>: View {
+    @Binding private var selection: Selection
+    private let options: [KotoSegmentedOption<Selection>]
+    private let size: KotoSegmentedControlSize
+
+    @Namespace private var activePillNamespace
+    @State private var hoveredValue: Selection?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public init(
+        selection: Binding<Selection>,
+        options: [KotoSegmentedOption<Selection>],
+        size: KotoSegmentedControlSize = .sm
+    ) {
+        self._selection = selection
+        self.options = options
+        self.size = size
+    }
+
+    public var body: some View {
+        HStack(spacing: 0) {
+            ForEach(options) { option in
+                segmentButton(for: option)
+            }
+        }
+        .padding(2)
+        .background(Capsule().fill(KotoDesignTokens.Colors.fillTertiary))
+        .overlay(
+            Capsule().strokeBorder(
+                KotoDesignTokens.Colors.borderTertiary,
+                lineWidth: KotoDesignTokens.hairlineWidth
+            )
+        )
+    }
+
+    private func segmentButton(for option: KotoSegmentedOption<Selection>) -> some View {
+        let isSelected = selection == option.value
+        let isHovered = hoveredValue == option.value
+
+        return Button {
+            guard selection != option.value else { return }
+            withAnimation(KotoMotion.quick(reduceMotion: reduceMotion)) {
+                selection = option.value
+            }
+        } label: {
+            HStack(spacing: 5) {
+                if let icon = option.icon {
+                    KotoIcon(icon, size: size.iconSize)
+                }
+                Text(option.label)
+                    .font(size.font)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(
+                isSelected || isHovered
+                    ? KotoDesignTokens.Colors.textPrimary
+                    : KotoDesignTokens.Colors.textSecondary
+            )
+            .padding(.horizontal, size.horizontalPadding)
+            .frame(height: size.itemHeight)
+            .background {
+                if isSelected {
+                    Capsule()
+                        .fill(KotoDesignTokens.Colors.surfaceElevated)
+                        .overlay(
+                            Capsule().strokeBorder(
+                                KotoDesignTokens.Colors.borderTertiary,
+                                lineWidth: KotoDesignTokens.hairlineWidth
+                            )
+                        )
+                        .shadow(
+                            color: KotoDesignTokens.Colors.adaptive(KotoGeneratedTokens.Elevation.controlShadow),
+                            radius: 2,
+                            x: 0,
+                            y: 1
+                        )
+                        .matchedGeometryEffect(id: "koto-segment-active-pill", in: activePillNamespace)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .kotoPointerCursor()
+        .onHover { hovering in
+            if hovering {
+                hoveredValue = option.value
+            } else if hoveredValue == option.value {
+                hoveredValue = nil
+            }
+        }
+    }
+}
+
+// MARK: - KotoSelectTrigger
+
+/// Standard Grok select trigger (`minHeight: 32`, `Radius.base`, `surfaceElevated`, `1pt borderSecondary`).
+/// Designed to work directly as the `label` of a SwiftUI `Menu`.
+public struct KotoSelectTrigger: View {
+    private let title: String
+    private let leadingIcon: KotoIconName?
+    private let trailingIcon: KotoIconName
+    private let isPlaceholder: Bool
+    private let isActive: Bool
+    private let minWidth: CGFloat?
+    private let maxWidth: CGFloat?
+
+    @State private var isHovered = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    public init(
+        _ title: String,
+        leadingIcon: KotoIconName? = nil,
+        trailingIcon: KotoIconName = .chevronsUpDown,
+        isPlaceholder: Bool = false,
+        isActive: Bool = false,
+        minWidth: CGFloat? = nil,
+        maxWidth: CGFloat? = nil
+    ) {
+        self.title = title
+        self.leadingIcon = leadingIcon
+        self.trailingIcon = trailingIcon
+        self.isPlaceholder = isPlaceholder
+        self.isActive = isActive
+        self.minWidth = minWidth
+        self.maxWidth = maxWidth
+    }
+
+    public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+
+        HStack(spacing: KotoDesignTokens.Spacing.xs) {
+            if let leadingIcon {
+                KotoIcon(leadingIcon, size: KotoDesignTokens.Icon.Size.sm)
+                    .foregroundStyle(KotoDesignTokens.Colors.iconSecondary)
+            }
+
+            Text(title)
+                .font(KotoDesignTokens.Typography.bodyCompact)
+                .foregroundStyle(
+                    isPlaceholder
+                        ? KotoDesignTokens.Colors.textTertiary
+                        : KotoDesignTokens.Colors.textPrimary
+                )
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            if maxWidth == .infinity {
+                Spacer(minLength: KotoDesignTokens.Spacing.xxs)
+            }
+
+            KotoIcon(trailingIcon, size: KotoDesignTokens.Icon.Size.sm)
+                .foregroundStyle(KotoDesignTokens.Colors.iconTertiary)
+        }
+        .padding(.top, 5)
+        .padding(.bottom, 5)
+        .padding(.leading, 10)
+        .padding(.trailing, 8)
+        .frame(minWidth: minWidth, maxWidth: maxWidth, minHeight: 32, alignment: .leading)
+        .background {
+            ZStack {
+                shape.fill(KotoDesignTokens.Colors.surfaceElevated)
+                if isHovered && isEnabled {
+                    shape.fill(KotoDesignTokens.Colors.fillHover)
+                }
+            }
+        }
+        .overlay(
+            shape.strokeBorder(
+                isActive
+                    ? KotoDesignTokens.Colors.borderPrimary
+                    : KotoDesignTokens.Colors.borderSecondary,
+                lineWidth: KotoDesignTokens.hairlineWidth
+            )
+        )
+        .opacity(isEnabled ? 1.0 : 0.5)
+        .contentShape(shape)
+        .kotoPointerCursor()
+        .animation(.easeOut(duration: 0.12), value: isHovered)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+    }
+}
+
+// MARK: - KotoTextField & Input Field Style
+
+/// Applies Grok-calibrated input field chrome (`minHeight: 32`, `Radius.base`, `surfaceElevated`,
+/// `1pt borderSecondary` → `borderPrimary` when focused, `13pt` font).
+public struct KotoInputFieldStyleModifier: ViewModifier {
+    private let isFocused: Bool
+    private let monospaced: Bool
+
+    public init(isFocused: Bool = false, monospaced: Bool = false) {
+        self.isFocused = isFocused
+        self.monospaced = monospaced
+    }
+
+    public func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
+
+        content
+            .font(monospaced ? KotoDesignTokens.Typography.monoCode : KotoDesignTokens.Typography.bodyCompact)
+            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+            .textFieldStyle(.plain)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(minHeight: 32)
+            .background(shape.fill(KotoDesignTokens.Colors.surfaceElevated))
+            .overlay(
+                shape.strokeBorder(
+                    isFocused
+                        ? KotoDesignTokens.Colors.borderPrimary
+                        : KotoDesignTokens.Colors.borderSecondary,
+                    lineWidth: KotoDesignTokens.hairlineWidth
+                )
+            )
+            .animation(.easeOut(duration: 0.12), value: isFocused)
+    }
+}
+
+public extension View {
+    /// Applies standard Grok input field styling to a `TextField` or `SecureField`.
+    func kotoInputFieldStyle(isFocused: Bool = false, monospaced: Bool = false) -> some View {
+        modifier(KotoInputFieldStyleModifier(isFocused: isFocused, monospaced: monospaced))
+    }
+}
+
+/// Ready-to-use Grok-calibrated text input with automatic focus-border handling.
+public struct KotoTextField: View {
+    private let placeholder: String
+    @Binding private var text: String
+    private let isSecure: Bool
+    private let monospaced: Bool
+    private let onSubmit: (() -> Void)?
+
+    @FocusState private var isFocused: Bool
+
+    public init(
+        _ placeholder: String,
+        text: Binding<String>,
+        isSecure: Bool = false,
+        monospaced: Bool = false,
+        onSubmit: (() -> Void)? = nil
+    ) {
+        self.placeholder = placeholder
+        self._text = text
+        self.isSecure = isSecure
+        self.monospaced = monospaced
+        self.onSubmit = onSubmit
+    }
+
+    public var body: some View {
+        Group {
+            if isSecure {
+                SecureField(placeholder, text: $text)
+                    .focused($isFocused)
+                    .onSubmit { onSubmit?() }
+            } else {
+                TextField(placeholder, text: $text)
+                    .focused($isFocused)
+                    .onSubmit { onSubmit?() }
+            }
+        }
+        .kotoInputFieldStyle(isFocused: isFocused, monospaced: monospaced)
+    }
+}
+
+// MARK: - KotoKeycap
+
+/// Standard Grok keyboard shortcut keycap (`20pt` height, `6pt` radius, `11pt` medium monospacedDigit).
+public struct KotoKeycap: View {
+    private let label: String
+
+    public init(_ label: String) {
+        self.label = label
+    }
+
+    public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
+
+        Text(label)
+            .font(.system(size: KotoGeneratedTokens.TypographyScale.xxs.size, weight: .medium))
+            .monospacedDigit()
+            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+            .padding(.horizontal, 5)
+            .frame(minWidth: 20, minHeight: 20)
+            .background(shape.fill(KotoDesignTokens.Colors.fillSecondary))
+            .overlay(
+                shape.strokeBorder(
+                    KotoDesignTokens.Colors.borderQuaternary,
+                    lineWidth: KotoDesignTokens.hairlineWidth
+                )
+            )
+    }
+}
+
+// MARK: - KotoAssistantAvatarConfig, Store & View
+
+/// Six preset neutral/brand accent color choices for the customizable assistant avatar.
+public enum KotoAssistantAvatarColorPreset: String, CaseIterable, Codable, Hashable, Sendable {
+    case blue
+    case purple
+    case cyan
+    case green
+    case orange
+    case neutral
+
+    public var displayName: String {
+        switch self {
+        case .blue: return "蓝色"
+        case .purple: return "紫色"
+        case .cyan: return "青色"
+        case .green: return "绿色"
+        case .orange: return "橙色"
+        case .neutral: return "石墨"
+        }
+    }
+
+    public var backgroundColor: Color {
+        switch self {
+        case .blue: return KotoDesignTokens.Colors.adaptive(KotoGeneratedTokens.Hues.Blue.fill)
+        case .purple: return KotoDesignTokens.Colors.adaptive(KotoGeneratedTokens.Hues.Purple.fill)
+        case .cyan: return KotoDesignTokens.Colors.adaptive(KotoGeneratedTokens.Hues.Cyan.fill)
+        case .green: return KotoDesignTokens.Colors.adaptive(KotoGeneratedTokens.Hues.Green.fill)
+        case .orange: return KotoDesignTokens.Colors.adaptive(KotoGeneratedTokens.Hues.Orange.fill)
+        case .neutral: return KotoDesignTokens.Colors.fillPrimary
+        }
+    }
+
+    public var foregroundColor: Color {
+        switch self {
+        case .neutral: return KotoDesignTokens.Colors.textInverted
+        case .blue, .purple, .cyan, .green, .orange: return KotoDesignTokens.Colors.textOnPrimary
+        }
+    }
+}
+
+/// Selectable glyph options for the customizable assistant avatar.
+public enum KotoAssistantAvatarGlyph: String, CaseIterable, Codable, Hashable, Sendable {
+    case initial
+    case sparkles
+    case brain
+    case zap
+    case asterisk
+    case cpu
+
+    public var displayName: String {
+        switch self {
+        case .initial: return "首字"
+        case .sparkles: return "星光"
+        case .brain: return "思考"
+        case .zap: return "闪电"
+        case .asterisk: return "星芒"
+        case .cpu: return "核心"
+        }
+    }
+
+    public var iconName: KotoIconName? {
+        switch self {
+        case .initial: return nil
+        case .sparkles: return .sparkles
+        case .brain: return .brain
+        case .zap: return .zap
+        case .asterisk: return .asterisk
+        case .cpu: return .cpu
+        }
+    }
+}
+
+/// Local customizable assistant avatar configuration (persisted locally without extending Hub protocol).
+public struct KotoAssistantAvatarConfig: Equatable, Hashable, Codable, Sendable {
+    public var colorPreset: KotoAssistantAvatarColorPreset
+    public var glyph: KotoAssistantAvatarGlyph
+    public var imagePath: String?
+
+    public static let `default` = KotoAssistantAvatarConfig()
+
+    public init(
+        colorPreset: KotoAssistantAvatarColorPreset = .blue,
+        glyph: KotoAssistantAvatarGlyph = .initial,
+        imagePath: String? = nil
+    ) {
+        self.colorPreset = colorPreset
+        self.glyph = glyph
+        let trimmed = imagePath?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.imagePath = (trimmed?.isEmpty == false) ? trimmed : nil
+    }
+
+    public var imageFileURL: URL? {
+        guard let imagePath, !imagePath.isEmpty else { return nil }
+        return URL(fileURLWithPath: imagePath)
+    }
+
+    public static func initialLetter(for displayName: String) -> String {
+        let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = trimmed.first else { return "助" }
+        return String(first).uppercased()
+    }
+}
+
+/// Local `UserDefaults`-backed store keeping sidebar, header, and drawer assistant avatars in sync.
+@MainActor
+@Observable
+public final class KotoAssistantAvatarStore {
+    public static let defaultStorageKey = "koto.assistant.avatar.config.v1"
+    public static let shared = KotoAssistantAvatarStore()
+
+    public var config: KotoAssistantAvatarConfig {
+        didSet {
+            guard config != oldValue else { return }
+            persist(config)
+        }
+    }
+
+    private let userDefaults: UserDefaults
+    private let storageKey: String
+
+    public init(
+        userDefaults: UserDefaults = .standard,
+        storageKey: String = KotoAssistantAvatarStore.defaultStorageKey
+    ) {
+        self.userDefaults = userDefaults
+        self.storageKey = storageKey
+        self.config = Self.load(from: userDefaults, key: storageKey)
+    }
+
+    public func reset() {
+        config = .default
+    }
+
+    public func updateColorPreset(_ preset: KotoAssistantAvatarColorPreset) {
+        var next = config
+        next.colorPreset = preset
+        config = next
+    }
+
+    public func updateGlyph(_ glyph: KotoAssistantAvatarGlyph) {
+        var next = config
+        next.glyph = glyph
+        next.imagePath = nil
+        config = next
+    }
+
+    public func updateImageURL(_ url: URL?) {
+        var next = config
+        next.imagePath = url?.path
+        config = next
+    }
+
+    private func persist(_ value: KotoAssistantAvatarConfig) {
+        guard let encoded = try? JSONEncoder().encode(value) else { return }
+        userDefaults.set(encoded, forKey: storageKey)
+    }
+
+    private static func load(from defaults: UserDefaults, key: String) -> KotoAssistantAvatarConfig {
+        guard
+            let data = defaults.data(forKey: key),
+            let decoded = try? JSONDecoder().decode(KotoAssistantAvatarConfig.self, from: data)
+        else {
+            return .default
+        }
+        return decoded
+    }
+}
+
+/// Reusable assistant avatar view supporting preset colors, initial/Kubai glyph, local image file,
+/// and optional corner star badge for the sidebar hero tile.
+public struct KotoAssistantAvatarView: View {
+    public enum StandardSize {
+        public static let header: CGFloat = 24
+        public static let sidebarTile: CGFloat = 44
+        public static let drawerPreview: CGFloat = 56
+    }
+
+    private let displayName: String
+    private let config: KotoAssistantAvatarConfig
+    private let size: CGFloat
+    private let showStarBadge: Bool
+    private let badgeCutoutColor: Color
+
+    public init(
+        displayName: String,
+        config: KotoAssistantAvatarConfig = .default,
+        size: CGFloat = StandardSize.sidebarTile,
+        showStarBadge: Bool = false,
+        badgeCutoutColor: Color = KotoDesignTokens.Colors.sidebarBackground
+    ) {
+        self.displayName = displayName
+        self.config = config
+        self.size = size
+        self.showStarBadge = showStarBadge
+        self.badgeCutoutColor = badgeCutoutColor
+    }
+
+    public var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            avatarCircle
+                .frame(width: size, height: size)
+                .clipShape(Circle())
+
+            if showStarBadge {
+                starBadge
+                    .offset(x: 1, y: 1)
+            }
+        }
+        .frame(width: size, height: size)
+    }
+
+    @ViewBuilder
+    private var avatarCircle: some View {
+        if let localImage = loadLocalImage() {
+            localImage
+                .resizable()
+                .scaledToFill()
+        } else {
+            ZStack {
+                Circle().fill(config.colorPreset.backgroundColor)
+                if let iconName = config.glyph.iconName {
+                    KotoIcon(
+                        iconName,
+                        size: max(12, (size * 0.46).rounded()),
+                        color: config.colorPreset.foregroundColor
+                    )
+                } else {
+                    Text(KotoAssistantAvatarConfig.initialLetter(for: displayName))
+                        .font(.system(size: max(11, (size * 0.38).rounded()), weight: .semibold))
+                        .foregroundStyle(config.colorPreset.foregroundColor)
+                }
+            }
+        }
+    }
+
+    private var starBadge: some View {
+        let badgeSize = max(12, (size * 0.32).rounded())
+        let badgeIconSize = max(7, (badgeSize * 0.56).rounded())
+        let badgeInk = KotoDesignTokens.Colors.adaptive(
+            KotoTokenAdaptiveColor(
+                light: KotoGeneratedTokens.Text.primary.light,
+                dark: KotoGeneratedTokens.Text.inverted.dark
+            )
+        )
+
+        return ZStack {
+            Circle()
+                .fill(KotoDesignTokens.Colors.adaptive(KotoGeneratedTokens.Hues.Yellow.bright))
+            KotoIcon(.sparkles, size: badgeIconSize, color: badgeInk)
+        }
+        .frame(width: badgeSize, height: badgeSize)
+        .overlay(
+            Circle().stroke(badgeCutoutColor, lineWidth: 2)
+        )
+    }
+
+    private func loadLocalImage() -> Image? {
+        guard let url = config.imageFileURL else { return nil }
+        #if canImport(AppKit)
+        guard let nsImage = NSImage(contentsOf: url) else { return nil }
+        return Image(nsImage: nsImage)
+        #elseif canImport(UIKit)
+        guard let uiImage = UIImage(contentsOfFile: url.path) else { return nil }
+        return Image(uiImage: uiImage)
+        #else
+        return nil
+        #endif
+    }
+}
