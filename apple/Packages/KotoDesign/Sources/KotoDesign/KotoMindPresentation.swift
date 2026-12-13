@@ -1234,7 +1234,7 @@ public enum KotoMindDrawerTab: String, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .overview: return "概览与配置"
+        case .overview: return "概览"
         case .machines: return "设备状态"
         case .kanban: return "任务看板"
         }
@@ -1579,5 +1579,194 @@ public enum KotoMindSettingsPresentation: Sendable {
             apiKeyProvider: nextApiKeyProvider,
             soulMarkdown: nextSoul
         )
+    }
+}
+
+// MARK: - Mind Turn Grouping (Thinking & Tool Collapse for Historical & Live Turns)
+
+/// Individual non-final work item inside a Mind assistant turn (thinking step, intermediate note, or tool call).
+public enum KotoMindWorkItem: Identifiable, Equatable, Sendable {
+    case thinking(id: String, text: String)
+    case intermediateReply(id: String, text: String)
+    case toolCall(id: String, toolCall: KotoToolCallSummary)
+
+    public var id: String {
+        switch self {
+        case .thinking(let id, _): return id
+        case .intermediateReply(let id, _): return id
+        case .toolCall(let id, _): return id
+        }
+    }
+}
+
+/// Aggregated assistant turn combining consecutive thinking/tool entries into one collapsible work group
+/// followed by the turn's final assistant reply text.
+public struct KotoMindAssistantTurnGroup: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let turnId: String?
+    public let workItems: [KotoMindWorkItem]
+    public let finalReplyText: String
+    public let finalReplyEntryId: String?
+    public let isCollapsedByDefault: Bool
+
+    public var hasWorkItems: Bool { !workItems.isEmpty }
+
+    public var thinkingStepCount: Int {
+        workItems.reduce(into: 0) { count, item in
+            if case .thinking = item { count += 1 }
+        }
+    }
+
+    public var toolCallCount: Int {
+        workItems.reduce(into: 0) { count, item in
+            if case .toolCall = item { count += 1 }
+        }
+    }
+
+    public var workSummaryText: String {
+        let tools = toolCallCount
+        let thoughts = thinkingStepCount
+        if thoughts > 0 && tools > 0 {
+            return "已思考并调用 \(tools) 个工具"
+        }
+        if tools > 0 {
+            return "已调用 \(tools) 个工具"
+        }
+        if thoughts > 0 {
+            return "思考过程"
+        }
+        return "处理过程"
+    }
+
+    public init(
+        id: String,
+        turnId: String?,
+        workItems: [KotoMindWorkItem],
+        finalReplyText: String,
+        finalReplyEntryId: String?,
+        isCollapsedByDefault: Bool
+    ) {
+        self.id = id
+        self.turnId = turnId
+        self.workItems = workItems
+        self.finalReplyText = finalReplyText
+        self.finalReplyEntryId = finalReplyEntryId
+        self.isCollapsedByDefault = isCollapsedByDefault
+    }
+}
+
+/// Top-level segment rendered in the Mind conversation stream.
+public enum KotoMindTranscriptSegment: Identifiable, Equatable, Sendable {
+    case userMessage(MindTranscriptEntry)
+    case assistantTurn(KotoMindAssistantTurnGroup)
+    case systemMessage(MindTranscriptEntry)
+
+    public var id: String {
+        switch self {
+        case .userMessage(let entry): return "user:\(entry.id)"
+        case .assistantTurn(let group): return group.id
+        case .systemMessage(let entry): return "system:\(entry.id)"
+        }
+    }
+}
+
+/// Groups raw `MindTranscriptEntry` items (including reloaded Hub `session.history`) into turn-level
+/// segments so historical reasoning & tool calls collapse cleanly into a single group per turn.
+public enum KotoMindTurnGrouping: Sendable {
+    public static func group(
+        entries: [MindTranscriptEntry],
+        freshlyCompletedTurnIds: Set<String> = []
+    ) -> [KotoMindTranscriptSegment] {
+        var segments: [KotoMindTranscriptSegment] = []
+        var pendingAssistantEntries: [MindTranscriptEntry] = []
+
+        func flushAssistantBuffer() {
+            guard !pendingAssistantEntries.isEmpty else { return }
+            let buffer = pendingAssistantEntries
+            pendingAssistantEntries.removeAll(keepingCapacity: true)
+
+            var finalReplyIndex: Int?
+            for idx in buffer.indices.reversed() {
+                if case .assistantMessage(let text, _, _) = buffer[idx].kind,
+                   !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    finalReplyIndex = idx
+                    break
+                }
+            }
+
+            var workItems: [KotoMindWorkItem] = []
+            var finalReplyText = ""
+            var finalReplyEntryId: String?
+
+            for (idx, entry) in buffer.enumerated() {
+                switch entry.kind {
+                case .assistantMessage(let text, let reasoning, _):
+                    let trimmedReasoning = reasoning?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    if !trimmedReasoning.isEmpty {
+                        workItems.append(.thinking(id: "\(entry.id)-reasoning", text: trimmedReasoning))
+                    }
+                    if idx == finalReplyIndex {
+                        finalReplyText = text
+                        finalReplyEntryId = entry.id
+                    } else {
+                        let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmedText.isEmpty {
+                            workItems.append(.intermediateReply(id: "\(entry.id)-intermediate", text: trimmedText))
+                        }
+                    }
+
+                case .toolMessage(let toolName, let toolCallId, let text):
+                    let mapped = KotoMindToolDisclosureMapper.mapToolMessage(
+                        entryId: entry.id,
+                        toolName: toolName,
+                        toolCallId: toolCallId,
+                        text: text
+                    )
+                    workItems.append(.toolCall(id: entry.id, toolCall: mapped))
+
+                case .userMessage, .systemMessage:
+                    break
+                }
+            }
+
+            guard !workItems.isEmpty || !finalReplyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return
+            }
+
+            let firstEntry = buffer[0]
+            let turnId = buffer.compactMap(\.turnId).first
+            let groupId = "mind-turn:\(turnId ?? firstEntry.id)"
+            let isFreshlyCompleted = freshlyCompletedTurnIds.contains(groupId)
+                || (turnId.map { freshlyCompletedTurnIds.contains($0) } ?? false)
+
+            segments.append(
+                .assistantTurn(
+                    KotoMindAssistantTurnGroup(
+                        id: groupId,
+                        turnId: turnId,
+                        workItems: workItems,
+                        finalReplyText: finalReplyText,
+                        finalReplyEntryId: finalReplyEntryId,
+                        isCollapsedByDefault: !isFreshlyCompleted
+                    )
+                )
+            )
+        }
+
+        for entry in entries {
+            switch entry.kind {
+            case .userMessage:
+                flushAssistantBuffer()
+                segments.append(.userMessage(entry))
+            case .systemMessage:
+                flushAssistantBuffer()
+                segments.append(.systemMessage(entry))
+            case .assistantMessage, .toolMessage:
+                pendingAssistantEntries.append(entry)
+            }
+        }
+        flushAssistantBuffer()
+
+        return segments
     }
 }
