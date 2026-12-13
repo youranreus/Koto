@@ -126,9 +126,7 @@ struct KotoIOSCodingSessionDetailView: View {
                 Button {
                     model.closeCodingSession()
                 } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                    KotoIcon(.chevronLeft, size: KotoDesignTokens.Icon.Size.base, color: KotoDesignTokens.Colors.textPrimary)
                         .frame(width: 40, height: 40)
                         .contentShape(Circle())
                 }
@@ -157,15 +155,15 @@ struct KotoIOSCodingSessionDetailView: View {
                     model.toggleCodingDiffView()
                 } label: {
                     ZStack(alignment: .topTrailing) {
-                        Image(systemName: model.isCodingDiffViewActive ? "bubble.left.and.bubble.right" : "doc.text.magnifyingglass")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(
-                                model.isCodingDiffViewActive
-                                    ? KotoDesignTokens.accentColor
-                                    : KotoDesignTokens.Colors.textPrimary
-                            )
-                            .frame(width: 40, height: 40)
-                            .contentShape(Circle())
+                        KotoIcon(
+                            model.isCodingDiffViewActive ? .messages : .fileSearch,
+                            size: KotoDesignTokens.Icon.Size.base,
+                            color: model.isCodingDiffViewActive
+                                ? KotoDesignTokens.accentColor
+                                : KotoDesignTokens.Colors.textPrimary
+                        )
+                        .frame(width: 40, height: 40)
+                        .contentShape(Circle())
 
                         if !model.isCodingDiffViewActive && diffFileCount > 0 {
                             Text(diffFileCount > 99 ? "99+" : "\(diffFileCount)")
@@ -306,9 +304,7 @@ struct KotoIOSCodingSessionDetailView: View {
                         scrollFollowState.userDidTapScrollToBottom()
                         scrollToBottomToken += 1
                     } label: {
-                        Image(systemName: "arrow.down")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                        KotoIcon(.arrowDown, size: KotoDesignTokens.Icon.Size.sm, color: KotoDesignTokens.Colors.textPrimary)
                             .frame(width: 36, height: 36)
                     }
                     .buttonStyle(.plain)
@@ -382,11 +378,11 @@ struct KotoIOSCodingSessionDetailView: View {
                         }
                     } label: {
                         HStack(spacing: 4) {
-                            Text("✦ 由 Mind 跨机派发")
+                            KotoIcon(.sparkles, size: 11)
+                            Text("由 Mind 跨机派发")
                                 .font(.system(size: 11, weight: .semibold))
                             if sourceMindSessionId != nil {
-                                Image(systemName: "arrow.up.right")
-                                    .font(.system(size: 9, weight: .bold))
+                                KotoIcon(.arrowUpRight, size: 10)
                             }
                         }
                         .foregroundStyle(KotoDesignTokens.accentColor)
@@ -400,8 +396,7 @@ struct KotoIOSCodingSessionDetailView: View {
                         KotoFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
                             ForEach(attachments, id: \.attachmentId) { att in
                                 HStack(spacing: 4) {
-                                    Image(systemName: att.kind == .image ? "photo" : "doc.text")
-                                        .font(.system(size: 10.5))
+                                    KotoIcon(att.kind == .image ? .image : .fileText, size: 11)
                                     Text(att.filename)
                                         .font(.system(size: 11, weight: .medium))
                                         .lineLimit(1)
@@ -486,9 +481,7 @@ struct KotoIOSCodingSessionDetailView: View {
         switch status {
         case .failed:
             HStack(spacing: 6) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                KotoIcon(.triangleAlert, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.Colors.statusDanger)
                 Text(errorMessage ?? stopReason ?? "本轮执行失败")
                     .font(.system(size: 12))
                     .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
@@ -501,9 +494,7 @@ struct KotoIOSCodingSessionDetailView: View {
             )
         case .interrupted:
             HStack(spacing: 6) {
-                Image(systemName: "stop.circle")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                KotoIcon(.circleStop, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.Colors.statusAttention)
                 Text("当前回合已中断")
                     .font(.system(size: 12))
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
@@ -518,9 +509,7 @@ struct KotoIOSCodingSessionDetailView: View {
             model.openCodingSession(sourceSessionId, refreshDirectoryIfMissing: true)
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: "arrow.triangle.swap")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                KotoIcon(.arrowLeftRight, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.Colors.statusAttention)
                 Text("Handoff 接力自 \(model.store.handoffSourceMachineName(for: session) ?? "前序会话")")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
@@ -550,9 +539,7 @@ struct KotoIOSCodingSessionDetailView: View {
             : brief.renderedPrompt
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 5) {
-                Image(systemName: "doc.text.fill")
-                    .font(.system(size: 11))
-                    .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                KotoIcon(.fileText, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.Colors.statusAttention)
                 Text("结构化 Handoff 简报 · \(brief.sourceTitle)")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
@@ -600,9 +587,7 @@ struct KotoIOSCodingSessionDetailView: View {
 
     private func inlineErrorCard(_ message: String) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 12))
-                .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+            KotoIcon(.triangleAlert, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.Colors.statusDanger)
             Text(message)
                 .font(.system(size: 12))
                 .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
@@ -611,9 +596,7 @@ struct KotoIOSCodingSessionDetailView: View {
             Button {
                 model.codingInlineErrorMessage = nil
             } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                KotoIcon(.x, size: 11, color: KotoDesignTokens.Colors.textTertiary)
             }
             .buttonStyle(.plain)
         }
@@ -671,9 +654,7 @@ struct KotoIOSCodingSessionDetailView: View {
                                 await model.refreshActiveCodingDiffSummary()
                             }
                         } label: {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                            KotoIcon(.rotateCw, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.Colors.textSecondary)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("刷新 Diff")
@@ -692,8 +673,7 @@ struct KotoIOSCodingSessionDetailView: View {
 
                 if diff.isOfflineIndexOnly {
                     HStack(spacing: 6) {
-                        Image(systemName: "wifi.slash")
-                            .font(.system(size: 11))
+                        KotoIcon(.wifiOff, size: KotoDesignTokens.Icon.Size.xs)
                         Text("目标 Machine 离线 · 仅展示只读变更索引与本地已缓存补丁")
                             .font(.system(size: 11.5))
                     }
@@ -710,13 +690,13 @@ struct KotoIOSCodingSessionDetailView: View {
 
                 if !diff.isGitRepository {
                     diffEmptyCard(
-                        icon: "folder.badge.questionmark",
+                        icon: .folderSearch,
                         title: "非 Git 工作区",
                         subtitle: "当前 Coding Session 工作目录未初始化为 Git 仓库。"
                     )
                 } else if diff.isEmpty {
                     diffEmptyCard(
-                        icon: "checkmark.circle",
+                        icon: .circleCheck,
                         title: model.isLoadingCodingDiffSummary ? "正在读取工作区变更…" : "当前工作区无未提交变更",
                         subtitle: "有代码改动后，点击文件名即可按 diffHash 按需展开只读 Unified Diff。"
                     )
@@ -782,9 +762,11 @@ struct KotoIOSCodingSessionDetailView: View {
                     }
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
 
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    KotoIcon(
+                        isExpanded ? .chevronDown : .chevronRight,
+                        size: 11,
+                        color: KotoDesignTokens.Colors.textTertiary
+                    )
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 11)
@@ -816,9 +798,12 @@ struct KotoIOSCodingSessionDetailView: View {
                                 Button {
                                     model.loadDiffPatchIfNeeded(for: file, forceReload: true)
                                 } label: {
-                                    Label("重新加载只读 Unified Diff", systemImage: "arrow.clockwise")
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .foregroundStyle(KotoDesignTokens.accentColor)
+                                    HStack(spacing: 5) {
+                                        KotoIcon(.rotateCw, size: KotoDesignTokens.Icon.Size.xs)
+                                        Text("重新加载只读 Unified Diff")
+                                    }
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(KotoDesignTokens.accentColor)
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -860,9 +845,12 @@ struct KotoIOSCodingSessionDetailView: View {
                         Button {
                             model.loadDiffPatchIfNeeded(for: file, forceReload: true)
                         } label: {
-                            Label("重新加载只读 Unified Diff", systemImage: "arrow.clockwise")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(KotoDesignTokens.accentColor)
+                            HStack(spacing: 5) {
+                                KotoIcon(.rotateCw, size: KotoDesignTokens.Icon.Size.xs)
+                                Text("重新加载只读 Unified Diff")
+                            }
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(KotoDesignTokens.accentColor)
                         }
                         .buttonStyle(.plain)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -886,11 +874,9 @@ struct KotoIOSCodingSessionDetailView: View {
         )
     }
 
-    private func diffEmptyCard(icon: String, title: String, subtitle: String) -> some View {
+    private func diffEmptyCard(icon: KotoIconName, title: String, subtitle: String) -> some View {
         VStack(spacing: 8) {
-            Image(systemName: icon)
-                .font(.system(size: 28))
-                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+            KotoIcon(icon, size: KotoDesignTokens.Icon.Size.xl, color: KotoDesignTokens.Colors.textTertiary)
             Text(title)
                 .font(.system(size: 14.5, weight: .semibold))
                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
@@ -926,9 +912,7 @@ struct KotoIOSCodingSessionDetailView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if let feedback = model.transientFeedback {
                 HStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.accentColor)
+                    KotoIcon(.circleCheck, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.accentColor)
                     Text(feedback)
                         .font(KotoDesignTokens.Typography.caption)
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
@@ -990,8 +974,7 @@ private struct KotoIOSCodingFloatingComposer: View {
         VStack(alignment: .leading, spacing: 6) {
             if let offlineNotice = gate.offlineNotice, gate.isReadOnly {
                 HStack(spacing: 5) {
-                    Image(systemName: "wifi.slash")
-                        .font(.system(size: 10.5, weight: .semibold))
+                    KotoIcon(.wifiOff, size: 11)
                     Text(offlineNotice)
                         .font(.system(size: 11, weight: .medium))
                         .lineLimit(1)
@@ -1006,16 +989,14 @@ private struct KotoIOSCodingFloatingComposer: View {
                         HStack(spacing: 6) {
                             ForEach(pendingAttachments, id: \.attachmentId) { att in
                                 HStack(spacing: 4) {
-                                    Image(systemName: att.kind == .image ? "photo" : "doc.text")
-                                        .font(.system(size: 10.5))
+                                    KotoIcon(att.kind == .image ? .image : .fileText, size: 11)
                                     Text(att.filename)
                                         .font(.system(size: 11.5, weight: .medium))
                                         .lineLimit(1)
                                     Button {
                                         model.removeCodingPendingAttachment(attachmentId: att.attachmentId)
                                     } label: {
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 9, weight: .bold))
+                                        KotoIcon(.x, size: 10)
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -1049,23 +1030,23 @@ private struct KotoIOSCodingFloatingComposer: View {
                         Button {
                             isPhotosPickerPresented = true
                         } label: {
-                            Label("照片与截图", systemImage: "photo")
+                            KotoIconLabel("照片与截图", icon: .image, size: KotoDesignTokens.Icon.Size.base)
                         }
                         Button {
                             isFileImporterPresented = true
                         } label: {
-                            Label("选择文件", systemImage: "doc")
+                            KotoIconLabel("选择文件", icon: .file, size: KotoDesignTokens.Icon.Size.base)
                         }
                     } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(
-                                gate.isReadOnly
-                                    ? KotoDesignTokens.Colors.textTertiary
-                                    : KotoDesignTokens.Colors.textSecondary
-                            )
-                            .frame(width: 32, height: 32)
-                            .contentShape(Circle())
+                        KotoIcon(
+                            .plus,
+                            size: KotoDesignTokens.Icon.Size.base,
+                            color: gate.isReadOnly
+                                ? KotoDesignTokens.Colors.textTertiary
+                                : KotoDesignTokens.Colors.textSecondary
+                        )
+                        .frame(width: 32, height: 32)
+                        .contentShape(Circle())
                     }
                     .disabled(gate.isReadOnly)
                     .accessibilityLabel("添加附件")
@@ -1091,9 +1072,7 @@ private struct KotoIOSCodingFloatingComposer: View {
                         } label: {
                             HStack(spacing: 3) {
                                 KotoHarnessBadge(harnessId: harnessId, showsLabel: false, iconSize: 16)
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                                KotoIcon(.chevronDown, size: 10, color: KotoDesignTokens.Colors.textSecondary)
                             }
                             .padding(.horizontal, 7)
                             .frame(height: 32)
@@ -1149,9 +1128,7 @@ private struct KotoIOSCodingFloatingComposer: View {
             Button {
                 model.interruptActiveCodingTurn()
             } label: {
-                Image(systemName: "stop.fill")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(.white)
+                KotoIcon(.stop, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: .white)
                     .frame(width: 32, height: 32)
                     .background(
                         Circle()
@@ -1171,9 +1148,7 @@ private struct KotoIOSCodingFloatingComposer: View {
                 model.sendCodingPrompt()
                 onDidSubmitMessage()
             } label: {
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(.white)
+                KotoIcon(.arrowUp, size: KotoDesignTokens.Icon.Size.sm, color: .white)
                     .frame(width: 32, height: 32)
                     .background(
                         Circle()

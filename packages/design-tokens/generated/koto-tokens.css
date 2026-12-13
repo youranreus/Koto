@@ -6,6 +6,13 @@
   --koto-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", sans-serif;
   --koto-font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --koto-hairline-width: 0.5px;
+  --koto-icon-stroke: 2;
+  --koto-icon-size-xs: 12px;
+  --koto-icon-size-sm: 14px;
+  --koto-icon-size-base: 16px;
+  --koto-icon-size-lg: 20px;
+  --koto-icon-size-xl: 24px;
+  --koto-icon-size-hero: 32px;
   --koto-radius-xs: 2px;
   --koto-radius-sm: 4px;
   --koto-radius-md: 6px;

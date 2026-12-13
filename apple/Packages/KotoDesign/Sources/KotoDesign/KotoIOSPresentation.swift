@@ -31,11 +31,11 @@ public enum KotoIOSTab: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    public var systemImage: String {
+    public var icon: KotoIconName {
         switch self {
-        case .mind: return "sparkles"
-        case .task: return "checklist"
-        case .sessions: return "laptopcomputer.and.iphone"
+        case .mind: return .sparkles
+        case .task: return .listChecks
+        case .sessions: return .monitorSmartphone
         }
     }
 }

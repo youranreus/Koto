@@ -55,8 +55,7 @@ struct KotoTerminalDrawerView: View {
 
             if let errorMessage = controller.errorMessage, controller.status != .running {
                 HStack(spacing: KotoDesignTokens.Spacing.sm) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11, weight: .semibold))
+                    KotoIcon(.triangleAlert, size: KotoDesignTokens.Icon.Size.xs, variant: .fill)
                         .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
                     Text(errorMessage)
                         .font(KotoDesignTokens.Typography.caption)
@@ -146,8 +145,7 @@ struct KotoTerminalDrawerView: View {
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 10, weight: .semibold))
+                        KotoIcon(.rotateCw, size: 11)
                         Text("重启")
                             .font(KotoDesignTokens.Typography.caption)
                     }
@@ -167,8 +165,7 @@ struct KotoTerminalDrawerView: View {
                 controller.clearScreen()
                 controller.focus()
             } label: {
-                Image(systemName: "eraser")
-                    .font(.system(size: 11, weight: .medium))
+                KotoIcon(.eraser, size: KotoDesignTokens.Icon.Size.xs)
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     .frame(width: 24, height: 24)
             }
@@ -180,8 +177,7 @@ struct KotoTerminalDrawerView: View {
                 Button {
                     model.closeTerminal(for: session.sessionId)
                 } label: {
-                    Image(systemName: "stop.circle")
-                        .font(.system(size: 11, weight: .medium))
+                    KotoIcon(.circleStop, size: KotoDesignTokens.Icon.Size.xs)
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                         .frame(width: 24, height: 24)
                 }
@@ -193,8 +189,7 @@ struct KotoTerminalDrawerView: View {
             Button {
                 model.toggleTerminalDrawer()
             } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 11, weight: .semibold))
+                KotoIcon(.chevronDown, size: KotoDesignTokens.Icon.Size.xs)
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     .frame(width: 24, height: 24)
             }

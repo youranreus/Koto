@@ -155,13 +155,16 @@ struct KotoDispatchProposalCardView: View {
                 errorBanner(errorMessage)
             } else if let blockReason {
                 HStack(spacing: 6) {
-                    Image(systemName: isTargetMachinePanicLocked ? "lock.shield.fill" : "wifi.slash")
-                        .font(.system(size: 11))
-                        .foregroundStyle(
-                            isTargetMachinePanicLocked
-                                ? KotoDesignTokens.Colors.statusDanger
-                                : KotoDesignTokens.Colors.statusAttention
-                        )
+                    KotoIcon(
+                        isTargetMachinePanicLocked ? .shieldLock : .wifiOff,
+                        size: KotoDesignTokens.Icon.Size.xs,
+                        variant: isTargetMachinePanicLocked ? .fill : .outline
+                    )
+                    .foregroundStyle(
+                        isTargetMachinePanicLocked
+                            ? KotoDesignTokens.Colors.statusDanger
+                            : KotoDesignTokens.Colors.statusAttention
+                    )
                     Text(blockReason)
                         .font(.system(size: 11.5))
                         .foregroundStyle(
@@ -183,8 +186,7 @@ struct KotoDispatchProposalCardView: View {
 
     private func errorBanner(_ message: String) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 11))
+            KotoIcon(.triangleAlert, size: KotoDesignTokens.Icon.Size.xs, variant: .fill)
                 .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
             Text(message)
                 .font(.system(size: 11.5))
@@ -200,9 +202,12 @@ struct KotoDispatchProposalCardView: View {
         isPending: Bool
     ) -> some View {
         HStack(alignment: .center, spacing: 8) {
-            Image(systemName: KotoDispatchProposalPresentation.actionSymbol(for: proposal.action))
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(statusInfo.tint)
+            KotoIcon(
+                KotoDispatchProposalPresentation.actionIcon(for: proposal.action),
+                size: KotoDesignTokens.Icon.Size.sm,
+                variant: KotoDispatchProposalPresentation.actionIconVariant(for: proposal.action)
+            )
+            .foregroundStyle(statusInfo.tint)
 
             VStack(alignment: .leading, spacing: 1.5) {
                 HStack(spacing: 6) {
@@ -250,8 +255,7 @@ struct KotoDispatchProposalCardView: View {
 
     private func countdownBadge(_ countdown: KotoDispatchProposalCountdown) -> some View {
         HStack(spacing: 4) {
-            Image(systemName: "clock")
-                .font(.system(size: 10, weight: .semibold))
+            KotoIcon(.clock, size: 11)
             Text(countdown.text)
                 .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
         }
@@ -289,8 +293,7 @@ struct KotoDispatchProposalCardView: View {
                                     : KotoDesignTokens.Colors.statusOffline)
                         )
                         .frame(width: 6, height: 6)
-                    Image(systemName: "desktopcomputer")
-                        .font(.system(size: 10, weight: .medium))
+                    KotoIcon(.desktop, size: 11)
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     Text(proposal.targetMachineName)
                         .font(.system(size: 11.5, weight: .medium))
@@ -356,9 +359,11 @@ struct KotoDispatchProposalCardView: View {
 
             // Managed Worktree / Workspace path line
             HStack(spacing: 5) {
-                Image(systemName: proposal.workspace.target == .main ? "folder" : "arrow.triangle.branch")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                KotoIcon(
+                    proposal.workspace.target == .main ? .folder : .gitFork,
+                    size: KotoDesignTokens.Icon.Size.xs
+                )
+                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                 Text(KotoDispatchProposalPresentation.workspaceSummary(for: proposal.workspace, worktreePath: worktreePath))
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
@@ -383,8 +388,7 @@ struct KotoDispatchProposalCardView: View {
 
             if let targetSessionId = proposal.targetSessionId, !targetSessionId.isEmpty {
                 HStack(spacing: 6) {
-                    Image(systemName: "stop.circle")
-                        .font(.system(size: 10.5, weight: .semibold))
+                    KotoIcon(.circleStop, size: KotoDesignTokens.Icon.Size.xs)
                         .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
                     Text("目标 Coding Session：\(targetSessionId)")
                         .font(.system(size: 11, design: .monospaced))
@@ -458,8 +462,7 @@ struct KotoDispatchProposalCardView: View {
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                 Spacer(minLength: 4)
                 HStack(spacing: 3) {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 9))
+                    KotoIcon(.lock, size: 10, variant: .fill)
                     Text("Mind 上限：\(KotoStrategyPolicy.displayName(for: proposal.mindMaxRuntimeMode))")
                         .font(.system(size: 10.5, weight: .medium))
                 }
@@ -474,9 +477,9 @@ struct KotoDispatchProposalCardView: View {
                             selectedRuntimeMode = mode
                         } label: {
                             if mode == selectedRuntimeMode {
-                                Label(
+                                KotoIconLabel(
                                     "\(KotoStrategyPolicy.displayName(for: mode)) — \(KotoStrategyPolicy.shortDescription(for: mode))",
-                                    systemImage: "checkmark"
+                                    icon: .check
                                 )
                             } else {
                                 Text("\(KotoStrategyPolicy.displayName(for: mode)) — \(KotoStrategyPolicy.shortDescription(for: mode))")
@@ -485,14 +488,12 @@ struct KotoDispatchProposalCardView: View {
                     }
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "shield.lefthalf.filled")
-                            .font(.system(size: 10.5, weight: .semibold))
+                        KotoIcon(.shieldHalf, size: KotoDesignTokens.Icon.Size.xs)
                             .foregroundStyle(KotoDesignTokens.accentColor)
                         Text("权限：\(KotoStrategyPolicy.displayName(for: selectedRuntimeMode))")
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 8.5, weight: .semibold))
+                        KotoIcon(.chevronsUpDown, size: 10)
                             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                     }
                     .padding(.horizontal, 10)
@@ -616,8 +617,11 @@ struct KotoDispatchProposalCardView: View {
                                 .controlSize(.mini)
                                 .tint(.white)
                         } else {
-                            Image(systemName: isInterrupt ? "stop.circle.fill" : "checkmark.shield.fill")
-                                .font(.system(size: 11.5, weight: .semibold))
+                            KotoIcon(
+                                isInterrupt ? .circleStop : .shieldCheck,
+                                size: KotoDesignTokens.Icon.Size.xs,
+                                variant: .fill
+                            )
                         }
                         Text(isSubmitting ? "正在处理…" : (isInterrupt ? "批准并中断" : "批准并派发"))
                             .font(.system(size: 12, weight: .semibold))
@@ -663,8 +667,7 @@ struct KotoDispatchProposalCardView: View {
                     onJumpToSession()
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "arrow.up.right.square")
-                            .font(.system(size: 11, weight: .semibold))
+                        KotoIcon(.squareArrowUpRight, size: KotoDesignTokens.Icon.Size.xs)
                         Text(proposal.dispatchedSessionId != nil ? "前往新建 Coding Session" : "前往目标 Coding Session")
                             .font(.system(size: 11.5, weight: .semibold))
                     }

@@ -20,13 +20,13 @@ struct KotoDiffSidebarView: View {
             if let summary = model.activeDiffSummary {
                 if !summary.isGitRepository {
                     emptyState(
-                        icon: "folder.badge.questionmark",
+                        icon: .folderSearch,
                         title: "非 Git 工作区",
                         subtitle: "当前 Coding Session 绑定的目录尚未初始化为 Git 仓库。"
                     )
                 } else if summary.files.isEmpty {
                     emptyState(
-                        icon: "checkmark.circle",
+                        icon: .circleCheck,
                         title: "工作区干净",
                         subtitle: summary.branch.map { "分支 \($0) 当前没有未提交改动。" } ?? "当前没有未提交改动。"
                     )
@@ -52,7 +52,7 @@ struct KotoDiffSidebarView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 emptyState(
-                    icon: "doc.text.magnifyingglass",
+                    icon: .fileSearch,
                     title: "Diff 审阅岛",
                     subtitle: model.isActiveTargetReadOnly ? "所属 Machine 离线，暂不可读取实时 Git 变更。" : "点击刷新以加载当前工作区变更。"
                 )
@@ -118,8 +118,7 @@ struct KotoDiffSidebarView: View {
                         await model.refreshDiffSummary()
                     }
                 } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11.5, weight: .semibold))
+                    KotoIcon(.rotateCw, size: KotoDesignTokens.Icon.Size.xs)
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                         .frame(width: 26, height: 26)
                         .background(
@@ -135,8 +134,7 @@ struct KotoDiffSidebarView: View {
                 Button {
                     model.toggleDiffSidebar()
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
+                    KotoIcon(.x, size: KotoDesignTokens.Icon.Size.xs)
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                         .frame(width: 26, height: 26)
                         .background(
@@ -195,8 +193,8 @@ struct KotoDiffSidebarView: View {
 
     private var viewModeToggleGroup: some View {
         HStack(spacing: 3) {
-            viewModeChip(title: "Split", icon: "rectangle.split.2x1", mode: .split)
-            viewModeChip(title: "Unified", icon: "rectangle.grid.1x2", mode: .unified)
+            viewModeChip(title: "Split", icon: .columns2, mode: .split)
+            viewModeChip(title: "Unified", icon: .rows, mode: .unified)
         }
         .padding(3)
         .background(
@@ -205,14 +203,13 @@ struct KotoDiffSidebarView: View {
         )
     }
 
-    private func viewModeChip(title: String, icon: String, mode: KotoDiffViewMode) -> some View {
+    private func viewModeChip(title: String, icon: KotoIconName, mode: KotoDiffViewMode) -> some View {
         let isSelected = model.diffViewMode == mode
         return Button {
             model.setDiffViewMode(mode)
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.system(size: 10.5, weight: .semibold))
+                KotoIcon(icon, size: 11)
                 Text(title)
                     .font(KotoDesignTokens.Typography.caption)
             }
@@ -259,8 +256,7 @@ struct KotoDiffSidebarView: View {
             model.selectDiffFile(nil)
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: "square.stack")
-                    .font(.system(size: 10.5, weight: .semibold))
+                KotoIcon(.layers, size: 11)
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                 Text("全部变更文件（\(count)）")
                     .font(KotoDesignTokens.Typography.caption)
@@ -326,7 +322,7 @@ struct KotoDiffSidebarView: View {
                 } else {
                     if file.unstaged {
                         fileActionButton(
-                            icon: "plus.circle",
+                            icon: .circlePlus,
                             help: "暂存此文件（Stage）",
                             tint: KotoDesignTokens.Colors.statusOnline
                         ) {
@@ -336,7 +332,7 @@ struct KotoDiffSidebarView: View {
 
                     if file.staged {
                         fileActionButton(
-                            icon: "minus.circle",
+                            icon: .circleMinus,
                             help: "取消暂存（Unstage）",
                             tint: KotoDesignTokens.Colors.statusAttention
                         ) {
@@ -345,7 +341,7 @@ struct KotoDiffSidebarView: View {
                     }
 
                     fileActionButton(
-                        icon: "arrow.uturn.backward.circle",
+                        icon: .undo2,
                         help: "丢弃此文件更改（Discard）",
                         tint: KotoDesignTokens.Colors.statusDanger
                     ) {
@@ -363,14 +359,13 @@ struct KotoDiffSidebarView: View {
     }
 
     private func fileActionButton(
-        icon: String,
+        icon: KotoIconName,
         help: String,
         tint: Color,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 12, weight: .semibold))
+            KotoIcon(icon, size: KotoDesignTokens.Icon.Size.xs)
                 .foregroundStyle(model.isActiveTargetReadOnly ? KotoDesignTokens.Colors.textTertiary : tint)
                 .frame(width: 22, height: 22)
         }
@@ -397,8 +392,7 @@ struct KotoDiffSidebarView: View {
 
     private func lineSelectionBanner(_ selection: DiffLineSelectionQuote) -> some View {
         HStack(spacing: KotoDesignTokens.Spacing.sm) {
-            Image(systemName: "text.quote")
-                .font(.system(size: 11.5, weight: .semibold))
+            KotoIcon(.textQuote, size: KotoDesignTokens.Icon.Size.xs)
                 .foregroundStyle(KotoDesignTokens.accentColor)
 
             Text(selection.displayBadge)
@@ -429,8 +423,7 @@ struct KotoDiffSidebarView: View {
             Button {
                 model.activeLineSelection = nil
             } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
+                KotoIcon(.x, size: 10)
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
             }
             .buttonStyle(.plain)
@@ -487,8 +480,7 @@ struct KotoDiffSidebarView: View {
     private func offlineCompactDiffSummaryView(_ record: KotoHubSessionDiffSummaryRecord) -> some View {
         VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
             HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "wifi.slash")
-                    .font(.system(size: 12, weight: .semibold))
+                KotoIcon(.wifiOff, size: KotoDesignTokens.Icon.Size.xs)
                     .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
                     .padding(.top, 1)
                 VStack(alignment: .leading, spacing: 2) {
@@ -514,7 +506,7 @@ struct KotoDiffSidebarView: View {
 
             if record.files.isEmpty {
                 emptyState(
-                    icon: "checkmark.circle",
+                    icon: .circleCheck,
                     title: "无索引变更文件",
                     subtitle: "最近一次同步时工作区没有改动记录。"
                 )
@@ -571,8 +563,7 @@ struct KotoDiffSidebarView: View {
 
     private func errorBanner(_ message: String) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 11))
+            KotoIcon(.triangleAlert, size: KotoDesignTokens.Icon.Size.xs, variant: .fill)
                 .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
             Text(message)
                 .font(KotoDesignTokens.Typography.caption)
@@ -582,8 +573,7 @@ struct KotoDiffSidebarView: View {
             Button {
                 model.diffErrorMessage = nil
             } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
+                KotoIcon(.x, size: 10)
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
             }
             .buttonStyle(.plain)
@@ -597,11 +587,10 @@ struct KotoDiffSidebarView: View {
         )
     }
 
-    private func emptyState(icon: String, title: String, subtitle: String) -> some View {
+    private func emptyState(icon: KotoIconName, title: String, subtitle: String) -> some View {
         VStack(spacing: KotoDesignTokens.Spacing.sm) {
             Spacer()
-            Image(systemName: icon)
-                .font(.system(size: 26, weight: .light))
+            KotoIcon(icon, size: KotoDesignTokens.Icon.Size.xl)
                 .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
             Text(title)
                 .font(KotoDesignTokens.Typography.headerCapsuleTitle)

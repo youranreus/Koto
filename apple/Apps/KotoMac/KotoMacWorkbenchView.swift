@@ -106,9 +106,12 @@ struct KotoMacWorkbenchView: View {
 
     private func globalFeedbackPill(_ feedback: GlobalWorkbenchFeedback) -> some View {
         HStack(spacing: KotoDesignTokens.Spacing.sm) {
-            Image(systemName: feedback.isError ? "exclamationmark.triangle.fill" : "info.circle.fill")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(feedback.isError ? KotoDesignTokens.Colors.statusDanger : KotoDesignTokens.accentColor)
+            KotoIcon(
+                feedback.isError ? .triangleAlert : .info,
+                size: KotoDesignTokens.Icon.Size.xs,
+                variant: .fill
+            )
+            .foregroundStyle(feedback.isError ? KotoDesignTokens.Colors.statusDanger : KotoDesignTokens.accentColor)
             Text(feedback.message)
                 .font(KotoDesignTokens.Typography.caption)
                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
@@ -116,8 +119,7 @@ struct KotoMacWorkbenchView: View {
             Button {
                 model.dismissGlobalFeedback()
             } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
+                KotoIcon(.x, size: 10)
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
             }
             .buttonStyle(.plain)

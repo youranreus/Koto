@@ -121,14 +121,14 @@ struct KotoFloatingComposerView: View {
                 helpText: attachButtonHelp(gate: gate),
                 action: { model.chooseAttachmentsFromPanel() }
             ) {
-                Image(systemName: "plus")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(
-                        (canAddMoreAttachments(gate: gate) && !isLaunching)
-                            ? KotoDesignTokens.Colors.textSecondary
-                            : KotoDesignTokens.Colors.textTertiary
-                    )
-                    .frame(width: 26, height: 26)
+                KotoIcon(
+                    .plus,
+                    size: KotoDesignTokens.Icon.Size.sm,
+                    color: (canAddMoreAttachments(gate: gate) && !isLaunching)
+                        ? KotoDesignTokens.Colors.textSecondary
+                        : KotoDesignTokens.Colors.textTertiary
+                )
+                .frame(width: 26, height: 26)
             }
 
             // RuntimeMode lightweight menu
@@ -141,28 +141,23 @@ struct KotoFloatingComposerView: View {
                     Button {
                         model.updateStrategy(runtimeMode: mode)
                     } label: {
-                        HStack {
-                            Text(
-                                allowed
-                                    ? KotoStrategyPolicy.displayName(for: mode)
-                                    : "\(KotoStrategyPolicy.displayName(for: mode))（超出上限）"
-                            )
-                            if model.activeRuntimeMode == mode {
-                                Image(systemName: "checkmark")
-                            }
+                        let modeTitle = allowed
+                            ? KotoStrategyPolicy.displayName(for: mode)
+                            : "\(KotoStrategyPolicy.displayName(for: mode))（超出上限）"
+                        if model.activeRuntimeMode == mode {
+                            KotoIconLabel(modeTitle, icon: .check, size: KotoDesignTokens.Icon.Size.xs)
+                        } else {
+                            Text(modeTitle)
                         }
                     }
                     .disabled(!allowed)
                 }
             } label: {
                 HStack(spacing: 4) {
-                    Image(systemName: "shield")
-                        .font(.system(size: 10.5, weight: .medium))
+                    KotoIcon(.shield, size: KotoDesignTokens.Icon.Size.xs)
                     Text(KotoStrategyPolicy.displayName(for: model.activeRuntimeMode))
                         .font(.system(size: 11.5, weight: .medium))
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    KotoIcon(.chevronDown, size: 10, color: KotoDesignTokens.Colors.textTertiary)
                 }
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                 .padding(.horizontal, 7)
@@ -178,23 +173,23 @@ struct KotoFloatingComposerView: View {
                     Button {
                         model.updateStrategy(interactionMode: mode)
                     } label: {
-                        HStack {
-                            Text(KotoStrategyPolicy.displayName(for: mode))
-                            if model.activeInteractionMode == mode {
-                                Image(systemName: "checkmark")
-                            }
+                        let modeTitle = KotoStrategyPolicy.displayName(for: mode)
+                        if model.activeInteractionMode == mode {
+                            KotoIconLabel(modeTitle, icon: .check, size: KotoDesignTokens.Icon.Size.xs)
+                        } else {
+                            Text(modeTitle)
                         }
                     }
                 }
             } label: {
                 HStack(spacing: 4) {
-                    Image(systemName: model.activeInteractionMode == .plan ? "list.bullet.clipboard" : "bolt")
-                        .font(.system(size: 10.5, weight: .medium))
+                    KotoIcon(
+                        model.activeInteractionMode == .plan ? .clipboardCheck : .zap,
+                        size: KotoDesignTokens.Icon.Size.xs
+                    )
                     Text(KotoStrategyPolicy.displayName(for: model.activeInteractionMode))
                         .font(.system(size: 11.5, weight: .medium))
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    KotoIcon(.chevronDown, size: 10, color: KotoDesignTokens.Colors.textTertiary)
                 }
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                 .padding(.horizontal, 7)
@@ -224,9 +219,7 @@ struct KotoFloatingComposerView: View {
                             .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                             .lineLimit(1)
                             .truncationMode(.tail)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                        KotoIcon(.chevronDown, size: 10, color: KotoDesignTokens.Colors.textTertiary)
                     }
                     .padding(.horizontal, 7)
                     .padding(.vertical, 4)
@@ -243,9 +236,7 @@ struct KotoFloatingComposerView: View {
                     Button {
                         model.cancelActiveTurn()
                     } label: {
-                        Image(systemName: "stop.fill")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(.white)
+                        KotoIcon(.stop, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: .white)
                             .frame(width: 28, height: 28)
                             .background(
                                 Circle()
@@ -265,13 +256,13 @@ struct KotoFloatingComposerView: View {
                             ProgressView()
                                 .controlSize(.small)
                         } else {
-                            Image(
-                                systemName: gate.willSteerActiveTurn
-                                    ? "arrow.turn.up.right"
-                                    : (gate.willQueueNextTurn ? "text.append" : "arrow.up")
+                            KotoIcon(
+                                gate.willSteerActiveTurn
+                                    ? .cornerUpRight
+                                    : (gate.willQueueNextTurn ? .listPlus : .arrowUp),
+                                size: KotoDesignTokens.Icon.Size.sm,
+                                color: gate.canSend ? .white : KotoDesignTokens.Colors.textTertiary
                             )
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(gate.canSend ? .white : KotoDesignTokens.Colors.textTertiary)
                         }
                     }
                     .frame(width: 28, height: 28)
@@ -298,9 +289,7 @@ struct KotoFloatingComposerView: View {
         VStack(alignment: .center, spacing: 5) {
             if let offlineNotice = gate.offlineNotice {
                 HStack(spacing: 6) {
-                    Image(systemName: "wifi.slash")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                    KotoIcon(.wifiOff, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.Colors.statusAttention)
                     Text(offlineNotice)
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
@@ -313,9 +302,7 @@ struct KotoFloatingComposerView: View {
 
             if let errorMessage = model.inlineErrorMessage {
                 HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                    KotoIcon(.triangleAlert, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.Colors.statusDanger)
                     Text(errorMessage)
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
@@ -323,9 +310,7 @@ struct KotoFloatingComposerView: View {
                     Button {
                         model.inlineErrorMessage = nil
                     } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                        KotoIcon(.x, size: 10, color: KotoDesignTokens.Colors.textTertiary)
                     }
                     .buttonStyle(.plain)
                     .kotoPointerCursor()
@@ -380,9 +365,11 @@ struct KotoFloatingComposerView: View {
                     .frame(width: 22, height: 22)
                     .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
             } else {
-                Image(systemName: attachment.kind == .text ? "doc.text" : "paperclip")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(KotoDesignTokens.accentColor)
+                KotoIcon(
+                    attachment.kind == .text ? .fileText : .paperclip,
+                    size: KotoDesignTokens.Icon.Size.xs,
+                    color: KotoDesignTokens.accentColor
+                )
             }
 
             VStack(alignment: .leading, spacing: 1) {
@@ -401,9 +388,7 @@ struct KotoFloatingComposerView: View {
             Button {
                 model.removePendingAttachment(attachment.attachmentId)
             } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 12))
-                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                KotoIcon(.circleX, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.Colors.textTertiary)
             }
             .buttonStyle(.plain)
             .kotoPointerCursor()
@@ -461,9 +446,7 @@ struct KotoFloatingComposerView: View {
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
         return HStack(spacing: 6) {
-            Image(systemName: "clock.arrow.circlepath")
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(KotoDesignTokens.accentColor)
+            KotoIcon(.history, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.accentColor)
             Text("待发队列（\(count)）")
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
@@ -691,9 +674,7 @@ private struct KotoComposerModelPickerPopover: View {
                 }
                 Spacer(minLength: 4)
                 if isSelected {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.accentColor)
+                    KotoIcon(.check, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.accentColor)
                 }
             }
             .padding(.horizontal, 8)
@@ -725,8 +706,7 @@ struct KotoComposerContextStripView: View {
 
             if let error = gate.draftWorkspaceError {
                 HStack(spacing: 4) {
-                    Image(systemName: "exclamationmark.circle")
-                        .font(.system(size: 10.5))
+                    KotoIcon(.circleAlert, size: KotoDesignTokens.Icon.Size.xs)
                     Text(error)
                         .font(.system(size: 11, weight: .medium))
                         .lineLimit(1)
@@ -763,8 +743,7 @@ struct KotoComposerContextStripView: View {
 
         if !isGitRepo {
             HStack(spacing: 5) {
-                Image(systemName: "folder")
-                    .font(.system(size: 10.5))
+                KotoIcon(.folder, size: KotoDesignTokens.Icon.Size.xs)
                 Text("主工作区（非 Git 仓库）")
                     .font(.system(size: 11.5))
             }
@@ -777,13 +756,10 @@ struct KotoComposerContextStripView: View {
                 action: { isWorkspacePopoverPresented.toggle() }
             ) {
                 HStack(spacing: 4) {
-                    Image(systemName: model.draftWorktreeMode.iconName)
-                        .font(.system(size: 10.5, weight: .medium))
+                    KotoIcon(model.draftWorktreeMode.icon, size: KotoDesignTokens.Icon.Size.xs)
                     Text(model.draftWorktreeMode.label)
                         .font(.system(size: 11.5, weight: .medium))
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    KotoIcon(.chevronDown, size: 10, color: KotoDesignTokens.Colors.textTertiary)
                 }
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                 .padding(.horizontal, 6)
@@ -800,8 +776,7 @@ struct KotoComposerContextStripView: View {
                 action: { isBranchPopoverPresented.toggle() }
             ) {
                 HStack(spacing: 4) {
-                    Image(systemName: "arrow.triangle.branch")
-                        .font(.system(size: 10.5, weight: .medium))
+                    KotoIcon(.gitBranch, size: KotoDesignTokens.Icon.Size.xs)
                     Text(draftBranchSummaryLabel)
                         .font(.system(size: 11.5, design: .monospaced))
                         .lineLimit(1)
@@ -810,9 +785,7 @@ struct KotoComposerContextStripView: View {
                         ProgressView()
                             .controlSize(.mini)
                     } else {
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 8, weight: .semibold))
-                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                        KotoIcon(.chevronDown, size: 10, color: KotoDesignTokens.Colors.textTertiary)
                     }
                 }
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
@@ -869,10 +842,12 @@ struct KotoComposerContextStripView: View {
                     isWorkspacePopoverPresented = false
                 } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: mode.iconName)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(isSelected ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textSecondary)
-                            .frame(width: 16)
+                        KotoIcon(
+                            mode.icon,
+                            size: KotoDesignTokens.Icon.Size.xs,
+                            color: isSelected ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textSecondary
+                        )
+                        .frame(width: 16)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(mode.label)
                                 .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
@@ -883,9 +858,7 @@ struct KotoComposerContextStripView: View {
                         }
                         Spacer(minLength: 4)
                         if isSelected {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(KotoDesignTokens.accentColor)
+                            KotoIcon(.check, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.accentColor)
                         }
                     }
                     .padding(.horizontal, 8)
@@ -910,9 +883,7 @@ struct KotoComposerContextStripView: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                     HStack(spacing: 6) {
-                        Image(systemName: "arrow.triangle.branch")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(KotoDesignTokens.accentColor)
+                        KotoIcon(.gitBranch, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.accentColor)
                         Text(branchInfo?.currentBranch ?? model.selectedProject?.defaultBranch ?? "未知分支")
                             .font(.system(size: 12.5, weight: .medium, design: .monospaced))
                             .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
@@ -928,9 +899,12 @@ struct KotoComposerContextStripView: View {
                     Button {
                         model.selectDraftWorktreeMode(.createNew)
                     } label: {
-                        Label("改用新建受管 Worktree 隔离开发…", systemImage: "plus.square.on.square")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(KotoDesignTokens.accentColor)
+                        HStack(spacing: 5) {
+                            KotoIcon(.gitForkPlus, size: KotoDesignTokens.Icon.Size.xs)
+                            Text("改用新建受管 Worktree 隔离开发…")
+                        }
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(KotoDesignTokens.accentColor)
                     }
                     .buttonStyle(.plain)
                     .kotoPointerCursor()
@@ -998,9 +972,7 @@ struct KotoComposerContextStripView: View {
                                                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                                                 }
                                                 if isPicked {
-                                                    Image(systemName: "checkmark")
-                                                        .font(.system(size: 10.5, weight: .semibold))
-                                                        .foregroundStyle(KotoDesignTokens.accentColor)
+                                                    KotoIcon(.check, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.accentColor)
                                                 }
                                             }
                                             .padding(.horizontal, 8)
@@ -1033,9 +1005,12 @@ struct KotoComposerContextStripView: View {
                         Button {
                             model.selectDraftWorktreeMode(.createNew)
                         } label: {
-                            Label("切换到「新建 Worktree」", systemImage: "plus.square.on.square")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(KotoDesignTokens.accentColor)
+                            HStack(spacing: 5) {
+                                KotoIcon(.gitForkPlus, size: KotoDesignTokens.Icon.Size.xs)
+                                Text("切换到「新建 Worktree」")
+                            }
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(KotoDesignTokens.accentColor)
                         }
                         .buttonStyle(.plain)
                         .kotoPointerCursor()
@@ -1071,9 +1046,7 @@ struct KotoComposerContextStripView: View {
                                             }
                                             Spacer(minLength: 4)
                                             if isPicked {
-                                                Image(systemName: "checkmark")
-                                                    .font(.system(size: 10.5, weight: .semibold))
-                                                    .foregroundStyle(KotoDesignTokens.accentColor)
+                                                KotoIcon(.check, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.accentColor)
                                             }
                                         }
                                         .padding(.horizontal, 8)
@@ -1083,9 +1056,7 @@ struct KotoComposerContextStripView: View {
                                     Button {
                                         model.requestRemoveWorktree(wt.worktreeId)
                                     } label: {
-                                        Image(systemName: "trash")
-                                            .font(.system(size: 10.5))
-                                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                                        KotoIcon(.trash, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.Colors.textTertiary)
                                             .padding(5)
                                     }
                                     .buttonStyle(.plain)
@@ -1110,8 +1081,7 @@ struct KotoComposerContextStripView: View {
     private func pendingLaunchStrip(pending: PendingNewSessionLaunch) -> some View {
         let isWorktree = pending.worktreeMode != .mainWorkspace
         HStack(spacing: 4) {
-            Image(systemName: isWorktree ? "square.stack.3d.up" : "folder")
-                .font(.system(size: 10.5, weight: .medium))
+            KotoIcon(isWorktree ? .gitFork : .folder, size: KotoDesignTokens.Icon.Size.xs)
             Text(isWorktree ? "受管 Worktree" : "主工作区")
                 .font(.system(size: 11.5, weight: .medium))
         }
@@ -1121,8 +1091,7 @@ struct KotoComposerContextStripView: View {
 
         if let branchLabel = pending.branchLabel, !branchLabel.isEmpty {
             HStack(spacing: 4) {
-                Image(systemName: "arrow.triangle.branch")
-                    .font(.system(size: 10.5, weight: .medium))
+                KotoIcon(.gitBranch, size: KotoDesignTokens.Icon.Size.xs)
                 Text(branchLabel)
                     .font(.system(size: 11.5, design: .monospaced))
                     .lineLimit(1)
@@ -1148,8 +1117,7 @@ struct KotoComposerContextStripView: View {
             action: { isWorkspacePopoverPresented.toggle() }
         ) {
             HStack(spacing: 4) {
-                Image(systemName: isManagedWorktree ? "square.stack.3d.up" : "folder")
-                    .font(.system(size: 10.5, weight: .medium))
+                KotoIcon(isManagedWorktree ? .gitFork : .folder, size: KotoDesignTokens.Icon.Size.xs)
                 Text(isManagedWorktree ? "受管 Worktree" : "主工作区")
                     .font(.system(size: 11.5, weight: .medium))
             }
@@ -1171,8 +1139,11 @@ struct KotoComposerContextStripView: View {
                         model.copyToPasteboard(session.cwd)
                         isWorkspacePopoverPresented = false
                     } label: {
-                        Label("复制路径", systemImage: "doc.on.doc")
-                            .font(.system(size: 11.5, weight: .medium))
+                        HStack(spacing: 5) {
+                            KotoIcon(.copy, size: KotoDesignTokens.Icon.Size.xs)
+                            Text("复制路径")
+                        }
+                        .font(.system(size: 11.5, weight: .medium))
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(KotoDesignTokens.accentColor)
@@ -1182,8 +1153,11 @@ struct KotoComposerContextStripView: View {
                         NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: session.cwd)
                         isWorkspacePopoverPresented = false
                     } label: {
-                        Label("在 Finder 中打开", systemImage: "folder")
-                            .font(.system(size: 11.5, weight: .medium))
+                        HStack(spacing: 5) {
+                            KotoIcon(.folder, size: KotoDesignTokens.Icon.Size.xs)
+                            Text("在 Finder 中打开")
+                        }
+                        .font(.system(size: 11.5, weight: .medium))
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
@@ -1210,16 +1184,13 @@ struct KotoComposerContextStripView: View {
                 }
             ) {
                 HStack(spacing: 4) {
-                    Image(systemName: "arrow.triangle.branch")
-                        .font(.system(size: 10.5, weight: .medium))
+                    KotoIcon(.gitBranch, size: KotoDesignTokens.Icon.Size.xs)
                     Text(activeBranch)
                         .font(.system(size: 11.5, design: .monospaced))
                         .lineLimit(1)
                         .truncationMode(.middle)
                     if !isManagedWorktree {
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 8, weight: .semibold))
-                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                        KotoIcon(.chevronDown, size: 10, color: KotoDesignTokens.Colors.textTertiary)
                     }
                 }
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
@@ -1263,9 +1234,7 @@ struct KotoComposerContextStripView: View {
                                         .lineLimit(1)
                                     Spacer(minLength: 4)
                                     if isCurrent {
-                                        Image(systemName: "checkmark")
-                                            .font(.system(size: 10.5, weight: .semibold))
-                                            .foregroundStyle(KotoDesignTokens.accentColor)
+                                        KotoIcon(.check, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.accentColor)
                                     }
                                 }
                                 .padding(.horizontal, 8)

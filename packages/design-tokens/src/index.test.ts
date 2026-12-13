@@ -44,9 +44,18 @@ describe("@koto/design-tokens", () => {
     expect(darkPane).toBeLessThan(darkElevated);
   });
 
-  it("preserves concentric radius math and 0.5pt hairline contract", () => {
+  it("preserves concentric radius math, 0.5pt hairline, and 2.0 Kubai Line icon stroke contract", () => {
     const tokens = loadDesignTokens();
     expect(tokens.stroke.hairline).toBe(0.5);
+    expect(tokens.stroke.icon).toBe(2);
+    expect(tokens.iconSize).toEqual({
+      xs: 12,
+      sm: 14,
+      base: 16,
+      lg: 20,
+      xl: 24,
+      hero: 32,
+    });
     expect((tokens.radius.xxl ?? 0) - (tokens.spacing.xs ?? 0)).toBe(tokens.radius.menuRow);
     expect((tokens.radius.composer ?? 0) - (tokens.spacing.md ?? 0)).toBe(tokens.radius.menuRow);
     expect(tokens.radius.bubble).toBe(18);

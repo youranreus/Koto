@@ -32,12 +32,12 @@ public enum KotoSettingsTab: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    public var systemImage: String {
+    public var icon: KotoIconName {
         switch self {
-        case .harness: return "bolt.horizontal"
-        case .hub: return "network"
-        case .general: return "slider.horizontal.3"
-        case .project: return "folder"
+        case .harness: return .zap
+        case .hub: return .network
+        case .general: return .sliders
+        case .project: return .folder
         }
     }
 }

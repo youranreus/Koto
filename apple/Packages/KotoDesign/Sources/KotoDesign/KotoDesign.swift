@@ -36,6 +36,20 @@ public enum KotoDesignTokens: Sendable {
     /// Canonical 0.5pt semantic hairline stroke width (§5.3 visual restraint contract).
     public static let hairlineWidth: CGFloat = KotoGeneratedTokens.hairlineWidth
 
+    /// Unified Kubai Line icon stroke width (locked to 2.0 on the 24-grid) and size scale.
+    public enum Icon: Sendable {
+        public static let strokeWidth: Double = KotoGeneratedTokens.iconStrokeWidth
+
+        public enum Size: Sendable {
+            public static let xs: CGFloat = KotoGeneratedTokens.IconSize.xs
+            public static let sm: CGFloat = KotoGeneratedTokens.IconSize.sm
+            public static let base: CGFloat = KotoGeneratedTokens.IconSize.base
+            public static let lg: CGFloat = KotoGeneratedTokens.IconSize.lg
+            public static let xl: CGFloat = KotoGeneratedTokens.IconSize.xl
+            public static let hero: CGFloat = KotoGeneratedTokens.IconSize.hero
+        }
+    }
+
     public static var accentColor: Color {
         Colors.accentFill
     }

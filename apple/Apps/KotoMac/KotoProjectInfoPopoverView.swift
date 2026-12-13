@@ -143,8 +143,7 @@ struct KotoProjectInfoPopoverView: View {
                 Button {
                     model.openInFinder()
                 } label: {
-                    Image(systemName: "folder")
-                        .font(.system(size: 12, weight: .medium))
+                    KotoIcon(.folder, size: KotoDesignTokens.Icon.Size.sm)
                         .foregroundStyle(
                             hasPath
                                 ? KotoDesignTokens.Colors.textSecondary
@@ -161,8 +160,7 @@ struct KotoProjectInfoPopoverView: View {
                 Button {
                     model.copyToPasteboard(remotePath)
                 } label: {
-                    Image(systemName: "doc.on.doc")
-                        .font(.system(size: 11.5, weight: .medium))
+                    KotoIcon(.copy, size: KotoDesignTokens.Icon.Size.xs)
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                         .frame(width: 24, height: 24)
                         .contentShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous))
@@ -223,15 +221,14 @@ struct KotoProjectInfoPopoverView: View {
                         model.selectAndOpenExternalEditor(item)
                     } label: {
                         if item == editor {
-                            Label(item.displayName, systemImage: "checkmark")
+                            KotoIconLabel(item.displayName, icon: .check)
                         } else {
                             Text(item.displayName)
                         }
                     }
                 }
             } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9.5, weight: .semibold))
+                KotoIcon(.chevronDown, size: 11)
                     .foregroundStyle(
                         hasPath
                             ? KotoDesignTokens.Colors.textSecondary
@@ -253,12 +250,11 @@ struct KotoProjectInfoPopoverView: View {
     private var handoffRow: some View {
         let isEnabled = model.selectedSession.map { model.canHandoffSession($0) } ?? false
         return FlatInfoActionRow(
-            icon: "arrow.triangle.swap",
+            icon: .arrowLeftRight,
             title: model.isMultiMachineActive ? "跨机 / 跨 Harness Handoff" : "跨 Harness Handoff",
             isEnabled: isEnabled
         ) {
-            Image(systemName: "chevron.right")
-                .font(.system(size: 10, weight: .semibold))
+            KotoIcon(.chevronRight, size: 11)
                 .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
         } action: {
             if mode == .popover {
@@ -318,7 +314,7 @@ struct KotoProjectInfoPopoverView: View {
         let isWorktree = model.selectedSessionWorktree != nil
         let branchTitle = model.selectedSession?.branch ?? "无 Git 分支"
         return FlatInfoActionRow(
-            icon: isWorktree ? "square.stack.3d.up" : "arrow.triangle.branch",
+            icon: isWorktree ? .gitFork : .gitBranch,
             title: branchTitle,
             isMonospacedTitle: model.selectedSession?.branch != nil,
             isEnabled: true
@@ -333,8 +329,7 @@ struct KotoProjectInfoPopoverView: View {
                     ProgressView()
                         .controlSize(.mini)
                 } else {
-                    Image(systemName: isBranchPanelExpanded ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 9.5, weight: .semibold))
+                    KotoIcon(isBranchPanelExpanded ? .chevronUp : .chevronDown, size: 11)
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                 }
             }
@@ -363,8 +358,7 @@ struct KotoProjectInfoPopoverView: View {
                                 }
                             } label: {
                                 HStack(spacing: 6) {
-                                    Image(systemName: isCurrent ? "checkmark" : "arrow.triangle.branch")
-                                        .font(.system(size: 10, weight: .semibold))
+                                    KotoIcon(isCurrent ? .check : .gitBranch, size: 11)
                                         .foregroundStyle(
                                             isCurrent
                                                 ? KotoDesignTokens.accentColor
@@ -444,10 +438,13 @@ struct KotoProjectInfoPopoverView: View {
                     ForEach(worktrees, id: \.worktreeId) { wt in
                         let isCurrent = model.selectedSession?.worktreeId == wt.worktreeId
                         HStack(spacing: 6) {
-                            Image(systemName: isCurrent ? "square.stack.3d.up.fill" : "square.stack.3d.up")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(isCurrent ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textTertiary)
-                                .frame(width: 12)
+                            KotoIcon(
+                                .gitFork,
+                                size: KotoDesignTokens.Icon.Size.xs,
+                                variant: isCurrent ? .fill : .outline
+                            )
+                            .foregroundStyle(isCurrent ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textTertiary)
+                            .frame(width: 12)
 
                             Text(wt.branch)
                                 .font(KotoDesignTokens.Typography.monoCaption)
@@ -473,8 +470,7 @@ struct KotoProjectInfoPopoverView: View {
                             Button {
                                 model.requestRemoveWorktree(wt.worktreeId, force: false)
                             } label: {
-                                Image(systemName: "trash")
-                                    .font(.system(size: 10))
+                                KotoIcon(.trash, size: 11)
                                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                                     .frame(width: 18, height: 18)
                             }
@@ -516,7 +512,7 @@ struct KotoProjectInfoPopoverView: View {
 
     private func commitRow(canExpand: Bool) -> some View {
         FlatInfoActionRow(
-            icon: "arrow.up.circle",
+            icon: .circleArrowUp,
             title: "提交",
             isEnabled: canExpand
         ) {
@@ -525,8 +521,7 @@ struct KotoProjectInfoPopoverView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
             } else {
-                Image(systemName: isCommitFormExpanded ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 9.5, weight: .semibold))
+                KotoIcon(isCommitFormExpanded ? .chevronUp : .chevronDown, size: 11)
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
             }
         } action: {
@@ -612,7 +607,7 @@ struct KotoProjectInfoPopoverView: View {
     private func changesStatsRow(fileCount: Int, additions: Int, deletions: Int) -> some View {
         let hasChanges = fileCount > 0 || additions > 0 || deletions > 0
         return FlatInfoActionRow(
-            icon: "plusminus",
+            icon: .diff,
             title: fileCount > 0 ? "改动 · \(fileCount)" : "改动",
             isEnabled: true
         ) {
@@ -629,8 +624,7 @@ struct KotoProjectInfoPopoverView: View {
                         .font(KotoDesignTokens.Typography.monoCaption)
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                 }
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
+                KotoIcon(.chevronRight, size: 11)
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
             }
         } action: {
@@ -810,7 +804,7 @@ private struct PanelSurfaceModifier: ViewModifier {
 }
 
 private struct FlatInfoActionRow<Trailing: View>: View {
-    let icon: String
+    let icon: KotoIconName
     let title: String
     var isMonospacedTitle: Bool = false
     var isEnabled: Bool = true
@@ -820,8 +814,7 @@ private struct FlatInfoActionRow<Trailing: View>: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                Image(systemName: icon)
-                    .font(.system(size: 12, weight: .medium))
+                KotoIcon(icon, size: KotoDesignTokens.Icon.Size.sm)
                     .foregroundStyle(
                         isEnabled
                             ? KotoDesignTokens.Colors.textSecondary

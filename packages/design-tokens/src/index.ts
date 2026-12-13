@@ -30,7 +30,9 @@ export interface KotoDesignTokenDocument {
   };
   readonly stroke: {
     readonly hairline: number;
+    readonly icon: number;
   };
+  readonly iconSize: Record<string, number>;
   readonly radius: Record<string, number>;
   readonly spacing: Record<string, number>;
   readonly typography: {
@@ -139,7 +141,12 @@ export function generateCssTokens(tokens: KotoDesignTokenDocument): string {
     '  --koto-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", sans-serif;',
     '  --koto-font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;',
     `  --koto-hairline-width: ${tokens.stroke.hairline}px;`,
+    `  --koto-icon-stroke: ${tokens.stroke.icon};`,
   ];
+
+  for (const [key, val] of Object.entries(tokens.iconSize)) {
+    lines.push(`  --koto-icon-size-${toKebabCase(key)}: ${val}px;`);
+  }
 
   for (const [key, val] of Object.entries(tokens.radius)) {
     lines.push(`  --koto-radius-${toKebabCase(key)}: ${val}px;`);
@@ -196,6 +203,10 @@ function emitSwiftColorGroup(enumName: string, group: Record<string, AdaptiveCol
 }
 
 export function generateSwiftTokens(tokens: KotoDesignTokenDocument): string {
+  const iconSizeLines = Object.entries(tokens.iconSize)
+    .map(([key, val]) => `        public static let ${key}: CGFloat = ${val}`)
+    .join("\n");
+
   const radiusLines = Object.entries(tokens.radius)
     .map(([key, val]) => `        public static let ${key}: CGFloat = ${val}`)
     .join("\n");
@@ -266,6 +277,11 @@ public enum KotoGeneratedTokens: Sendable {
     public static let version: String = ${JSON.stringify(tokens.meta.version)}
     public static let accentHex: String = ${JSON.stringify(tokens.meta.accentHex)}
     public static let hairlineWidth: CGFloat = ${tokens.stroke.hairline}
+    public static let iconStrokeWidth: Double = ${tokens.stroke.icon}
+
+    public enum IconSize: Sendable {
+${iconSizeLines}
+    }
 
     public enum Radius: Sendable {
 ${radiusLines}

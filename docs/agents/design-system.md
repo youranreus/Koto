@@ -6,6 +6,7 @@
 
 - **单一令牌源**：[`packages/design-tokens/tokens.json`](../../packages/design-tokens/tokens.json)
 - **SwiftUI 消费入口**：[`KotoDesign.swift`](../../apple/Packages/KotoDesign/Sources/KotoDesign/KotoDesign.swift)（由 `Generated/KotoDesignTokens.generated.swift` 驱动）与 [`KotoLiquidGlass.swift`](../../apple/Packages/KotoDesign/Sources/KotoDesign/KotoLiquidGlass.swift)
+- **图标系统入口**：[`docs/agents/icons.md`](./icons.md)（`KotoIcon` / Kubai Line 渲染与清单同步规范）
 - **Web 消费入口**：`@koto/design-tokens/generated`（`KOTO_TOKENS_CSS` / `packages/design-tokens/generated/koto-tokens.css`）
 - **交互视觉验收页**：[`docs/design/design-system-demo.html`](../design/design-system-demo.html)（仅锁定视觉语言与原子样式，页面拓扑以现有 SwiftUI 视图与 [ADR-0006](../adr/0006-native-swiftui-client-and-shared-apple-core.md) 为准）
 - **原始取证背景**（仅需溯源设计成因时按需查阅）：[`docs/research/grokbot-design-system.md`](../research/grokbot-design-system.md)

@@ -55,8 +55,7 @@ struct KotoMindDrawerView: View {
     private var drawerHeader: some View {
         let anchor = model.mindAnchorPresentation
         return HStack(spacing: 8) {
-            Image(systemName: "sparkles")
-                .font(.system(size: 13.5, weight: .semibold))
+            KotoIcon(.sparkles, size: KotoDesignTokens.Icon.Size.sm)
                 .foregroundStyle(KotoDesignTokens.accentColor)
 
             VStack(alignment: .leading, spacing: 1) {
@@ -73,8 +72,7 @@ struct KotoMindDrawerView: View {
             Button {
                 model.refreshMindWorkbenchState()
             } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 11.5, weight: .medium))
+                KotoIcon(.rotateCw, size: KotoDesignTokens.Icon.Size.xs)
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     .frame(width: 24, height: 24)
             }
@@ -88,8 +86,7 @@ struct KotoMindDrawerView: View {
                     model.isMindDrawerOpen = false
                 }
             } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .semibold))
+                KotoIcon(.x, size: KotoDesignTokens.Icon.Size.xs)
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     .frame(width: 24, height: 24)
             }
@@ -107,8 +104,7 @@ struct KotoMindDrawerView: View {
                     model.selectMindDrawerTab(tab)
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: tab.systemImage)
-                            .font(.system(size: 10.5, weight: .semibold))
+                        KotoIcon(tab.icon, size: 11)
                         Text(tab.title)
                             .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
                             .lineLimit(1)
@@ -206,9 +202,12 @@ struct KotoMindDrawerView: View {
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Image(systemName: isGlobalLocked ? "exclamationmark.octagon.fill" : "shield.lefthalf.filled")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(isGlobalLocked ? KotoDesignTokens.Colors.statusDanger : KotoDesignTokens.Colors.textTertiary)
+                KotoIcon(
+                    isGlobalLocked ? .octagonAlert : .shieldHalf,
+                    size: KotoDesignTokens.Icon.Size.xs,
+                    variant: isGlobalLocked ? .fill : .outline
+                )
+                .foregroundStyle(isGlobalLocked ? KotoDesignTokens.Colors.statusDanger : KotoDesignTokens.Colors.textTertiary)
 
                 Text("紧急熔断（Panic Stop）")
                     .font(KotoDesignTokens.Typography.sectionLabel)
@@ -288,8 +287,7 @@ struct KotoMindDrawerView: View {
                             model.panicActionErrorMessage = nil
                         } label: {
                             HStack(spacing: 5) {
-                                Image(systemName: "lock.open")
-                                    .font(.system(size: 11, weight: .semibold))
+                                KotoIcon(.lockOpen, size: KotoDesignTokens.Icon.Size.xs)
                                 Text("解除全局熔断锁定…")
                                     .font(.system(size: 11.5, weight: .semibold))
                             }
@@ -380,8 +378,7 @@ struct KotoMindDrawerView: View {
                         model.panicActionErrorMessage = nil
                     } label: {
                         HStack(spacing: 4) {
-                            Image(systemName: "exclamationmark.octagon")
-                                .font(.system(size: 11, weight: .semibold))
+                            KotoIcon(.octagonAlert, size: KotoDesignTokens.Icon.Size.xs)
                             Text("全局 Panic Stop")
                                 .font(.system(size: 11, weight: .semibold))
                         }
@@ -428,8 +425,7 @@ struct KotoMindDrawerView: View {
                             _ = try? await model.store.refreshDispatchProposals(limit: 100)
                         }
                     } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 10.5, weight: .medium))
+                        KotoIcon(.rotateCw, size: 11)
                             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                     }
                     .buttonStyle(.plain)
@@ -621,10 +617,16 @@ struct KotoMindDrawerView: View {
             if let sidecar {
                 HStack(spacing: 12) {
                     if let profile = sidecar.profileId, !profile.isEmpty {
-                        Label(profile, systemImage: "person.crop.circle")
+                        HStack(spacing: 4) {
+                            KotoIcon(.userRound, size: KotoDesignTokens.Icon.Size.xs)
+                            Text(profile)
+                        }
                     }
                     if sidecar.restartCount > 0 {
-                        Label("重启 \(sidecar.restartCount) 次", systemImage: "arrow.counterclockwise")
+                        HStack(spacing: 4) {
+                            KotoIcon(.rotateCcw, size: KotoDesignTokens.Icon.Size.xs)
+                            Text("重启 \(sidecar.restartCount) 次")
+                        }
                     }
                 }
                 .font(.system(size: 11))
@@ -650,8 +652,11 @@ struct KotoMindDrawerView: View {
                 Button {
                     model.createNewMindSession()
                 } label: {
-                    Label("新建", systemImage: "plus")
-                        .font(.system(size: 11, weight: .semibold))
+                    HStack(spacing: 4) {
+                        KotoIcon(.plus, size: KotoDesignTokens.Icon.Size.xs)
+                        Text("新建")
+                    }
+                    .font(.system(size: 11, weight: .semibold))
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(KotoDesignTokens.accentColor)
@@ -715,8 +720,7 @@ struct KotoMindDrawerView: View {
                                     Button {
                                         model.beginRenameMindSession(session)
                                     } label: {
-                                        Image(systemName: "pencil")
-                                            .font(.system(size: 10.5))
+                                        KotoIcon(.pencil, size: 11)
                                             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                                     }
                                     .buttonStyle(.plain)
@@ -726,8 +730,7 @@ struct KotoMindDrawerView: View {
                                     Button {
                                         model.requestDeleteMindSession(session)
                                     } label: {
-                                        Image(systemName: "trash")
-                                            .font(.system(size: 10.5))
+                                        KotoIcon(.trash, size: 11)
                                             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                                     }
                                     .buttonStyle(.plain)
@@ -787,8 +790,7 @@ struct KotoMindDrawerView: View {
                                 }
                             }
                         } label: {
-                            Image(systemName: "chevron.down.circle")
-                                .font(.system(size: 13))
+                            KotoIcon(.circleChevronDown, size: KotoDesignTokens.Icon.Size.sm)
                                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                         }
                         .menuStyle(.borderlessButton)
@@ -925,8 +927,7 @@ struct KotoMindDrawerView: View {
     private func managedConstraintsSection(_ settings: KotoMindSettings) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 5) {
-                Image(systemName: "lock.shield")
-                    .font(.system(size: 11, weight: .semibold))
+                KotoIcon(.shieldLock, size: KotoDesignTokens.Icon.Size.xs)
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                 Text("托管安全基线（只读 · HERMES_MANAGED_DIR）")
                     .font(KotoDesignTokens.Typography.sectionLabel)
@@ -1075,8 +1076,7 @@ struct KotoMindDrawerView: View {
                 sectionDivider
 
                 HStack(spacing: 6) {
-                    Image(systemName: "lock.shield.fill")
-                        .font(.system(size: 10.5, weight: .semibold))
+                    KotoIcon(.shieldLock, size: 11, variant: .fill)
                         .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
                     Text("受全局熔断锁定（请在概览解除全局熔断）")
                         .font(.system(size: 10.5))
@@ -1138,9 +1138,12 @@ struct KotoMindDrawerView: View {
 
             // Active Coding Session counts + quick @ / Pin / Panic actions
             HStack(spacing: 8) {
-                Label("\(item.activeCodingSessionCount) 活跃会话", systemImage: "bubble.left.and.text.bubble.right")
-                    .font(.system(size: 11))
-                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                HStack(spacing: 4) {
+                    KotoIcon(.messagesSquare, size: KotoDesignTokens.Icon.Size.xs)
+                    Text("\(item.activeCodingSessionCount) 活跃会话")
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
 
                 if item.runningSessionCount > 0 {
                     Text("\(item.runningSessionCount) 运行中")

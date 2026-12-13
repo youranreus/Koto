@@ -214,7 +214,7 @@ struct KotoIOSApprovalSheetView: View {
                             ProgressView()
                                 .controlSize(.small)
                         } else {
-                            Image(systemName: "arrow.clockwise")
+                            KotoIcon(.rotateCw, size: KotoDesignTokens.Icon.Size.sm)
                         }
                     }
                     .disabled(!model.store.isHubConnected || model.isHydratingApprovals)
@@ -233,9 +233,7 @@ struct KotoIOSApprovalSheetView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let feedback = model.transientFeedback {
                     HStack(spacing: 6) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(KotoDesignTokens.accentColor)
+                        KotoIcon(.circleCheck, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.accentColor)
                         Text(feedback)
                             .font(KotoDesignTokens.Typography.caption)
                             .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
@@ -269,9 +267,7 @@ struct KotoIOSApprovalSheetView: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
             } else {
-                Image(systemName: "wifi.slash")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                KotoIcon(.wifiOff, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.Colors.statusAttention)
                 Text("Hub 当前离线 · 仅可查看缓存审批项，批复操作已禁用")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
@@ -334,9 +330,7 @@ struct KotoIOSApprovalSheetView: View {
                 focusedTerminalSnapshotCard(snapshot)
             } else if !snapshot.machineOnline {
                 HStack(spacing: 8) {
-                    Image(systemName: "desktopcomputer.trianglebadge.exclamationmark")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                    KotoIcon(.monitorX, size: KotoDesignTokens.Icon.Size.sm, color: KotoDesignTokens.Colors.statusAttention)
                     Text("目标 Machine「\(snapshot.machineName ?? snapshot.machineId)」当前离线，已禁用批准操作。")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
@@ -355,9 +349,7 @@ struct KotoIOSApprovalSheetView: View {
 
         case .failed(_, let message):
             HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                KotoIcon(.triangleAlert, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.Colors.statusAttention)
                 Text("1-RTT 快照拉取失败（正在通过 Hub 实时连接追平）：\(message)")
                     .font(.system(size: 12))
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
@@ -381,9 +373,7 @@ struct KotoIOSApprovalSheetView: View {
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: info.symbol)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(info.tint)
+                KotoIcon(info.icon, size: KotoDesignTokens.Icon.Size.base, variant: info.variant, color: info.tint)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(info.title)
                         .font(.system(size: 14, weight: .semibold))
@@ -415,8 +405,11 @@ struct KotoIOSApprovalSheetView: View {
                 Button {
                     model.jumpToCodingSession(targetSessionId)
                 } label: {
-                    Label("查看关联 Coding Session", systemImage: "arrow.up.right.square")
-                        .font(.system(size: 12.5, weight: .medium))
+                    HStack(spacing: 5) {
+                        KotoIcon(.squareArrowUpRight, size: KotoDesignTokens.Icon.Size.xs)
+                        Text("查看关联 Coding Session")
+                    }
+                    .font(.system(size: 12.5, weight: .medium))
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -436,9 +429,7 @@ struct KotoIOSApprovalSheetView: View {
 
     private func focusedBadgeStrip(title: String) -> some View {
         HStack(spacing: 5) {
-            Image(systemName: "bell.badge.fill")
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(KotoDesignTokens.accentColor)
+            KotoIcon(.bellDot, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.accentColor)
             Text(title)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(KotoDesignTokens.accentColor)
@@ -539,9 +530,7 @@ struct KotoIOSApprovalSheetView: View {
 
     private var emptyApprovalsCard: some View {
         VStack(spacing: 10) {
-            Image(systemName: "checkmark.shield.fill")
-                .font(.system(size: 36))
-                .foregroundStyle(KotoDesignTokens.Colors.statusOnline)
+            KotoIcon(.shieldCheck, size: KotoDesignTokens.Icon.Size.hero, color: KotoDesignTokens.Colors.statusOnline)
             Text("当前无待审批事项")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
@@ -628,20 +617,20 @@ struct KotoIOSApprovalSheetView: View {
 
     private static func terminalPresentation(
         for status: KotoApprovalSnapshotStatus
-    ) -> (symbol: String, title: String, tint: Color) {
+    ) -> (icon: KotoIconName, variant: KubaiLineVariant, title: String, tint: Color) {
         switch status {
         case .approved:
-            return ("checkmark.seal.fill", "该审批已在另一台设备批准", KotoDesignTokens.Colors.statusOnline)
+            return (.badgeVerified, .fill, "该审批已在另一台设备批准", KotoDesignTokens.Colors.statusOnline)
         case .rejected:
-            return ("xmark.seal.fill", "该审批已在另一台设备拒绝", KotoDesignTokens.Colors.statusDanger)
+            return (.badgeX, .fill, "该审批已在另一台设备拒绝", KotoDesignTokens.Colors.statusDanger)
         case .resolved:
-            return ("checkmark.circle.fill", "该会话权限请求已在另一台设备处理", KotoDesignTokens.Colors.statusOnline)
+            return (.circleCheck, .fill, "该会话权限请求已在另一台设备处理", KotoDesignTokens.Colors.statusOnline)
         case .expired:
-            return ("clock.badge.exclamationmark.fill", "该审批已过期（15 分钟 TTL）", KotoDesignTokens.Colors.statusAttention)
+            return (.clockAlert, .outline, "该审批已过期（15 分钟 TTL）", KotoDesignTokens.Colors.statusAttention)
         case .cancelled:
-            return ("slash.circle.fill", "该审批已作废（Panic Stop / 会话取消）", KotoDesignTokens.Colors.statusDanger)
+            return (.circleSlash, .fill, "该审批已作废（Panic Stop / 会话取消）", KotoDesignTokens.Colors.statusDanger)
         case .pending, .unknown:
-            return ("info.circle.fill", "审批状态已更新", KotoDesignTokens.accentColor)
+            return (.info, .outline, "审批状态已更新", KotoDesignTokens.accentColor)
         }
     }
 }

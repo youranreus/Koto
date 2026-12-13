@@ -374,7 +374,7 @@ struct KotoSessionCanvasView: View {
         let canUseTerminal = model.canShowTerminalForSelectedSession
         return HStack(spacing: 3) {
             KotoTopRightControlButton(
-                systemImage: "square.grid.2x2",
+                icon: .layoutGrid,
                 isActive: model.isProjectInfoPopoverOpen,
                 isDisabled: false,
                 badgeCount: nil,
@@ -385,7 +385,7 @@ struct KotoSessionCanvasView: View {
 
             if !hasSession || canUseTerminal {
                 KotoTopRightControlButton(
-                    systemImage: "terminal",
+                    icon: .terminal,
                     isActive: model.isTerminalDrawerOpen && canUseTerminal,
                     isDisabled: !canUseTerminal,
                     badgeCount: nil,
@@ -396,7 +396,7 @@ struct KotoSessionCanvasView: View {
             }
 
             KotoTopRightControlButton(
-                systemImage: "sidebar.right",
+                icon: .panelRight,
                 isActive: model.isDiffSidebarOpen && hasSession,
                 isDisabled: !hasSession,
                 badgeCount: hasSession && model.activeDiffFileCount > 0 ? model.activeDiffFileCount : nil,
@@ -429,18 +429,14 @@ struct KotoSessionCanvasView: View {
             model.jumpToMindSession(fromCodingSession: session)
         } label: {
             HStack(spacing: 5) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(KotoDesignTokens.accentColor)
+                KotoIcon(.sparkles, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.accentColor)
                 Text(sourceMindTitle != nil ? "Mind 派发 · \(sourceMindTitle!)" : "Mind 派发")
                     .font(KotoDesignTokens.Typography.caption)
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(maxWidth: 180, alignment: .leading)
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                KotoIcon(.arrowUpRight, size: 10, color: KotoDesignTokens.Colors.textTertiary)
             }
             .padding(.horizontal, 12)
             .frame(height: Self.topbarCapsuleHeight)
@@ -474,9 +470,7 @@ struct KotoSessionCanvasView: View {
             model.selectSession(sourceSessionId)
         } label: {
             HStack(spacing: 5) {
-                Image(systemName: "arrow.turn.down.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(KotoDesignTokens.accentColor)
+                KotoIcon(.cornerDownRight, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.accentColor)
                 if let sourceHarness {
                     KotoHarnessBadge(harnessId: sourceHarness, showsLabel: false)
                 }
@@ -503,9 +497,7 @@ struct KotoSessionCanvasView: View {
                 model.selectSession(child.sessionId)
             } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: "arrow.up.right.square")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.accentColor)
+                    KotoIcon(.squareArrowUpRight, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.accentColor)
                     KotoHarnessBadge(harnessId: child.harnessId, showsLabel: false)
                     Text("下游 Handoff")
                         .font(KotoDesignTokens.Typography.caption)
@@ -531,9 +523,7 @@ struct KotoSessionCanvasView: View {
                 }
             } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: "arrow.up.right.square")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.accentColor)
+                    KotoIcon(.squareArrowUpRight, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.accentColor)
                     Text("\(derived.count) 条 Handoff")
                         .font(KotoDesignTokens.Typography.caption)
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
@@ -552,9 +542,7 @@ struct KotoSessionCanvasView: View {
 
     private func settledUndoToastView(_ toast: SettledUndoToast) -> some View {
         HStack(spacing: KotoDesignTokens.Spacing.sm) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(KotoDesignTokens.Colors.statusOnline)
+            KotoIcon(.circleCheck, size: KotoDesignTokens.Icon.Size.sm, variant: .fill, color: KotoDesignTokens.Colors.statusOnline)
 
             Text("已将「\(toast.sessionTitle)」设为完成")
                 .font(KotoDesignTokens.Typography.caption)
@@ -581,9 +569,7 @@ struct KotoSessionCanvasView: View {
             Button {
                 model.dismissSettledUndoToast()
             } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                KotoIcon(.x, size: 10, color: KotoDesignTokens.Colors.textTertiary)
             }
             .buttonStyle(.plain)
             .kotoPointerCursor()
@@ -626,9 +612,7 @@ struct KotoSessionCanvasView: View {
                 case .failed(let errorMessage):
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(alignment: .top, spacing: 8) {
-                            Image(systemName: "xmark.octagon.fill")
-                                .font(.system(size: 13))
-                                .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                            KotoIcon(.octagonX, size: KotoDesignTokens.Icon.Size.sm, variant: .fill, color: KotoDesignTokens.Colors.statusDanger)
                                 .padding(.top, 1)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("启动 \(harnessName) 失败")
@@ -645,9 +629,12 @@ struct KotoSessionCanvasView: View {
                             Button {
                                 model.retryPendingNewSessionLaunch()
                             } label: {
-                                Label("重试", systemImage: "arrow.clockwise")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(.white)
+                                HStack(spacing: 5) {
+                                    KotoIcon(.rotateCw, size: KotoDesignTokens.Icon.Size.xs)
+                                    Text("重试")
+                                }
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.white)
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 5)
                                     .background(
@@ -700,9 +687,7 @@ struct KotoSessionCanvasView: View {
             scrollFollowState.userDidTapScrollToBottom()
             scrollToBottomRequestToken += 1
         } label: {
-            Image(systemName: "arrow.down")
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+            KotoIcon(.arrowDown, size: KotoDesignTokens.Icon.Size.sm, color: KotoDesignTokens.Colors.textPrimary)
                 .frame(width: 32, height: 32)
                 .kotoFloatingControlGlass(interactive: true)
                 .contentShape(Circle())
@@ -897,9 +882,7 @@ struct KotoSessionCanvasView: View {
 
         if isExpired {
             HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "clock.badge.exclamationmark")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                KotoIcon(.clockAlert, size: KotoDesignTokens.Icon.Size.sm, color: KotoDesignTokens.Colors.textTertiary)
                     .padding(.top, 2)
 
                 VStack(alignment: .leading, spacing: 3) {
@@ -956,10 +939,12 @@ struct KotoSessionCanvasView: View {
                             .clipShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous))
                     } else if let loadFailure {
                         HStack(alignment: .top, spacing: 8) {
-                            Image(systemName: model.isActiveTargetReadOnly ? "wifi.slash" : "exclamationmark.triangle")
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                                .padding(.top, 2)
+                            KotoIcon(
+                                model.isActiveTargetReadOnly ? .wifiOff : .triangleAlert,
+                                size: KotoDesignTokens.Icon.Size.sm,
+                                color: KotoDesignTokens.Colors.textTertiary
+                            )
+                            .padding(.top, 2)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(model.isActiveTargetReadOnly ? "离线暂不可预览" : "图片预览不可用")
                                     .font(KotoDesignTokens.Typography.caption)
@@ -993,9 +978,7 @@ struct KotoSessionCanvasView: View {
                     }
 
                     HStack(spacing: 6) {
-                        Image(systemName: "photo")
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                        KotoIcon(.image, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.Colors.textSecondary)
                         Text(attachment.filename)
                             .font(KotoDesignTokens.Typography.rowMeta)
                             .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
@@ -1028,10 +1011,12 @@ struct KotoSessionCanvasView: View {
                 model.previewingAttachment = attachment
             } label: {
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: attachment.kind == .text ? "doc.text.fill" : "paperclip")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(KotoDesignTokens.accentColor)
-                        .padding(.top, 2)
+                    KotoIcon(
+                        attachment.kind == .text ? .fileText : .paperclip,
+                        size: KotoDesignTokens.Icon.Size.sm,
+                        color: KotoDesignTokens.accentColor
+                    )
+                    .padding(.top, 2)
 
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
@@ -1119,9 +1104,12 @@ struct KotoSessionCanvasView: View {
         }
 
         return HStack(spacing: 6) {
-            Image(systemName: status == .failed ? "xmark.octagon.fill" : "pause.circle.fill")
-                .font(.system(size: 12))
-                .foregroundStyle(color)
+            KotoIcon(
+                status == .failed ? .octagonX : .circlePause,
+                size: KotoDesignTokens.Icon.Size.xs,
+                variant: .fill,
+                color: color
+            )
             Text(label)
                 .font(KotoDesignTokens.Typography.caption)
                 .foregroundStyle(color)
@@ -1148,7 +1136,7 @@ struct KotoSessionCanvasView: View {
 }
 
 private struct KotoTopRightControlButton: View {
-    let systemImage: String
+    let icon: KotoIconName
     let isActive: Bool
     let isDisabled: Bool
     let badgeCount: Int?
@@ -1180,8 +1168,7 @@ private struct KotoTopRightControlButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 4) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 13.5, weight: .semibold))
+                KotoIcon(icon, size: KotoDesignTokens.Icon.Size.sm)
                 if let badgeCount {
                     Text("\(badgeCount)")
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
@@ -1291,9 +1278,7 @@ private struct KotoUserMessageRowView<AttachmentsContent: View>: View {
                         EmptyView()
                     case .failed(let error):
                         HStack(spacing: 6) {
-                            Image(systemName: "exclamationmark.circle.fill")
-                                .font(.system(size: 11))
-                                .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                            KotoIcon(.circleAlert, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.Colors.statusDanger)
                             Text("发送失败：\(error.message)")
                                 .font(KotoDesignTokens.Typography.rowMeta)
                                 .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
@@ -1307,8 +1292,7 @@ private struct KotoUserMessageRowView<AttachmentsContent: View>: View {
                                         ProgressView()
                                             .controlSize(.mini)
                                     } else {
-                                        Image(systemName: "arrow.clockwise")
-                                            .font(.system(size: 10, weight: .semibold))
+                                        KotoIcon(.rotateCw, size: 10)
                                     }
                                     Text(isRetrying ? "重试中…" : "重试")
                                         .font(.system(size: 11, weight: .semibold))
@@ -1397,9 +1381,7 @@ private struct KotoDeleteSessionConfirmationSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.lg) {
             HStack(alignment: .top, spacing: KotoDesignTokens.Spacing.md) {
-                Image(systemName: "trash.circle.fill")
-                    .font(.system(size: 28, weight: .medium))
-                    .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                KotoIcon(.trash, size: 28, color: KotoDesignTokens.Colors.statusDanger)
 
                 VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.xs) {
                     Text("永久删除会话")
@@ -1415,9 +1397,7 @@ private struct KotoDeleteSessionConfirmationSheet: View {
 
             if pending.isRunningOrPendingApproval {
                 HStack(alignment: .top, spacing: KotoDesignTokens.Spacing.sm) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 13))
-                        .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                    KotoIcon(.triangleAlert, size: KotoDesignTokens.Icon.Size.sm, variant: .fill, color: KotoDesignTokens.Colors.statusAttention)
                         .padding(.top, 1)
                     Text("该会话正在运行中或存在待审批请求，确认删除后将强制中止当前回合与关联进程。")
                         .font(KotoDesignTokens.Typography.caption)
@@ -1500,9 +1480,11 @@ private struct KotoAttachmentPreviewSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.md) {
             HStack(spacing: KotoDesignTokens.Spacing.sm) {
-                Image(systemName: attachment.kind == .image ? "photo" : "doc.text")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(KotoDesignTokens.accentColor)
+                KotoIcon(
+                    attachment.kind == .image ? .image : .fileText,
+                    size: KotoDesignTokens.Icon.Size.sm,
+                    color: KotoDesignTokens.accentColor
+                )
                 VStack(alignment: .leading, spacing: 2) {
                     Text(attachment.filename)
                         .font(KotoDesignTokens.Typography.headerCapsuleTitle)
@@ -1521,9 +1503,7 @@ private struct KotoAttachmentPreviewSheet: View {
 
             if isExpired {
                 VStack(spacing: KotoDesignTokens.Spacing.sm) {
-                    Image(systemName: "clock.badge.exclamationmark")
-                        .font(.system(size: 28))
-                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    KotoIcon(.clockAlert, size: KotoDesignTokens.Icon.Size.xl, color: KotoDesignTokens.Colors.textTertiary)
                     Text("本地附件已过期（7 天回收）")
                         .font(KotoDesignTokens.Typography.body)
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
@@ -1591,9 +1571,7 @@ private struct KotoAttachmentPreviewSheet: View {
                 }
             } else {
                 VStack(spacing: KotoDesignTokens.Spacing.sm) {
-                    Image(systemName: "paperclip")
-                        .font(.system(size: 28))
-                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                    KotoIcon(.paperclip, size: KotoDesignTokens.Icon.Size.xl, color: KotoDesignTokens.Colors.textSecondary)
                     Text("二进制附件：\(attachment.filename)")
                         .font(KotoDesignTokens.Typography.body)
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
@@ -1612,9 +1590,7 @@ private struct KotoAttachmentPreviewSheet: View {
 
     private func unavailablePlaceholder(reason: String) -> some View {
         VStack(spacing: KotoDesignTokens.Spacing.sm) {
-            Image(systemName: isOffline ? "wifi.slash" : "exclamationmark.triangle")
-                .font(.system(size: 28))
-                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+            KotoIcon(isOffline ? .wifiOff : .triangleAlert, size: KotoDesignTokens.Icon.Size.xl, color: KotoDesignTokens.Colors.textTertiary)
             Text(isOffline ? "离线暂不可预览" : "附件预览不可用")
                 .font(KotoDesignTokens.Typography.body)
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)

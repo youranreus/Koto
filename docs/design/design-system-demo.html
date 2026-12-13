@@ -59,6 +59,7 @@
   --koto-ease-exit: cubic-bezier(0.4, 0, 1, 1);
   --koto-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --koto-press-scale: 0.98;
+  --koto-icon-stroke: 2;
 }
 
 /* ==================== DARK THEME (sand-dark) ==================== */
@@ -1899,13 +1900,13 @@ button, input, select, textarea {
 }
 .toast.is-open { opacity: 1; pointer-events: auto; transform: translateX(-50%) translateY(0); }
 
-/* Small SVG Helper */
+/* Small SVG Helper (Kubai Icons · Line style, strokeWidth = 2) */
 svg.ic {
   width: 16px;
   height: 16px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 2;
+  stroke-width: var(--koto-icon-stroke, 2);
   stroke-linecap: round;
   stroke-linejoin: round;
   flex-shrink: 0;
@@ -2236,12 +2237,12 @@ svg.ic {
           <button class="btn btn--primary btn--md">试试看</button>
           <button class="btn btn--primary btn--md" data-trailing-icon>
             添加项目
-            <svg class="ic" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="m6 9 6 6 6-6"/></svg>
+            <svg class="ic" data-koto-icon="chevron-down" viewBox="0 0 24 24" style="width:14px;height:14px;"><g data-l="all"><g data-l="chev"><path d="M6 9.5L12 15.5L18 9.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
           </button>
           <button class="btn btn--secondary btn--md">分享</button>
           <button class="btn btn--outline btn--md" data-trailing-icon>
             在 Web 上管理
-            <svg class="ic" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M7 17 17 7M7 7h10v10"/></svg>
+            <svg class="ic" data-koto-icon="arrow-up-right" viewBox="0 0 24 24" style="width:14px;height:14px;"><g data-l="all"><g data-l="arrow"><path d="M5.686 18.314L17 7M9.929 7L17 7L17 14.071" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
           </button>
           <button class="btn btn--outline btn--md">连接应用</button>
           <button class="btn btn--ghost btn--md">取消</button>
@@ -2263,19 +2264,19 @@ svg.ic {
           <div style="display:flex;align-items:center;gap:8px;">
             <span style="font-size:12px;color:var(--koto-text-tertiary);">图标与关闭按钮:</span>
             <button class="icon-btn icon-btn--lg icon-btn--elevated" title="搜索 (elevated)">
-              <svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <svg class="ic" data-koto-icon="search" viewBox="0 0 24 24"><g data-l="all"><g data-l="lens"><path d="M4 10A6 6 0 1 1 16 10A6 6 0 1 1 4 10Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="handle"><path d="M14.243 14.243L20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
             </button>
             <button class="icon-btn icon-btn--lg icon-btn--elevated" title="新建 (elevated)">
-              <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+              <svg class="ic" data-koto-icon="plus" viewBox="0 0 24 24"><g data-l="all"><g data-l="plus"><path d="M12 4L12 20M4 12L20 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
             </button>
             <button class="icon-btn icon-btn--lg icon-btn--secondary" title="附件 (secondary)">
-              <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+              <svg class="ic" data-koto-icon="plus" viewBox="0 0 24 24"><g data-l="all"><g data-l="plus"><path d="M12 4L12 20M4 12L20 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
             </button>
             <button class="icon-btn icon-btn--lg icon-btn--ghost" title="弹窗关闭 × (32×32 ghost)">
-              <svg class="ic" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+              <svg class="ic" data-koto-icon="x" viewBox="0 0 24 24"><g data-l="all"><g data-l="x"><path d="M6 6L18 18M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
             </button>
             <button class="icon-btn icon-btn--md icon-btn--ghost icon-btn--square" title="方形工具栏按钮 (r:6px)">
-              <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>
+              <svg class="ic" data-koto-icon="sidebar" viewBox="0 0 24 24"><g data-l="all"><g data-l="frame"><path d="M3 10.4C3 8.171 3 6.757 3.879 5.879C4.757 5 6.171 5 8.4 5L15.6 5C17.829 5 19.243 5 20.121 5.879C21 6.757 21 8.171 21 10.4L21 13.6C21 15.829 21 17.243 20.121 18.121C19.243 19 17.829 19 15.6 19L8.4 19C6.171 19 4.757 19 3.879 18.121C3 17.243 3 15.829 3 13.6Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="v"><path d="M9 6L9 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
             </button>
           </div>
         </div>
@@ -2296,35 +2297,35 @@ svg.ic {
           <div class="menu-surface">
             <button class="btn btn--accent btn--lg btn--full" style="margin-bottom:4px;">管理计划</button>
             <button class="menu-item">
-              <svg class="ic" viewBox="0 0 24 24"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
+              <svg class="ic" data-koto-icon="gauge" viewBox="0 0 24 24"><g data-l="all"><g data-l="dial"><path d="M4.628 19.162A9 9 0 1 1 19.372 19.162" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="needle"><path d="M12 14L8.32 9.913" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="hub"><path d="M10 14A2 2 0 1 1 14 14A2 2 0 1 1 10 14Z" fill="currentColor"/></g></g></svg>
               <span>每周用量</span>
               <span class="menu-item-meta">3% 已用</span>
             </button>
             <div class="menu-divider"></div>
             <button class="menu-item">
-              <svg class="ic" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></svg>
+              <svg class="ic" data-koto-icon="smartphone" viewBox="0 0 24 24"><g data-l="all"><g data-l="phone"><path d="M6 8.4C6 6.171 6 4.757 6.879 3.879C7.757 3 9.171 3 11.4 3L12.6 3C14.829 3 16.243 3 17.121 3.879C18 4.757 18 6.171 18 8.4L18 15.6C18 17.829 18 19.243 17.121 20.121C16.243 21 14.829 21 12.6 21L11.4 21C9.171 21 7.757 21 6.879 20.121C6 19.243 6 17.829 6 15.6Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="island"><path d="M10.2 7L13.8 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="v1" opacity="0"><path d="M2 9.25L2 14.75" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="v2" opacity="0"><path d="M22 9.25L22 14.75" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
               <span>获取 iOS 应用</span>
             </button>
             <button class="menu-item">
-              <svg class="ic" viewBox="0 0 24 24"><path d="m12 3 1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2Z"/></svg>
+              <svg class="ic" data-koto-icon="sparkles" viewBox="0 0 24 24"><g data-l="all"><g data-l="big"><path d="M9.441 8.114C10.084 5.831 10.319 5 11 5C11.681 5 11.916 5.831 12.559 8.114L13.154 10.224C13.211 10.424 13.25 10.565 13.343 10.657C13.435 10.75 13.576 10.789 13.776 10.846L15.886 11.441C18.169 12.084 19 12.319 19 13C19 13.681 18.169 13.916 15.886 14.559L13.776 15.154C13.576 15.211 13.435 15.25 13.343 15.343C13.25 15.435 13.211 15.576 13.154 15.776L12.559 17.886C11.916 20.169 11.681 21 11 21C10.319 21 10.084 20.169 9.441 17.886L8.846 15.776C8.789 15.576 8.75 15.435 8.657 15.343C8.565 15.25 8.424 15.211 8.224 15.154L6.114 14.559C3.831 13.916 3 13.681 3 13C3 12.319 3.831 12.084 6.114 11.441L8.224 10.846C8.424 10.789 8.565 10.75 8.657 10.657C8.75 10.565 8.789 10.424 8.846 10.224Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="small"><path d="M18.396 3.148C18.646 2.314 18.739 2 19 2C19.261 2 19.354 2.314 19.604 3.148L19.835 3.923C19.858 4 19.875 4.054 19.91 4.09C19.946 4.125 20 4.142 20.077 4.165L20.852 4.396C21.686 4.646 22 4.739 22 5C22 5.261 21.686 5.354 20.852 5.604L20.077 5.835C20 5.858 19.946 5.875 19.91 5.91C19.875 5.946 19.858 6 19.835 6.077L19.604 6.852C19.354 7.686 19.261 8 19 8C18.739 8 18.646 7.686 18.396 6.852L18.165 6.077C18.142 6 18.125 5.946 18.09 5.91C18.054 5.875 18 5.858 17.923 5.835L17.148 5.604C16.314 5.354 16 5.261 16 5C16 4.739 16.314 4.646 17.148 4.396L17.923 4.165C18 4.142 18.054 4.125 18.09 4.09C18.125 4.054 18.142 4 18.165 3.923Z" fill="currentColor"/></g></g></svg>
               <span>更新日志</span>
             </button>
             <button class="menu-item">
-              <svg class="ic" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+              <svg class="ic" data-koto-icon="book-open" viewBox="0 0 24 24"><defs><mask id="koto-ic-11-m0" maskUnits="userSpaceOnUse" x="-6" y="-6" width="36" height="36"><rect x="-6" y="-6" width="36" height="36" fill="#fff"/><g data-l="leaf1" opacity="0"><path d="M12 9A3 3 0 0 1 15 6H19.5A1.5 1.5 0 0 1 21 7.5V15.5A1.5 1.5 0 0 1 19.5 17H15A3 3 0 0 0 12 20Z" fill="#000"/></g><g data-l="leaf2" opacity="0"><path d="M12 9A3 3 0 0 1 15 6H19.5A1.5 1.5 0 0 1 21 7.5V15.5A1.5 1.5 0 0 1 19.5 17H15A3 3 0 0 0 12 20Z" fill="#000"/></g></mask><mask id="koto-ic-11-m1" maskUnits="userSpaceOnUse" x="-6" y="-6" width="36" height="36"><rect x="-6" y="-6" width="36" height="36" fill="#fff"/><g data-l="leaf1" opacity="0"><path d="M12 9A3 3 0 0 1 15 6H19.5A1.5 1.5 0 0 1 21 7.5V15.5A1.5 1.5 0 0 1 19.5 17H15A3 3 0 0 0 12 20Z" fill="#000"/></g><g data-l="leaf2" opacity="0"><path d="M12 9A3 3 0 0 1 15 6H19.5A1.5 1.5 0 0 1 21 7.5V15.5A1.5 1.5 0 0 1 19.5 17H15A3 3 0 0 0 12 20Z" fill="#000"/></g></mask><mask id="koto-ic-11-m2" maskUnits="userSpaceOnUse" x="-6" y="-6" width="36" height="36"><rect x="-6" y="-6" width="36" height="36" fill="#fff"/><g data-l="leaf2" opacity="0"><path d="M12 9A3 3 0 0 1 15 6H19.5A1.5 1.5 0 0 1 21 7.5V15.5A1.5 1.5 0 0 1 19.5 17H15A3 3 0 0 0 12 20Z" fill="#000"/></g></mask></defs><g data-l="all"><g mask="url(#koto-ic-11-m0)"><g data-l="book"><path d="M12 9A3 3 0 0 1 15 6H19.5A1.5 1.5 0 0 1 21 7.5V15.5A1.5 1.5 0 0 1 19.5 17H15A3 3 0 0 0 12 20A3 3 0 0 0 9 17H4.5A1.5 1.5 0 0 1 3 15.5V7.5A1.5 1.5 0 0 1 4.5 6H9A3 3 0 0 1 12 9Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g><g mask="url(#koto-ic-11-m1)"><g data-l="spine"><path d="M12 9L12 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g><g mask="url(#koto-ic-11-m2)"><g data-l="leaf1" opacity="0"><path d="M12 9A3 3 0 0 1 15 6H19.5A1.5 1.5 0 0 1 21 7.5V15.5A1.5 1.5 0 0 1 19.5 17H15A3 3 0 0 0 12 20Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g><g data-l="leaf2" opacity="0"><path d="M12 9A3 3 0 0 1 15 6H19.5A1.5 1.5 0 0 1 21 7.5V15.5A1.5 1.5 0 0 1 19.5 17H15A3 3 0 0 0 12 20Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
               <span>支持</span>
               <span class="menu-item-meta">›</span>
             </button>
             <button class="menu-item" onclick="openSettingsModal('general')">
-              <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z"/></svg>
+              <svg class="ic" data-koto-icon="settings" viewBox="0 0 24 24"><g data-l="all"><g data-l="gear"><path d="M9.479 5.914C9.336 5.973 9.191 5.833 9.245 5.688L9.898 3.942C9.968 3.756 10.103 3.392 10.386 3.196C10.669 3 11.057 3 11.255 3L12.745 3C12.943 3 13.331 3 13.614 3.196C13.897 3.392 14.032 3.756 14.102 3.942L14.755 5.688C14.809 5.833 14.664 5.973 14.521 5.914L14.521 5.914C14.378 5.855 14.374 5.653 14.515 5.589L16.212 4.816C16.393 4.733 16.745 4.572 17.084 4.634C17.423 4.695 17.697 4.969 17.837 5.11L18.89 6.163C19.031 6.303 19.305 6.577 19.366 6.916C19.428 7.255 19.267 7.607 19.184 7.788L18.411 9.485C18.347 9.626 18.145 9.622 18.086 9.479L18.086 9.479C18.027 9.336 18.167 9.191 18.312 9.245L20.058 9.898C20.244 9.968 20.608 10.103 20.804 10.386C21 10.669 21 11.057 21 11.255L21 12.745C21 12.943 21 13.331 20.804 13.614C20.608 13.897 20.244 14.032 20.058 14.102L18.312 14.755C18.167 14.809 18.027 14.664 18.086 14.521L18.086 14.521C18.145 14.378 18.347 14.374 18.411 14.515L19.184 16.212C19.267 16.393 19.428 16.745 19.366 17.084C19.305 17.423 19.031 17.697 18.89 17.837L17.837 18.89C17.697 19.031 17.423 19.305 17.084 19.366C16.745 19.428 16.393 19.267 16.212 19.184L14.515 18.411C14.374 18.347 14.378 18.145 14.521 18.086L14.521 18.086C14.664 18.027 14.809 18.167 14.755 18.312L14.102 20.058C14.032 20.244 13.897 20.608 13.614 20.804C13.331 21 12.943 21 12.745 21L11.255 21C11.057 21 10.669 21 10.386 20.804C10.103 20.608 9.968 20.244 9.898 20.058L9.245 18.312C9.191 18.167 9.336 18.027 9.479 18.086L9.479 18.086C9.622 18.145 9.626 18.347 9.485 18.411L7.788 19.184C7.607 19.267 7.255 19.428 6.916 19.366C6.577 19.305 6.303 19.031 6.163 18.89L5.11 17.837C4.969 17.697 4.695 17.423 4.634 17.084C4.572 16.745 4.733 16.393 4.816 16.212L5.589 14.515C5.653 14.374 5.855 14.378 5.914 14.521L5.914 14.521C5.973 14.664 5.833 14.809 5.688 14.755L3.942 14.102C3.756 14.032 3.392 13.897 3.196 13.614C3 13.331 3 12.943 3 12.745L3 11.255C3 11.057 3 10.669 3.196 10.386C3.392 10.103 3.756 9.968 3.942 9.898L5.688 9.245C5.833 9.191 5.973 9.336 5.914 9.479L5.914 9.479C5.855 9.622 5.653 9.626 5.589 9.485L4.816 7.788C4.733 7.607 4.572 7.255 4.634 6.916C4.695 6.577 4.969 6.303 5.11 6.163L6.163 5.11C6.303 4.969 6.577 4.695 6.916 4.634C7.255 4.572 7.607 4.733 7.788 4.816L9.485 5.589C9.626 5.653 9.622 5.855 9.479 5.914Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="hole"><path d="M9.375 12A2.625 2.625 0 1 1 14.625 12A2.625 2.625 0 1 1 9.375 12Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
               <span>设置</span>
             </button>
             <div class="menu-divider"></div>
             <button class="menu-item">
-              <svg class="ic" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></svg>
+              <svg class="ic" data-koto-icon="user-plus" viewBox="0 0 24 24"><g data-l="all"><g data-l="head"><path d="M8.125 7.5A3.875 3.875 0 1 1 15.875 7.5A3.875 3.875 0 1 1 8.125 7.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="body"><path d="M11.701 20L6.111 20C5.497 20 5 19.503 5 18.889C5 16.741 6.741 15 8.889 15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="badge"><path d="M17 14L17 20M14 17L20 17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
               <span>添加账户</span>
             </button>
             <button class="menu-item">
-              <svg class="ic" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/></svg>
+              <svg class="ic" data-koto-icon="log-out" viewBox="0 0 24 24"><g data-l="all"><g data-l="door"><path d="M11 4H8A3 3 0 0 0 5 7V17A3 3 0 0 0 8 20H11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="arrow"><path d="M10 12L21 12M16 7L21 12L16 17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
               <span>退出登录</span>
             </button>
           </div>
@@ -2339,7 +2340,7 @@ svg.ic {
             <div class="select-wrap" data-select>
               <button class="select-trigger" data-select-trigger>
                 <span data-select-value>Koto 蓝</span>
-                <svg class="ic" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+                <svg class="ic" data-koto-icon="chevron-down" viewBox="0 0 24 24"><g data-l="all"><g data-l="chev"><path d="M6 9.5L12 15.5L18 9.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
               </button>
               <div class="menu-surface select-popup" data-select-popup>
                 <button class="menu-item" data-select-opt="纯黑白"><span>纯黑白</span><span class="menu-item-meta" data-check style="opacity:0">✓</span></button>
@@ -2400,7 +2401,7 @@ svg.ic {
           </div>
 
           <div class="search-pill" style="width:100%;">
-            <svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <svg class="ic" data-koto-icon="search" viewBox="0 0 24 24"><g data-l="all"><g data-l="lens"><path d="M4 10A6 6 0 1 1 16 10A6 6 0 1 1 4 10Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="handle"><path d="M14.243 14.243L20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
             <input type="text" placeholder="搜索保险库或 Session…" />
           </div>
 
@@ -2446,7 +2447,7 @@ svg.ic {
           <div style="display:flex;flex-direction:column;gap:2px;">
             <div class="tool-step is-open">
               <button class="tool-step-trigger" onclick="this.parentElement.classList.toggle('is-open')">
-                <svg class="ic" viewBox="0 0 24 24" style="width:14px;height:14px;color:var(--koto-icon-tertiary);"><path d="m9 18 6-6-6-6"/></svg>
+                <svg class="ic" data-koto-icon="chevron-right" viewBox="0 0 24 24" style="width:14px;height:14px;color:var(--koto-icon-tertiary);"><g data-l="all"><g data-l="chev"><path d="M9.5 18L15.5 12L9.5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
                 <span>读取 <code class="mono" style="font-size:12px;">apple/Packages/KotoDesign/Sources/KotoDesign.swift</code></span>
                 <span class="tabular" style="margin-left:auto;font-size:11px;color:var(--koto-text-tertiary);">42ms</span>
               </button>
@@ -2454,7 +2455,7 @@ svg.ic {
             </div>
             <div class="tool-step">
               <button class="tool-step-trigger" onclick="this.parentElement.classList.toggle('is-open')">
-                <svg class="ic" viewBox="0 0 24 24" style="width:14px;height:14px;color:var(--koto-icon-tertiary);"><path d="m9 18 6-6-6-6"/></svg>
+                <svg class="ic" data-koto-icon="chevron-right" viewBox="0 0 24 24" style="width:14px;height:14px;color:var(--koto-icon-tertiary);"><g data-l="all"><g data-l="chev"><path d="M9.5 18L15.5 12L9.5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
                 <span>运行 <code class="mono" style="font-size:12px;">pnpm design-tokens:codegen</code></span>
                 <span class="tabular" style="margin-left:auto;font-size:11px;color:var(--koto-green-3);">✓ 0.3s</span>
               </button>
@@ -2513,13 +2514,13 @@ svg.ic {
           </div>
           <div class="sidebar-chrome-actions">
             <button class="icon-btn icon-btn--md icon-btn--ghost icon-btn--square" title="收起侧栏">
-              <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>
+              <svg class="ic" data-koto-icon="sidebar" viewBox="0 0 24 24"><g data-l="all"><g data-l="frame"><path d="M3 10.4C3 8.171 3 6.757 3.879 5.879C4.757 5 6.171 5 8.4 5L15.6 5C17.829 5 19.243 5 20.121 5.879C21 6.757 21 8.171 21 10.4L21 13.6C21 15.829 21 17.243 20.121 18.121C19.243 19 17.829 19 15.6 19L8.4 19C6.171 19 4.757 19 3.879 18.121C3 17.243 3 15.829 3 13.6Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="v"><path d="M9 6L9 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
             </button>
             <button class="icon-btn icon-btn--lg icon-btn--elevated" title="搜索 Session" onclick="showToast('快捷键 ⌘K 打开全局搜索')">
-              <svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <svg class="ic" data-koto-icon="search" viewBox="0 0 24 24"><g data-l="all"><g data-l="lens"><path d="M4 10A6 6 0 1 1 16 10A6 6 0 1 1 4 10Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="handle"><path d="M14.243 14.243L20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
             </button>
             <button class="icon-btn icon-btn--lg icon-btn--elevated" title="新建 Coding Session" onclick="switchScene('coding')">
-              <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+              <svg class="ic" data-koto-icon="plus" viewBox="0 0 24 24"><g data-l="all"><g data-l="plus"><path d="M12 4L12 20M4 12L20 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
             </button>
           </div>
         </div>
@@ -2591,7 +2592,7 @@ svg.ic {
         <!-- Dismissible Promo Card (Exact Screenshot 1) -->
         <div class="promo-card" id="promoCard">
           <button class="icon-btn icon-btn--sm icon-btn--ghost" style="position:absolute;top:8px;right:8px;" onclick="document.getElementById('promoCard').style.display='none'" title="关闭">
-            <svg class="ic" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            <svg class="ic" data-koto-icon="x" viewBox="0 0 24 24" style="width:14px;height:14px;"><g data-l="all"><g data-l="x"><path d="M6 6L18 18M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
           </button>
           <h4>跨机上下文一键直达</h4>
           <p>用 @koto:// 将任意 Machine 的 Session 上下文引用给 Mind。</p>
@@ -2608,23 +2609,23 @@ svg.ic {
           <div class="menu-surface profile-popover-anchor" id="profilePopover">
             <button class="btn btn--accent btn--lg btn--full" style="margin-bottom:4px;" onclick="openSettingsModal('usage');toggleProfilePopover(false);">管理本机与 Hub</button>
             <button class="menu-item" onclick="openSettingsModal('usage');toggleProfilePopover(false);">
-              <svg class="ic" viewBox="0 0 24 24"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
+              <svg class="ic" data-koto-icon="gauge" viewBox="0 0 24 24"><g data-l="all"><g data-l="dial"><path d="M4.628 19.162A9 9 0 1 1 19.372 19.162" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="needle"><path d="M12 14L8.32 9.913" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="hub"><path d="M10 14A2 2 0 1 1 14 14A2 2 0 1 1 10 14Z" fill="currentColor"/></g></g></svg>
               <span>每周用量</span>
               <span class="menu-item-meta">3% 已用</span>
             </button>
             <div class="menu-divider"></div>
             <button class="menu-item" onclick="openSettingsModal('general');toggleProfilePopover(false);">
-              <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z"/></svg>
+              <svg class="ic" data-koto-icon="settings" viewBox="0 0 24 24"><g data-l="all"><g data-l="gear"><path d="M9.479 5.914C9.336 5.973 9.191 5.833 9.245 5.688L9.898 3.942C9.968 3.756 10.103 3.392 10.386 3.196C10.669 3 11.057 3 11.255 3L12.745 3C12.943 3 13.331 3 13.614 3.196C13.897 3.392 14.032 3.756 14.102 3.942L14.755 5.688C14.809 5.833 14.664 5.973 14.521 5.914L14.521 5.914C14.378 5.855 14.374 5.653 14.515 5.589L16.212 4.816C16.393 4.733 16.745 4.572 17.084 4.634C17.423 4.695 17.697 4.969 17.837 5.11L18.89 6.163C19.031 6.303 19.305 6.577 19.366 6.916C19.428 7.255 19.267 7.607 19.184 7.788L18.411 9.485C18.347 9.626 18.145 9.622 18.086 9.479L18.086 9.479C18.027 9.336 18.167 9.191 18.312 9.245L20.058 9.898C20.244 9.968 20.608 10.103 20.804 10.386C21 10.669 21 11.057 21 11.255L21 12.745C21 12.943 21 13.331 20.804 13.614C20.608 13.897 20.244 14.032 20.058 14.102L18.312 14.755C18.167 14.809 18.027 14.664 18.086 14.521L18.086 14.521C18.145 14.378 18.347 14.374 18.411 14.515L19.184 16.212C19.267 16.393 19.428 16.745 19.366 17.084C19.305 17.423 19.031 17.697 18.89 17.837L17.837 18.89C17.697 19.031 17.423 19.305 17.084 19.366C16.745 19.428 16.393 19.267 16.212 19.184L14.515 18.411C14.374 18.347 14.378 18.145 14.521 18.086L14.521 18.086C14.664 18.027 14.809 18.167 14.755 18.312L14.102 20.058C14.032 20.244 13.897 20.608 13.614 20.804C13.331 21 12.943 21 12.745 21L11.255 21C11.057 21 10.669 21 10.386 20.804C10.103 20.608 9.968 20.244 9.898 20.058L9.245 18.312C9.191 18.167 9.336 18.027 9.479 18.086L9.479 18.086C9.622 18.145 9.626 18.347 9.485 18.411L7.788 19.184C7.607 19.267 7.255 19.428 6.916 19.366C6.577 19.305 6.303 19.031 6.163 18.89L5.11 17.837C4.969 17.697 4.695 17.423 4.634 17.084C4.572 16.745 4.733 16.393 4.816 16.212L5.589 14.515C5.653 14.374 5.855 14.378 5.914 14.521L5.914 14.521C5.973 14.664 5.833 14.809 5.688 14.755L3.942 14.102C3.756 14.032 3.392 13.897 3.196 13.614C3 13.331 3 12.943 3 12.745L3 11.255C3 11.057 3 10.669 3.196 10.386C3.392 10.103 3.756 9.968 3.942 9.898L5.688 9.245C5.833 9.191 5.973 9.336 5.914 9.479L5.914 9.479C5.855 9.622 5.653 9.626 5.589 9.485L4.816 7.788C4.733 7.607 4.572 7.255 4.634 6.916C4.695 6.577 4.969 6.303 5.11 6.163L6.163 5.11C6.303 4.969 6.577 4.695 6.916 4.634C7.255 4.572 7.607 4.733 7.788 4.816L9.485 5.589C9.626 5.653 9.622 5.855 9.479 5.914Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="hole"><path d="M9.375 12A2.625 2.625 0 1 1 14.625 12A2.625 2.625 0 1 1 9.375 12Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
               <span>设置</span>
               <span class="menu-item-meta">⌘,</span>
             </button>
             <button class="menu-item" onclick="openSettingsModal('vault');toggleProfilePopover(false);">
-              <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              <svg class="ic" data-koto-icon="lock" viewBox="0 0 24 24"><g data-l="all"><g data-l="shackle"><path d="M8 11V7A4 4 0 0 1 16 7V11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="body"><path d="M5 16C5 14.171 5 12.757 5.879 11.879C6.757 11 8.171 11 10 11L14 11C15.829 11 17.243 11 18.121 11.879C19 12.757 19 14.171 19 16L19 16C19 17.829 19 19.243 18.121 20.121C17.243 21 15.829 21 14 21L10 21C8.171 21 6.757 21 5.879 20.121C5 19.243 5 17.829 5 16Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="hole"><path d="M12 14.9L12 17.175" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
               <span>保险库与凭据</span>
             </button>
             <div class="menu-divider"></div>
             <button class="menu-item" onclick="showToast('已断开 Hub 连接（本地 Machine 照常运行）');toggleProfilePopover(false);">
-              <svg class="ic" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/></svg>
+              <svg class="ic" data-koto-icon="log-out" viewBox="0 0 24 24"><g data-l="all"><g data-l="door"><path d="M11 4H8A3 3 0 0 0 5 7V17A3 3 0 0 0 8 20H11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="arrow"><path d="M10 12L21 12M16 7L21 12L16 17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
               <span>退出登录</span>
             </button>
           </div>
@@ -2632,7 +2633,7 @@ svg.ic {
           <button class="user-avatar-btn" id="profilePopoverBtn" title="点击打开个人菜单">Y</button>
           <button class="btn btn--outline btn--md" style="flex:1;justify-content:center;" onclick="openSettingsModal('harness')">连接 Harness</button>
           <button class="icon-btn icon-btn--lg icon-btn--ghost" title="设置 (⌘,)" onclick="openSettingsModal('general')">
-            <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z"/></svg>
+            <svg class="ic" data-koto-icon="settings" viewBox="0 0 24 24"><g data-l="all"><g data-l="gear"><path d="M9.479 5.914C9.336 5.973 9.191 5.833 9.245 5.688L9.898 3.942C9.968 3.756 10.103 3.392 10.386 3.196C10.669 3 11.057 3 11.255 3L12.745 3C12.943 3 13.331 3 13.614 3.196C13.897 3.392 14.032 3.756 14.102 3.942L14.755 5.688C14.809 5.833 14.664 5.973 14.521 5.914L14.521 5.914C14.378 5.855 14.374 5.653 14.515 5.589L16.212 4.816C16.393 4.733 16.745 4.572 17.084 4.634C17.423 4.695 17.697 4.969 17.837 5.11L18.89 6.163C19.031 6.303 19.305 6.577 19.366 6.916C19.428 7.255 19.267 7.607 19.184 7.788L18.411 9.485C18.347 9.626 18.145 9.622 18.086 9.479L18.086 9.479C18.027 9.336 18.167 9.191 18.312 9.245L20.058 9.898C20.244 9.968 20.608 10.103 20.804 10.386C21 10.669 21 11.057 21 11.255L21 12.745C21 12.943 21 13.331 20.804 13.614C20.608 13.897 20.244 14.032 20.058 14.102L18.312 14.755C18.167 14.809 18.027 14.664 18.086 14.521L18.086 14.521C18.145 14.378 18.347 14.374 18.411 14.515L19.184 16.212C19.267 16.393 19.428 16.745 19.366 17.084C19.305 17.423 19.031 17.697 18.89 17.837L17.837 18.89C17.697 19.031 17.423 19.305 17.084 19.366C16.745 19.428 16.393 19.267 16.212 19.184L14.515 18.411C14.374 18.347 14.378 18.145 14.521 18.086L14.521 18.086C14.664 18.027 14.809 18.167 14.755 18.312L14.102 20.058C14.032 20.244 13.897 20.608 13.614 20.804C13.331 21 12.943 21 12.745 21L11.255 21C11.057 21 10.669 21 10.386 20.804C10.103 20.608 9.968 20.244 9.898 20.058L9.245 18.312C9.191 18.167 9.336 18.027 9.479 18.086L9.479 18.086C9.622 18.145 9.626 18.347 9.485 18.411L7.788 19.184C7.607 19.267 7.255 19.428 6.916 19.366C6.577 19.305 6.303 19.031 6.163 18.89L5.11 17.837C4.969 17.697 4.695 17.423 4.634 17.084C4.572 16.745 4.733 16.393 4.816 16.212L5.589 14.515C5.653 14.374 5.855 14.378 5.914 14.521L5.914 14.521C5.973 14.664 5.833 14.809 5.688 14.755L3.942 14.102C3.756 14.032 3.392 13.897 3.196 13.614C3 13.331 3 12.943 3 12.745L3 11.255C3 11.057 3 10.669 3.196 10.386C3.392 10.103 3.756 9.968 3.942 9.898L5.688 9.245C5.833 9.191 5.973 9.336 5.914 9.479L5.914 9.479C5.855 9.622 5.653 9.626 5.589 9.485L4.816 7.788C4.733 7.607 4.572 7.255 4.634 6.916C4.695 6.577 4.969 6.303 5.11 6.163L6.163 5.11C6.303 4.969 6.577 4.695 6.916 4.634C7.255 4.572 7.607 4.733 7.788 4.816L9.485 5.589C9.626 5.653 9.622 5.855 9.479 5.914Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="hole"><path d="M9.375 12A2.625 2.625 0 1 1 14.625 12A2.625 2.625 0 1 1 9.375 12Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
           </button>
         </div>
       </aside>
@@ -2680,14 +2681,14 @@ svg.ic {
           <div class="composer-shell liquid-glass">
             <span class="glass-pill-tag">Liquid Glass</span>
             <button class="icon-btn icon-btn--lg icon-btn--secondary" title="添加附件或 @koto:// 引用">
-              <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+              <svg class="ic" data-koto-icon="plus" viewBox="0 0 24 24"><g data-l="all"><g data-l="plus"><path d="M12 4L12 20M4 12L20 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
             </button>
             <input class="composer-input" id="mindInput" placeholder="给 Mind 发消息（回车可实时发送测试气泡）" />
             <button class="icon-btn icon-btn--lg icon-btn--ghost" title="语音输入">
-              <svg class="ic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></svg>
+              <svg class="ic" data-koto-icon="mic" viewBox="0 0 24 24"><g data-l="all"><g data-l="head"><path d="M9 6C9 4.343 10.343 3 12 3L12 3C13.657 3 15 4.343 15 6L15 11C15 12.657 13.657 14 12 14L12 14C10.343 14 9 12.657 9 11Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="stand"><path d="M19 10.6A7 7 0 0 1 5 10.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="foot"><path d="M12 17.6L12 21M9 21L15 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="g1" opacity="0"><path d="M10.7 6L13.3 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="g2" opacity="0"><path d="M10.7 10L13.3 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
             </button>
             <button class="composer-cta" id="mindSendBtn" title="发送">
-              <svg class="ic" viewBox="0 0 24 24" style="width:16px;height:16px;"><path d="m12 19V5M5 12l7-7 7 7"/></svg>
+              <svg class="ic" data-koto-icon="arrow-up" viewBox="0 0 24 24" style="width:16px;height:16px;"><g data-l="all"><g data-l="arrow"><path d="M12 20.7L12 4.7M7 9.7L12 4.7L17 9.7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
             </button>
           </div>
         </div>
@@ -2705,13 +2706,13 @@ svg.ic {
           <div class="glass-toolbar liquid-glass">
             <span class="glass-pill-tag">Liquid Glass</span>
             <button class="icon-btn icon-btn--md icon-btn--ghost" id="codingInfoBtn" title="会话信息浮窗" style="background:var(--koto-blue-tint);color:var(--koto-blue-3);" onclick="const p=document.getElementById('codingInfoPopover');p.classList.toggle('is-hidden');const open=!p.classList.contains('is-hidden');this.style.background=open?'var(--koto-blue-tint)':'transparent';this.style.color=open?'var(--koto-blue-3)':'var(--koto-icon-secondary)';">
-              <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+              <svg class="ic" data-koto-icon="layout-grid" viewBox="0 0 24 24"><g data-l="all"><g data-l="t0"><path d="M4 5.8C4 5.057 4 4.586 4.293 4.293C4.586 4 5.057 4 5.8 4L8.2 4C8.943 4 9.414 4 9.707 4.293C10 4.586 10 5.057 10 5.8L10 8.2C10 8.943 10 9.414 9.707 9.707C9.414 10 8.943 10 8.2 10L5.8 10C5.057 10 4.586 10 4.293 9.707C4 9.414 4 8.943 4 8.2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="t1"><path d="M14 5.8C14 5.057 14 4.586 14.293 4.293C14.586 4 15.057 4 15.8 4L18.2 4C18.943 4 19.414 4 19.707 4.293C20 4.586 20 5.057 20 5.8L20 8.2C20 8.943 20 9.414 19.707 9.707C19.414 10 18.943 10 18.2 10L15.8 10C15.057 10 14.586 10 14.293 9.707C14 9.414 14 8.943 14 8.2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="t2"><path d="M4 15.8C4 15.057 4 14.586 4.293 14.293C4.586 14 5.057 14 5.8 14L8.2 14C8.943 14 9.414 14 9.707 14.293C10 14.586 10 15.057 10 15.8L10 18.2C10 18.943 10 19.414 9.707 19.707C9.414 20 8.943 20 8.2 20L5.8 20C5.057 20 4.586 20 4.293 19.707C4 19.414 4 18.943 4 18.2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="t3"><path d="M14 15.8C14 15.057 14 14.586 14.293 14.293C14.586 14 15.057 14 15.8 14L18.2 14C18.943 14 19.414 14 19.707 14.293C20 14.586 20 15.057 20 15.8L20 18.2C20 18.943 20 19.414 19.707 19.707C19.414 20 18.943 20 18.2 20L15.8 20C15.057 20 14.586 20 14.293 19.707C14 19.414 14 18.943 14 18.2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
             </button>
             <button class="icon-btn icon-btn--md icon-btn--ghost" title="底栏终端" onclick="showToast('切换 SwiftTerm 交互式 PTY 终端')">
-              <svg class="ic" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6M12 19h8"/></svg>
+              <svg class="ic" data-koto-icon="terminal" viewBox="0 0 24 24"><g data-l="all"><g data-l="window"><path d="M3 10.4C3 8.171 3 6.757 3.879 5.879C4.757 5 6.171 5 8.4 5L15.6 5C17.829 5 19.243 5 20.121 5.879C21 6.757 21 8.171 21 10.4L21 13.6C21 15.829 21 17.243 20.121 18.121C19.243 19 17.829 19 15.6 19L8.4 19C6.171 19 4.757 19 3.879 18.121C3 17.243 3 15.829 3 13.6Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="prompt"><path d="M7 9L10 12L7 15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="cursor"><path d="M12.5 15L16.5 15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
             </button>
             <button class="icon-btn icon-btn--md icon-btn--ghost" title="右侧 Diff 审阅栏" onclick="showToast('展开 @pierre/diffs 离线审阅岛')">
-              <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg>
+              <svg class="ic" data-koto-icon="panel-right" viewBox="0 0 24 24"><g data-l="all"><g data-l="frame"><path d="M3 10.4C3 8.171 3 6.757 3.879 5.879C4.757 5 6.171 5 8.4 5L15.6 5C17.829 5 19.243 5 20.121 5.879C21 6.757 21 8.171 21 10.4L21 13.6C21 15.829 21 17.243 20.121 18.121C19.243 19 17.829 19 15.6 19L8.4 19C6.171 19 4.757 19 3.879 18.121C3 17.243 3 15.829 3 13.6Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="v"><path d="M15 6L15 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
             </button>
           </div>
         </div>
@@ -2722,32 +2723,32 @@ svg.ic {
             <span style="width:7px;height:7px;border-radius:50%;background:var(--koto-yellow-0);display:inline-block;"></span>
             <span>virtues.local</span>
             <button class="icon-btn icon-btn--sm icon-btn--ghost" style="margin-left:auto;" title="在 Finder 中打开" onclick="showToast('在 Finder 中打开 ~/Code/Koto')">
-              <svg class="ic" viewBox="0 0 24 24" style="width:15px;height:15px;"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              <svg class="ic" data-koto-icon="folder" viewBox="0 0 24 24" style="width:15px;height:15px;"><g data-l="all"><g data-l="folder"><path d="M3 7.7C3 6.585 3 5.879 3.439 5.439C3.879 5 4.585 5 5.7 5L7.923 5C8.45 5 8.825 5 9.123 5.151C9.422 5.302 9.643 5.605 9.955 6.03L10.915 7.338C11.115 7.611 11.257 7.806 11.449 7.903C11.641 8 11.882 8 12.221 8L16.5 8C18.357 8 19.536 8 20.268 8.732C21 9.464 21 10.643 21 12.5L21 13.6C21 15.829 21 17.243 20.121 18.121C19.243 19 17.829 19 15.6 19L8.4 19C6.171 19 4.757 19 3.879 18.121C3 17.243 3 15.829 3 13.6Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="front"><path d="M7.4 12L16.6 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
             </button>
           </div>
           <button class="info-pop-row" onclick="showToast('在 Cursor 中打开项目')">
-            <svg class="ic" viewBox="0 0 24 24" style="color:var(--koto-icon-secondary);"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+            <svg class="ic" data-koto-icon="cube" viewBox="0 0 24 24" style="color:var(--koto-icon-secondary);"><g data-l="all"><g data-l="cube"><path d="M20 15.06C20 15.703 20 16.155 19.799 16.503C19.598 16.851 19.207 17.076 18.65 17.398L13.35 20.458C12.793 20.78 12.402 21.006 12 21.006C11.598 21.006 11.207 20.78 10.65 20.458L5.35 17.398C4.793 17.076 4.402 16.851 4.201 16.503C4 16.155 4 15.703 4 15.06L4 8.94C4 8.297 4 7.845 4.201 7.497C4.402 7.149 4.793 6.924 5.35 6.602L10.65 3.542C11.207 3.22 11.598 2.994 12 2.994C12.402 2.994 12.793 3.22 13.35 3.542L18.65 6.602C19.207 6.924 19.598 7.149 19.799 7.497C20 7.845 20 8.297 20 8.94Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="edges"><path d="M4.201 7.497L12 12L19.799 7.497M12 12L12 21.006" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
             <span>在 Cursor 中打开</span>
-            <span class="info-pop-meta"><svg class="ic" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="m6 9 6 6 6-6"/></svg></span>
+            <span class="info-pop-meta"><svg class="ic" data-koto-icon="chevron-down" viewBox="0 0 24 24" style="width:13px;height:13px;"><g data-l="all"><g data-l="chev"><path d="M6 9.5L12 15.5L18 9.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg></span>
           </button>
           <button class="info-pop-row" onclick="showToast('发起跨机 / 跨 Harness Handoff')">
-            <svg class="ic" viewBox="0 0 24 24" style="color:var(--koto-icon-secondary);"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+            <svg class="ic" data-koto-icon="arrow-left-right" viewBox="0 0 24 24" style="color:var(--koto-icon-secondary);"><g data-l="all"><g data-l="a1"><path d="M20 8L4 8M8 12L4 8L8 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="a2"><path d="M4 16L20 16M16 12L20 16L16 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
             <span>跨机 / 跨 Harness Handoff</span>
             <span class="info-pop-meta">›</span>
           </button>
           <div class="menu-divider"></div>
           <button class="info-pop-row" onclick="showToast('切换分支 / Worktree')">
-            <svg class="ic" viewBox="0 0 24 24" style="color:var(--koto-icon-secondary);"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+            <svg class="ic" data-koto-icon="git-branch" viewBox="0 0 24 24" style="color:var(--koto-icon-secondary);"><g data-l="all"><g data-l="main"><path d="M6 4.5L6 16.25" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="branch"><path d="M8.25 18.5A9.75 9.75 0 0 0 18 8.75" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="n1"><path d="M15.75 6.5A2.25 2.25 0 1 1 20.25 6.5A2.25 2.25 0 1 1 15.75 6.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="n2"><path d="M3.75 18.5A2.25 2.25 0 1 1 8.25 18.5A2.25 2.25 0 1 1 3.75 18.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
             <span class="mono" style="font-size:12.5px;">feat/design-tokens</span>
-            <span class="info-pop-meta"><svg class="ic" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="m6 9 6 6 6-6"/></svg></span>
+            <span class="info-pop-meta"><svg class="ic" data-koto-icon="chevron-down" viewBox="0 0 24 24" style="width:13px;height:13px;"><g data-l="all"><g data-l="chev"><path d="M6 9.5L12 15.5L18 9.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg></span>
           </button>
           <button class="info-pop-row" style="color:var(--koto-text-tertiary);" onclick="showToast('当前工作区无待提交暂存')">
-            <svg class="ic" viewBox="0 0 24 24" style="color:var(--koto-icon-tertiary);"><circle cx="12" cy="12" r="9"/><path d="m12 8-4 4m4-4 4 4m-4-4v8"/></svg>
+            <svg class="ic" data-koto-icon="circle-arrow-up" viewBox="0 0 24 24" style="color:var(--koto-icon-tertiary);"><g data-l="all"><g data-l="encl"><path d="M3 12A9 9 0 1 1 21 12A9 9 0 1 1 3 12Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="arrow"><path d="M12 19.7L12 5.7M7 10.7L12 5.7L17 10.7" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" pathLength="1" transform="translate(12 12) scale(0.5) translate(-12 -12)"/></g><g data-l="head" opacity="0"><path d="M12 5.7L7 10.7L7 12.7L17 12.7L17 10.7Z" fill="currentColor" transform="translate(12 12) scale(0.5) translate(-12 -12)"/></g></g></svg>
             <span>提交</span>
             <span class="info-pop-meta">无改动</span>
           </button>
           <button class="info-pop-row" onclick="showToast('打开 @pierre/diffs 审阅改动')">
-            <svg class="ic" viewBox="0 0 24 24" style="color:var(--koto-icon-secondary);"><path d="M12 5v10M7 10h10M7 19h10"/></svg>
+            <svg class="ic" data-koto-icon="diff" viewBox="0 0 24 24" style="color:var(--koto-icon-secondary);"><g data-l="all"><g data-l="plus"><path d="M12 4L12 16M6 10L18 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="minus"><path d="M6 20L18 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
             <span>改动</span>
             <span class="info-pop-meta mono tabular"><span style="color:var(--koto-green-3);">+184</span> <span style="color:var(--koto-red-3);">-42</span> ›</span>
           </button>
@@ -2785,7 +2786,7 @@ svg.ic {
               <div class="msg-row msg-row--agent is-group-start" style="width:100%;max-width:560px;gap:4px;">
                 <div class="tool-step">
                   <button class="tool-step-trigger" onclick="this.parentElement.classList.toggle('is-open')">
-                    <svg class="ic" viewBox="0 0 24 24" style="width:14px;height:14px;color:var(--koto-icon-tertiary);"><path d="m9 18 6-6-6-6"/></svg>
+                    <svg class="ic" data-koto-icon="chevron-right" viewBox="0 0 24 24" style="width:14px;height:14px;color:var(--koto-icon-tertiary);"><g data-l="all"><g data-l="chev"><path d="M9.5 18L15.5 12L9.5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
                     <span>分析 <code class="mono" style="font-size:12px;">KotoDesign.swift</code> 与 <code class="mono" style="font-size:12px;">diff-web</code></span>
                     <span class="tabular" style="margin-left:auto;font-size:11px;color:var(--koto-green-3);">✓ 118ms</span>
                   </button>
@@ -2820,10 +2821,10 @@ svg.ic {
             <input class="composer-input" placeholder="向 Codex 发送指令… (Enter 发送 / Shift+Enter 换行)" />
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
               <div style="display:flex;align-items:center;gap:6px;">
-                <button class="icon-btn icon-btn--md icon-btn--secondary"><svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
-                <button class="btn btn--ghost btn--compact" data-trailing-icon>Codex · GPT-5.4 · High <svg class="ic" viewBox="0 0 24 24" style="width:12px;height:12px;"><path d="m6 9 6 6 6-6"/></svg></button>
+                <button class="icon-btn icon-btn--md icon-btn--secondary"><svg class="ic" data-koto-icon="plus" viewBox="0 0 24 24"><g data-l="all"><g data-l="plus"><path d="M12 4L12 20M4 12L20 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg></button>
+                <button class="btn btn--ghost btn--compact" data-trailing-icon>Codex · GPT-5.4 · High <svg class="ic" data-koto-icon="chevron-down" viewBox="0 0 24 24" style="width:12px;height:12px;"><g data-l="all"><g data-l="chev"><path d="M6 9.5L12 15.5L18 9.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg></button>
               </div>
-              <button class="composer-cta" onclick="showToast('Coding Session 消息已入队')"><svg class="ic" viewBox="0 0 24 24" style="width:16px;height:16px;"><path d="m12 19V5M5 12l7-7 7 7"/></svg></button>
+              <button class="composer-cta" onclick="showToast('Coding Session 消息已入队')"><svg class="ic" data-koto-icon="arrow-up" viewBox="0 0 24 24" style="width:16px;height:16px;"><g data-l="all"><g data-l="arrow"><path d="M12 20.7L12 4.7M7 9.7L12 4.7L17 9.7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg></button>
             </div>
           </div>
           <div class="context-strip">
@@ -2842,24 +2843,24 @@ svg.ic {
 <div class="modal-backdrop" id="settingsBackdrop" role="dialog" aria-modal="true" aria-label="设置">
   <div class="settings-modal">
     <button class="icon-btn icon-btn--lg icon-btn--ghost modal-close" id="closeSettingsBtn" title="关闭 (Esc)">
-      <svg class="ic" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      <svg class="ic" data-koto-icon="x" viewBox="0 0 24 24"><g data-l="all"><g data-l="x"><path d="M6 6L18 18M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
     </button>
 
     <nav class="settings-nav" id="settingsNav">
       <button class="settings-nav-item is-active" data-pane="general">
-        <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z"/></svg>
+        <svg class="ic" data-koto-icon="settings" viewBox="0 0 24 24"><g data-l="all"><g data-l="gear"><path d="M9.479 5.914C9.336 5.973 9.191 5.833 9.245 5.688L9.898 3.942C9.968 3.756 10.103 3.392 10.386 3.196C10.669 3 11.057 3 11.255 3L12.745 3C12.943 3 13.331 3 13.614 3.196C13.897 3.392 14.032 3.756 14.102 3.942L14.755 5.688C14.809 5.833 14.664 5.973 14.521 5.914L14.521 5.914C14.378 5.855 14.374 5.653 14.515 5.589L16.212 4.816C16.393 4.733 16.745 4.572 17.084 4.634C17.423 4.695 17.697 4.969 17.837 5.11L18.89 6.163C19.031 6.303 19.305 6.577 19.366 6.916C19.428 7.255 19.267 7.607 19.184 7.788L18.411 9.485C18.347 9.626 18.145 9.622 18.086 9.479L18.086 9.479C18.027 9.336 18.167 9.191 18.312 9.245L20.058 9.898C20.244 9.968 20.608 10.103 20.804 10.386C21 10.669 21 11.057 21 11.255L21 12.745C21 12.943 21 13.331 20.804 13.614C20.608 13.897 20.244 14.032 20.058 14.102L18.312 14.755C18.167 14.809 18.027 14.664 18.086 14.521L18.086 14.521C18.145 14.378 18.347 14.374 18.411 14.515L19.184 16.212C19.267 16.393 19.428 16.745 19.366 17.084C19.305 17.423 19.031 17.697 18.89 17.837L17.837 18.89C17.697 19.031 17.423 19.305 17.084 19.366C16.745 19.428 16.393 19.267 16.212 19.184L14.515 18.411C14.374 18.347 14.378 18.145 14.521 18.086L14.521 18.086C14.664 18.027 14.809 18.167 14.755 18.312L14.102 20.058C14.032 20.244 13.897 20.608 13.614 20.804C13.331 21 12.943 21 12.745 21L11.255 21C11.057 21 10.669 21 10.386 20.804C10.103 20.608 9.968 20.244 9.898 20.058L9.245 18.312C9.191 18.167 9.336 18.027 9.479 18.086L9.479 18.086C9.622 18.145 9.626 18.347 9.485 18.411L7.788 19.184C7.607 19.267 7.255 19.428 6.916 19.366C6.577 19.305 6.303 19.031 6.163 18.89L5.11 17.837C4.969 17.697 4.695 17.423 4.634 17.084C4.572 16.745 4.733 16.393 4.816 16.212L5.589 14.515C5.653 14.374 5.855 14.378 5.914 14.521L5.914 14.521C5.973 14.664 5.833 14.809 5.688 14.755L3.942 14.102C3.756 14.032 3.392 13.897 3.196 13.614C3 13.331 3 12.943 3 12.745L3 11.255C3 11.057 3 10.669 3.196 10.386C3.392 10.103 3.756 9.968 3.942 9.898L5.688 9.245C5.833 9.191 5.973 9.336 5.914 9.479L5.914 9.479C5.855 9.622 5.653 9.626 5.589 9.485L4.816 7.788C4.733 7.607 4.572 7.255 4.634 6.916C4.695 6.577 4.969 6.303 5.11 6.163L6.163 5.11C6.303 4.969 6.577 4.695 6.916 4.634C7.255 4.572 7.607 4.733 7.788 4.816L9.485 5.589C9.626 5.653 9.622 5.855 9.479 5.914Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="hole"><path d="M9.375 12A2.625 2.625 0 1 1 14.625 12A2.625 2.625 0 1 1 9.375 12Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
         <span>通用</span>
       </button>
       <button class="settings-nav-item" data-pane="harness">
-        <svg class="ic" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h.01M15 9h.01M9 15h6"/></svg>
+        <svg class="ic" data-koto-icon="cpu" viewBox="0 0 24 24"><g data-l="all"><g data-l="pins"><path d="M9 4L9 6M9 20L9 18M4 9L6 9M20 9L18 9M15 4L15 6M15 20L15 18M4 15L6 15M20 15L18 15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="chip"><path d="M6 10.5C6 8.643 6 7.464 6.732 6.732C7.464 6 8.643 6 10.5 6L13.5 6C15.357 6 16.536 6 17.268 6.732C18 7.464 18 8.643 18 10.5L18 13.5C18 15.357 18 16.536 17.268 17.268C16.536 18 15.357 18 13.5 18L10.5 18C8.643 18 7.464 18 6.732 17.268C6 16.536 6 15.357 6 13.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="core"><path d="M10 10.9C10 10.528 10 10.293 10.146 10.146C10.293 10 10.528 10 10.9 10L13.1 10C13.472 10 13.707 10 13.854 10.146C14 10.293 14 10.528 14 10.9L14 13.1C14 13.472 14 13.707 13.854 13.854C13.707 14 13.472 14 13.1 14L10.9 14C10.528 14 10.293 14 10.146 13.854C10 13.707 10 13.472 10 13.1Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
         <span>Harness 与模型</span>
       </button>
       <button class="settings-nav-item" data-pane="usage">
-        <svg class="ic" viewBox="0 0 24 24"><path d="M18 20V10M12 20V4M6 20v-6"/></svg>
+        <svg class="ic" data-koto-icon="chart-bar" viewBox="0 0 24 24"><g data-l="all"><g data-l="axis"><path d="M4 20L20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="b0"><path d="M7 17L7 11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="butt" stroke-linejoin="round" pathLength="1"/></g><g data-l="b1"><path d="M12 17L12 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="butt" stroke-linejoin="round" pathLength="1"/></g><g data-l="b2"><path d="M17 17L17 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="butt" stroke-linejoin="round" pathLength="1"/></g></g></svg>
         <span>用量</span>
       </button>
       <button class="settings-nav-item" data-pane="vault">
-        <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        <svg class="ic" data-koto-icon="lock" viewBox="0 0 24 24"><g data-l="all"><g data-l="shackle"><path d="M8 11V7A4 4 0 0 1 16 7V11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="body"><path d="M5 16C5 14.171 5 12.757 5.879 11.879C6.757 11 8.171 11 10 11L14 11C15.829 11 17.243 11 18.121 11.879C19 12.757 19 14.171 19 16L19 16C19 17.829 19 19.243 18.121 20.121C17.243 21 15.829 21 14 21L10 21C8.171 21 6.757 21 5.879 20.121C5 19.243 5 17.829 5 16Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="hole"><path d="M12 14.9L12 17.175" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
         <span>保险库</span>
       </button>
     </nav>
@@ -2878,7 +2879,7 @@ svg.ic {
               <div class="settings-row">
                 <div class="settings-row-info"><div class="settings-row-title">主题</div></div>
                 <div class="select-wrap" data-select data-sync-theme>
-                  <button class="select-trigger" data-select-trigger><span data-select-value>深色</span><svg class="ic" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+                  <button class="select-trigger" data-select-trigger><span data-select-value>深色</span><svg class="ic" data-koto-icon="chevron-down" viewBox="0 0 24 24"><g data-l="all"><g data-l="chev"><path d="M6 9.5L12 15.5L18 9.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg></button>
                   <div class="menu-surface select-popup" data-select-popup>
                     <button class="menu-item" data-select-opt="深色" data-theme-val="dark"><span>深色</span><span class="menu-item-meta" data-check>✓</span></button>
                     <button class="menu-item" data-select-opt="浅色" data-theme-val="light"><span>浅色</span><span class="menu-item-meta" data-check style="opacity:0">✓</span></button>
@@ -2888,7 +2889,7 @@ svg.ic {
               <div class="settings-row">
                 <div class="settings-row-info"><div class="settings-row-title">强调色</div></div>
                 <div class="select-wrap" data-select data-sync-accent>
-                  <button class="select-trigger" data-select-trigger><span data-select-value>Koto 蓝</span><svg class="ic" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+                  <button class="select-trigger" data-select-trigger><span data-select-value>Koto 蓝</span><svg class="ic" data-koto-icon="chevron-down" viewBox="0 0 24 24"><g data-l="all"><g data-l="chev"><path d="M6 9.5L12 15.5L18 9.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg></button>
                   <div class="menu-surface select-popup" data-select-popup>
                     <button class="menu-item" data-select-opt="纯黑白" data-accent-val="mono"><span>纯黑白</span><span class="menu-item-meta" data-check style="opacity:0">✓</span></button>
                     <button class="menu-item" data-select-opt="Koto 蓝" data-accent-val="blue"><span>Koto 蓝</span><span class="menu-item-meta" data-check>✓</span></button>
@@ -2898,7 +2899,7 @@ svg.ic {
               <div class="settings-row">
                 <div class="settings-row-info"><div class="settings-row-title">语言</div></div>
                 <div class="select-wrap" data-select>
-                  <button class="select-trigger" data-select-trigger><span data-select-value>简体中文</span><svg class="ic" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+                  <button class="select-trigger" data-select-trigger><span data-select-value>简体中文</span><svg class="ic" data-koto-icon="chevron-down" viewBox="0 0 24 24"><g data-l="all"><g data-l="chev"><path d="M6 9.5L12 15.5L18 9.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg></button>
                   <div class="menu-surface select-popup" data-select-popup>
                     <button class="menu-item" data-select-opt="简体中文"><span>简体中文</span><span class="menu-item-meta" data-check>✓</span></button>
                     <button class="menu-item" data-select-opt="English"><span>English</span><span class="menu-item-meta" data-check style="opacity:0">✓</span></button>
@@ -2998,7 +2999,7 @@ svg.ic {
                 </div>
                 <button class="btn btn--outline btn--md" data-trailing-icon onclick="showToast('打开 Web 控制台 ↗')">
                   在 Web 上管理
-                  <svg class="ic" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M7 17 17 7M7 7h10v10"/></svg>
+                  <svg class="ic" data-koto-icon="arrow-up-right" viewBox="0 0 24 24" style="width:14px;height:14px;"><g data-l="all"><g data-l="arrow"><path d="M5.686 18.314L17 7M9.929 7L17 7L17 14.071" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
                 </button>
               </div>
             </div>
@@ -3064,12 +3065,12 @@ svg.ic {
 
             <div style="display:flex;align-items:center;gap:8px;">
               <div class="search-pill" style="width:176px;">
-                <svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                <svg class="ic" data-koto-icon="search" viewBox="0 0 24 24"><g data-l="all"><g data-l="lens"><path d="M4 10A6 6 0 1 1 16 10A6 6 0 1 1 4 10Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="handle"><path d="M14.243 14.243L20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
                 <input type="text" placeholder="搜索保险库" />
               </div>
               <button class="btn btn--primary btn--md" data-trailing-icon onclick="showToast('打开添加项目菜单')">
                 添加项目
-                <svg class="ic" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="m6 9 6 6 6-6"/></svg>
+                <svg class="ic" data-koto-icon="chevron-down" viewBox="0 0 24 24" style="width:14px;height:14px;"><g data-l="all"><g data-l="chev"><path d="M6 9.5L12 15.5L18 9.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg>
               </button>
             </div>
           </div>

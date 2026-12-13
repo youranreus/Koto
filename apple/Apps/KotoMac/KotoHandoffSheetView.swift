@@ -32,8 +32,7 @@ struct KotoHandoffSheetView: View {
 
                     if let errorMessage = model.handoffErrorMessage {
                         HStack(spacing: KotoDesignTokens.Spacing.xs) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.system(size: 12))
+                            KotoIcon(.triangleAlert, size: KotoDesignTokens.Icon.Size.xs, variant: .fill)
                                 .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
                             Text(errorMessage)
                                 .font(KotoDesignTokens.Typography.caption)
@@ -64,8 +63,7 @@ struct KotoHandoffSheetView: View {
     private var headerSection: some View {
         VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.xs) {
             HStack(spacing: KotoDesignTokens.Spacing.sm) {
-                Image(systemName: "arrow.triangle.swap")
-                    .font(.system(size: 16, weight: .semibold))
+                KotoIcon(.arrowLeftRight, size: KotoDesignTokens.Icon.Size.base)
                     .foregroundStyle(KotoDesignTokens.accentColor)
                 Text(model.isMultiMachineActive ? "跨 Machine / 跨 Harness 结构化 Handoff" : "跨 Harness 结构化 Handoff")
                     .font(.system(size: 17, weight: .semibold))
@@ -162,9 +160,12 @@ struct KotoHandoffSheetView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
-                    Image(systemName: isUnverifiedOffline ? "wifi.exclamationmark" : "exclamationmark.triangle.fill")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(tint)
+                    KotoIcon(
+                        isUnverifiedOffline ? .wifiOff : .triangleAlert,
+                        size: KotoDesignTokens.Icon.Size.sm,
+                        variant: isUnverifiedOffline ? .outline : .fill
+                    )
+                    .foregroundStyle(tint)
                     Text(isUnverifiedOffline ? "源 Machine 离线 · 无法验证原机工作区状态" : "源工作区存在未提交或未推送改动")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(tint)
@@ -240,8 +241,7 @@ struct KotoHandoffSheetView: View {
                                         Circle()
                                             .fill(isWritable ? KotoDesignTokens.Colors.statusOnline : KotoDesignTokens.Colors.statusOffline)
                                             .frame(width: 6, height: 6)
-                                        Image(systemName: isLocal ? "laptopcomputer" : "server.rack")
-                                            .font(.system(size: 10.5, weight: .medium))
+                                        KotoIcon(isLocal ? .laptop : .serverRack, size: 11)
                                         Text(isLocal ? "\(machine.name)（本机）" : machine.name)
                                             .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
                                         if hasSameRepo && isWritable {
@@ -350,8 +350,7 @@ struct KotoHandoffSheetView: View {
                                     Spacer(minLength: 4)
 
                                     if isSelected {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .font(.system(size: 13))
+                                        KotoIcon(.circleCheck, size: KotoDesignTokens.Icon.Size.sm, variant: .fill)
                                             .foregroundStyle(KotoDesignTokens.accentColor)
                                     }
                                 }
@@ -467,12 +466,12 @@ struct KotoHandoffSheetView: View {
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
             } else {
                 HStack(spacing: KotoDesignTokens.Spacing.sm) {
-                    worktreeModePill(.mainWorkspace, title: "主工作区", icon: "folder")
-                    worktreeModePill(.createNew, title: "新建 Worktree", icon: "plus.square.on.square")
+                    worktreeModePill(.mainWorkspace, title: "主工作区", icon: .folder)
+                    worktreeModePill(.createNew, title: "新建 Worktree", icon: .gitForkPlus)
                     worktreeModePill(
                         .reuseExisting,
                         title: projectWorktrees.isEmpty ? "复用 Worktree" : "复用 Worktree (\(projectWorktrees.count))",
-                        icon: "square.stack.3d.up"
+                        icon: .gitFork
                     )
                 }
 
@@ -594,8 +593,7 @@ struct KotoHandoffSheetView: View {
         return HStack(spacing: KotoDesignTokens.Spacing.sm) {
             if !model.handoffActiveWarnings.isEmpty {
                 HStack(spacing: 4) {
-                    Image(systemName: "info.circle")
-                        .font(.system(size: 11))
+                    KotoIcon(.info, size: KotoDesignTokens.Icon.Size.xs)
                     Text("源机状态已显式写入交接简报")
                         .font(.system(size: 11))
                 }
@@ -629,14 +627,13 @@ struct KotoHandoffSheetView: View {
         }
     }
 
-    private func worktreeModePill(_ mode: DraftWorktreeMode, title: String, icon: String) -> some View {
+    private func worktreeModePill(_ mode: DraftWorktreeMode, title: String, icon: KotoIconName) -> some View {
         let isSelected = model.handoffWorktreeMode == mode
         return Button {
             model.selectHandoffWorktreeMode(mode)
         } label: {
             HStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.system(size: 10.5, weight: .medium))
+                KotoIcon(icon, size: KotoDesignTokens.Icon.Size.xs)
                 Text(title)
                     .font(KotoDesignTokens.Typography.caption)
             }
@@ -690,8 +687,7 @@ struct KotoHandoffLineageCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
             HStack(spacing: KotoDesignTokens.Spacing.sm) {
-                Image(systemName: "arrow.triangle.swap")
-                    .font(.system(size: 12, weight: .semibold))
+                KotoIcon(.arrowLeftRight, size: KotoDesignTokens.Icon.Size.xs)
                     .foregroundStyle(KotoDesignTokens.accentColor)
 
                 KotoHarnessBadge(harnessId: brief.sourceHarnessId, showsLabel: true)
@@ -718,8 +714,7 @@ struct KotoHandoffLineageCardView: View {
             HStack(spacing: KotoDesignTokens.Spacing.sm) {
                 if let branch = brief.workspace.branch ?? brief.sourceBranch {
                     HStack(spacing: 4) {
-                        Image(systemName: "arrow.triangle.branch")
-                            .font(.system(size: 10))
+                        KotoIcon(.gitBranch, size: 11)
                         Text(branch)
                             .font(KotoDesignTokens.Typography.monoCaption)
                     }

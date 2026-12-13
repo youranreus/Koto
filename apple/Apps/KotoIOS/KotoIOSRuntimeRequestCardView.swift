@@ -49,10 +49,13 @@ struct KotoIOSRuntimeRequestCardView: View {
 
             // Title & Kind badge
             HStack(alignment: .top, spacing: 8) {
-                Image(systemName: request.kind == .elicitation ? "questionmark.bubble.fill" : "hand.raised.fill")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
-                    .padding(.top, 2)
+                KotoIcon(
+                    request.kind == .elicitation ? .messageCircleQuestion : .hand,
+                    size: KotoDesignTokens.Icon.Size.sm,
+                    variant: .fill,
+                    color: KotoDesignTokens.Colors.statusAttention
+                )
+                .padding(.top, 2)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(request.title)
@@ -86,8 +89,7 @@ struct KotoIOSRuntimeRequestCardView: View {
 
             if isReadOnly {
                 HStack(spacing: 6) {
-                    Image(systemName: "wifi.slash")
-                        .font(.system(size: 11, weight: .semibold))
+                    KotoIcon(.wifiOff, size: KotoDesignTokens.Icon.Size.xs)
                     Text(!isHubConnected ? "Hub 离线，暂不可批复该请求" : "所属 Machine 离线，暂不可批复该请求")
                         .font(.system(size: 11.5, weight: .medium))
                 }
@@ -150,8 +152,7 @@ struct KotoIOSRuntimeRequestCardView: View {
                     HStack(spacing: 3) {
                         Text("进入会话")
                             .font(.system(size: 11, weight: .semibold))
-                        Image(systemName: "arrow.up.right")
-                            .font(.system(size: 9.5, weight: .bold))
+                        KotoIcon(.arrowUpRight, size: 10)
                     }
                     .foregroundStyle(KotoDesignTokens.accentColor)
                     .padding(.horizontal, 8)
@@ -250,8 +251,11 @@ struct KotoIOSRuntimeRequestCardView: View {
                         showSupplementalInput.toggle()
                     }
                 } label: {
-                    Label(showSupplementalInput ? "收起备注" : "附带指令", systemImage: "text.bubble")
-                        .font(.system(size: 12, weight: .medium))
+                    HStack(spacing: 4) {
+                        KotoIcon(.messageSquareText, size: KotoDesignTokens.Icon.Size.xs)
+                        Text(showSupplementalInput ? "收起备注" : "附带指令")
+                    }
+                    .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)

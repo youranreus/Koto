@@ -15,3 +15,7 @@
 ### Design system
 
 修改 `apple/` SwiftUI 界面、`packages/diff-web/` 样式或 `packages/design-tokens/` 令牌前，先读 `docs/agents/design-system.md`（事实源为 `packages/design-tokens/tokens.json`，交互预览见 `docs/design/design-system-demo.html`）。
+
+### Icons
+
+使用 UI 图标、菜单/状态栏图标，或向 `packages/design-tokens/icons-manifest.json` / `custom-icons/` 增改图标前，先读 `docs/agents/icons.md`（统一使用 `KotoIcon` / `KotoIconLabel` 与 Kubai Icons `line` 风格）。

@@ -143,8 +143,7 @@ struct KotoOnboardingView: View {
             } else {
                 ZStack {
                     KotoDesignTokens.accentColor
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 16, weight: .semibold))
+                    KotoIcon(.sparkles, size: KotoDesignTokens.Icon.Size.base)
                         .foregroundStyle(.white)
                 }
             }
@@ -168,14 +167,16 @@ struct KotoOnboardingView: View {
 
     private var onboardingLocalMachineBanner: some View {
         HStack(spacing: 10) {
-            Image(systemName: model.localMachineSnapshot.state.isLocalMachineAvailable ? "desktopcomputer" : "network")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(
-                    model.localMachineSnapshot.state.isLocalMachineAvailable
-                        ? KotoDesignTokens.Colors.statusOnline
-                        : KotoDesignTokens.Colors.textSecondary
-                )
-                .frame(width: 26, height: 26)
+            KotoIcon(
+                model.localMachineSnapshot.state.isLocalMachineAvailable ? .desktop : .network,
+                size: KotoDesignTokens.Icon.Size.sm
+            )
+            .foregroundStyle(
+                model.localMachineSnapshot.state.isLocalMachineAvailable
+                    ? KotoDesignTokens.Colors.statusOnline
+                    : KotoDesignTokens.Colors.textSecondary
+            )
+            .frame(width: 26, height: 26)
                 .background(KotoDesignTokens.Colors.surfaceElevated)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
 
@@ -366,8 +367,7 @@ struct KotoOnboardingView: View {
                     model.presentRegisterProjectPicker(allowsMultipleSelection: true)
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "folder.badge.plus")
-                            .font(.system(size: 12, weight: .medium))
+                        KotoIcon(.folderPlus, size: KotoDesignTokens.Icon.Size.xs)
                         Text("选择目录…")
                             .font(.system(size: 12, weight: .medium))
                     }
@@ -473,8 +473,7 @@ struct KotoOnboardingView: View {
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 10.5, weight: .semibold))
+                        KotoIcon(.chevronLeft, size: KotoDesignTokens.Icon.Size.xs)
                         Text("上一步")
                             .font(.system(size: 12, weight: .medium))
                     }

@@ -135,9 +135,7 @@ struct KotoIOSRootView: View {
                 handleHeaderCapsuleTap()
             } label: {
                 HStack(spacing: 7) {
-                    Image(systemName: model.selectedTab.systemImage)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.accentColor)
+                    KotoIcon(model.selectedTab.icon, size: KotoDesignTokens.Icon.Size.sm, color: KotoDesignTokens.accentColor)
 
                     Text(model.selectedTab.headerTitle)
                         .font(.system(size: 15, weight: .semibold))
@@ -155,9 +153,7 @@ struct KotoIOSRootView: View {
                                 .lineLimit(1)
                                 .frame(maxWidth: 118, alignment: .leading)
                         }
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                        KotoIcon(.chevronDown, size: 10, color: KotoDesignTokens.Colors.textTertiary)
                     } else if model.selectedTab == .task {
                         let reviewCount = model.taskBoardPresentation.reviewCount
                         if reviewCount > 0 {
@@ -192,15 +188,16 @@ struct KotoIOSRootView: View {
                     Button {
                         model.isPanicSheetPresented = true
                     } label: {
-                        Image(systemName: model.store.isGlobalPanicActive ? "shield.lefthalf.filled.badge.checkmark" : "exclamationmark.shield.fill")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(
-                                model.store.isGlobalPanicActive
-                                    ? KotoDesignTokens.Colors.statusDanger
-                                    : KotoDesignTokens.Colors.textSecondary
-                            )
-                            .frame(width: 40, height: 40)
-                            .contentShape(Circle())
+                        KotoIcon(
+                            model.store.isGlobalPanicActive ? .shieldCheck : .shieldAlert,
+                            size: KotoDesignTokens.Icon.Size.base,
+                            variant: model.store.isGlobalPanicActive ? .outline : .fill,
+                            color: model.store.isGlobalPanicActive
+                                ? KotoDesignTokens.Colors.statusDanger
+                                : KotoDesignTokens.Colors.textSecondary
+                        )
+                        .frame(width: 40, height: 40)
+                        .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
                     .kotoFloatingOrbGlass(
@@ -216,9 +213,7 @@ struct KotoIOSRootView: View {
                             Circle()
                                 .fill(hubSummary.tint)
                                 .frame(width: 7, height: 7)
-                            Image(systemName: "gearshape")
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                            KotoIcon(.settings, size: KotoDesignTokens.Icon.Size.sm, color: KotoDesignTokens.Colors.textPrimary)
                         }
                         .padding(.horizontal, 11)
                         .frame(height: 40)
@@ -255,9 +250,7 @@ struct KotoIOSRootView: View {
                 model.isPanicSheetPresented = true
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "lock.shield.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                    KotoIcon(.shieldLock, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.Colors.statusDanger)
                     Text("全局 Panic Stop 已激活 · 所有跨机派发已锁回只读")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
@@ -282,9 +275,7 @@ struct KotoIOSRootView: View {
         } else if !model.store.isHubConnected {
             let hubSummary = KotoHubConnectionPresentation.summary(for: model.store.hubConnectionState)
             HStack(spacing: 8) {
-                Image(systemName: "wifi.slash")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                KotoIcon(.wifiOff, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.Colors.statusAttention)
                 Text("\(hubSummary.label) · 本地 GRDB 只读缓存（草稿已保留）")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
@@ -340,15 +331,16 @@ struct KotoIOSRootView: View {
                     model.isApprovalSheetPresented = true
                 } label: {
                     ZStack(alignment: .topTrailing) {
-                        Image(systemName: orb.isHighlighted ? "checkmark.shield.fill" : "checkmark.shield")
-                            .font(.system(size: 20, weight: .semibold))
-                            .foregroundStyle(
-                                orb.isHighlighted
-                                    ? KotoDesignTokens.Colors.statusAttention
-                                    : KotoDesignTokens.Colors.textSecondary
-                            )
-                            .frame(width: 54, height: 54)
-                            .contentShape(Circle())
+                        KotoIcon(
+                            .shieldCheck,
+                            size: KotoDesignTokens.Icon.Size.lg,
+                            variant: orb.isHighlighted ? .fill : .outline,
+                            color: orb.isHighlighted
+                                ? KotoDesignTokens.Colors.statusAttention
+                                : KotoDesignTokens.Colors.textSecondary
+                        )
+                        .frame(width: 54, height: 54)
+                        .contentShape(Circle())
 
                         if let badgeText = orb.badgeText {
                             Text(badgeText)
@@ -385,8 +377,7 @@ struct KotoIOSRootView: View {
         } label: {
             VStack(spacing: 2) {
                 ZStack(alignment: .topTrailing) {
-                    Image(systemName: tab.systemImage)
-                        .font(.system(size: 16, weight: isSelected ? .semibold : .medium))
+                    KotoIcon(tab.icon, size: KotoDesignTokens.Icon.Size.base)
                     if showsReviewDot {
                         Circle()
                             .fill(KotoDesignTokens.Colors.statusAttention)
@@ -418,9 +409,7 @@ struct KotoIOSRootView: View {
 
     private func feedbackPill(_ text: String) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(KotoDesignTokens.accentColor)
+            KotoIcon(.circleCheck, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.accentColor)
             Text(text)
                 .font(KotoDesignTokens.Typography.caption)
                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)

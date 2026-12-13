@@ -21,16 +21,14 @@ public struct KotoTransientNoticeToastView: View {
 
     public var body: some View {
         HStack(spacing: KotoDesignTokens.Spacing.sm) {
-            Image(systemName: "info.circle.fill")
-                .font(.system(size: 12, weight: .semibold))
+            KotoIcon(.info, size: KotoDesignTokens.Icon.Size.xs, variant: .fill)
                 .foregroundStyle(KotoDesignTokens.accentColor)
             Text(notice.message)
                 .font(KotoDesignTokens.Typography.caption)
                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                 .lineLimit(1)
             Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
+                KotoIcon(.x, size: 10)
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
             }
             .buttonStyle(.plain)

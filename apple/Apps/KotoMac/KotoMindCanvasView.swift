@@ -115,8 +115,7 @@ struct KotoMindCanvasView: View {
                     Circle()
                         .fill(KotoDesignTokens.accentColor.opacity(0.14))
                         .frame(width: 22, height: 22)
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 11, weight: .semibold))
+                    KotoIcon(.sparkles, size: KotoDesignTokens.Icon.Size.xs)
                         .foregroundStyle(KotoDesignTokens.accentColor)
                 }
 
@@ -176,8 +175,7 @@ struct KotoMindCanvasView: View {
                         )
                 }
 
-                Image(systemName: model.isMindDrawerOpen ? "sidebar.right" : "chevron.down")
-                    .font(.system(size: 10, weight: .semibold))
+                KotoIcon(model.isMindDrawerOpen ? .panelRight : .chevronDown, size: 11)
                     .foregroundStyle(
                         model.isMindDrawerOpen
                             ? KotoDesignTokens.accentColor
@@ -203,8 +201,7 @@ struct KotoMindCanvasView: View {
                 Circle()
                     .fill(KotoDesignTokens.accentColor.opacity(0.1))
                     .frame(width: 56, height: 56)
-                Image(systemName: "sparkles")
-                    .font(.system(size: 24, weight: .semibold))
+                KotoIcon(.sparkles, size: KotoDesignTokens.Icon.Size.xl, motion: .hover)
                     .foregroundStyle(KotoDesignTokens.accentColor)
             }
 
@@ -223,10 +220,13 @@ struct KotoMindCanvasView: View {
             Button {
                 model.openSettings(tab: .hub)
             } label: {
-                Label("前往设置配对 Hub", systemImage: "network")
-                    .font(.system(size: 13, weight: .semibold))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
+                HStack(spacing: 6) {
+                    KotoIcon(.network, size: KotoDesignTokens.Icon.Size.sm)
+                    Text("前往设置配对 Hub")
+                }
+                .font(.system(size: 13, weight: .semibold))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
             }
             .buttonStyle(.borderedProminent)
             .tint(KotoDesignTokens.accentColor)
@@ -355,8 +355,7 @@ struct KotoMindCanvasView: View {
                     RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
                         .fill(KotoDesignTokens.accentColor.opacity(0.12))
                         .frame(width: 38, height: 38)
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 17, weight: .semibold))
+                    KotoIcon(.sparkles, size: KotoDesignTokens.Icon.Size.lg, motion: .hover)
                         .foregroundStyle(KotoDesignTokens.accentColor)
                 }
                 VStack(alignment: .leading, spacing: 2) {
@@ -376,8 +375,7 @@ struct KotoMindCanvasView: View {
 
             if !model.store.isHubConnected {
                 HStack(spacing: 8) {
-                    Image(systemName: "wifi.slash")
-                        .font(.system(size: 12, weight: .semibold))
+                    KotoIcon(.wifiOff, size: KotoDesignTokens.Icon.Size.xs)
                         .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
                     Text("Hub 当前未连接，请检查网络或前往设置重新配对。")
                         .font(KotoDesignTokens.Typography.caption)
@@ -405,8 +403,7 @@ struct KotoMindCanvasView: View {
     private func unknownTurnRecoveryBanner(_ banner: KotoMindUnknownTurnPresentation) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 15, weight: .semibold))
+                KotoIcon(.triangleAlert, size: KotoDesignTokens.Icon.Size.base, variant: .fill)
                     .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
                     .padding(.top, 1)
 
@@ -443,8 +440,7 @@ struct KotoMindCanvasView: View {
                             ProgressView()
                                 .controlSize(.small)
                         } else {
-                            Image(systemName: "checkmark.shield")
-                                .font(.system(size: 11.5, weight: .semibold))
+                            KotoIcon(.shieldCheck, size: KotoDesignTokens.Icon.Size.xs)
                         }
                         Text(banner.confirmButtonTitle)
                             .font(.system(size: 12, weight: .semibold))
@@ -597,8 +593,7 @@ struct KotoMindCanvasView: View {
 
     private var globalPanicInlineBanner: some View {
         HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.octagon.fill")
-                .font(.system(size: 14, weight: .semibold))
+            KotoIcon(.octagonAlert, size: KotoDesignTokens.Icon.Size.sm, variant: .fill)
                 .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
 
             VStack(alignment: .leading, spacing: 2) {
@@ -643,8 +638,7 @@ struct KotoMindCanvasView: View {
             scrollToBottomRequestToken += 1
         } label: {
             HStack(spacing: 5) {
-                Image(systemName: "arrow.down")
-                    .font(.system(size: 11, weight: .semibold))
+                KotoIcon(.arrowDown, size: KotoDesignTokens.Icon.Size.xs)
                 Text("回到底部")
                     .font(.system(size: 11.5, weight: .medium))
             }
@@ -730,8 +724,7 @@ private struct KotoMindUserMessageRow: View {
                         }
                     } else if case .failed(let error) = deliveryState {
                         HStack(spacing: 6) {
-                            Image(systemName: "exclamationmark.circle.fill")
-                                .font(.system(size: 11))
+                            KotoIcon(.circleAlert, size: KotoDesignTokens.Icon.Size.xs, variant: .fill)
                                 .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
                             Text(error.message)
                                 .font(.system(size: 11))

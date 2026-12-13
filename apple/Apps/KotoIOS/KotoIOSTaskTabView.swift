@@ -17,9 +17,7 @@ struct KotoIOSTaskTabView: View {
                 // Search + Add bar
                 HStack(spacing: 8) {
                     HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 13))
-                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                        KotoIcon(.search, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.Colors.textTertiary)
                         TextField("搜索 Task 标题、标签或状态…", text: $model.taskSearchQuery)
                             .font(KotoDesignTokens.Typography.bodyCompact)
                             .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
@@ -27,9 +25,7 @@ struct KotoIOSTaskTabView: View {
                             Button {
                                 model.taskSearchQuery = ""
                             } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                                KotoIcon(.circleX, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.Colors.textTertiary)
                             }
                             .buttonStyle(.plain)
                         }
@@ -44,9 +40,7 @@ struct KotoIOSTaskTabView: View {
                     Button {
                         model.isCreateTaskSheetPresented = true
                     } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white)
+                        KotoIcon(.plus, size: KotoDesignTokens.Icon.Size.base, color: .white)
                             .frame(width: 36, height: 36)
                             .background(
                                 RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
@@ -119,8 +113,7 @@ struct KotoIOSTaskTabView: View {
 
                 if let error = model.taskInlineErrorMessage, !error.isEmpty {
                     HStack(spacing: 6) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                        KotoIcon(.triangleAlert, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.Colors.statusDanger)
                         Text(error)
                             .font(KotoDesignTokens.Typography.caption)
                             .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
@@ -128,9 +121,7 @@ struct KotoIOSTaskTabView: View {
                         Button {
                             model.taskInlineErrorMessage = nil
                         } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                            KotoIcon(.x, size: 10, color: KotoDesignTokens.Colors.textTertiary)
                         }
                         .buttonStyle(.plain)
                     }
@@ -215,13 +206,14 @@ struct KotoIOSTaskTabView: View {
                         ProgressView()
                             .controlSize(.small)
                     } else {
-                        Image(systemName: isDone ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 20, weight: .medium))
-                            .foregroundStyle(
-                                isDone
-                                    ? KotoDesignTokens.Colors.statusOnline
-                                    : (model.store.isHubConnected ? KotoDesignTokens.Colors.textTertiary : KotoDesignTokens.Colors.borderSubtle)
-                            )
+                        KotoIcon(
+                            isDone ? .circleCheck : .circle,
+                            size: KotoDesignTokens.Icon.Size.lg,
+                            variant: isDone ? .fill : .outline,
+                            color: isDone
+                                ? KotoDesignTokens.Colors.statusOnline
+                                : (model.store.isHubConnected ? KotoDesignTokens.Colors.textTertiary : KotoDesignTokens.Colors.borderSubtle)
+                        )
                     }
                 }
                 .frame(width: 26, height: 26)
@@ -268,8 +260,7 @@ struct KotoIOSTaskTabView: View {
 
                         if let scheduledText = KotoKanbanTaskStatusPresentation.formatScheduledSummary(isoTimestamp: task.scheduledUntil) {
                             HStack(spacing: 2) {
-                                Image(systemName: "clock")
-                                    .font(.system(size: 9.5))
+                                KotoIcon(.clock, size: 10)
                                 Text(scheduledText)
                                     .font(.system(size: 10.5))
                             }
@@ -293,8 +284,7 @@ struct KotoIOSTaskTabView: View {
                 model.handOffTaskToMind(task)
             } label: {
                 VStack(spacing: 2) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 13, weight: .semibold))
+                    KotoIcon(.sparkles, size: KotoDesignTokens.Icon.Size.sm)
                     Text("追问")
                         .font(.system(size: 10, weight: .semibold))
                 }
@@ -315,9 +305,7 @@ struct KotoIOSTaskTabView: View {
 
     private var emptyStateView: some View {
         VStack(spacing: 8) {
-            Image(systemName: "checklist")
-                .font(.system(size: 28, weight: .regular))
-                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+            KotoIcon(.listChecks, size: KotoDesignTokens.Icon.Size.xl, color: KotoDesignTokens.Colors.textTertiary)
             Text("当前筛选下暂无 Task")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
@@ -368,11 +356,11 @@ struct KotoIOSTaskDetailSheet: View {
                                 Button {
                                     model.transitionTask(task, to: status)
                                 } label: {
-                                    HStack {
-                                        Text(KotoKanbanTaskStatusPresentation.label(for: status))
-                                        if status == task.status {
-                                            Image(systemName: "checkmark")
-                                        }
+                                    let statusLabel = KotoKanbanTaskStatusPresentation.label(for: status)
+                                    if status == task.status {
+                                        KotoIconLabel(statusLabel, icon: .check, size: KotoDesignTokens.Icon.Size.xs)
+                                    } else {
+                                        Text(statusLabel)
                                     }
                                 }
                             }
@@ -397,16 +385,17 @@ struct KotoIOSTaskDetailSheet: View {
                         dismiss()
                         model.handOffTaskToMind(task)
                     } label: {
-                        Label("携带 koto://kanban/\(task.taskId) 转入 Mind 追问", systemImage: "sparkles")
+                        KotoIconLabel("携带 koto://kanban/\(task.taskId) 转入 Mind 追问", icon: .sparkles, size: KotoDesignTokens.Icon.Size.sm)
                             .foregroundStyle(KotoDesignTokens.accentColor)
                     }
 
                     Button {
                         model.toggleTaskCompletion(task)
                     } label: {
-                        Label(
+                        KotoIconLabel(
                             isDone ? "恢复为个人待办" : "一键标记已完成",
-                            systemImage: isDone ? "arrow.uturn.backward.circle" : "checkmark.circle"
+                            icon: isDone ? .undo2 : .circleCheck,
+                            size: KotoDesignTokens.Icon.Size.sm
                         )
                     }
                     .disabled(!model.store.isHubConnected)
@@ -414,14 +403,14 @@ struct KotoIOSTaskDetailSheet: View {
                     Button {
                         model.editingTask = task
                     } label: {
-                        Label("编辑 Task", systemImage: "pencil")
+                        KotoIconLabel("编辑 Task", icon: .pencil, size: KotoDesignTokens.Icon.Size.sm)
                     }
                     .disabled(!model.store.isHubConnected)
 
                     Button(role: .destructive) {
                         model.pendingTaskDeletion = task
                     } label: {
-                        Label("删除 Task", systemImage: "trash")
+                        KotoIconLabel("删除 Task", icon: .trash, size: KotoDesignTokens.Icon.Size.sm)
                     }
                     .disabled(!model.store.isHubConnected)
                 }

@@ -58,10 +58,13 @@ struct KotoRuntimeRequestCardView: View {
 
     private var headerRow: some View {
         HStack(alignment: .top, spacing: KotoDesignTokens.Spacing.sm) {
-            Image(systemName: request.kind == .elicitation ? "questionmark.bubble.fill" : "shield.lefthalf.filled")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
-                .padding(.top, 1)
+            KotoIcon(
+                request.kind == .elicitation ? .messageCircleQuestion : .shieldHalf,
+                size: KotoDesignTokens.Icon.Size.sm,
+                variant: request.kind == .elicitation ? .fill : .outline
+            )
+            .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+            .padding(.top, 1)
             Text(request.title)
                 .font(KotoDesignTokens.Typography.rowTitle)
                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)

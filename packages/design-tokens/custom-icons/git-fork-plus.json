@@ -1,0 +1,164 @@
+{
+  "name": "git-fork-plus",
+  "zh": "新建派生",
+  "key": "square",
+  "category": "development",
+  "tags": [],
+  "fx": [
+    { "t": "draw", "on": ["stem", "fork"], "stagger": 200 },
+    { "t": "rotate", "on": ["plus"], "deg": 90, "o": [18, 6] }
+  ],
+  "w": {
+    "2": {
+      "o": [
+        { "d": "M12 15.75L12 15", "k": "line", "key": "stem", "part": "graph", "lit": true },
+        {
+          "d": "M6 8.25V12A3 3 0 0 0 9 15H15A3 3 0 0 0 18 12",
+          "k": "line",
+          "key": "fork",
+          "part": "graph",
+          "lit": true,
+          "clip": [["n1", "out"], ["n3", "out"]]
+        },
+        {
+          "d": "M3.75 6A2.25 2.25 0 1 1 8.25 6A2.25 2.25 0 1 1 3.75 6Z",
+          "k": "shell",
+          "key": "n1",
+          "part": "graph",
+          "tint": true
+        },
+        {
+          "d": "M9.75 18A2.25 2.25 0 1 1 14.25 18A2.25 2.25 0 1 1 9.75 18Z",
+          "k": "shell",
+          "key": "n3",
+          "part": "graph",
+          "tint": true
+        },
+        { "d": "M18 4L18 8M16 6L20 6", "k": "line", "key": "plus", "part": "#4" }
+      ],
+      "f": [
+        { "d": "M12 15.75L12 15", "k": "line", "key": "stem", "part": "graph" },
+        {
+          "d": "M6 8.25V12A3 3 0 0 0 9 15H15A3 3 0 0 0 18 12",
+          "k": "line",
+          "key": "fork",
+          "part": "graph"
+        },
+        {
+          "d": "M3.75 6A2.25 2.25 0 1 1 8.25 6A2.25 2.25 0 1 1 3.75 6Z",
+          "k": "shell",
+          "key": "n1",
+          "part": "graph"
+        },
+        {
+          "d": "M9.75 18A2.25 2.25 0 1 1 14.25 18A2.25 2.25 0 1 1 9.75 18Z",
+          "k": "shell",
+          "key": "n3",
+          "part": "graph"
+        },
+        { "d": "M18 4L18 8M16 6L20 6", "k": "line", "key": "plus", "part": "#4" }
+      ],
+      "x": [],
+      "a": []
+    },
+    "1.5": {
+      "o": [
+        { "d": "M12 15.5L12 15", "k": "line", "key": "stem", "part": "graph", "lit": true },
+        {
+          "d": "M6 8.5V12A3 3 0 0 0 9 15H15A3 3 0 0 0 18 12",
+          "k": "line",
+          "key": "fork",
+          "part": "graph",
+          "lit": true,
+          "clip": [["n1", "out"], ["n3", "out"]]
+        },
+        {
+          "d": "M3.5 6A2.5 2.5 0 1 1 8.5 6A2.5 2.5 0 1 1 3.5 6Z",
+          "k": "shell",
+          "key": "n1",
+          "part": "graph",
+          "tint": true
+        },
+        {
+          "d": "M9.5 18A2.5 2.5 0 1 1 14.5 18A2.5 2.5 0 1 1 9.5 18Z",
+          "k": "shell",
+          "key": "n3",
+          "part": "graph",
+          "tint": true
+        },
+        { "d": "M18 3.75L18 8.25M15.75 6L20.25 6", "k": "line", "key": "plus", "part": "#4" }
+      ],
+      "f": [
+        { "d": "M12 15.5L12 15", "k": "line", "key": "stem", "part": "graph" },
+        {
+          "d": "M6 8.5V12A3 3 0 0 0 9 15H15A3 3 0 0 0 18 12",
+          "k": "line",
+          "key": "fork",
+          "part": "graph"
+        },
+        {
+          "d": "M3.5 6A2.5 2.5 0 1 1 8.5 6A2.5 2.5 0 1 1 3.5 6Z",
+          "k": "shell",
+          "key": "n1",
+          "part": "graph"
+        },
+        {
+          "d": "M9.5 18A2.5 2.5 0 1 1 14.5 18A2.5 2.5 0 1 1 9.5 18Z",
+          "k": "shell",
+          "key": "n3",
+          "part": "graph"
+        },
+        { "d": "M18 3.75L18 8.25M15.75 6L20.25 6", "k": "line", "key": "plus", "part": "#4" }
+      ],
+      "x": [],
+      "a": []
+    },
+    "2.5": {
+      "o": [
+        { "d": "M12 16L12 15", "k": "line", "key": "stem", "part": "graph", "lit": true },
+        {
+          "d": "M6 8V12A3 3 0 0 0 9 15H15A3 3 0 0 0 18 12",
+          "k": "line",
+          "key": "fork",
+          "part": "graph",
+          "lit": true,
+          "clip": [["n1", "out"], ["n3", "out"]]
+        },
+        {
+          "d": "M4 6A2 2 0 1 1 8 6A2 2 0 1 1 4 6Z",
+          "k": "shell",
+          "key": "n1",
+          "part": "graph",
+          "tint": true
+        },
+        {
+          "d": "M10 18A2 2 0 1 1 14 18A2 2 0 1 1 10 18Z",
+          "k": "shell",
+          "key": "n3",
+          "part": "graph",
+          "tint": true
+        },
+        { "d": "M18 4.25L18 7.75M16.25 6L19.75 6", "k": "line", "key": "plus", "part": "#4" }
+      ],
+      "f": [
+        { "d": "M12 16L12 15", "k": "line", "key": "stem", "part": "graph" },
+        {
+          "d": "M6 8V12A3 3 0 0 0 9 15H15A3 3 0 0 0 18 12",
+          "k": "line",
+          "key": "fork",
+          "part": "graph"
+        },
+        { "d": "M4 6A2 2 0 1 1 8 6A2 2 0 1 1 4 6Z", "k": "shell", "key": "n1", "part": "graph" },
+        {
+          "d": "M10 18A2 2 0 1 1 14 18A2 2 0 1 1 10 18Z",
+          "k": "shell",
+          "key": "n3",
+          "part": "graph"
+        },
+        { "d": "M18 4.25L18 7.75M16.25 6L19.75 6", "k": "line", "key": "plus", "part": "#4" }
+      ],
+      "x": [],
+      "a": []
+    }
+  }
+}

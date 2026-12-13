@@ -507,7 +507,7 @@ private func makeTestSession(
 @Test func claudeHarnessDescriptorAndSidebarSearchSupportThreeTrackMatrix() {
     let claudeInfo = KotoHarnessDescriptor.descriptor(for: .claude)
     #expect(claudeInfo.displayName == "Claude")
-    #expect(claudeInfo.symbolName == "asterisk")
+    #expect(claudeInfo.icon == .asterisk)
 
     let project = makeTestProject(id: "p-claude", name: "Koto", rootPath: "/Users/me/Koto")
     let claudeSession = makeTestSession(
@@ -673,4 +673,32 @@ private func makeTestSession(
     #expect(visible.contextUsage?.summaryText == "50.0K / 200.0K (25%)")
     #expect(KotoMetricsByteFormatter.format(bytes: 8_589_934_592) == "8.0 GB")
     #expect(KotoMetricsByteFormatter.format(bytes: 536_870_912) == "512 MB")
+}
+
+@Test func kubaiLineIconsLoadAllCasesAndTokensLockStrokeWidth() {
+    #expect(KotoDesignTokens.Icon.strokeWidth == 2.0)
+    #expect(KotoDesignTokens.Icon.Size.xs == 12)
+    #expect(KotoDesignTokens.Icon.Size.sm == 14)
+    #expect(KotoDesignTokens.Icon.Size.base == 16)
+    #expect(KotoDesignTokens.Icon.Size.lg == 20)
+    #expect(KotoDesignTokens.Icon.Size.xl == 24)
+    #expect(KotoDesignTokens.Icon.Size.hero == 32)
+
+    #expect(!KotoIconName.allCases.isEmpty)
+    for iconName in KotoIconName.allCases {
+        #expect(KotoIconName.isLoaded(iconName), "Missing Kubai Line icon data for \(iconName.rawValue)")
+    }
+    #expect(KotoIconName.isLoaded(.sparklesOff))
+    #expect(KotoIconName.isLoaded(.gitForkPlus))
+}
+
+@MainActor
+@Test func kotoIconImageRendersTemplateImageOffscreen() {
+    #if canImport(AppKit)
+    let image = KotoIconImage.nsImage(.gitForkPlus, size: KotoDesignTokens.Icon.Size.base)
+    #expect(image.isTemplate)
+    #expect(image.size.width == 16)
+    #expect(image.size.height == 16)
+    #expect(!image.representations.isEmpty)
+    #endif
 }

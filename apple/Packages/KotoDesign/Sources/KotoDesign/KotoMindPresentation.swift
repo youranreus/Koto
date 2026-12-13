@@ -143,7 +143,7 @@ public struct KotoMindReferenceChipPresentation: Sendable, Equatable, Identifiab
     public let kind: KotoMindContextReferenceKind
     public let title: String
     public let subtitle: String?
-    public let symbolName: String
+    public let icon: KotoIconName
     public let target: KotoContextReferenceTarget?
     public let isUnavailable: Bool
 
@@ -152,7 +152,7 @@ public struct KotoMindReferenceChipPresentation: Sendable, Equatable, Identifiab
         kind: KotoMindContextReferenceKind,
         title: String,
         subtitle: String?,
-        symbolName: String,
+        icon: KotoIconName,
         target: KotoContextReferenceTarget?,
         isUnavailable: Bool
     ) {
@@ -161,7 +161,7 @@ public struct KotoMindReferenceChipPresentation: Sendable, Equatable, Identifiab
         self.kind = kind
         self.title = title
         self.subtitle = subtitle
-        self.symbolName = symbolName
+        self.icon = icon
         self.target = target
         self.isUnavailable = isUnavailable
     }
@@ -176,13 +176,13 @@ public enum KotoMindReferenceParser: Sendable {
         options: [.caseInsensitive]
     )
 
-    public static func symbolName(for kind: KotoMindContextReferenceKind) -> String {
+    public static func icon(for kind: KotoMindContextReferenceKind) -> KotoIconName {
         switch kind {
-        case .session: return "bubble.left.and.text.bubble.right"
-        case .kanban: return "checklist"
-        case .project: return "folder"
-        case .machine: return "desktopcomputer"
-        case .unknown: return "link"
+        case .session: return .messagesSquare
+        case .kanban: return .listChecks
+        case .project: return .folder
+        case .machine: return .desktop
+        case .unknown: return .link
         }
     }
 
@@ -297,7 +297,7 @@ public enum KotoMindReferenceParser: Sendable {
                     kind: .session,
                     title: title,
                     subtitle: sub.isEmpty ? nil : sub,
-                    symbolName: symbolName(for: .session),
+                    icon: icon(for: .session),
                     target: target,
                     isUnavailable: false
                 )
@@ -310,7 +310,7 @@ public enum KotoMindReferenceParser: Sendable {
                 kind: .session,
                 title: fallbackLabel ?? sessionId,
                 subtitle: sub.isEmpty ? nil : sub,
-                symbolName: symbolName(for: .session),
+                icon: icon(for: .session),
                 target: target,
                 isUnavailable: resolved?.resolved != true
             )
@@ -323,7 +323,7 @@ public enum KotoMindReferenceParser: Sendable {
                     kind: .kanban,
                     title: task.title,
                     subtitle: "Task · \(statusLabel)",
-                    symbolName: symbolName(for: .kanban),
+                    icon: icon(for: .kanban),
                     target: target,
                     isUnavailable: false
                 )
@@ -333,7 +333,7 @@ public enum KotoMindReferenceParser: Sendable {
                 kind: .kanban,
                 title: fallbackLabel ?? taskId,
                 subtitle: "Task",
-                symbolName: symbolName(for: .kanban),
+                icon: icon(for: .kanban),
                 target: target,
                 isUnavailable: resolved?.resolved != true
             )
@@ -346,7 +346,7 @@ public enum KotoMindReferenceParser: Sendable {
                     kind: .project,
                     title: project.name,
                     subtitle: machineName,
-                    symbolName: symbolName(for: .project),
+                    icon: icon(for: .project),
                     target: target,
                     isUnavailable: false
                 )
@@ -357,7 +357,7 @@ public enum KotoMindReferenceParser: Sendable {
                 kind: .project,
                 title: fallbackLabel ?? projectId,
                 subtitle: machineName,
-                symbolName: symbolName(for: .project),
+                icon: icon(for: .project),
                 target: target,
                 isUnavailable: resolved?.resolved != true
             )
@@ -370,7 +370,7 @@ public enum KotoMindReferenceParser: Sendable {
                     kind: .machine,
                     title: machine.name,
                     subtitle: "Machine · \(badge.label)",
-                    symbolName: symbolName(for: .machine),
+                    icon: icon(for: .machine),
                     target: target,
                     isUnavailable: false
                 )
@@ -380,7 +380,7 @@ public enum KotoMindReferenceParser: Sendable {
                 kind: .machine,
                 title: fallbackLabel ?? machineId,
                 subtitle: "Machine",
-                symbolName: symbolName(for: .machine),
+                icon: icon(for: .machine),
                 target: target,
                 isUnavailable: resolved?.resolved != true
             )
@@ -392,7 +392,7 @@ public enum KotoMindReferenceParser: Sendable {
                 kind: kind,
                 title: fallbackLabel ?? canonical,
                 subtitle: nil,
-                symbolName: symbolName(for: kind),
+                icon: icon(for: kind),
                 target: nil,
                 isUnavailable: true
             )
@@ -419,7 +419,7 @@ public struct KotoMindMentionCandidate: Sendable, Equatable, Identifiable {
     public let title: String
     public let subtitle: String
     public let statusLabel: String?
-    public let symbolName: String
+    public let icon: KotoIconName
     public let isOnline: Bool
 
     public init(
@@ -428,7 +428,7 @@ public struct KotoMindMentionCandidate: Sendable, Equatable, Identifiable {
         title: String,
         subtitle: String,
         statusLabel: String? = nil,
-        symbolName: String,
+        icon: KotoIconName,
         isOnline: Bool
     ) {
         self.id = uri
@@ -437,7 +437,7 @@ public struct KotoMindMentionCandidate: Sendable, Equatable, Identifiable {
         self.title = title
         self.subtitle = subtitle
         self.statusLabel = statusLabel
-        self.symbolName = symbolName
+        self.icon = icon
         self.isOnline = isOnline
     }
 }
@@ -609,7 +609,7 @@ public enum KotoMindMentionAutocompleteEngine: Sendable {
                         title: title,
                         subtitle: subtitleParts.joined(separator: " · "),
                         statusLabel: statusLabel,
-                        symbolName: KotoMindReferenceParser.symbolName(for: .session),
+                        icon: KotoMindReferenceParser.icon(for: .session),
                         isOnline: isOnline
                     ),
                     score: score,
@@ -637,7 +637,7 @@ public enum KotoMindMentionAutocompleteEngine: Sendable {
                         title: task.title,
                         subtitle: subtitle,
                         statusLabel: statusLabel,
-                        symbolName: KotoMindReferenceParser.symbolName(for: .kanban),
+                        icon: KotoMindReferenceParser.icon(for: .kanban),
                         isOnline: true
                     ),
                     score: score,
@@ -663,7 +663,7 @@ public enum KotoMindMentionAutocompleteEngine: Sendable {
                         title: project.name,
                         subtitle: subtitle,
                         statusLabel: isOnline ? nil : "离线",
-                        symbolName: KotoMindReferenceParser.symbolName(for: .project),
+                        icon: KotoMindReferenceParser.icon(for: .project),
                         isOnline: isOnline
                     ),
                     score: score,
@@ -688,7 +688,7 @@ public enum KotoMindMentionAutocompleteEngine: Sendable {
                         title: machine.name,
                         subtitle: subtitle,
                         statusLabel: badge.label,
-                        symbolName: KotoMindReferenceParser.symbolName(for: .machine),
+                        icon: KotoMindReferenceParser.icon(for: .machine),
                         isOnline: isOnline
                     ),
                     score: score,
@@ -1237,11 +1237,11 @@ public enum KotoMindDrawerTab: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    public var systemImage: String {
+    public var icon: KotoIconName {
         switch self {
-        case .overview: return "sparkles"
-        case .machines: return "desktopcomputer"
-        case .kanban: return "rectangle.3.group"
+        case .overview: return .sparkles
+        case .machines: return .desktop
+        case .kanban: return .layoutTemplate
         }
     }
 }

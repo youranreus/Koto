@@ -9,20 +9,20 @@ import UIKit
 
 /// Metadata describing a Harness icon & display label.
 public struct KotoHarnessDescriptor: Sendable, Equatable {
-    public let symbolName: String
+    public let icon: KotoIconName
     public let displayName: String
     public let tintHex: UInt32
     public let brandAssetName: String?
     public let usesTemplateRendering: Bool
 
     public init(
-        symbolName: String,
+        icon: KotoIconName,
         displayName: String,
         tintHex: UInt32,
         brandAssetName: String? = nil,
         usesTemplateRendering: Bool = false
     ) {
-        self.symbolName = symbolName
+        self.icon = icon
         self.displayName = displayName
         self.tintHex = tintHex
         self.brandAssetName = brandAssetName
@@ -33,7 +33,7 @@ public struct KotoHarnessDescriptor: Sendable, Equatable {
         switch harnessId {
         case .antigravity:
             return KotoHarnessDescriptor(
-                symbolName: "sparkles",
+                icon: .sparkles,
                 displayName: "Antigravity",
                 tintHex: 0x1680F3,
                 brandAssetName: "harness-antigravity",
@@ -41,7 +41,7 @@ public struct KotoHarnessDescriptor: Sendable, Equatable {
             )
         case .codex:
             return KotoHarnessDescriptor(
-                symbolName: "terminal",
+                icon: .terminal,
                 displayName: "Codex",
                 tintHex: 0x10A37F,
                 brandAssetName: "harness-codex",
@@ -49,7 +49,7 @@ public struct KotoHarnessDescriptor: Sendable, Equatable {
             )
         case .claude:
             return KotoHarnessDescriptor(
-                symbolName: "asterisk",
+                icon: .asterisk,
                 displayName: "Claude",
                 tintHex: 0xD97757,
                 brandAssetName: "harness-claude",
@@ -57,13 +57,13 @@ public struct KotoHarnessDescriptor: Sendable, Equatable {
             )
         case .acp:
             return KotoHarnessDescriptor(
-                symbolName: "cpu",
+                icon: .cpu,
                 displayName: "ACP",
                 tintHex: 0x6366F1
             )
         case .unknown(let raw):
             return KotoHarnessDescriptor(
-                symbolName: "bolt.horizontal",
+                icon: .zap,
                 displayName: raw,
                 tintHex: 0x6B7280
             )
@@ -125,8 +125,7 @@ public struct KotoHarnessBadge: View {
                     .frame(width: iconSize, height: iconSize)
             }
         } else {
-            Image(systemName: info.symbolName)
-                .font(.system(size: max(10, iconSize - 3), weight: .semibold))
+            KotoIcon(info.icon, size: max(10, iconSize - 2))
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                 .frame(width: iconSize, height: iconSize)
         }
@@ -276,19 +275,18 @@ public struct KotoSessionOriginBadge: View {
     public var body: some View {
         switch origin {
         case .mind:
-            label("Mind 派发", systemImage: "sparkles", color: KotoDesignTokens.accentColor)
+            label("Mind 派发", icon: .sparkles, color: KotoDesignTokens.accentColor)
         case .handoff:
-            label("Handoff", systemImage: nil, color: KotoDesignTokens.Colors.statusAttention)
+            label("Handoff", icon: nil, color: KotoDesignTokens.Colors.statusAttention)
         case .user, .unknown:
             EmptyView()
         }
     }
 
-    private func label(_ text: String, systemImage: String?, color: Color) -> some View {
+    private func label(_ text: String, icon: KotoIconName?, color: Color) -> some View {
         HStack(spacing: 3) {
-            if let systemImage {
-                Image(systemName: systemImage)
-                    .font(.system(size: 8.5, weight: .semibold))
+            if let icon {
+                KotoIcon(icon, size: 10)
             }
             Text(text)
                 .font(.system(size: 10, weight: .semibold))

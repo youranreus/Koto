@@ -69,8 +69,7 @@ struct KotoNewSessionSurfaceView: View {
             model.presentRegisterProjectPicker()
         } label: {
             HStack(spacing: 7) {
-                Image(systemName: "folder.badge.plus")
-                    .font(.system(size: 18, weight: .medium))
+                KotoIcon(.folderPlus, size: KotoDesignTokens.Icon.Size.lg)
                     .foregroundStyle(KotoDesignTokens.accentColor)
                 Text("新项目")
                     .font(.system(size: 23, weight: .semibold))
@@ -137,8 +136,7 @@ struct KotoNewSessionSurfaceView: View {
                         Capsule().fill(KotoDesignTokens.Colors.surfaceSubtle)
                     )
                 }
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 12, weight: .semibold))
+                KotoIcon(.chevronDown, size: KotoDesignTokens.Icon.Size.xs)
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
             }
             .padding(.horizontal, 10)
@@ -167,8 +165,7 @@ struct KotoNewSessionSurfaceView: View {
                                         Circle()
                                             .fill(group.isWritable ? KotoDesignTokens.Colors.statusOnline : KotoDesignTokens.Colors.statusOffline)
                                             .frame(width: 5.5, height: 5.5)
-                                        Image(systemName: group.isLocalMachine ? "laptopcomputer" : "server.rack")
-                                            .font(.system(size: 9.5, weight: .semibold))
+                                        KotoIcon(group.isLocalMachine ? .laptop : .serverRack, size: 11)
                                             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                                         Text(group.isLocalMachine ? "\(group.machineName)（本机）" : group.machineName)
                                             .font(.system(size: 10.5, weight: .semibold))
@@ -221,7 +218,7 @@ struct KotoNewSessionSurfaceView: View {
 
                 KotoProjectPickerActionRow(
                     title: "添加本地 Project…",
-                    systemImage: "plus",
+                    icon: .plus,
                     isDisabled: model.store.isLocalMachineReadOnly
                 ) {
                     isProjectPickerPresented = false
@@ -264,8 +261,7 @@ private struct KotoProjectPickerRow: View {
                 }
                 Spacer(minLength: 4)
                 if isSelected {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 11, weight: .semibold))
+                    KotoIcon(.check, size: KotoDesignTokens.Icon.Size.xs)
                         .foregroundStyle(KotoDesignTokens.accentColor)
                 }
             }
@@ -289,7 +285,7 @@ private struct KotoProjectPickerRow: View {
 
 private struct KotoProjectPickerActionRow: View {
     let title: String
-    let systemImage: String
+    let icon: KotoIconName
     let isDisabled: Bool
     let action: () -> Void
 
@@ -298,8 +294,7 @@ private struct KotoProjectPickerActionRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 7) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 11.5, weight: .semibold))
+                KotoIcon(icon, size: KotoDesignTokens.Icon.Size.xs)
                     .foregroundStyle(isDisabled ? KotoDesignTokens.Colors.textTertiary : KotoDesignTokens.accentColor)
                     .frame(width: 18)
                 Text(title)

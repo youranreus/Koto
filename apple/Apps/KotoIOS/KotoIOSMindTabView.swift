@@ -158,9 +158,7 @@ struct KotoIOSMindTabView: View {
             scrollFollowState.userDidTapScrollToBottom()
             scrollToBottomToken += 1
         } label: {
-            Image(systemName: "arrow.down")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+            KotoIcon(.arrowDown, size: KotoDesignTokens.Icon.Size.sm, color: KotoDesignTokens.Colors.textPrimary)
                 .frame(width: 36, height: 36)
         }
         .buttonStyle(.plain)
@@ -179,9 +177,7 @@ struct KotoIOSMindTabView: View {
                     RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
                         .fill(KotoDesignTokens.accentColor.opacity(0.12))
                         .frame(width: 40, height: 40)
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.accentColor)
+                    KotoIcon(.sparkles, size: 18, color: KotoDesignTokens.accentColor)
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Mind · 随身跨机大脑")
@@ -204,9 +200,7 @@ struct KotoIOSMindTabView: View {
     private var pinnedFocusStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                Image(systemName: "pin.fill")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(KotoDesignTokens.accentColor)
+                KotoIcon(.pin, size: 11, color: KotoDesignTokens.accentColor)
                 ForEach(model.activeMindPinnedFocus, id: \.uri) { pin in
                     let chip = resolveChip(uri: pin.uri, explicitLabel: pin.label)
                     HStack(spacing: 5) {
@@ -216,8 +210,7 @@ struct KotoIOSMindTabView: View {
                             }
                         } label: {
                             HStack(spacing: 4) {
-                                Image(systemName: chip.symbolName)
-                                    .font(.system(size: 10.5))
+                                KotoIcon(chip.icon, size: 11)
                                 Text(chip.title)
                                     .font(.system(size: 11.5, weight: .medium))
                                     .lineLimit(1)
@@ -230,9 +223,7 @@ struct KotoIOSMindTabView: View {
                             Button {
                                 model.unpinReferenceFromActiveMindSession(uri: pin.uri)
                             } label: {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                                KotoIcon(.x, size: 10, color: KotoDesignTokens.Colors.textTertiary)
                             }
                             .buttonStyle(.plain)
                         }
@@ -253,9 +244,7 @@ struct KotoIOSMindTabView: View {
     private func unknownTurnRecoveryCard(_ presentation: KotoMindUnknownTurnPresentation) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                KotoIcon(.triangleAlert, size: KotoDesignTokens.Icon.Size.sm, variant: .fill, color: KotoDesignTokens.Colors.statusAttention)
                 Text(presentation.title)
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
@@ -307,8 +296,7 @@ struct KotoIOSMindTabView: View {
 
     private func inlineErrorCard(_ message: String) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.circle.fill")
-                .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+            KotoIcon(.circleAlert, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.Colors.statusDanger)
             Text(message)
                 .font(KotoDesignTokens.Typography.caption)
                 .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
@@ -317,9 +305,7 @@ struct KotoIOSMindTabView: View {
             Button {
                 model.mindInlineErrorMessage = nil
             } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                KotoIcon(.x, size: 10, color: KotoDesignTokens.Colors.textTertiary)
             }
             .buttonStyle(.plain)
         }
@@ -488,8 +474,7 @@ struct KotoIOSMindTabView: View {
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: chip.symbolName)
-                            .font(.system(size: 10.5, weight: .medium))
+                        KotoIcon(chip.icon, size: 11)
                         Text(chip.title)
                             .font(.system(size: 11.5, weight: .medium))
                             .lineLimit(1)
@@ -565,16 +550,14 @@ struct KotoIOSMindFloatingComposer: View {
                                     tasksById: model.store.kanbanTasksById
                                 )
                                 HStack(spacing: 4) {
-                                    Image(systemName: chip.symbolName)
-                                        .font(.system(size: 10.5))
+                                    KotoIcon(chip.icon, size: 11)
                                     Text(chip.title)
                                         .font(.system(size: 11.5, weight: .medium))
                                         .lineLimit(1)
                                     Button {
                                         model.removeStagedReference(uri: ref.uri)
                                     } label: {
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 9, weight: .bold))
+                                        KotoIcon(.x, size: 10)
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -586,16 +569,14 @@ struct KotoIOSMindFloatingComposer: View {
 
                             ForEach(attachments, id: \.attachmentId) { attachment in
                                 HStack(spacing: 4) {
-                                    Image(systemName: attachment.kind == .image ? "photo" : "doc")
-                                        .font(.system(size: 10.5))
+                                    KotoIcon(attachment.kind == .image ? .image : .file, size: 11)
                                     Text(attachment.filename)
                                         .font(.system(size: 11.5, weight: .medium))
                                         .lineLimit(1)
                                     Button {
                                         model.removePendingAttachment(attachmentId: attachment.attachmentId)
                                     } label: {
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 9, weight: .bold))
+                                        KotoIcon(.x, size: 10)
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -614,23 +595,23 @@ struct KotoIOSMindFloatingComposer: View {
                         Button {
                             isPhotosPickerPresented = true
                         } label: {
-                            Label("从相册选择图片", systemImage: "photo")
+                            KotoIconLabel("从相册选择图片", icon: .image, size: KotoDesignTokens.Icon.Size.base)
                         }
                         Button {
                             isFileImporterPresented = true
                         } label: {
-                            Label("选择文件附件", systemImage: "doc")
+                            KotoIconLabel("选择文件附件", icon: .file, size: KotoDesignTokens.Icon.Size.base)
                         }
                     } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(
-                                gate.isReadOnly
-                                    ? KotoDesignTokens.Colors.textTertiary
-                                    : KotoDesignTokens.Colors.textPrimary
-                            )
-                            .frame(width: 32, height: 32)
-                            .contentShape(Circle())
+                        KotoIcon(
+                            .plus,
+                            size: KotoDesignTokens.Icon.Size.base,
+                            color: gate.isReadOnly
+                                ? KotoDesignTokens.Colors.textTertiary
+                                : KotoDesignTokens.Colors.textPrimary
+                        )
+                        .frame(width: 32, height: 32)
+                        .contentShape(Circle())
                     }
                     .disabled(gate.isReadOnly)
 
@@ -638,14 +619,14 @@ struct KotoIOSMindFloatingComposer: View {
                     Button {
                         model.isReferencePickerPresented = true
                     } label: {
-                        Image(systemName: "at")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(
-                                gate.isReadOnly
-                                    ? KotoDesignTokens.Colors.textTertiary
-                                    : KotoDesignTokens.Colors.textSecondary
-                            )
-                            .frame(width: 28, height: 32)
+                        KotoIcon(
+                            .atSign,
+                            size: KotoDesignTokens.Icon.Size.sm,
+                            color: gate.isReadOnly
+                                ? KotoDesignTokens.Colors.textTertiary
+                                : KotoDesignTokens.Colors.textSecondary
+                        )
+                        .frame(width: 28, height: 32)
                     }
                     .buttonStyle(.plain)
                     .disabled(gate.isReadOnly)
@@ -669,9 +650,7 @@ struct KotoIOSMindFloatingComposer: View {
                         Button {
                             model.interruptActiveMindSession()
                         } label: {
-                            Image(systemName: "stop.fill")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(.white)
+                            KotoIcon(.stop, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: .white)
                                 .frame(width: 32, height: 32)
                                 .background(Circle().fill(KotoDesignTokens.Colors.statusDanger))
                         }
@@ -681,9 +660,7 @@ struct KotoIOSMindFloatingComposer: View {
                         Button {
                             model.sendMindMessage()
                         } label: {
-                            Image(systemName: "arrow.up")
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundStyle(.white)
+                            KotoIcon(.arrowUp, size: KotoDesignTokens.Icon.Size.sm, color: .white)
                                 .frame(width: 32, height: 32)
                                 .background(
                                     Circle()
@@ -740,9 +717,7 @@ struct KotoIOSMindFloatingComposer: View {
                         model.stageReference(candidate, removeInlineTrigger: true)
                     } label: {
                         HStack(spacing: 5) {
-                            Image(systemName: candidate.symbolName)
-                                .font(.system(size: 11))
-                                .foregroundStyle(KotoDesignTokens.accentColor)
+                            KotoIcon(candidate.icon, size: 11, color: KotoDesignTokens.accentColor)
                             Text(candidate.title)
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
@@ -789,10 +764,11 @@ struct KotoIOSMindSessionSwitcherSheet: View {
                                 dismiss()
                             } label: {
                                 HStack(spacing: 10) {
-                                    Image(systemName: isSelected ? "sparkles" : "bubble.left")
-                                        .foregroundStyle(
-                                            isSelected ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textSecondary
-                                        )
+                                    KotoIcon(
+                                        isSelected ? .sparkles : .messageSquare,
+                                        size: KotoDesignTokens.Icon.Size.base,
+                                        color: isSelected ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textSecondary
+                                    )
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(session.title)
                                             .font(.system(size: 14, weight: isSelected ? .semibold : .medium))
@@ -803,9 +779,7 @@ struct KotoIOSMindSessionSwitcherSheet: View {
                                     }
                                     Spacer()
                                     if isSelected {
-                                        Image(systemName: "checkmark")
-                                            .font(.system(size: 12, weight: .semibold))
-                                            .foregroundStyle(KotoDesignTokens.accentColor)
+                                        KotoIcon(.check, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.accentColor)
                                     }
                                 }
                             }
@@ -813,14 +787,14 @@ struct KotoIOSMindSessionSwitcherSheet: View {
                                 Button(role: .destructive) {
                                     model.pendingMindSessionDeletion = session
                                 } label: {
-                                    Label("删除", systemImage: "trash")
+                                    KotoIconLabel("删除", icon: .trash, size: KotoDesignTokens.Icon.Size.base)
                                 }
                                 .disabled(!model.store.isHubConnected)
 
                                 Button {
                                     model.beginRenamingMindSession(session)
                                 } label: {
-                                    Label("重命名", systemImage: "pencil")
+                                    KotoIconLabel("重命名", icon: .pencil, size: KotoDesignTokens.Icon.Size.base)
                                 }
                                 .tint(KotoDesignTokens.accentColor)
                                 .disabled(!model.store.isHubConnected)
@@ -840,7 +814,7 @@ struct KotoIOSMindSessionSwitcherSheet: View {
                         model.createNewMindSession()
                         dismiss()
                     } label: {
-                        Label("新建", systemImage: "plus")
+                        KotoIconLabel("新建", icon: .plus, size: KotoDesignTokens.Icon.Size.base)
                     }
                     .disabled(!model.store.isHubConnected || model.isMutatingMindSession)
                 }
@@ -905,8 +879,7 @@ struct KotoIOSReferencePickerSheet: View {
                 } else {
                     ForEach(candidates) { candidate in
                         HStack(spacing: 10) {
-                            Image(systemName: candidate.symbolName)
-                                .foregroundStyle(KotoDesignTokens.accentColor)
+                            KotoIcon(candidate.icon, size: KotoDesignTokens.Icon.Size.sm, color: KotoDesignTokens.accentColor)
                                 .frame(width: 22)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(candidate.title)
@@ -930,7 +903,7 @@ struct KotoIOSReferencePickerSheet: View {
                                     model.pinReferenceToActiveMindSession(uri: candidate.uri, label: candidate.title)
                                     dismiss()
                                 } label: {
-                                    Image(systemName: "pin")
+                                    KotoIcon(.pin, size: KotoDesignTokens.Icon.Size.sm)
                                 }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)

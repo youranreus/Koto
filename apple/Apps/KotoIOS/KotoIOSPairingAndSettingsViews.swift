@@ -19,9 +19,7 @@ struct KotoIOSOnboardingView: View {
                             RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
                                 .fill(KotoDesignTokens.accentColor.opacity(0.14))
                                 .frame(width: 56, height: 56)
-                            Image(systemName: "sparkles")
-                                .font(.system(size: 26, weight: .semibold))
-                                .foregroundStyle(KotoDesignTokens.accentColor)
+                            KotoIcon(.sparkles, size: KotoDesignTokens.Icon.Size.hero, color: KotoDesignTokens.accentColor)
                         }
 
                         Text("欢迎使用 Koto")
@@ -37,9 +35,7 @@ struct KotoIOSOnboardingView: View {
                     KotoIOSPairingFormSection(model: model)
 
                     HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "lock.iphone")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(KotoDesignTokens.accentColor)
+                        KotoIcon(.twoFactor, size: KotoDesignTokens.Icon.Size.sm, color: KotoDesignTokens.accentColor)
                             .padding(.top, 2)
                         Text("本设备凭证将独立存入本地 Keychain 并严格关闭 iCloud 钥匙串同步，可随时在 Hub 侧单独吊销。")
                             .font(KotoDesignTokens.Typography.caption)
@@ -115,16 +111,22 @@ struct KotoIOSPairingFormSection: View {
                                 model.pairingErrorMessage = nil
                             }
                         } label: {
-                            Label("从剪贴板粘贴", systemImage: "doc.on.clipboard")
-                                .font(.system(size: 13, weight: .medium))
+                            HStack(spacing: 5) {
+                                KotoIcon(.clipboardPaste, size: KotoDesignTokens.Icon.Size.sm)
+                                Text("从剪贴板粘贴")
+                            }
+                            .font(.system(size: 13, weight: .medium))
                         }
                         .buttonStyle(.bordered)
 
                         Button {
                             model.isQRScannerPresented = true
                         } label: {
-                            Label("扫码配对", systemImage: "qrcode.viewfinder")
-                                .font(.system(size: 13, weight: .medium))
+                            HStack(spacing: 5) {
+                                KotoIcon(.scanQr, size: KotoDesignTokens.Icon.Size.sm)
+                                Text("扫码配对")
+                            }
+                            .font(.system(size: 13, weight: .medium))
                         }
                         .buttonStyle(.bordered)
                     }
@@ -166,8 +168,7 @@ struct KotoIOSPairingFormSection: View {
 
             if let error = model.pairingErrorMessage, !error.isEmpty {
                 HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                    KotoIcon(.triangleAlert, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.Colors.statusDanger)
                     Text(error)
                         .font(KotoDesignTokens.Typography.caption)
                         .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
@@ -273,7 +274,7 @@ struct KotoIOSSettingsSheet: View {
                         Button {
                             model.lifecycleController.triggerManualReconnect()
                         } label: {
-                            Label("立即重连并增量追平", systemImage: "arrow.triangle.2.circlepath")
+                            KotoIconLabel("立即重连并增量追平", icon: .sync, size: KotoDesignTokens.Icon.Size.sm)
                         }
                     }
                 }
@@ -313,13 +314,13 @@ struct KotoIOSSettingsSheet: View {
                             Button {
                                 model.requestPushNotificationPermission()
                             } label: {
-                                Label("申请远程通知权限", systemImage: "bell.badge")
+                                KotoIconLabel("申请远程通知权限", icon: .bellDot, size: KotoDesignTokens.Icon.Size.sm)
                             }
                         } else if model.apnsCoordinator.authorizationStatus == .denied {
                             Button {
                                 model.openSystemNotificationSettings()
                             } label: {
-                                Label("前往系统设置开启通知", systemImage: "gear")
+                                KotoIconLabel("前往系统设置开启通知", icon: .settings, size: KotoDesignTokens.Icon.Size.sm)
                             }
                         }
                     }
@@ -339,7 +340,7 @@ struct KotoIOSSettingsSheet: View {
                         Button(role: .destructive) {
                             model.isConfirmingUnpair = true
                         } label: {
-                            Label("解绑 Hub 并清除本地凭证与缓存", systemImage: "link.badge.plus")
+                            KotoIconLabel("解绑 Hub 并清除本地凭证与缓存", icon: .unlink, size: KotoDesignTokens.Icon.Size.sm)
                         }
                     }
                 } else {
@@ -426,9 +427,7 @@ struct KotoIOSPanicStopSheet: View {
                 Section {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.shield.fill")
-                                .font(.system(size: 20, weight: .semibold))
-                                .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                            KotoIcon(.shieldAlert, size: KotoDesignTokens.Icon.Size.lg, variant: .fill, color: KotoDesignTokens.Colors.statusDanger)
                             Text(model.store.isGlobalPanicActive ? "全局 Panic Stop 已激活" : "全局紧急熔断（Panic Stop）")
                                 .font(.headline)
                         }
@@ -542,7 +541,7 @@ struct KotoIOSQRCodeScannerSheet: View {
             Group {
                 if !hasCameraHardware {
                     cameraStatusPlaceholder(
-                        symbol: "camera.metering.unknown",
+                        icon: .cameraOff,
                         title: "当前设备无可用相机",
                         message: "在 iOS 模拟器或无相机环境中，请返回使用「从剪贴板粘贴」或「手动输入」完成 Hub 配对。",
                         actionTitle: nil,
@@ -564,7 +563,7 @@ struct KotoIOSQRCodeScannerSheet: View {
                                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                             } else {
                                 cameraStatusPlaceholder(
-                                    symbol: "camera.viewfinder",
+                                    icon: .scan,
                                     title: "需要相机权限以扫描二维码",
                                     message: "授权后仅用于识别自建 Hub 签发的 koto://enroll 配对二维码。",
                                     actionTitle: "允许使用相机",
@@ -579,7 +578,7 @@ struct KotoIOSQRCodeScannerSheet: View {
 
                     case .denied:
                         cameraStatusPlaceholder(
-                            symbol: "camera.fill",
+                            icon: .camera,
                             title: "未开启相机权限",
                             message: "请在系统「设置 → Koto → 相机」中开启权限后再扫码，或返回使用「从剪贴板粘贴」/「手动输入」完成配对。",
                             actionTitle: "前往系统设置开启权限",
@@ -588,7 +587,7 @@ struct KotoIOSQRCodeScannerSheet: View {
 
                     case .restricted:
                         cameraStatusPlaceholder(
-                            symbol: "lock.shield",
+                            icon: .shieldLock,
                             title: "相机访问受系统限制",
                             message: "当前设备受家长控制或设备管理策略限制，无法调用相机。请返回使用「从剪贴板粘贴」或「手动输入」完成配对。",
                             actionTitle: nil,
@@ -597,7 +596,7 @@ struct KotoIOSQRCodeScannerSheet: View {
 
                     @unknown default:
                         cameraStatusPlaceholder(
-                            symbol: "camera.metering.unknown",
+                            icon: .cameraOff,
                             title: "无法访问相机",
                             message: "请返回使用「从剪贴板粘贴」或「手动输入」完成 Hub 配对。",
                             actionTitle: nil,
@@ -639,16 +638,14 @@ struct KotoIOSQRCodeScannerSheet: View {
     }
 
     private func cameraStatusPlaceholder(
-        symbol: String,
+        icon: KotoIconName,
         title: String,
         message: String,
         actionTitle: String?,
         action: (() -> Void)?
     ) -> some View {
         VStack(spacing: 14) {
-            Image(systemName: symbol)
-                .font(.system(size: 36))
-                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+            KotoIcon(icon, size: KotoDesignTokens.Icon.Size.hero, color: KotoDesignTokens.Colors.textTertiary)
             Text(title)
                 .font(.headline)
                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)

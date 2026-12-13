@@ -17,8 +17,11 @@ struct KotoKanbanDrawerSectionView: View {
                 Button {
                     model.isCreatingKanbanTask = true
                 } label: {
-                    Label("新建 Task", systemImage: "plus")
-                        .font(.system(size: 11.5, weight: .semibold))
+                    HStack(spacing: 4) {
+                        KotoIcon(.plus, size: KotoDesignTokens.Icon.Size.xs)
+                        Text("新建 Task")
+                    }
+                    .font(.system(size: 11.5, weight: .semibold))
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(KotoDesignTokens.accentColor)
@@ -31,8 +34,11 @@ struct KotoKanbanDrawerSectionView: View {
                 Button {
                     model.expandKanbanFullscreen()
                 } label: {
-                    Label("展开全屏三栏看板", systemImage: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 11.5, weight: .medium))
+                    HStack(spacing: 4) {
+                        KotoIcon(.maximize, size: KotoDesignTokens.Icon.Size.xs)
+                        Text("展开全屏三栏看板")
+                    }
+                    .font(.system(size: 11.5, weight: .medium))
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -42,9 +48,7 @@ struct KotoKanbanDrawerSectionView: View {
             // Search + includeDone filter
             HStack(spacing: 6) {
                 HStack(spacing: 5) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    KotoIcon(.search, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.Colors.textTertiary)
                     TextField("筛选 Task…", text: $model.kanbanSearchQuery)
                         .textFieldStyle(.plain)
                         .font(.system(size: 11.5))
@@ -52,9 +56,7 @@ struct KotoKanbanDrawerSectionView: View {
                         Button {
                             model.kanbanSearchQuery = ""
                         } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 11))
-                                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                            KotoIcon(.circleX, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.Colors.textTertiary)
                         }
                         .buttonStyle(.plain)
                     }
@@ -142,9 +144,7 @@ struct KotoKanbanFullscreenBoardView: View {
             // Calm solid header bar
             HStack(spacing: 12) {
                 HStack(spacing: 8) {
-                    Image(systemName: "rectangle.3.group")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.accentColor)
+                    KotoIcon(.layoutTemplate, size: KotoDesignTokens.Icon.Size.base, color: KotoDesignTokens.accentColor)
                     Text("Mind Task 看板")
                         .font(KotoDesignTokens.Typography.pageTitle)
                         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
@@ -160,9 +160,7 @@ struct KotoKanbanFullscreenBoardView: View {
                 Spacer(minLength: 8)
 
                 HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 11))
-                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    KotoIcon(.search, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.Colors.textTertiary)
                     TextField("搜索 Task 标题、标签…", text: $model.kanbanSearchQuery)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12))
@@ -171,9 +169,7 @@ struct KotoKanbanFullscreenBoardView: View {
                         Button {
                             model.kanbanSearchQuery = ""
                         } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 11))
-                                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                            KotoIcon(.circleX, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.Colors.textTertiary)
                         }
                         .buttonStyle(.plain)
                     }
@@ -193,8 +189,7 @@ struct KotoKanbanFullscreenBoardView: View {
                 Button {
                     model.refreshKanbanBoard()
                 } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 12, weight: .medium))
+                    KotoIcon(.rotateCw, size: KotoDesignTokens.Icon.Size.xs)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -205,8 +200,11 @@ struct KotoKanbanFullscreenBoardView: View {
                 Button {
                     model.isCreatingKanbanTask = true
                 } label: {
-                    Label("新建 Task", systemImage: "plus")
-                        .font(.system(size: 12, weight: .semibold))
+                    HStack(spacing: 4) {
+                        KotoIcon(.plus, size: KotoDesignTokens.Icon.Size.xs)
+                        Text("新建 Task")
+                    }
+                    .font(.system(size: 12, weight: .semibold))
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(KotoDesignTokens.accentColor)
@@ -217,8 +215,11 @@ struct KotoKanbanFullscreenBoardView: View {
                 Button {
                     model.collapseKanbanFullscreen()
                 } label: {
-                    Label("收起至抽屉", systemImage: "arrow.down.right.and.arrow.up.left")
-                        .font(.system(size: 12, weight: .medium))
+                    HStack(spacing: 4) {
+                        KotoIcon(.minimize, size: KotoDesignTokens.Icon.Size.xs)
+                        Text("收起至抽屉")
+                    }
+                    .font(.system(size: 12, weight: .medium))
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -230,8 +231,7 @@ struct KotoKanbanFullscreenBoardView: View {
 
             if let errorMessage = model.kanbanErrorMessage {
                 HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                    KotoIcon(.triangleAlert, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.Colors.statusDanger)
                     Text(errorMessage)
                         .font(KotoDesignTokens.Typography.caption)
                         .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
@@ -365,13 +365,14 @@ private struct KotoKanbanTaskTile: View {
                     let targetStatus: KotoKanbanTaskStatus = task.status == .done ? .todo : .done
                     model.transitionKanbanTask(task.taskId, to: targetStatus)
                 } label: {
-                    Image(systemName: task.status == .done ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(
-                            task.status == .done
-                                ? KotoDesignTokens.Colors.statusOnline
-                                : KotoDesignTokens.Colors.textTertiary
-                        )
+                    KotoIcon(
+                        task.status == .done ? .circleCheck : .circle,
+                        size: KotoDesignTokens.Icon.Size.sm,
+                        variant: task.status == .done ? .fill : .outline,
+                        color: task.status == .done
+                            ? KotoDesignTokens.Colors.statusOnline
+                            : KotoDesignTokens.Colors.textTertiary
+                    )
                 }
                 .buttonStyle(.plain)
                 .disabled(!model.store.isHubConnected || isBusy)
@@ -426,8 +427,7 @@ private struct KotoKanbanTaskTile: View {
 
                 if let scheduledSummary = KotoKanbanTaskStatusPresentation.formatScheduledSummary(isoTimestamp: task.scheduledUntil) {
                     HStack(spacing: 3) {
-                        Image(systemName: "clock")
-                            .font(.system(size: 9))
+                        KotoIcon(.clock, size: 10)
                         Text(scheduledSummary)
                     }
                     .font(.system(size: 10, weight: .medium))
@@ -455,8 +455,7 @@ private struct KotoKanbanTaskTile: View {
             HStack(spacing: 6) {
                 if !task.comments.isEmpty {
                     HStack(spacing: 3) {
-                        Image(systemName: "text.bubble")
-                            .font(.system(size: 10))
+                        KotoIcon(.messageSquareText, size: 10)
                         Text("\(task.comments.count)")
                             .font(.system(size: 10.5))
                     }
@@ -465,8 +464,7 @@ private struct KotoKanbanTaskTile: View {
 
                 if !task.linkedMindSessionIds.isEmpty {
                     HStack(spacing: 3) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 9.5))
+                        KotoIcon(.sparkles, size: 10)
                         Text("\(task.linkedMindSessionIds.count)")
                             .font(.system(size: 10.5))
                     }
@@ -481,11 +479,11 @@ private struct KotoKanbanTaskTile: View {
                         Button {
                             model.transitionKanbanTask(task.taskId, to: targetStatus)
                         } label: {
-                            HStack {
-                                Text(KotoKanbanTaskStatusPresentation.label(for: targetStatus))
-                                if task.status == targetStatus {
-                                    Image(systemName: "checkmark")
-                                }
+                            let labelTitle = KotoKanbanTaskStatusPresentation.label(for: targetStatus)
+                            if task.status == targetStatus {
+                                KotoIconLabel(labelTitle, icon: .check, size: KotoDesignTokens.Icon.Size.xs)
+                            } else {
+                                Text(labelTitle)
                             }
                         }
                     }
@@ -495,14 +493,14 @@ private struct KotoKanbanTaskTile: View {
                     Button {
                         model.schedulingKanbanTaskId = task.taskId
                     } label: {
-                        Label("定时挂起…", systemImage: "clock.badge.checkmark")
+                        KotoIconLabel("定时挂起…", icon: .clockCheck, size: KotoDesignTokens.Icon.Size.xs)
                     }
 
                     if task.scheduledUntil != nil {
                         Button {
                             model.clearKanbanTaskSchedule(taskId: task.taskId)
                         } label: {
-                            Label("取消挂起", systemImage: "clock.arrow.circlepath")
+                            KotoIconLabel("取消挂起", icon: .history, size: KotoDesignTokens.Icon.Size.xs)
                         }
                     }
 
@@ -511,18 +509,16 @@ private struct KotoKanbanTaskTile: View {
                     Button {
                         model.editingKanbanTaskId = task.taskId
                     } label: {
-                        Label("编辑 / 评论…", systemImage: "pencil")
+                        KotoIconLabel("编辑 / 评论…", icon: .pencil, size: KotoDesignTokens.Icon.Size.xs)
                     }
 
                     Button(role: .destructive) {
                         model.pendingKanbanTaskDeletion = task
                     } label: {
-                        Label("删除 Task…", systemImage: "trash")
+                        KotoIconLabel("删除 Task…", icon: .trash, size: KotoDesignTokens.Icon.Size.xs)
                     }
                 } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                    KotoIcon(.moreHorizontal, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.Colors.textSecondary)
                         .frame(width: 22, height: 22)
                 }
                 .menuStyle(.borderlessButton)
@@ -536,8 +532,7 @@ private struct KotoKanbanTaskTile: View {
                     model.openMindSessionForKanbanTask(task)
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 10, weight: .semibold))
+                        KotoIcon(.sparkles, size: 10)
                         Text("转入 Mind 对话")
                             .font(.system(size: 11, weight: .medium))
                     }
@@ -711,9 +706,11 @@ private struct KotoKanbanTaskCreateSheet: View {
                             Button {
                                 status = s
                             } label: {
-                                HStack {
-                                    Text(KotoKanbanTaskStatusPresentation.label(for: s))
-                                    if status == s { Image(systemName: "checkmark") }
+                                let labelTitle = KotoKanbanTaskStatusPresentation.label(for: s)
+                                if status == s {
+                                    KotoIconLabel(labelTitle, icon: .check, size: KotoDesignTokens.Icon.Size.xs)
+                                } else {
+                                    Text(labelTitle)
                                 }
                             }
                         }
@@ -732,9 +729,11 @@ private struct KotoKanbanTaskCreateSheet: View {
                             Button {
                                 priority = p
                             } label: {
-                                HStack {
-                                    Text(KotoKanbanTaskStatusPresentation.priorityLabel(for: p))
-                                    if priority == p { Image(systemName: "checkmark") }
+                                let labelTitle = KotoKanbanTaskStatusPresentation.priorityLabel(for: p)
+                                if priority == p {
+                                    KotoIconLabel(labelTitle, icon: .check, size: KotoDesignTokens.Icon.Size.xs)
+                                } else {
+                                    Text(labelTitle)
                                 }
                             }
                         }
@@ -849,8 +848,11 @@ private struct KotoKanbanTaskDetailSheet: View {
                     model.openMindSessionForKanbanTask(current)
                     dismiss()
                 } label: {
-                    Label("转入 Mind 对话", systemImage: "sparkles")
-                        .font(.system(size: 12, weight: .semibold))
+                    HStack(spacing: 4) {
+                        KotoIcon(.sparkles, size: KotoDesignTokens.Icon.Size.xs)
+                        Text("转入 Mind 对话")
+                    }
+                    .font(.system(size: 12, weight: .semibold))
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(KotoDesignTokens.accentColor)
@@ -892,9 +894,11 @@ private struct KotoKanbanTaskDetailSheet: View {
                                     Button {
                                         status = s
                                     } label: {
-                                        HStack {
-                                            Text(KotoKanbanTaskStatusPresentation.label(for: s))
-                                            if status == s { Image(systemName: "checkmark") }
+                                        let labelTitle = KotoKanbanTaskStatusPresentation.label(for: s)
+                                        if status == s {
+                                            KotoIconLabel(labelTitle, icon: .check, size: KotoDesignTokens.Icon.Size.xs)
+                                        } else {
+                                            Text(labelTitle)
                                         }
                                     }
                                 }
@@ -913,9 +917,11 @@ private struct KotoKanbanTaskDetailSheet: View {
                                     Button {
                                         priority = p
                                     } label: {
-                                        HStack {
-                                            Text(KotoKanbanTaskStatusPresentation.priorityLabel(for: p))
-                                            if priority == p { Image(systemName: "checkmark") }
+                                        let labelTitle = KotoKanbanTaskStatusPresentation.priorityLabel(for: p)
+                                        if priority == p {
+                                            KotoIconLabel(labelTitle, icon: .check, size: KotoDesignTokens.Icon.Size.xs)
+                                        } else {
+                                            Text(labelTitle)
                                         }
                                     }
                                 }
@@ -936,10 +942,10 @@ private struct KotoKanbanTaskDetailSheet: View {
                                     onRequestSchedule(current.taskId)
                                     dismiss()
                                 } label: {
-                                    Label(
-                                        KotoKanbanTaskStatusPresentation.formatScheduledSummary(isoTimestamp: current.scheduledUntil) ?? "设置定时",
-                                        systemImage: "clock"
-                                    )
+                                    HStack(spacing: 4) {
+                                        KotoIcon(.clock, size: KotoDesignTokens.Icon.Size.xs)
+                                        Text(KotoKanbanTaskStatusPresentation.formatScheduledSummary(isoTimestamp: current.scheduledUntil) ?? "设置定时")
+                                    }
                                     .font(.system(size: 11.5))
                                 }
                                 .buttonStyle(.bordered)
@@ -1033,7 +1039,10 @@ private struct KotoKanbanTaskDetailSheet: View {
                     onRequestDelete(current)
                     dismiss()
                 } label: {
-                    Label("删除", systemImage: "trash")
+                    HStack(spacing: 4) {
+                        KotoIcon(.trash, size: KotoDesignTokens.Icon.Size.xs)
+                        Text("删除")
+                    }
                 }
                 .disabled(!model.store.isHubConnected || isBusy)
 

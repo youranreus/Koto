@@ -174,8 +174,7 @@ struct KotoIOSSessionSettingsSheet: View {
                             model.handBackCodingSessionToMind(session)
                         } label: {
                             HStack(spacing: 10) {
-                                Image(systemName: "sparkles")
-                                    .foregroundStyle(KotoDesignTokens.accentColor)
+                                KotoIcon(.sparkles, size: KotoDesignTokens.Icon.Size.base, color: KotoDesignTokens.accentColor)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("交回 Mind 接管")
                                         .font(.system(size: 14.5, weight: .semibold))
@@ -195,8 +194,7 @@ struct KotoIOSSessionSettingsSheet: View {
                             model.openHandoffSheet()
                         } label: {
                             HStack(spacing: 10) {
-                                Image(systemName: "arrow.triangle.swap")
-                                    .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                                KotoIcon(.arrowLeftRight, size: KotoDesignTokens.Icon.Size.base, color: KotoDesignTokens.Colors.statusAttention)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("发起 Handoff")
                                         .font(.system(size: 14.5, weight: .semibold))
@@ -218,8 +216,7 @@ struct KotoIOSSessionSettingsSheet: View {
                     Button {
                         dismiss()
                     } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 14, weight: .semibold))
+                        KotoIcon(.x, size: KotoDesignTokens.Icon.Size.sm)
                     }
                     .accessibilityLabel("取消")
                 }
@@ -232,8 +229,7 @@ struct KotoIOSSessionSettingsSheet: View {
                             ProgressView()
                                 .controlSize(.small)
                         } else {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 14, weight: .bold))
+                            KotoIcon(.check, size: KotoDesignTokens.Icon.Size.sm)
                         }
                     }
                     .disabled(isReadOnly || model.isUpdatingSessionSettings || session == nil)
@@ -388,9 +384,7 @@ struct KotoIOSHandoffSheet: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 ForEach(preview.warnings, id: \.self) { warning in
                                     HStack(alignment: .top, spacing: 6) {
-                                        Image(systemName: "exclamationmark.triangle.fill")
-                                            .font(.system(size: 11))
-                                            .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                                        KotoIcon(.triangleAlert, size: 11, variant: .fill, color: KotoDesignTokens.Colors.statusAttention)
                                             .padding(.top, 2)
                                         Text(warning)
                                             .font(.system(size: 12))
@@ -465,8 +459,7 @@ struct KotoIOSHandoffSheet: View {
                     Button {
                         dismiss()
                     } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 14, weight: .semibold))
+                        KotoIcon(.x, size: KotoDesignTokens.Icon.Size.sm)
                     }
                 }
 

@@ -84,11 +84,11 @@ public enum KotoExternalEditorId: String, CaseIterable, Identifiable, Sendable, 
         }
     }
 
-    public var systemImage: String {
+    public var icon: KotoIconName {
         switch self {
-        case .cursor, .vscode, .zed: return "chevron.left.forwardslash.chevron.right"
-        case .xcode: return "hammer"
-        case .finder: return "folder"
+        case .cursor, .vscode, .zed: return .code
+        case .xcode: return .hammer
+        case .finder: return .folder
         }
     }
 
@@ -144,8 +144,7 @@ public struct KotoExternalEditorIcon: View {
                 .aspectRatio(contentMode: .fit)
                 .frame(width: size, height: size)
         } else {
-            Image(systemName: editor.systemImage)
-                .font(.system(size: max(10, size - 2), weight: .medium))
+            KotoIcon(editor.icon, size: max(10, size - 1))
                 .frame(width: size, height: size, alignment: .center)
         }
     }

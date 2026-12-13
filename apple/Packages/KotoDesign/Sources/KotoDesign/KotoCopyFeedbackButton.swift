@@ -78,8 +78,11 @@ public struct KotoCopyFeedbackButton: View {
             triggerCopiedFeedback()
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 10.5, weight: isCopied ? .semibold : .medium))
+                KotoIcon(
+                    isCopied ? .check : .copy,
+                    trigger: isCopied,
+                    size: KotoDesignTokens.Icon.Size.xs
+                )
                 if isCopied {
                     Text(copiedLabel)
                         .font(.system(size: 11, weight: .medium))

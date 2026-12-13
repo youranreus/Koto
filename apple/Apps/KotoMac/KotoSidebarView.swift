@@ -93,8 +93,7 @@ struct KotoSidebarView: View {
                 HStack(spacing: 6) {
                     if model.store.isGlobalPanicActive {
                         HStack(spacing: 4) {
-                            Image(systemName: "exclamationmark.octagon.fill")
-                                .font(.system(size: 9.5, weight: .semibold))
+                            KotoIcon(.octagonAlert, size: 11, variant: .fill)
                             Text("熔断锁定")
                                 .font(.system(size: 10.5, weight: .semibold))
                         }
@@ -109,8 +108,7 @@ struct KotoSidebarView: View {
 
                     if let reviewHint = anchor.reviewHintText {
                         HStack(spacing: 4) {
-                            Image(systemName: "checklist")
-                                .font(.system(size: 9.5, weight: .semibold))
+                            KotoIcon(.listChecks, size: 11)
                             Text(reviewHint)
                                 .font(.system(size: 10.5, weight: .semibold))
                         }
@@ -182,8 +180,7 @@ struct KotoSidebarView: View {
                         ? KotoDesignTokens.accentColor
                         : KotoDesignTokens.accentColor.opacity(0.14)
                 )
-            Image(systemName: "sparkles")
-                .font(.system(size: 15, weight: .semibold))
+            KotoIcon(.sparkles, size: KotoDesignTokens.Icon.Size.base)
                 .foregroundStyle(isSelected ? .white : KotoDesignTokens.accentColor)
         }
         .frame(width: 34, height: 34)
@@ -194,8 +191,7 @@ struct KotoSidebarView: View {
     private var searchAndNewSessionRow: some View {
         HStack(spacing: 6) {
             HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11.5, weight: .medium))
+                KotoIcon(.search, size: KotoDesignTokens.Icon.Size.xs)
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
 
                 TextField(
@@ -210,8 +206,7 @@ struct KotoSidebarView: View {
                     Button {
                         model.searchQuery = ""
                     } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 11.5))
+                        KotoIcon(.circleX, size: KotoDesignTokens.Icon.Size.xs, variant: .fill)
                             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                     }
                     .buttonStyle(.plain)
@@ -230,7 +225,7 @@ struct KotoSidebarView: View {
             )
 
             KotoSidebarIconButton(
-                systemImage: "square.and.pencil",
+                icon: .squarePen,
                 isActive: !model.isMindViewActive && model.isComposingNewSession,
                 helpText: "新建对话"
             ) {
@@ -410,8 +405,7 @@ struct KotoSidebarView: View {
                     Text("\(sessions.count)")
                         .font(.system(size: 11.5))
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 9.5, weight: .semibold))
+                    KotoIcon(isExpanded ? .chevronDown : .chevronRight, size: 11)
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                 }
                 .padding(.horizontal, 14)
@@ -443,7 +437,7 @@ struct KotoSidebarView: View {
 
         return HStack(spacing: 4) {
             KotoSidebarIconButton(
-                systemImage: "folder.badge.plus",
+                icon: .folderPlus,
                 isDisabled: model.store.isLocalMachineReadOnly,
                 helpText: model.store.isLocalMachineReadOnly
                     ? "本机 Machine 离线，暂不可添加本地 Project"
@@ -467,14 +461,14 @@ struct KotoSidebarView: View {
             Spacer(minLength: 0)
 
             KotoSidebarIconButton(
-                systemImage: "arrow.clockwise",
+                icon: .rotateCw,
                 helpText: model.isMultiMachineActive ? "刷新本机与 Hub 多机状态" : "刷新本机 Machine 状态与会话列表"
             ) {
                 model.refreshWorkbench()
             }
 
             KotoSidebarIconButton(
-                systemImage: "gearshape",
+                icon: .settings,
                 isActive: model.isSettingsPresented,
                 helpText: "设置（⌘,）"
             ) {
@@ -491,7 +485,7 @@ struct KotoSidebarView: View {
 // MARK: - Sidebar Icon Button
 
 private struct KotoSidebarIconButton: View {
-    let systemImage: String
+    let icon: KotoIconName
     var isActive: Bool = false
     var isDisabled: Bool = false
     let helpText: String
@@ -501,8 +495,7 @@ private struct KotoSidebarIconButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 13, weight: .medium))
+            KotoIcon(icon, size: KotoDesignTokens.Icon.Size.sm)
                 .foregroundStyle(foregroundColor)
                 .frame(width: 28, height: 28)
                 .background(
@@ -653,8 +646,7 @@ private struct KotoSidebarSessionRow: View {
                                 Circle()
                                     .fill(badge.tint)
                                     .frame(width: 5.5, height: 5.5)
-                                Image(systemName: "server.rack")
-                                    .font(.system(size: 8.5, weight: .semibold))
+                                KotoIcon(.serverRack, size: 10)
                                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                                 Text(machineName)
                                     .font(.system(size: 10.5, weight: .medium))
@@ -747,14 +739,14 @@ private struct KotoSidebarSessionRow: View {
                 Button {
                     onReopen()
                 } label: {
-                    Label("重新打开", systemImage: "arrow.uturn.backward.circle")
+                    KotoIconLabel("重新打开", icon: .undo2)
                 }
                 .disabled(isReadOnly || isLifecycleBusy)
             } else {
                 Button {
                     onSettle()
                 } label: {
-                    Label("设为完成", systemImage: "checkmark.circle")
+                    KotoIconLabel("设为完成", icon: .circleCheck)
                 }
                 .disabled(!canSettle || isLifecycleBusy)
             }
@@ -762,16 +754,16 @@ private struct KotoSidebarSessionRow: View {
             Button {
                 onBeginRename()
             } label: {
-                Label("重命名", systemImage: "pencil")
+                KotoIconLabel("重命名", icon: .pencil)
             }
             .disabled(isReadOnly)
 
             Button {
                 onHandoff()
             } label: {
-                Label(
+                KotoIconLabel(
                     isMultiMachine ? "Handoff（跨机 / 跨 Harness）…" : "跨 Harness Handoff…",
-                    systemImage: "arrow.triangle.swap"
+                    icon: .arrowLeftRight
                 )
             }
             .disabled(!canHandoff)
@@ -780,7 +772,7 @@ private struct KotoSidebarSessionRow: View {
                 Button {
                     onJumpToSourceMind()
                 } label: {
-                    Label("跳回源 Mind Session", systemImage: "sparkles")
+                    KotoIconLabel("跳回源 Mind Session", icon: .sparkles)
                 }
             }
 
@@ -789,14 +781,14 @@ private struct KotoSidebarSessionRow: View {
             Button {
                 onCopyPath()
             } label: {
-                Label("复制工作路径", systemImage: "doc.on.doc")
+                KotoIconLabel("复制工作路径", icon: .copy)
             }
 
             if let branch = session.branch, !branch.isEmpty {
                 Button {
                     onCopyBranch(branch)
                 } label: {
-                    Label("复制分支名（\(branch)）", systemImage: "arrow.triangle.branch")
+                    KotoIconLabel("复制分支名（\(branch)）", icon: .gitBranch)
                 }
             }
 
@@ -805,7 +797,7 @@ private struct KotoSidebarSessionRow: View {
             Button(role: .destructive) {
                 onDelete()
             } label: {
-                Label("永久删除…", systemImage: "trash")
+                KotoIconLabel("永久删除…", icon: .trash)
             }
             .disabled(isReadOnly)
         }
@@ -813,7 +805,7 @@ private struct KotoSidebarSessionRow: View {
 
     private var quickLifecycleButton: some View {
         let isActionEnabled = isSettled ? (!isReadOnly && !isLifecycleBusy) : (canSettle && !isLifecycleBusy)
-        let symbolName = isSettled ? "arrow.uturn.backward.circle" : "checkmark.circle"
+        let icon: KotoIconName = isSettled ? .undo2 : .circleCheck
         let helpText: String
         if isSettled {
             helpText = "重新打开会话"
@@ -830,8 +822,7 @@ private struct KotoSidebarSessionRow: View {
                 onSettle()
             }
         } label: {
-            Image(systemName: symbolName)
-                .font(.system(size: 12.5, weight: .medium))
+            KotoIcon(icon, size: KotoDesignTokens.Icon.Size.sm)
                 .foregroundStyle(
                     !isActionEnabled
                         ? KotoDesignTokens.Colors.textTertiary.opacity(0.45)

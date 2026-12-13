@@ -79,10 +79,13 @@ struct KotoIOSDispatchProposalCardView: View {
         VStack(alignment: .leading, spacing: 10) {
             // Header
             HStack(alignment: .top, spacing: 8) {
-                Image(systemName: KotoDispatchProposalPresentation.actionSymbol(for: proposal.action))
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(statusInfo.tint)
-                    .padding(.top, 2)
+                KotoIcon(
+                    KotoDispatchProposalPresentation.actionIcon(for: proposal.action),
+                    size: KotoDesignTokens.Icon.Size.sm,
+                    variant: KotoDispatchProposalPresentation.actionIconVariant(for: proposal.action),
+                    color: statusInfo.tint
+                )
+                .padding(.top, 2)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(KotoDispatchProposalPresentation.actionLabel(for: proposal.action))
@@ -193,9 +196,11 @@ struct KotoIOSDispatchProposalCardView: View {
             }
 
             HStack(spacing: 5) {
-                Image(systemName: proposal.workspace.target == .main ? "folder" : "arrow.triangle.branch")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                KotoIcon(
+                    proposal.workspace.target == .main ? .folder : .gitBranch,
+                    size: 11,
+                    color: KotoDesignTokens.Colors.textTertiary
+                )
                 Text(KotoDispatchProposalPresentation.workspaceSummary(for: proposal.workspace, worktreePath: worktreePath))
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
@@ -251,8 +256,7 @@ struct KotoIOSDispatchProposalCardView: View {
                                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                             Spacer(minLength: 4)
                             HStack(spacing: 3) {
-                                Image(systemName: "lock.fill")
-                                    .font(.system(size: 9))
+                                KotoIcon(.lock, size: 10, variant: .fill)
                                 Text("Mind 上限：\(KotoStrategyPolicy.displayName(for: proposal.mindMaxRuntimeMode))")
                                     .font(.system(size: 10.5, weight: .medium))
                             }
@@ -265,22 +269,20 @@ struct KotoIOSDispatchProposalCardView: View {
                                     Button {
                                         selectedRuntimeMode = mode
                                     } label: {
-                                        HStack {
-                                            Text(KotoStrategyPolicy.displayName(for: mode))
-                                            if mode == selectedRuntimeMode {
-                                                Image(systemName: "checkmark")
-                                            }
+                                        let modeLabel = KotoStrategyPolicy.displayName(for: mode)
+                                        if mode == selectedRuntimeMode {
+                                            KotoIconLabel(modeLabel, icon: .check, size: KotoDesignTokens.Icon.Size.xs)
+                                        } else {
+                                            Text(modeLabel)
                                         }
                                     }
                                 }
                             } label: {
                                 HStack(spacing: 4) {
-                                    Image(systemName: "shield")
-                                        .font(.system(size: 11))
+                                    KotoIcon(.shield, size: 11)
                                     Text(KotoStrategyPolicy.displayName(for: selectedRuntimeMode))
                                         .font(.system(size: 11.5, weight: .medium))
-                                    Image(systemName: "chevron.up.chevron.down")
-                                        .font(.system(size: 9))
+                                    KotoIcon(.chevronsUpDown, size: 10)
                                 }
                                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                                 .padding(.horizontal, 9)
@@ -297,22 +299,20 @@ struct KotoIOSDispatchProposalCardView: View {
                                     Button {
                                         selectedInteractionMode = mode
                                     } label: {
-                                        HStack {
-                                            Text(KotoStrategyPolicy.displayName(for: mode))
-                                            if mode == selectedInteractionMode {
-                                                Image(systemName: "checkmark")
-                                            }
+                                        let modeLabel = KotoStrategyPolicy.displayName(for: mode)
+                                        if mode == selectedInteractionMode {
+                                            KotoIconLabel(modeLabel, icon: .check, size: KotoDesignTokens.Icon.Size.xs)
+                                        } else {
+                                            Text(modeLabel)
                                         }
                                     }
                                 }
                             } label: {
                                 HStack(spacing: 4) {
-                                    Image(systemName: "slider.horizontal.3")
-                                        .font(.system(size: 11))
+                                    KotoIcon(.sliders, size: 11)
                                     Text(KotoStrategyPolicy.displayName(for: selectedInteractionMode))
                                         .font(.system(size: 11.5, weight: .medium))
-                                    Image(systemName: "chevron.up.chevron.down")
-                                        .font(.system(size: 9))
+                                    KotoIcon(.chevronsUpDown, size: 10)
                                 }
                                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                                 .padding(.horizontal, 9)
@@ -402,8 +402,11 @@ struct KotoIOSDispatchProposalCardView: View {
                     Button {
                         onJumpToSession()
                     } label: {
-                        Label("查看关联 Coding Session", systemImage: "arrow.up.right.square")
-                            .font(.system(size: 12.5, weight: .semibold))
+                        HStack(spacing: 5) {
+                            KotoIcon(.squareArrowUpRight, size: KotoDesignTokens.Icon.Size.xs)
+                            Text("查看关联 Coding Session")
+                        }
+                        .font(.system(size: 12.5, weight: .semibold))
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)

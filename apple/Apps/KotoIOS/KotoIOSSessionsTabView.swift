@@ -151,9 +151,11 @@ struct KotoIOSSessionsTabView: View {
                         Text("\(section.group.title) (\(section.rows.count))")
                             .font(KotoDesignTokens.Typography.sectionLabel)
                             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                        KotoIcon(
+                            isExpanded ? .chevronDown : .chevronRight,
+                            size: 10,
+                            color: KotoDesignTokens.Colors.textTertiary
+                        )
                         Spacer()
                     }
                     .contentShape(Rectangle())
@@ -239,9 +241,7 @@ struct KotoIOSSessionsTabView: View {
             if let liveSummary = row.liveSummary, !liveSummary.isEmpty {
                 HStack(spacing: 5) {
                     if session.status == .running {
-                        Image(systemName: "waveform")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(KotoDesignTokens.accentColor)
+                        KotoIcon(.audioLines, size: 11, color: KotoDesignTokens.accentColor)
                     }
                     Text(liveSummary)
                         .font(.system(size: 12.5))
@@ -305,9 +305,7 @@ struct KotoIOSSessionsTabView: View {
                     } label: {
                         HStack(spacing: 2) {
                             KotoSessionOriginBadge(origin: .mind)
-                            Image(systemName: "arrow.up.right")
-                                .font(.system(size: 8.5, weight: .bold))
-                                .foregroundStyle(KotoDesignTokens.accentColor)
+                            KotoIcon(.arrowUpRight, size: 10, color: KotoDesignTokens.accentColor)
                         }
                     }
                     .buttonStyle(.plain)
@@ -330,9 +328,7 @@ struct KotoIOSSessionsTabView: View {
 
     private func emptyStateCard(totalCount: Int) -> some View {
         VStack(spacing: 8) {
-            Image(systemName: "laptopcomputer.and.iphone")
-                .font(.system(size: 28))
-                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+            KotoIcon(.monitorSmartphone, size: KotoDesignTokens.Icon.Size.xl, color: KotoDesignTokens.Colors.textTertiary)
             Text(totalCount == 0 ? "暂无跨机 Coding Session" : "当前筛选条件下暂无会话")
                 .font(.system(size: 14.5, weight: .semibold))
                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)

@@ -70,10 +70,13 @@ public struct KotoThinkingDisclosure: View {
                 }
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: isStreaming ? "sparkles" : "brain")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(isStreaming ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textTertiary)
-                        .frame(width: 14, height: 14)
+                    KotoIcon(
+                        isStreaming ? .sparkles : .brain,
+                        size: 12,
+                        motion: isStreaming ? .controlled(true) : .none
+                    )
+                    .foregroundStyle(isStreaming ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textTertiary)
+                    .frame(width: 14, height: 14)
 
                     Text(isStreaming ? "正在思考…" : "思考过程")
                         .font(KotoDesignTokens.Typography.caption)
@@ -90,8 +93,7 @@ public struct KotoThinkingDisclosure: View {
 
                     Spacer(minLength: 4)
 
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 9.5, weight: .semibold))
+                    KotoIcon(isExpanded ? .chevronDown : .chevronRight, size: 10)
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                         .opacity(isHovered || isExpanded ? 1.0 : 0.65)
                 }
@@ -138,13 +140,21 @@ public struct KotoThinkingDisclosure: View {
 /// Unified presentation descriptor for `KotoToolCallStatus` (icon, spinning state, label, tint color).
 public struct KotoToolCallStatusPresentation: Sendable, Equatable {
     public let label: String
-    public let symbolName: String
+    public let icon: KotoIconName
+    public let iconVariant: KubaiLineVariant
     public let isSpinning: Bool
     public let color: Color
 
-    public init(label: String, symbolName: String, isSpinning: Bool = false, color: Color) {
+    public init(
+        label: String,
+        icon: KotoIconName,
+        iconVariant: KubaiLineVariant = .outline,
+        isSpinning: Bool = false,
+        color: Color
+    ) {
         self.label = label
-        self.symbolName = symbolName
+        self.icon = icon
+        self.iconVariant = iconVariant
         self.isSpinning = isSpinning
         self.color = color
     }
@@ -154,38 +164,41 @@ public struct KotoToolCallStatusPresentation: Sendable, Equatable {
         case .pending:
             return KotoToolCallStatusPresentation(
                 label: "等待中",
-                symbolName: "clock",
+                icon: .clock,
                 color: KotoDesignTokens.Colors.textTertiary
             )
         case .inProgress:
             return KotoToolCallStatusPresentation(
                 label: "执行中",
-                symbolName: "arrow.triangle.2.circlepath",
+                icon: .sync,
                 isSpinning: true,
                 color: KotoDesignTokens.Colors.statusRunning
             )
         case .completed:
             return KotoToolCallStatusPresentation(
                 label: "已完成",
-                symbolName: "checkmark.circle.fill",
+                icon: .circleCheck,
+                iconVariant: .fill,
                 color: KotoDesignTokens.Colors.statusOnline
             )
         case .failed:
             return KotoToolCallStatusPresentation(
                 label: "失败",
-                symbolName: "xmark.circle.fill",
+                icon: .circleX,
+                iconVariant: .fill,
                 color: KotoDesignTokens.Colors.statusDanger
             )
         case .cancelled:
             return KotoToolCallStatusPresentation(
                 label: "已取消",
-                symbolName: "minus.circle.fill",
+                icon: .circleMinus,
+                iconVariant: .fill,
                 color: KotoDesignTokens.Colors.statusAttention
             )
         case .unknown(let raw):
             return KotoToolCallStatusPresentation(
                 label: raw,
-                symbolName: "wrench",
+                icon: .wrench,
                 color: KotoDesignTokens.Colors.textTertiary
             )
         }
@@ -233,8 +246,7 @@ public struct KotoToolCallGroupDisclosure: View {
 
                     Spacer(minLength: 4)
 
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 9.5, weight: .semibold))
+                    KotoIcon(isExpanded ? .chevronDown : .chevronRight, size: 10)
                         .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                         .opacity(isHovered || isExpanded ? 1.0 : 0.65)
                 }
@@ -277,8 +289,7 @@ public struct KotoToolCallGroupDisclosure: View {
             ProgressView()
                 .controlSize(.mini)
         } else {
-            Image(systemName: presentation.symbolName)
-                .font(.system(size: 11.5, weight: .semibold))
+            KotoIcon(presentation.icon, size: 12, variant: presentation.iconVariant)
                 .foregroundStyle(presentation.color)
         }
     }
@@ -387,10 +398,12 @@ public struct KotoToolCallDisclosure: View {
                         .fixedSize()
 
                     if hasDetails {
-                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                            .opacity(isHovered || isExpanded ? 1.0 : 0.65)
+                        KotoIcon(
+                            isExpanded ? .chevronDown : .chevronRight,
+                            size: 10,
+                            color: KotoDesignTokens.Colors.textTertiary
+                        )
+                        .opacity(isHovered || isExpanded ? 1.0 : 0.65)
                     }
                 }
                 .padding(.horizontal, 8)
@@ -445,8 +458,7 @@ public struct KotoToolCallDisclosure: View {
             ProgressView()
                 .controlSize(.mini)
         } else {
-            Image(systemName: presentation.symbolName)
-                .font(.system(size: 11.5, weight: .semibold))
+            KotoIcon(presentation.icon, size: 12, variant: presentation.iconVariant)
                 .foregroundStyle(presentation.color)
         }
     }

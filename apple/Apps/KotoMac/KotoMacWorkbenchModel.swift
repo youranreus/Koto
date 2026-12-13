@@ -24,14 +24,14 @@ enum DraftWorktreeMode: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    var iconName: String {
+    var icon: KotoIconName {
         switch self {
         case .mainWorkspace:
-            return "folder"
+            return .folder
         case .createNew:
-            return "plus.square.on.square"
+            return .gitForkPlus
         case .reuseExisting:
-            return "square.stack.3d.up"
+            return .gitFork
         }
     }
 }

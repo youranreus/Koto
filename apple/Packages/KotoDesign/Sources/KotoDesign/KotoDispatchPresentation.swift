@@ -180,13 +180,22 @@ public enum KotoDispatchProposalPresentation: Sendable {
         }
     }
 
-    public static func actionSymbol(for action: KotoDispatchProposalAction) -> String {
+    public static func actionIcon(for action: KotoDispatchProposalAction) -> KotoIconName {
         switch action {
-        case .createCodingSession: return "plus.bubble.fill"
-        case .continueCodingSession: return "arrow.uturn.forward.circle.fill"
-        case .handoffCodingSession: return "arrow.triangle.swap"
-        case .interruptCodingSession: return "stop.circle.fill"
-        case .unknown: return "bolt.shield.fill"
+        case .createCodingSession: return .messageSquarePlus
+        case .continueCodingSession: return .redo2
+        case .handoffCodingSession: return .arrowLeftRight
+        case .interruptCodingSession: return .circleStop
+        case .unknown: return .shieldAlert
+        }
+    }
+
+    public static func actionIconVariant(for action: KotoDispatchProposalAction) -> KubaiLineVariant {
+        switch action {
+        case .createCodingSession, .interruptCodingSession, .unknown:
+            return .fill
+        case .continueCodingSession, .handoffCodingSession:
+            return .outline
         }
     }
 

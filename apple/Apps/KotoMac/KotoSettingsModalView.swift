@@ -209,8 +209,7 @@ struct KotoSettingsModalView: View {
                     model.presentRegisterProjectPicker(allowsMultipleSelection: true)
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "folder.badge.plus")
-                            .font(.system(size: 11.5, weight: .medium))
+                        KotoIcon(.folderPlus, size: KotoDesignTokens.Icon.Size.xs)
                         Text("添加本地目录…")
                             .font(.system(size: 11.5, weight: .medium))
                     }
@@ -233,9 +232,7 @@ struct KotoSettingsModalView: View {
         Button {
             model.closeSettings()
         } label: {
-            Image(systemName: "xmark")
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+            KotoIcon(.x, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.Colors.textSecondary)
                 .frame(width: 26, height: 26)
                 .background(Circle().fill(KotoDesignTokens.Colors.surfaceHover.opacity(0.75)))
         }
@@ -352,9 +349,11 @@ struct KotoSettingsModalView: View {
                     }
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: isAdvancedExpanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                        KotoIcon(
+                            isAdvancedExpanded ? .chevronDown : .chevronRight,
+                            size: 10,
+                            color: KotoDesignTokens.Colors.textTertiary
+                        )
 
                         Text(
                             entry.models.isEmpty
@@ -412,7 +411,7 @@ struct KotoSettingsModalView: View {
                         model.setHarnessDefaultModel(entry: entry, modelId: modelInfo.id)
                     } label: {
                         if modelInfo.id == effectiveId {
-                            Label(modelInfo.name, systemImage: "checkmark")
+                            KotoIconLabel(modelInfo.name, icon: .check, size: KotoDesignTokens.Icon.Size.xs)
                         } else {
                             Text(modelInfo.name)
                         }
@@ -459,7 +458,7 @@ struct KotoSettingsModalView: View {
                         model.setHarnessDefaultThinkingLevel(entry.harnessId, thinkingLevel: option.value)
                     } label: {
                         if option.value == effectiveLevel {
-                            Label(option.label, systemImage: "checkmark")
+                            KotoIconLabel(option.label, icon: .check, size: KotoDesignTokens.Icon.Size.xs)
                         } else {
                             Text(option.label)
                         }
@@ -664,9 +663,7 @@ struct KotoSettingsModalView: View {
                     // Header description + mode segmented pills
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(alignment: .top, spacing: 10) {
-                            Image(systemName: "network")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(KotoDesignTokens.accentColor)
+                            KotoIcon(.network, size: KotoDesignTokens.Icon.Size.base, color: KotoDesignTokens.accentColor)
                                 .frame(width: 28, height: 28)
                                 .background(
                                     RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
@@ -954,9 +951,7 @@ struct KotoSettingsModalView: View {
                     if model.isConfirmingHubUnpair {
                         settingsHairline
                         HStack(spacing: 10) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.system(size: 12))
-                                .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                            KotoIcon(.triangleAlert, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.Colors.statusDanger)
                             Text("确认解除与 Hub 的配对？本机钥匙串凭证与远端缓存将被清除，本机回环 ADE 不受影响。")
                                 .font(.system(size: 11))
                                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
@@ -1035,10 +1030,12 @@ struct KotoSettingsModalView: View {
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                Image(systemName: isLocal ? "laptopcomputer" : "server.rack")
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                    .frame(width: 24, height: 24)
+                KotoIcon(
+                    isLocal ? .laptop : .serverRack,
+                    size: KotoDesignTokens.Icon.Size.sm,
+                    color: KotoDesignTokens.Colors.textSecondary
+                )
+                .frame(width: 24, height: 24)
                     .background(
                         RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
                             .fill(KotoDesignTokens.Colors.surfaceSubtle)
@@ -1118,8 +1115,7 @@ struct KotoSettingsModalView: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 HStack(spacing: 3.5) {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 9))
+                    KotoIcon(.lock, size: 10, variant: .fill)
                     Text("只读上限：\(KotoDispatchPolicyPresentation.rawLabel(for: machine.localCeiling)) / \(KotoStrategyPolicy.displayName(for: machine.mindMaxRuntimeMode))")
                         .font(.system(size: 10.5, design: .monospaced))
                 }
@@ -1148,9 +1144,10 @@ struct KotoSettingsModalView: View {
                                 )
                             } label: {
                                 if level == effectiveAuth {
-                                    Label(
+                                    KotoIconLabel(
                                         KotoDispatchPolicyPresentation.displayLabel(for: level),
-                                        systemImage: "checkmark"
+                                        icon: .check,
+                                        size: KotoDesignTokens.Icon.Size.xs
                                     )
                                 } else {
                                     Text(KotoDispatchPolicyPresentation.displayLabel(for: level))
@@ -1184,7 +1181,7 @@ struct KotoSettingsModalView: View {
                                 )
                             } label: {
                                 if mode == effectiveMindMode {
-                                    Label(KotoStrategyPolicy.displayName(for: mode), systemImage: "checkmark")
+                                    KotoIconLabel(KotoStrategyPolicy.displayName(for: mode), icon: .check, size: KotoDesignTokens.Icon.Size.xs)
                                 } else {
                                     Text(KotoStrategyPolicy.displayName(for: mode))
                                 }
@@ -1247,8 +1244,7 @@ struct KotoSettingsModalView: View {
                                             .controlSize(.mini)
                                             .tint(.white)
                                     } else {
-                                        Image(systemName: "qrcode")
-                                            .font(.system(size: 11.5, weight: .semibold))
+                                        KotoIcon(.qrCode, size: KotoDesignTokens.Icon.Size.xs)
                                     }
                                     Text(model.isIssuingMachineEnrollCode ? "签发中…" : "签发 Machine 配对码")
                                         .font(.system(size: 11.5, weight: .semibold))
@@ -1355,8 +1351,7 @@ struct KotoSettingsModalView: View {
                         model.copyCommandToPasteboard(command)
                     } label: {
                         HStack(spacing: 4) {
-                            Image(systemName: "doc.on.doc")
-                                .font(.system(size: 10.5, weight: .medium))
+                            KotoIcon(.copy, size: KotoDesignTokens.Icon.Size.xs)
                             Text("复制 enroll 命令")
                                 .font(.system(size: 11, weight: .medium))
                         }
@@ -1426,7 +1421,7 @@ struct KotoSettingsModalView: View {
                                     model.setDefaultExternalEditor(editor)
                                 } label: {
                                     if editor == model.defaultExternalEditor {
-                                        Label(editor.displayName, systemImage: "checkmark")
+                                        KotoIconLabel(editor.displayName, icon: .check, size: KotoDesignTokens.Icon.Size.xs)
                                     } else {
                                         Text(editor.displayName)
                                     }
@@ -1439,9 +1434,7 @@ struct KotoSettingsModalView: View {
                                 Text(model.defaultExternalEditor.displayName)
                                     .font(.system(size: 12, weight: .medium))
                                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                                Image(systemName: "chevron.up.chevron.down")
-                                    .font(.system(size: 9.5, weight: .semibold))
-                                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                                KotoIcon(.chevronsUpDown, size: 10, color: KotoDesignTokens.Colors.textTertiary)
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5.5)
@@ -1504,8 +1497,7 @@ struct KotoSettingsModalView: View {
                 sectionHeader("本机安全上限（ADR-0005 · 仅本机配置文件权威）")
                 Spacer(minLength: 0)
                 HStack(spacing: 4) {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 9.5, weight: .semibold))
+                    KotoIcon(.lock, size: 10, variant: .fill)
                     Text("只读")
                         .font(.system(size: 10.5, weight: .semibold))
                 }
@@ -1567,8 +1559,7 @@ struct KotoSettingsModalView: View {
                             model.openLocalConfigJSON()
                         } label: {
                             HStack(spacing: 5) {
-                                Image(systemName: "doc.text")
-                                    .font(.system(size: 11, weight: .medium))
+                                KotoIcon(.fileText, size: KotoDesignTokens.Icon.Size.xs)
                                 Text("打开 config.json")
                                     .font(.system(size: 11.5, weight: .medium))
                             }
@@ -1850,9 +1841,7 @@ struct KotoSettingsModalView: View {
             if model.store.projects.isEmpty {
                 KotoSettingsCard {
                     VStack(spacing: 8) {
-                        Image(systemName: "folder.badge.plus")
-                            .font(.system(size: 24, weight: .regular))
-                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                        KotoIcon(.folderPlus, size: KotoDesignTokens.Icon.Size.xl, color: KotoDesignTokens.Colors.textTertiary)
                         Text("尚未添加任何项目")
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
@@ -2013,9 +2002,7 @@ struct KotoSettingsModalView: View {
                             Button {
                                 confirmingRemoveProjectId = project.projectId
                             } label: {
-                                Image(systemName: "trash")
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                                KotoIcon(.trash, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.Colors.statusDanger)
                                     .frame(width: 26, height: 24)
                             }
                             .buttonStyle(.plain)
@@ -2081,9 +2068,7 @@ struct KotoSettingsModalView: View {
                 } else if let setupCmd = project.worktreeSetupCommand, !setupCmd.isEmpty {
                     settingsHairline
                     HStack(spacing: 6) {
-                        Image(systemName: "terminal")
-                            .font(.system(size: 10))
-                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                        KotoIcon(.terminal, size: 10, color: KotoDesignTokens.Colors.textTertiary)
                         Text("Worktree 初始化：")
                             .font(.system(size: 10.5))
                             .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
@@ -2180,7 +2165,7 @@ struct KotoSettingsModalView: View {
                                 )
                             } label: {
                                 if level == effectiveProjectAuth {
-                                    Label(KotoDispatchPolicyPresentation.shortLabel(for: level), systemImage: "checkmark")
+                                    KotoIconLabel(KotoDispatchPolicyPresentation.shortLabel(for: level), icon: .check, size: KotoDesignTokens.Icon.Size.xs)
                                 } else {
                                     Text(KotoDispatchPolicyPresentation.shortLabel(for: level))
                                 }
@@ -2213,7 +2198,7 @@ struct KotoSettingsModalView: View {
                                 )
                             } label: {
                                 if mode == effectiveProjectMindMode {
-                                    Label(KotoStrategyPolicy.displayName(for: mode), systemImage: "checkmark")
+                                    KotoIconLabel(KotoStrategyPolicy.displayName(for: mode), icon: .check, size: KotoDesignTokens.Icon.Size.xs)
                                 } else {
                                     Text(KotoStrategyPolicy.displayName(for: mode))
                                 }
@@ -2304,9 +2289,7 @@ struct KotoInlineErrorBanner: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 12))
-                .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+            KotoIcon(.triangleAlert, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.Colors.statusDanger)
             Text(message)
                 .font(.system(size: 11.5))
                 .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
@@ -2314,9 +2297,7 @@ struct KotoInlineErrorBanner: View {
             Spacer(minLength: 4)
             if let onDismiss {
                 Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    KotoIcon(.x, size: 10, color: KotoDesignTokens.Colors.textTertiary)
                 }
                 .buttonStyle(.plain)
                 .kotoPointerCursor()
@@ -2340,9 +2321,7 @@ struct KotoFeedbackToastPill: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 12))
-                .foregroundStyle(KotoDesignTokens.Colors.statusOnline)
+            KotoIcon(.circleCheck, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.Colors.statusOnline)
             Text(message)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
@@ -2401,13 +2380,13 @@ struct KotoPlainRefreshIconButton: View {
                     ProgressView()
                         .controlSize(.mini)
                 } else {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(
-                            isDisabled
-                                ? KotoDesignTokens.Colors.textTertiary.opacity(0.45)
-                                : (isHovered ? KotoDesignTokens.Colors.textPrimary : KotoDesignTokens.Colors.textSecondary)
-                        )
+                    KotoIcon(
+                        .rotateCw,
+                        size: KotoDesignTokens.Icon.Size.xs,
+                        color: isDisabled
+                            ? KotoDesignTokens.Colors.textTertiary.opacity(0.45)
+                            : (isHovered ? KotoDesignTokens.Colors.textPrimary : KotoDesignTokens.Colors.textSecondary)
+                    )
                 }
             }
             .frame(width: 26, height: 26)
@@ -2492,8 +2471,7 @@ struct KotoHarnessCommandHelperBar: View {
 
             Button(action: onCopy) {
                 HStack(spacing: 4) {
-                    Image(systemName: "doc.on.doc")
-                        .font(.system(size: 10, weight: .medium))
+                    KotoIcon(.copy, size: 10)
                     Text(copyActionTitle)
                         .font(.system(size: 11, weight: .medium))
                 }
@@ -2514,8 +2492,7 @@ struct KotoHarnessCommandHelperBar: View {
 
             Button(action: onOpenTerminal) {
                 HStack(spacing: 4) {
-                    Image(systemName: "terminal")
-                        .font(.system(size: 10, weight: .medium))
+                    KotoIcon(.terminal, size: 10)
                     Text("在终端中打开")
                         .font(.system(size: 11, weight: .medium))
                 }
@@ -2561,9 +2538,7 @@ struct KotoCompactDropdownCapsule: View {
                         : KotoDesignTokens.Colors.textPrimary
                 )
                 .lineLimit(1)
-            Image(systemName: "chevron.up.chevron.down")
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+            KotoIcon(.chevronsUpDown, size: 10, color: KotoDesignTokens.Colors.textTertiary)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
@@ -2589,14 +2564,14 @@ private struct SettingsNavTabButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 9) {
-                Image(systemName: tab.systemImage)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(
-                        isSelected
-                            ? KotoDesignTokens.Colors.iconPrimary
-                            : KotoDesignTokens.Colors.iconSecondary
-                    )
-                    .frame(width: 18, alignment: .center)
+                KotoIcon(
+                    tab.icon,
+                    size: KotoDesignTokens.Icon.Size.sm,
+                    color: isSelected
+                        ? KotoDesignTokens.Colors.iconPrimary
+                        : KotoDesignTokens.Colors.iconSecondary
+                )
+                .frame(width: 18, alignment: .center)
 
                 Text(tab.title)
                     .font(.system(size: 14, weight: isSelected ? .medium : .regular))

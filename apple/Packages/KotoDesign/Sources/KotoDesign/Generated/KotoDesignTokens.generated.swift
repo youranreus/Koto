@@ -39,6 +39,16 @@ public enum KotoGeneratedTokens: Sendable {
     public static let version: String = "1.0.0"
     public static let accentHex: String = "#1680F3"
     public static let hairlineWidth: CGFloat = 0.5
+    public static let iconStrokeWidth: Double = 2
+
+    public enum IconSize: Sendable {
+        public static let xs: CGFloat = 12
+        public static let sm: CGFloat = 14
+        public static let base: CGFloat = 16
+        public static let lg: CGFloat = 20
+        public static let xl: CGFloat = 24
+        public static let hero: CGFloat = 32
+    }
 
     public enum Radius: Sendable {
         public static let xs: CGFloat = 2

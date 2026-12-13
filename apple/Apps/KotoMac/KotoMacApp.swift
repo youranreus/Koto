@@ -141,8 +141,6 @@ struct KotoMacApp: App {
         }
 
         MenuBarExtra(
-            "Koto",
-            systemImage: workbenchModel.localMachineSnapshot.state.isLocalMachineAvailable ? "sparkles" : "sparkles.rectangle.stack",
             isInserted: Binding(
                 get: { workbenchModel.showMenuBarStatusItem },
                 set: { workbenchModel.setShowMenuBarStatusItem($0) }
@@ -164,6 +162,12 @@ struct KotoMacApp: App {
             Button("退出 KotoMac") {
                 NSApp.terminate(nil)
             }
+        } label: {
+            KotoIconImage.swiftUIImage(
+                workbenchModel.localMachineSnapshot.state.isLocalMachineAvailable ? .sparkles : .sparklesOff,
+                size: KotoDesignTokens.Icon.Size.base
+            )
+            .accessibilityLabel("Koto")
         }
     }
 
