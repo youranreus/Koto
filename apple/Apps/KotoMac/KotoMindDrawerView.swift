@@ -84,8 +84,7 @@ struct KotoMindDrawerView: View {
                 shape: .circle,
                 accessibilityLabel: "打开助理设置"
             ) {
-                // Batch 4 will route to .assistant tab
-                model.openSettings()
+                model.openSettings(tab: .assistant)
             }
             .help("在全局设置中管理模型、API Key 与人格")
 
@@ -341,8 +340,7 @@ struct KotoMindDrawerView: View {
                     .frame(height: KotoDesignTokens.hairlineWidth)
 
                 Button {
-                    // Batch 4 will route to .assistant tab
-                    model.openSettings()
+                    model.openSettings(tab: .assistant)
                 } label: {
                     HStack(spacing: 8) {
                         KotoIcon(.settings, size: KotoDesignTokens.Icon.Size.sm)
