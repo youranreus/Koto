@@ -82,7 +82,7 @@ struct KotoMindDrawerView: View {
                 size: .md,
                 variant: .ghost,
                 shape: .circle,
-                accessibilityLabel: "打开助理设置"
+                accessibilityLabel: "打开\(model.assistantDisplayName)设置"
             ) {
                 model.openSettings(tab: .assistant)
             }
@@ -175,7 +175,7 @@ struct KotoMindDrawerView: View {
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("助理资料")
+                Text("\(model.assistantDisplayName)资料")
                     .font(KotoDesignTokens.Typography.sectionLabel)
                     .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                 Spacer(minLength: 0)
@@ -194,7 +194,7 @@ struct KotoMindDrawerView: View {
                     )
 
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("助理名称")
+                        Text("\(model.assistantDisplayName)名称")
                             .font(KotoDesignTokens.Typography.caption)
                             .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
 
@@ -380,7 +380,7 @@ struct KotoMindDrawerView: View {
 
     private func chooseAvatarImageFromPanel() {
         let panel = NSOpenPanel()
-        panel.title = "选择助理头像图片"
+        panel.title = "选择\(model.assistantDisplayName)头像图片"
         panel.allowedContentTypes = [.image]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false

@@ -113,7 +113,6 @@ struct KotoSessionSearchModalView: View {
                     size: .sm,
                     variant: .ghost,
                     shape: .circle,
-                    iconVariant: .fill,
                     accessibilityLabel: "清空搜索"
                 ) {
                     query = ""

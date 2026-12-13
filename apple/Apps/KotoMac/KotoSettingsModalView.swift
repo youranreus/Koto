@@ -1665,7 +1665,7 @@ struct KotoSettingsModalView: View {
                                     if model.isEnrollingHub {
                                         ProgressView()
                                             .controlSize(.mini)
-                                            .tint(.white)
+                                            .tint(KotoDesignTokens.Colors.textOnPrimary)
                                     }
                                     Text(model.isEnrollingHub ? "正在配对…" : "配对并连接 Hub")
                                 }
@@ -1899,7 +1899,7 @@ struct KotoSettingsModalView: View {
 
         return HStack(alignment: .center, spacing: 14) {
             HStack(spacing: 5) {
-                KotoIcon(.lock, size: KotoDesignTokens.Icon.Size.xs, variant: .fill)
+                KotoIcon(.lock, size: KotoDesignTokens.Icon.Size.xs)
                 Text("上限：\(KotoDispatchPolicyPresentation.shortLabel(for: machine.localCeiling)) / \(KotoStrategyPolicy.displayName(for: machine.mindMaxRuntimeMode))")
                     .font(.system(size: 12))
             }
@@ -2010,7 +2010,7 @@ struct KotoSettingsModalView: View {
                                     if model.isIssuingMachineEnrollCode {
                                         ProgressView()
                                             .controlSize(.mini)
-                                            .tint(.white)
+                                            .tint(KotoDesignTokens.Colors.textOnPrimary)
                                     } else {
                                         KotoIcon(.qrCode, size: KotoDesignTokens.Icon.Size.sm)
                                     }
@@ -2127,7 +2127,7 @@ struct KotoSettingsModalView: View {
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
 
                 HStack(spacing: 4) {
-                    KotoIcon(.lock, size: 11, variant: .fill)
+                    KotoIcon(.lock, size: KotoDesignTokens.Icon.Size.xs)
                     Text("只读")
                         .font(.system(size: 11, weight: .medium))
                 }

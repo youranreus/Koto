@@ -3191,10 +3191,10 @@ final class KotoMacWorkbenchModel {
         }
         if isSettingsPresented {
             closeSettings()
-        }
-        if isSessionSearchPresented {
-            dismissSessionSearch()
         } else {
+            if isSessionSearchPresented {
+                dismissSessionSearch()
+            }
             openSettings()
         }
     }

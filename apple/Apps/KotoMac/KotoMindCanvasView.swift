@@ -19,6 +19,8 @@ struct KotoMindCanvasView: View {
     @State private var scrollToBottomRequestToken = 0
     @State private var freshlyCompletedTurnIds: Set<String> = []
     @State private var wasMindRunning = false
+    @State private var baselineAssistantTurnIdWhenRunStarted: String?
+    @State private var awaitingFreshTurnEntryAfterRun = false
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -246,25 +248,48 @@ struct KotoMindCanvasView: View {
             }
             .onChange(of: model.activeMindSessionId) { _, _ in
                 freshlyCompletedTurnIds.removeAll()
+                baselineAssistantTurnIdWhenRunStarted = nil
+                awaitingFreshTurnEntryAfterRun = false
                 wasMindRunning = model.isActiveMindSessionRunning
                 scrollFollowState.resetForSessionSwitch()
                 proxy.scrollTo("mind-timeline-bottom", anchor: .bottom)
             }
             .onChange(of: isRunning) { oldRunning, newRunning in
-                if oldRunning && !newRunning {
-                    let latestSegments = KotoMindTurnGrouping.group(entries: model.activeMindSessionDetail?.transcript ?? [])
-                    if let lastAssistant = latestSegments.reversed().first(where: {
-                        if case .assistantTurn = $0 { return true }
-                        return false
-                    }) {
-                        freshlyCompletedTurnIds.insert(lastAssistant.id)
+                let latestSegments = KotoMindTurnGrouping.group(entries: model.activeMindSessionDetail?.transcript ?? [])
+                let latestAssistantId = latestSegments.reversed().first(where: {
+                    if case .assistantTurn = $0 { return true }
+                    return false
+                })?.id
+
+                if !oldRunning && newRunning {
+                    baselineAssistantTurnIdWhenRunStarted = latestAssistantId
+                    awaitingFreshTurnEntryAfterRun = false
+                } else if oldRunning && !newRunning {
+                    if let latestAssistantId, latestAssistantId != baselineAssistantTurnIdWhenRunStarted {
+                        freshlyCompletedTurnIds.insert(latestAssistantId)
+                        awaitingFreshTurnEntryAfterRun = false
+                    } else {
+                        awaitingFreshTurnEntryAfterRun = true
                     }
                 }
                 wasMindRunning = newRunning
             }
             .onChange(of: entries.count) { oldCount, newCount in
-                if newCount > oldCount, let last = entries.last, case .userMessage = last.kind {
-                    scrollFollowState.userDidSendMessage()
+                if newCount > oldCount {
+                    if let last = entries.last, case .userMessage = last.kind {
+                        scrollFollowState.userDidSendMessage()
+                        awaitingFreshTurnEntryAfterRun = false
+                    } else if awaitingFreshTurnEntryAfterRun {
+                        let latestSegments = KotoMindTurnGrouping.group(entries: entries)
+                        if let latestAssistantId = latestSegments.reversed().first(where: {
+                            if case .assistantTurn = $0 { return true }
+                            return false
+                        })?.id,
+                           latestAssistantId != baselineAssistantTurnIdWhenRunStarted {
+                            freshlyCompletedTurnIds.insert(latestAssistantId)
+                            awaitingFreshTurnEntryAfterRun = false
+                        }
+                    }
                 }
                 if scrollFollowState.isPinnedToBottom {
                     withAnimation(.easeOut(duration: 0.14)) {
@@ -767,6 +792,7 @@ private struct KotoMindAssistantTurnRow: View {
 private struct KotoMindWorkGroupDisclosure: View {
     let summaryText: String
     let workItems: [KotoMindWorkItem]
+    let initiallyExpanded: Bool
 
     @State private var isExpanded: Bool
     @State private var isHovered: Bool = false
@@ -774,6 +800,7 @@ private struct KotoMindWorkGroupDisclosure: View {
     init(summaryText: String, workItems: [KotoMindWorkItem], initiallyExpanded: Bool) {
         self.summaryText = summaryText
         self.workItems = workItems
+        self.initiallyExpanded = initiallyExpanded
         self._isExpanded = State(initialValue: initiallyExpanded)
     }
 
@@ -849,6 +876,11 @@ private struct KotoMindWorkGroupDisclosure: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: initiallyExpanded) { _, newValue in
+            if newValue {
+                isExpanded = true
+            }
+        }
     }
 }
 

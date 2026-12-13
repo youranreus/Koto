@@ -1092,9 +1092,9 @@ extension KotoMacWorkbenchModel {
                 let updated = try await store.updateMindSettings(params)
                 applyMindSettingsToDrafts(updated)
                 mindSettingsFeedbackMessage = "名称已保存"
-                showMindFeedback("已更新助理名称")
+                showMindFeedback("已更新\(assistantDisplayName)名称")
             } catch {
-                mindSettingsErrorMessage = "保存名称失败：\(error.localizedDescription)"
+                mindSettingsErrorMessage = userFacingMindErrorMessage(action: "保存名称", error: error)
             }
         }
     }
@@ -1361,11 +1361,42 @@ extension KotoMacWorkbenchModel {
                         draftKey: "mind:\(targetSessionId)"
                     )
                 }
-                showMindFeedback("已将任务附加到\(assistantDisplayName)对话")
+                showMindFeedback("已将任务附加到\(assistantDisplayName)会话")
             } catch {
-                kanbanErrorMessage = "转入\(assistantDisplayName)对话失败：\(error.localizedDescription)"
+                kanbanErrorMessage = userFacingMindErrorMessage(action: "转入\(assistantDisplayName)会话", error: error)
             }
         }
+    }
+
+    private func userFacingMindErrorMessage(action: String, error: Error) -> String {
+        if let coreError = error as? KotoCoreError {
+            switch coreError {
+            case .readOnlyDisconnected:
+                return "\(action)失败：当前未连接，请检查网络或 Hub 连接"
+            case .hubUnauthorized:
+                return "\(action)失败：Hub 认证已失效，请重新配对"
+            case .hubNotConfigured:
+                return "\(action)失败：尚未配对 Hub"
+            case .protocolIncompatible:
+                return "\(action)失败：协议版本不兼容，请更新客户端或服务端"
+            case .timeout:
+                return "\(action)失败：请求超时，请稍后重试"
+            case .transportClosed:
+                return "\(action)失败：连接已断开，请稍后重试"
+            case .wire(let err):
+                let trimmed = err.message.trimmingCharacters(in: .whitespacesAndNewlines)
+                let containsCJK = trimmed.unicodeScalars.contains { scalar in
+                    (0x4E00...0x9FFF).contains(scalar.value)
+                }
+                if containsCJK {
+                    return "\(action)失败：\(trimmed)"
+                }
+                return "\(action)失败，请稍后重试"
+            default:
+                return "\(action)失败，请稍后重试"
+            }
+        }
+        return "\(action)失败，请稍后重试"
     }
 
     func showMindFeedback(_ message: String) {
