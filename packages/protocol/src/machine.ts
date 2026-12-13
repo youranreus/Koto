@@ -394,6 +394,46 @@ export const projectFileReadResultSchema = z.object({
 });
 export type ProjectFileReadResult = z.infer<typeof projectFileReadResultSchema>;
 
+export const projectFileSearchEntrySchema = z.object({
+  relativePath: nonEmptyString,
+  basename: nonEmptyString,
+  directory: z.string(),
+  isImage: z.boolean(),
+  fileExtension: z.string().optional(),
+});
+export type ProjectFileSearchEntry = z.infer<typeof projectFileSearchEntrySchema>;
+
+export const projectFilesSearchParamsSchema = z.object({
+  cwd: nonEmptyString,
+  query: z.string(),
+  limit: z.number().int().min(1).max(200).optional(),
+});
+export type ProjectFilesSearchParams = z.infer<typeof projectFilesSearchParamsSchema>;
+
+export const projectFilesSearchResultSchema = z.object({
+  cwd: nonEmptyString,
+  query: z.string(),
+  files: z.array(projectFileSearchEntrySchema),
+  truncated: z.boolean(),
+});
+export type ProjectFilesSearchResult = z.infer<typeof projectFilesSearchResultSchema>;
+
+export const projectImageThumbnailParamsSchema = z.object({
+  cwd: nonEmptyString,
+  relativePath: nonEmptyString,
+  maxDimension: z.number().int().min(16).max(256).optional(),
+});
+export type ProjectImageThumbnailParams = z.infer<typeof projectImageThumbnailParamsSchema>;
+
+export const projectImageThumbnailResultSchema = z.object({
+  cwd: nonEmptyString,
+  relativePath: nonEmptyString,
+  mimeType: nonEmptyString,
+  base64Data: nonEmptyString,
+  byteSize: nonNegativeInt,
+});
+export type ProjectImageThumbnailResult = z.infer<typeof projectImageThumbnailResultSchema>;
+
 export const projectGitStatusEntrySchema = z.object({
   path: nonEmptyString,
   previousPath: nonEmptyString.optional(),

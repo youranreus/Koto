@@ -111,6 +111,10 @@ import {
   harnessIdSchema,
   harnessModelInfoSchema,
   harnessProbeStatusSchema,
+  harnessSkillEntrySchema,
+  harnessSkillScopeSchema,
+  harnessSkillsListParamsSchema,
+  harnessSkillsListResultSchema,
   harnessThinkingOptionSchema,
 } from "./harness.ts";
 import {
@@ -218,9 +222,14 @@ import {
   machineSubscribeModeSchema,
   projectFileReadParamsSchema,
   projectFileReadResultSchema,
+  projectFileSearchEntrySchema,
+  projectFilesSearchParamsSchema,
+  projectFilesSearchResultSchema,
   projectGitStatusEntrySchema,
   projectGitStatusParamsSchema,
   projectGitStatusResultSchema,
+  projectImageThumbnailParamsSchema,
+  projectImageThumbnailResultSchema,
   projectListResultSchema,
   projectQuickScriptSchema,
   projectRegisteredPayloadSchema,
@@ -471,6 +480,11 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(machineMetricsUnsubscribeResultSchema, { id: "MachineMetricsUnsubscribeResult" });
   registry.add(projectFileReadParamsSchema, { id: "ProjectFileReadParams" });
   registry.add(projectFileReadResultSchema, { id: "ProjectFileReadResult" });
+  registry.add(projectFileSearchEntrySchema, { id: "ProjectFileSearchEntry" });
+  registry.add(projectFilesSearchParamsSchema, { id: "ProjectFilesSearchParams" });
+  registry.add(projectFilesSearchResultSchema, { id: "ProjectFilesSearchResult" });
+  registry.add(projectImageThumbnailParamsSchema, { id: "ProjectImageThumbnailParams" });
+  registry.add(projectImageThumbnailResultSchema, { id: "ProjectImageThumbnailResult" });
   registry.add(projectGitStatusEntrySchema, { id: "ProjectGitStatusEntry" });
   registry.add(projectGitStatusParamsSchema, { id: "ProjectGitStatusParams" });
   registry.add(projectGitStatusResultSchema, { id: "ProjectGitStatusResult" });
@@ -488,6 +502,10 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(harnessCatalogGetResultSchema, { id: "HarnessCatalogGetResult" });
   registry.add(harnessCatalogRefreshParamsSchema, { id: "HarnessCatalogRefreshParams" });
   registry.add(harnessCatalogRefreshResultSchema, { id: "HarnessCatalogRefreshResult" });
+  registry.add(harnessSkillScopeSchema, { id: "HarnessSkillScope" });
+  registry.add(harnessSkillEntrySchema, { id: "HarnessSkillEntry" });
+  registry.add(harnessSkillsListParamsSchema, { id: "HarnessSkillsListParams" });
+  registry.add(harnessSkillsListResultSchema, { id: "HarnessSkillsListResult" });
   registry.add(sessionOriginSchema, { id: "SessionOrigin" });
   registry.add(codingSessionStatusSchema, { id: "CodingSessionStatus" });
   registry.add(turnStatusSchema, { id: "TurnStatus" });
