@@ -663,7 +663,7 @@ export class PtyManager {
     };
 
     const unsubStreamData = stream.onData((chunk) => {
-      if (!entry.disposed) {
+      if (!entry.disposed && (connection.isLocal || this.getAllowRemoteTerminal())) {
         proc.write(chunk);
       }
     });
@@ -797,6 +797,15 @@ export class PtyManager {
     }
     await Promise.allSettled(exits);
     this.ptyIdsByConnection.delete(connection);
+  }
+
+  revokeRemoteTerminals(): void {
+    for (const entry of this.entries.values()) {
+      if (!entry.connection.isLocal) {
+        entry.closeReason = "closed";
+        entry.stream.close();
+      }
+    }
   }
 
   async closeAllForSession(sessionId: string, reason: PtyCloseReason = "closed"): Promise<number> {

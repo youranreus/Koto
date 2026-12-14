@@ -299,6 +299,11 @@ describe("End-to-end auto-dispatch 4 forced guardrails, non-recursive completion
     });
     const localConn = await localAdapter.connect();
     const localMux = localConn.createStreamMux({ heartbeat: { enabled: false } });
+    await localMux.request(
+      "machine.policy.update",
+      { authorizationLevel: options.localCeiling, mindMaxRuntimeMode: "auto-accept-edits" },
+      { clientActionId: "initial-machine-grant" },
+    );
     const reg = projectRegisterResultSchema.parse(
       await localMux.request(
         "project.register",

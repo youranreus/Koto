@@ -223,14 +223,14 @@ export class DispatchEngine {
     const panicActive = this.isPanicActiveForMachine(machine);
     const effectiveAuthorizationLevel = minAuthorizationLevel(
       machine.localCeiling,
-      machine.effectiveAuthorizationLevel,
+      machine.effectiveAuthorizationLevel ?? "context-only",
       project?.authorizationLevel,
       panicActive ? "read-only" : undefined,
     );
     const effectiveMindMaxRuntimeMode = minRuntimeMode(
       machine.maxRuntimeMode,
       machine.mindMaxRuntimeMode,
-      machine.effectiveMindMaxRuntimeMode,
+      machine.effectiveMindMaxRuntimeMode ?? "approval-required",
       project?.maxRuntimeMode,
       project?.mindMaxRuntimeMode,
     );
@@ -945,7 +945,7 @@ export class DispatchEngine {
 
     const requestedRuntimeMode =
       input.runtimeMode ?? minRuntimeMode("approval-required", policy.effectiveMindMaxRuntimeMode);
-    const requestedInteractionMode: InteractionMode = input.interactionMode ?? "default";
+    const requestedInteractionMode: InteractionMode = "default";
     const workspace = await this.buildWorkspaceSummary({
       machine,
       project,
@@ -1082,8 +1082,7 @@ export class DispatchEngine {
 
     const requestedRuntimeMode =
       input.runtimeMode ?? minRuntimeMode(session.runtimeMode, policy.effectiveMindMaxRuntimeMode);
-    const requestedInteractionMode: InteractionMode =
-      input.interactionMode ?? session.interactionMode;
+    const requestedInteractionMode: InteractionMode = "default";
     const workspace = await this.buildWorkspaceSummary({
       machine,
       project,
@@ -1213,7 +1212,7 @@ export class DispatchEngine {
 
     const requestedRuntimeMode =
       input.runtimeMode ?? minRuntimeMode("approval-required", policy.effectiveMindMaxRuntimeMode);
-    const requestedInteractionMode: InteractionMode = input.interactionMode ?? "default";
+    const requestedInteractionMode: InteractionMode = "default";
     const promptNote = input.note ?? input.prompt ?? "";
     const inheritedWorktreeId =
       input.useMainWorkspace !== true &&
@@ -1417,7 +1416,7 @@ export class DispatchEngine {
             session.runtimeMode,
             policy.effectiveMindMaxRuntimeMode,
           ),
-          requestedInteractionMode: session.interactionMode,
+          requestedInteractionMode: "default",
           mindMaxRuntimeMode: policy.effectiveMindMaxRuntimeMode,
           effectiveAuthorizationLevel: policy.effectiveAuthorizationLevel,
           reason: guardrail.reason,
@@ -1479,7 +1478,7 @@ export class DispatchEngine {
       prompt: input.reason?.trim() || `Interrupt active turn on "${session.title}"`,
       workspace,
       requestedRuntimeMode: minRuntimeMode(session.runtimeMode, policy.effectiveMindMaxRuntimeMode),
-      requestedInteractionMode: session.interactionMode,
+      requestedInteractionMode: "default",
       mindMaxRuntimeMode: policy.effectiveMindMaxRuntimeMode,
       effectiveAuthorizationLevel: policy.effectiveAuthorizationLevel,
       reason: "approve_required_policy",
@@ -1540,7 +1539,7 @@ export class DispatchEngine {
 
     const editedPrompt = params.prompt !== undefined ? params.prompt : current.prompt;
     let approvedRuntimeMode = params.runtimeMode ?? current.requestedRuntimeMode;
-    const approvedInteractionMode = params.interactionMode ?? current.requestedInteractionMode;
+    const approvedInteractionMode = "default";
 
     if (params.decision === "approve") {
       if (machine === undefined) {

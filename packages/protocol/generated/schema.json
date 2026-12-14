@@ -4886,11 +4886,23 @@
       "$id": "#/$defs/MachineConfigUpdateParams",
       "additionalProperties": false,
       "properties": {
+        "allowRemoteTerminal": {
+          "type": "boolean"
+        },
         "harnesses": {
           "items": {
             "$ref": "#/$defs/HarnessConfigPatch"
           },
           "type": "array"
+        },
+        "localCeiling": {
+          "$ref": "#/$defs/AuthorizationLevel"
+        },
+        "maxRuntimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
+        },
+        "mindMaxRuntimeMode": {
+          "$ref": "#/$defs/RuntimeMode"
         },
         "name": {
           "minLength": 1,

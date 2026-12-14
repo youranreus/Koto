@@ -252,6 +252,10 @@ describe("Machine-side auto-dispatch guardrails, panic.lock fail-closed persiste
       ]),
     });
     const discovery = await daemon.start();
+    daemon.getStore().setEffectiveMachinePolicy({
+      authorizationLevel: "auto-dispatch",
+      mindMaxRuntimeMode: "auto-accept-edits",
+    });
     cleanups.push(() => daemon.shutdown({ drainTimeoutMs: 1_500 }).then(() => undefined));
 
     // Local loopback client to register project & create a human session
@@ -509,6 +513,10 @@ describe("Machine-side auto-dispatch guardrails, panic.lock fail-closed persiste
       harnessAdapters: new Map<HarnessId, HarnessAdapter>([["codex", codex1.adapter]]),
     });
     const discovery1 = await daemon1.start();
+    daemon1.getStore().setEffectiveMachinePolicy({
+      authorizationLevel: "auto-dispatch",
+      mindMaxRuntimeMode: "auto-accept-edits",
+    });
     let daemon1Stopped = false;
     cleanups.push(async () => {
       if (!daemon1Stopped) {
@@ -846,6 +854,7 @@ describe("Machine-side auto-dispatch guardrails, panic.lock fail-closed persiste
       autoProbeHarnessesOnStart: false,
     });
     await daemon.start();
+    daemon.getStore().setEffectiveMachinePolicy({ authorizationLevel: "auto-dispatch" });
     cleanups.push(() => daemon.shutdown({ drainTimeoutMs: 1_500 }).then(() => undefined));
 
     expect(daemon.getMachineState().panicLocked).toBe(true);
@@ -889,6 +898,7 @@ describe("Machine-side auto-dispatch guardrails, panic.lock fail-closed persiste
       autoProbeHarnessesOnStart: false,
     });
     await daemon.start();
+    daemon.getStore().setEffectiveMachinePolicy({ authorizationLevel: "auto-dispatch" });
     cleanups.push(() => daemon.shutdown({ drainTimeoutMs: 1_500 }).then(() => undefined));
 
     const panicLockPath = join(baseDir, "userdata", "panic.lock");

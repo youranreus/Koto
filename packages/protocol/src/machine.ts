@@ -272,6 +272,10 @@ export type MachineConfigGetResult = z.infer<typeof machineConfigGetResultSchema
 export const machineConfigUpdateParamsSchema = z.object({
   name: nonEmptyString.optional(),
   harnesses: z.array(harnessConfigPatchSchema).optional(),
+  localCeiling: authorizationLevelSchema.optional(),
+  maxRuntimeMode: runtimeModeSchema.optional(),
+  mindMaxRuntimeMode: runtimeModeSchema.optional(),
+  allowRemoteTerminal: z.boolean().optional(),
 });
 export type MachineConfigUpdateParams = z.infer<typeof machineConfigUpdateParamsSchema>;
 

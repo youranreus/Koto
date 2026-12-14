@@ -6388,13 +6388,25 @@ public struct KotoMachineConfigGetResult: Codable, Sendable, Equatable {
 public struct KotoMachineConfigUpdateParams: Codable, Sendable, Equatable {
     public let name: String?
     public let harnesses: [KotoHarnessConfigPatch]?
+    public let localCeiling: KotoAuthorizationLevel?
+    public let maxRuntimeMode: KotoRuntimeMode?
+    public let mindMaxRuntimeMode: KotoRuntimeMode?
+    public let allowRemoteTerminal: Bool?
 
     public init(
         name: String? = nil,
-        harnesses: [KotoHarnessConfigPatch]? = nil
+        harnesses: [KotoHarnessConfigPatch]? = nil,
+        localCeiling: KotoAuthorizationLevel? = nil,
+        maxRuntimeMode: KotoRuntimeMode? = nil,
+        mindMaxRuntimeMode: KotoRuntimeMode? = nil,
+        allowRemoteTerminal: Bool? = nil
     ) {
         self.name = name
         self.harnesses = harnesses
+        self.localCeiling = localCeiling
+        self.maxRuntimeMode = maxRuntimeMode
+        self.mindMaxRuntimeMode = mindMaxRuntimeMode
+        self.allowRemoteTerminal = allowRemoteTerminal
     }
 }
 

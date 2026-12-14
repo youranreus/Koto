@@ -372,6 +372,7 @@ export interface EnqueueSessionTurnOutcome {
 export interface UpdateTurnPatch {
   readonly status?: TurnStatus;
   readonly runtimeMode?: RuntimeMode;
+  readonly interactionMode?: SessionTurn["interactionMode"];
   readonly stopReason?: string;
   readonly errorMessage?: string;
   readonly startedAt?: string;
@@ -2334,6 +2335,7 @@ export class MachineStore {
 
       const status = patch.status ?? existing.status;
       const runtimeMode = patch.runtimeMode ?? existing.runtime_mode;
+      const interactionMode = patch.interactionMode ?? existing.interaction_mode;
       const stopReason = patch.stopReason ?? existing.stop_reason;
       const errorMessage = patch.errorMessage ?? existing.error_message;
       const startedAt = patch.startedAt ?? existing.started_at;
@@ -2342,10 +2344,19 @@ export class MachineStore {
       this.db
         .prepare(
           `UPDATE session_turns
-           SET status = ?, runtime_mode = ?, stop_reason = ?, error_message = ?, started_at = ?, completed_at = ?
+           SET status = ?, runtime_mode = ?, interaction_mode = ?, stop_reason = ?, error_message = ?, started_at = ?, completed_at = ?
            WHERE turn_id = ?`,
         )
-        .run(status, runtimeMode, stopReason, errorMessage, startedAt, completedAt, turnId);
+        .run(
+          status,
+          runtimeMode,
+          interactionMode,
+          stopReason,
+          errorMessage,
+          startedAt,
+          completedAt,
+          turnId,
+        );
 
       const updated = this.db
         .prepare("SELECT * FROM session_turns WHERE turn_id = ?")

@@ -13,6 +13,7 @@ struct KotoSettingsModalView: View {
     static let minimumWidth: CGFloat = 1000
     @Bindable var model: KotoMacWorkbenchModel
 
+    @State private var savingSecurityCeiling = false
     @State private var expandedModelListHarnessKeys: Set<String> = []
     @State private var expandedNotReadyCliHarnessKeys: Set<String> = []
     @State private var cliPathDraftsByHarnessKey: [String: String] = [:]
@@ -2013,6 +2014,80 @@ struct KotoSettingsModalView: View {
         .padding(16)
     }
 
+    @ViewBuilder
+    private func securityCeilingControl(_ row: KotoSecurityCeilingRow) -> some View {
+        if let config = model.store.machineConfig, model.store.isLocalMachineConnected {
+            if row.key == "allowRemoteTerminal" {
+                Toggle(row.title, isOn: Binding(
+                    get: { model.store.machineConfig?.allowRemoteTerminal ?? false },
+                    set: { saveSecurityCeiling(allowRemoteTerminal: $0) }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .disabled(savingSecurityCeiling)
+            } else {
+                Menu(row.displayValue) {
+                    if row.key == "localCeiling" {
+                        let levels: [KotoAuthorizationLevel] = [.contextOnly, .readOnly, .approveRequired, .autoDispatch]
+                        ForEach(Array(levels.enumerated()), id: \.offset) { _, level in
+                            Button {
+                                saveSecurityCeiling(localCeiling: level)
+                            } label: {
+                                securityCeilingChoice(KotoSecurityCeilingPresentation.displayName(for: level), selected: config.localCeiling == level)
+                            }
+                        }
+                    } else {
+                        ForEach(Array(KotoStrategyPolicy.allRuntimeModes.enumerated()), id: \.offset) { _, mode in
+                            let isGeneral = row.key == "maxRuntimeMode"
+                            Button {
+                                saveSecurityCeiling(maxRuntimeMode: isGeneral ? mode : nil, mindMaxRuntimeMode: isGeneral ? nil : mode)
+                            } label: {
+                                securityCeilingChoice(KotoStrategyPolicy.displayName(for: mode), selected: mode == (isGeneral ? config.maxRuntimeMode : config.mindMaxRuntimeMode))
+                            }
+                        }
+                    }
+                }
+                .fixedSize()
+                .disabled(savingSecurityCeiling)
+            }
+        } else {
+            Text(row.displayValue)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+        }
+    }
+
+    @ViewBuilder
+    private func securityCeilingChoice(_ title: String, selected: Bool) -> some View {
+        if selected {
+            KotoIconLabel(title, icon: .check, size: KotoDesignTokens.Icon.Size.xs)
+        } else {
+            Text(title)
+        }
+    }
+
+    private func saveSecurityCeiling(
+        localCeiling: KotoAuthorizationLevel? = nil,
+        maxRuntimeMode: KotoRuntimeMode? = nil,
+        mindMaxRuntimeMode: KotoRuntimeMode? = nil,
+        allowRemoteTerminal: Bool? = nil
+    ) {
+        guard !savingSecurityCeiling else { return }
+        savingSecurityCeiling = true
+        Task {
+            defer { savingSecurityCeiling = false }
+            do {
+                _ = try await model.store.updateMachineConfig(
+                    localCeiling: localCeiling, maxRuntimeMode: maxRuntimeMode,
+                    mindMaxRuntimeMode: mindMaxRuntimeMode, allowRemoteTerminal: allowRemoteTerminal
+                )
+                model.showSettingsFeedback("本机安全设置已生效")
+            } catch {
+                model.showSettingsFeedback("无法保存本机安全设置，请检查本机后台服务后重试")
+            }
+        }
+    }
+
     private var localSecurityCeilingSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
@@ -2020,15 +2095,6 @@ struct KotoSettingsModalView: View {
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
 
-                HStack(spacing: 4) {
-                    KotoIcon(.lock, size: KotoDesignTokens.Icon.Size.xs)
-                    Text("只读")
-                        .font(.system(size: 11, weight: .medium))
-                }
-                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2)
-                .background(Capsule().fill(KotoDesignTokens.Colors.fillSecondary))
             }
             .padding(.leading, 16)
 
@@ -2043,9 +2109,7 @@ struct KotoSettingsModalView: View {
                                 .font(.system(size: 14, weight: .medium))
                                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                             Spacer(minLength: 8)
-                            Text(row.displayValue)
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                            securityCeilingControl(row)
                         }
                         .padding(.horizontal, 16)
                         .frame(minHeight: 54)

@@ -622,6 +622,7 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
     });
     daemons.push(daemon);
     const discovery = await daemon.start();
+    daemon.getStore().setEffectiveMachinePolicy({ authorizationLevel: "auto-dispatch" });
     const client = await connectClient(discovery.wsUrl, discovery.loopbackToken);
 
     const regRes = (await client.mux.request("project.register", {
@@ -823,7 +824,6 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
     expect(promptCallCount).toBe(1);
 
     for (const [index, change] of [
-      { interactionMode: "plan" },
       { runtimeMode: "auto" },
       { thinkingLevel: "low" },
       { model: "other-model" },
@@ -1068,7 +1068,9 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
       afterSeq: 0,
     });
 
-    // Verify _meta.koto.interactionMode and runtimeMode reach ACP on session/new and session/prompt
+    // Simulate a persisted plan session from an older Machine. Its next turn uses default.
+    daemon.getStore().updateSession(sessionId, { interactionMode: "plan" });
+    // Verify normalized interactionMode and runtimeMode reach ACP.
     const metaPrompt = (await client.mux.request(
       "session.prompt",
       {
@@ -1089,24 +1091,9 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
       (e) => e.event === "session.assistant_message" && e.payload.turnId === metaPrompt.turn.turnId,
     );
     expect(JSON.parse(String(metaMsg?.payload.text ?? "{}"))).toEqual({
-      sessionMeta: { interactionMode: "plan", runtimeMode: "auto" },
-      promptMeta: { interactionMode: "plan", runtimeMode: "auto" },
+      sessionMeta: { interactionMode: "default", runtimeMode: "auto" },
+      promptMeta: { interactionMode: "default", runtimeMode: "auto" },
     });
-
-    // Plan mode blocks commands even for users who can approve them.
-    const blocked = (await client.mux.request(
-      "session.prompt",
-      { sessionId, prompt: "PERMISSION" },
-      { clientActionId: "plan-blocked" },
-    )) as SessionPromptResult;
-    await waitFor(() =>
-      events.some(
-        (e) =>
-          e.event === "session.assistant_message" &&
-          e.payload.turnId === blocked.turn.turnId &&
-          e.payload.text === "PERMISSION_OUTCOME=cancelled",
-      ),
-    );
 
     // In default mode, auto still prompts for a destructive command.
     const permPrompt = (await client.mux.request(

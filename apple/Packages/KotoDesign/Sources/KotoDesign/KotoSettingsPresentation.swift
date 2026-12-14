@@ -424,7 +424,7 @@ public enum KotoSecurityCeilingPresentation: Sendable {
         guard let config else {
             return [
                 KotoSecurityCeilingRow(key: "localCeiling", title: "本机授权上限", rawValue: "—", displayValue: "未连接"),
-                KotoSecurityCeilingRow(key: "maxRuntimeMode", title: "手动会话权限上限", rawValue: "—", displayValue: "未连接"),
+                KotoSecurityCeilingRow(key: "maxRuntimeMode", title: "会话权限上限", rawValue: "—", displayValue: "未连接"),
                 KotoSecurityCeilingRow(key: "mindMaxRuntimeMode", title: "\(assistantDisplayName)派发权限上限", rawValue: "—", displayValue: "未连接"),
                 KotoSecurityCeilingRow(key: "allowRemoteTerminal", title: "允许远程终端", rawValue: "—", displayValue: "未连接"),
             ]
@@ -439,7 +439,7 @@ public enum KotoSecurityCeilingPresentation: Sendable {
             ),
             KotoSecurityCeilingRow(
                 key: "maxRuntimeMode",
-                title: "手动会话权限上限",
+                title: "会话权限上限",
                 rawValue: rawString(for: config.maxRuntimeMode),
                 displayValue: KotoStrategyPolicy.displayName(for: config.maxRuntimeMode)
             ),

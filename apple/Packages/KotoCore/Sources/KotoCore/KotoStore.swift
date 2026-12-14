@@ -1675,12 +1675,20 @@ public final class KotoStore {
     public func updateMachineConfig(
         name: String? = nil,
         harnesses: [KotoHarnessConfigPatch]? = nil,
+        localCeiling: KotoAuthorizationLevel? = nil,
+        maxRuntimeMode: KotoRuntimeMode? = nil,
+        mindMaxRuntimeMode: KotoRuntimeMode? = nil,
+        allowRemoteTerminal: Bool? = nil,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoMachineConfigView {
         // Strictly local loopback ONLY (ADR-0005 / ADR-0009)
         let router = try requireWritableRouter()
         let result = try await router.updateMachineConfig(
-            KotoMachineConfigUpdateParams(name: name, harnesses: harnesses),
+            KotoMachineConfigUpdateParams(
+                name: name, harnesses: harnesses, localCeiling: localCeiling,
+                maxRuntimeMode: maxRuntimeMode, mindMaxRuntimeMode: mindMaxRuntimeMode,
+                allowRemoteTerminal: allowRemoteTerminal
+            ),
             clientActionId: clientActionId
         )
         machineConfig = result.config

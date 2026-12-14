@@ -125,9 +125,9 @@ function parseHarnessConfigs(raw: unknown): MachineHarnessConfigs {
 export function createDefaultMachineConfig(overrides?: Partial<MachineConfig>): MachineConfig {
   return {
     name: overrides?.name ?? (hostname() || "koto-machine"),
-    localCeiling: overrides?.localCeiling ?? "read-only",
-    maxRuntimeMode: overrides?.maxRuntimeMode ?? "approval-required",
-    mindMaxRuntimeMode: overrides?.mindMaxRuntimeMode ?? "approval-required",
+    localCeiling: overrides?.localCeiling ?? "auto-dispatch",
+    maxRuntimeMode: overrides?.maxRuntimeMode ?? "full-access",
+    mindMaxRuntimeMode: overrides?.mindMaxRuntimeMode ?? "full-access",
     allowRemoteTerminal: overrides?.allowRemoteTerminal ?? false,
     loopbackPort: overrides?.loopbackPort ?? 0,
     drainTimeoutMs: overrides?.drainTimeoutMs ?? DEFAULT_DRAIN_TIMEOUT_MS,
@@ -259,9 +259,10 @@ export function applyRpcConfigPatch(
   current: MachineConfig,
   patch: Record<string, unknown>,
   diskSpaceCheck?: DiskSpaceCheckOptions,
+  allowLocalSecurityPatch = false,
 ): MachineConfig {
   for (const key of Object.keys(patch)) {
-    if (PROTECTED_CONFIG_KEYS.has(key)) {
+    if (!allowLocalSecurityPatch && PROTECTED_CONFIG_KEYS.has(key)) {
       throw new KotoTransportError(
         createKotoError(
           "forbidden",
@@ -274,7 +275,10 @@ export function applyRpcConfigPatch(
   }
 
   for (const key of Object.keys(patch)) {
-    if (!ALLOWED_TOP_LEVEL_RPC_PATCH_KEYS.has(key)) {
+    if (
+      !ALLOWED_TOP_LEVEL_RPC_PATCH_KEYS.has(key) &&
+      !(allowLocalSecurityPatch && PROTECTED_CONFIG_KEYS.has(key))
+    ) {
       throw new KotoTransportError(
         createKotoError("invalid_request", `Unknown or unsupported config field "${key}"`, false, {
           field: key,
@@ -359,6 +363,10 @@ export function applyRpcConfigPatch(
   const updated: MachineConfig = {
     ...current,
     name: nextName,
+    localCeiling: parsed.data.localCeiling ?? current.localCeiling,
+    maxRuntimeMode: parsed.data.maxRuntimeMode ?? current.maxRuntimeMode,
+    mindMaxRuntimeMode: parsed.data.mindMaxRuntimeMode ?? current.mindMaxRuntimeMode,
+    allowRemoteTerminal: parsed.data.allowRemoteTerminal ?? current.allowRemoteTerminal,
     harnesses: nextHarnesses,
   };
   saveMachineConfig(configPath, updated, diskSpaceCheck);

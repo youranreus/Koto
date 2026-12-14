@@ -401,7 +401,7 @@ describe("Same-machine cross-Harness structured Handoff E2E (#32)", () => {
 
     const client = await connectLoopback(daemon);
     try {
-      // Machine default maxRuntimeMode is "approval-required"
+      await client.mux.request("machine.config.update", { maxRuntimeMode: "approval-required" });
       const regRes = projectRegisterResultSchema.parse(
         await client.mux.request(
           "project.register",

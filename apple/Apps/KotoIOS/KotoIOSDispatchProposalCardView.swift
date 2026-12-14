@@ -5,7 +5,7 @@ import SwiftUI
 
 /// Solid-surface inline approval card for `KotoDispatchProposal` on iOS 26.
 /// Strictly obeys docs/spec/koto-v1.md §5.3 (opaque solid surface, 0.5pt border, zero Liquid Glass)
-/// and ADR-0005 (15m TTL live countdown, pre-approval prompt editing, one-step `RuntimeMode × InteractionMode`
+/// and ADR-0005 (15m TTL live countdown, pre-approval prompt editing, one-step `RuntimeMode`
 /// strictly capped by `mindMaxRuntimeMode`, offline/panic gating, and jump to Coding Session).
 struct KotoIOSDispatchProposalCardView: View {
     let proposal: KotoDispatchProposal
@@ -27,7 +27,6 @@ struct KotoIOSDispatchProposalCardView: View {
 
     @State private var editedPrompt: String
     @State private var selectedRuntimeMode: KotoRuntimeMode
-    @State private var selectedInteractionMode: KotoInteractionMode
 
     init(
         proposal: KotoDispatchProposal,
@@ -62,7 +61,6 @@ struct KotoIOSDispatchProposalCardView: View {
         )
         self._editedPrompt = State(initialValue: proposal.editedPrompt ?? proposal.prompt)
         self._selectedRuntimeMode = State(initialValue: clampedInitialRuntime)
-        self._selectedInteractionMode = State(initialValue: proposal.approvedInteractionMode ?? proposal.requestedInteractionMode)
     }
 
     private var allowedRuntimeModes: [KotoRuntimeMode] {
@@ -251,7 +249,7 @@ struct KotoIOSDispatchProposalCardView: View {
                             .disabled(controlsDisabled)
                     }
 
-                    // One-step RuntimeMode × InteractionMode selectors capped by mindMaxRuntimeMode
+                    // One-step RuntimeMode selectors capped by mindMaxRuntimeMode
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 6) {
                             Text("一步定档执行策略")
@@ -284,36 +282,6 @@ struct KotoIOSDispatchProposalCardView: View {
                                 HStack(spacing: 4) {
                                     KotoIcon(KotoStrategyPolicy.icon(for: selectedRuntimeMode), size: 11)
                                     Text(KotoStrategyPolicy.displayName(for: selectedRuntimeMode))
-                                        .font(.system(size: 11.5, weight: .medium))
-                                    KotoIcon(.chevronsUpDown, size: 10)
-                                }
-                                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 6)
-                                .background(
-                                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                                        .fill(KotoDesignTokens.Colors.surfaceSubtle)
-                                )
-                            }
-                            .disabled(controlsDisabled)
-
-                            Menu {
-                                ForEach(Array(KotoStrategyPolicy.allInteractionModes.enumerated()), id: \.offset) { _, mode in
-                                    Button {
-                                        selectedInteractionMode = mode
-                                    } label: {
-                                        let modeLabel = KotoStrategyPolicy.displayName(for: mode)
-                                        if mode == selectedInteractionMode {
-                                            KotoIconLabel(modeLabel, icon: .check, size: KotoDesignTokens.Icon.Size.xs)
-                                        } else {
-                                            Text(modeLabel)
-                                        }
-                                    }
-                                }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    KotoIcon(.sliders, size: 11)
-                                    Text(KotoStrategyPolicy.displayName(for: selectedInteractionMode))
                                         .font(.system(size: 11.5, weight: .medium))
                                     KotoIcon(.chevronsUpDown, size: 10)
                                 }
@@ -375,7 +343,7 @@ struct KotoIOSDispatchProposalCardView: View {
                             .disabled(!canReject)
 
                             Button {
-                                onApprove(editedPrompt, selectedRuntimeMode, selectedInteractionMode)
+                                onApprove(editedPrompt, selectedRuntimeMode, .default)
                             } label: {
                                 HStack(spacing: 6) {
                                     if isSubmitting {

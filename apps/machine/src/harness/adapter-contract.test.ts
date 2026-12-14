@@ -256,7 +256,7 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
       expect(secondAssistant?.payload.text).toBe("[resumed] Reply: After unload");
     });
 
-    it("enforces orthogonal dual-axis strategy and maxRuntimeMode hard ceiling", async () => {
+    it("uses default interaction and enforces the maxRuntimeMode hard ceiling", async () => {
       const { mux, projectId } = await bootTestEnv({
         maxRuntimeMode: "auto-accept-edits",
         projectMaxRuntimeMode: "approval-required",
@@ -300,7 +300,7 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
         ),
       );
       expect(updatedStrategy.session.runtimeMode).toBe("approval-required");
-      expect(updatedStrategy.session.interactionMode).toBe("plan");
+      expect(updatedStrategy.session.interactionMode).toBe("default");
 
       await expect(
         mux.request(

@@ -550,7 +550,7 @@ describe("Runtime Request suspension, atomic CAS approval, and policy ceiling (#
       { clientActionId: "ceil-strat-ok" },
     )) as SessionStrategyUpdateResult;
     expect(stratOk.session.runtimeMode).toBe("auto-accept-edits");
-    expect(stratOk.session.interactionMode).toBe("plan");
+    expect(stratOk.session.interactionMode).toBe("default");
 
     // session.strategy.update above project ceiling -> forbidden, mode unchanged
     await expect(
@@ -1123,7 +1123,7 @@ describe("Runtime Request suspension, atomic CAS approval, and policy ceiling (#
     );
     expect(JSON.parse(String(msg3?.payload.text)).promptMeta).toMatchObject({
       runtimeMode: "approval-required",
-      interactionMode: "plan",
+      interactionMode: "default",
     });
 
     const fetched = (await client.mux.request("session.get", {

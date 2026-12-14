@@ -1639,12 +1639,14 @@ export class MachineDaemon {
             }
           }
           const patch = req.params ?? {};
+          const previous = this.config;
           try {
             this.config = applyRpcConfigPatch(
               this.paths.configPath,
               this.config,
               patch,
               this.getDiskSpaceCheckOptions(),
+              true,
             );
           } catch (err) {
             if (isKotoTransportError(err) && err.kotoError.code === "forbidden") {
@@ -1665,6 +1667,33 @@ export class MachineDaemon {
             this.harnessCatalog.applyConfig(this.config.harnesses);
           }
           const policyAfterConfig = this.dispatchGuard?.getEffectiveMachinePolicy();
+          if (previous.allowRemoteTerminal && !this.config.allowRemoteTerminal) {
+            this.ptyManager?.revokeRemoteTerminals();
+          }
+          if (
+            policyAfterConfig !== undefined &&
+            (previous.localCeiling !== this.config.localCeiling ||
+              previous.maxRuntimeMode !== this.config.maxRuntimeMode ||
+              previous.mindMaxRuntimeMode !== this.config.mindMaxRuntimeMode ||
+              previous.allowRemoteTerminal !== this.config.allowRemoteTerminal)
+          ) {
+            const updatedMachine = this.getMachineState();
+            this.broadcastEvent(
+              this.store.appendEvent("machine.policy.updated", {
+                machineId: updatedMachine.machineId,
+                localCeiling: policyAfterConfig.localCeiling,
+                effectiveAuthorizationLevel: policyAfterConfig.effectiveAuthorizationLevel,
+                effectiveMindMaxRuntimeMode: policyAfterConfig.effectiveMindMaxRuntimeMode,
+                machine: updatedMachine as unknown as JsonObject,
+                updatedAt: new Date().toISOString(),
+              }),
+            );
+            this.dispatchGuard?.recordPolicyUpdated({
+              method: "machine.config.update",
+              effectiveAuthorizationLevel: policyAfterConfig.effectiveAuthorizationLevel,
+              effectiveMindMaxRuntimeMode: policyAfterConfig.effectiveMindMaxRuntimeMode,
+            });
+          }
           const result = machineConfigUpdateResultSchema.parse({
             config: {
               ...toMachineConfigView(this.config),

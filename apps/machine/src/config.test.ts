@@ -43,9 +43,9 @@ describe("machine directories, config isolation, and disk guard", () => {
     expect(statSync(paths.auditDir).mode & 0o777).toBe(0o700);
 
     const config = loadOrCreateMachineConfig(paths.configPath);
-    expect(config.localCeiling).toBe("read-only");
-    expect(config.maxRuntimeMode).toBe("approval-required");
-    expect(config.mindMaxRuntimeMode).toBe("approval-required");
+    expect(config.localCeiling).toBe("auto-dispatch");
+    expect(config.maxRuntimeMode).toBe("full-access");
+    expect(config.mindMaxRuntimeMode).toBe("full-access");
     expect(config.allowRemoteTerminal).toBe(false);
     expect(statSync(paths.configPath).mode & 0o777).toBe(0o600);
   });
@@ -69,8 +69,8 @@ describe("machine directories, config isolation, and disk guard", () => {
 
     // Verify file on disk was untouched
     const reloaded = loadOrCreateMachineConfig(paths.configPath);
-    expect(reloaded.localCeiling).toBe("read-only");
-    expect(reloaded.maxRuntimeMode).toBe("approval-required");
+    expect(reloaded.localCeiling).toBe("auto-dispatch");
+    expect(reloaded.maxRuntimeMode).toBe("full-access");
     expect(reloaded.allowRemoteTerminal).toBe(false);
 
     // Safe field update succeeds
@@ -172,9 +172,9 @@ describe("machine directories, config isolation, and disk guard", () => {
 
     const afterRejected = loadOrCreateMachineConfig(paths.configPath);
     expect(afterRejected.harnesses.claude.enabled).toBe(true);
-    expect(afterRejected.localCeiling).toBe("read-only");
-    expect(afterRejected.maxRuntimeMode).toBe("approval-required");
-    expect(afterRejected.mindMaxRuntimeMode).toBe("approval-required");
+    expect(afterRejected.localCeiling).toBe("auto-dispatch");
+    expect(afterRejected.maxRuntimeMode).toBe("full-access");
+    expect(afterRejected.mindMaxRuntimeMode).toBe("full-access");
     expect(afterRejected.allowRemoteTerminal).toBe(false);
 
     // Unknown nested key inside harness patch is rejected

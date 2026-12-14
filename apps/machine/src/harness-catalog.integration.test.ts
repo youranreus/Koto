@@ -321,22 +321,8 @@ describe("Harness catalog probing, cache degradation, config RPC guardrails, and
         /disabled/i.test(err.kotoError.message),
     );
 
-    // Security ceiling fields remain strictly forbidden over RPC
-    for (const [key, value] of [
-      ["localCeiling", "auto-dispatch"],
-      ["maxRuntimeMode", "full-access"],
-      ["mindMaxRuntimeMode", "auto"],
-      ["allowRemoteTerminal", true],
-    ] as const) {
-      await expect(
-        mux.request("machine.config.update", {
-          [key]: value,
-          harnesses: [{ harnessId: "codex", enabled: true }],
-        }),
-      ).rejects.toSatisfy(
-        (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "forbidden",
-      );
-    }
+    const updated = await mux.request("machine.config.update", { maxRuntimeMode: "auto" });
+    expect(updated).toMatchObject({ config: { maxRuntimeMode: "auto" } });
 
     // Non-local (remote Hub) connection is strictly forbidden from updating machine config
     const clientCh = new InMemoryFrameChannel();

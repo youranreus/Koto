@@ -6,7 +6,7 @@ import SwiftUI
 /// Solid-surface inline approval card for `KotoDispatchProposal` inside the Mind conversation stream.
 /// Strictly obeys docs/spec/koto-v1.md §5.3 (solid opaque surface, 0.5pt semantic border, zero Liquid Glass,
 /// zero nested translucent cards) and ADR-0005 (15m TTL live countdown, pre-approval prompt editing,
-/// one-step `RuntimeMode × InteractionMode` selection capped by `mindMaxRuntimeMode`, offline read-only gating,
+/// one-step `RuntimeMode` selection capped by `mindMaxRuntimeMode`, offline read-only gating,
 /// and bidirectional jump to the resulting Coding Session).
 struct KotoDispatchProposalCardView: View {
     let proposal: KotoDispatchProposal
@@ -27,7 +27,6 @@ struct KotoDispatchProposalCardView: View {
 
     @State private var editedPrompt: String
     @State private var selectedRuntimeMode: KotoRuntimeMode
-    @State private var selectedInteractionMode: KotoInteractionMode
     @State private var isPromptExpandedInHistory: Bool = false
 
     init(
@@ -61,7 +60,6 @@ struct KotoDispatchProposalCardView: View {
         )
         self._editedPrompt = State(initialValue: proposal.editedPrompt ?? proposal.prompt)
         self._selectedRuntimeMode = State(initialValue: clampedInitialRuntime)
-        self._selectedInteractionMode = State(initialValue: proposal.approvedInteractionMode ?? proposal.requestedInteractionMode)
     }
 
     private var allowedRuntimeModes: [KotoRuntimeMode] {
@@ -516,41 +514,6 @@ struct KotoDispatchProposalCardView: View {
                 .disabled(isDisabled)
                 .kotoPointerCursor(!isDisabled)
 
-                // InteractionMode selector
-                HStack(spacing: 2) {
-                    ForEach(Array(KotoStrategyPolicy.allInteractionModes.enumerated()), id: \.offset) { _, mode in
-                        let isPicked = selectedInteractionMode == mode
-                        Button {
-                            selectedInteractionMode = mode
-                        } label: {
-                            Text(KotoStrategyPolicy.displayName(for: mode))
-                                .font(.system(size: 11.5, weight: isPicked ? .semibold : .medium))
-                                .foregroundStyle(
-                                    isPicked
-                                        ? KotoDesignTokens.accentColor
-                                        : KotoDesignTokens.Colors.textSecondary
-                                )
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4.5)
-                                .background(
-                                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
-                                        .fill(isPicked ? KotoDesignTokens.accentColor.opacity(0.12) : Color.clear)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(isDisabled)
-                        .kotoPointerCursor(!isDisabled)
-                    }
-                }
-                .padding(2)
-                .background(
-                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                        .fill(KotoDesignTokens.Colors.canvasBackground)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                        .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
-                )
             }
         }
     }
@@ -611,7 +574,7 @@ struct KotoDispatchProposalCardView: View {
                     onApprove(
                         isInterrupt ? nil : editedPrompt,
                         selectedRuntimeMode,
-                        selectedInteractionMode
+                        .default
                     )
                 } label: {
                     HStack(spacing: 6) {

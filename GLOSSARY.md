@@ -46,6 +46,12 @@ _Avoid_: Card, Ticket, Todo
 当一条 **Coding Session** 需要跨 **Machine** 或在同一 **Machine** 上切换 **Harness** 继续推进时，基于前序规范化转录与变更摘要生成结构化交接简报，并在目标环境开启新 **Coding Session** 同时挂接血缘指针的上下文接力机制。
 _Avoid_: Migration, Transfer, Sync Session
 
+**Machine Security Ceiling**:
+由目标 **Machine** 持有的硬限制，分别约束 **Mind** 的跨设备操作、所有 **Coding Session** 的执行权限以及 **Mind** 派发会话的额外执行权限。
+
+**Remote Grant**:
+独立于 **Machine Security Ceiling** 的跨设备授权，包括 **Mind** 的操作授权和助理会话的执行权限限制。
+
 **Dispatch Proposal**:
 当 **Mind** 请求向目标 **Machine** 的 **Project** 发起、续写、**Handoff** 或中断 **Coding Session** 且受策略约束需人工审批时，由 **Hub** 持久化生成的带时效异步授权单，供用户在 **Client** 上审阅、微调参数并批准或拒绝。
 _Avoid_: Approval Ticket, Action Request, Pending Command

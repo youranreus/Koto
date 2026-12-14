@@ -98,7 +98,6 @@ struct PendingNewSessionLaunch: Equatable, Sendable {
     let prompt: String
     let attachments: [KotoAttachmentMetadata]
     let runtimeMode: KotoRuntimeMode
-    let interactionMode: KotoInteractionMode
     let modelId: String?
     let thinkingLevel: String?
     let worktreeMode: DraftWorktreeMode
@@ -124,7 +123,6 @@ final class KotoMacWorkbenchModel {
     var draftModel: String?
     var draftThinkingLevel: String?
     var draftRuntimeMode: KotoRuntimeMode = .approvalRequired
-    var draftInteractionMode: KotoInteractionMode = .`default`
     var draftWorktreeMode: DraftWorktreeMode = .mainWorkspace
     var draftWorktreeBranch: String = ""
     var draftWorktreeCreateNewBranch: Bool = true
@@ -223,7 +221,6 @@ final class KotoMacWorkbenchModel {
     private static let lastDraftModelKey = "koto.mac.lastDraftModel"
     private static let lastDraftThinkingLevelKey = "koto.mac.lastDraftThinkingLevel"
     private static let lastDraftRuntimeModeKey = "koto.mac.lastDraftRuntimeMode"
-    private static let lastDraftInteractionModeKey = "koto.mac.lastDraftInteractionMode"
 
     // MARK: - Settings Modal & 2-Step Onboarding State
 
@@ -397,14 +394,6 @@ final class KotoMacWorkbenchModel {
                 // ignore unknown persisted value
             } else {
                 self.draftRuntimeMode = parsed
-            }
-        }
-        if let rawInteraction = UserDefaults.standard.string(forKey: Self.lastDraftInteractionModeKey),
-           let parsed: KotoInteractionMode = Self.decodeEnum(rawInteraction) {
-            if case .unknown = parsed {
-                // ignore unknown persisted value
-            } else {
-                self.draftInteractionMode = parsed
             }
         }
         if let firstSession = store.sessions.first {
@@ -741,10 +730,6 @@ final class KotoMacWorkbenchModel {
     var activeRuntimeMode: KotoRuntimeMode {
         let raw = selectedSession?.runtimeMode ?? pendingNewSessionLaunch?.runtimeMode ?? draftRuntimeMode
         return KotoStrategyPolicy.clamped(raw, ceiling: effectiveMaxRuntimeMode)
-    }
-
-    var activeInteractionMode: KotoInteractionMode {
-        selectedSession?.interactionMode ?? pendingNewSessionLaunch?.interactionMode ?? draftInteractionMode
     }
 
     var queuedTurns: [KotoSessionTurn] {
@@ -1249,9 +1234,8 @@ final class KotoMacWorkbenchModel {
         guard composerGate.canSend, (!prompt.isEmpty || !attachments.isEmpty) else { return }
 
         let modes = composerCapabilities?.availableModes
-        guard KotoStrategyPolicy.supports(activeRuntimeMode, availableModes: modes),
-              KotoStrategyPolicy.supportsInteraction(activeInteractionMode, availableModes: modes) else {
-            inlineErrorMessage = "当前版本不支持所选权限或交互模式，请更换选项后重试"
+        guard KotoStrategyPolicy.supports(activeRuntimeMode, availableModes: modes) else {
+            inlineErrorMessage = "当前版本不支持所选权限，请更换后重试"
             return
         }
         inlineErrorMessage = nil
@@ -1347,7 +1331,6 @@ final class KotoMacWorkbenchModel {
                 prompt: prompt,
                 attachments: attachments,
                 runtimeMode: clampedRuntimeMode,
-                interactionMode: draftInteractionMode,
                 modelId: targetModel,
                 thinkingLevel: targetThinking,
                 worktreeMode: draftWorktreeMode,
@@ -1382,7 +1365,6 @@ final class KotoMacWorkbenchModel {
         draftModel = pending.modelId
         draftThinkingLevel = pending.thinkingLevel
         draftRuntimeMode = pending.runtimeMode
-        draftInteractionMode = pending.interactionMode
         store.setComposerDraft(pending.prompt, for: draftKey)
         pendingAttachmentsByDraftKey[draftKey] = pending.attachments
         pendingNewSessionLaunch = nil
@@ -1399,7 +1381,7 @@ final class KotoMacWorkbenchModel {
                     harnessId: launch.harnessId,
                     title: nil,
                     runtimeMode: launch.runtimeMode,
-                    interactionMode: launch.interactionMode,
+                    interactionMode: .default,
                     model: launch.modelId,
                     thinkingLevel: launch.thinkingLevel,
                     worktreeId: launch.worktreeId,
@@ -1793,12 +1775,6 @@ final class KotoMacWorkbenchModel {
                     UserDefaults.standard.set(encoded, forKey: Self.lastDraftRuntimeModeKey)
                 }
             }
-            if let interactionMode {
-                draftInteractionMode = interactionMode
-                if let encoded = Self.encodeEnum(draftInteractionMode) {
-                    UserDefaults.standard.set(encoded, forKey: Self.lastDraftInteractionModeKey)
-                }
-            }
             if let model {
                 draftModel = model
                 UserDefaults.standard.set(model, forKey: Self.lastDraftModelKey)
@@ -1922,9 +1898,6 @@ final class KotoMacWorkbenchModel {
         }
         if let encodedRuntime = Self.encodeEnum(draftRuntimeMode) {
             UserDefaults.standard.set(encodedRuntime, forKey: Self.lastDraftRuntimeModeKey)
-        }
-        if let encodedInteraction = Self.encodeEnum(draftInteractionMode) {
-            UserDefaults.standard.set(encodedInteraction, forKey: Self.lastDraftInteractionModeKey)
         }
     }
 
@@ -2687,7 +2660,7 @@ final class KotoMacWorkbenchModel {
                         targetProjectId: targetProjectId,
                         targetHarnessId: handoffTargetHarnessId,
                         runtimeMode: clampedRuntimeMode,
-                        interactionMode: sourceSession.interactionMode,
+                        interactionMode: .default,
                         worktreeId: targetWorktreeId,
                         createWorktree: targetCreateWorktree,
                         useMainWorkspace: useMainWorkspace,
@@ -2701,7 +2674,7 @@ final class KotoMacWorkbenchModel {
                         targetHarnessId: handoffTargetHarnessId,
                         targetProjectId: targetProjectId,
                         runtimeMode: clampedRuntimeMode,
-                        interactionMode: sourceSession.interactionMode,
+                        interactionMode: .default,
                         worktreeId: targetWorktreeId,
                         createWorktree: targetCreateWorktree,
                         useMainWorkspace: useMainWorkspace,

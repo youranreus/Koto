@@ -8,7 +8,7 @@ import SwiftUI
 ///
 /// - Top bar: `×` / 「会话设置」 / `✓`
 /// - Strictly obeys `1 Coding Session ↔ 1 Harness` (Harness is displayed read-only; switching Harness uses Handoff).
-/// - Supports switching Model, `Thinking Level`, `RuntimeMode` (capped by `maxRuntimeMode`), and `InteractionMode`.
+/// - Supports switching Model, `Thinking Level`, `RuntimeMode` (capped by `maxRuntimeMode`),.
 /// - Hosts 「交回 Mind 接管」 and 「发起 Handoff」 actions cleanly at the bottom.
 struct KotoIOSSessionSettingsSheet: View {
     @Bindable var model: KotoIOSModel
@@ -17,7 +17,6 @@ struct KotoIOSSessionSettingsSheet: View {
     @State private var selectedModelId: String = ""
     @State private var selectedThinkingLevel: String = ""
     @State private var selectedRuntimeMode: KotoRuntimeMode = .approvalRequired
-    @State private var selectedInteractionMode: KotoInteractionMode = .`default`
     @State private var didInitialize = false
     @State private var hasUserModifiedModel = false
     @State private var hasUserModifiedThinking = false
@@ -50,7 +49,6 @@ struct KotoIOSSessionSettingsSheet: View {
 
     private var supportedSelection: Bool {
         KotoStrategyPolicy.supports(selectedRuntimeMode, availableModes: availableModes)
-            && KotoStrategyPolicy.supportsInteraction(selectedInteractionMode, availableModes: availableModes)
     }
 
     private var allowedRuntimeModes: [KotoRuntimeMode] {
@@ -124,7 +122,7 @@ struct KotoIOSSessionSettingsSheet: View {
                         }
                     }
 
-                    // Dual-Axis Strategy (RuntimeMode × InteractionMode)
+                    // Execution permission
                     Section {
                         let runtimeIndexBinding = Binding<Int>(
                             get: {
@@ -145,25 +143,6 @@ struct KotoIOSSessionSettingsSheet: View {
                         }
                         .disabled(isReadOnly)
 
-                        let interactionModes = KotoStrategyPolicy.allInteractionModes
-                        let interactionIndexBinding = Binding<Int>(
-                            get: {
-                                interactionModes.firstIndex(of: selectedInteractionMode) ?? 0
-                            },
-                            set: { idx in
-                                if interactionModes.indices.contains(idx) {
-                                    selectedInteractionMode = interactionModes[idx]
-                                }
-                            }
-                        )
-                        Picker("交互模式", selection: interactionIndexBinding) {
-                            ForEach(Array(interactionModes.enumerated()), id: \.offset) { idx, mode in
-                                let supported = KotoStrategyPolicy.supportsInteraction(mode, availableModes: availableModes)
-                                Text(KotoStrategyPolicy.displayName(for: mode) + (supported ? "" : "（当前版本不支持）"))
-                                    .tag(idx).disabled(!supported)
-                            }
-                        }
-                        .disabled(isReadOnly)
                     } header: {
                         Text("执行策略")
                     } footer: {
@@ -261,7 +240,6 @@ struct KotoIOSSessionSettingsSheet: View {
             session.runtimeMode,
             ceiling: model.activeSessionEffectiveMaxRuntimeMode
         )
-        selectedInteractionMode = session.interactionMode
     }
 
     /// Syncs `selectedModelId` and `selectedThinkingLevel` when the remote Harness catalog finishes
@@ -320,7 +298,7 @@ struct KotoIOSSessionSettingsSheet: View {
             model: modelValue.isEmpty ? nil : modelValue,
             thinkingLevel: thinkingValue.isEmpty ? nil : thinkingValue,
             runtimeMode: selectedRuntimeMode,
-            interactionMode: selectedInteractionMode
+            interactionMode: .default
         ) {
             dismiss()
         }

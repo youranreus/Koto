@@ -770,7 +770,7 @@ export class SessionManager {
     this.assertHarnessEnabled(harnessId);
     const adapter = this.getAdapterOrThrow(harnessId);
     const runtimeMode: RuntimeMode = params.runtimeMode ?? "approval-required";
-    const interactionMode: InteractionMode = params.interactionMode ?? "default";
+    const interactionMode: InteractionMode = "default";
     const origin: SessionOrigin = params.origin ?? "user";
     this.assertRuntimeModeAllowed(runtimeMode, origin, project.projectId);
     this.assertSupportedStrategy(
@@ -1014,8 +1014,7 @@ export class SessionManager {
         ? params.runtimeMode
         : minRuntimeMode(sourceSession.runtimeMode, effectiveCeiling);
     this.assertRuntimeModeAllowed(runtimeMode, origin, project.projectId);
-    const interactionMode: InteractionMode =
-      params.interactionMode ?? sourceSession.interactionMode;
+    const interactionMode: InteractionMode = "default";
     const handoffModelDefaults = this.harnessCatalog?.resolveSessionModelDefaults(
       targetHarnessId,
       params.model,
@@ -1304,7 +1303,7 @@ export class SessionManager {
         ? params.runtimeMode
         : minRuntimeMode("approval-required", effectiveCeiling);
     this.assertRuntimeModeAllowed(runtimeMode, origin, project.projectId);
-    const interactionMode: InteractionMode = params.interactionMode ?? "default";
+    const interactionMode: InteractionMode = "default";
     const handoffModelDefaults = this.harnessCatalog?.resolveSessionModelDefaults(
       targetHarnessId,
       params.model,
@@ -1517,7 +1516,7 @@ export class SessionManager {
     }
 
     const runtimeMode = params.runtimeMode ?? session.runtimeMode;
-    const interactionMode = params.interactionMode ?? session.interactionMode;
+    const interactionMode = "default";
     this.assertSupportedStrategy(session, runtimeMode, interactionMode);
     this.assertRuntimeModeAllowed(
       runtimeMode,
@@ -1912,7 +1911,7 @@ export class SessionManager {
         }
 
         const nextRuntimeMode = params.runtimeMode ?? session.runtimeMode;
-        const nextInteractionMode = params.interactionMode ?? session.interactionMode;
+        const nextInteractionMode = "default";
         this.assertRuntimeModeAllowed(nextRuntimeMode, session.origin, session.projectId);
         this.assertSupportedStrategy(session, nextRuntimeMode, nextInteractionMode);
 
@@ -2927,14 +2926,17 @@ export class SessionManager {
         session.projectId,
       );
       const effectiveRuntimeMode = minRuntimeMode(turn.runtimeMode, effectiveCeiling);
-      if (effectiveRuntimeMode !== turn.runtimeMode) {
-        this.store.updateTurn(turn.turnId, { runtimeMode: effectiveRuntimeMode });
+      if (effectiveRuntimeMode !== turn.runtimeMode || turn.interactionMode !== "default") {
+        this.store.updateTurn(turn.turnId, {
+          runtimeMode: effectiveRuntimeMode,
+          interactionMode: "default",
+        });
       }
       const clampedSessionMode = minRuntimeMode(session.runtimeMode, effectiveCeiling);
-      if (clampedSessionMode !== session.runtimeMode) {
+      if (clampedSessionMode !== session.runtimeMode || session.interactionMode !== "default") {
         const clampedUpdate = this.store.updateSession(
           session.sessionId,
-          { runtimeMode: clampedSessionMode },
+          { runtimeMode: clampedSessionMode, interactionMode: "default" },
           { emitMachineEvent: true },
         );
         session = clampedUpdate.session;
@@ -2981,7 +2983,7 @@ export class SessionManager {
           prompt: turn.prompt,
           ...(harnessAttachments !== undefined ? { attachments: harnessAttachments } : {}),
           runtimeMode: effectiveRuntimeMode,
-          interactionMode: turn.interactionMode,
+          interactionMode: "default",
           ...(turnModel !== undefined ? { model: turnModel } : {}),
           ...(turnThinkingLevel !== undefined ? { thinkingLevel: turnThinkingLevel } : {}),
         },

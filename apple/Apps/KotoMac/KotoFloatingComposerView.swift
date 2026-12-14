@@ -16,7 +16,6 @@ struct KotoFloatingComposerView: View {
     @State private var isDropTargeted: Bool = false
     @State private var isModelPickerPresented: Bool = false
     @State private var isRuntimeModePopoverPresented: Bool = false
-    @State private var isInteractionModePopoverPresented: Bool = false
     @State private var hasUncommittedEditorInput: Bool = false
     @State private var focusRequestToken: Int = 0
 
@@ -548,39 +547,6 @@ struct KotoFloatingComposerView: View {
                             isRuntimeModePopoverPresented = false
                         }
                         .disabled(!allowed)
-                    }
-                }
-            }
-
-            // InteractionMode Grok popover selector
-            Button {
-                isInteractionModePopoverPresented.toggle()
-            } label: {
-                KotoSelectTrigger(
-                    KotoStrategyPolicy.displayName(for: model.activeInteractionMode),
-                    leadingIcon: model.activeInteractionMode == .plan ? .clipboardCheck : .zap,
-                    isActive: isInteractionModePopoverPresented,
-                    style: .subtle
-                )
-            }
-            .buttonStyle(.plain)
-            .disabled(disableStrategyChanges)
-            .kotoPointerCursor(!disableStrategyChanges)
-            .help("交互模式（默认 / 计划）")
-            .kotoFloatingMenu(isPresented: $isInteractionModePopoverPresented, edge: .top, alignment: .leading) {
-                KotoMenuPopoverSurface(minWidth: 150) {
-                    ForEach(Array(KotoStrategyPolicy.allInteractionModes.enumerated()), id: \.offset) { _, mode in
-                        let supported = KotoStrategyPolicy.supportsInteraction(mode, availableModes: modes)
-                        KotoMenuPopoverRow(
-                            KotoStrategyPolicy.displayName(for: mode),
-                            subtitle: supported ? nil : "当前版本不支持",
-                            leadingIcon: mode == .plan ? .clipboardCheck : .zap,
-                            isSelected: model.activeInteractionMode == mode
-                        ) {
-                            model.updateStrategy(interactionMode: mode)
-                            isInteractionModePopoverPresented = false
-                        }
-                        .disabled(!supported)
                     }
                 }
             }

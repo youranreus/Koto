@@ -224,6 +224,10 @@ describe("Machine independent localCeiling validator, policy tightening, red-lin
       ...daemonOptions,
     });
     const discovery = await daemon.start();
+    daemon.getStore().setEffectiveMachinePolicy({
+      authorizationLevel: daemon.getMachineState().localCeiling,
+      mindMaxRuntimeMode: daemon.getMachineState().mindMaxRuntimeMode,
+    });
     cleanups.push(async () => {
       await daemon.shutdown({ drainTimeoutMs: 1_500 });
     });

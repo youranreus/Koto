@@ -1345,7 +1345,7 @@ export class HubMcpServer {
     const project = this.store.getProject(projectId);
     const effectiveLevel = minAuthorizationLevel(
       machine.localCeiling,
-      machine.effectiveAuthorizationLevel,
+      machine.effectiveAuthorizationLevel ?? "context-only",
       project?.authorizationLevel,
     );
     if (effectiveLevel === "context-only") {

@@ -299,7 +299,7 @@ describe("koto-machine local loopback PTY integration", () => {
   });
 
   it("hard-rejects non-loopback PTY RPCs and binary streams when allowRemoteTerminal is false", async () => {
-    const { daemon, projectDir } = await startTestDaemon();
+    const { daemon, projectDir, clientMux } = await startTestDaemon();
 
     const clientCh = new InMemoryFrameChannel();
     const serverCh = new InMemoryFrameChannel();
@@ -357,6 +357,21 @@ describe("koto-machine local loopback PTY integration", () => {
     await waitForCondition(() => remoteStream.state === "closed");
     expect(closeErrorCode).toBe("forbidden");
     expect(daemon.getPtyManager().getActivePtyCount()).toBe(0);
+
+    await clientMux.request("machine.config.update", { allowRemoteTerminal: true });
+    const params = { cwd: projectDir, cols: 80, rows: 24, shell: "/bin/sh" };
+    const local = ptySpawnResultSchema.parse(await clientMux.request("pty.spawn", params));
+    const remote = ptySpawnResultSchema.parse(await remoteClientMux.request("pty.spawn", params));
+    const remotePty = remoteClientMux.openPty(remote.ptyId);
+    expect(daemon.getPtyManager().getActivePtyCount()).toBe(2);
+
+    await clientMux.request("machine.config.update", { allowRemoteTerminal: false });
+    await waitForCondition(() => remotePty.state === "closed");
+    await waitForCondition(() => daemon.getPtyManager().getActivePtyCount() === 1);
+    await clientMux.request("pty.resize", { ptyId: local.ptyId, cols: 100, rows: 30 });
+    await expect(remoteClientMux.request("pty.spawn", params)).rejects.toMatchObject({
+      kotoError: { code: "forbidden" },
+    });
   });
 
   it("cleans up spawned PTYs automatically when client disconnects", async () => {

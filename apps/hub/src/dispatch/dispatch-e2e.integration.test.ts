@@ -352,6 +352,11 @@ describe("End-to-end Mind cross-machine dispatch authorization, Dispatch Proposa
 
     await machine.waitForHubSynced(8_000);
 
+    expect(hub.getStore().getMachine(discovery.machineId)).toMatchObject({
+      effectiveAuthorizationLevel: "context-only",
+      effectiveMindMaxRuntimeMode: "approval-required",
+    });
+
     // Register a project locally on Machine and wait for Hub sync
     const localAdapter = new LocalLoopbackAdapter({
       url: discovery.wsUrl,
@@ -364,6 +369,15 @@ describe("End-to-end Mind cross-machine dispatch authorization, Dispatch Proposa
       localMux.close();
       localConn.close();
     });
+
+    await localMux.request(
+      "machine.policy.update",
+      {
+        authorizationLevel: options?.localCeiling ?? "approve-required",
+        mindMaxRuntimeMode: options?.mindMaxRuntimeMode ?? "auto-accept-edits",
+      },
+      { clientActionId: "initial-machine-grant" },
+    );
 
     const reg = projectRegisterResultSchema.parse(
       await localMux.request(
@@ -617,6 +631,7 @@ describe("End-to-end Mind cross-machine dispatch authorization, Dispatch Proposa
     );
     expect(winResult.dispatched).toBe(true);
     expect(winResult.proposal.status).toBe("approved");
+    expect(winResult.proposal.approvedInteractionMode).toBe("default");
     expect(winResult.session?.origin).toBe("mind");
     expect(winResult.session?.sourceMindSessionId).toBe("mind-sess-101");
     expect(winResult.session?.sourceDispatchProposalId).toBe(createBody.proposalId);

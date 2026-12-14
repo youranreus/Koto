@@ -157,13 +157,13 @@ export class MachineDispatchGuard {
 
     const effectiveAuthorizationLevel = minAuthorizationLevel(
       config.localCeiling,
-      stored.authorizationLevel,
+      stored.authorizationLevel ?? "context-only",
       panicLocked ? "read-only" : undefined,
     );
     const effectiveMindMaxRuntimeMode = minRuntimeMode(
       config.maxRuntimeMode,
       config.mindMaxRuntimeMode,
-      stored.mindMaxRuntimeMode,
+      stored.mindMaxRuntimeMode ?? "approval-required",
     );
 
     return {

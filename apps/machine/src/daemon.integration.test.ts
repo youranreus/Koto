@@ -132,7 +132,7 @@ afterEach(async () => {
 });
 
 describe("MachineDaemon end-to-end loopback & lifecycle", () => {
-  it("runs full Project register/list/remove flow over real LocalLoopbackAdapter and enforces read-only config ceiling", async () => {
+  it("runs full Project register/list/remove flow over real LocalLoopbackAdapter and validates local config changes", async () => {
     const home = makeTempDir("koto-e2e-home-");
     const repoDir = createGitRepo("koto-e2e-repo-", "git@github.com:youranreus/Koto.git");
 
@@ -164,18 +164,25 @@ describe("MachineDaemon end-to-end loopback & lifecycle", () => {
     const initPayload = resyncRequiredPayloadSchema.parse(initSubRes.error?.details);
     expect(initPayload.reason).toBe("initial_sync");
     expect(initPayload.snapshot.projects).toEqual([]);
-    expect(initPayload.snapshot.machine.localCeiling).toBe("read-only");
+    expect(initPayload.snapshot.machine).toMatchObject({
+      localCeiling: "auto-dispatch",
+      maxRuntimeMode: "full-access",
+      mindMaxRuntimeMode: "full-access",
+      effectiveAuthorizationLevel: "context-only",
+      effectiveMindMaxRuntimeMode: "approval-required",
+      allowRemoteTerminal: false,
+    });
 
-    // Attempt to mutate localCeiling or maxRuntimeMode over RPC -> strictly forbidden
+    // Malformed local changes are rejected without advancing the event cursor
     await expect(
-      conn.mux.request("machine.config.update", { localCeiling: "auto-dispatch" }),
+      conn.mux.request("machine.config.update", { localCeiling: "invalid" }),
     ).rejects.toSatisfy((err: unknown) => {
-      return isKotoTransportError(err) && err.kotoError.code === "forbidden";
+      return isKotoTransportError(err) && err.kotoError.code === "invalid_request";
     });
     await expect(
-      conn.mux.request("machine.config.update", { maxRuntimeMode: "full-access" }),
+      conn.mux.request("machine.config.update", { maxRuntimeMode: "invalid" }),
     ).rejects.toSatisfy((err: unknown) => {
-      return isKotoTransportError(err) && err.kotoError.code === "forbidden";
+      return isKotoTransportError(err) && err.kotoError.code === "invalid_request";
     });
 
     // Listen for live project.registered event
@@ -578,7 +585,7 @@ exit 1
     const cfgGet = machineConfigGetResultSchema.parse(
       await client.mux.request("machine.config.get"),
     );
-    expect(cfgGet.config.localCeiling).toBe("read-only");
+    expect(cfgGet.config.localCeiling).toBe("auto-dispatch");
     const cfgUpd = machineConfigUpdateResultSchema.parse(
       await client.mux.request("machine.config.update", { name: "Renamed Mac" }),
     );

@@ -479,6 +479,30 @@ describe("Koto v1.0 Release Gate & Full-Chain Acceptance (#59)", () => {
       });
 
       await daemon.waitForHubSynced(6_000);
+      const local = await new LocalLoopbackAdapter({
+        url: started.wsUrl,
+        token: started.loopbackToken,
+        handshake: { role: "client", capabilities: ["stream-mux"] },
+      }).connect();
+      const localMux = local.createStreamMux({ heartbeat: { enabled: false } });
+      try {
+        await localMux.request(
+          "machine.policy.update",
+          {
+            authorizationLevel: opts.localCeiling,
+            mindMaxRuntimeMode: "auto-accept-edits",
+          },
+          { clientActionId: "initial-machine-grant" },
+        );
+      } finally {
+        localMux.close();
+        local.close();
+      }
+      await waitFor(
+        () =>
+          hub.getStore().getMachine(enrolled.machineId)?.effectiveAuthorizationLevel ===
+          opts.localCeiling,
+      );
       return {
         baseDir,
         repoDir,
