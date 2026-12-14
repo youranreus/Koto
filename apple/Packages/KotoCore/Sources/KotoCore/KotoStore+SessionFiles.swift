@@ -14,7 +14,7 @@ public struct KotoSessionFileLocation: Equatable, Sendable {
         var lines: ClosedRange<Int>?
         // A basename link such as README.md:12 is parsed by Foundation as an opaque URL.
         if let scheme = components.scheme, !url.isFileURL {
-            guard scheme.contains("."), Self.parseLines(path) != nil else { return nil }
+            guard !["http", "https", "mailto", "tel", "ftp", "koto"].contains(scheme.lowercased()), Self.parseLines(path) != nil else { return nil }
             path = scheme + ":" + path
         }
         if let fragment = components.fragment {
@@ -87,7 +87,7 @@ public struct KotoSessionFileTab: Identifiable, Equatable, Sendable {
     public var canQuoteSelection: Bool {
         guard let selection else { return false }
         return selection.lowerBound >= snapshot.startLine
-            && selection.upperBound <= snapshot.endLine - (snapshot.truncated ? 1 : 0)
+            && selection.upperBound <= snapshot.endLine - ((snapshot.lastLinePartial ?? snapshot.truncated) ? 1 : 0)
     }
 }
 
@@ -201,13 +201,11 @@ extension KotoStore {
         if longestRun >= fence.count { fence = String(repeating: "`", count: longestRun + 1) }
         var link = URLComponents()
         link.path = "./" + tab.path
-        let lineLabel = lines.lowerBound == lines.upperBound ? "L\(lines.lowerBound)" : "L\(lines.lowerBound)-L\(lines.upperBound)"
+        let lineLabel = ComposerQuoteFormatting.lineLabel(lines)
         link.fragment = lineLabel
         guard let destination = link.string else { return false }
         let quote = "> [\(lineLabel)](<\(destination)>)\n\n\(fence)\n\(snippet)\n\(fence)\n"
-        let draft = composerDraft(for: sessionID)
-        let separation = draft.isEmpty || draft.hasSuffix("\n\n") ? "" : (draft.hasSuffix("\n") ? "\n" : "\n\n")
-        setComposerDraft(draft + separation + quote, for: sessionID)
+        setComposerDraft(ComposerQuoteFormatting.appending(quote, to: composerDraft(for: sessionID)), for: sessionID)
         return true
     }
 }

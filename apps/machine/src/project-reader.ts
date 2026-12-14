@@ -197,10 +197,10 @@ export class ProjectReadManager {
 
   readProjectFile(params: ProjectFileReadParams): ProjectFileReadResult {
     const target = this.resolveTargetDirectory(params.projectId, params.sessionId);
-    const rawPath = params.path.trim();
+    const rawPath = params.path;
 
     if (
-      rawPath.length === 0 ||
+      rawPath.trim().length === 0 ||
       rawPath.includes("\0") ||
       isAbsolute(rawPath) ||
       rawPath.startsWith("~")
@@ -320,6 +320,12 @@ export class ProjectReadManager {
       params.endLine === undefined
         ? startLine <= totalLines && actualEndLine < totalLines
         : params.endLine > maxAllowedEndLine && totalLines > maxAllowedEndLine;
+    const lastLinePartial =
+      actualEndLine > 0 &&
+      ((bounded.truncated &&
+        bounded.text.length < joined.length &&
+        joined[bounded.text.length] !== "\n") ||
+        (scanTruncated && actualEndLine === totalLines));
     const normalizedRelPath = relative(target.cwd, realFilePath).replaceAll("\\", "/");
 
     return projectFileReadResultSchema.parse({
@@ -329,6 +335,7 @@ export class ProjectReadManager {
       startLine,
       endLine: actualEndLine,
       totalLines,
+      lastLinePartial,
       content: bounded.text,
       truncated: bounded.truncated || lineCapped || scanTruncated,
       byteLength: bounded.byteLength,

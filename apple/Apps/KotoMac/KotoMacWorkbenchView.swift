@@ -67,6 +67,7 @@ struct KotoMacWorkbenchView: View {
                             KotoSessionFilePaneView(store: model.store, sessionID: sessionID, pane: pane)
                                 .frame(minWidth: 340, idealWidth: 460, maxWidth: 600)
                                 .id(sessionID)
+                                .transition(.opacity)
                         } else if !model.isMindViewActive && model.isDiffSidebarOpen && model.selectedSession != nil {
                             KotoDiffSidebarView(model: model)
                                 .frame(minWidth: 420, idealWidth: 520, maxWidth: 680)
@@ -86,6 +87,10 @@ struct KotoMacWorkbenchView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .animation(KotoMotion.drawer(reduceMotion: reduceMotion), value: model.isDiffSidebarOpen)
+            .animation(
+                reduceMotion ? nil : .easeOut(duration: 0.14),
+                value: model.selectedSession.flatMap { model.store.sessionFilePanes[$0.sessionId]?.isVisible }
+            )
             .animation(KotoMotion.drawer(reduceMotion: reduceMotion), value: model.isMindDrawerOpen)
             .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.isKanbanFullscreen)
 

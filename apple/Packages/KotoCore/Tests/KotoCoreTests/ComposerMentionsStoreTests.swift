@@ -21,6 +21,16 @@ struct ComposerMentionsStoreTests {
         private var fileText: [String: String] = [:]
         private var pendingFileResponse: (() -> Void)?
 
+        private var sessions: [String: KotoCodingSession] = [:]
+
+        func setSession(_ session: KotoCodingSession) {
+            lock.withLock { sessions[session.sessionId] = session }
+        }
+
+        func session(_ id: String) -> KotoCodingSession? {
+            lock.withLock { sessions[id] }
+        }
+
         func setFileText(_ text: String, sessionID: String) {
             lock.withLock { fileText[sessionID] = text }
         }
@@ -130,7 +140,14 @@ struct ComposerMentionsStoreTests {
     }
 
     nonisolated private static func replyToFileRead(_ req: KotoReqFrame, params: KotoProjectFileReadParams, machineID: String, on connection: MockLoopbackConnection, recorded: RecordedRPCs) {
-        let content = recorded.getFileText(sessionID: params.sessionId ?? "")
+        let sessionID = params.sessionId ?? ""
+        let content: String
+        if let session = recorded.session(sessionID),
+           let text = try? String(contentsOf: URL(fileURLWithPath: session.cwd).appending(path: params.path), encoding: .utf8) {
+            content = text.components(separatedBy: "\n").dropFirst((params.startLine ?? 1) - 1).first ?? ""
+        } else {
+            content = recorded.getFileText(sessionID: sessionID)
+        }
         let line = params.startLine ?? 1
         let result = KotoProjectFileReadResult(
             projectId: params.projectId, machineId: machineID, path: params.path,
@@ -165,6 +182,12 @@ struct ComposerMentionsStoreTests {
                         epochId: "local-epoch-1",
                         heartbeatIntervalMs: 60_000
                     )))
+                case .sub(let sub) where sub.channel.hasPrefix("session:"):
+                    let ack = KotoSessionSubscribeAckResult(
+                        mode: .upToDate, epochId: "local-epoch-1",
+                        sessionId: String(sub.channel.dropFirst("session:".count)), sessionSeq: 0, hasActiveTurn: false
+                    )
+                    conn.pushServerFrame(.res(KotoResFrame(id: sub.id, ok: true, result: try? KotoJSONCodec.encodeToValue(ack))))
                 case .sub(let sub):
                     let ack = KotoMachineSubscribeAckResult(
                         mode: .upToDate,
@@ -202,7 +225,15 @@ struct ComposerMentionsStoreTests {
                         )))
                         return
                     }
-                    if req.method == "project.file.read",
+                    if req.method == "session.snapshot", case .string(let sessionID) = req.params?["sessionId"],
+                       let session = recorded.session(sessionID) {
+                        let snapshot = KotoSessionSnapshot(
+                            epochId: "local-epoch-1", sessionSeq: 0, session: session,
+                            activeTurn: nil, queuedTurns: [], pendingRuntimeRequests: [], recentEvents: [],
+                            draftSnapshot: nil, generatedAt: "2026-12-13T17:00:00Z"
+                        )
+                        conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try? KotoJSONCodec.encodeToValue(snapshot))))
+                    } else if req.method == "project.file.read",
                        let params = try? KotoJSONCodec.decode(KotoProjectFileReadParams.self, from: req.params ?? [:]) {
                         Self.replyToFileRead(req, params: params, machineID: "machine-local", on: conn, recorded: recorded)
                     } else if req.method == "harness.skills.list",
@@ -403,12 +434,38 @@ struct ComposerMentionsStoreTests {
         let recorded = RecordedRPCs()
         let (store, cleanup) = try await makeDualStore(recorded: recorded)
         defer { Task { await cleanup() } }
-        let a = TestFixtures.makeSession(sessionId: "worktree-a", cwd: "/worktrees/a")
-        let b = TestFixtures.makeSession(sessionId: "worktree-b", cwd: "/worktrees/b")
-        store.sessionsById[a.sessionId] = a
-        store.sessionsById[b.sessionId] = b
-        recorded.setFileText("original A ` ```", sessionID: a.sessionId)
-        recorded.setFileText("contents of B", sessionID: b.sessionId)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func git(_ args: String...) throws {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            process.arguments = args
+            process.currentDirectoryURL = root
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            try process.run()
+            process.waitUntilExit()
+            try #require(process.terminationStatus == 0)
+        }
+        try git("init", "-b", "main")
+        try git("-c", "user.name=Koto Test", "-c", "user.email=test@koto.local", "-c", "commit.gpgSign=false", "commit", "--allow-empty", "-m", "test root")
+        try git("worktree", "add", "--detach", "a")
+        try git("worktree", "add", "--detach", "b")
+        let a = TestFixtures.makeSession(sessionId: "worktree-a", cwd: root.appending(path: "a").path)
+        let b = TestFixtures.makeSession(sessionId: "worktree-b", cwd: root.appending(path: "b").path)
+        func write(_ text: String, in session: KotoCodingSession) throws {
+            let sources = URL(fileURLWithPath: session.cwd).appending(path: "Sources")
+            try FileManager.default.createDirectory(at: sources, withIntermediateDirectories: true)
+            try (String(repeating: "heading\n", count: 7) + text).write(to: sources.appending(path: "shared.swift"), atomically: true, encoding: .utf8)
+        }
+        for session in [a, b] {
+            store.sessionsById[session.sessionId] = session
+            recorded.setSession(session)
+        }
+        try write("original A ` ```", in: a)
+        try write("contents of B", in: b)
+        try await store.openSession(a.sessionId)
         let url = try #require(URL(string: "Sources/shared.swift#L8"))
         let aLocation = try #require(KotoSessionFileLocation(url: url, cwd: a.cwd))
         let bLocation = try #require(KotoSessionFileLocation(url: url, cwd: b.cwd))
@@ -419,12 +476,16 @@ struct ComposerMentionsStoreTests {
         let draft = store.composerDraft(for: a.sessionId)
         #expect(draft.contains("Sources/shared.swift#L8"))
         #expect(draft.contains("\n````\noriginal A ` ```\n````\n"))
-        recorded.setFileText("changed A", sessionID: a.sessionId)
+        try write("changed A", in: a)
+        await store.closeSession(a.sessionId)
+        try await store.openSession(b.sessionId)
 
         #expect(store.sessionFilePanes[b.sessionId] == nil)
         await store.openSessionFile(bLocation, sessionID: b.sessionId)
         #expect(store.sessionFilePanes[b.sessionId]?.selectedTab?.lines == ["contents of B"])
         #expect(store.composerDraft(for: b.sessionId).isEmpty)
+        await store.closeSession(b.sessionId)
+        try await store.openSession(a.sessionId)
         #expect(store.sessionFilePanes[a.sessionId]?.selectedTab?.targetLines == 8...8)
         #expect(store.sessionFilePanes[a.sessionId]?.selectedTab?.lines == ["original A ` ```"])
         #expect(store.composerDraft(for: a.sessionId) == draft)

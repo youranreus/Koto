@@ -72,6 +72,7 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
         maxBytes: 18,
       });
       expect(truncated.truncated).toBe(true);
+      expect(truncated.lastLinePartial).toBe(true);
       expect(truncated.byteLength).toBeLessThanOrEqual(18);
       expect(truncated.content).not.toContain("\uFFFD");
 
@@ -144,6 +145,8 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
     const projectDir = makeTempDir("koto-reader-permission-proj-");
     const protectedPath = join(projectDir, "protected.txt");
     writeFileSync(protectedPath, "private contents");
+    writeFileSync(join(projectDir, " spaced.txt "), "exact filename");
+    writeFileSync(join(projectDir, "spaced.txt"), "different filename");
     const store = new MachineStore({
       dbPath: join(baseDir, "machine.db"),
       machineId: "machine-read-permission",
@@ -152,6 +155,7 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
       const { project } = store.registerProject({ rootPath: projectDir, name: "Permissions" });
       const reader = new ProjectReadManager({ store, getEnv: () => process.env });
       const read = (path: string) => reader.readProjectFile({ projectId: project.projectId, path });
+      expect(read(" spaced.txt ").content).toBe("exact filename");
       expect(() => read("missing.txt")).toThrow(expect.objectContaining({ code: "not_found" }));
       if (process.platform !== "win32" && process.getuid?.() !== 0) {
         chmodSync(protectedPath, 0o000);
@@ -236,6 +240,7 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
       expect(firstPage.endLine).toBe(400);
       expect(firstPage.totalLines).toBe(450);
       expect(firstPage.truncated).toBe(true);
+      expect(firstPage.lastLinePartial).toBe(false);
 
       // Starting at line 51 with omitted endLine reaches line 450 (exact 400 lines, hits EOF) -> truncated MUST be false
       const tailPage = reader.readProjectFile({

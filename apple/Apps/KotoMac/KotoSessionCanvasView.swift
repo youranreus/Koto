@@ -879,7 +879,7 @@ struct KotoSessionCanvasView: View {
             }
 
         case .assistantTurn(let turn):
-            KotoADEAssistantTurnView(turn: turn)
+            KotoADEAssistantTurnView(turn: turn, sessionCwd: model.selectedSession?.cwd)
 
         case .turnStatus(let entry):
             if case .turnStatus(let status, let stopReason, let errorMessage) = entry.kind {

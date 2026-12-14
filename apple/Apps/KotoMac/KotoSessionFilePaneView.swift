@@ -86,7 +86,7 @@ struct KotoSessionFilePaneView: View {
                 if let target = tab.targetLines, target.upperBound > end {
                     Text(tab.snapshot.truncated ? "部分指定行未能载入" : "部分指定行超出文件范围")
                 }
-                Text("点按选行，按住 Shift 点按可选范围")
+                Text("点按选行，按住 ⇧ 点按可选范围")
                 ScrollViewReader { proxy in
                     ScrollView([.vertical, .horizontal]) {
                         VStack(alignment: .leading, spacing: 0) {
@@ -152,12 +152,7 @@ struct KotoSessionFilePaneView: View {
     }
 
     private func closeButton(_ label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            KotoIcon(.x, size: KotoDesignTokens.Icon.Size.xs)
-        }
-        .buttonStyle(.plain)
-        .kotoPointerCursor()
-        .accessibilityLabel(label)
-        .help(label)
+        KotoIconButton(.x, size: .xs, accessibilityLabel: label, action: action)
+            .help(label)
     }
 }

@@ -391,6 +391,7 @@ export const projectFileReadResultSchema = z.object({
   startLine: positiveInt,
   endLine: nonNegativeInt,
   totalLines: nonNegativeInt,
+  lastLinePartial: z.boolean().optional(),
   content: z.string(),
   truncated: z.boolean(),
   byteLength: nonNegativeInt,

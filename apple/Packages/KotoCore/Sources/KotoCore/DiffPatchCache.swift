@@ -104,6 +104,19 @@ public enum DiffLineSide: String, Codable, Sendable, Equatable {
     case deletions
 }
 
+enum ComposerQuoteFormatting {
+    static func lineLabel(_ lines: ClosedRange<Int>) -> String {
+        let first = "L\(lines.lowerBound)"
+        return lines.lowerBound == lines.upperBound ? first : "\(first)-L\(lines.upperBound)"
+    }
+
+    static func appending(_ quote: String, to draft: String) -> String {
+        if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return quote }
+        let separation = draft.hasSuffix("\n\n") ? "" : (draft.hasSuffix("\n") ? "\n" : "\n\n")
+        return draft + separation + quote
+    }
+}
+
 /// Structured line-level code selection emitted by `@koto/diff-web` for one-click composer follow-up.
 public struct DiffLineSelectionQuote: Codable, Sendable, Equatable {
     public let path: String
@@ -130,10 +143,7 @@ public struct DiffLineSelectionQuote: Codable, Sendable, Equatable {
     }
 
     public var lineRangeLabel: String {
-        if startLine == endLine {
-            return "L\(startLine)"
-        }
-        return "L\(startLine)-L\(endLine)"
+        ComposerQuoteFormatting.lineLabel(startLine...endLine)
     }
 
     public var displayBadge: String {
@@ -152,17 +162,6 @@ public struct DiffLineSelectionQuote: Codable, Sendable, Equatable {
     }
 
     public func injectIntoDraft(_ existingDraft: String) -> String {
-        let quote = formattedComposerQuote()
-        let trimmed = existingDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            return "\(quote)\n"
-        }
-        if existingDraft.hasSuffix("\n\n") {
-            return "\(existingDraft)\(quote)\n"
-        }
-        if existingDraft.hasSuffix("\n") {
-            return "\(existingDraft)\n\(quote)\n"
-        }
-        return "\(existingDraft)\n\n\(quote)\n"
+        ComposerQuoteFormatting.appending(formattedComposerQuote() + "\n", to: existingDraft)
     }
 }

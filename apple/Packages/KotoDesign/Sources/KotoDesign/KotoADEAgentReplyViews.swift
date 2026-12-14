@@ -684,11 +684,13 @@ public struct KotoADEFooterView: View {
 public struct KotoADEAssistantTurnView: View {
     private let turn: KotoADEAssistantTurn
     private let unfoldWorkGroupInitially: Bool
+    private let sessionCwd: String?
     @State private var isTurnHovered = false
 
-    public init(turn: KotoADEAssistantTurn, unfoldWorkGroupInitially: Bool = false) {
+    public init(turn: KotoADEAssistantTurn, unfoldWorkGroupInitially: Bool = false, sessionCwd: String? = nil) {
         self.turn = turn
         self.unfoldWorkGroupInitially = unfoldWorkGroupInitially
+        self.sessionCwd = sessionCwd
     }
 
     public var body: some View {
@@ -717,7 +719,8 @@ public struct KotoADEAssistantTurnView: View {
                     ForEach(Array(turn.markdownSegments.enumerated()), id: \.offset) { idx, segment in
                         KotoStreamingMarkdownView(
                             markdown: segment,
-                            isStreaming: turn.isRunning && idx == turn.markdownSegments.count - 1
+                            isStreaming: turn.isRunning && idx == turn.markdownSegments.count - 1,
+                            sessionCwd: sessionCwd
                         )
                         .equatable()
                     }

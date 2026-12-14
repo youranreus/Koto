@@ -8111,6 +8111,7 @@ public struct KotoProjectFileReadResult: Codable, Sendable, Equatable {
     public let startLine: Int
     public let endLine: Int
     public let totalLines: Int
+    public let lastLinePartial: Bool?
     public let content: String
     public let truncated: Bool
     public let byteLength: Int
@@ -8123,6 +8124,7 @@ public struct KotoProjectFileReadResult: Codable, Sendable, Equatable {
         startLine: Int,
         endLine: Int,
         totalLines: Int,
+        lastLinePartial: Bool? = nil,
         content: String,
         truncated: Bool,
         byteLength: Int,
@@ -8134,6 +8136,7 @@ public struct KotoProjectFileReadResult: Codable, Sendable, Equatable {
         self.startLine = startLine
         self.endLine = endLine
         self.totalLines = totalLines
+        self.lastLinePartial = lastLinePartial
         self.content = content
         self.truncated = truncated
         self.byteLength = byteLength

@@ -1,3 +1,4 @@
+import KotoCore
 import SwiftUI
 import Textual
 
@@ -323,17 +324,37 @@ public struct KotoBubbleDocumentStyle: StructuredText.Style {
 
 // MARK: - Streaming Markdown View
 
-/// Streaming Markdown view backed by `Textual` (`StructuredText`) calibrated to Grok Build ADE 15/24pt scale
-/// (or content-hugging 15/22pt bubble mode when `hugging: true`).
+/// Adds links to inline code containing a file and an explicit line number.
+/// Operates on parsed runs so fenced code and existing links stay unchanged.
+struct KotoSessionPathMarkdownParser: MarkupParser {
+    let cwd: String
+
+    func attributedString(for input: String) throws -> AttributedString {
+        var result = try AttributedStringMarkdownParser.markdown().attributedString(for: input)
+        for run in Array(result.runs) where run.inlinePresentationIntent?.contains(.code) == true && run.link == nil {
+            let text = String(result[run.range].characters)
+            guard !text.contains(where: \.isNewline),
+                  let url = URL(string: text),
+                  let location = KotoSessionFileLocation(url: url, cwd: cwd),
+                  location.lines != nil else { continue }
+            result[run.range].link = url
+        }
+        return result
+    }
+}
+
+/// Streaming Markdown rendered using the ADE document or compact bubble typography.
 public struct KotoStreamingMarkdownView: View, Equatable {
     private let markdown: String
     private let isStreaming: Bool
     private let hugging: Bool
+    private let sessionCwd: String?
 
-    public init(markdown: String, isStreaming: Bool = false, hugging: Bool = false) {
+    public init(markdown: String, isStreaming: Bool = false, hugging: Bool = false, sessionCwd: String? = nil) {
         self.markdown = markdown
         self.isStreaming = isStreaming
         self.hugging = hugging
+        self.sessionCwd = sessionCwd
     }
 
     public var body: some View {
@@ -345,11 +366,16 @@ public struct KotoStreamingMarkdownView: View, Equatable {
         }
     }
 
+    private var documentParser: any MarkupParser {
+        if let sessionCwd { return KotoSessionPathMarkdownParser(cwd: sessionCwd) }
+        return AttributedStringMarkdownParser.markdown()
+    }
+
     @ViewBuilder
     private var documentContent: some View {
         VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.xs) {
             if !markdown.isEmpty {
-                StructuredText(markdown: markdown)
+                StructuredText(markdown, parser: documentParser)
                     .font(KotoDesignTokens.Typography.transcriptBody)
                     .lineSpacing(KotoDesignTokens.Typography.LineSpacing.transcript)
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
