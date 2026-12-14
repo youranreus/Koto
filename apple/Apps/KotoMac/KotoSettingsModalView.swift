@@ -2024,29 +2024,44 @@ struct KotoSettingsModalView: View {
                 ))
                 .labelsHidden()
                 .toggleStyle(.switch)
+                .controlSize(.regular)
+                .disabled(savingSecurityCeiling)
+            } else if row.key == "localCeiling" {
+                let levels: [KotoAuthorizationLevel] = [.contextOnly, .readOnly, .approveRequired, .autoDispatch]
+                KotoSelect(
+                    selection: Binding<SettingsAuthLevelOption>(
+                        get: { SettingsAuthLevelOption(config.localCeiling) },
+                        set: { option in
+                            guard option.level != config.localCeiling else { return }
+                            saveSecurityCeiling(localCeiling: option.level)
+                        }
+                    ),
+                    options: levels.map(SettingsAuthLevelOption.init),
+                    label: { KotoSecurityCeilingPresentation.displayName(for: $0.level) },
+                    popoverMinWidth: 180,
+                    alignment: .trailing
+                )
+                .fixedSize()
                 .disabled(savingSecurityCeiling)
             } else {
-                Menu(row.displayValue) {
-                    if row.key == "localCeiling" {
-                        let levels: [KotoAuthorizationLevel] = [.contextOnly, .readOnly, .approveRequired, .autoDispatch]
-                        ForEach(Array(levels.enumerated()), id: \.offset) { _, level in
-                            Button {
-                                saveSecurityCeiling(localCeiling: level)
-                            } label: {
-                                securityCeilingChoice(KotoSecurityCeilingPresentation.displayName(for: level), selected: config.localCeiling == level)
-                            }
+                let isGeneral = row.key == "maxRuntimeMode"
+                let currentMode = isGeneral ? config.maxRuntimeMode : config.mindMaxRuntimeMode
+                KotoSelect(
+                    selection: Binding<SettingsRuntimeModeOption>(
+                        get: { SettingsRuntimeModeOption(currentMode) },
+                        set: { option in
+                            guard option.mode != currentMode else { return }
+                            saveSecurityCeiling(
+                                maxRuntimeMode: isGeneral ? option.mode : nil,
+                                mindMaxRuntimeMode: isGeneral ? nil : option.mode
+                            )
                         }
-                    } else {
-                        ForEach(Array(KotoStrategyPolicy.allRuntimeModes.enumerated()), id: \.offset) { _, mode in
-                            let isGeneral = row.key == "maxRuntimeMode"
-                            Button {
-                                saveSecurityCeiling(maxRuntimeMode: isGeneral ? mode : nil, mindMaxRuntimeMode: isGeneral ? nil : mode)
-                            } label: {
-                                securityCeilingChoice(KotoStrategyPolicy.displayName(for: mode), selected: mode == (isGeneral ? config.maxRuntimeMode : config.mindMaxRuntimeMode))
-                            }
-                        }
-                    }
-                }
+                    ),
+                    options: KotoStrategyPolicy.allRuntimeModes.map(SettingsRuntimeModeOption.init),
+                    label: { KotoStrategyPolicy.displayName(for: $0.mode) },
+                    popoverMinWidth: 180,
+                    alignment: .trailing
+                )
                 .fixedSize()
                 .disabled(savingSecurityCeiling)
             }
@@ -2054,15 +2069,6 @@ struct KotoSettingsModalView: View {
             Text(row.displayValue)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-        }
-    }
-
-    @ViewBuilder
-    private func securityCeilingChoice(_ title: String, selected: Bool) -> some View {
-        if selected {
-            KotoIconLabel(title, icon: .check, size: KotoDesignTokens.Icon.Size.xs)
-        } else {
-            Text(title)
         }
     }
 
