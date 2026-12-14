@@ -442,6 +442,14 @@ export class SessionManager {
       );
     }
 
+    // Restoring a queued snapshot must not overwrite a newer selection.
+    const active = this.store.getActiveTurn(sessionId);
+    if (
+      active &&
+      (active.model !== session.model || active.thinkingLevel !== session.thinkingLevel)
+    )
+      return;
+
     const sameModel = (nextModel ?? undefined) === session.model;
     const sameThinking = (nextThinking ?? undefined) === session.thinkingLevel;
     const sameLevels =
@@ -462,6 +470,26 @@ export class SessionManager {
     );
     if (updated.machineEvent !== undefined) {
       this.onMachineEvent(updated.machineEvent);
+    }
+  }
+
+  private assertSupportedStrategy(
+    session: Pick<CodingSession, "harnessId" | "capabilities">,
+    runtime: RuntimeMode,
+    interaction: CodingSession["interactionMode"],
+  ) {
+    const adapter = this.getAdapterOrThrow(session.harnessId);
+    const caps = session.capabilities.availableModes
+      ? session.capabilities
+      : (this.harnessCatalog?.getEntry(session.harnessId)?.capabilities ?? session.capabilities);
+    if (adapter.supportsStrategy?.(caps, runtime, interaction) === false) {
+      throw new KotoTransportError(
+        createKotoError(
+          "invalid_request",
+          "当前版本不支持所选权限或交互模式，请更换选项或升级后重试",
+          false,
+        ),
+      );
     }
   }
 
@@ -745,6 +773,11 @@ export class SessionManager {
     const interactionMode: InteractionMode = params.interactionMode ?? "default";
     const origin: SessionOrigin = params.origin ?? "user";
     this.assertRuntimeModeAllowed(runtimeMode, origin, project.projectId);
+    this.assertSupportedStrategy(
+      { harnessId, capabilities: adapter.getDefaultCapabilities() },
+      runtimeMode,
+      interactionMode,
+    );
 
     const modelDefaults = this.harnessCatalog?.resolveSessionModelDefaults(
       harnessId,
@@ -1485,6 +1518,7 @@ export class SessionManager {
 
     const runtimeMode = params.runtimeMode ?? session.runtimeMode;
     const interactionMode = params.interactionMode ?? session.interactionMode;
+    this.assertSupportedStrategy(session, runtimeMode, interactionMode);
     this.assertRuntimeModeAllowed(
       runtimeMode,
       params.mindDispatch !== undefined ? "mind" : session.origin,
@@ -1550,6 +1584,10 @@ export class SessionManager {
       if (
         draftStillActive &&
         activeTurn !== undefined &&
+        activeTurn.runtimeMode === runtimeMode &&
+        activeTurn.interactionMode === interactionMode &&
+        activeTurn.model === effectiveModel &&
+        activeTurn.thinkingLevel === effectiveThinkingLevel &&
         latestSession?.harnessSessionId !== undefined
       ) {
         await adapter.steerTurn(session.sessionId, latestSession.harnessSessionId, params.prompt);
@@ -1876,6 +1914,7 @@ export class SessionManager {
         const nextRuntimeMode = params.runtimeMode ?? session.runtimeMode;
         const nextInteractionMode = params.interactionMode ?? session.interactionMode;
         this.assertRuntimeModeAllowed(nextRuntimeMode, session.origin, session.projectId);
+        this.assertSupportedStrategy(session, nextRuntimeMode, nextInteractionMode);
 
         let nextModel: string | undefined = params.model ?? session.model;
         let nextThinkingLevel: string | null =
@@ -1889,9 +1928,12 @@ export class SessionManager {
           (params.thinkingLevel !== undefined && params.thinkingLevel !== session.thinkingLevel);
 
         if (modelOrThinkingChanged) {
+          const canApplyLive =
+            session.activeTurnId === undefined && !this.activeDrafts.has(session.sessionId);
           const adapter = this.getAdapterOrThrow(session.harnessId);
           let adapterUpdated: HarnessSessionModelConfigState | undefined;
           if (
+            canApplyLive &&
             adapter.isSessionLoaded(session.sessionId) &&
             session.harnessSessionId !== undefined &&
             adapter.updateSessionConfig !== undefined
@@ -1949,6 +1991,7 @@ export class SessionManager {
             }
             // Propagate clamped or cleared thinkingLevel back to the live adapter so subsequent turns stay consistent
             if (
+              canApplyLive &&
               adapter.isSessionLoaded(session.sessionId) &&
               session.harnessSessionId !== undefined &&
               adapter.updateSessionConfig !== undefined &&

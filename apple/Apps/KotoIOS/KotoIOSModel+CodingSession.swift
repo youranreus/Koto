@@ -52,7 +52,7 @@ extension KotoIOSModel {
 
     var activeCodingSession: KotoCodingSession? {
         guard let activeCodingSessionId else { return nil }
-        return store.sessionsById[activeCodingSessionId]
+        return store.displaySession(activeCodingSessionId)
     }
 
     var activeCodingSessionDetail: SessionDetailState? {
@@ -228,7 +228,6 @@ extension KotoIOSModel {
             expandedDiffFilePaths.removeAll()
             loadingDiffFilePaths.removeAll()
             diffFileErrorByPath.removeAll()
-            sessionSettingsErrorMessage = nil
         }
 
         codingSessionOpenTask?.cancel()
@@ -676,7 +675,6 @@ extension KotoIOSModel {
     // MARK: - Session Settings Sheet (Model, Thinking Level, Dual-Axis Strategy)
 
     func openSessionSettingsSheet() {
-        sessionSettingsErrorMessage = nil
         isSessionSettingsSheetPresented = true
         if let session = activeCodingSession,
            store.isMachineWritable(session.machineId),
@@ -695,29 +693,20 @@ extension KotoIOSModel {
         onSuccess: @escaping () -> Void
     ) {
         guard let session = activeCodingSession,
-              isActiveCodingSessionWritable,
-              !isUpdatingSessionSettings else {
-            return
-        }
-
-        let clampedRuntime = KotoStrategyPolicy.clamped(runtimeMode, ceiling: activeSessionEffectiveMaxRuntimeMode)
-        isUpdatingSessionSettings = true
-        sessionSettingsErrorMessage = nil
-
+              isActiveCodingSessionWritable else { return }
+        let save = store.stageStrategy(
+            sessionId: session.sessionId,
+            runtimeMode: KotoStrategyPolicy.clamped(runtimeMode, ceiling: activeSessionEffectiveMaxRuntimeMode),
+            interactionMode: interactionMode, model: model, thinkingLevel: thinkingLevel
+        )
+        onSuccess()
         Task {
-            defer { isUpdatingSessionSettings = false }
             do {
-                _ = try await store.updateSessionStrategy(
-                    sessionId: session.sessionId,
-                    runtimeMode: clampedRuntime,
-                    interactionMode: interactionMode,
-                    model: model,
-                    thinkingLevel: thinkingLevel
-                )
-                showFeedback("已更新会话设置")
-                onSuccess()
+                try await save.value
             } catch {
-                sessionSettingsErrorMessage = error.localizedDescription
+                if activeCodingSessionId == session.sessionId {
+                    codingInlineErrorMessage = "会话设置未保存，请重试"
+                }
             }
         }
     }

@@ -75,10 +75,11 @@ Koto 是一个面向**单人多机**场景的一体化个人智能体与开发�
 - **附件与超时**：同域 HTTP(S) `POST/GET /api/v1/attachments`（单文件 **≤ 10 MiB**、单消息 **≤ 5 个**、粘贴 **> 32 KiB** 文本自动转 `text/plain` 附件；前置反代锁定 **`12 MiB`** 请求体上限；**Hub** 30 天 + 2 GiB LRU / **Machine** 7 天回收，过期保留元数据占位）。跨机代理 RPC 默认 **15s 超时**（含 Worktree 初始化的建会话放宽至 **60s**）。
 
 ### 4.2 Harness 适配层与 ADE 会话状态机（[ADR-0004](../adr/0004-harness-dual-track-adapter-and-ade-v1-cutline.md) + 主力优先级校准）
-- **双轨三适配器矩阵（主力 Antigravity 首发）**：
-  1. **`AcpHarnessAdapter`（M1 首发，v1.0 一等适配主力 Antigravity `agy acp`）**：基于 JSON-RPC 2.0 over stdio（NDJSON）对接 ACP v1（预留 v2 演进能力位），利用 `agy acp` 完整支持的 `session/new`、`session/load`、`session/resume`、`session/list`、`session/prompt`、`session/cancel`、`session/request_permission`、`--process-per-session` 及图片/内嵌上下文能力，支撑首日主力编码自举；同时作为通用 ACP 底座在 v1.1 扩展第三方 ACP CLI 兼容矩阵；
+- **执行器适配矩阵（见 [ADR-0012](../adr/0012-antigravity-harness-adapter.md)）**：
+  1. **`AntigravityHarnessAdapter`** 对接 `agy acp`，负责原生模式、逐轮审批、系统指令、MCP 和命令发现。与通用适配器共享 ACP 通信、会话恢复和事件解析。
   2. **`CodexHarnessAdapter`（M2 交付，v1.0 必达）**：对接 `codex app-server`（由 `generate-ts` 锁定类型），支持原生 `turn/steer`、`turn/diff/updated`、`turn/plan/updated` 与 `requestApproval`；
   3. **`ClaudeHarnessAdapter`（M2 交付，v1.0 必达）**：对接 `@anthropic-ai/claude-agent-sdk`，支持 `canUseTool`、`interrupt()`、`resume` 与原生流式事件。
+  4. **`AcpHarnessAdapter`** 对接通用 ACP 执行器，不加载 Antigravity 专属配置。
 - **统一控制面语义**：
   - 正交双轴策略：`RuntimeMode`（`approval-required` / `auto-accept-edits` / `auto` / `full-access`，受 `maxRuntimeMode` 硬封顶）× `InteractionMode`（`default` / `plan`）；
   - 所有工具权限确认与结构化追问（`elicitation`）归一化为 **Runtime Request**（`accept` / `acceptForSession` / `acceptAlways` / `decline`）；
@@ -152,7 +153,7 @@ Koto 是一个面向**单人多机**场景的一体化个人智能体与开发�
 | 领域维度 | v1.0 MVP（首版个人主力必达切线） | v1.1（紧随增强迭代项） | Out of Scope（超出 v1 边界，不排期） |
 |---|---|---|---|
 | **目标端与分发** | Linux **Hub**（单容器 Compose + Caddy 2）、macOS/Linux **Machine**（`~/.koto/` 独立 CLI 用户态服务）、macOS 26 **Client**（Developer ID 签名公证归档包，内嵌私有 Node 26 + `koto-machine` 并通过 `SMAppService.agent` 托管本机后台常驻服务，支持纯远程 **Client** 模式与外部 CLI 温和共存）、iOS 26 **Client**（TestFlight/真机签名 + 可选 `.p8` APNs 闭环） | macOS **Client** Sparkle appcast 更新发布管线（用户显式确认 + 60s 优雅排空同步更新内嵌 **Machine**） | Windows / Android 客户端；独立公网 Web 客户端；Mac App Store 沙盒上架 |
-| **Harness 适配矩阵** | **三大核心全覆盖**：① `AcpHarnessAdapter`（**M1 首发一等适配一号主力 Antigravity `agy acp`**）；② `Codex` 原生（`codex app-server`）；③ `Claude Code` 原生（Agent SDK）；支持同机/跨机跨 **Harness** **Handoff** | Cursor ACP（`cursor-agent acp`）、OpenCode（`opencode acp`）及自定义第三方 ACP CLI 的专项兼容矩阵、终端登录引导与边缘适配；Pi / OpenCode HTTP 等深度原生适配器按需评估 | 自研底层编码 Agent 循环；单条 **Coding Session** 内逐轮热切 **Harness**；本机外部终端 CLI 历史会话自动扫描导入或只读镜像 |
+| **Harness 适配矩阵** | **三大核心全覆盖**：① `AntigravityHarnessAdapter`（**M1 首发一等适配一号主力 Antigravity `agy acp`**）；② `Codex` 原生（`codex app-server`）；③ `Claude Code` 原生（Agent SDK）；支持同机/跨机跨 **Harness** **Handoff** | Cursor ACP（`cursor-agent acp`）、OpenCode（`opencode acp`）及自定义第三方 ACP CLI 的专项兼容矩阵、终端登录引导与边缘适配；Pi / OpenCode HTTP 等深度原生适配器按需评估 | 自研底层编码 Agent 循环；单条 **Coding Session** 内逐轮热切 **Harness**；本机外部终端 CLI 历史会话自动扫描导入或只读镜像 |
 | **ADE 工作台与桌面端能力** | **Project** 登记（`repoIdentity` 软聚合）；受管 Git Worktree 与 `worktreeSetupCommand`；Draft-First 居中极简新建画布与 `ContextStrip`；流式对话（轻单行思考/工具流、智能滚动跟随）、双轴策略、动态探测三轨 **Harness** 目录与模型/Thinking 档位切换、**Runtime Request** 先到先得审批、`steer`/排队降级、附件上传（含 `>32 KiB` 文本转附件）；会话 **Settled**（可逆已完成 + 5s Undo）/重命名/永久删除流转；`@pierre/diffs` Split/Unified + 行级引用追问 + 文件级 Stage/Unstage/Discard；本机回环 `SwiftTerm` PTY 终端；精简 4 组自适应项目信息浮层（外部编辑器 Split Row、分支/Worktree、按需 Commit & Push、改动统计、上下文与本机 CPU/内存/磁盘单行监控）；Grok Bot 风格居中浮窗设置（Harness 探测/开关/默认模型、通用、Project）与 2 步初始化引导 | 左侧栏底端扩展读取栏（`PR 列表`、`Issue 列表`、`用量跟踪`）、项目快捷脚本 UI 与左侧栏分组/展示字段自定义；只读文件树与未改动代码预览面板；跨 **Hub** 远端交互式 PTY 终端（`allowRemoteTerminal: true`）；轮次级文件检查点回滚（`rewindCheckpoint`） | 完整代码编辑器（不替代 VS Code / Cursor）；多 Agent 编排画布 / Swarm 调度器；iOS 端重型工作区写操作与移动端交互式终端 |
 | **Mind、Task 看板与跨机上下文** | 受管 Hermes Sidecar（**Mind Session**、`unknown` 回合恢复、单一主 **Task** 看板及 `koto://kanban/<taskId>` 转入追问）；**Hub** SQLite + FTS5 实时增量索引；`koto-context` `pre_llm_call` 态势快照；**Hub** MCP 分层只读深读原语；`@koto://` 引用与会话 Pin 聚焦；Hermes 原生长期记忆 | 看板筛选与快捷流转细节体验打磨 | 外部 KiokuNet 长期记忆插件集成（v1 仅保留单向提炼边界与 `koto://` URI）；**Stream** 主动订阅信息流与 `koto-channel` 插件；对外暴露 Telegram 等外部 IM 通道或 Hermes 原生端口；多 Profile Agent 团队 |
 | **跨机安全授权与运维灾备** | **完整四档授权策略（含 `auto-dispatch` 及 4 条护栏）**；本机 `localCeiling` 硬上限校验；4 项写原语与 15m TTL **Dispatch Proposal**（批前微调 + 一步定档）；双侧 append-only 审计；两级 **Panic Stop**（含断网 `koto-machine panic`）；分级一次性配对码 `enroll`；`60s` 优雅排空；SQLite 迁移前自动 `.bak` 快照；**`koto-hub backup / restore`（含强制轮换 `epochId`）**；零指纹 `/healthz` 与双端基础 **`doctor` 自检** | CLI 自动化 `koto-machine rollback` 一键回退命令；全量掩码脱敏 `bug-report` 诊断压缩包导出器；可插拔 SSH 隧道 / Noise NK 安全装饰器扩展实现 | 公网静态管理员口令；经 **Hub** 远程触发 **Machine** 自升级；多用户注册、团队权限体系与商业化计费 |
@@ -184,7 +185,7 @@ Koto v1.0 横跨协议生成、双守护进程、Hermes Sidecar 与双端原生 
 - **里程碑目标**：**不依赖公网 VPS**，在 macOS 本机跑通 `koto-machine` ↔ `KotoMac` 回环直连与一号主力 **Antigravity（`agy acp`）** 完整对话与审批闭环，达成「首日即可用 Koto + Antigravity 自举开发后续里程碑」。
 - **核心切片范围**：
   1. `koto-machine` 用户态内核（`~/.koto/userdata/` `0700` 目录初始化、`daemon-owner.sqlite` `BEGIN EXCLUSIVE` 单实例锁、`shell-env-cache.json` 秒启与登录 Shell 代理/CA/PATH 抓取、`userdata/daemon.json` 回环发现发布、`epochId` + `machineSeq`/`sessionSeq` SQLite 事件表）；
-  2. **Project** 本机登记管理与 `AcpHarnessAdapter` 首发落地（一等适配 `agy acp`：会话创建/恢复、流式文本/思考/工具调用归一化、50ms/2KiB 节流、20m 空闲卸载与崩溃恢复边界、正交 `RuntimeMode × InteractionMode` 与 **Runtime Request** 挂起/响应）；
+  2. **Project** 本机登记管理与 `AntigravityHarnessAdapter` 首发落地（一等适配 `agy acp`：会话创建/恢复、流式文本/思考/工具调用归一化、50ms/2KiB 节流、20m 空闲卸载与崩溃恢复边界、正交 `RuntimeMode × InteractionMode` 与 **Runtime Request** 挂起/响应）；
   3. `KotoCore` 本机 `ConnectionRouter`（读取 `userdata/daemon.json` 建立回环 WS、快照 + `seq` 归约 Store、`clientActionId` pending 气泡升格、GRDB 只读缓存）与 `KotoDesign` 基础 Grok 实色 token + 功能层 Liquid Glass 原子控件；
   4. `KotoMac` 单机 ADE 最小可用工作台（左侧栏状态分组列表、**Project** 登记与新建会话、流式 Markdown 消息流与工具折叠条、内联 **Runtime Request** 审批卡、运行中中断与排队输入）。
 - **验证接缝（Verification Seams）**：
@@ -217,7 +218,7 @@ Koto v1.0 横跨协议生成、双守护进程、Hermes Sidecar 与双端原生 
      - `koto-machine` 实现 Settle（运行中或含待审批 `Runtime Request` 时拒绝；卸载空闲 **Harness** 与关联终端；发新消息自动恢复活跃）、Delete（支持中止运行中会话、硬删 SQLite 关联记录并广播 `session.deleted`；独占受管 Worktree 支持可选勾选回收并复用 dirty 保护）与本地确定性首句自动标题（`≤ 40` 字符）；
      - `KotoMac` 左侧栏行内 hover 快捷「设为完成 / 重新打开」+ 5 秒 Undo Toast + 右键上下文菜单（设为完成/重开、重命名、跨 **Harness** **Handoff**、复制路径/分支、永久删除），顶栏标题支持双击就地重命名；修复搜索支持匹配 `branch` 及 `KotoStore` 切策略丢失 `branch`/`worktree` 字段的 Bug。
   2. **动态 Harness 探测、Model / Thinking 能力矩阵与设置浮窗 / 初始化引导**：
-     - `koto-machine` 新增本机 **Harness** 探测与目录缓存（随快照下发 + 支持刷新，返回各轨启用开关、安装/登录就绪态、自定义 CLI 路径、默认模型、可用模型列表及各模型离散 Thinking/Effort 档位）；三轨适配器补齐模型与思考档位接口（`AcpHarnessAdapter` 优先 `configOptions` + `session/set_config_option` 兼容 `session/set_model`，`CodexHarnessAdapter` 对接 `model/list` + `thread/start`/`turn/start` `model`/`effort`，`ClaudeHarnessAdapter` 对接 `supportedModels()` + `model`/`thinking`/`effort` + `setModel()`/`applyFlagSettings({ effortLevel })`）；扩展 `session.strategy.update` 支持已有会话内同 **Harness** 切换模型与 Thinking 档位（遵守 ADR-0004 `1 Coding Session ↔ 1 Harness`）；
+     - `koto-machine` 新增本机 **Harness** 探测与目录缓存（随快照下发 + 支持刷新，返回各轨启用开关、安装/登录就绪态、自定义 CLI 路径、默认模型、可用模型列表及各模型离散 Thinking/Effort 档位）；各适配器补齐模型与思考档位接口（`AcpHarnessAdapter` 优先 `configOptions` + `session/set_config_option` 兼容 `session/set_model`，`CodexHarnessAdapter` 对接 `model/list` + `thread/start`/`turn/start` `model`/`effort`，`ClaudeHarnessAdapter` 对接 `supportedModels()` + `model`/`thinking`/`effort` + `setModel()`/`applyFlagSettings({ effortLevel })`）；扩展 `session.strategy.update` 支持已有会话内同 **Harness** 切换模型与 Thinking 档位（遵守 ADR-0004 `1 Coding Session ↔ 1 Harness`）；
      - `KotoMac` 新增 **Grok Bot 风格居中大圆角浮窗设置**（侧栏齿轮 + `⌘,`，半透明遮罩 + 左侧分栏导航 + 右侧细边分组白卡，含「Harness 与模型 / 通用（默认编辑器、只读安全上限与打开 `config.json`、重进引导）/ Project」3 栏）；首次启动或无就绪 **Harness** 时展示 **2 步极简初始化引导**（自动探测并启用 **Harness**，缺失项提供一键复制命令或打开终端 + 可选登记首个 **Project**，支持跳过）。
   3. **Draft-First 居中极简新建画布与受管 Worktree 零阻塞创建**：
      - 废弃顶部大表单 `KotoNewSessionSurfaceView`，重构为垂直居中极简 Hero（`在 [Project 选择器 ▾] 中开始`，0 Project 时内联「登记本地目录」CTA，下拉底端常驻「+ 登记新 Project…」）+ Composer 本体 + 下方单行 `ContextStrip`（`[主工作区 / 新建 Worktree / 复用 Worktree ▾]` + `[分支 ▾]` Popover）；

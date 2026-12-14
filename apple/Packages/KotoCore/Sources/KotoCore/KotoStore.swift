@@ -22,6 +22,7 @@ public final class KotoStore {
     public internal(set) var harnessCatalog: KotoHarnessCatalogSnapshot?
     public internal(set) var isRefreshingHarnessCatalog: Bool = false
     public internal(set) var projectsById: [String: KotoProject] = [:]
+    var strategyBatches: [String: [StrategyBatch]] = [:]
     public internal(set) var sessionsById: [String: KotoCodingSession] = [:]
     public internal(set) var worktreesById: [String: KotoManagedWorktree] = [:]
     public internal(set) var sessionDetailsById: [String: SessionDetailState] = [:]
@@ -1326,6 +1327,16 @@ public final class KotoStore {
         clientActionId: String = UUID().uuidString,
         clearDraft: Bool = true
     ) async throws -> KotoSessionPromptResult {
+        let pending = strategyBatches[sessionId] ?? []
+        if !pending.isEmpty {
+            strategyBatches[sessionId]?[pending.count - 1].sealed = true
+            for batch in pending { try await batch.completion.value }
+        }
+        let confirmed = sessionsById[sessionId]
+        let runtimeMode = runtimeMode ?? confirmed?.runtimeMode
+        let interactionMode = interactionMode ?? confirmed?.interactionMode
+        let model = model ?? confirmed?.model
+        let thinkingLevel = thinkingLevel ?? confirmed?.thinkingLevel
         let targetMachineId = sessionsById[sessionId]?.machineId
         await syncLocalMachineIdFromDualRouter()
         let executionRoute = try resolveExecutionRoute(forMachineId: targetMachineId)

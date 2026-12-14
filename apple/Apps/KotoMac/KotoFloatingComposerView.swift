@@ -395,11 +395,17 @@ struct KotoFloatingComposerView: View {
                 userInvocationOnly: entry.userInvocationOnly
             )
         }
-        let filtered = KotoComposerMentionEngine.filterSkills(
+        var filtered = KotoComposerMentionEngine.filterSkills(
             skillItems,
             triggerKind: trigger.kind,
             query: trigger.query
         )
+        if trigger.kind == .slash, trigger.replaceUTF16Range.location == 0 {
+            let commands = model.composerCapabilities?.slashCommands ?? []
+            filtered.insert(contentsOf: commands.filter {
+                trigger.query.isEmpty || $0.localizedCaseInsensitiveContains(trigger.query)
+            }.map { .command(id: $0, title: "", subtitle: "") }, at: 0)
+        }
         pickerState.update(trigger: trigger, items: filtered, isLoading: false)
     }
 
@@ -499,9 +505,10 @@ struct KotoFloatingComposerView: View {
 
     private func composerFooterBar(gate: KotoComposerGateState) -> some View {
         let picker = model.composerModelPicker
+        let modes = model.composerCapabilities?.availableModes
         let ceiling = model.effectiveMaxRuntimeMode
         let isLaunching = model.pendingNewSessionLaunch != nil
-        let disableStrategyChanges = (model.selectedSession != nil && gate.isReadOnly) || model.isUpdatingStrategy || isLaunching
+        let disableStrategyChanges = (model.selectedSession != nil && gate.isReadOnly) || isLaunching
 
         return HStack(spacing: 4) {
             // + Attachment button
@@ -526,7 +533,7 @@ struct KotoFloatingComposerView: View {
             } label: {
                 KotoSelectTrigger(
                     KotoStrategyPolicy.displayName(for: model.activeRuntimeMode),
-                    leadingIcon: .shield,
+                    leadingIcon: KotoStrategyPolicy.icon(for: model.activeRuntimeMode),
                     isActive: isRuntimeModePopoverPresented,
                     style: .subtle
                 )
@@ -538,11 +545,12 @@ struct KotoFloatingComposerView: View {
             .kotoFloatingMenu(isPresented: $isRuntimeModePopoverPresented, edge: .top, alignment: .leading) {
                 KotoMenuPopoverSurface(minWidth: 184) {
                     ForEach(Array(KotoStrategyPolicy.allRuntimeModes.enumerated()), id: \.offset) { _, mode in
-                        let allowed = KotoStrategyPolicy.isAllowed(mode, ceiling: ceiling)
+                        let supported = KotoStrategyPolicy.supports(mode, availableModes: modes)
+                        let allowed = supported && KotoStrategyPolicy.isAllowed(mode, ceiling: ceiling)
                         KotoMenuPopoverRow(
                             KotoStrategyPolicy.displayName(for: mode),
-                            subtitle: allowed ? nil : "超出上限",
-                            leadingIcon: .shield,
+                            subtitle: supported ? (allowed ? nil : "超出上限") : "当前版本不支持",
+                            leadingIcon: KotoStrategyPolicy.icon(for: mode),
                             isSelected: model.activeRuntimeMode == mode
                         ) {
                             model.updateStrategy(runtimeMode: mode)
@@ -571,14 +579,17 @@ struct KotoFloatingComposerView: View {
             .kotoFloatingMenu(isPresented: $isInteractionModePopoverPresented, edge: .top, alignment: .leading) {
                 KotoMenuPopoverSurface(minWidth: 150) {
                     ForEach(Array(KotoStrategyPolicy.allInteractionModes.enumerated()), id: \.offset) { _, mode in
+                        let supported = KotoStrategyPolicy.supportsInteraction(mode, availableModes: modes)
                         KotoMenuPopoverRow(
                             KotoStrategyPolicy.displayName(for: mode),
+                            subtitle: supported ? nil : "当前版本不支持",
                             leadingIcon: mode == .plan ? .clipboardCheck : .zap,
                             isSelected: model.activeInteractionMode == mode
                         ) {
                             model.updateStrategy(interactionMode: mode)
                             isInteractionModePopoverPresented = false
                         }
+                        .disabled(!supported)
                     }
                 }
             }

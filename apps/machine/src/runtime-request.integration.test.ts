@@ -1070,6 +1070,18 @@ describe("Runtime Request suspension, atomic CAS approval, and policy ceiling (#
     expect(turn2.queued).toBe(true);
     expect(turn2.turn.runtimeMode).toBe("auto");
 
+    const turn3 = (await client.mux.request(
+      "session.prompt",
+      { sessionId, prompt: "ECHO_META", interactionMode: "plan", runtimeMode: "auto-accept-edits" },
+      { clientActionId: "qceil-prompt-3" },
+    )) as SessionPromptResult;
+    expect(turn3.queued).toBe(true);
+    await client.mux.request(
+      "session.strategy.update",
+      { sessionId, interactionMode: "default", runtimeMode: "approval-required" },
+      { clientActionId: "qceil-change-next" },
+    );
+
     // Tighten project.maxRuntimeMode to "approval-required" while Turn 2 is queued
     await client.mux.request(
       "project.update",
@@ -1097,7 +1109,22 @@ describe("Runtime Request suspension, atomic CAS approval, and policy ceiling (#
     const meta = JSON.parse(String(msg2?.payload.text)) as {
       promptMeta: { runtimeMode: string } | null;
     };
-    expect(meta.promptMeta?.runtimeMode).toBe("approval-required");
+    expect(meta.promptMeta).toMatchObject({
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+    });
+    await waitFor(() =>
+      events.some(
+        (e) => e.event === "session.turn.completed" && e.payload.turnId === turn3.turn.turnId,
+      ),
+    );
+    const msg3 = events.find(
+      (e) => e.event === "session.assistant_message" && e.payload.turnId === turn3.turn.turnId,
+    );
+    expect(JSON.parse(String(msg3?.payload.text)).promptMeta).toMatchObject({
+      runtimeMode: "approval-required",
+      interactionMode: "plan",
+    });
 
     const fetched = (await client.mux.request("session.get", {
       sessionId,

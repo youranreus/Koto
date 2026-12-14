@@ -6,6 +6,22 @@ import Testing
 @Suite("Harness catalog, config update, and session model/thinking reduction")
 @MainActor
 struct HarnessCatalogStoreTests {
+    @Test func failedStrategySavePreservesDraftAndRestoresConfirmedSelection() async throws {
+        let store = KotoStore(cache: try KotoCacheDatabase(inMemory: true))
+        let original = TestFixtures.makeSession()
+        let id = original.sessionId
+        store.sessionsById[id] = original
+        store.setComposerDraft("Keep this", for: id)
+        let save = store.stageStrategy(sessionId: id, interactionMode: .plan)
+        #expect(store.displaySession(id)?.interactionMode == .plan)
+        await #expect(throws: KotoCoreError.readOnlyDisconnected) {
+            _ = try await store.sendPrompt(sessionId: id, prompt: "Keep this")
+        }
+        _ = await save.result
+        #expect(store.displaySession(id) == original)
+        #expect(store.composerDraft(for: id) == "Keep this")
+    }
+
     private static func makeSampleCatalog(
         codexEnabled: Bool = true,
         antigravityDefaultModel: String? = "gemini-4-neon",
@@ -346,6 +362,19 @@ struct HarnessCatalogStoreTests {
                         ok: true,
                         result: try? KotoJSONCodec.encodeToValue(res)
                     )))
+                case "session.prompt":
+                    let turn = KotoSessionTurn(
+                        turnId: "confirmed", sessionId: updatedSession.sessionId, status: .running,
+                        prompt: "Send once", runtimeMode: updatedSession.runtimeMode,
+                        interactionMode: updatedSession.interactionMode, createdAt: updatedSession.createdAt
+                    )
+                    let result = KotoSessionPromptResult(
+                        sessionId: updatedSession.sessionId, turn: turn, queued: false,
+                        epochId: "epoch-1", sessionSeq: 3
+                    )
+                    connection.pushServerFrame(.res(KotoResFrame(
+                        id: req.id, ok: true, result: try? KotoJSONCodec.encodeToValue(result)
+                    )))
                 case "session.strategy.update":
                     let res = KotoSessionStrategyUpdateResult(
                         session: updatedSession,
@@ -411,5 +440,29 @@ struct HarnessCatalogStoreTests {
         #expect(session.model == "gpt-6-luna")
         #expect(session.thinkingLevel == "high")
         #expect(store.sessionsById["sess-rpc-1"]?.model == "gpt-6-luna")
+        let first = store.stageStrategy(sessionId: session.sessionId, runtimeMode: .auto)
+        let latest = store.stageStrategy(sessionId: session.sessionId, runtimeMode: .fullAccess)
+        let second = store.stageStrategy(sessionId: session.sessionId, interactionMode: .plan)
+        #expect(store.displaySession(session.sessionId)?.runtimeMode == .fullAccess)
+        #expect(store.displaySession(session.sessionId)?.interactionMode == .plan)
+        #expect(store.sessionsById[session.sessionId]?.runtimeMode == .autoAcceptEdits)
+        _ = try await store.sendPrompt(sessionId: session.sessionId, prompt: "Send once")
+        try await first.value
+        try await latest.value
+        try await second.value
+        let saves = conn.sentFrames.compactMap { frame -> KotoReqFrame? in
+            guard case .req(let req) = frame, req.method == "session.strategy.update" else { return nil }
+            return req
+        }
+        let methods = conn.sentFrames.compactMap { frame -> String? in
+            guard case .req(let req) = frame, req.method.hasPrefix("session.") else { return nil }
+            return req.method
+        }
+        #expect(methods == ["session.strategy.update", "session.strategy.update", "session.prompt"])
+        // One direct update, then one combined save for all three selections.
+        #expect(saves.count == 2)
+        #expect(saves.last?.params?["runtimeMode"] == .string("full-access"))
+        #expect(saves.last?.params?["interactionMode"] == .string("plan"))
+        #expect(store.displaySession(session.sessionId) == updatedSession)
     }
 }

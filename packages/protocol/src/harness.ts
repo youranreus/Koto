@@ -29,6 +29,9 @@ export const harnessCapabilitiesSchema = z.object({
   imageInput: z.boolean(),
   embeddedContext: z.boolean(),
   rewindCheckpoint: z.boolean(),
+  availableModes: z.array(nonEmptyString).optional(),
+  slashCommands: z.array(nonEmptyString).optional(),
+  systemPromptAppend: z.boolean().optional(),
 });
 export type HarnessCapabilities = z.infer<typeof harnessCapabilitiesSchema>;
 

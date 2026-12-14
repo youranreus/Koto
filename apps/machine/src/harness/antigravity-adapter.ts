@@ -1,0 +1,148 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { HarnessCapabilities, InteractionMode, RuntimeMode } from "@koto/protocol";
+import { AcpHarnessAdapter, type AcpHarnessAdapterOptions } from "./acp-adapter.ts";
+import type { AcpJsonRpcClient } from "./acp-jsonrpc.ts";
+import type {
+  HarnessPermissionDecision,
+  HarnessPermissionRequest,
+  HarnessPromptInput,
+} from "./adapter.ts";
+import { asRecord } from "./shared.ts";
+
+export class AntigravityHarnessAdapter extends AcpHarnessAdapter {
+  private readonly settingsFile: string | undefined;
+
+  constructor(options: AcpHarnessAdapterOptions & { settingsDirectory?: string } = {}) {
+    super({ ...options, harnessId: "antigravity" });
+    this.settingsFile = options.settingsDirectory
+      ? join(options.settingsDirectory, "antigravity.json")
+      : undefined;
+  }
+
+  protected override readCapabilities(caps: HarnessCapabilities, init: unknown, session?: unknown) {
+    if (init) {
+      const agent = asRecord(asRecord(init)?.agentCapabilities);
+      const ext = asRecord(asRecord(agent?._meta)?.antigravity);
+      caps.systemPromptAppend = asRecord(ext?.systemPrompt)?.append === true;
+    }
+    if (session === undefined) return;
+    const result = asRecord(session);
+    const config = result?.configOptions;
+    const modeConfig = Array.isArray(config)
+      ? asRecord(config.find((item) => asRecord(item)?.id === "mode"))
+      : null;
+    const modes = asRecord(result?.modes)?.availableModes ?? modeConfig?.options;
+    // A completed negotiation without modes cannot guarantee per-turn permission changes.
+    caps.availableModes = [];
+    if (Array.isArray(modes))
+      caps.availableModes = modes.flatMap((item) => {
+        const id = asRecord(item)?.id ?? asRecord(item)?.value;
+        return typeof id === "string" && id.length > 0 ? [id] : [];
+      });
+  }
+
+  private readonly commandWaiters = new WeakMap<HarnessCapabilities, () => void>();
+
+  protected override async awaitCommands(caps: HarnessCapabilities) {
+    if (caps.slashCommands || !caps.availableModes?.length) return;
+    // agy sends available_commands_update just after session/new returns.
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        this.commandWaiters.delete(caps);
+        resolve();
+      };
+      const timer = setTimeout(done, 400);
+      this.commandWaiters.set(caps, done);
+    });
+  }
+
+  protected override readCommands(caps: HarnessCapabilities, params: unknown) {
+    const update = asRecord(asRecord(params)?.update);
+    if (
+      update?.sessionUpdate !== "available_commands_update" ||
+      !Array.isArray(update.availableCommands)
+    )
+      return;
+    caps.slashCommands = [
+      ...new Set(
+        update.availableCommands.flatMap((item) => {
+          const name = asRecord(item)?.name;
+          return typeof name === "string" && /^[\p{L}\p{N}_.:-]{1,128}$/u.test(name) ? [name] : [];
+        }),
+      ),
+    ].slice(0, 512);
+    this.commandWaiters.get(caps)?.();
+  }
+
+  protected override sessionExtras(caps: HarnessCapabilities) {
+    if (!this.settingsFile || !existsSync(this.settingsFile)) return super.sessionExtras(caps);
+    const settings = asRecord(JSON.parse(readFileSync(this.settingsFile, "utf8")));
+    if (!settings) throw new Error("Antigravity 配置格式不正确");
+    const append = settings.systemPrompt;
+    if (append !== undefined && typeof append !== "string") throw new Error("系统指令必须是文本");
+    if (append && !caps.systemPromptAppend)
+      throw new Error("当前版本的 Antigravity 不支持追加系统指令，请升级后重试");
+    const servers = settings.mcpServers ?? [];
+    if (!Array.isArray(servers)) throw new Error("MCP 服务列表格式不正确");
+    const mcpServers = servers.map((value) => {
+      const server = asRecord(value);
+      const args = server?.args ?? [];
+      if (
+        typeof server?.name !== "string" ||
+        !server.name.trim() ||
+        typeof server.command !== "string" ||
+        !server.command.trim() ||
+        !Array.isArray(args) ||
+        !args.every((arg) => typeof arg === "string")
+      )
+        throw new Error("请检查 MCP 服务名称、启动命令和参数");
+      return { name: server.name, command: server.command, args, env: [] };
+    });
+    return { mcpServers, meta: append ? { antigravity: { systemPrompt: { append } } } : {} };
+  }
+
+  private nativeMode(runtime: RuntimeMode, interaction: InteractionMode) {
+    if (interaction === "plan") return "plan";
+    if (runtime === "auto-accept-edits") return "accept-edits";
+    return runtime === "auto" ? "auto" : "default";
+  }
+
+  supportsStrategy(caps: HarnessCapabilities, runtime: RuntimeMode, interaction: InteractionMode) {
+    return (
+      !caps.availableModes ||
+      (caps.availableModes.includes(this.nativeMode(runtime, "default")) &&
+        caps.availableModes.includes(this.nativeMode(runtime, interaction)))
+    );
+  }
+
+  protected override async prepareTurn(
+    client: AcpJsonRpcClient,
+    input: HarnessPromptInput,
+    caps: HarnessCapabilities,
+  ) {
+    // Explicitly reset the native mode after resume and after a more permissive turn.
+    const modeId = this.nativeMode(input.runtimeMode, input.interactionMode);
+    if (!this.supportsStrategy(caps, input.runtimeMode, input.interactionMode))
+      throw new Error("当前版本的 Antigravity 不支持所选模式，请更换模式或升级后重试");
+    await client.request("session/set_mode", { sessionId: input.harnessSessionId, modeId }, 30000);
+  }
+
+  protected override permissionForTurn(
+    input: HarnessPromptInput,
+    request: HarnessPermissionRequest,
+  ): HarnessPermissionDecision | undefined {
+    if (request.harnessSessionId !== input.harnessSessionId) return { outcome: "cancelled" };
+    if (input.interactionMode === "plan") {
+      // Never let saved approval rules authorize a side effect while planning.
+      if (!["read", "search", "think"].includes(request.toolCall?.kind ?? ""))
+        return { outcome: "cancelled" };
+    }
+    if (input.runtimeMode !== "full-access") return undefined;
+    const allow = request.options.find((option) => option.kind === "allow_once");
+    return allow
+      ? { outcome: "selected", optionId: allow.optionId, decision: "accept" }
+      : undefined;
+  }
+}

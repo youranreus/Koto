@@ -765,7 +765,14 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
       },
     };
 
+    const baseDir = makeTempDir("koto-steer-modes-");
+    mkdirSync(join(baseDir, "userdata"), { recursive: true });
+    saveMachineConfig(
+      join(baseDir, "userdata", "config.json"),
+      createDefaultMachineConfig({ maxRuntimeMode: "auto" }),
+    );
     const { projectDir, discovery } = await startFakeAcpDaemon({
+      baseDir,
       harnessAdapters: new Map([["antigravity", stubAdapter]]),
     });
     const client = await connectClient(discovery.wsUrl, discovery.loopbackToken);
@@ -814,6 +821,27 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
     expect(steerCalls).toHaveLength(1);
     expect(steerCalls[0]?.prompt).toBe("Change direction");
     expect(promptCallCount).toBe(1);
+
+    for (const [index, change] of [
+      { interactionMode: "plan" },
+      { runtimeMode: "auto" },
+      { thinkingLevel: "low" },
+      { model: "other-model" },
+    ].entries()) {
+      const next = (await client.mux.request(
+        "session.prompt",
+        { sessionId, prompt: "Next", ...change },
+        { clientActionId: `steer-next-${index}` },
+      )) as SessionPromptResult;
+      expect(next.queued).toBe(true);
+      expect(next.turn).toMatchObject(change);
+      expect(steerCalls).toHaveLength(1);
+      await client.mux.request(
+        "session.cancel",
+        { sessionId, turnId: next.turn.turnId },
+        { clientActionId: `cancel-next-${index}` },
+      );
+    }
 
     // Release the single active turn and verify completion without any second turn
     promptGate.release?.();
@@ -1065,10 +1093,25 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
       promptMeta: { interactionMode: "plan", runtimeMode: "auto" },
     });
 
-    // Verify permission request suspends even under runtimeMode: "auto" and declines when rejected by client
-    const permPrompt = (await client.mux.request(
+    // Plan mode blocks commands even for users who can approve them.
+    const blocked = (await client.mux.request(
       "session.prompt",
       { sessionId, prompt: "PERMISSION" },
+      { clientActionId: "plan-blocked" },
+    )) as SessionPromptResult;
+    await waitFor(() =>
+      events.some(
+        (e) =>
+          e.event === "session.assistant_message" &&
+          e.payload.turnId === blocked.turn.turnId &&
+          e.payload.text === "PERMISSION_OUTCOME=cancelled",
+      ),
+    );
+
+    // In default mode, auto still prompts for a destructive command.
+    const permPrompt = (await client.mux.request(
+      "session.prompt",
+      { sessionId, prompt: "PERMISSION", interactionMode: "default" },
       { clientActionId: "meta-prompt-2" },
     )) as SessionPromptResult;
     await waitFor(() =>

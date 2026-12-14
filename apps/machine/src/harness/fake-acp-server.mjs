@@ -91,6 +91,22 @@ function send(msg) {
   process.stdout.write(`${JSON.stringify(msg)}\n`);
 }
 
+function nativeModes(sessionId) {
+  if (process.env.FAKE_AGY_NO_MODES) return {};
+  const ids = process.env.FAKE_AGY_MODES ?? "default,auto,accept-edits,plan";
+  setTimeout(
+    () =>
+      sendUpdate(sessionId, {
+        sessionUpdate: "available_commands_update",
+        availableCommands: process.env.FAKE_AGY_MODES
+          ? [{ name: "compact" }, { name: "compact" }, { name: "bad\ntext" }]
+          : [],
+      }),
+    5,
+  );
+  return { modes: { availableModes: ids.split(",").map((id) => ({ id })) } };
+}
+
 function sendUpdate(sessionId, update) {
   send({
     jsonrpc: "2.0",
@@ -136,6 +152,22 @@ async function handlePrompt(id, params) {
   activePrompts.set(sessionId, { cancel: () => controller.abort() });
 
   try {
+    if (promptText === "ECHO_EXTRAS") {
+      sendUpdate(sessionId, {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: JSON.stringify(sessions.get(sessionId)?.extras) },
+      });
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+      return;
+    }
+    if (promptText === "ECHO_NATIVE_MODE") {
+      sendUpdate(sessionId, {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: sessions.get(sessionId)?.mode ?? "unset" },
+      });
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+      return;
+    }
     if (promptText.includes("CRASH_NOW")) {
       sendUpdate(sessionId, {
         sessionUpdate: "agent_message_chunk",
@@ -495,6 +527,9 @@ rl.on("line", (line) => {
         result: {
           protocolVersion: 1,
           agentCapabilities: {
+            _meta: {
+              antigravity: { systemPrompt: { append: process.env.FAKE_NO_SYSTEM !== "1" } },
+            },
             loadSession: true,
             promptCapabilities: { image: true, embeddedContext: true },
             sessionCapabilities: { resume: {}, load: {}, list: {}, close: {} },
@@ -520,6 +555,10 @@ rl.on("line", (line) => {
         cwd: params?.cwd ?? process.cwd(),
         resumed: false,
         kotoMeta: params?._meta?.koto ?? null,
+        extras: {
+          system: params?._meta?.antigravity?.systemPrompt?.append,
+          servers: params?.mcpServers?.map((s) => s.name),
+        },
         model: "gemini-4-neon",
         thinkingLevel: "high",
         usedSetModelFallback: false,
@@ -542,12 +581,17 @@ rl.on("line", (line) => {
             },
             configOptions: buildConfigOptionsForSession(session),
           };
+      Object.assign(result, nativeModes(sessionId));
       send({ jsonrpc: "2.0", id, result });
       break;
     }
 
     case "session/resume":
     case "session/load": {
+      if (process.env.FAKE_AGY_WRONG_SESSION) {
+        send({ jsonrpc: "2.0", id, result: { sessionId: "different-session" } });
+        break;
+      }
       const sessionId = params?.sessionId;
       const prev = sessions.get(sessionId);
       const session = {
@@ -555,6 +599,10 @@ rl.on("line", (line) => {
         cwd: params?.cwd ?? process.cwd(),
         resumed: true,
         kotoMeta: params?._meta?.koto ?? null,
+        extras: {
+          system: params?._meta?.antigravity?.systemPrompt?.append,
+          servers: params?.mcpServers?.map((s) => s.name),
+        },
         model: prev?.model ?? "gemini-4-neon",
         thinkingLevel: prev?.thinkingLevel ?? "high",
         usedSetModelFallback: prev?.usedSetModelFallback ?? false,
@@ -566,12 +614,14 @@ rl.on("line", (line) => {
         id,
         result: legacyMode
           ? {
+              ...nativeModes(sessionId),
               models: {
                 availableModels: ACP_MODEL_CATALOG.map((m) => ({ modelId: m.id, name: m.name })),
                 currentModelId: session.model,
               },
             }
           : {
+              ...nativeModes(sessionId),
               models: {
                 availableModels: buildAvailableModels(),
                 currentModelId: session.thinkingLevel
@@ -584,6 +634,12 @@ rl.on("line", (line) => {
       break;
     }
 
+    case "session/set_mode": {
+      const session = sessions.get(params.sessionId);
+      if (session) session.mode = params.modeId;
+      send({ jsonrpc: "2.0", id, result: {} });
+      break;
+    }
     case "session/set_config_option": {
       if (process.env.FAKE_ACP_LEGACY_SET_MODEL === "1") {
         send({

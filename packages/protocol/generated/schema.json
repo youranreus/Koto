@@ -1942,6 +1942,13 @@
       "$id": "#/$defs/HarnessCapabilities",
       "additionalProperties": false,
       "properties": {
+        "availableModes": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
         "cancelTurn": {
           "type": "boolean"
         },
@@ -1972,7 +1979,17 @@
         "rewindCheckpoint": {
           "type": "boolean"
         },
+        "slashCommands": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
         "steerTurn": {
+          "type": "boolean"
+        },
+        "systemPromptAppend": {
           "type": "boolean"
         },
         "thinkingStream": {
