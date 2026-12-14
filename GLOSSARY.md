@@ -58,8 +58,20 @@ _Avoid_: Tool Prompt, Permission Popup, Elicitation Dialog
 由特定 **Harness** 按其原生规则在用户级或 **Project** 级目录中发现的可复用能力说明包（含名称、描述与指令文档），在 **Coding Session** 中以规范化 `$skill-name` 语法显式唤起并由对应 **Harness** 适配执行。
 _Avoid_: Plugin, Preset, Prompt Template
 
+**Session Workspace**:
+一条 **Coding Session** 在所属 **Machine** 上实际使用的工作目录，可以是 **Project** 根目录或该会话使用的 Git Worktree。
+
+**User Terminal**:
+归属一条 **Coding Session**、供用户交互操作的终端实例。它与 **Harness** 自行执行命令的环境相互独立。
+
+**Run Action**:
+在 **Project** 中定义、可由用户在具体 **Session Workspace** 中重复启动的开发任务，例如启动服务或运行测试。
+
 **Workspace Reference**:
-指向当前 **Coding Session** 工作区内文件或文件夹的行内引用。目标 **Machine** 可直接读取对应路径，引用本身不携带文件内容。
+指向当前 **Session Workspace** 内文件或文件夹的行内引用。目标 **Machine** 可直接读取对应路径，引用本身不携带文件内容。
+
+**Code Selection**:
+用户从文件中选取的一段代码，包含来源路径、起止行号及选取时的文本快照。与 **Workspace Reference** 不同，文件后续改动不会改变已选内容。
 
 **Attachment**:
 随消息提供的文件、图片或文本内容。目标 **Machine** 无需访问发送方的原始路径即可读取内容。
