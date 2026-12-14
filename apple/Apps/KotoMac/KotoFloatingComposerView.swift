@@ -23,7 +23,6 @@ struct KotoFloatingComposerView: View {
     // Inline mentions (`@`, `$`, `/`) & thumbnail state
     @State private var pickerState = KotoComposerPickerState()
     @State private var dismissedTriggerSignature: String? = nil
-    @State private var availableSkills: [KotoHarnessSkillEntry] = []
     @State private var fileSearchTask: Task<Void, Never>? = nil
     @State private var pendingReplacement: KotoComposerTextReplacement? = nil
     @State private var thumbnailRevision: Int = 0
@@ -36,7 +35,7 @@ struct KotoFloatingComposerView: View {
     }
 
     private var activeHarnessId: KotoHarnessId {
-        model.composerModelPicker.activeHarnessId
+        model.selectedSession?.harnessId ?? model.composerModelPicker.activeHarnessId
     }
 
     private var activeProjectCwd: String? {
@@ -57,9 +56,6 @@ struct KotoFloatingComposerView: View {
     }
 
     private var resolvedAvailableSkills: [KotoHarnessSkillEntry] {
-        if !availableSkills.isEmpty {
-            return availableSkills
-        }
         guard let cwd = activeProjectCwd else { return [] }
         return model.store.cachedHarnessSkills(
             machineId: activeMachineId,
@@ -72,12 +68,28 @@ struct KotoFloatingComposerView: View {
         Set(resolvedAvailableSkills.map(\.name))
     }
 
-    private var skillsContextKey: String {
-        "\(activeMachineId ?? "__local__")|\(String(describing: activeHarnessId))|\(activeProjectCwd ?? "")"
+    private struct SkillsContext: Equatable {
+        let sessionId: String?
+        let machineId: String?
+        let harnessId: KotoHarnessId
+        let cwd: String?
+        let canFetch: Bool
+    }
+
+    private var skillsContext: SkillsContext {
+        let machineId = activeMachineId
+        return SkillsContext(
+            sessionId: model.selectedSessionId,
+            machineId: machineId,
+            harnessId: activeHarnessId,
+            cwd: activeProjectCwd,
+            canFetch: machineId.map { model.store.isMachineWritable($0) } ?? model.store.isLocalMachineConnected
+        )
     }
 
     var body: some View {
         let gate = model.composerGate
+        let context = skillsContext
         let draftBinding = Binding<String>(
             get: { model.currentDraftText },
             set: { model.handleDraftTextChange($0) }
@@ -160,7 +172,14 @@ struct KotoFloatingComposerView: View {
                                     forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]
                                 ) as? [URL] ?? []
                                 if !urls.isEmpty { return acceptFiles(urls) }
-                                if model.handlePasteFromClipboard() { return true }
+                                if isLocalTarget, let view = editor.view,
+                                   let png = KotoMacWorkbenchModel.extractPNGData(from: .general) {
+                                    if let reference = model.savePastedScreenshotReference(png) {
+                                        view.insertMarkdown(reference + " ", skills: availableSkillNames)
+                                    }
+                                    return true
+                                }
+                                if model.handlePasteFromClipboard(allowImageUpload: !isLocalTarget) { return true }
                                 if let text = NSPasteboard.general.string(forType: .string),
                                    text.contains("]("), let view = editor.view {
                                     view.insertMarkdown(text, skills: availableSkillNames)
@@ -236,8 +255,21 @@ struct KotoFloatingComposerView: View {
             }
         }
         .frame(maxWidth: 740)
-        .task(id: skillsContextKey) {
-            await refreshSkillsForCurrentContext()
+        .task(id: context) {
+            requestedThumbnailPaths.removeAll()
+            guard context.canFetch, let cwd = context.cwd, !cwd.isEmpty else { return }
+            let skills = await model.store.fetchHarnessSkills(machineId: context.machineId, harnessId: context.harnessId, cwd: cwd)
+            // During startup an adapter can return an empty catalog before it is ready.
+            guard skills.isEmpty, !Task.isCancelled else { return }
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            _ = await model.store.fetchHarnessSkills(
+                machineId: context.machineId, harnessId: context.harnessId, cwd: cwd, forceRefresh: true
+            )
+        }
+        .onChange(of: resolvedAvailableSkills) { _, _ in
+            if let trigger = pickerState.trigger, trigger.kind == .skill || trigger.kind == .slash {
+                updateSkillPickerItems(for: trigger)
+            }
         }
         .onChange(of: pickerState.isPresented) { _, presented in
             if presented {
@@ -262,31 +294,6 @@ struct KotoFloatingComposerView: View {
     }
 
     // MARK: - Inline Mentions (`@`, `$`, `/`), Skills & Image Thumbnails
-
-    private func refreshSkillsForCurrentContext() async {
-        requestedThumbnailPaths.removeAll()
-        guard let cwd = activeProjectCwd, !cwd.isEmpty else {
-            availableSkills = []
-            return
-        }
-        let machineId = activeMachineId
-        let harnessId = activeHarnessId
-        availableSkills = model.store.cachedHarnessSkills(
-            machineId: machineId,
-            harnessId: harnessId,
-            cwd: cwd
-        )
-        let fetched = await model.store.fetchHarnessSkills(
-            machineId: machineId,
-            harnessId: harnessId,
-            cwd: cwd
-        )
-        guard !Task.isCancelled else { return }
-        availableSkills = fetched
-        if let trigger = pickerState.trigger, trigger.kind == .skill || trigger.kind == .slash {
-            updateSkillPickerItems(for: trigger)
-        }
-    }
 
     private func handleSelectionOrTextChange(
         plainText: String,
@@ -327,22 +334,6 @@ struct KotoFloatingComposerView: View {
             fileSearchTask?.cancel()
             fileSearchTask = nil
             updateSkillPickerItems(for: trigger)
-            if resolvedAvailableSkills.isEmpty, let cwd = activeProjectCwd, !cwd.isEmpty {
-                let machineId = activeMachineId
-                let harnessId = activeHarnessId
-                Task { @MainActor in
-                    let fetched = await model.store.fetchHarnessSkills(
-                        machineId: machineId,
-                        harnessId: harnessId,
-                        cwd: cwd
-                    )
-                    availableSkills = fetched
-                    if let currentTrigger = pickerState.trigger,
-                       currentTrigger.kind == .skill || currentTrigger.kind == .slash {
-                        updateSkillPickerItems(for: currentTrigger)
-                    }
-                }
-            }
         }
     }
 
@@ -800,10 +791,14 @@ struct KotoFloatingComposerView: View {
         )
     }
 
+    private var isLocalTarget: Bool {
+        activeMachineId.map { model.store.isLocalMachine($0) } ?? true
+    }
+
     private func acceptFiles(_ urls: [URL]) -> Bool {
         let files = urls.filter(\.isFileURL)
         guard !files.isEmpty else { return false }
-        let local = activeMachineId.map { model.store.isLocalMachine($0) } ?? true
+        let local = isLocalTarget
         let root = activeProjectCwd.map { URL(fileURLWithPath: $0) }
         var references: [String] = []
         var attachments: [URL] = []
@@ -848,7 +843,9 @@ struct KotoFloatingComposerView: View {
         if model.currentPendingAttachments.count >= KotoAttachmentLimits.maxPerMessage {
             return "已达单条消息 5 个附件上限"
         }
-        return "添加附件（单文件 ≤ 10 MiB，支持拖拽、粘贴截图与 > 32 KiB 文本）"
+        return isLocalTarget
+            ? "添加附件（单文件 ≤ 10 MiB，粘贴截图会插入本机图片引用）"
+            : "添加附件（单文件 ≤ 10 MiB，支持拖拽、粘贴截图与 > 32 KiB 文本）"
     }
 
     // MARK: - Queued Turns Strip
@@ -2441,6 +2438,14 @@ private final class KotoComposerNSTextView: NSTextView {
         justPasted = true
         insertText(projected, replacementRange: selectedRange())
         typingAttributes = Self.composerTypingAttributes
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(paste(_:)), isEditable,
+           NSPasteboard.general.canReadObject(forClasses: [NSImage.self], options: nil) {
+            return true
+        }
+        return super.validateUserInterfaceItem(item)
     }
 
     override func paste(_ sender: Any?) {

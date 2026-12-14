@@ -64,7 +64,7 @@ struct KotoMacApp: App {
     var body: some Scene {
         WindowGroup("Koto") {
             KotoMacWorkbenchView(model: workbenchModel)
-                .frame(minWidth: 960, minHeight: 640)
+                .frame(minWidth: KotoSettingsModalView.minimumWidth + 48, minHeight: 684)
                 .onAppear {
                     appDelegate.workbenchModel = workbenchModel
                 }
@@ -75,6 +75,7 @@ struct KotoMacApp: App {
         }
         .handlesExternalEvents(matching: Set(["*"]))
         .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentMinSize)
         .defaultSize(width: 1220, height: 780)
         .commands {
             CommandGroup(replacing: .appSettings) {

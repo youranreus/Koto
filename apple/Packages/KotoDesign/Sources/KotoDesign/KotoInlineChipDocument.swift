@@ -45,8 +45,7 @@ public enum KotoInlineChipDocument {
         let resolvedFont = font ?? NSFont.systemFont(ofSize: metrics.fontSize, weight: .regular)
         return [
             .font: resolvedFont,
-            .baselineOffset: metrics == .composer
-                ? (metrics.lineHeight - ceil(resolvedFont.ascender - resolvedFont.descender + resolvedFont.leading)) / 2 : 0,
+            .baselineOffset: (metrics.lineHeight - ceil(resolvedFont.ascender - resolvedFont.descender + resolvedFont.leading)) / 2,
             .foregroundColor: textColor,
             .paragraphStyle: paragraphStyle(for: metrics),
         ]
@@ -419,7 +418,8 @@ public enum KotoInlineChipDocument {
                 thumbnail: thumb,
                 style: style,
                 metrics: metrics,
-                appearance: appearance
+                appearance: appearance,
+                textFont: chip.textFont
             )
             updatedRanges.append(range)
         }

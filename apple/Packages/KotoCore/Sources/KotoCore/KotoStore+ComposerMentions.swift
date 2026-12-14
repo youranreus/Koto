@@ -139,6 +139,8 @@ extension KotoStore {
         let normalizedCwd = Self.normalizeComposerCwd(cwd)
         guard !normalizedCwd.isEmpty else { return [] }
 
+        // Resolve local identity before constructing the key used by synchronous readers.
+        await syncLocalMachineIdFromDualRouter()
         let key = HarnessSkillCacheKey(
             machineKey: composerMachineCacheKey(for: machineId),
             harnessId: harnessId,

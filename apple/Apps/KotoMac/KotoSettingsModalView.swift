@@ -10,6 +10,7 @@ import SwiftUI
 /// - 5-tab IA: 通用 / 助理 / 智能体 / 项目 / Hub 与多机.
 /// - 24pt grouped cards, 60pt min-height rows, 16pt inset 1pt dividers, unified shared `KotoDesign` controls.
 struct KotoSettingsModalView: View {
+    static let minimumWidth: CGFloat = 1000
     @Bindable var model: KotoMacWorkbenchModel
 
     @State private var expandedModelListHarnessKeys: Set<String> = []
@@ -25,10 +26,9 @@ struct KotoSettingsModalView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let idealWidth = min(960, max(840, proxy.size.width * 0.52))
-            let modalWidth = min(idealWidth, max(560, proxy.size.width - 48))
+            let modalWidth = max(Self.minimumWidth, min(1080, proxy.size.width - 48))
             let idealHeight = min(780, max(620, proxy.size.height * 0.72))
-            let modalHeight = min(idealHeight, max(460, proxy.size.height - 64))
+            let modalHeight = max(620, min(idealHeight, proxy.size.height - 64))
 
             ZStack {
                 KotoDesignTokens.Colors.modalScrim
@@ -929,7 +929,7 @@ struct KotoSettingsModalView: View {
                         _ = await model.saveHarnessCliPath(entry.harnessId, cliPath: binding.wrappedValue)
                     }
                 }
-                .frame(width: 220)
+                .frame(width: 180)
                 .disabled(isDisabled)
 
                 Button("保存") {
@@ -937,6 +937,7 @@ struct KotoSettingsModalView: View {
                         _ = await model.saveHarnessCliPath(entry.harnessId, cliPath: binding.wrappedValue)
                     }
                 }
+                .fixedSize(horizontal: true, vertical: false)
                 .buttonStyle(KotoCapsuleButtonStyle(variant: .accent, size: .compact))
                 .disabled(isDisabled)
                 .kotoPointerCursor(!isDisabled)
@@ -950,6 +951,7 @@ struct KotoSettingsModalView: View {
                             }
                         }
                     }
+                    .fixedSize(horizontal: true, vertical: false)
                     .buttonStyle(KotoCapsuleButtonStyle(variant: .ghost, size: .compact))
                     .disabled(isDisabled)
                     .kotoPointerCursor(!isDisabled)
@@ -979,7 +981,7 @@ struct KotoSettingsModalView: View {
                         await saveHarnessCliArgs(entry, key: key, rawInput: binding.wrappedValue)
                     }
                 }
-                .frame(width: 220)
+                .frame(width: 180)
                 .disabled(isDisabled)
 
                 Button("保存") {
@@ -987,6 +989,7 @@ struct KotoSettingsModalView: View {
                         await saveHarnessCliArgs(entry, key: key, rawInput: binding.wrappedValue)
                     }
                 }
+                .fixedSize(horizontal: true, vertical: false)
                 .buttonStyle(KotoCapsuleButtonStyle(variant: .outline, size: .compact))
                 .disabled(isDisabled)
                 .kotoPointerCursor(!isDisabled)
@@ -997,6 +1000,7 @@ struct KotoSettingsModalView: View {
                             await saveHarnessCliArgs(entry, key: key, rawInput: "")
                         }
                     }
+                    .fixedSize(horizontal: true, vertical: false)
                     .buttonStyle(KotoCapsuleButtonStyle(variant: .ghost, size: .compact))
                     .disabled(isDisabled)
                     .kotoPointerCursor(!isDisabled)

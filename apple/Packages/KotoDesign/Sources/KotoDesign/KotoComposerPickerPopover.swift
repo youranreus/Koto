@@ -207,7 +207,7 @@ public struct KotoComposerPickerPopover: View {
                 Spacer(minLength: KotoDesignTokens.Spacing.xs)
 
             case .skill(let name, let description, let scope, _):
-                KotoIcon(.cube, size: KotoDesignTokens.Icon.Size.sm)
+                KotoIcon(.bookOpen, size: KotoDesignTokens.Icon.Size.sm)
                     .foregroundStyle(KotoDesignTokens.Colors.mentionSkillText)
                     .frame(width: KotoDesignTokens.Icon.Size.base, height: KotoDesignTokens.Icon.Size.base)
 

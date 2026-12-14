@@ -1522,15 +1522,15 @@ final class KotoMacWorkbenchModel {
     }
 
     /// Intercepts clipboard paste in the composer:
-    /// - Image/screenshot on pasteboard -> uploads as `image/png` attachment (`paste_image`).
+    /// - Image/screenshot for a remote session -> uploads as `image/png` attachment (`paste_image`).
     /// - Plain text `> 32 KiB` -> automatically converts to `text/plain` attachment (`paste_text`).
     /// Returns `true` if handled as an attachment, `false` to allow normal text paste.
     @discardableResult
-    func handlePasteFromClipboard() -> Bool {
+    func handlePasteFromClipboard(allowImageUpload: Bool) -> Bool {
         let pb = NSPasteboard.general
 
         // 1. Check for pasted image/screenshot (only when there are no file URLs or plain small text taking precedence)
-        if let pngData = Self.extractPNGData(from: pb) {
+        if allowImageUpload, let pngData = Self.extractPNGData(from: pb) {
             validateAndUploadAttachment(
                 data: pngData,
                 filename: KotoAttachmentComposerPolicy.makePastedImageFilename(),
@@ -1702,16 +1702,36 @@ final class KotoMacWorkbenchModel {
         }
     }
 
-    private static func extractPNGData(from pasteboard: NSPasteboard) -> Data? {
+    func savePastedScreenshotReference(_ png: Data) -> String? {
+        do {
+            let fileManager = FileManager.default
+            let support = try fileManager.url(
+                for: .applicationSupportDirectory, in: .userDomainMask,
+                appropriateFor: nil, create: true
+            )
+            let directory = support.appendingPathComponent("Koto/PastedImages", isDirectory: true)
+                .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try fileManager.createDirectory(
+                at: directory, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            let file = directory.appendingPathComponent(KotoAttachmentComposerPolicy.makePastedImageFilename())
+            try png.write(to: file, options: .atomic)
+            return KotoInlineChipDocument.finderReference(for: file, local: true, root: nil, isDirectory: false)
+        } catch {
+            inlineErrorMessage = "无法保存粘贴的截图，请检查本机存储空间和权限。"
+            return nil
+        }
+    }
+
+    static func extractPNGData(from pasteboard: NSPasteboard) -> Data? {
         if let png = pasteboard.data(forType: .png), !png.isEmpty {
             return png
         }
-        if let tiff = pasteboard.data(forType: .tiff),
-           let rep = NSBitmapImageRep(data: tiff),
-           let png = rep.representation(using: .png, properties: [:]) {
-            return png
-        }
-        return nil
+        guard let image = NSImage(pasteboard: pasteboard),
+              let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff) else { return nil }
+        return rep.representation(using: .png, properties: [:])
     }
 
     func cancelActiveTurn() {

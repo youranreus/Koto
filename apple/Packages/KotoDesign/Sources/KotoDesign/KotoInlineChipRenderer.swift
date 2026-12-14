@@ -11,8 +11,7 @@ public enum KotoInlineChipStyle: Equatable, Hashable, Sendable {
     case onAccentBubble
 
     func usesBoldLabel(for segment: KotoComposerInlineSegment) -> Bool {
-        if self == .onAccentBubble, case .skill = segment { return false }
-        return true
+        true
     }
 }
 
@@ -50,23 +49,31 @@ public struct KotoInlineChipMetrics: Equatable, Hashable, Sendable {
     /// Metrics calibrated for the Coding Session composer (`14pt` body, `22pt` fixed line height).
     public static let composer = KotoInlineChipMetrics(
         fontSize: KotoGeneratedTokens.TypographyScale.base.size,
-        chipHeight: 20,
-        lineHeight: 22
+        chipHeight: 17,
+        lineHeight: 22,
+        iconSize: 15
     )
 
     /// Metrics calibrated for sent user message bubbles (`15pt` body, `24pt` fixed line height).
     public static let userMessage = KotoInlineChipMetrics(
         fontSize: KotoGeneratedTokens.TypographyScale.lg.size,
         chipHeight: 21,
-        lineHeight: 24
+        lineHeight: 24,
+        iconSize: 15
     )
 
     #if os(macOS)
-    /// Exact vertical baseline offset for `NSTextAttachment.attachmentBounds` so the chip's
-    /// vertical center aligns with the surrounding text's cap/x-height midpoint without expanding line height.
+    /// Layout offset for TextKit. The artwork is centered independently inside these bounds.
     public func baselineOffset(for font: NSFont) -> CGFloat {
         let raw = ((font.ascender + font.descender) - chipHeight) / 2.0
-        return (raw * 2.0).rounded() / 2.0
+        let centered = (raw * 2.0).rounded() / 2.0
+        // Keep the attachment inside the font descent. Otherwise TextKit moves the
+        // surrounding baseline when a materialized chip is inserted into a sent line.
+        return max(ceil(font.descender), centered)
+    }
+
+    fileprivate func artworkCenterY(for font: NSFont) -> CGFloat {
+        (font.ascender + font.descender) / 2 - baselineOffset(for: font)
     }
     #endif
 }
@@ -131,7 +138,7 @@ public struct KotoInlineChipView: View {
                 KotoFileTypeIconView(path: relativePath, size: metrics.iconSize)
             }
         case .skill:
-            KotoIcon(.cube, size: metrics.iconSize)
+            KotoIcon(.bookOpen, size: metrics.iconSize)
                 .foregroundStyle(tint)
         case .text:
             EmptyView()
@@ -149,7 +156,8 @@ public enum KotoInlineChipRenderer {
         style: KotoInlineChipStyle = .standard,
         metrics: KotoInlineChipMetrics = .composer,
         appearance: NSAppearance? = nil,
-        scale: CGFloat = 2.0
+        scale: CGFloat = 2.0,
+        textFont: NSFont? = nil
     ) -> NSImage {
         let effectiveAppearance = appearance ?? NSApp?.effectiveAppearance ?? NSAppearance(named: .aqua)
         var rendered = NSImage(size: NSSize(width: metrics.chipHeight, height: metrics.chipHeight))
@@ -160,7 +168,8 @@ public enum KotoInlineChipRenderer {
                 thumbnail: thumbnail,
                 style: style,
                 metrics: metrics,
-                scale: scale
+                scale: scale,
+                textFont: textFont ?? NSFont.systemFont(ofSize: metrics.fontSize)
             )
         }
 
@@ -178,7 +187,8 @@ public enum KotoInlineChipRenderer {
         thumbnail: NSImage?,
         style: KotoInlineChipStyle,
         metrics: KotoInlineChipMetrics,
-        scale: CGFloat
+        scale: CGFloat,
+        textFont: NSFont
     ) -> NSImage {
         let tint: NSColor
         if style == .onAccentBubble {
@@ -219,7 +229,8 @@ public enum KotoInlineChipRenderer {
         defer { image.unlockFocus() }
 
         // Leading icon or rounded-square image thumbnail
-        let iconOriginY = (metrics.chipHeight - metrics.iconSize) / 2.0
+        let artworkCenterY = metrics.artworkCenterY(for: textFont)
+        let iconOriginY = artworkCenterY - metrics.iconSize / 2
         let iconRect = NSRect(
             x: metrics.horizontalPadding,
             y: iconOriginY,
@@ -252,7 +263,7 @@ public enum KotoInlineChipRenderer {
                 iconImage.draw(in: iconRect)
             }
         case .skill:
-            let template = KotoIconImage.nsImage(.cube, size: metrics.iconSize, scale: scale)
+            let template = KotoIconImage.nsImage(.bookOpen, size: metrics.iconSize, scale: scale)
             let tinted = KotoFileTypeIconRenderer.tintTemplateImage(template, color: tint, size: metrics.iconSize)
             tinted.draw(in: iconRect)
         case .text:
@@ -262,7 +273,7 @@ public enum KotoInlineChipRenderer {
         // Vertically centered label
         let textX = metrics.horizontalPadding + metrics.iconSize + metrics.iconLabelSpacing
         let textHeight = ceil(rawTextSize.height)
-        let textY = (metrics.chipHeight - textHeight) / 2.0
+        let textY = artworkCenterY - textHeight / 2
         let textRect = NSRect(x: textX, y: textY, width: clampedTextWidth, height: textHeight)
         (title as NSString).draw(
             with: textRect,
@@ -330,7 +341,8 @@ public final class KotoInlineChipAttachment: NSTextAttachment {
             thumbnail: thumbnail,
             style: style,
             metrics: metrics,
-            appearance: appearance
+            appearance: appearance,
+            textFont: self.textFont
         )
     }
 

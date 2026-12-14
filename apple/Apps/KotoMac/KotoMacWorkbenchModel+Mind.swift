@@ -942,10 +942,7 @@ extension KotoMacWorkbenchModel {
     @discardableResult
     func handleMindPasteFromClipboard() -> Bool {
         let pb = NSPasteboard.general
-        if let image = NSImage(pasteboard: pb),
-           let tiff = image.tiffRepresentation,
-           let rep = NSBitmapImageRep(data: tiff),
-           let pngData = rep.representation(using: .png, properties: [:]) {
+        if let pngData = Self.extractPNGData(from: pb) {
             validateAndUploadMindAttachment(
                 data: pngData,
                 filename: KotoAttachmentComposerPolicy.makePastedImageFilename(),

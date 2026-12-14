@@ -82,29 +82,17 @@ struct KotoMindCanvasView: View {
                     }
                 }
                 .overlay(alignment: .top) {
-                    ZStack(alignment: .bottom) {
-                        LinearGradient(
-                            stops: [
-                                .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.0), location: 0.0),
-                                .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.82), location: 1.0),
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
+                    scrollToBottomFloatingButton
+                        .padding(.bottom, 8)
+                        .frame(height: 52, alignment: .bottom)
+                        .offset(y: -24)
+                        .opacity(showsScrollToBottom ? 1.0 : 0.0)
+                        .scaleEffect(showsScrollToBottom ? 1.0 : 0.92, anchor: .bottom)
+                        .allowsHitTesting(showsScrollToBottom)
+                        .animation(
+                            reduceMotion ? nil : .easeInOut(duration: 0.22),
+                            value: showsScrollToBottom
                         )
-                        .frame(height: 52)
-                        .allowsHitTesting(false)
-
-                        scrollToBottomFloatingButton
-                            .padding(.bottom, 8)
-                    }
-                    .offset(y: -24)
-                    .opacity(showsScrollToBottom ? 1.0 : 0.0)
-                    .scaleEffect(showsScrollToBottom ? 1.0 : 0.92, anchor: .bottom)
-                    .allowsHitTesting(showsScrollToBottom)
-                    .animation(
-                        reduceMotion ? nil : .easeInOut(duration: 0.22),
-                        value: showsScrollToBottom
-                    )
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             }

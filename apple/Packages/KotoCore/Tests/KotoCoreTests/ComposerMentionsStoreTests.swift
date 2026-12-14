@@ -428,6 +428,21 @@ struct ComposerMentionsStoreTests {
         #expect(uncachedDegraded.isEmpty)
     }
 
+    @Test func retryReplacesAnEmptyStartupCatalogForTranscriptReaders() async throws {
+        let recorded = RecordedRPCs()
+        let (store, cleanup) = try await makeDualStore(recorded: recorded)
+        defer { Task { await cleanup() } }
+        let cwd = "/Users/dev/Koto"
+        #expect(await store.fetchHarnessSkills(machineId: nil, harnessId: .codex, cwd: cwd).isEmpty)
+        let skill = KotoHarnessSkillEntry(
+            name: "grill-with-docs", description: "Review the design", scope: .project,
+            path: "\(cwd)/.agents/skills/grill-with-docs/SKILL.md", userInvocationOnly: false
+        )
+        recorded.setLocalSkills([skill])
+        _ = await store.fetchHarnessSkills(machineId: nil, harnessId: .codex, cwd: cwd, forceRefresh: true)
+        #expect(store.cachedHarnessSkills(machineId: "machine-local", harnessId: .codex, cwd: cwd) == [skill])
+    }
+
     @Test func fetchHarnessSkillsRoutesRemoteViaHubProxyAndCachesPerMachine() async throws {
         let recorded = RecordedRPCs()
         let remoteSkills = [

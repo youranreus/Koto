@@ -7,13 +7,89 @@ import AppKit
 @Suite("Inline Chip Document Projection & Mapping")
 @MainActor
 struct KotoInlineChipDocumentTests {
-    @Test func onlySentSkillLabelsUseRegularWeight() {
+    @Test func inlineLabelsUseBoldWeight() {
         let skill = KotoComposerInlineSegment.skill(name: "ask-matt")
         let file = KotoComposerInlineSegment.file(basename: "a.md", relativePath: "a.md", isImage: false)
-        #expect(!KotoInlineChipStyle.onAccentBubble.usesBoldLabel(for: skill))
+        #expect(KotoInlineChipStyle.onAccentBubble.usesBoldLabel(for: skill))
         #expect(KotoInlineChipStyle.standard.usesBoldLabel(for: skill))
         #expect(KotoInlineChipStyle.onAccentBubble.usesBoldLabel(for: file))
         #expect(KotoInlineChipStyle.standard.usesBoldLabel(for: file))
+    }
+
+    @Test func composerBaselineStaysPutWhenAddingChips() {
+        func baseline(_ segments: [KotoComposerInlineSegment]) -> CGFloat {
+            let storage = NSTextStorage(attributedString: KotoInlineChipDocument.attributedString(from: segments))
+            let layout = NSLayoutManager()
+            let container = NSTextContainer(size: NSSize(width: 600, height: 200))
+            storage.addLayoutManager(layout)
+            layout.addTextContainer(container)
+            layout.ensureLayout(for: container)
+            return layout.location(forGlyphAt: 0).y
+        }
+        let text = KotoComposerInlineSegment.text("测试 Text ")
+        #expect(baseline([text]) == baseline([text, .skill(name: "example")]))
+        #expect(baseline([text]) == baseline([text, .file(basename: "file.md", relativePath: "file.md", isImage: false)]))
+    }
+
+    @Test func sentMessageTextCentersInSelectionOnPlainAndChipLines() throws {
+        let metrics = KotoInlineChipMetrics.userMessage
+        let view = KotoReadOnlyInlineChipNSTextView.makeTextKit1(maxWidth: 500)
+        let storage = try #require(view.textStorage)
+        let layout = try #require(view.layoutManager)
+        let container = try #require(view.textContainer)
+        let text = "测试 Text"
+        storage.setAttributedString(KotoInlineChipDocument.attributedString(
+            from: [.text(text + "\n"), .skill(name: "example"), .text(text + "\n"), .text(text)],
+            metrics: metrics
+        ))
+        layout.ensureLayout(for: container)
+        let length = (text as NSString).length
+        let indexes = [0, length + 2, length * 2 + 3]
+        let font = NSFont.systemFont(ofSize: metrics.fontSize)
+        var textBaselines: [CGFloat] = []
+        for index in indexes {
+            let glyph = layout.glyphIndexForCharacter(at: index)
+            let fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            let baseline = layout.location(forGlyphAt: glyph).y
+            textBaselines.append(baseline)
+            let range = NSRange(location: glyph, length: 1)
+            var count = 0
+            let selection = try #require(layout.rectArray(
+                forGlyphRange: range, withinSelectedGlyphRange: range, in: container, rectCount: &count
+            ))
+            try #require(count == 1)
+            let fontCenter = fragment.minY + baseline - (font.ascender + font.descender) / 2
+            #expect(abs(fontCenter - selection[0].midY) < 0.75)
+            #expect(selection[0].height == metrics.lineHeight)
+        }
+        #expect(textBaselines[0] == textBaselines[1])
+        #expect(textBaselines[1] == textBaselines[2])
+        #expect(KotoInlineChipMetrics.composer.iconSize == metrics.iconSize)
+    }
+
+    @Test(arguments: [KotoInlineChipMetrics.composer, .userMessage])
+    func inlineAttachmentArtworkCentersOnBodyFont(_ metrics: KotoInlineChipMetrics) throws {
+        let font = NSFont.systemFont(ofSize: metrics.fontSize)
+        let thumbnail = NSImage(size: NSSize(width: 20, height: 20), flipped: false) { rect in
+            NSColor.white.setFill()
+            rect.fill()
+            return true
+        }
+        let attachment = KotoInlineChipAttachment(
+            segment: .file(basename: "截图.png", relativePath: "截图.png", isImage: true),
+            thumbnail: thumbnail, metrics: metrics, textFont: font
+        )
+        let image = try #require(attachment.image)
+        let tiff = try #require(image.tiffRepresentation)
+        let bitmap = try #require(NSBitmapImageRep(data: tiff))
+        let x = Int(metrics.iconSize / 2 / image.size.width * CGFloat(bitmap.pixelsWide))
+        let paintedRows = (0..<bitmap.pixelsHigh).filter { (bitmap.colorAt(x: x, y: $0)?.alphaComponent ?? 0) > 0.5 }
+        let top = try #require(paintedRows.first)
+        let bottom = try #require(paintedRows.last)
+        let imageCenterY = (1 - CGFloat(top + bottom + 1) / (2 * CGFloat(bitmap.pixelsHigh))) * image.size.height
+        let bounds = attachment.attachmentBounds(for: nil, proposedLineFragment: .zero,
+                                                 glyphPosition: .zero, characterIndex: 0)
+        #expect(abs(bounds.minY + imageCenterY - (font.ascender + font.descender) / 2) < 0.75)
     }
 
     @Test func localFilesOutsideWorkspaceUseAbsoluteReferences() throws {
