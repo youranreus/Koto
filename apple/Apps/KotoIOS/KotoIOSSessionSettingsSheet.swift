@@ -36,10 +36,21 @@ struct KotoIOSSessionSettingsSheet: View {
 
     private var availableThinkingLevels: [KotoHarnessThinkingOption] {
         if let matched = availableModels.first(where: { $0.id == selectedModelId }),
-           !matched.supportedThinkingLevels.isEmpty {
+           selectedModelId != session?.model {
             return matched.supportedThinkingLevels
         }
         return pickerPresentation?.availableThinkingLevels ?? []
+    }
+
+    private var availableModes: [String]? {
+        guard let session else { return nil }
+        return session.capabilities.availableModes ?? model.store.harnessCatalogEntries(forMachineId: session.machineId)
+            .first { $0.harnessId == session.harnessId }?.capabilities.availableModes
+    }
+
+    private var supportedSelection: Bool {
+        KotoStrategyPolicy.supports(selectedRuntimeMode, availableModes: availableModes)
+            && KotoStrategyPolicy.supportsInteraction(selectedInteractionMode, availableModes: availableModes)
     }
 
     private var allowedRuntimeModes: [KotoRuntimeMode] {
@@ -93,7 +104,7 @@ struct KotoIOSSessionSettingsSheet: View {
                                     Text(info.name).tag(info.id)
                                 }
                             }
-                            .disabled(isReadOnly || model.isUpdatingSessionSettings)
+                            .disabled(isReadOnly)
                         }
 
                         if !availableThinkingLevels.isEmpty {
@@ -109,7 +120,7 @@ struct KotoIOSSessionSettingsSheet: View {
                                     Text(opt.label).tag(opt.value)
                                 }
                             }
-                            .disabled(isReadOnly || model.isUpdatingSessionSettings)
+                            .disabled(isReadOnly)
                         }
                     }
 
@@ -127,10 +138,12 @@ struct KotoIOSSessionSettingsSheet: View {
                         )
                         Picker("执行权限", selection: runtimeIndexBinding) {
                             ForEach(Array(allowedRuntimeModes.enumerated()), id: \.offset) { idx, mode in
-                                Text(KotoStrategyPolicy.displayName(for: mode)).tag(idx)
+                                let supported = KotoStrategyPolicy.supports(mode, availableModes: availableModes)
+                                KotoIconLabel(KotoStrategyPolicy.displayName(for: mode) + (supported ? "" : "（当前版本不支持）"), icon: KotoStrategyPolicy.icon(for: mode))
+                                    .tag(idx).disabled(!supported)
                             }
                         }
-                        .disabled(isReadOnly || model.isUpdatingSessionSettings)
+                        .disabled(isReadOnly)
 
                         let interactionModes = KotoStrategyPolicy.allInteractionModes
                         let interactionIndexBinding = Binding<Int>(
@@ -145,10 +158,12 @@ struct KotoIOSSessionSettingsSheet: View {
                         )
                         Picker("交互模式", selection: interactionIndexBinding) {
                             ForEach(Array(interactionModes.enumerated()), id: \.offset) { idx, mode in
-                                Text(KotoStrategyPolicy.displayName(for: mode)).tag(idx)
+                                let supported = KotoStrategyPolicy.supportsInteraction(mode, availableModes: availableModes)
+                                Text(KotoStrategyPolicy.displayName(for: mode) + (supported ? "" : "（当前版本不支持）"))
+                                    .tag(idx).disabled(!supported)
                             }
                         }
-                        .disabled(isReadOnly || model.isUpdatingSessionSettings)
+                        .disabled(isReadOnly)
                     } header: {
                         Text("执行策略")
                     } footer: {
@@ -157,14 +172,6 @@ struct KotoIOSSessionSettingsSheet: View {
                             Text("目标设备当前离线，策略与模型设置暂不可修改（上限：\(ceilingName)）。")
                         } else {
                             Text("\(KotoStrategyPolicy.shortDescription(for: selectedRuntimeMode)) · 上限：\(ceilingName)")
-                        }
-                    }
-
-                    if let errorMsg = model.sessionSettingsErrorMessage, !errorMsg.isEmpty {
-                        Section {
-                            Text(errorMsg)
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
                         }
                     }
 
@@ -225,14 +232,9 @@ struct KotoIOSSessionSettingsSheet: View {
                     Button {
                         commitSettings()
                     } label: {
-                        if model.isUpdatingSessionSettings {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            KotoIcon(.check, size: KotoDesignTokens.Icon.Size.sm)
-                        }
+                        KotoIcon(.check, size: KotoDesignTokens.Icon.Size.sm)
                     }
-                    .disabled(isReadOnly || model.isUpdatingSessionSettings || session == nil)
+                    .disabled(isReadOnly || !supportedSelection || session == nil)
                     .accessibilityLabel("应用会话设置")
                 }
             }

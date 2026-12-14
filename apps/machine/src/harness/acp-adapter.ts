@@ -61,7 +61,7 @@ interface ActiveAcpProcess {
   readonly sessionId: string;
   harnessSessionId: string;
   readonly cwd: string;
-  runtimeMode: RuntimeMode;
+  activeInput?: HarnessPromptInput;
   readonly client: AcpJsonRpcClient;
   readonly capabilities: HarnessCapabilities;
   hasConfigOptions: boolean;
@@ -597,6 +597,9 @@ export class AcpHarnessAdapter implements HarnessAdapter {
         command: this.command,
         args: this.args,
         cwd: options?.cwd ?? tmpdir(),
+        onNotification: (method, params) => {
+          if (method === "session/update") this.readCommands(capabilities, params);
+        },
         env,
         requestTimeoutMs: timeoutMs,
       });
@@ -621,6 +624,8 @@ export class AcpHarnessAdapter implements HarnessAdapter {
         timeoutMs,
       )) as Record<string, unknown>;
 
+      this.readCapabilities(capabilities, initResult, newSessionResult);
+      await this.awaitCommands(capabilities);
       const parsed = parseAcpConfigState(
         newSessionResult?.configOptions ?? newSessionResult?.config_options,
         newSessionResult?.models,
@@ -680,12 +685,14 @@ export class AcpHarnessAdapter implements HarnessAdapter {
 
   async createSession(input: HarnessCreateSessionInput): Promise<HarnessSessionHandle> {
     return this.openSession(input, async (proc) => {
+      const extras = this.sessionExtras(proc.capabilities);
       const result = (await proc.client.request(
         "session/new",
         {
           cwd: input.cwd,
-          mcpServers: [],
+          mcpServers: extras.mcpServers,
           _meta: {
+            ...extras.meta,
             koto: {
               interactionMode: input.interactionMode,
               runtimeMode: input.runtimeMode,
@@ -703,6 +710,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
         throw new Error("ACP session/new response did not include a valid sessionId");
       }
       proc.harnessSessionId = harnessSessionId;
+      this.readCapabilities(proc.capabilities, undefined, result);
       this.ingestParsedConfigState(
         proc,
         parseAcpConfigState(result?.configOptions ?? result?.config_options, result?.models),
@@ -728,13 +736,15 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     resolveMethod: (proc: ActiveAcpProcess) => "session/resume" | "session/load",
   ): Promise<HarnessSessionHandle> {
     return this.openSession(input, async (proc) => {
+      const extras = this.sessionExtras(proc.capabilities);
       const result = (await proc.client.request(
         resolveMethod(proc),
         {
           sessionId: input.harnessSessionId,
           cwd: input.cwd,
-          mcpServers: [],
+          mcpServers: extras.mcpServers,
           _meta: {
+            ...extras.meta,
             koto: {
               interactionMode: input.interactionMode,
               runtimeMode: input.runtimeMode,
@@ -743,7 +753,11 @@ export class AcpHarnessAdapter implements HarnessAdapter {
         },
         this.initTimeoutMs,
       )) as Record<string, unknown> | undefined;
+      if (typeof result?.sessionId === "string" && result.sessionId !== input.harnessSessionId) {
+        throw new Error("未能恢复原会话，请检查会话记录后重试");
+      }
       proc.harnessSessionId = input.harnessSessionId;
+      this.readCapabilities(proc.capabilities, undefined, result);
       if (result !== undefined) {
         this.ingestParsedConfigState(
           proc,
@@ -810,6 +824,36 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     }
   }
 
+  protected sessionExtras(_caps: HarnessCapabilities): {
+    mcpServers: unknown[];
+    meta: Record<string, unknown>;
+  } {
+    return { mcpServers: [], meta: {} };
+  }
+
+  protected readCapabilities(
+    _caps: HarnessCapabilities,
+    _init: unknown,
+    _session?: unknown,
+  ): void {}
+
+  protected async awaitCommands(_caps: HarnessCapabilities): Promise<void> {}
+
+  protected readCommands(_caps: HarnessCapabilities, _params: unknown): void {}
+
+  protected async prepareTurn(
+    _client: AcpJsonRpcClient,
+    _input: HarnessPromptInput,
+    _caps: HarnessCapabilities,
+  ): Promise<void> {}
+
+  protected permissionForTurn(
+    _input: HarnessPromptInput,
+    _request: HarnessPermissionRequest,
+  ): HarnessPermissionDecision | undefined {
+    return undefined;
+  }
+
   async prompt(
     input: HarnessPromptInput,
     callbacks: HarnessPromptCallbacks,
@@ -819,13 +863,14 @@ export class AcpHarnessAdapter implements HarnessAdapter {
       throw new Error(`ACP process for session "${input.sessionId}" is not loaded`);
     }
 
-    proc.runtimeMode = input.runtimeMode;
     if (
       (input.model !== undefined && input.model !== proc.currentModel) ||
       (input.thinkingLevel !== undefined && input.thinkingLevel !== proc.currentThinkingLevel)
     ) {
       await this.applyModelAndThinking(proc, input.model, input.thinkingLevel);
     }
+    await this.prepareTurn(proc.client, input, proc.capabilities);
+    proc.activeInput = input;
     proc.activeCallbacks = callbacks;
     try {
       const promptBlocks: Array<Record<string, unknown>> = [];
@@ -897,6 +942,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
       };
     } finally {
       if (proc.activeCallbacks === callbacks) {
+        delete proc.activeInput;
         proc.activeCallbacks = null;
       }
     }
@@ -916,6 +962,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
       return;
     }
     this.processes.delete(sessionId);
+    delete proc.activeInput;
     proc.activeCallbacks = null;
     await proc.client.close();
   }
@@ -1073,7 +1120,6 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     const proc = await this.spawnAndInitialize({
       sessionId: input.sessionId,
       cwd: input.cwd,
-      runtimeMode: input.runtimeMode,
       ...(input.onProcessExit !== undefined ? { onProcessExit: input.onProcessExit } : {}),
       ...(input.onPermissionRequest !== undefined
         ? { onPermissionRequest: input.onPermissionRequest }
@@ -1085,6 +1131,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
 
     try {
       const harnessSessionId = await attach(proc);
+      await this.awaitCommands(proc.capabilities);
       proc.harnessSessionId = harnessSessionId;
       return {
         harnessId: this.harnessId,
@@ -1101,7 +1148,6 @@ export class AcpHarnessAdapter implements HarnessAdapter {
   private async spawnAndInitialize(params: {
     readonly sessionId: string;
     readonly cwd: string;
-    readonly runtimeMode: RuntimeMode;
     readonly onProcessExit?: (error: Error) => void;
     readonly onPermissionRequest?: HarnessPermissionHandler;
     readonly onModelConfigUpdate?: (update: HarnessSessionModelConfigState) => void;
@@ -1141,11 +1187,11 @@ export class AcpHarnessAdapter implements HarnessAdapter {
       );
 
       const capabilities = deriveCapabilitiesFromInitialize(initResult);
+      this.readCapabilities(capabilities, initResult);
       const activeProc: ActiveAcpProcess = {
         sessionId: params.sessionId,
         harnessSessionId: "",
         cwd: params.cwd,
-        runtimeMode: params.runtimeMode,
         client,
         capabilities,
         hasConfigOptions: false,
@@ -1178,6 +1224,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
       return;
     }
 
+    this.readCommands(proc.capabilities, params);
     const updateKind = update.sessionUpdate;
     if (updateKind === "config_option_update" || updateKind === "config_options_update") {
       const rawOptions = update.configOptions ?? update.config_options;
@@ -1257,7 +1304,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
         status: "pending",
       });
 
-    const options = normalizePermissionOptions(root.options, "allow_once");
+    const options = normalizePermissionOptions(root.options, "unknown");
 
     const request: HarnessPermissionRequest = {
       harnessSessionId: typeof root.sessionId === "string" ? root.sessionId : proc.harnessSessionId,
@@ -1269,7 +1316,8 @@ export class AcpHarnessAdapter implements HarnessAdapter {
 
     const handler = proc.activeCallbacks?.onPermissionRequest ?? proc.sessionPermissionHandler;
     const decision: HarnessPermissionDecision =
-      handler !== undefined ? await handler(request) : selectFallbackPermissionDecision(options);
+      (proc.activeInput && this.permissionForTurn(proc.activeInput, request)) ??
+      (handler !== undefined ? await handler(request) : selectFallbackPermissionDecision(options));
 
     if (decision.outcome === "selected") {
       return {

@@ -223,6 +223,11 @@ export interface HarnessPromptResult {
 export interface HarnessAdapter {
   readonly harnessId: HarnessId;
   getDefaultCapabilities(): HarnessCapabilities;
+  supportsStrategy?(
+    caps: HarnessCapabilities,
+    runtime: RuntimeMode,
+    interaction: InteractionMode,
+  ): boolean;
   configureRuntime?(config: HarnessRuntimeConfigOverride): void;
   probe?(options?: HarnessProbeOptions): Promise<HarnessProbeResult>;
   createSession(input: HarnessCreateSessionInput): Promise<HarnessSessionHandle>;

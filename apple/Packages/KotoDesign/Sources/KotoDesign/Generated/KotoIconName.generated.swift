@@ -67,6 +67,7 @@ public enum KotoIconName: String, CaseIterable, Hashable, Sendable, Codable {
     case image
     case info
     case laptop
+    case laugh
     case layers
     case layoutGrid = "layout-grid"
     case layoutTemplate = "layout-template"

@@ -282,7 +282,7 @@ struct KotoIOSDispatchProposalCardView: View {
                                 }
                             } label: {
                                 HStack(spacing: 4) {
-                                    KotoIcon(.shield, size: 11)
+                                    KotoIcon(KotoStrategyPolicy.icon(for: selectedRuntimeMode), size: 11)
                                     Text(KotoStrategyPolicy.displayName(for: selectedRuntimeMode))
                                         .font(.system(size: 11.5, weight: .medium))
                                     KotoIcon(.chevronsUpDown, size: 10)

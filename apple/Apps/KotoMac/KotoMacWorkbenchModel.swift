@@ -166,7 +166,6 @@ final class KotoMacWorkbenchModel {
     var issuedMachineEnrollResult: KotoHubEnrollIssueMachineResult?
     var loadingRemoteCatalogMachineIds: Set<String> = []
     var isSubmitting: Bool = false
-    var isUpdatingStrategy: Bool = false
     var inFlightRuntimeRequestIds: Set<String> = []
     var inlineErrorMessage: String?
 
@@ -418,7 +417,7 @@ final class KotoMacWorkbenchModel {
 
     var selectedSession: KotoCodingSession? {
         guard !isComposingNewSession, let selectedSessionId else { return nil }
-        return store.sessionsById[selectedSessionId]
+        return store.displaySession(selectedSessionId)
     }
 
     var isShowingConversationCanvas: Bool {
@@ -729,6 +728,14 @@ final class KotoMacWorkbenchModel {
             origin: selectedSession?.origin ?? .user,
             mindMax: mindMax
         )
+    }
+
+    var composerCapabilities: KotoHarnessCapabilities? {
+        let catalog = activeHarnessCatalogEntries.first { $0.harnessId == (selectedSession?.harnessId ?? draftHarnessId) }
+        if let session = selectedSession, session.capabilities.availableModes != nil {
+            return session.capabilities
+        }
+        return catalog?.capabilities ?? selectedSession?.capabilities
     }
 
     var activeRuntimeMode: KotoRuntimeMode {
@@ -1241,6 +1248,12 @@ final class KotoMacWorkbenchModel {
         let attachments = pendingAttachmentsByDraftKey[draftKey] ?? []
         guard composerGate.canSend, (!prompt.isEmpty || !attachments.isEmpty) else { return }
 
+        let modes = composerCapabilities?.availableModes
+        guard KotoStrategyPolicy.supports(activeRuntimeMode, availableModes: modes),
+              KotoStrategyPolicy.supportsInteraction(activeInteractionMode, availableModes: modes) else {
+            inlineErrorMessage = "当前版本不支持所选权限或交互模式，请更换选项后重试"
+            return
+        }
         inlineErrorMessage = nil
 
         switch composerTarget {
@@ -1728,7 +1741,7 @@ final class KotoMacWorkbenchModel {
         }
 
         if let session = selectedSession {
-            guard store.isSessionWritable(session.sessionId), !isUpdatingStrategy else { return }
+            guard store.isSessionWritable(session.sessionId) else { return }
             let targetRuntime = runtimeMode ?? session.runtimeMode
             let targetInteraction = interactionMode ?? session.interactionMode
             let targetModel = model ?? session.model
@@ -1740,19 +1753,17 @@ final class KotoMacWorkbenchModel {
                 return
             }
             inlineErrorMessage = nil
-            isUpdatingStrategy = true
+            let save = store.stageStrategy(
+                sessionId: session.sessionId, runtimeMode: runtimeMode, interactionMode: interactionMode,
+                model: model, thinkingLevel: thinkingLevel
+            )
             Task {
-                defer { isUpdatingStrategy = false }
                 do {
-                    _ = try await store.updateSessionStrategy(
-                        sessionId: session.sessionId,
-                        runtimeMode: runtimeMode,
-                        interactionMode: interactionMode,
-                        model: model,
-                        thinkingLevel: thinkingLevel
-                    )
+                    try await save.value
                 } catch {
-                    inlineErrorMessage = "切换策略失败：\(error.localizedDescription)"
+                    if selectedSessionId == session.sessionId {
+                        inlineErrorMessage = "会话设置未保存，请重试"
+                    }
                 }
             }
         } else {

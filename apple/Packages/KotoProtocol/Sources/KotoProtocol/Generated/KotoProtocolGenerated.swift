@@ -4586,6 +4586,9 @@ public struct KotoHarnessCapabilities: Codable, Sendable, Equatable {
     public let imageInput: Bool
     public let embeddedContext: Bool
     public let rewindCheckpoint: Bool
+    public let availableModes: [String]?
+    public let slashCommands: [String]?
+    public let systemPromptAppend: Bool?
 
     public init(
         resumeSession: Bool,
@@ -4599,7 +4602,10 @@ public struct KotoHarnessCapabilities: Codable, Sendable, Equatable {
         diffStream: Bool,
         imageInput: Bool,
         embeddedContext: Bool,
-        rewindCheckpoint: Bool
+        rewindCheckpoint: Bool,
+        availableModes: [String]? = nil,
+        slashCommands: [String]? = nil,
+        systemPromptAppend: Bool? = nil
     ) {
         self.resumeSession = resumeSession
         self.loadSession = loadSession
@@ -4613,6 +4619,9 @@ public struct KotoHarnessCapabilities: Codable, Sendable, Equatable {
         self.imageInput = imageInput
         self.embeddedContext = embeddedContext
         self.rewindCheckpoint = rewindCheckpoint
+        self.availableModes = availableModes
+        self.slashCommands = slashCommands
+        self.systemPromptAppend = systemPromptAppend
     }
 }
 

@@ -110,8 +110,6 @@ final class KotoIOSModel {
 
     var isSessionSettingsSheetPresented: Bool = false
     var pendingOpenHandoffAfterSettingsDismiss: Bool = false
-    var isUpdatingSessionSettings: Bool = false
-    var sessionSettingsErrorMessage: String?
 
     var isHandoffSheetPresented: Bool = false
     var handoffPreview: KotoHubSessionHandoffPreviewResult?
@@ -669,8 +667,6 @@ final class KotoIOSModel {
         codingInlineErrorMessage = nil
         isSessionSettingsSheetPresented = false
         pendingOpenHandoffAfterSettingsDismiss = false
-        isUpdatingSessionSettings = false
-        sessionSettingsErrorMessage = nil
         isHandoffSheetPresented = false
         handoffPreview = nil
         isLoadingHandoffPreview = false

@@ -136,6 +136,7 @@ import {
 import { GitDiffManager } from "./git-diff-manager.ts";
 import { AcpHarnessAdapter, type AcpHarnessAdapterOptions } from "./harness/acp-adapter.ts";
 import type { HarnessAdapter, HarnessPermissionHandler } from "./harness/adapter.ts";
+import { AntigravityHarnessAdapter } from "./harness/antigravity-adapter.ts";
 import { HarnessCatalogManager } from "./harness/catalog-manager.ts";
 import {
   ClaudeHarnessAdapter,
@@ -908,8 +909,8 @@ export class MachineDaemon {
       if (!adapters.has("antigravity")) {
         adapters.set(
           "antigravity",
-          new AcpHarnessAdapter({
-            harnessId: "antigravity",
+          new AntigravityHarnessAdapter({
+            settingsDirectory: this.paths.userdataDir,
             ...this.options.acpOptions,
             getEnv: () => this.getChildProcessEnv(),
           }),
@@ -919,8 +920,8 @@ export class MachineDaemon {
         adapters.set(
           "acp",
           new AcpHarnessAdapter({
-            harnessId: "acp",
             ...this.options.acpOptions,
+            harnessId: "acp",
             getEnv: () => this.getChildProcessEnv(),
           }),
         );

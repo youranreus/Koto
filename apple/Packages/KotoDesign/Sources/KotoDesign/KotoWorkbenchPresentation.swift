@@ -238,6 +238,25 @@ public enum KotoStrategyPolicy: Sendable {
         .plan,
     ]
 
+    public static func supports(_ mode: KotoRuntimeMode, availableModes: [String]?) -> Bool {
+        guard let availableModes else { return true }
+        switch mode {
+        case .approvalRequired, .fullAccess: return availableModes.contains("default")
+        case .autoAcceptEdits: return availableModes.contains("accept-edits")
+        case .auto: return availableModes.contains("auto")
+        case .unknown: return false
+        }
+    }
+
+    public static func supportsInteraction(_ mode: KotoInteractionMode, availableModes: [String]?) -> Bool {
+        guard let availableModes else { return true }
+        switch mode {
+        case .default: return true
+        case .plan: return availableModes.contains("plan")
+        case .unknown: return false
+        }
+    }
+
     public static func rank(of mode: KotoRuntimeMode) -> Int {
         switch mode {
         case .approvalRequired: return 0
@@ -280,6 +299,15 @@ public enum KotoStrategyPolicy: Sendable {
     public static func clamped(_ mode: KotoRuntimeMode, ceiling: KotoRuntimeMode) -> KotoRuntimeMode {
         let normalizedCeiling = normalizeOrFailClosed(ceiling)
         return isAllowed(mode, ceiling: normalizedCeiling) ? mode : normalizedCeiling
+    }
+
+    public static func icon(for mode: KotoRuntimeMode) -> KotoIconName {
+        switch mode {
+        case .approvalRequired, .unknown: return .shield
+        case .autoAcceptEdits: return .pencil
+        case .auto: return .terminal
+        case .fullAccess: return .laugh
+        }
     }
 
     public static func displayName(for mode: KotoRuntimeMode) -> String {

@@ -784,3 +784,13 @@ private func makeTestSession(
     #expect(!image.representations.isEmpty)
     #endif
 }
+
+@Test func permissionPickerReflectsDeclaredModesAndDistinctIcons() {
+    let modes = ["default", "accept-edits"]
+    #expect(KotoStrategyPolicy.allRuntimeModes.map { KotoStrategyPolicy.icon(for: $0) } == [.shield, .pencil, .terminal, .laugh])
+    #expect(KotoStrategyPolicy.supports(.autoAcceptEdits, availableModes: modes))
+    #expect(!KotoStrategyPolicy.supports(.auto, availableModes: modes))
+    #expect(KotoStrategyPolicy.supports(.fullAccess, availableModes: modes))
+    #expect(!KotoStrategyPolicy.supportsInteraction(.plan, availableModes: modes))
+    #expect(KotoStrategyPolicy.supportsInteraction(.plan, availableModes: nil))
+}
