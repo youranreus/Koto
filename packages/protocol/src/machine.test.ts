@@ -25,8 +25,13 @@ import {
   PROJECT_FILE_READ_MAX_LINES,
   projectFileReadParamsSchema,
   projectFileReadResultSchema,
+  projectFileSearchEntrySchema,
+  projectFilesSearchParamsSchema,
+  projectFilesSearchResultSchema,
   projectGitStatusParamsSchema,
   projectGitStatusResultSchema,
+  projectImageThumbnailParamsSchema,
+  projectImageThumbnailResultSchema,
   projectQuickScriptSchema,
   projectRegisterParamsSchema,
   projectRegisterResultSchema,
@@ -343,5 +348,204 @@ describe("@koto/protocol machine, project, and sync schemas", () => {
       generatedAt: "2026-12-11T10:00:00.000Z",
     });
     expect(statusResult.dirty).toBe(true);
+  });
+
+  it("validates project.files.search params, entries, result, and schema registration", () => {
+    const entry = projectFileSearchEntrySchema.parse({
+      relativePath: "apps/mac/Logo.png",
+      basename: "Logo.png",
+      directory: "apps/mac",
+      isImage: true,
+      fileExtension: "png",
+    });
+    expect(entry.isImage).toBe(true);
+    expect(entry.fileExtension).toBe("png");
+
+    const rootEntry = projectFileSearchEntrySchema.parse({
+      relativePath: "Makefile",
+      basename: "Makefile",
+      directory: "",
+      isImage: false,
+    });
+    expect(rootEntry.directory).toBe("");
+    expect(rootEntry.fileExtension).toBeUndefined();
+
+    expect(
+      projectFileSearchEntrySchema.safeParse({
+        relativePath: "",
+        basename: "a.ts",
+        directory: "",
+        isImage: false,
+      }).success,
+    ).toBe(false);
+    expect(
+      projectFileSearchEntrySchema.safeParse({
+        relativePath: "a.ts",
+        basename: "",
+        directory: "",
+        isImage: false,
+      }).success,
+    ).toBe(false);
+
+    const params = projectFilesSearchParamsSchema.parse({
+      cwd: "/Users/dev/Koto",
+      query: "Logo",
+      limit: 50,
+    });
+    expect(params.limit).toBe(50);
+    expect(
+      projectFilesSearchParamsSchema.parse({
+        cwd: "/Users/dev/Koto",
+        query: "",
+      }).limit,
+    ).toBeUndefined();
+
+    expect(
+      projectFilesSearchParamsSchema.safeParse({
+        cwd: "",
+        query: "a",
+      }).success,
+    ).toBe(false);
+    expect(
+      projectFilesSearchParamsSchema.safeParse({
+        cwd: "/Users/dev/Koto",
+        query: "a",
+        limit: 0,
+      }).success,
+    ).toBe(false);
+    expect(
+      projectFilesSearchParamsSchema.safeParse({
+        cwd: "/Users/dev/Koto",
+        query: "a",
+        limit: 201,
+      }).success,
+    ).toBe(false);
+    expect(
+      projectFilesSearchParamsSchema.safeParse({
+        cwd: "/Users/dev/Koto",
+        query: "a",
+        limit: 12.5,
+      }).success,
+    ).toBe(false);
+
+    const result = projectFilesSearchResultSchema.parse({
+      cwd: "/Users/dev/Koto",
+      query: "Logo",
+      files: [entry, rootEntry],
+      truncated: false,
+    });
+    expect(result.files).toHaveLength(2);
+    expect(result.truncated).toBe(false);
+    expect(
+      projectFilesSearchResultSchema.safeParse({
+        cwd: "",
+        query: "Logo",
+        files: [],
+        truncated: false,
+      }).success,
+    ).toBe(false);
+
+    const schema = buildProtocolJsonSchema();
+    const defs = schema.$defs as Record<string, unknown>;
+    for (const defName of [
+      "ProjectFileSearchEntry",
+      "ProjectFilesSearchParams",
+      "ProjectFilesSearchResult",
+    ]) {
+      expect(defs[defName], defName).toBeDefined();
+    }
+  });
+
+  it("validates project.image.thumbnail params, result, and schema registration", () => {
+    const params = projectImageThumbnailParamsSchema.parse({
+      cwd: "/Users/dev/Koto",
+      relativePath: "assets/banner.png",
+      maxDimension: 128,
+    });
+    expect(params.maxDimension).toBe(128);
+    expect(
+      projectImageThumbnailParamsSchema.parse({
+        cwd: "/Users/dev/Koto",
+        relativePath: "assets/banner.png",
+      }).maxDimension,
+    ).toBeUndefined();
+
+    expect(
+      projectImageThumbnailParamsSchema.safeParse({
+        cwd: "",
+        relativePath: "assets/banner.png",
+      }).success,
+    ).toBe(false);
+    expect(
+      projectImageThumbnailParamsSchema.safeParse({
+        cwd: "/Users/dev/Koto",
+        relativePath: "",
+      }).success,
+    ).toBe(false);
+    expect(
+      projectImageThumbnailParamsSchema.safeParse({
+        cwd: "/Users/dev/Koto",
+        relativePath: "assets/banner.png",
+        maxDimension: 15,
+      }).success,
+    ).toBe(false);
+    expect(
+      projectImageThumbnailParamsSchema.safeParse({
+        cwd: "/Users/dev/Koto",
+        relativePath: "assets/banner.png",
+        maxDimension: 257,
+      }).success,
+    ).toBe(false);
+    expect(
+      projectImageThumbnailParamsSchema.safeParse({
+        cwd: "/Users/dev/Koto",
+        relativePath: "assets/banner.png",
+        maxDimension: 64.5,
+      }).success,
+    ).toBe(false);
+
+    const result = projectImageThumbnailResultSchema.parse({
+      cwd: "/Users/dev/Koto",
+      relativePath: "assets/banner.png",
+      mimeType: "image/png",
+      base64Data: "iVBORw0KGgo=",
+      byteSize: 8,
+    });
+    expect(result.mimeType).toBe("image/png");
+    expect(result.byteSize).toBe(8);
+
+    expect(
+      projectImageThumbnailResultSchema.safeParse({
+        cwd: "/Users/dev/Koto",
+        relativePath: "assets/banner.png",
+        mimeType: "",
+        base64Data: "iVBORw0KGgo=",
+        byteSize: 8,
+      }).success,
+    ).toBe(false);
+    expect(
+      projectImageThumbnailResultSchema.safeParse({
+        cwd: "/Users/dev/Koto",
+        relativePath: "assets/banner.png",
+        mimeType: "image/png",
+        base64Data: "",
+        byteSize: 0,
+      }).success,
+    ).toBe(false);
+    expect(
+      projectImageThumbnailResultSchema.safeParse({
+        cwd: "/Users/dev/Koto",
+        relativePath: "assets/banner.png",
+        mimeType: "image/png",
+        base64Data: "iVBORw0KGgo=",
+        byteSize: -1,
+      }).success,
+    ).toBe(false);
+
+    const schema = buildProtocolJsonSchema();
+    const defs = schema.$defs as Record<string, unknown>;
+    for (const defName of ["ProjectImageThumbnailParams", "ProjectImageThumbnailResult"]) {
+      expect(defs[defName], defName).toBeDefined();
+    }
   });
 });

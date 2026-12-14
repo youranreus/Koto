@@ -127,6 +127,7 @@ public enum KotoIconName: String, CaseIterable, Hashable, Sendable, Codable {
     case twoFactor = "two-factor"
     case undo2 = "undo-2"
     case unlink
+    case user
     case userPlus = "user-plus"
     case userRound = "user-round"
     case wifiOff = "wifi-off"

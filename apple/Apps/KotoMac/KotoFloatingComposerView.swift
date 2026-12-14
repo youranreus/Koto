@@ -20,6 +20,62 @@ struct KotoFloatingComposerView: View {
     @State private var hasUncommittedEditorInput: Bool = false
     @State private var focusRequestToken: Int = 0
 
+    // Inline mentions (`@`, `$`, `/`) & thumbnail state
+    @State private var pickerState = KotoComposerPickerState()
+    @State private var dismissedTriggerSignature: String? = nil
+    @State private var availableSkills: [KotoHarnessSkillEntry] = []
+    @State private var fileSearchTask: Task<Void, Never>? = nil
+    @State private var pendingReplacement: KotoComposerTextReplacement? = nil
+    @State private var thumbnailRevision: Int = 0
+    @State private var requestedThumbnailPaths: Set<String> = []
+    @State private var isPointerInsideComposerOrPicker: Bool = false
+    @State private var outsideClickMonitor: Any? = nil
+
+    private var activeMachineId: String? {
+        model.activeTargetMachineId
+    }
+
+    private var activeHarnessId: KotoHarnessId {
+        model.composerModelPicker.activeHarnessId
+    }
+
+    private var activeProjectCwd: String? {
+        if let session = model.selectedSession {
+            return session.cwd
+        }
+        if let pending = model.pendingNewSessionLaunch,
+           let project = model.store.projectsById[pending.projectId] {
+            return project.rootPath
+        }
+        if model.draftWorktreeMode == .reuseExisting,
+           let wtId = model.draftSelectedWorktreeId,
+           let wt = model.store.worktreesById[wtId],
+           wt.projectId == model.effectiveDraftProjectId {
+            return wt.path
+        }
+        return model.selectedProject?.rootPath
+    }
+
+    private var resolvedAvailableSkills: [KotoHarnessSkillEntry] {
+        if !availableSkills.isEmpty {
+            return availableSkills
+        }
+        guard let cwd = activeProjectCwd else { return [] }
+        return model.store.cachedHarnessSkills(
+            machineId: activeMachineId,
+            harnessId: activeHarnessId,
+            cwd: cwd
+        )
+    }
+
+    private var availableSkillNames: Set<String> {
+        Set(resolvedAvailableSkills.map(\.name))
+    }
+
+    private var skillsContextKey: String {
+        "\(activeMachineId ?? "__local__")|\(String(describing: activeHarnessId))|\(activeProjectCwd ?? "")"
+    }
+
     var body: some View {
         let gate = model.composerGate
         let draftBinding = Binding<String>(
@@ -43,9 +99,9 @@ struct KotoFloatingComposerView: View {
                     ZStack(alignment: .topLeading) {
                         if model.currentDraftText.isEmpty && !hasUncommittedEditorInput {
                             Text(gate.placeholder)
-                                .font(KotoDesignTokens.Typography.body)
+                                .font(.system(size: KotoInlineChipMetrics.composer.fontSize))
                                 .foregroundStyle(KotoDesignTokens.Colors.textQuaternary)
-                                .padding(.top, 2)
+                                .padding(.top, 3)
                                 .padding(.leading, 4)
                                 .allowsHitTesting(false)
                         }
@@ -58,7 +114,41 @@ struct KotoFloatingComposerView: View {
                             canSubmit: gate.canSend,
                             autoFocus: autoFocusOnAppear,
                             isCanvasActive: !model.isMindViewActive,
+                            isPickerPresented: pickerState.isPresented,
+                            availableSkillNames: availableSkillNames,
+                            thumbnailRevision: thumbnailRevision,
+                            pendingReplacement: pendingReplacement,
+                            thumbnailLookup: { relativePath in
+                                cachedThumbnailImage(for: relativePath)
+                            },
+                            onRequestImageThumbnail: { relativePath in
+                                requestImageThumbnail(for: relativePath)
+                            },
+                            onSelectionOrTextChange: { plainText, plainCaretOffset, hasMarkedText in
+                                handleSelectionOrTextChange(
+                                    plainText: plainText,
+                                    plainCaretOffset: plainCaretOffset,
+                                    hasMarkedText: hasMarkedText
+                                )
+                            },
+                            onPickerMove: { delta in
+                                if delta < 0 {
+                                    pickerState.moveUp()
+                                } else {
+                                    pickerState.moveDown()
+                                }
+                            },
+                            onPickerAccept: {
+                                acceptHighlightedPickerItem()
+                            },
+                            onPickerDismiss: {
+                                dismissPicker(rememberCurrentTrigger: true)
+                            },
+                            onResignFocus: {
+                                dismissPicker(rememberCurrentTrigger: false)
+                            },
                             onSubmit: {
+                                dismissPicker(rememberCurrentTrigger: false)
                                 if model.composerGate.canSend {
                                     model.submitComposer()
                                 }
@@ -96,6 +186,31 @@ struct KotoFloatingComposerView: View {
                     )
             )
             .shadow(color: Color.black.opacity(0.08), radius: 16, y: 6)
+            .onHover { hovering in
+                isPointerInsideComposerOrPicker = hovering
+            }
+            .overlay(alignment: .top) {
+                if pickerState.isPresented {
+                    KotoComposerPickerPopover(
+                        state: pickerState,
+                        minWidth: 0,
+                        maxWidth: .infinity,
+                        onSelect: { item in
+                            acceptPickerItem(item)
+                        },
+                        onHoverIndex: { index in
+                            pickerState.selectIndex(index)
+                        }
+                    )
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onHover { hovering in
+                        isPointerInsideComposerOrPicker = hovering
+                    }
+                    .padding(.bottom, 8)
+                    .frame(height: 0, alignment: .bottom)
+                }
+            }
+            .zIndex(pickerState.isPresented ? 100 : 0)
             .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
                 handleFileDrop(providers: providers)
             }
@@ -107,6 +222,263 @@ struct KotoFloatingComposerView: View {
             }
         }
         .frame(maxWidth: 740)
+        .task(id: skillsContextKey) {
+            await refreshSkillsForCurrentContext()
+        }
+        .onChange(of: pickerState.isPresented) { _, presented in
+            if presented {
+                installOutsideClickMonitorIfNeeded()
+            } else {
+                removeOutsideClickMonitor()
+            }
+        }
+        .onChange(of: model.selectedSessionId) { _, _ in
+            dismissPicker(rememberCurrentTrigger: false)
+        }
+        .onChange(of: model.isMindViewActive) { _, isMind in
+            if isMind {
+                dismissPicker(rememberCurrentTrigger: false)
+            }
+        }
+        .onDisappear {
+            fileSearchTask?.cancel()
+            fileSearchTask = nil
+            removeOutsideClickMonitor()
+        }
+    }
+
+    // MARK: - Inline Mentions (`@`, `$`, `/`), Skills & Image Thumbnails
+
+    private func refreshSkillsForCurrentContext() async {
+        requestedThumbnailPaths.removeAll()
+        guard let cwd = activeProjectCwd, !cwd.isEmpty else {
+            availableSkills = []
+            return
+        }
+        let machineId = activeMachineId
+        let harnessId = activeHarnessId
+        availableSkills = model.store.cachedHarnessSkills(
+            machineId: machineId,
+            harnessId: harnessId,
+            cwd: cwd
+        )
+        let fetched = await model.store.fetchHarnessSkills(
+            machineId: machineId,
+            harnessId: harnessId,
+            cwd: cwd
+        )
+        guard !Task.isCancelled else { return }
+        availableSkills = fetched
+        if let trigger = pickerState.trigger, trigger.kind == .skill || trigger.kind == .slash {
+            updateSkillPickerItems(for: trigger)
+        }
+    }
+
+    private func handleSelectionOrTextChange(
+        plainText: String,
+        plainCaretOffset: Int,
+        hasMarkedText: Bool
+    ) {
+        guard !hasMarkedText else {
+            if pickerState.isPresented {
+                dismissPicker(rememberCurrentTrigger: false)
+            }
+            return
+        }
+
+        guard let trigger = KotoComposerMentionEngine.detectActiveTrigger(
+            in: plainText,
+            cursorUTF16Offset: plainCaretOffset,
+            hasMarkedText: false
+        ) else {
+            fileSearchTask?.cancel()
+            fileSearchTask = nil
+            dismissedTriggerSignature = nil
+            if pickerState.isPresented {
+                pickerState.reset()
+            }
+            return
+        }
+
+        let signature = triggerSignature(for: trigger)
+        if dismissedTriggerSignature == signature {
+            return
+        }
+        dismissedTriggerSignature = nil
+
+        switch trigger.kind {
+        case .file:
+            queryProjectFiles(for: trigger)
+        case .skill, .slash:
+            fileSearchTask?.cancel()
+            fileSearchTask = nil
+            updateSkillPickerItems(for: trigger)
+            if resolvedAvailableSkills.isEmpty, let cwd = activeProjectCwd, !cwd.isEmpty {
+                let machineId = activeMachineId
+                let harnessId = activeHarnessId
+                Task { @MainActor in
+                    let fetched = await model.store.fetchHarnessSkills(
+                        machineId: machineId,
+                        harnessId: harnessId,
+                        cwd: cwd
+                    )
+                    availableSkills = fetched
+                    if let currentTrigger = pickerState.trigger,
+                       currentTrigger.kind == .skill || currentTrigger.kind == .slash {
+                        updateSkillPickerItems(for: currentTrigger)
+                    }
+                }
+            }
+        }
+    }
+
+    private func queryProjectFiles(for trigger: KotoComposerActiveTrigger) {
+        fileSearchTask?.cancel()
+        guard let cwd = activeProjectCwd, !cwd.isEmpty else {
+            pickerState.update(trigger: trigger, items: [], isLoading: false)
+            return
+        }
+
+        let previousItems = pickerState.trigger?.kind == .file ? pickerState.items : []
+        pickerState.update(trigger: trigger, items: previousItems, isLoading: true)
+
+        let machineId = activeMachineId
+        let query = trigger.query
+        fileSearchTask = Task { @MainActor in
+            if !query.isEmpty {
+                try? await Task.sleep(nanoseconds: 110_000_000)
+            }
+            guard !Task.isCancelled else { return }
+            let entries = await model.store.searchProjectFiles(
+                machineId: machineId,
+                cwd: cwd,
+                query: query,
+                limit: 50
+            )
+            guard !Task.isCancelled else { return }
+            let items: [KotoComposerPickerItem] = entries.map { entry in
+                .file(
+                    relativePath: entry.relativePath,
+                    basename: entry.basename,
+                    directory: entry.directory,
+                    isImage: entry.isImage,
+                    fileExtension: entry.fileExtension ?? ""
+                )
+            }
+            if pickerState.trigger == trigger {
+                pickerState.update(trigger: trigger, items: items, isLoading: false)
+            }
+        }
+    }
+
+    private func updateSkillPickerItems(for trigger: KotoComposerActiveTrigger) {
+        let skillItems: [KotoComposerPickerItem] = resolvedAvailableSkills.map { entry in
+            let scope: KotoComposerSkillScope = entry.scope == .project ? .project : .user
+            return .skill(
+                name: entry.name,
+                description: entry.description,
+                scope: scope,
+                userInvocationOnly: entry.userInvocationOnly
+            )
+        }
+        let filtered = KotoComposerMentionEngine.filterSkills(
+            skillItems,
+            triggerKind: trigger.kind,
+            query: trigger.query
+        )
+        pickerState.update(trigger: trigger, items: filtered, isLoading: false)
+    }
+
+    private func acceptHighlightedPickerItem() -> Bool {
+        guard pickerState.isPresented, let item = pickerState.selectedItem else {
+            return false
+        }
+        acceptPickerItem(item)
+        return true
+    }
+
+    private func acceptPickerItem(_ item: KotoComposerPickerItem) {
+        guard let trigger = pickerState.trigger else { return }
+        let replacement = KotoComposerMentionEngine.applySelection(
+            item,
+            to: model.currentDraftText,
+            replacing: trigger
+        )
+        fileSearchTask?.cancel()
+        fileSearchTask = nil
+        dismissedTriggerSignature = nil
+        pickerState.reset()
+        pendingReplacement = KotoComposerTextReplacement(
+            text: replacement.text,
+            plainCaretUTF16Offset: replacement.caretUTF16Offset
+        )
+        model.handleDraftTextChange(replacement.text)
+        focusRequestToken += 1
+    }
+
+    private func dismissPicker(rememberCurrentTrigger: Bool) {
+        fileSearchTask?.cancel()
+        fileSearchTask = nil
+        if rememberCurrentTrigger, let trigger = pickerState.trigger {
+            dismissedTriggerSignature = triggerSignature(for: trigger)
+        } else {
+            dismissedTriggerSignature = nil
+        }
+        if pickerState.isPresented {
+            pickerState.reset()
+        }
+    }
+
+    private func triggerSignature(for trigger: KotoComposerActiveTrigger) -> String {
+        "\(trigger.kind.rawValue):\(trigger.replaceUTF16Range.location):\(trigger.query)"
+    }
+
+    private func cachedThumbnailImage(for relativePath: String) -> NSImage? {
+        guard let cwd = activeProjectCwd, !cwd.isEmpty else { return nil }
+        guard let data = model.store.cachedProjectImageThumbnail(
+            machineId: activeMachineId,
+            cwd: cwd,
+            relativePath: relativePath
+        ) else {
+            return nil
+        }
+        return NSImage(data: data)
+    }
+
+    private func requestImageThumbnail(for relativePath: String) {
+        guard let cwd = activeProjectCwd, !cwd.isEmpty else { return }
+        guard !requestedThumbnailPaths.contains(relativePath) else { return }
+        requestedThumbnailPaths.insert(relativePath)
+
+        let machineId = activeMachineId
+        Task { @MainActor in
+            let data = await model.store.loadProjectImageThumbnail(
+                machineId: machineId,
+                cwd: cwd,
+                relativePath: relativePath,
+                maxDimension: 64
+            )
+            if data != nil {
+                thumbnailRevision += 1
+            }
+        }
+    }
+
+    private func installOutsideClickMonitorIfNeeded() {
+        guard outsideClickMonitor == nil else { return }
+        outsideClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
+            if pickerState.isPresented && !isPointerInsideComposerOrPicker {
+                dismissPicker(rememberCurrentTrigger: false)
+            }
+            return event
+        }
+    }
+
+    private func removeOutsideClickMonitor() {
+        if let monitor = outsideClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            outsideClickMonitor = nil
+        }
     }
 
     // MARK: - Lower Footer Bar
@@ -1361,7 +1733,13 @@ private struct KotoHoverListRowButton<Label: View>: View {
     }
 }
 
-// MARK: - AppKit IME-Safe Multi-Line Composer TextView
+// MARK: - AppKit IME-Safe Multi-Line Composer TextView with Inline Chips
+
+private struct KotoComposerTextReplacement: Equatable {
+    let id = UUID()
+    let text: String
+    let plainCaretUTF16Offset: Int
+}
 
 private struct KotoComposerTextView: NSViewRepresentable {
     @Binding var text: String
@@ -1372,6 +1750,17 @@ private struct KotoComposerTextView: NSViewRepresentable {
     var autoFocus: Bool
     /// ADE 与 Mind 画布常驻叠放，仅用透明度切换；非当前画布里的 NSTextView 仍会向 AppKit 注册 I-beam 光标区域。
     var isCanvasActive: Bool = true
+    var isPickerPresented: Bool = false
+    var availableSkillNames: Set<String> = []
+    var thumbnailRevision: Int = 0
+    var pendingReplacement: KotoComposerTextReplacement? = nil
+    var thumbnailLookup: (String) -> NSImage? = { _ in nil }
+    var onRequestImageThumbnail: (String) -> Void = { _ in }
+    var onSelectionOrTextChange: (String, Int, Bool) -> Void = { _, _, _ in }
+    var onPickerMove: (Int) -> Void = { _ in }
+    var onPickerAccept: () -> Bool = { false }
+    var onPickerDismiss: () -> Void = {}
+    var onResignFocus: () -> Void = {}
     var onSubmit: () -> Void
     var onInterceptPaste: () -> Bool
 
@@ -1391,7 +1780,7 @@ private struct KotoComposerTextView: NSViewRepresentable {
 
         let initialFrame = NSRect(x: 0, y: 0, width: 420, height: 38)
         let textView = KotoComposerNSTextView(frame: initialFrame)
-        textView.isRichText = false
+        textView.isRichText = true
         textView.importsGraphics = false
         textView.drawsBackground = false
         textView.allowsUndo = true
@@ -1414,9 +1803,15 @@ private struct KotoComposerTextView: NSViewRepresentable {
         textView.textContainer?.widthTracksTextView = true
         textView.textContainer?.lineFragmentPadding = 4
         textView.shouldAutoFocus = autoFocus
+        textView.isPickerPresented = isPickerPresented
+        textView.thumbnailLookup = { [weak coordinator = context.coordinator] path in
+            coordinator?.parent.thumbnailLookup(path)
+        }
+        textView.onRequestImageThumbnail = { [weak coordinator = context.coordinator] path in
+            coordinator?.parent.onRequestImageThumbnail(path)
+        }
 
         textView.delegate = context.coordinator
-        textView.string = text
         textView.onSubmit = { [weak coordinator = context.coordinator] in
             coordinator?.parent.onSubmit()
         }
@@ -1426,10 +1821,32 @@ private struct KotoComposerTextView: NSViewRepresentable {
         textView.onCompositionChange = { [weak coordinator = context.coordinator] hasInput in
             coordinator?.updateUncommittedInputState(hasInput)
         }
+        textView.onPickerMove = { [weak coordinator = context.coordinator] delta in
+            coordinator?.parent.onPickerMove(delta)
+        }
+        textView.onPickerAccept = { [weak coordinator = context.coordinator] in
+            coordinator?.parent.onPickerAccept() ?? false
+        }
+        textView.onPickerDismiss = { [weak coordinator = context.coordinator] in
+            coordinator?.parent.onPickerDismiss()
+        }
+        textView.onResignFocus = { [weak coordinator = context.coordinator] in
+            coordinator?.parent.onResignFocus()
+        }
 
         scrollView.documentView = textView
         context.coordinator.textView = textView
         context.coordinator.lastFocusRequestToken = focusRequestToken
+        context.coordinator.lastAvailableSkillNames = availableSkillNames
+        context.coordinator.lastThumbnailRevision = thumbnailRevision
+
+        if !text.isEmpty {
+            context.coordinator.projectPlainText(
+                text,
+                preferredPlainCaretOffset: (text as NSString).length,
+                deferSkillAtCaret: false
+            )
+        }
         context.coordinator.recalculateHeight()
 
         if autoFocus {
@@ -1442,41 +1859,93 @@ private struct KotoComposerTextView: NSViewRepresentable {
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
-        context.coordinator.parent = self
+        let coordinator = context.coordinator
+        coordinator.parent = self
         guard let textView = scrollView.documentView as? KotoComposerNSTextView else { return }
         textView.canSubmit = canSubmit
+        textView.isPickerPresented = isPickerPresented
         textView.setCanvasActive(isCanvasActive)
         textView.shouldAutoFocus = autoFocus
 
-        if context.coordinator.lastFocusRequestToken != focusRequestToken {
-            context.coordinator.lastFocusRequestToken = focusRequestToken
+        if coordinator.lastFocusRequestToken != focusRequestToken {
+            coordinator.lastFocusRequestToken = focusRequestToken
             DispatchQueue.main.async {
                 textView.focusAndShowCaret()
             }
         }
 
-        // Never overwrite text while IME composition is active (marked text)
-        if !textView.hasMarkedText(), textView.string != text {
-            let selectedRanges = textView.selectedRanges
-            textView.string = text
-            textView.typingAttributes = KotoComposerNSTextView.composerTypingAttributes
-            let maxLen = (text as NSString).length
-            let clampedRanges = selectedRanges.compactMap { value -> NSValue? in
-                let range = value.rangeValue
-                let loc = min(range.location, maxLen)
-                let len = min(range.length, maxLen - loc)
-                return NSValue(range: NSRange(location: loc, length: len))
-            }
-            if !clampedRanges.isEmpty {
-                textView.selectedRanges = clampedRanges
-            }
-            let nextHasInput = !text.isEmpty
+        // Apply explicit picker replacement (sets exact plain-text caret right after trailing space)
+        if let replacement = pendingReplacement,
+           coordinator.lastAppliedReplacementId != replacement.id
+        {
+            coordinator.lastAppliedReplacementId = replacement.id
+            coordinator.lastAvailableSkillNames = availableSkillNames
+            coordinator.lastThumbnailRevision = thumbnailRevision
+            coordinator.projectPlainText(
+                replacement.text,
+                preferredPlainCaretOffset: replacement.plainCaretUTF16Offset,
+                deferSkillAtCaret: false
+            )
+            let nextHasInput = !replacement.text.isEmpty
             if hasUncommittedInput != nextHasInput {
                 DispatchQueue.main.async {
                     self.hasUncommittedInput = nextHasInput
                 }
             }
-            context.coordinator.recalculateHeight()
+            coordinator.recalculateHeight()
+            return
+        }
+
+        // Never overwrite text while IME composition is active (marked text)
+        if !textView.hasMarkedText(), let storage = textView.textStorage {
+            let currentPlain = KotoInlineChipDocument.plainText(from: storage)
+            let skillsChanged = coordinator.lastAvailableSkillNames != availableSkillNames
+            let thumbnailsChanged = coordinator.lastThumbnailRevision != thumbnailRevision
+
+            if currentPlain != text {
+                let currentPlainCaret = KotoInlineChipDocument.plainUTF16Offset(
+                    forStorageOffset: textView.selectedRange().location,
+                    in: storage
+                )
+                coordinator.lastAvailableSkillNames = availableSkillNames
+                coordinator.lastThumbnailRevision = thumbnailRevision
+                coordinator.projectPlainText(
+                    text,
+                    preferredPlainCaretOffset: min(currentPlainCaret, (text as NSString).length),
+                    deferSkillAtCaret: false
+                )
+                let nextHasInput = !text.isEmpty
+                if hasUncommittedInput != nextHasInput {
+                    DispatchQueue.main.async {
+                        self.hasUncommittedInput = nextHasInput
+                    }
+                }
+                coordinator.recalculateHeight()
+            } else if skillsChanged {
+                coordinator.lastAvailableSkillNames = availableSkillNames
+                let currentPlainCaret = KotoInlineChipDocument.plainUTF16Offset(
+                    forStorageOffset: textView.selectedRange().location,
+                    in: storage
+                )
+                coordinator.reprojectIfNeeded(
+                    plainText: currentPlain,
+                    plainCaretOffset: currentPlainCaret,
+                    deferSkillAtCaret: true
+                )
+                coordinator.recalculateHeight()
+            } else if thumbnailsChanged {
+                coordinator.lastThumbnailRevision = thumbnailRevision
+                KotoInlineChipDocument.refreshChipAttachments(
+                    in: storage,
+                    layoutManager: textView.layoutManager,
+                    style: .standard,
+                    metrics: .composer,
+                    appearance: textView.effectiveAppearance,
+                    thumbnailLookup: thumbnailLookup,
+                    onMissingThumbnail: onRequestImageThumbnail
+                )
+                textView.needsDisplay = true
+            }
         }
     }
 
@@ -1485,6 +1954,10 @@ private struct KotoComposerTextView: NSViewRepresentable {
         var parent: KotoComposerTextView
         weak var textView: KotoComposerNSTextView?
         var lastFocusRequestToken: Int = 0
+        var lastAvailableSkillNames: Set<String> = []
+        var lastThumbnailRevision: Int = 0
+        var lastAppliedReplacementId: UUID?
+        private var isApplyingProgrammaticUpdate: Bool = false
 
         init(_ parent: KotoComposerTextView) {
             self.parent = parent
@@ -1497,17 +1970,137 @@ private struct KotoComposerTextView: NSViewRepresentable {
             recalculateHeight()
         }
 
+        func projectPlainText(
+            _ plainText: String,
+            preferredPlainCaretOffset: Int,
+            deferSkillAtCaret: Bool
+        ) {
+            let segments = KotoInlineChipDocument.resolvedSegments(
+                from: plainText,
+                availableSkillNames: parent.availableSkillNames,
+                deferSkillTokenTouchingCaretUTF16Offset: deferSkillAtCaret ? preferredPlainCaretOffset : nil,
+                preservingMaterializedChipsIn: textView?.textStorage
+            )
+            projectSegments(
+                segments,
+                plainText: plainText,
+                preferredPlainCaretOffset: preferredPlainCaretOffset
+            )
+        }
+
+        private func projectSegments(
+            _ segments: [KotoComposerInlineSegment],
+            plainText: String,
+            preferredPlainCaretOffset: Int
+        ) {
+            guard let textView, let storage = textView.textStorage else { return }
+            isApplyingProgrammaticUpdate = true
+            defer { isApplyingProgrammaticUpdate = false }
+
+            let attributed = KotoInlineChipDocument.attributedString(
+                from: segments,
+                style: .standard,
+                metrics: .composer,
+                textFont: KotoComposerNSTextView.composerFont,
+                textColor: NSColor.labelColor,
+                appearance: textView.effectiveAppearance,
+                thumbnailLookup: parent.thumbnailLookup,
+                onMissingThumbnail: parent.onRequestImageThumbnail
+            )
+            storage.setAttributedString(attributed)
+            textView.typingAttributes = KotoComposerNSTextView.composerTypingAttributes
+
+            let clampedPlain = min(max(0, preferredPlainCaretOffset), (plainText as NSString).length)
+            let storageOffset = KotoInlineChipDocument.storageUTF16Offset(
+                forPlainOffset: clampedPlain,
+                in: storage
+            )
+            textView.setSelectedRange(NSRange(location: storageOffset, length: 0))
+            textView.scrollRangeToVisible(NSRange(location: storageOffset, length: 0))
+        }
+
+        func reprojectIfNeeded(
+            plainText: String,
+            plainCaretOffset: Int,
+            deferSkillAtCaret: Bool
+        ) {
+            guard let textView, let storage = textView.textStorage else { return }
+            let desired = KotoInlineChipDocument.resolvedSegments(
+                from: plainText,
+                availableSkillNames: parent.availableSkillNames,
+                deferSkillTokenTouchingCaretUTF16Offset: deferSkillAtCaret ? plainCaretOffset : nil,
+                preservingMaterializedChipsIn: storage
+            )
+            let current = KotoInlineChipDocument.currentSegments(in: storage)
+            guard desired != current else { return }
+            projectSegments(
+                desired,
+                plainText: plainText,
+                preferredPlainCaretOffset: plainCaretOffset
+            )
+        }
+
         func textDidChange(_ notification: Notification) {
-            guard let textView else { return }
-            let hasInput = textView.hasMarkedText() || !textView.string.isEmpty
+            guard !isApplyingProgrammaticUpdate,
+                  let textView,
+                  let storage = textView.textStorage else {
+                return
+            }
+
+            let hasMarked = textView.hasMarkedText()
+            let plainText = KotoInlineChipDocument.plainText(from: storage)
+            let storageCaret = textView.selectedRange().location
+            let plainCaret = KotoInlineChipDocument.plainUTF16Offset(
+                forStorageOffset: storageCaret,
+                in: storage
+            )
+
+            let hasInput = hasMarked || !plainText.isEmpty
             if parent.hasUncommittedInput != hasInput {
                 parent.hasUncommittedInput = hasInput
             }
-            let updated = textView.string
-            if parent.text != updated {
-                parent.text = updated
+
+            if !hasMarked {
+                let justPasted = textView.consumeJustPastedFlag()
+                reprojectIfNeeded(
+                    plainText: plainText,
+                    plainCaretOffset: plainCaret,
+                    deferSkillAtCaret: !justPasted
+                )
+                textView.typingAttributes = KotoComposerNSTextView.composerTypingAttributes
             }
+
+            if parent.text != plainText {
+                parent.text = plainText
+            }
+            parent.onSelectionOrTextChange(plainText, plainCaret, hasMarked)
             recalculateHeight()
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard !isApplyingProgrammaticUpdate,
+                  let textView,
+                  !textView.hasMarkedText(),
+                  let storage = textView.textStorage else {
+                return
+            }
+
+            let selectedRange = textView.selectedRange()
+            let plainText = KotoInlineChipDocument.plainText(from: storage)
+            let plainCaret = KotoInlineChipDocument.plainUTF16Offset(
+                forStorageOffset: selectedRange.location,
+                in: storage
+            )
+
+            if selectedRange.length == 0 {
+                reprojectIfNeeded(
+                    plainText: plainText,
+                    plainCaretOffset: plainCaret,
+                    deferSkillAtCaret: true
+                )
+            }
+            textView.typingAttributes = KotoComposerNSTextView.composerTypingAttributes
+            parent.onSelectionOrTextChange(plainText, plainCaret, false)
         }
 
         func recalculateHeight() {
@@ -1559,29 +2152,91 @@ private final class KotoComposerScrollView: NSScrollView {
 }
 
 private final class KotoComposerNSTextView: NSTextView {
-    static let composerFont = NSFont.systemFont(ofSize: 13.5)
+    static let composerFont = NSFont.systemFont(ofSize: KotoInlineChipMetrics.composer.fontSize, weight: .regular)
+    static let composerParagraphStyle: NSParagraphStyle = KotoInlineChipDocument.paragraphStyle(for: .composer)
     static let composerTypingAttributes: [NSAttributedString.Key: Any] = [
         .font: composerFont,
         .foregroundColor: NSColor.labelColor,
+        .paragraphStyle: composerParagraphStyle,
     ]
 
     var canSubmit: Bool = false
     var shouldAutoFocus: Bool = false
+    var isPickerPresented: Bool = false
     private var didAutoFocus: Bool = false
+    private var justPasted: Bool = false
+
     var onSubmit: (() -> Void)?
     var onInterceptPaste: (() -> Bool)?
     var onCompositionChange: ((Bool) -> Void)?
+    var onPickerMove: ((Int) -> Void)?
+    var onPickerAccept: (() -> Bool)?
+    var onPickerDismiss: (() -> Void)?
+    var onResignFocus: (() -> Void)?
+    var thumbnailLookup: ((String) -> NSImage?)?
+    var onRequestImageThumbnail: ((String) -> Void)?
 
     private var hasVisibleInput: Bool {
-        hasMarkedText() || !string.isEmpty
+        hasMarkedText() || !(textStorage?.length ?? 0 == 0)
     }
 
     private var isCanvasActive = true
+
+    func consumeJustPastedFlag() -> Bool {
+        let value = justPasted
+        justPasted = false
+        return value
+    }
 
     func setCanvasActive(_ active: Bool) {
         guard isCanvasActive != active else { return }
         isCanvasActive = active
         window?.invalidateCursorRects(for: self)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        guard let storage = textStorage else { return }
+        KotoInlineChipDocument.refreshChipAttachments(
+            in: storage,
+            layoutManager: layoutManager,
+            style: .standard,
+            metrics: .composer,
+            appearance: effectiveAppearance,
+            thumbnailLookup: thumbnailLookup,
+            onMissingThumbnail: onRequestImageThumbnail
+        )
+        needsDisplay = true
+    }
+
+    override func writeSelection(
+        to pboard: NSPasteboard,
+        types: [NSPasteboard.PasteboardType]
+    ) -> Bool {
+        guard let storage = textStorage else {
+            return super.writeSelection(to: pboard, types: types)
+        }
+        return KotoInlineChipDocument.writeSelection(
+            selectedRanges: selectedRanges,
+            in: storage,
+            to: pboard
+        )
+    }
+
+    override func writeSelection(
+        to pboard: NSPasteboard,
+        type: NSPasteboard.PasteboardType
+    ) -> Bool {
+        guard let storage = textStorage,
+              let handled = KotoInlineChipDocument.writeSelection(
+                  selectedRanges: selectedRanges,
+                  in: storage,
+                  to: pboard,
+                  type: type
+              ) else {
+            return super.writeSelection(to: pboard, type: type)
+        }
+        return handled
     }
 
     override func resetCursorRects() {
@@ -1645,6 +2300,14 @@ private final class KotoComposerNSTextView: NSTextView {
         return accepted
     }
 
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned {
+            onResignFocus?()
+        }
+        return resigned
+    }
+
     override func mouseDown(with event: NSEvent) {
         if window?.firstResponder !== self {
             window?.makeFirstResponder(self)
@@ -1677,6 +2340,32 @@ private final class KotoComposerNSTextView: NSTextView {
     }
 
     override func keyDown(with event: NSEvent) {
+        if isPickerPresented && !hasMarkedText() {
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let hasNoModifiers = !flags.contains(.shift)
+                && !flags.contains(.command)
+                && !flags.contains(.control)
+                && !flags.contains(.option)
+
+            switch event.keyCode {
+            case 126: // Up arrow
+                onPickerMove?(-1)
+                return
+            case 125: // Down arrow
+                onPickerMove?(1)
+                return
+            case 53: // Escape
+                onPickerDismiss?()
+                return
+            case 48, 36, 76 where hasNoModifiers: // Tab, Return, Keypad Enter
+                if onPickerAccept?() == true {
+                    return
+                }
+            default:
+                break
+            }
+        }
+
         let isReturn = event.keyCode == 36 || event.keyCode == 76
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let action = KotoComposerKeyboardPolicy.action(
@@ -1706,6 +2395,7 @@ private final class KotoComposerNSTextView: NSTextView {
         if onInterceptPaste?() == true {
             return
         }
-        super.paste(sender)
+        justPasted = true
+        pasteAsPlainText(sender)
     }
 }

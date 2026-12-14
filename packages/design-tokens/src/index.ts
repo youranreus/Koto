@@ -51,6 +51,7 @@ export interface KotoDesignTokenDocument {
     readonly elevation: Record<string, AdaptiveColor>;
     readonly accent: Record<string, AdaptiveColor>;
     readonly status: Record<string, AdaptiveColor>;
+    readonly mentions: Record<string, AdaptiveColor>;
     readonly hues: Record<string, HueScale>;
     readonly dataviz: Record<string, AdaptiveColor>;
   };
@@ -120,6 +121,7 @@ function collectCssColorEntries(
   pushGroup("elevation", tokens.colors.elevation);
   pushGroup("accent", tokens.colors.accent);
   pushGroup("status", tokens.colors.status);
+  pushGroup("mention", tokens.colors.mentions);
   pushGroup("dv", tokens.colors.dataviz);
 
   for (const [hue, scale] of Object.entries(tokens.colors.hues)) {
@@ -336,6 +338,8 @@ ${emitSwiftColorGroup("Elevation", tokens.colors.elevation)}
 ${emitSwiftColorGroup("Accent", tokens.colors.accent)}
 
 ${emitSwiftColorGroup("Status", tokens.colors.status)}
+
+${emitSwiftColorGroup("Mentions", tokens.colors.mentions)}
 
 ${emitSwiftColorGroup("DataViz", tokens.colors.dataviz)}
 

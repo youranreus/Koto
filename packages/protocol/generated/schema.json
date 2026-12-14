@@ -2321,6 +2321,96 @@
       ],
       "type": "string"
     },
+    "HarnessSkillEntry": {
+      "$id": "#/$defs/HarnessSkillEntry",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/HarnessSkillScope"
+        },
+        "userInvocationOnly": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "scope",
+        "path",
+        "userInvocationOnly"
+      ],
+      "type": "object"
+    },
+    "HarnessSkillScope": {
+      "$id": "#/$defs/HarnessSkillScope",
+      "enum": [
+        "project",
+        "user"
+      ],
+      "type": "string"
+    },
+    "HarnessSkillsListParams": {
+      "$id": "#/$defs/HarnessSkillsListParams",
+      "additionalProperties": false,
+      "properties": {
+        "cwd": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "forceRefresh": {
+          "type": "boolean"
+        },
+        "harnessId": {
+          "$ref": "#/$defs/HarnessId"
+        }
+      },
+      "required": [
+        "harnessId",
+        "cwd"
+      ],
+      "type": "object"
+    },
+    "HarnessSkillsListResult": {
+      "$id": "#/$defs/HarnessSkillsListResult",
+      "additionalProperties": false,
+      "properties": {
+        "cwd": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "harnessId": {
+          "$ref": "#/$defs/HarnessId"
+        },
+        "refreshedAt": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "skills": {
+          "items": {
+            "$ref": "#/$defs/HarnessSkillEntry"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "harnessId",
+        "cwd",
+        "skills",
+        "refreshedAt"
+      ],
+      "type": "object"
+    },
     "HarnessThinkingOption": {
       "$id": "#/$defs/HarnessThinkingOption",
       "additionalProperties": false,
@@ -7526,6 +7616,88 @@
       ],
       "type": "object"
     },
+    "ProjectFileSearchEntry": {
+      "$id": "#/$defs/ProjectFileSearchEntry",
+      "additionalProperties": false,
+      "properties": {
+        "basename": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "directory": {
+          "type": "string"
+        },
+        "fileExtension": {
+          "type": "string"
+        },
+        "isImage": {
+          "type": "boolean"
+        },
+        "relativePath": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "relativePath",
+        "basename",
+        "directory",
+        "isImage"
+      ],
+      "type": "object"
+    },
+    "ProjectFilesSearchParams": {
+      "$id": "#/$defs/ProjectFilesSearchParams",
+      "additionalProperties": false,
+      "properties": {
+        "cwd": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "limit": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "query": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cwd",
+        "query"
+      ],
+      "type": "object"
+    },
+    "ProjectFilesSearchResult": {
+      "$id": "#/$defs/ProjectFilesSearchResult",
+      "additionalProperties": false,
+      "properties": {
+        "cwd": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/ProjectFileSearchEntry"
+          },
+          "type": "array"
+        },
+        "query": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "cwd",
+        "query",
+        "files",
+        "truncated"
+      ],
+      "type": "object"
+    },
     "ProjectGitStatusEntry": {
       "$id": "#/$defs/ProjectGitStatusEntry",
       "additionalProperties": false,
@@ -7669,6 +7841,65 @@
         "untrackedCount",
         "entries",
         "generatedAt"
+      ],
+      "type": "object"
+    },
+    "ProjectImageThumbnailParams": {
+      "$id": "#/$defs/ProjectImageThumbnailParams",
+      "additionalProperties": false,
+      "properties": {
+        "cwd": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "maxDimension": {
+          "maximum": 256,
+          "minimum": 16,
+          "type": "integer"
+        },
+        "relativePath": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "cwd",
+        "relativePath"
+      ],
+      "type": "object"
+    },
+    "ProjectImageThumbnailResult": {
+      "$id": "#/$defs/ProjectImageThumbnailResult",
+      "additionalProperties": false,
+      "properties": {
+        "base64Data": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "byteSize": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cwd": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "mimeType": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "relativePath": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "cwd",
+        "relativePath",
+        "mimeType",
+        "base64Data",
+        "byteSize"
       ],
       "type": "object"
     },

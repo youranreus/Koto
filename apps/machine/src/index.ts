@@ -114,6 +114,7 @@ export {
   type ClaudeQueryFn,
   createDefaultClaudeCapabilities,
   deriveClaudePermissionPolicy,
+  translateClaudeSkillPrompt,
 } from "./harness/claude-adapter.ts";
 export {
   type CodexDerivedPolicy,
@@ -124,6 +125,15 @@ export {
   DEFAULT_CODEX_COMMAND,
   deriveCodexPolicy,
 } from "./harness/codex-adapter.ts";
+export {
+  type CodexSkillsLister,
+  DEFAULT_CLAUDE_MANAGED_SKILL_DIRS,
+  DEFAULT_SKILL_CACHE_TTL_MS,
+  type HarnessSkillDiscoveryOptions,
+  HarnessSkillDiscoveryService,
+  type ParsedSkillFrontmatter,
+  parseSkillFrontmatter,
+} from "./harness/skill-discovery.ts";
 export {
   DEFAULT_STREAM_THROTTLE_INTERVAL_MS,
   DEFAULT_STREAM_THROTTLE_MAX_BYTES,
@@ -209,6 +219,15 @@ export {
   MIN_FREE_DISK_BYTES,
   resolveMachinePaths,
 } from "./paths.ts";
+export {
+  DEFAULT_MAX_INDEXED_FILES,
+  DEFAULT_MAX_THUMBNAIL_RAW_BYTES,
+  DEFAULT_PROJECT_FILE_CACHE_TTL_MS,
+  DEFAULT_PROJECT_FILE_SEARCH_LIMIT,
+  MAX_PROJECT_FILE_SEARCH_LIMIT,
+  ProjectFileManager,
+  type ProjectFileManagerOptions,
+} from "./project-files.ts";
 export {
   DEFAULT_PROJECT_READ_GIT_TIMEOUT_MS,
   ProjectReadManager,

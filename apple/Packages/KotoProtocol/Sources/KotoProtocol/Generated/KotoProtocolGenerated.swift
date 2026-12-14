@@ -1230,6 +1230,37 @@ public enum KotoHarnessProbeStatus: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoHarnessSkillScope: Codable, Sendable, Equatable {
+    case project
+    case user
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "project":
+            self = .project
+        case "user":
+            self = .user
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .project:
+            try container.encode("project")
+        case .user:
+            try container.encode("user")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoHubEventType: Codable, Sendable, Equatable {
     case hubStatusChanged
     case deviceEnrolled
@@ -4802,6 +4833,63 @@ public struct KotoHarnessModelInfo: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoHarnessSkillEntry: Codable, Sendable, Equatable {
+    public let name: String
+    public let description: String
+    public let scope: KotoHarnessSkillScope
+    public let path: String
+    public let userInvocationOnly: Bool
+
+    public init(
+        name: String,
+        description: String,
+        scope: KotoHarnessSkillScope,
+        path: String,
+        userInvocationOnly: Bool
+    ) {
+        self.name = name
+        self.description = description
+        self.scope = scope
+        self.path = path
+        self.userInvocationOnly = userInvocationOnly
+    }
+}
+
+public struct KotoHarnessSkillsListParams: Codable, Sendable, Equatable {
+    public let harnessId: KotoHarnessId
+    public let cwd: String
+    public let forceRefresh: Bool?
+
+    public init(
+        harnessId: KotoHarnessId,
+        cwd: String,
+        forceRefresh: Bool? = nil
+    ) {
+        self.harnessId = harnessId
+        self.cwd = cwd
+        self.forceRefresh = forceRefresh
+    }
+}
+
+public struct KotoHarnessSkillsListResult: Codable, Sendable, Equatable {
+    public let harnessId: KotoHarnessId
+    public let cwd: String
+    public let skills: [KotoHarnessSkillEntry]
+    public let refreshedAt: String
+
+    public init(
+        harnessId: KotoHarnessId,
+        cwd: String,
+        skills: [KotoHarnessSkillEntry],
+        refreshedAt: String
+    ) {
+        self.harnessId = harnessId
+        self.cwd = cwd
+        self.skills = skills
+        self.refreshedAt = refreshedAt
+    }
+}
+
 public struct KotoHarnessThinkingOption: Codable, Sendable, Equatable {
     public let value: String
     public let label: String
@@ -8032,6 +8120,63 @@ public struct KotoProjectFileReadResult: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoProjectFileSearchEntry: Codable, Sendable, Equatable {
+    public let relativePath: String
+    public let basename: String
+    public let directory: String
+    public let isImage: Bool
+    public let fileExtension: String?
+
+    public init(
+        relativePath: String,
+        basename: String,
+        directory: String,
+        isImage: Bool,
+        fileExtension: String? = nil
+    ) {
+        self.relativePath = relativePath
+        self.basename = basename
+        self.directory = directory
+        self.isImage = isImage
+        self.fileExtension = fileExtension
+    }
+}
+
+public struct KotoProjectFilesSearchParams: Codable, Sendable, Equatable {
+    public let cwd: String
+    public let query: String
+    public let limit: Int?
+
+    public init(
+        cwd: String,
+        query: String,
+        limit: Int? = nil
+    ) {
+        self.cwd = cwd
+        self.query = query
+        self.limit = limit
+    }
+}
+
+public struct KotoProjectFilesSearchResult: Codable, Sendable, Equatable {
+    public let cwd: String
+    public let query: String
+    public let files: [KotoProjectFileSearchEntry]
+    public let truncated: Bool
+
+    public init(
+        cwd: String,
+        query: String,
+        files: [KotoProjectFileSearchEntry],
+        truncated: Bool
+    ) {
+        self.cwd = cwd
+        self.query = query
+        self.files = files
+        self.truncated = truncated
+    }
+}
+
 public struct KotoProjectGitStatusEntry: Codable, Sendable, Equatable {
     public let path: String
     public let previousPath: String?
@@ -8125,6 +8270,44 @@ public struct KotoProjectGitStatusResult: Codable, Sendable, Equatable {
         self.untrackedCount = untrackedCount
         self.entries = entries
         self.generatedAt = generatedAt
+    }
+}
+
+public struct KotoProjectImageThumbnailParams: Codable, Sendable, Equatable {
+    public let cwd: String
+    public let relativePath: String
+    public let maxDimension: Int?
+
+    public init(
+        cwd: String,
+        relativePath: String,
+        maxDimension: Int? = nil
+    ) {
+        self.cwd = cwd
+        self.relativePath = relativePath
+        self.maxDimension = maxDimension
+    }
+}
+
+public struct KotoProjectImageThumbnailResult: Codable, Sendable, Equatable {
+    public let cwd: String
+    public let relativePath: String
+    public let mimeType: String
+    public let base64Data: String
+    public let byteSize: Int
+
+    public init(
+        cwd: String,
+        relativePath: String,
+        mimeType: String,
+        base64Data: String,
+        byteSize: Int
+    ) {
+        self.cwd = cwd
+        self.relativePath = relativePath
+        self.mimeType = mimeType
+        self.base64Data = base64Data
+        self.byteSize = byteSize
     }
 }
 

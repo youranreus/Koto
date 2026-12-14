@@ -1,0 +1,256 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { HarnessSkillEntry } from "@koto/protocol";
+import { afterEach, describe, expect, it } from "vitest";
+import { AcpHarnessAdapter } from "./acp-adapter.ts";
+import { ClaudeHarnessAdapter, translateClaudeSkillPrompt } from "./claude-adapter.ts";
+import { CodexHarnessAdapter } from "./codex-adapter.ts";
+import { createFakeClaudeSdk } from "./fake-claude-sdk.ts";
+import { HarnessSkillDiscoveryService } from "./skill-discovery.ts";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const FAKE_CODEX_SERVER = resolve(__dirname, "fake-codex-server.mjs");
+const FAKE_ACP_SERVER = resolve(__dirname, "fake-acp-server.mjs");
+
+const SAMPLE_SKILLS: readonly HarnessSkillEntry[] = [
+  {
+    name: "review",
+    description: "Review code changes",
+    scope: "project",
+    path: "/repo/.claude/skills/review/SKILL.md",
+    userInvocationOnly: false,
+  },
+  {
+    name: "tdd",
+    description: "Test-driven development",
+    scope: "project",
+    path: "/repo/.claude/skills/tdd/SKILL.md",
+    userInvocationOnly: false,
+  },
+  {
+    name: "deploy-prod",
+    description: "Deploy to production",
+    scope: "user",
+    path: "/Users/dev/.claude/skills/deploy-prod/SKILL.md",
+    userInvocationOnly: true,
+  },
+];
+
+describe("translateClaudeSkillPrompt", () => {
+  it("translates known $skill-name to /skill-name while leaving shell variables, currency, and unknown $tokens untouched", () => {
+    const out = translateClaudeSkillPrompt(
+      "$review check $PATH, $HOME, $5, and $unknown-token",
+      SAMPLE_SKILLS,
+    );
+    expect(out).toBe("/review check $PATH, $HOME, $5, and $unknown-token");
+  });
+
+  it("supports Chinese punctuation boundaries before $skill-name", () => {
+    const out = translateClaudeSkillPrompt("请用，$review 检查代码", SAMPLE_SKILLS);
+    expect(out).toBe("请用，/review 检查代码");
+  });
+
+  it("trims trailing ASCII period and colon from $skill-name while preserving internal punctuation", () => {
+    const withNamespacedSkills: readonly HarnessSkillEntry[] = [
+      ...SAMPLE_SKILLS,
+      {
+        name: "ns:review",
+        description: "Namespaced review",
+        scope: "project",
+        path: "/repo/.claude/skills/ns-review/SKILL.md",
+        userInvocationOnly: false,
+      },
+      {
+        name: "v1.0",
+        description: "Versioned skill",
+        scope: "project",
+        path: "/repo/.claude/skills/v1/SKILL.md",
+        userInvocationOnly: false,
+      },
+    ];
+
+    expect(translateClaudeSkillPrompt("Please run $review.", SAMPLE_SKILLS)).toBe(
+      "Please run /review.",
+    );
+    expect(translateClaudeSkillPrompt("$review: check auth.ts", SAMPLE_SKILLS)).toBe(
+      "/review: check auth.ts",
+    );
+    expect(translateClaudeSkillPrompt("Use $ns:review.", withNamespacedSkills)).toBe(
+      "Use /ns:review.",
+    );
+    expect(translateClaudeSkillPrompt("Check $v1.0: details", withNamespacedSkills)).toBe(
+      "Check /v1.0: details",
+    );
+  });
+
+  it("translates leading userInvocationOnly skill directly and adds path guidance when embedded mid-sentence", () => {
+    const leading = translateClaudeSkillPrompt("$deploy-prod now", SAMPLE_SKILLS);
+    expect(leading).toBe("/deploy-prod now");
+
+    const embedded = translateClaudeSkillPrompt(
+      "Please run $deploy-prod after tests",
+      SAMPLE_SKILLS,
+    );
+    expect(embedded).toContain("Please run /deploy-prod after tests");
+    expect(embedded).toContain("/Users/dev/.claude/skills/deploy-prod/SKILL.md");
+  });
+
+  it("translates multiple skills and appends explicit SKILL.md path references", () => {
+    const out = translateClaudeSkillPrompt(
+      "$review and $tdd on src/app.ts while keeping $PATH intact",
+      SAMPLE_SKILLS,
+    );
+    expect(out).toContain("/review and /tdd on src/app.ts while keeping $PATH intact");
+    expect(out).toContain("/repo/.claude/skills/review/SKILL.md");
+    expect(out).toContain("/repo/.claude/skills/tdd/SKILL.md");
+  });
+});
+
+describe("Per-harness $skill-name dispatch", () => {
+  const tempDirs: string[] = [];
+
+  function makeTempDir(prefix: string): string {
+    const dir = mkdtempSync(join(tmpdir(), prefix));
+    tempDirs.push(dir);
+    return dir;
+  }
+
+  afterEach(() => {
+    for (const dir of tempDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("ClaudeHarnessAdapter translates $skill-name to /skill-name using discovered skills for session cwd", async () => {
+    const homeDir = makeTempDir("koto-claude-disp-home-");
+    const projectDir = makeTempDir("koto-claude-disp-proj-");
+    const reviewDir = join(projectDir, ".claude", "skills", "review");
+    mkdirSync(reviewDir, { recursive: true });
+    writeFileSync(
+      join(reviewDir, "SKILL.md"),
+      ["---", "name: review", "description: Code review", "---"].join("\n"),
+      "utf8",
+    );
+
+    const skillDiscovery = new HarnessSkillDiscoveryService({
+      getHomeDir: () => homeDir,
+      getEnv: () => ({}),
+      claudeManagedDirs: [],
+    });
+
+    const fakeSdk = createFakeClaudeSdk();
+    const adapter = new ClaudeHarnessAdapter({
+      queryFn: fakeSdk.queryFn,
+      listSkills: async (cwd) =>
+        (await skillDiscovery.listSkills({ harnessId: "claude", cwd })).skills,
+    });
+
+    try {
+      const handle = await adapter.createSession({
+        sessionId: "sess-claude-skill-1",
+        cwd: projectDir,
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+      });
+
+      await adapter.prompt(
+        {
+          sessionId: "sess-claude-skill-1",
+          harnessSessionId: handle.harnessSessionId,
+          prompt: "$review check $PATH in auth.ts",
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+        },
+        {
+          onTextDelta: () => {},
+          onThinkingDelta: () => {},
+          onToolCall: () => {},
+          onToolCallUpdate: () => {},
+        },
+      );
+
+      expect(fakeSdk.receivedPrompts).toEqual(["/review check $PATH in auth.ts"]);
+    } finally {
+      await adapter.dispose();
+    }
+  });
+
+  it("CodexHarnessAdapter and AcpHarnessAdapter (antigravity, acp) pass $skill-name through natively", async () => {
+    const projectDir = makeTempDir("koto-native-disp-proj-");
+
+    // 1. Codex passthrough
+    const codex = new CodexHarnessAdapter({
+      command: process.execPath,
+      args: [FAKE_CODEX_SERVER],
+    });
+    try {
+      const handle = await codex.createSession({
+        sessionId: "sess-codex-skill-1",
+        cwd: projectDir,
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+      });
+      let streamed = "";
+      await codex.prompt(
+        {
+          sessionId: "sess-codex-skill-1",
+          harnessSessionId: handle.harnessSessionId,
+          prompt: "$review check auth.ts",
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+        },
+        {
+          onTextDelta: (d) => {
+            streamed += d;
+          },
+          onThinkingDelta: () => {},
+          onToolCall: () => {},
+          onToolCallUpdate: () => {},
+        },
+      );
+      expect(streamed).toContain("$review check auth.ts");
+    } finally {
+      await codex.dispose();
+    }
+
+    // 2. Antigravity & ACP passthrough
+    for (const harnessId of ["antigravity", "acp"] as const) {
+      const acp = new AcpHarnessAdapter({
+        harnessId,
+        command: process.execPath,
+        args: [FAKE_ACP_SERVER],
+      });
+      try {
+        const handle = await acp.createSession({
+          sessionId: `sess-${harnessId}-skill-1`,
+          cwd: projectDir,
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+        });
+        let streamed = "";
+        await acp.prompt(
+          {
+            sessionId: `sess-${harnessId}-skill-1`,
+            harnessSessionId: handle.harnessSessionId,
+            prompt: "$tdd write tests",
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+          },
+          {
+            onTextDelta: (d) => {
+              streamed += d;
+            },
+            onThinkingDelta: () => {},
+            onToolCall: () => {},
+            onToolCallUpdate: () => {},
+          },
+        );
+        expect(streamed).toContain("$tdd write tests");
+      } finally {
+        await acp.dispose();
+      }
+    }
+  });
+});
