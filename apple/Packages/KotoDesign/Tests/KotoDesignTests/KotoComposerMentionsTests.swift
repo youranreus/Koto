@@ -330,10 +330,14 @@ struct KotoComposerMentionsTests {
         #expect(state.emptyMessage == "没有匹配的文件")
         #expect(state.loadingMessage == "正在搜索…")
 
+        state.selectIndex(2)
+        state.selectIndex(0)
+        #expect(state.keyboardNavigation == 0)
         // Down / up wrapping navigation
         state.moveDown()
         #expect(state.selectedIndex == 1)
         #expect(state.selectedItem == items[1])
+        #expect(state.keyboardNavigation == 1)
 
         state.moveDown()
         #expect(state.selectedIndex == 2)

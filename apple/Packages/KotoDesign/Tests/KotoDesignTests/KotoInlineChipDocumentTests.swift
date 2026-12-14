@@ -7,6 +7,50 @@ import AppKit
 @Suite("Inline Chip Document Projection & Mapping")
 @MainActor
 struct KotoInlineChipDocumentTests {
+    @Test func onlySentSkillLabelsUseRegularWeight() {
+        let skill = KotoComposerInlineSegment.skill(name: "ask-matt")
+        let file = KotoComposerInlineSegment.file(basename: "a.md", relativePath: "a.md", isImage: false)
+        #expect(!KotoInlineChipStyle.onAccentBubble.usesBoldLabel(for: skill))
+        #expect(KotoInlineChipStyle.standard.usesBoldLabel(for: skill))
+        #expect(KotoInlineChipStyle.onAccentBubble.usesBoldLabel(for: file))
+        #expect(KotoInlineChipStyle.standard.usesBoldLabel(for: file))
+    }
+
+    @Test func localFilesOutsideWorkspaceUseAbsoluteReferences() throws {
+        let root = URL(fileURLWithPath: "/Users/example/project")
+        let file = URL(fileURLWithPath: "/Users/example/project-other/文档 (1).pdf")
+        let reference = KotoInlineChipDocument.finderReference
+        let markdown = try #require(reference(file, true, root, false))
+        #expect(markdown == "[文档 (1).pdf](/Users/example/project-other/文档 (1).pdf)")
+        #expect(reference(file, true, nil, false) == markdown)
+        #expect(reference(file, false, root, false) == nil)
+        #expect(reference(file.deletingLastPathComponent(), true, root, true) == nil)
+        #expect(reference(root.appendingPathComponent("a.md"), true, root, false) == "[a.md](a.md)")
+        let projected = KotoInlineChipDocument.attributedString(from: markdown, availableSkillNames: [])
+        #expect(projected.length == 1)
+        #expect(KotoInlineChipDocument.plainText(from: projected) == markdown)
+    }
+
+    @Test func finderReferencesRespectWorkspaceAndTarget() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let folder = root.appendingPathComponent("设计 文档")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = folder.appendingPathComponent("A (1).md")
+        let reference = KotoInlineChipDocument.workspaceReference
+        #expect(reference(file, root, false) == "[A (1).md](设计 文档/A (1).md)")
+        #expect(reference(file, nil, false) == nil)
+        #expect(reference(URL(fileURLWithPath: root.path + "-other/test"), root, false) == nil)
+        let link = root.appendingPathComponent("external")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root.deletingLastPathComponent())
+        #expect(reference(link, root, true) == nil)
+        let markdown = try #require(reference(folder, root, true))
+        #expect(markdown == "[设计 文档](设计 文档/)")
+        let projected = KotoInlineChipDocument.attributedString(from: markdown, availableSkillNames: [])
+        #expect(projected.length == 1)
+        #expect(KotoInlineChipDocument.plainText(from: projected) == markdown)
+    }
+
     @Test func projectsFilesImagesAndSkillsWithLosslessRoundTripAndTooltips() {
         let plain = "Inspect [App.swift](src/App.swift) and [logo.png](assets/logo.png) using $tdd please"
         let skills: Set<String> = ["tdd", "code-review"]
@@ -167,6 +211,45 @@ struct KotoInlineChipDocumentTests {
                 in: attributed
             ) == afterFirstChipPlain
         )
+    }
+
+    @Test func editorCutAndPasteRoundTripSupportsUndo() throws {
+        final class Editor: NSTextView {
+            let edits = UndoManager()
+            override var undoManager: UndoManager? { edits }
+        }
+        let editor = Editor(frame: NSRect(x: 0, y: 0, width: 420, height: 60))
+        editor.isRichText = true
+        editor.allowsUndo = true
+        editor.edits.groupsByEvent = false
+        let storage = try #require(editor.textStorage)
+        let markdown = "[文件.md](src/文件.md)"
+        storage.setAttributedString(KotoInlineChipDocument.attributedString(
+            from: markdown, availableSkillNames: []
+        ))
+        editor.setSelectedRange(NSRange(location: 0, length: 1))
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        #expect(KotoInlineChipDocument.writeSelection(
+            selectedRanges: editor.selectedRanges, in: storage, to: board
+        ))
+        let copied = try #require(board.string(forType: .string))
+        #expect(copied == markdown)
+        editor.edits.beginUndoGrouping()
+        editor.delete(nil)
+        editor.edits.endUndoGrouping()
+        #expect(storage.length == 0)
+        editor.edits.beginUndoGrouping()
+        editor.insertText(KotoInlineChipDocument.attributedString(
+            from: copied, availableSkillNames: []
+        ), replacementRange: editor.selectedRange())
+        editor.edits.endUndoGrouping()
+        #expect(storage.length == 1)
+        #expect(KotoInlineChipDocument.plainText(from: storage) == markdown)
+        editor.edits.undo()
+        #expect(storage.length == 0)
+        editor.edits.undo()
+        #expect(KotoInlineChipDocument.plainText(from: storage) == markdown)
     }
 
     @Test func partialRangeCopyProducesLosslessMarkdown() {

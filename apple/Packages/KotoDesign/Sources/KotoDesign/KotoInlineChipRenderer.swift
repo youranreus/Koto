@@ -5,13 +5,18 @@ import AppKit
 
 /// Visual surface style for inline mention & skill chips.
 public enum KotoInlineChipStyle: Equatable, Hashable, Sendable {
-    /// Standard blue/purple tinted pill on neutral composer or transcript surfaces.
+    /// Standard blue/purple text on neutral composer or transcript surfaces.
     case standard
-    /// High-contrast translucent pill on accented user message bubbles.
+    /// High-contrast text on accented user message bubbles.
     case onAccentBubble
+
+    func usesBoldLabel(for segment: KotoComposerInlineSegment) -> Bool {
+        if self == .onAccentBubble, case .skill = segment { return false }
+        return true
+    }
 }
 
-/// Fixed line-height and pill geometry metrics ensuring zero line-height jitter in mixed text + chips.
+/// Fixed line-height and icon geometry metrics ensuring zero line-height jitter in mixed text + chips.
 public struct KotoInlineChipMetrics: Equatable, Hashable, Sendable {
     public let fontSize: CGFloat
     public let chipHeight: CGFloat
@@ -27,7 +32,7 @@ public struct KotoInlineChipMetrics: Equatable, Hashable, Sendable {
         chipHeight: CGFloat,
         lineHeight: CGFloat,
         cornerRadius: CGFloat = KotoDesignTokens.Radius.md,
-        horizontalPadding: CGFloat = 6,
+        horizontalPadding: CGFloat = 0,
         iconSize: CGFloat = 13,
         iconLabelSpacing: CGFloat = 4,
         maxChipWidth: CGFloat = 240
@@ -66,7 +71,7 @@ public struct KotoInlineChipMetrics: Equatable, Hashable, Sendable {
     #endif
 }
 
-/// SwiftUI inline chip view matching the `KotoInlineChipRenderer` pill language.
+/// SwiftUI inline chip view matching the `KotoInlineChipRenderer` appearance.
 public struct KotoInlineChipView: View {
     private let segment: KotoComposerInlineSegment
     private let style: KotoInlineChipStyle
@@ -83,24 +88,23 @@ public struct KotoInlineChipView: View {
     }
 
     public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.cornerRadius, style: .continuous)
-        let palette = chipColors
+        let tint: Color = {
+            if style == .onAccentBubble { return KotoDesignTokens.Colors.textOnPrimary }
+            if case .skill = segment { return KotoDesignTokens.Colors.mentionSkillText }
+            return KotoDesignTokens.Colors.mentionFileText
+        }()
 
         HStack(spacing: metrics.iconLabelSpacing) {
-            leadingIcon(tint: palette.text)
+            leadingIcon(tint: tint)
             Text(displayTitle)
-                .font(.system(size: max(11, metrics.fontSize - 1), weight: .medium))
-                .foregroundStyle(palette.text)
+                .font(.system(size: metrics.fontSize, weight: style.usesBoldLabel(for: segment) ? .bold : .regular))
+                .foregroundStyle(tint)
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
         .padding(.horizontal, metrics.horizontalPadding)
         .frame(height: metrics.chipHeight)
         .frame(maxWidth: metrics.maxChipWidth, alignment: .leading)
-        .background(shape.fill(palette.fill))
-        .overlay(
-            shape.strokeBorder(palette.border, lineWidth: KotoDesignTokens.hairlineWidth)
-        )
     }
 
     private var displayTitle: String {
@@ -114,40 +118,13 @@ public struct KotoInlineChipView: View {
         }
     }
 
-    private var chipColors: (fill: Color, border: Color, text: Color) {
-        switch (segment, style) {
-        case (.skill, .standard):
-            return (
-                KotoDesignTokens.Colors.mentionSkillTint,
-                KotoDesignTokens.Colors.mentionSkillBorder,
-                KotoDesignTokens.Colors.mentionSkillText
-            )
-        case (.skill, .onAccentBubble):
-            return (
-                KotoDesignTokens.Colors.mentionOnAccentSkillTint,
-                KotoDesignTokens.Colors.mentionOnAccentSkillBorder,
-                KotoDesignTokens.Colors.mentionOnAccentSkillText
-            )
-        case (_, .standard):
-            return (
-                KotoDesignTokens.Colors.mentionFileTint,
-                KotoDesignTokens.Colors.mentionFileBorder,
-                KotoDesignTokens.Colors.mentionFileText
-            )
-        case (_, .onAccentBubble):
-            return (
-                KotoDesignTokens.Colors.mentionOnAccentFileTint,
-                KotoDesignTokens.Colors.mentionOnAccentFileBorder,
-                KotoDesignTokens.Colors.mentionOnAccentFileText
-            )
-        }
-    }
-
     @ViewBuilder
     private func leadingIcon(tint: Color) -> some View {
         switch segment {
         case .file(_, let relativePath, let isImage):
-            if isImage {
+            if relativePath.hasSuffix("/") || style == .onAccentBubble {
+                KotoIcon(relativePath.hasSuffix("/") ? .folder : (isImage ? .image : .fileText), size: metrics.iconSize, color: tint)
+            } else if isImage {
                 KotoIcon(.image, size: metrics.iconSize)
                     .foregroundStyle(tint)
             } else {
@@ -163,7 +140,7 @@ public struct KotoInlineChipView: View {
 }
 
 #if os(macOS)
-/// Offscreen Retina renderer producing equal-height `NSImage` pills for `NSTextAttachment` inline chips.
+/// Offscreen Retina renderer producing equal-height `NSImage` labels for `NSTextAttachment` inline chips.
 @MainActor
 public enum KotoInlineChipRenderer {
     public static func renderChipImage(
@@ -203,7 +180,14 @@ public enum KotoInlineChipRenderer {
         metrics: KotoInlineChipMetrics,
         scale: CGFloat
     ) -> NSImage {
-        let palette = resolveNSColors(for: segment, style: style)
+        let tint: NSColor
+        if style == .onAccentBubble {
+            tint = KotoDesignTokens.Colors.adaptiveNSColor(KotoGeneratedTokens.Text.onPrimary)
+        } else if case .skill = segment {
+            tint = KotoDesignTokens.Colors.adaptiveNSColor(KotoGeneratedTokens.Mentions.skillText)
+        } else {
+            tint = KotoDesignTokens.Colors.adaptiveNSColor(KotoGeneratedTokens.Mentions.fileText)
+        }
         let title: String
         switch segment {
         case .text(let value):
@@ -214,12 +198,12 @@ public enum KotoInlineChipRenderer {
             title = name
         }
 
-        let labelFont = NSFont.systemFont(ofSize: max(11, metrics.fontSize - 1), weight: .medium)
+        let labelFont = NSFont.systemFont(ofSize: metrics.fontSize, weight: style.usesBoldLabel(for: segment) ? .bold : .regular)
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.lineBreakMode = .byTruncatingMiddle
         let textAttributes: [NSAttributedString.Key: Any] = [
             .font: labelFont,
-            .foregroundColor: palette.text,
+            .foregroundColor: tint,
             .paragraphStyle: paragraphStyle,
         ]
 
@@ -234,21 +218,6 @@ public enum KotoInlineChipRenderer {
         image.lockFocus()
         defer { image.unlockFocus() }
 
-        let borderInset = KotoDesignTokens.hairlineWidth / 2.0
-        let pillRect = NSRect(origin: .zero, size: size).insetBy(dx: borderInset, dy: borderInset)
-        let pillPath = NSBezierPath(
-            roundedRect: pillRect,
-            xRadius: metrics.cornerRadius,
-            yRadius: metrics.cornerRadius
-        )
-
-        palette.fill.setFill()
-        pillPath.fill()
-
-        palette.border.setStroke()
-        pillPath.lineWidth = KotoDesignTokens.hairlineWidth
-        pillPath.stroke()
-
         // Leading icon or rounded-square image thumbnail
         let iconOriginY = (metrics.chipHeight - metrics.iconSize) / 2.0
         let iconRect = NSRect(
@@ -260,13 +229,16 @@ public enum KotoInlineChipRenderer {
 
         switch segment {
         case .file(_, let relativePath, let isImage):
-            if isImage, let thumbnail {
+            if relativePath.hasSuffix("/") || style == .onAccentBubble {
+                let icon = KotoIconImage.nsImage(relativePath.hasSuffix("/") ? .folder : (isImage ? .image : .fileText), size: metrics.iconSize, scale: scale)
+                KotoFileTypeIconRenderer.tintTemplateImage(icon, color: tint, size: metrics.iconSize).draw(in: iconRect)
+            } else if isImage, let thumbnail {
                 drawRoundedThumbnail(thumbnail, in: iconRect)
             } else if isImage {
                 let iconImage = KotoFileTypeIconRenderer.nsImage(
                     kind: .image,
                     size: metrics.iconSize,
-                    fallbackTint: palette.text,
+                    fallbackTint: tint,
                     scale: scale
                 )
                 iconImage.draw(in: iconRect)
@@ -274,14 +246,14 @@ public enum KotoInlineChipRenderer {
                 let iconImage = KotoFileTypeIconRenderer.nsImage(
                     for: relativePath,
                     size: metrics.iconSize,
-                    fallbackTint: palette.text,
+                    fallbackTint: tint,
                     scale: scale
                 )
                 iconImage.draw(in: iconRect)
             }
         case .skill:
             let template = KotoIconImage.nsImage(.cube, size: metrics.iconSize, scale: scale)
-            let tinted = KotoFileTypeIconRenderer.tintTemplateImage(template, color: palette.text, size: metrics.iconSize)
+            let tinted = KotoFileTypeIconRenderer.tintTemplateImage(template, color: tint, size: metrics.iconSize)
             tinted.draw(in: iconRect)
         case .text:
             break
@@ -328,37 +300,7 @@ public enum KotoInlineChipRenderer {
         }
     }
 
-    private static func resolveNSColors(
-        for segment: KotoComposerInlineSegment,
-        style: KotoInlineChipStyle
-    ) -> (fill: NSColor, border: NSColor, text: NSColor) {
-        switch (segment, style) {
-        case (.skill, .standard):
-            return (
-                KotoDesignTokens.Colors.adaptiveNSColor(KotoGeneratedTokens.Mentions.skillTint),
-                KotoDesignTokens.Colors.adaptiveNSColor(KotoGeneratedTokens.Mentions.skillBorder),
-                KotoDesignTokens.Colors.adaptiveNSColor(KotoGeneratedTokens.Mentions.skillText)
-            )
-        case (.skill, .onAccentBubble):
-            return (
-                KotoDesignTokens.Colors.adaptiveNSColor(KotoGeneratedTokens.Mentions.onAccentSkillTint),
-                KotoDesignTokens.Colors.adaptiveNSColor(KotoGeneratedTokens.Mentions.onAccentSkillBorder),
-                KotoDesignTokens.Colors.adaptiveNSColor(KotoGeneratedTokens.Mentions.onAccentSkillText)
-            )
-        case (_, .standard):
-            return (
-                KotoDesignTokens.Colors.adaptiveNSColor(KotoGeneratedTokens.Mentions.fileTint),
-                KotoDesignTokens.Colors.adaptiveNSColor(KotoGeneratedTokens.Mentions.fileBorder),
-                KotoDesignTokens.Colors.adaptiveNSColor(KotoGeneratedTokens.Mentions.fileText)
-            )
-        case (_, .onAccentBubble):
-            return (
-                KotoDesignTokens.Colors.adaptiveNSColor(KotoGeneratedTokens.Mentions.onAccentFileTint),
-                KotoDesignTokens.Colors.adaptiveNSColor(KotoGeneratedTokens.Mentions.onAccentFileBorder),
-                KotoDesignTokens.Colors.adaptiveNSColor(KotoGeneratedTokens.Mentions.onAccentFileText)
-            )
-        }
-    }
+
 }
 
 /// `NSTextAttachment` carrying an inline file/image/skill chip image with exact baseline centering

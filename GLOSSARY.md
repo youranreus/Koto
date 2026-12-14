@@ -57,3 +57,9 @@ _Avoid_: Tool Prompt, Permission Popup, Elicitation Dialog
 **Skill**:
 由特定 **Harness** 按其原生规则在用户级或 **Project** 级目录中发现的可复用能力说明包（含名称、描述与指令文档），在 **Coding Session** 中以规范化 `$skill-name` 语法显式唤起并由对应 **Harness** 适配执行。
 _Avoid_: Plugin, Preset, Prompt Template
+
+**Workspace Reference**:
+指向当前 **Coding Session** 工作区内文件或文件夹的行内引用。目标 **Machine** 可直接读取对应路径，引用本身不携带文件内容。
+
+**Attachment**:
+随消息提供的文件、图片或文本内容。目标 **Machine** 无需访问发送方的原始路径即可读取内容。

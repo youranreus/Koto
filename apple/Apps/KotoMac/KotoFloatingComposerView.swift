@@ -3,7 +3,6 @@ import KotoCore
 import KotoDesign
 import KotoProtocol
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Two-layer Liquid Glass ADE Composer card + borderless single-line `ContextStrip` below it.
 /// Shared verbatim between the centered Draft-First new session canvas and the active conversation canvas.
@@ -12,6 +11,7 @@ struct KotoFloatingComposerView: View {
     var showsContextStrip: Bool = true
     var autoFocusOnAppear: Bool = false
 
+    @State private var editor = ComposerEditorReference()
     @State private var editorHeight: CGFloat = 40
     @State private var isDropTargeted: Bool = false
     @State private var isModelPickerPresented: Bool = false
@@ -101,12 +101,14 @@ struct KotoFloatingComposerView: View {
                             Text(gate.placeholder)
                                 .font(.system(size: KotoInlineChipMetrics.composer.fontSize))
                                 .foregroundStyle(KotoDesignTokens.Colors.textQuaternary)
-                                .padding(.top, 3)
+                                .frame(height: KotoInlineChipMetrics.composer.lineHeight)
+                                .padding(.top, 2)
                                 .padding(.leading, 4)
                                 .allowsHitTesting(false)
                         }
 
                         KotoComposerTextView(
+                            editor: editor,
                             text: draftBinding,
                             measuredHeight: $editorHeight,
                             hasUncommittedInput: $hasUncommittedEditorInput,
@@ -154,7 +156,17 @@ struct KotoFloatingComposerView: View {
                                 }
                             },
                             onInterceptPaste: {
-                                model.handlePasteFromClipboard()
+                                let urls = NSPasteboard.general.readObjects(
+                                    forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]
+                                ) as? [URL] ?? []
+                                if !urls.isEmpty { return acceptFiles(urls) }
+                                if model.handlePasteFromClipboard() { return true }
+                                if let text = NSPasteboard.general.string(forType: .string),
+                                   text.contains("]("), let view = editor.view {
+                                    view.insertMarkdown(text, skills: availableSkillNames)
+                                    return true
+                                }
+                                return false
                             }
                         )
                         .frame(height: max(38, min(168, editorHeight)))
@@ -211,8 +223,10 @@ struct KotoFloatingComposerView: View {
                 }
             }
             .zIndex(pickerState.isPresented ? 100 : 0)
-            .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-                handleFileDrop(providers: providers)
+            .dropDestination(for: URL.self) { urls, _ in
+                acceptFiles(urls)
+            } isTargeted: { targeted in
+                isDropTargeted = targeted
             }
 
             // Borderless single-line ContextStrip directly beneath the Composer card
@@ -446,7 +460,7 @@ struct KotoFloatingComposerView: View {
     }
 
     private func requestImageThumbnail(for relativePath: String) {
-        guard let cwd = activeProjectCwd, !cwd.isEmpty else { return }
+        guard !relativePath.hasPrefix("/"), let cwd = activeProjectCwd, !cwd.isEmpty else { return }
         guard !requestedThumbnailPaths.contains(relativePath) else { return }
         requestedThumbnailPaths.insert(relativePath)
 
@@ -775,26 +789,41 @@ struct KotoFloatingComposerView: View {
         )
     }
 
-    private func handleFileDrop(providers: [NSItemProvider]) -> Bool {
-        var matched = false
-        for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-            matched = true
-            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                let url: URL?
-                if let data = item as? Data {
-                    url = URL(dataRepresentation: data, relativeTo: nil)
-                } else if let direct = item as? URL {
-                    url = direct
-                } else {
-                    url = nil
-                }
-                guard let fileURL = url, fileURL.isFileURL else { return }
-                Task { @MainActor in
-                    model.addAttachmentFiles(urls: [fileURL])
-                }
+    private func acceptFiles(_ urls: [URL]) -> Bool {
+        let files = urls.filter(\.isFileURL)
+        guard !files.isEmpty else { return false }
+        let local = activeMachineId.map { model.store.isLocalMachine($0) } ?? true
+        let root = activeProjectCwd.map { URL(fileURLWithPath: $0) }
+        var references: [String] = []
+        var attachments: [URL] = []
+        var skipped: [String] = []
+        for file in files {
+            var directory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: file.path, isDirectory: &directory) else {
+                skipped.append(file.lastPathComponent)
+                continue
+            }
+            if let reference = KotoInlineChipDocument.finderReference(
+                for: file, local: local, root: root, isDirectory: directory.boolValue
+            ) {
+                references.append(reference)
+            } else if directory.boolValue {
+                skipped.append(file.lastPathComponent)
+            } else {
+                attachments.append(file)
             }
         }
-        return matched
+        if !references.isEmpty, let view = editor.view {
+            view.window?.makeFirstResponder(view)
+            view.insertMarkdown(references.joined(separator: " ") + " ", skills: availableSkillNames)
+        }
+        if !attachments.isEmpty { model.addAttachmentFiles(urls: attachments) }
+        if !skipped.isEmpty {
+            let warning = "无法添加以下项目，请检查文件是否存在，文件夹仅支持当前本机工作区内的路径。\n" + skipped.joined(separator: "、")
+            model.inlineErrorMessage = [attachments.isEmpty ? nil : model.inlineErrorMessage, warning]
+                .compactMap { $0 }.joined(separator: "\n")
+        }
+        return true
     }
 
     private func canAddMoreAttachments(gate: KotoComposerGateState) -> Bool {
@@ -1741,7 +1770,13 @@ private struct KotoComposerTextReplacement: Equatable {
     let plainCaretUTF16Offset: Int
 }
 
+@MainActor
+private final class ComposerEditorReference {
+    weak var view: KotoComposerNSTextView?
+}
+
 private struct KotoComposerTextView: NSViewRepresentable {
+    let editor: ComposerEditorReference
     @Binding var text: String
     @Binding var measuredHeight: CGFloat
     @Binding var hasUncommittedInput: Bool
@@ -1780,6 +1815,7 @@ private struct KotoComposerTextView: NSViewRepresentable {
 
         let initialFrame = NSRect(x: 0, y: 0, width: 420, height: 38)
         let textView = KotoComposerNSTextView(frame: initialFrame)
+        editor.view = textView
         textView.isRichText = true
         textView.importsGraphics = false
         textView.drawsBackground = false
@@ -2153,12 +2189,7 @@ private final class KotoComposerScrollView: NSScrollView {
 
 private final class KotoComposerNSTextView: NSTextView {
     static let composerFont = NSFont.systemFont(ofSize: KotoInlineChipMetrics.composer.fontSize, weight: .regular)
-    static let composerParagraphStyle: NSParagraphStyle = KotoInlineChipDocument.paragraphStyle(for: .composer)
-    static let composerTypingAttributes: [NSAttributedString.Key: Any] = [
-        .font: composerFont,
-        .foregroundColor: NSColor.labelColor,
-        .paragraphStyle: composerParagraphStyle,
-    ]
+    static let composerTypingAttributes = KotoInlineChipDocument.textAttributes(metrics: .composer)
 
     var canSubmit: Bool = false
     var shouldAutoFocus: Bool = false
@@ -2357,7 +2388,7 @@ private final class KotoComposerNSTextView: NSTextView {
             case 53: // Escape
                 onPickerDismiss?()
                 return
-            case 48, 36, 76 where hasNoModifiers: // Tab, Return, Keypad Enter
+            case 48 where hasNoModifiers, 36 where hasNoModifiers, 76 where hasNoModifiers: // Tab, Return, Keypad Enter
                 if onPickerAccept?() == true {
                     return
                 }
@@ -2389,6 +2420,16 @@ private final class KotoComposerNSTextView: NSTextView {
         case .ignore:
             super.keyDown(with: event)
         }
+    }
+
+    func insertMarkdown(_ text: String, skills: Set<String>) {
+        let projected = KotoInlineChipDocument.attributedString(
+            from: text, availableSkillNames: skills, appearance: effectiveAppearance,
+            thumbnailLookup: thumbnailLookup, onMissingThumbnail: onRequestImageThumbnail
+        )
+        justPasted = true
+        insertText(projected, replacementRange: selectedRange())
+        typingAttributes = Self.composerTypingAttributes
     }
 
     override func paste(_ sender: Any?) {

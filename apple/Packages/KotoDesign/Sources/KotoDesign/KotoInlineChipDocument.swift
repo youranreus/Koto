@@ -6,6 +6,27 @@ import AppKit
 /// and live chip refresh helpers for macOS inline mention & skill chips (`NSTextAttachment`).
 @MainActor
 public enum KotoInlineChipDocument {
+    /// Finder files on this Mac stay references even before a workspace is selected.
+    public static func finderReference(for url: URL, local: Bool, root: URL?, isDirectory: Bool) -> String? {
+        guard local, url.isFileURL else { return nil }
+        if let root, let reference = workspaceReference(for: url, root: root, isDirectory: isDirectory) {
+            return reference
+        }
+        guard !isDirectory else { return nil }
+        return "[\(url.lastPathComponent)](\(url.path))"
+    }
+
+    /// A trailing slash preserves directory identity in Markdown.
+    public static func workspaceReference(for url: URL, root: URL?, isDirectory: Bool) -> String? {
+        guard let root, url.isFileURL else { return nil }
+        let base = root.standardizedFileURL.resolvingSymlinksInPath().pathComponents
+        let path = url.standardizedFileURL.resolvingSymlinksInPath().pathComponents
+        guard path.starts(with: base) else { return nil }
+        let relative = path.dropFirst(base.count).joined(separator: "/")
+        let destination = relative.isEmpty ? "." : relative
+        return "[\(path.last ?? url.lastPathComponent)](\(destination)\(isDirectory ? "/" : ""))"
+    }
+
     /// Fixed-height paragraph style matching `KotoInlineChipMetrics` so mixed plain text and chips
     /// have strictly identical line height and zero vertical jitter.
     public static func paragraphStyle(for metrics: KotoInlineChipMetrics) -> NSParagraphStyle {
@@ -24,6 +45,8 @@ public enum KotoInlineChipDocument {
         let resolvedFont = font ?? NSFont.systemFont(ofSize: metrics.fontSize, weight: .regular)
         return [
             .font: resolvedFont,
+            .baselineOffset: metrics == .composer
+                ? (metrics.lineHeight - ceil(resolvedFont.ascender - resolvedFont.descender + resolvedFont.leading)) / 2 : 0,
             .foregroundColor: textColor,
             .paragraphStyle: paragraphStyle(for: metrics),
         ]

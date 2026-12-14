@@ -325,7 +325,7 @@ public struct KotoBubbleDocumentStyle: StructuredText.Style {
 
 /// Streaming Markdown view backed by `Textual` (`StructuredText`) calibrated to Grok Build ADE 15/24pt scale
 /// (or content-hugging 15/22pt bubble mode when `hugging: true`).
-public struct KotoStreamingMarkdownView: View {
+public struct KotoStreamingMarkdownView: View, Equatable {
     private let markdown: String
     private let isStreaming: Bool
     private let hugging: Bool
@@ -395,6 +395,12 @@ public struct KotoStreamingPulseIndicator: View {
     public init() {}
 
     public var body: some View {
+        #if os(macOS)
+        Text("生成中…")
+            .font(KotoDesignTokens.Typography.transcriptBody)
+            .foregroundStyle(KotoDesignTokens.Colors.textPrimary.opacity(0.6))
+            .modifier(KotoADEShimmerModifier(isActive: true))
+        #else
         HStack(spacing: 5) {
             Circle()
                 .fill(KotoDesignTokens.accentColor)
@@ -411,5 +417,6 @@ public struct KotoStreamingPulseIndicator: View {
                 isPulsing = true
             }
         }
+        #endif
     }
 }

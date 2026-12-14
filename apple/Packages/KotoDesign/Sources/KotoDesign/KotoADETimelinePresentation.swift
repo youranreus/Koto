@@ -734,7 +734,7 @@ public enum KotoADETimelineBuilder: Sendable {
                 let category = KotoADEToolCategory.classify(tc)
                 if category.breaksStepGroup {
                     if !liveSteps.isEmpty {
-                        workItems.append(makeWorkItem(from: liveSteps, idPrefix: "stream-\(activeStream.turnId)", isStreaming: activeStream.isRunning))
+                        workItems.append(makeWorkItem(from: liveSteps, idPrefix: liveSteps[0].id, isStreaming: activeStream.isRunning))
                         liveSteps.removeAll(keepingCapacity: true)
                     }
                     workItems.append(.standaloneTool(id: "stream-tool-\(tc.toolCallId)", summary: tc))
@@ -743,7 +743,7 @@ public enum KotoADETimelineBuilder: Sendable {
                 }
             }
             if !liveSteps.isEmpty {
-                workItems.append(makeWorkItem(from: liveSteps, idPrefix: "stream-\(activeStream.turnId)", isStreaming: activeStream.isRunning))
+                workItems.append(makeWorkItem(from: liveSteps, idPrefix: liveSteps[0].id, isStreaming: activeStream.isRunning))
             }
         }
 

@@ -15,11 +15,16 @@ struct KotoSessionCanvasView: View {
     @Namespace private var composerNamespace
     @State private var canvasSize: CGSize = .zero
     @State private var bottomInsetHeight: CGFloat = 156
-    @State private var scrollFollowState = KotoStreamScrollFollowState()
-    @State private var isUserScrollDragging = false
+    @State private var scroll = CanvasScrollState()
     @State private var scrollToBottomRequestToken = 0
-    @State private var observedRunningTurnIds: Set<String> = []
-    @State private var freshlyCompletedTurnIds: Set<String> = []
+
+    // Keep per-frame geometry out of SwiftUI observation. Rebuilding the timeline
+    // for every wheel event also re-parses every turn's timestamps.
+    @Observable fileprivate final class CanvasScrollState {
+        @ObservationIgnored var follow = KotoStreamScrollFollowState(pinThreshold: 1, buttonRevealThreshold: 1)
+        @ObservationIgnored var interacting = false
+        var showButton = false
+    }
 
     private var infoPanelMode: KotoProjectInfoPresentationMode {
         KotoProjectInfoLayoutPolicy.presentationMode(
@@ -55,7 +60,7 @@ struct KotoSessionCanvasView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             // Bottom smooth gradient fade + floating composer dock & notices
-            let showsScrollToBottom = model.selectedSession != nil && scrollFollowState.showsScrollToBottomButton
+            let showsScrollToBottom = model.selectedSession != nil && scroll.showButton
 
             VStack(spacing: KotoDesignTokens.Spacing.sm) {
                 if let notice = model.store.lastNotice {
@@ -197,7 +202,7 @@ struct KotoSessionCanvasView: View {
         .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.settledUndoToast)
         .animation(KotoMotion.drawer(reduceMotion: reduceMotion), value: model.isProjectInfoPopoverOpen)
         .animation(KotoMotion.drawer(reduceMotion: reduceMotion), value: currentInfoMode)
-        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: scrollFollowState.showsScrollToBottomButton)
+        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: scroll.showButton)
         .onChange(of: model.store.connectionState.isConnected) { wasConnected, isConnected in
             if !wasConnected && isConnected {
                 model.clearAttachmentLoadFailures()
@@ -726,7 +731,8 @@ struct KotoSessionCanvasView: View {
 
     private var scrollToBottomFloatingButton: some View {
         Button {
-            scrollFollowState.userDidTapScrollToBottom()
+            scroll.follow.userDidTapScrollToBottom()
+            scroll.showButton = false
             scrollToBottomRequestToken += 1
         } label: {
             KotoIcon(.arrowDown, size: KotoDesignTokens.Icon.Size.sm, color: KotoDesignTokens.Colors.textPrimary)
@@ -741,7 +747,6 @@ struct KotoSessionCanvasView: View {
 
     private func sessionStream(for session: KotoCodingSession) -> some View {
         let timeline = model.timelinePresentation
-        let scrollSignature = TimelineScrollContentSignature(timeline: timeline)
         let latestPendingUserEntryId = Self.latestPendingUserEntryId(in: timeline.entries)
 
         return ScrollViewReader { proxy in
@@ -750,9 +755,8 @@ struct KotoSessionCanvasView: View {
                     if timeline.adeSegments.isEmpty {
                         emptySessionHint(for: session)
                     } else {
-                        ForEach(timeline.adeSegments) { segment in
+                        ForEach(timeline.adeSegments, id: \.canvasID) { segment in
                             adeSegmentView(segment)
-                                .id(segment.id)
                         }
                     }
 
@@ -782,7 +786,7 @@ struct KotoSessionCanvasView: View {
                 .frame(maxWidth: .infinity)
             }
             .onScrollPhaseChange { _, newPhase in
-                isUserScrollDragging = (newPhase == .interacting || newPhase == .tracking)
+                scroll.interacting = (newPhase == .interacting || newPhase == .tracking || newPhase == .decelerating)
             }
             .onScrollGeometryChange(for: KotoScrollGeometrySnapshot.self) { geo in
                 KotoScrollGeometrySnapshot(
@@ -793,65 +797,51 @@ struct KotoSessionCanvasView: View {
                     bottomInset: geo.contentInsets.bottom
                 )
             } action: { oldSnapshot, snapshot in
-                scrollFollowState.handleGeometryChange(
+                scroll.follow.handleGeometryChange(
                     snapshot,
-                    isUserDragging: isUserScrollDragging
+                    isUserDragging: scroll.interacting
                 )
-                if scrollFollowState.isPinnedToBottom
-                    && !isUserScrollDragging
+                if scroll.showButton != scroll.follow.showsScrollToBottomButton {
+                    scroll.showButton = scroll.follow.showsScrollToBottomButton
+                }
+                if scroll.follow.isPinnedToBottom
+                    && !scroll.interacting
                     && snapshot.contentHeight > oldSnapshot.contentHeight + 1
                     && snapshot.distanceFromBottom > 1 {
-                    proxy.scrollTo("session-bottom", anchor: .bottom)
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                        proxy.scrollTo("session-bottom", anchor: .bottom)
+                    }
                 }
             }
             .onAppear {
                 resetScrollForSessionSwitch(proxy: proxy)
             }
             .onChange(of: session.sessionId) { _, _ in
-                observedRunningTurnIds.removeAll()
-                freshlyCompletedTurnIds.removeAll()
                 resetScrollForSessionSwitch(proxy: proxy)
-            }
-            .onChange(of: timeline.activeStream?.turnId, initial: true) { _, runningTurnId in
-                if let runningTurnId {
-                    observedRunningTurnIds.insert(runningTurnId)
-                }
-            }
-            .onChange(of: timeline.adeSegments) { _, segments in
-                for segment in segments {
-                    if case .assistantTurn(let turn) = segment,
-                       !turn.isRunning,
-                       let turnId = turn.turnId,
-                       observedRunningTurnIds.contains(turnId) {
-                        freshlyCompletedTurnIds.insert(turnId)
-                    }
-                }
             }
             .onChange(of: latestPendingUserEntryId) { _, newPendingId in
                 guard newPendingId != nil else { return }
-                scrollFollowState.userDidSendMessage()
-                withAnimation(.easeOut(duration: 0.2)) {
+                scroll.follow.userDidSendMessage()
+                scroll.showButton = false
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
                     proxy.scrollTo("session-bottom", anchor: .bottom)
                 }
             }
             .onChange(of: scrollToBottomRequestToken) { _, _ in
-                withAnimation(.easeOut(duration: 0.22)) {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
                     proxy.scrollTo("session-bottom", anchor: .bottom)
                 }
-            }
-            .onChange(of: scrollSignature) { _, _ in
-                guard scrollFollowState.isPinnedToBottom else { return }
-                proxy.scrollTo("session-bottom", anchor: .bottom)
             }
         }
     }
 
     private func resetScrollForSessionSwitch(proxy: ScrollViewProxy) {
-        scrollFollowState.resetForSessionSwitch()
+        scroll.follow.resetForSessionSwitch()
+        scroll.showButton = false
         proxy.scrollTo("session-bottom", anchor: .bottom)
         Task { @MainActor in
             await Task.yield()
-            if scrollFollowState.isPinnedToBottom {
+            if scroll.follow.isPinnedToBottom {
                 proxy.scrollTo("session-bottom", anchor: .bottom)
             }
         }
@@ -892,11 +882,7 @@ struct KotoSessionCanvasView: View {
             }
 
         case .assistantTurn(let turn):
-            let unfoldInitially = turn.turnId.map { freshlyCompletedTurnIds.contains($0) } ?? false
-            KotoADEAssistantTurnView(
-                turn: turn,
-                unfoldWorkGroupInitially: unfoldInitially
-            )
+            KotoADEAssistantTurnView(turn: turn)
 
         case .turnStatus(let entry):
             if case .turnStatus(let status, let stopReason, let errorMessage) = entry.kind {
@@ -1234,29 +1220,12 @@ struct KotoTopRightControlButton: View {
     }
 }
 
-private struct TimelineScrollContentSignature: Equatable {
-    struct ToolCallKey: Equatable {
-        let id: String
-        let status: KotoToolCallStatus
-        let title: String
-    }
-
-    let entriesCount: Int
-    let activeTurnId: String?
-    let activeMarkdownCount: Int
-    let activeThinkingCount: Int
-    let activeToolCalls: [ToolCallKey]
-    let pendingRuntimeRequestIds: [String]
-
-    init(timeline: KotoTimelinePresentation) {
-        self.entriesCount = timeline.entries.count
-        self.activeTurnId = timeline.activeStream?.turnId
-        self.activeMarkdownCount = timeline.activeStream?.markdown.count ?? 0
-        self.activeThinkingCount = timeline.activeStream?.thinking.count ?? 0
-        self.activeToolCalls = timeline.activeStream?.toolCalls.map {
-            ToolCallKey(id: $0.toolCallId, status: $0.status, title: $0.title)
-        } ?? []
-        self.pendingRuntimeRequestIds = timeline.pendingRuntimeRequests.map(\.requestId)
+private extension KotoADETimelineSegment {
+    var canvasID: String {
+        if case .assistantTurn(let turn) = self, let turnID = turn.turnId {
+            return "turn-\(turnID)"
+        }
+        return id
     }
 }
 
@@ -1275,7 +1244,6 @@ private struct KotoUserMessageRowView<AttachmentsContent: View>: View {
 
     @State private var isHovered = false
     @State private var isCopyFeedbackActive = false
-    @State private var thumbnailRevision = 0
 
     private var hasCopyableText: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -1305,24 +1273,6 @@ private struct KotoUserMessageRowView<AttachmentsContent: View>: View {
         }
     }
 
-    private var imagePaths: [String] {
-        var seen: Set<String> = []
-        var paths: [String] = []
-        for segment in parsedSegments {
-            if case .file(_, let relativePath, let isImage) = segment,
-               isImage,
-               seen.insert(relativePath).inserted
-            {
-                paths.append(relativePath)
-            }
-        }
-        return paths
-    }
-
-    private var thumbnailTaskKey: String {
-        "\(machineId ?? "__local__")|\(projectCwd ?? "")|\(imagePaths.joined(separator: ","))"
-    }
-
     var body: some View {
         HStack {
             Spacer(minLength: 64)
@@ -1337,19 +1287,7 @@ private struct KotoUserMessageRowView<AttachmentsContent: View>: View {
                             style: .onAccentBubble,
                             metrics: .userMessage,
                             textColor: KotoDesignTokens.Colors.adaptiveNSColor(KotoGeneratedTokens.Text.onPrimary),
-                            maxWidth: 536,
-                            thumbnailRevision: thumbnailRevision,
-                            thumbnailLookup: { relativePath in
-                                guard let cwd = projectCwd, !cwd.isEmpty,
-                                      let data = store.cachedProjectImageThumbnail(
-                                          machineId: machineId,
-                                          cwd: cwd,
-                                          relativePath: relativePath
-                                      ) else {
-                                    return nil
-                                }
-                                return NSImage(data: data)
-                            }
+                            maxWidth: 536
                         )
                         .kotoUserBubble(accented: true)
                         .frame(maxWidth: 560, alignment: .trailing)
@@ -1434,31 +1372,7 @@ private struct KotoUserMessageRowView<AttachmentsContent: View>: View {
                 isHovered = hovering
             }
         }
-        .task(id: thumbnailTaskKey) {
-            guard let cwd = projectCwd, !cwd.isEmpty, !imagePaths.isEmpty else { return }
-            var loadedAny = false
-            for path in imagePaths {
-                guard !Task.isCancelled else { return }
-                if store.cachedProjectImageThumbnail(
-                    machineId: machineId,
-                    cwd: cwd,
-                    relativePath: path
-                ) != nil {
-                    continue
-                }
-                if await store.loadProjectImageThumbnail(
-                    machineId: machineId,
-                    cwd: cwd,
-                    relativePath: path,
-                    maxDimension: 64
-                ) != nil {
-                    loadedAny = true
-                }
-            }
-            if loadedAny && !Task.isCancelled {
-                thumbnailRevision += 1
-            }
-        }
+
     }
 }
 

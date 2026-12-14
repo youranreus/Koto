@@ -693,6 +693,11 @@ public struct KotoADEAssistantTurnView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: KotoDesignTokens.ADE.rowGap) {
+            #if os(macOS)
+            if turn.hasWorkContent {
+                KotoMacTurnWorkView(turn: turn)
+            }
+            #else
             if let workGroup = turn.workGroup {
                 KotoADEWorkGroupView(
                     workGroup: workGroup,
@@ -706,6 +711,7 @@ public struct KotoADEAssistantTurnView: View {
                 }
             }
 
+            #endif
             if !turn.markdownSegments.isEmpty {
                 VStack(alignment: .leading, spacing: KotoDesignTokens.ADE.paragraphGap) {
                     ForEach(Array(turn.markdownSegments.enumerated()), id: \.offset) { idx, segment in
@@ -713,6 +719,7 @@ public struct KotoADEAssistantTurnView: View {
                             markdown: segment,
                             isStreaming: turn.isRunning && idx == turn.markdownSegments.count - 1
                         )
+                        .equatable()
                     }
                 }
             } else if turn.isRunning && !turn.hasWorkContent {
@@ -735,3 +742,50 @@ public struct KotoADEAssistantTurnView: View {
         }
     }
 }
+
+#if os(macOS)
+/// A single disclosure survives the transition from live steps to persisted work.
+private struct KotoMacTurnWorkView: View {
+    let turn: KotoADEAssistantTurn
+    @State private var expanded = false
+    @State private var hovered = false
+
+    var body: some View {
+        let items = turn.workGroup?.items ?? turn.unwrappedWorkItems
+        let steps = items.flatMap { item -> [KotoADEStepItem] in
+            switch item {
+            case .stepGroup(_, let steps, _): return steps
+            case .singleStep(let step): return [step]
+            case .standaloneTool(_, let summary):
+                return [.toolCall(id: summary.toolCallId, summary: summary)]
+            case .intermediateMarkdown: return []
+            }
+        }
+        let summary = KotoADEStepGroupAggregator.summarize(steps: steps, isStreaming: turn.isRunning)
+        VStack(alignment: .leading, spacing: KotoDesignTokens.ADE.stepRowGap) {
+            Button { expanded.toggle() } label: {
+                HStack(spacing: 4) {
+                    Text(steps.isEmpty ? (turn.isRunning ? "处理中" : "已工作") : summary.combinedText)
+                        .font(KotoDesignTokens.Typography.transcriptBody)
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                        .lineLimit(1)
+                    KotoADEChevronView(isExpanded: expanded, isHovered: hovered)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovered = $0 }
+            .kotoPointerCursor()
+            if expanded {
+                ForEach(items) { item in
+                    if case .stepGroup(_, let group, _) = item {
+                        ForEach(group) { step in KotoADEStepRowView(step: step) }
+                    } else {
+                        KotoADEWorkItemView(item: item)
+                    }
+                }
+            }
+        }
+    }
+}
+#endif

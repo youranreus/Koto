@@ -4,6 +4,7 @@ import SwiftUI
 public struct KotoComposerPickerState: Equatable, Sendable {
     public var trigger: KotoComposerActiveTrigger?
     public var items: [KotoComposerPickerItem]
+    public private(set) var keyboardNavigation = 0
     public var selectedIndex: Int
     public var isLoading: Bool
 
@@ -71,6 +72,7 @@ public struct KotoComposerPickerState: Equatable, Sendable {
             selectedIndex = 0
             return
         }
+        keyboardNavigation &+= 1
         selectedIndex = selectedIndex <= 0 ? items.count - 1 : selectedIndex - 1
     }
 
@@ -79,6 +81,7 @@ public struct KotoComposerPickerState: Equatable, Sendable {
             selectedIndex = 0
             return
         }
+        keyboardNavigation &+= 1
         selectedIndex = selectedIndex >= items.count - 1 ? 0 : selectedIndex + 1
     }
 
@@ -149,11 +152,8 @@ public struct KotoComposerPickerPopover: View {
                         }
                     }
                     .frame(height: listHeight)
-                    .onChange(of: state.selectedItem?.id) { _, activeId in
-                        guard let activeId else { return }
-                        withAnimation(.easeOut(duration: 0.1)) {
-                            proxy.scrollTo(activeId, anchor: .center)
-                        }
+                    .onChange(of: state.keyboardNavigation) { _, _ in
+                        if let id = state.selectedItem?.id { proxy.scrollTo(id) }
                     }
                 }
             }
