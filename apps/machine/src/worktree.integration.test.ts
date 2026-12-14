@@ -7,6 +7,7 @@ import {
   type HarnessId,
   machineDirectorySnapshotSchema,
   projectBranchesListResultSchema,
+  projectFileReadResultSchema,
   projectRegisterResultSchema,
   sessionCreateResultSchema,
   worktreeCreateResultSchema,
@@ -284,6 +285,38 @@ describe("MachineDaemon Worktree RPC & CodingSession isolation integration", () 
         ),
       );
       expect(createdWt2.worktree.branch).toBe("release/v1");
+
+      // Same relative file in two managed worktrees must resolve through each Coding Session.
+      const createdSess3 = sessionCreateResultSchema.parse(
+        await client.mux.request(
+          "session.create",
+          { projectId, harnessId: "codex", worktreeId: createdWt2.worktree.worktreeId },
+          { clientActionId: "sess-wt-3" },
+        ),
+      );
+      const readSessionFile = async (sessionId: string) =>
+        projectFileReadResultSchema.parse(
+          await client.mux.request("project.file.read", {
+            projectId,
+            sessionId,
+            path: "README.md",
+            startLine: 2,
+            endLine: 2,
+          }),
+        );
+      writeFileSync(join(expectedWorktreePath, "README.md"), "heading\nfirst worktree\n");
+      writeFileSync(join(createdWt2.worktree.path, "README.md"), "heading\nsecond worktree\n");
+      expect((await readSessionFile(createdSess1.session.sessionId)).content).toBe(
+        "first worktree",
+      );
+      expect((await readSessionFile(createdSess3.session.sessionId)).content).toBe(
+        "second worktree",
+      );
+      expect((await readSessionFile(createdSess1.session.sessionId)).startLine).toBe(2);
+      writeFileSync(
+        join(createdWt2.worktree.path, "README.md"),
+        readFileSync(join(repoDir, "README.md")),
+      );
 
       // 7. Dirty the first worktree and verify worktree.remove rejects without force
       writeFileSync(join(expectedWorktreePath, "uncommitted.ts"), "export const x = 1;\n", "utf8");

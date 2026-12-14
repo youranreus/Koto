@@ -29,6 +29,7 @@ public final class KotoStore {
     public internal(set) var diffSummariesBySessionId: [String: KotoSessionDiffSummaryResult] = [:]
     public internal(set) var remoteIndexedDiffSummariesBySessionId: [String: KotoHubSessionDiffSummaryRecord] = [:]
     public internal(set) var pendingRuntimeRequestsById: [String: KotoRuntimeRequest] = [:]
+    public internal(set) var sessionFilePanes: [String: KotoSessionFilePane] = [:]
     public internal(set) var composerDrafts: [String: String] = [:]
     public internal(set) var lastNotice: TransientNotice?
     public internal(set) var machineMetrics: KotoMachineMetricsSnapshot?
@@ -3137,6 +3138,7 @@ public final class KotoStore {
         sessionDetailsById.removeValue(forKey: sessionId)
         diffSummariesBySessionId.removeValue(forKey: sessionId)
         composerDrafts.removeValue(forKey: sessionId)
+        sessionFilePanes.removeValue(forKey: sessionId)
         rebuildPendingRuntimeRequestsIndex()
         try? cache?.deleteSession(sessionId: sessionId)
     }

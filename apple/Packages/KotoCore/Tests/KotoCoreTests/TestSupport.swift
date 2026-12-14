@@ -97,7 +97,8 @@ enum TestFixtures {
         title: String = "Implement KotoCore",
         status: KotoCodingSessionStatus = .idle,
         sessionSeq: Int = 0,
-        lastActivityAt: String = "2026-12-10T10:02:00Z"
+        lastActivityAt: String = "2026-12-10T10:02:00Z",
+        cwd: String = "/Users/dev/Koto"
     ) -> KotoCodingSession {
         KotoCodingSession(
             sessionId: sessionId,
@@ -106,7 +107,7 @@ enum TestFixtures {
             harnessId: .antigravity,
             harnessSessionId: "agy-1",
             title: title,
-            cwd: "/Users/dev/Koto",
+            cwd: cwd,
             status: status,
             runtimeMode: .approvalRequired,
             interactionMode: .default,

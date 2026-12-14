@@ -18,6 +18,32 @@ struct ComposerMentionsStoreTests {
         var remoteFilesResponse: [KotoProjectFileSearchEntry] = []
         var remoteThumbnailBase64: String = ""
 
+        private var fileText: [String: String] = [:]
+        private var pendingFileResponse: (() -> Void)?
+
+        func setFileText(_ text: String, sessionID: String) {
+            lock.withLock { fileText[sessionID] = text }
+        }
+
+        func getFileText(sessionID: String) -> String {
+            lock.withLock { fileText[sessionID] ?? "unexpected session" }
+        }
+
+        func deferFileResponse(_ respond: @escaping () -> Void) {
+            lock.withLock { pendingFileResponse = respond }
+        }
+
+        var hasPendingFileResponse: Bool { lock.withLock { pendingFileResponse != nil } }
+
+        func releaseFileResponse() {
+            let response = lock.withLock {
+                let response = pendingFileResponse
+                pendingFileResponse = nil
+                return response
+            }
+            response?()
+        }
+
         func recordLocal(_ req: KotoReqFrame) {
             lock.withLock { localRequests.append(req) }
         }
@@ -103,6 +129,22 @@ struct ComposerMentionsStoreTests {
         }
     }
 
+    nonisolated private static func replyToFileRead(_ req: KotoReqFrame, params: KotoProjectFileReadParams, machineID: String, on connection: MockLoopbackConnection, recorded: RecordedRPCs) {
+        let content = recorded.getFileText(sessionID: params.sessionId ?? "")
+        let line = params.startLine ?? 1
+        let result = KotoProjectFileReadResult(
+            projectId: params.projectId, machineId: machineID, path: params.path,
+            startLine: line, endLine: line, totalLines: line, content: content,
+            truncated: false, byteLength: content.utf8.count
+        )
+        let response = KotoResFrame(id: req.id, ok: true, result: try? KotoJSONCodec.encodeToValue(result))
+        if params.path == "slow.swift" {
+            recorded.deferFileResponse { connection.pushServerFrame(.res(response)) }
+        } else {
+            connection.pushServerFrame(.res(response))
+        }
+    }
+
     private func makeDualStore(
         recorded: RecordedRPCs
     ) async throws -> (store: KotoStore, cleanup: () async -> Void) {
@@ -160,7 +202,10 @@ struct ComposerMentionsStoreTests {
                         )))
                         return
                     }
-                    if req.method == "harness.skills.list",
+                    if req.method == "project.file.read",
+                       let params = try? KotoJSONCodec.decode(KotoProjectFileReadParams.self, from: req.params ?? [:]) {
+                        Self.replyToFileRead(req, params: params, machineID: "machine-local", on: conn, recorded: recorded)
+                    } else if req.method == "harness.skills.list",
                        let params = try? KotoJSONCodec.decode(KotoHarnessSkillsListParams.self, from: req.params ?? [:]) {
                         let result = KotoHarnessSkillsListResult(
                             harnessId: params.harnessId,
@@ -269,7 +314,10 @@ struct ComposerMentionsStoreTests {
                             )))
                             return
                         }
-                        if proxyParams.method == "harness.skills.list",
+                        if proxyParams.method == "project.file.read",
+                           let params = try? KotoJSONCodec.decode(KotoProjectFileReadParams.self, from: proxyParams.params ?? [:]) {
+                            Self.replyToFileRead(req, params: params, machineID: proxyParams.machineId, on: conn, recorded: recorded)
+                        } else if proxyParams.method == "harness.skills.list",
                            let params = try? KotoJSONCodec.decode(KotoHarnessSkillsListParams.self, from: proxyParams.params ?? [:]) {
                             let result = KotoHarnessSkillsListResult(
                                 harnessId: params.harnessId,
@@ -349,6 +397,82 @@ struct ComposerMentionsStoreTests {
             await store.stop()
             await dualRouter.stop()
         })
+    }
+
+    @Test func fileSnapshotsAndDraftsStayWithTheirSessions() async throws {
+        let recorded = RecordedRPCs()
+        let (store, cleanup) = try await makeDualStore(recorded: recorded)
+        defer { Task { await cleanup() } }
+        let a = TestFixtures.makeSession(sessionId: "worktree-a", cwd: "/worktrees/a")
+        let b = TestFixtures.makeSession(sessionId: "worktree-b", cwd: "/worktrees/b")
+        store.sessionsById[a.sessionId] = a
+        store.sessionsById[b.sessionId] = b
+        recorded.setFileText("original A ` ```", sessionID: a.sessionId)
+        recorded.setFileText("contents of B", sessionID: b.sessionId)
+        let url = try #require(URL(string: "Sources/shared.swift#L8"))
+        let aLocation = try #require(KotoSessionFileLocation(url: url, cwd: a.cwd))
+        let bLocation = try #require(KotoSessionFileLocation(url: url, cwd: b.cwd))
+
+        await store.openSessionFile(aLocation, sessionID: a.sessionId)
+        store.selectSessionFileLine(8, extending: false, sessionID: a.sessionId)
+        #expect(store.quoteSessionFileSelection(sessionID: a.sessionId))
+        let draft = store.composerDraft(for: a.sessionId)
+        #expect(draft.contains("Sources/shared.swift#L8"))
+        #expect(draft.contains("\n````\noriginal A ` ```\n````\n"))
+        recorded.setFileText("changed A", sessionID: a.sessionId)
+
+        #expect(store.sessionFilePanes[b.sessionId] == nil)
+        await store.openSessionFile(bLocation, sessionID: b.sessionId)
+        #expect(store.sessionFilePanes[b.sessionId]?.selectedTab?.lines == ["contents of B"])
+        #expect(store.composerDraft(for: b.sessionId).isEmpty)
+        #expect(store.sessionFilePanes[a.sessionId]?.selectedTab?.targetLines == 8...8)
+        #expect(store.sessionFilePanes[a.sessionId]?.selectedTab?.lines == ["original A ` ```"])
+        #expect(store.composerDraft(for: a.sessionId) == draft)
+
+        await store.openSessionFile(aLocation, sessionID: a.sessionId)
+        #expect(store.sessionFilePanes[a.sessionId]?.tabs.count == 1)
+        #expect(store.composerDraft(for: a.sessionId) == draft)
+    }
+
+    @Test func fileReadsRouteToTheSessionMachineAndNeverFallBackWhenOffline() async throws {
+        let recorded = RecordedRPCs()
+        let (store, cleanup) = try await makeDualStore(recorded: recorded)
+        defer { Task { await cleanup() } }
+        let remote = TestFixtures.makeSession(sessionId: "remote", machineId: "machine-remote")
+        store.sessionsById[remote.sessionId] = remote
+        recorded.setFileText("remote contents", sessionID: remote.sessionId)
+        let url = try #require(URL(string: "shared.swift"))
+        let location = try #require(KotoSessionFileLocation(url: url, cwd: remote.cwd))
+        await store.openSessionFile(location, sessionID: remote.sessionId)
+        #expect(store.sessionFilePanes[remote.sessionId]?.selectedTab?.lines == ["remote contents"])
+        #expect(recorded.remoteCount(method: "project.file.read") == 1)
+        #expect(recorded.localCount(method: "project.file.read") == 0)
+
+        store.machinesById[remote.machineId] = TestFixtures.makeMachineState(machineId: remote.machineId, status: .offline)
+        await store.openSessionFile(location, sessionID: remote.sessionId)
+        #expect(store.sessionFilePanes[remote.sessionId]?.failure == .offline)
+        #expect(recorded.remoteCount(method: "project.file.read") == 1)
+        #expect(recorded.localCount(method: "project.file.read") == 0)
+    }
+
+    @Test func olderFileReadDoesNotReplaceNewerSelection() async throws {
+        let recorded = RecordedRPCs()
+        let (store, cleanup) = try await makeDualStore(recorded: recorded)
+        defer { Task { await cleanup() } }
+        let session = TestFixtures.makeSession()
+        store.sessionsById[session.sessionId] = session
+        let slowURL = try #require(URL(string: "slow.swift"))
+        let fastURL = try #require(URL(string: "fast.swift"))
+        let slow = try #require(KotoSessionFileLocation(url: slowURL, cwd: session.cwd))
+        let fast = try #require(KotoSessionFileLocation(url: fastURL, cwd: session.cwd))
+        let older = Task { await store.openSessionFile(slow, sessionID: session.sessionId) }
+        let pending = await waitUntilMain { recorded.hasPendingFileResponse }
+        try #require(pending)
+        await store.openSessionFile(fast, sessionID: session.sessionId)
+        recorded.releaseFileResponse()
+        await older.value
+        #expect(store.sessionFilePanes[session.sessionId]?.selectedPath == "fast.swift")
+        #expect(store.sessionFilePanes[session.sessionId]?.tabs.map(\.path) == ["fast.swift"])
     }
 
     @Test func fetchHarnessSkillsRoutesLocalCachesRefreshesAndDegradesGracefully() async throws {

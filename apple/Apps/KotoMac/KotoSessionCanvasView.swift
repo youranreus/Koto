@@ -773,6 +773,15 @@ struct KotoSessionCanvasView: View {
                 .padding(.top, 64)
                 .frame(maxWidth: .infinity)
             }
+            .environment(\.openURL, OpenURLAction { url in
+                if let location = KotoSessionFileLocation(url: url, cwd: session.cwd) {
+                    guard model.selectedSession?.sessionId == session.sessionId else { return .discarded }
+                    model.isDiffSidebarOpen = false
+                    Task { await model.store.openSessionFile(location, sessionID: session.sessionId) }
+                    return .handled
+                }
+                return url.scheme == nil || url.isFileURL ? .discarded : .systemAction
+            })
             .onScrollPhaseChange { _, newPhase in
                 scroll.interacting = (newPhase == .interacting || newPhase == .tracking || newPhase == .decelerating)
             }

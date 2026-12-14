@@ -61,6 +61,12 @@ struct KotoMacWorkbenchView: View {
                             KotoMindDrawerView(model: model)
                                 .frame(width: 360)
                                 .transition(.move(edge: .trailing).combined(with: .opacity))
+                        } else if !model.isMindViewActive, !model.isDiffSidebarOpen,
+                                  let sessionID = model.selectedSession?.sessionId,
+                                  let pane = model.store.sessionFilePanes[sessionID], pane.isVisible {
+                            KotoSessionFilePaneView(store: model.store, sessionID: sessionID, pane: pane)
+                                .frame(minWidth: 340, idealWidth: 460, maxWidth: 600)
+                                .id(sessionID)
                         } else if !model.isMindViewActive && model.isDiffSidebarOpen && model.selectedSession != nil {
                             KotoDiffSidebarView(model: model)
                                 .frame(minWidth: 420, idealWidth: 520, maxWidth: 680)

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isKotoTransportError } from "@koto/transport";
@@ -133,6 +133,29 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
         if (isKotoTransportError(err)) {
           expect(err.kotoError.code).toBe("forbidden");
         }
+      }
+    } finally {
+      store.close();
+    }
+  });
+
+  it("distinguishes an unreadable file from a missing file", () => {
+    const baseDir = makeTempDir("koto-reader-permission-db-");
+    const projectDir = makeTempDir("koto-reader-permission-proj-");
+    const protectedPath = join(projectDir, "protected.txt");
+    writeFileSync(protectedPath, "private contents");
+    const store = new MachineStore({
+      dbPath: join(baseDir, "machine.db"),
+      machineId: "machine-read-permission",
+    });
+    try {
+      const { project } = store.registerProject({ rootPath: projectDir, name: "Permissions" });
+      const reader = new ProjectReadManager({ store, getEnv: () => process.env });
+      const read = (path: string) => reader.readProjectFile({ projectId: project.projectId, path });
+      expect(() => read("missing.txt")).toThrow(expect.objectContaining({ code: "not_found" }));
+      if (process.platform !== "win32" && process.getuid?.() !== 0) {
+        chmodSync(protectedPath, 0o000);
+        expect(() => read("protected.txt")).toThrow(expect.objectContaining({ code: "forbidden" }));
       }
     } finally {
       store.close();

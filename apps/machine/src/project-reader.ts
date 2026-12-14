@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { closeSync, existsSync, openSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
@@ -50,6 +50,23 @@ function truncateUtf8ToBytes(
     truncated: true,
     byteLength: Buffer.byteLength(sliced, "utf8"),
   };
+}
+
+function withSourceFileErrors<T>(operation: () => T): T {
+  try {
+    return operation();
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (code === "EACCES" || code === "EPERM") {
+      throw new KotoTransportError(
+        createKotoError("forbidden", "Permission denied reading source", false),
+      );
+    }
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      throw new KotoTransportError(createKotoError("not_found", "Source path not found", false));
+    }
+    throw error;
+  }
 }
 
 function isOutsideRoot(realRoot: string, targetPath: string): boolean {
@@ -171,19 +188,10 @@ export class ProjectReadManager {
       cwd = session.cwd;
     }
 
-    if (!existsSync(cwd)) {
-      throw new KotoTransportError(
-        createKotoError("not_found", `Target directory does not exist: ${cwd}`, false, {
-          projectId,
-          cwd,
-        }),
-      );
-    }
-
     return {
       projectId: project.projectId,
       machineId: project.machineId,
-      cwd: realpathSync(cwd),
+      cwd: withSourceFileErrors(() => realpathSync(cwd)),
     };
   }
 
@@ -217,17 +225,8 @@ export class ProjectReadManager {
       );
     }
 
-    if (!existsSync(candidatePath)) {
-      throw new KotoTransportError(
-        createKotoError("not_found", `File "${params.path}" does not exist in project`, false, {
-          projectId: target.projectId,
-          path: params.path,
-        }),
-      );
-    }
-
-    // Strict symlink escape check: resolve every symlink component and re-verify containment.
-    const realFilePath = realpathSync(candidatePath);
+    // Resolve every symlink component and re-verify containment.
+    const realFilePath = withSourceFileErrors(() => realpathSync(candidatePath));
     if (isOutsideRoot(target.cwd, realFilePath)) {
       throw new KotoTransportError(
         createKotoError(
@@ -239,7 +238,7 @@ export class ProjectReadManager {
       );
     }
 
-    const st = statSync(realFilePath);
+    const st = withSourceFileErrors(() => statSync(realFilePath));
     if (!st.isFile()) {
       throw new KotoTransportError(
         createKotoError("invalid_request", `Path "${params.path}" is not a regular file`, false, {
@@ -274,7 +273,7 @@ export class ProjectReadManager {
     let bytesRead = 0;
     let fd: number | null = null;
     try {
-      fd = openSync(realFilePath, "r");
+      fd = withSourceFileErrors(() => openSync(realFilePath, "r"));
       while (bytesRead < bytesToRead) {
         const n = readSync(fd, rawBuffer, bytesRead, bytesToRead - bytesRead, bytesRead);
         if (n <= 0) {

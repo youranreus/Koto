@@ -1,0 +1,213 @@
+import Foundation
+import KotoProtocol
+
+public struct KotoSessionFileLocation: Equatable, Sendable {
+    public let path: String
+    public let lines: ClosedRange<Int>?
+
+    public init?(url: URL, cwd: String) {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              components.host == nil || (url.isFileURL && components.host == ""),
+              components.query == nil else { return nil }
+
+        var path = components.path
+        var lines: ClosedRange<Int>?
+        // A basename link such as README.md:12 is parsed by Foundation as an opaque URL.
+        if let scheme = components.scheme, !url.isFileURL {
+            guard scheme.contains("."), Self.parseLines(path) != nil else { return nil }
+            path = scheme + ":" + path
+        }
+        if let fragment = components.fragment {
+            guard let range = Self.parseLines(fragment) else { return nil }
+            lines = range
+        } else if let colon = path.lastIndex(of: ":"), let range = Self.parseLines(String(path.suffix(from: path.index(after: colon)))) {
+            path = String(path[..<colon])
+            lines = range
+        }
+        if path.hasPrefix("/") {
+            let root = cwd.hasSuffix("/") ? cwd : cwd + "/"
+            guard cwd.hasPrefix("/"), path.hasPrefix(root) else { return nil }
+            path = String(path.dropFirst(root.count))
+        } else if url.isFileURL {
+            return nil
+        }
+        while path.hasPrefix("./") { path.removeFirst(2) }
+        guard !path.isEmpty, !path.hasPrefix("/"), !path.contains("\0") else { return nil }
+        self.path = path
+        self.lines = lines
+    }
+
+    private static func parseLines(_ text: String) -> ClosedRange<Int>? {
+        let fields = text.split(separator: "-", omittingEmptySubsequences: false)
+        func line(_ value: Substring) -> Int? {
+            let digits = value.hasPrefix("L") ? value.dropFirst() : value
+            guard digits.utf8.allSatisfy({ (48...57).contains($0) }),
+                  let number = Int(digits), (1...Int(Int32.max)).contains(number) else { return nil }
+            return number
+        }
+        guard (1...2).contains(fields.count), let first = fields.first.flatMap(line),
+              let last = fields.last.flatMap(line), first <= last else { return nil }
+        return first...last
+    }
+}
+
+public enum KotoSessionFileFailure: Equatable, Sendable {
+    case offline, forbidden, notFound, unsupported, failed
+
+    init(_ error: Error) {
+        guard let error = error as? KotoCoreError else { self = .failed; return }
+        switch error {
+        case .readOnlyDisconnected, .transportClosed: self = .offline
+        default:
+            switch error.kotoError?.code {
+            case .machineDisconnected: self = .offline
+            case .forbidden, .unauthorized: self = .forbidden
+            case .notFound: self = .notFound
+            case .invalidRequest: self = .unsupported
+            default: self = .failed
+            }
+        }
+    }
+}
+
+public struct KotoSessionFileTab: Identifiable, Equatable, Sendable {
+    public var id: String { path }
+    public var path: String { snapshot.path }
+    public let snapshot: KotoProjectFileReadResult
+    public internal(set) var targetLines: ClosedRange<Int>?
+    public internal(set) var selection: ClosedRange<Int>?
+    var selectionAnchor: Int?
+
+    public var lines: [String] {
+        guard snapshot.endLine >= snapshot.startLine else { return [] }
+        return snapshot.content.components(separatedBy: "\n")
+    }
+
+    // The existing bounded read may return a partial last line. Avoid quoting it as a full line.
+    public var canQuoteSelection: Bool {
+        guard let selection else { return false }
+        return selection.lowerBound >= snapshot.startLine
+            && selection.upperBound <= snapshot.endLine - (snapshot.truncated ? 1 : 0)
+    }
+}
+
+public struct KotoSessionFilePane: Equatable, Sendable {
+    public internal(set) var tabs: [KotoSessionFileTab] = []
+    public internal(set) var selectedPath: String?
+    public internal(set) var pendingLocation: KotoSessionFileLocation?
+    public internal(set) var failure: KotoSessionFileFailure?
+    public internal(set) var isVisible = false
+    var requestID: UUID?
+
+    public var selectedTab: KotoSessionFileTab? {
+        tabs.first { $0.path == selectedPath }
+    }
+}
+
+extension KotoStore {
+    public func openSessionFile(_ location: KotoSessionFileLocation, sessionID: String) async {
+        guard let session = sessionsById[sessionID] else { return }
+        let requestID = UUID()
+        sessionFilePanes[sessionID, default: .init()].requestID = requestID
+        sessionFilePanes[sessionID]?.pendingLocation = location
+        sessionFilePanes[sessionID]?.failure = nil
+        sessionFilePanes[sessionID]?.isVisible = true
+        defer {
+            if sessionFilePanes[sessionID]?.requestID == requestID {
+                sessionFilePanes[sessionID]?.pendingLocation = nil
+                sessionFilePanes[sessionID]?.requestID = nil
+            }
+        }
+
+        do {
+            let result: KotoProjectFileReadResult = try await sendRoutedMachineRequest(
+                targetMachineId: session.machineId,
+                method: "project.file.read",
+                params: KotoProjectFileReadParams(
+                    projectId: session.projectId, path: location.path, sessionId: sessionID,
+                    startLine: location.lines?.lowerBound
+                )
+            )
+            guard !Task.isCancelled, var pane = sessionFilePanes[sessionID], pane.requestID == requestID else { return }
+            guard result.machineId == session.machineId, result.projectId == session.projectId else {
+                pane.failure = .failed
+                sessionFilePanes[sessionID] = pane
+                return
+            }
+            let tab = KotoSessionFileTab(snapshot: result, targetLines: location.lines)
+            if let index = pane.tabs.firstIndex(where: { $0.path == tab.path }) {
+                pane.tabs[index] = tab
+            } else {
+                pane.tabs.append(tab)
+            }
+            pane.selectedPath = tab.path
+            sessionFilePanes[sessionID] = pane
+        } catch {
+            guard !Task.isCancelled, sessionFilePanes[sessionID]?.requestID == requestID else { return }
+            sessionFilePanes[sessionID]?.failure = KotoSessionFileFailure(error)
+        }
+    }
+
+    public func selectSessionFile(path: String, sessionID: String) {
+        guard var pane = sessionFilePanes[sessionID], pane.tabs.contains(where: { $0.path == path }) else { return }
+        pane.selectedPath = path
+        pane.requestID = nil
+        pane.pendingLocation = nil
+        pane.failure = nil
+        pane.isVisible = true
+        sessionFilePanes[sessionID] = pane
+    }
+
+    public func closeSessionFile(path: String, sessionID: String) {
+        guard var pane = sessionFilePanes[sessionID] else { return }
+        pane.tabs.removeAll { $0.path == path }
+        if pane.selectedPath == path { pane.selectedPath = pane.tabs.last?.path }
+        if pane.tabs.isEmpty, pane.pendingLocation == nil, pane.failure == nil {
+            sessionFilePanes.removeValue(forKey: sessionID)
+        } else {
+            sessionFilePanes[sessionID] = pane
+        }
+    }
+
+    public func hideSessionFiles(sessionID: String) {
+        sessionFilePanes[sessionID]?.isVisible = false
+        sessionFilePanes[sessionID]?.requestID = nil
+        sessionFilePanes[sessionID]?.pendingLocation = nil
+    }
+
+    public func selectSessionFileLine(_ line: Int, extending: Bool, sessionID: String) {
+        guard var pane = sessionFilePanes[sessionID],
+              let index = pane.tabs.firstIndex(where: { $0.path == pane.selectedPath }) else { return }
+        let snapshot = pane.tabs[index].snapshot
+        guard line >= snapshot.startLine, line <= snapshot.endLine else { return }
+        let anchor = extending ? pane.tabs[index].selectionAnchor ?? line : line
+        pane.tabs[index].selectionAnchor = anchor
+        pane.tabs[index].selection = min(anchor, line)...max(anchor, line)
+        sessionFilePanes[sessionID] = pane
+    }
+
+    @discardableResult
+    public func quoteSessionFileSelection(sessionID: String) -> Bool {
+        guard let pane = sessionFilePanes[sessionID], pane.isVisible,
+              pane.pendingLocation == nil, pane.failure == nil,
+              let tab = pane.selectedTab, tab.canQuoteSelection, let lines = tab.selection else { return false }
+        let start = lines.lowerBound - tab.snapshot.startLine
+        let end = lines.upperBound - tab.snapshot.startLine
+        let content = tab.lines
+        guard content.indices.contains(start), content.indices.contains(end) else { return false }
+        let snippet = content[start...end].joined(separator: "\n")
+        var fence = "```"
+        let longestRun = snippet.split(whereSeparator: { $0 != "`" }).map(\.count).max() ?? 0
+        if longestRun >= fence.count { fence = String(repeating: "`", count: longestRun + 1) }
+        var link = URLComponents()
+        link.path = "./" + tab.path
+        let lineLabel = lines.lowerBound == lines.upperBound ? "L\(lines.lowerBound)" : "L\(lines.lowerBound)-L\(lines.upperBound)"
+        link.fragment = lineLabel
+        guard let destination = link.string else { return false }
+        let quote = "> [\(lineLabel)](<\(destination)>)\n\n\(fence)\n\(snippet)\n\(fence)\n"
+        let draft = composerDraft(for: sessionID)
+        let separation = draft.isEmpty || draft.hasSuffix("\n\n") ? "" : (draft.hasSuffix("\n") ? "\n" : "\n\n")
+        setComposerDraft(draft + separation + quote, for: sessionID)
+        return true
+    }
+}
