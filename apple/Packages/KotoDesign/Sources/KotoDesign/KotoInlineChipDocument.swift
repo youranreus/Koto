@@ -451,7 +451,7 @@ public struct KotoInlineChipMessageTextView: NSViewRepresentable {
     }
 
     public func makeNSView(context: Context) -> KotoReadOnlyInlineChipNSTextView {
-        let textView = KotoReadOnlyInlineChipNSTextView(frame: .zero)
+        let textView = KotoReadOnlyInlineChipNSTextView.makeTextKit1(maxWidth: maxWidth)
         textView.isEditable = false
         textView.isSelectable = true
         textView.isRichText = true
@@ -483,17 +483,7 @@ public struct KotoInlineChipMessageTextView: NSViewRepresentable {
             proposedWidth = maxWidth
         }
 
-        guard let layoutManager = nsView.layoutManager,
-              let textContainer = nsView.textContainer else {
-            return nil
-        }
-
-        textContainer.containerSize = NSSize(width: proposedWidth, height: CGFloat.greatestFiniteMagnitude)
-        layoutManager.ensureLayout(for: textContainer)
-        let usedRect = layoutManager.usedRect(for: textContainer)
-        let width = ceil(min(max(usedRect.width, 1), proposedWidth))
-        let height = ceil(max(metrics.lineHeight, usedRect.height))
-        return CGSize(width: width, height: height)
+        return nsView.measureTightSize(maxWidth: proposedWidth, minLineHeight: metrics.lineHeight)
     }
 
     private func applyContent(
@@ -559,6 +549,50 @@ public final class KotoReadOnlyInlineChipNSTextView: NSTextView {
     var chipStyle: KotoInlineChipStyle = .onAccentBubble
     var chipMetrics: KotoInlineChipMetrics = .userMessage
     var thumbnailLookup: ((String) -> NSImage?)?
+
+    /// Constructs a TextKit 1 `KotoReadOnlyInlineChipNSTextView` with an explicit `NSTextStorage`,
+    /// `NSLayoutManager`, and `NSTextContainer` so `layoutManager` is always available for tight
+    /// bubble sizing and attachment rendering.
+    public static func makeTextKit1(maxWidth: CGFloat) -> KotoReadOnlyInlineChipNSTextView {
+        let storage = NSTextStorage()
+        let layoutManager = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: maxWidth, height: CGFloat.greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        container.widthTracksTextView = false
+        layoutManager.addTextContainer(container)
+        storage.addLayoutManager(layoutManager)
+        return KotoReadOnlyInlineChipNSTextView(frame: .zero, textContainer: container)
+    }
+
+    /// Measures the tight content size of all laid-out line fragments up to `maxWidth`, so short
+    /// user bubbles hug their chips and text rather than expanding to `maxWidth`.
+    public func measureTightSize(maxWidth: CGFloat, minLineHeight: CGFloat) -> CGSize {
+        guard let layoutManager, let textContainer else {
+            return CGSize(width: 1, height: ceil(minLineHeight))
+        }
+        let clampedMaxWidth = max(maxWidth, 1)
+        textContainer.containerSize = NSSize(width: clampedMaxWidth, height: CGFloat.greatestFiniteMagnitude)
+        layoutManager.ensureLayout(for: textContainer)
+        let glyphRange = layoutManager.glyphRange(for: textContainer)
+        guard glyphRange.length > 0 else {
+            return CGSize(width: 1, height: ceil(minLineHeight))
+        }
+        var tightWidth: CGFloat = 0
+        var totalHeight: CGFloat = 0
+        layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { _, usedRect, _, _, _ in
+            tightWidth = max(tightWidth, usedRect.maxX)
+            totalHeight = max(totalHeight, usedRect.maxY)
+        }
+        if tightWidth <= 0 {
+            let fallback = layoutManager.usedRect(for: textContainer)
+            tightWidth = fallback.width
+            totalHeight = max(totalHeight, fallback.height)
+        }
+        // Add a small 2pt horizontal breathing margin to avoid subpixel glyph clipping on wrap boundaries.
+        let width = ceil(min(max(tightWidth + 2, 1), clampedMaxWidth))
+        let height = ceil(max(minLineHeight, totalHeight))
+        return CGSize(width: width, height: height)
+    }
 
     public override func layout() {
         super.layout()

@@ -189,12 +189,12 @@ struct KotoFloatingComposerView: View {
             .onHover { hovering in
                 isPointerInsideComposerOrPicker = hovering
             }
-            .overlay(alignment: .topLeading) {
+            .overlay(alignment: .top) {
                 if pickerState.isPresented {
                     KotoComposerPickerPopover(
                         state: pickerState,
-                        minWidth: 340,
-                        maxWidth: 520,
+                        minWidth: 0,
+                        maxWidth: .infinity,
                         onSelect: { item in
                             acceptPickerItem(item)
                         },
@@ -202,15 +202,15 @@ struct KotoFloatingComposerView: View {
                             pickerState.selectIndex(index)
                         }
                     )
+                    .fixedSize(horizontal: false, vertical: true)
                     .onHover { hovering in
                         isPointerInsideComposerOrPicker = hovering
                     }
-                    .alignmentGuide(.top) { dimensions in
-                        dimensions[.bottom] + 8
-                    }
-                    .zIndex(100)
+                    .padding(.bottom, 8)
+                    .frame(height: 0, alignment: .bottom)
                 }
             }
+            .zIndex(pickerState.isPresented ? 100 : 0)
             .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
                 handleFileDrop(providers: providers)
             }

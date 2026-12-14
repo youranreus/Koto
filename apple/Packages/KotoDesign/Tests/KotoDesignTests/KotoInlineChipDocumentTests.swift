@@ -186,5 +186,35 @@ struct KotoInlineChipDocumentTests {
         #expect(slice == "[App.swift](src/App.swift) with $tdd")
         #expect(!slice.contains("\u{FFFC}"))
     }
+
+    @Test func readOnlyMessageViewHugsShortChipContentWidthInsteadOfStretchingToMaxWidth() {
+        let textView = KotoReadOnlyInlineChipNSTextView.makeTextKit1(maxWidth: 536)
+        let attributed = KotoInlineChipDocument.attributedString(
+            from: "$ask-matt 你好",
+            availableSkillNames: ["ask-matt"],
+            style: .onAccentBubble,
+            metrics: .userMessage
+        )
+        textView.textStorage?.setAttributedString(attributed)
+
+        let shortSize = textView.measureTightSize(maxWidth: 536, minLineHeight: KotoInlineChipMetrics.userMessage.lineHeight)
+        #expect(shortSize.width > 80)
+        #expect(shortSize.width < 220)
+        #expect(shortSize.height >= KotoInlineChipMetrics.userMessage.lineHeight)
+        #expect(shortSize.height <= KotoInlineChipMetrics.userMessage.lineHeight + 4)
+
+        let longText = "$ask-matt " + String(repeating: "这是一段较长的测试消息内容用于验证气泡自动换行。", count: 5)
+        let longAttributed = KotoInlineChipDocument.attributedString(
+            from: longText,
+            availableSkillNames: ["ask-matt"],
+            style: .onAccentBubble,
+            metrics: .userMessage
+        )
+        textView.textStorage?.setAttributedString(longAttributed)
+
+        let longSize = textView.measureTightSize(maxWidth: 320, minLineHeight: KotoInlineChipMetrics.userMessage.lineHeight)
+        #expect(longSize.width <= 320)
+        #expect(longSize.height > KotoInlineChipMetrics.userMessage.lineHeight * 2)
+    }
 }
 #endif

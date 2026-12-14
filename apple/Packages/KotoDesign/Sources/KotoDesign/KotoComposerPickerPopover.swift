@@ -130,6 +130,10 @@ public struct KotoComposerPickerPopover: View {
             } else if state.items.isEmpty {
                 statusRow(text: state.emptyMessage)
             } else {
+                let listHeight = min(
+                    Self.maxListHeight,
+                    CGFloat(state.items.count) * Self.estimatedRowHeight + CGFloat(max(0, state.items.count - 1)) * 2
+                )
                 ScrollViewReader { proxy in
                     ScrollView(.vertical, showsIndicators: state.items.count > Self.maxVisibleRows) {
                         LazyVStack(alignment: .leading, spacing: 2) {
@@ -144,12 +148,7 @@ public struct KotoComposerPickerPopover: View {
                             }
                         }
                     }
-                    .frame(
-                        maxHeight: min(
-                            Self.maxListHeight,
-                            CGFloat(state.items.count) * Self.estimatedRowHeight + CGFloat(max(0, state.items.count - 1)) * 2
-                        )
-                    )
+                    .frame(height: listHeight)
                     .onChange(of: state.selectedItem?.id) { _, activeId in
                         guard let activeId else { return }
                         withAnimation(.easeOut(duration: 0.1)) {
