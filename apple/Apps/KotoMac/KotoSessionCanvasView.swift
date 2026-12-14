@@ -780,7 +780,7 @@ struct KotoSessionCanvasView: View {
                     Task { await model.store.openSessionFile(location, sessionID: session.sessionId) }
                     return .handled
                 }
-                return url.scheme == nil || url.isFileURL ? .discarded : .systemAction
+                return url.scheme == nil || url.isFileURL || url.scheme == KotoSessionFileLocation.previewURLScheme ? .discarded : .systemAction
             })
             .onScrollPhaseChange { _, newPhase in
                 scroll.interacting = (newPhase == .interacting || newPhase == .tracking || newPhase == .decelerating)

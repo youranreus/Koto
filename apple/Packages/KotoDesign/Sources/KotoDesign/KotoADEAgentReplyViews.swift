@@ -143,9 +143,11 @@ public struct KotoADEWorkGroupView: View {
 
 public struct KotoADEWorkItemView: View {
     private let item: KotoADEWorkItem
+    private let sessionCwd: String?
 
-    public init(item: KotoADEWorkItem) {
+    public init(item: KotoADEWorkItem, sessionCwd: String? = nil) {
         self.item = item
+        self.sessionCwd = sessionCwd
     }
 
     public var body: some View {
@@ -160,7 +162,7 @@ public struct KotoADEWorkItemView: View {
             KotoADEStepRowView(step: .toolCall(id: summary.toolCallId, summary: summary))
 
         case .intermediateMarkdown(_, let text):
-            KotoStreamingMarkdownView(markdown: text, isStreaming: false)
+            KotoStreamingMarkdownView(markdown: text, isStreaming: false, sessionCwd: sessionCwd)
         }
     }
 }
@@ -697,7 +699,7 @@ public struct KotoADEAssistantTurnView: View {
         VStack(alignment: .leading, spacing: KotoDesignTokens.ADE.rowGap) {
             #if os(macOS)
             if turn.hasWorkContent {
-                KotoMacTurnWorkView(turn: turn)
+                KotoMacTurnWorkView(turn: turn, sessionCwd: sessionCwd)
             }
             #else
             if let workGroup = turn.workGroup {
@@ -750,6 +752,7 @@ public struct KotoADEAssistantTurnView: View {
 /// A single disclosure survives the transition from live steps to persisted work.
 private struct KotoMacTurnWorkView: View {
     let turn: KotoADEAssistantTurn
+    let sessionCwd: String?
     @State private var expanded = false
     @State private var hovered = false
 
@@ -784,7 +787,7 @@ private struct KotoMacTurnWorkView: View {
                     if case .stepGroup(_, let group, _) = item {
                         ForEach(group) { step in KotoADEStepRowView(step: step) }
                     } else {
-                        KotoADEWorkItemView(item: item)
+                        KotoADEWorkItemView(item: item, sessionCwd: sessionCwd)
                     }
                 }
             }

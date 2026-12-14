@@ -5,10 +5,35 @@ public struct KotoSessionFileLocation: Equatable, Sendable {
     public let path: String
     public let lines: ClosedRange<Int>?
 
+    public static let previewURLScheme = "koto-session-file"
+
+    /// Use an absolute URL so platform text controls can dispatch workspace links in-app.
+    public var previewURL: URL? {
+        var components = URLComponents()
+        components.scheme = Self.previewURLScheme
+        components.path = "/" + path
+        components.fragment = lines.map(ComposerQuoteFormatting.lineLabel)
+        return components.url
+    }
+
     public init?(url: URL, cwd: String) {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               components.host == nil || (url.isFileURL && components.host == ""),
               components.query == nil else { return nil }
+
+        if components.scheme == Self.previewURLScheme {
+            guard components.path.hasPrefix("/") else { return nil }
+            let relativePath = String(components.path.dropFirst())
+            guard !relativePath.isEmpty, !relativePath.hasPrefix("/"), !relativePath.contains("\0") else { return nil }
+            if let fragment = components.fragment {
+                guard let range = Self.parseLines(fragment) else { return nil }
+                self.lines = range
+            } else {
+                self.lines = nil
+            }
+            self.path = relativePath
+            return
+        }
 
         var path = components.path
         var lines: ClosedRange<Int>?
