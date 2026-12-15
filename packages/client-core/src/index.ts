@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  harnessCatalogGetResultSchema,
   type Project,
   projectListResultSchema,
   projectRegisterResultSchema,
@@ -178,6 +179,15 @@ export class LocalClient {
   private online() {
     if (!this.ready || !this.connection?.connected) throw new Error("offline");
     return this.connection;
+  }
+  async requestCatalog() {
+    const connection = this.online();
+    const { catalog, epochId } = harnessCatalogGetResultSchema.parse(
+      await connection.request("harness.catalog.get", {}),
+    );
+    if (this.online() !== connection || epochId !== connection.epochId)
+      throw Error("wrong_catalog");
+    return catalog.harnesses;
   }
   async registerProject(rootPath: string) {
     const connection = this.online();
@@ -581,6 +591,7 @@ export class LocalClient {
           } else {
             this.feed = next;
           }
+          if (this.detail === "ready") this.publish();
         },
         afterSeq,
       );
@@ -598,5 +609,13 @@ export class LocalClient {
   }
 }
 export type LocalSnapshot = ReturnType<LocalClient["snapshot"]>;
-export { daemonDiscoveryInfoSchema, harnessCatalogGetResultSchema } from "@koto/protocol";
+export {
+  daemonDiscoveryInfoSchema,
+  harnessCatalogGetResultSchema,
+  hubEnrollResponseSchema,
+  parseKotoUri,
+} from "@koto/protocol";
+export { DualClient } from "./dual.ts";
+
+export * from "./hub.ts";
 export { FileLocalStorage } from "./storage.ts";
