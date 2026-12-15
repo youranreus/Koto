@@ -206,18 +206,16 @@ private final class SourceMessages: NSObject, WKScriptMessageHandler {
         self.snapshot = snapshot
     }
 
-    nonisolated func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let values = message.body as? [String: Any] else { return }
         let number = values["number"] as? Int
         let extending = values["extending"] as? Bool ?? false
         let scroll = values["scrollLine"] as? Int
-        Task { @MainActor [weak self] in
-            guard let self, let store, store.sessionFilePanes[sessionID]?.selectedTab?.snapshot == snapshot else { return }
-            if let number {
-                store.selectSessionFileLine(number, extending: extending, sessionID: sessionID)
-            } else if let scroll {
-                store.saveWorkbenchScroll(scroll, tab: .file(snapshot.path), sessionID: sessionID)
-            }
+        guard let store, store.sessionFilePanes[sessionID]?.selectedTab?.snapshot == snapshot else { return }
+        if let number {
+            store.selectSessionFileLine(number, extending: extending, sessionID: sessionID)
+        } else if let scroll {
+            store.saveWorkbenchScroll(scroll, tab: .file(snapshot.path), sessionID: sessionID)
         }
     }
 }

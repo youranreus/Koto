@@ -121,6 +121,12 @@ export async function readSourcePage(file: FileHandle, params: ProjectFileReadPa
   const raw = Buffer.from(lines.join("\n"));
   let length = Math.min(raw.length, limit);
   while (length > 0 && ((raw[length] ?? 0) & 0xc0) === 0x80) length--;
+  // A normal viewer page prefers complete, quotable lines. Fragment only
+  // oversized first lines, or honor an explicit caller-provided byte budget.
+  if (params.maxBytes === undefined && length < raw.length && raw[length] !== 10) {
+    const newline = raw.lastIndexOf(10, length);
+    if (newline >= 0) length = newline;
+  }
   const content = raw.subarray(0, length).toString("utf8");
   const endLine = target ? startLine + content.split("\n").length - 1 : 0;
   const lastLinePartial = length < raw.length && raw[length] !== 10;

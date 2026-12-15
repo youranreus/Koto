@@ -132,70 +132,15 @@ struct KotoSessionFilePaneView: View {
     }
 
     private func fileContent(_ tab: KotoSessionFileTab) -> some View {
-        let lines = tab.lines
-        let start = tab.snapshot.startLine
-        let end = tab.snapshot.endLine
-        return VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
+        VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
             Text(verbatim: tab.path)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .help(tab.path)
-            if tab.snapshot.truncated {
-                Text("文件内容已截断")
-            }
-            if lines.isEmpty {
-                if tab.targetLines != nil {
-                    Text(tab.snapshot.truncated ? "指定行未能载入" : "文件中没有指定行")
-                } else {
-                    Text("文件为空")
-                }
-            } else {
-                if let target = tab.targetLines, target.upperBound > end {
-                    Text(tab.snapshot.truncated ? "部分指定行未能载入" : "部分指定行超出文件范围")
-                }
-                Text("点按选行，按住 ⇧ 点按可选范围")
-                Group {
-                    ScrollView([.vertical, .horizontal]) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(lines.indices, id: \.self) { offset in
-                                let number = start + offset
-                                let selected = tab.selection?.contains(number) == true
-                                let highlighted = tab.targetLines?.contains(number) == true
-                                Button {
-                                    store.selectSessionFileLine(number, extending: NSEvent.modifierFlags.contains(.shift), sessionID: sessionID)
-                                } label: {
-                                    HStack(spacing: KotoDesignTokens.Spacing.md) {
-                                        Text(verbatim: String(number))
-                                            .monospacedDigit()
-                                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                                            .frame(minWidth: 40, alignment: .trailing)
-                                        Text(verbatim: lines[offset].isEmpty ? " " : lines[offset])
-                                            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                                            .fixedSize()
-                                    }
-                                    .font(KotoDesignTokens.Typography.codeBlock)
-                                    .padding(.vertical, KotoDesignTokens.Spacing.xxs)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(selected ? KotoDesignTokens.Colors.linkHoverBackground : highlighted ? KotoDesignTokens.Colors.fillHover : .clear)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .kotoPointerCursor()
-                                .accessibilityAddTraits(selected ? .isSelected : [])
-                                .id(number)
-                            }
-                        }
-                        .scrollTargetLayout()
-                    }
-                    .scrollPosition(id: Binding<Int?>(
-                        get: { pane.workbench.scrollPositions[.file(tab.path)] },
-                        set: { line in
-                            if let line { store.saveWorkbenchScroll(line, tab: .file(tab.path), sessionID: sessionID) }
-                        }
-                    ), anchor: .topLeading)
-                }
+            KotoSourceReader(store: store, sessionID: sessionID, tab: tab,
+                             scrollLine: pane.workbench.scrollPositions[.file(tab.path)],
+                             failureMessage: message(for:))
                 .id(tab.path)
-            }
         }
         .font(KotoDesignTokens.Typography.caption)
         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)

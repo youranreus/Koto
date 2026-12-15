@@ -52,6 +52,11 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
         backwards: true,
       });
       expect(back.startLine).toBe(1);
+      writeFileSync(path, `${"x".repeat(65530)}\n完整的一行`);
+      const boundary = await reader.readProjectFile(file);
+      expect(boundary.endLine).toBe(1);
+      expect(boundary.lastLinePartial).toBe(false);
+      expect(boundary.truncated).toBe(true);
       writeFileSync(path, "new");
       await expect(
         reader.readProjectFile({ ...file, revision: page.revision }),
