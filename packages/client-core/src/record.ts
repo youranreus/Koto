@@ -34,6 +34,7 @@ const pendingCreateSchema = z.strictObject({
   input: localCreateSchema,
   pastedTexts: pastedTextsSchema.optional(),
   sessionId: z.string().min(1).optional(),
+  unconfirmed: z.literal(true).optional(),
 });
 export type PendingCreate = z.infer<typeof pendingCreateSchema>;
 export const localRecordSchema = z
@@ -44,6 +45,15 @@ export const localRecordSchema = z
     session: codingSessionSchema.optional(),
     drafts: z
       .array(z.strictObject({ rootPath: z.string().min(1), value: localDraftSchema }))
+      .optional(),
+    otherFailures: z
+      .array(
+        z.strictObject({
+          projectId: z.string().min(1),
+          rootPath: z.string().min(1),
+          failed: pendingCreateSchema,
+        }),
+      )
       .optional(),
     pending: pendingCreateSchema.optional(),
     failed: pendingCreateSchema.optional(),

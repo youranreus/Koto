@@ -99,6 +99,9 @@ function Workspace() {
       onSelectProject={(projectId) => void run({ kind: "select", projectId })}
       onStop={(target) => void run({ kind: "stop", ...target })}
       onAnswer={(answer) => void run({ kind: "answer", ...answer })}
+      onReturnToDraft={(projectId, pendingId) =>
+        void run({ kind: "returnToDraft", projectId, pendingId })
+      }
       onDraft={(draft) => void run({ kind: "draft", ...draft })}
       onSend={(input) => void run({ kind: "send", ...input })}
       onRefresh={() => void run({ kind: "refresh" })}

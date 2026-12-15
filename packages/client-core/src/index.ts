@@ -29,7 +29,13 @@ import {
 } from "./runtime.ts";
 
 export type { RuntimeRequest } from "@koto/protocol";
-export { permissionDecisions, type RuntimeAnswer, type TurnTarget } from "./runtime.ts";
+export {
+  permissionDecisions,
+  type RuntimeAnswer,
+  type RuntimeQuestion,
+  runtimeQuestions,
+  type TurnTarget,
+} from "./runtime.ts";
 
 import { SessionFeed } from "./session.ts";
 import type { LocalConnection } from "./types.ts";
@@ -43,6 +49,15 @@ export type {
   PendingCreate,
 } from "./record.ts";
 export type { LocalConnection } from "./types.ts";
+
+function otherDrafts({ drafts, project }: LocalRecord) {
+  return (
+    drafts?.filter(
+      ({ value, rootPath }) =>
+        value.projectId !== project.projectId || rootPath !== project.rootPath,
+    ) ?? []
+  );
+}
 
 export interface LocalClientOptions {
   storage: LocalStorage;
@@ -63,6 +78,7 @@ export class LocalClient {
   private ready = false;
   private projects: Project[] = [];
   private record: LocalRecord | undefined;
+  private checkedPending: LocalRecord["pending"];
   private stopClose: (() => void) | undefined;
   constructor(options: LocalClientOptions) {
     this.storage = options.storage;
@@ -82,6 +98,7 @@ export class LocalClient {
     const checked = localRecordSchema.parse(record);
     this.storage.save(checked);
     this.record = checked;
+    this.checkedPending = undefined;
     this.publish();
   }
   snapshot() {
@@ -98,6 +115,10 @@ export class LocalClient {
       project: this.record?.project,
       session: this.feed?.session ?? this.record?.session,
       pending: this.record?.pending,
+      returnableId:
+        this.ready && this.connection?.connected && this.record?.pending === this.checkedPending
+          ? this.checkedPending?.clientActionId
+          : undefined,
       failed: this.record?.failed,
       runtimeRequests: [...(this.feed?.runtime.values() ?? [])],
       events: this.feed?.events ?? [],
@@ -146,6 +167,7 @@ export class LocalClient {
     const previous = this.connection;
     this.connection = undefined;
     this.ready = false;
+    this.checkedPending = undefined;
     this.endSubscription();
     this.stopClose?.();
     this.stopClose = undefined;
@@ -175,13 +197,7 @@ export class LocalClient {
         ...this.projects.filter((p) => p.projectId !== result.project.projectId),
         result.project,
       ];
-      this.clearFeed();
-      this.save({
-        version: 1,
-        epochId: connection.epochId,
-        project: result.project,
-        drafts: this.record?.drafts,
-      });
+      this.activateProject(result.project, connection.epochId);
       return result.project;
     } finally {
       this.registering = false;
@@ -191,8 +207,29 @@ export class LocalClient {
     const connection = this.online();
     const project = this.projects.find((p) => p.projectId === projectId);
     if (!project || this.record?.pending || this.registering) throw new Error("cannot_select");
+    this.activateProject(project, connection.epochId);
+  }
+  private activateProject(project: Project, epochId: string) {
+    const previous = this.record;
+    const failures = [...(previous?.otherFailures ?? [])];
+    if (previous?.failed) {
+      const { projectId, rootPath } = previous.project;
+      failures.push({ projectId, rootPath, failed: previous.failed });
+    }
+    const selected = failures.findIndex(
+      (item) => item.projectId === project.projectId && item.rootPath === project.rootPath,
+    );
+    const failed = selected < 0 ? undefined : failures.splice(selected, 1)[0]?.failed;
     this.clearFeed();
-    this.save({ version: 1, epochId: connection.epochId, project, drafts: this.record?.drafts });
+    this.save({
+      version: 1,
+      epochId,
+      project,
+      drafts: previous?.drafts,
+      ...(failed ? { failed } : {}),
+      ...(failures.length ? { otherFailures: failures } : {}),
+    });
+    if (failed?.sessionId) void this.refreshSession();
   }
   saveDraft(input: LocalDraft) {
     const record = this.record;
@@ -204,8 +241,7 @@ export class LocalClient {
       (record.session && !record.failed)
     )
       throw Error("wrong_draft_target");
-    const drafts =
-      record.drafts?.filter((entry) => entry.value.projectId !== value.projectId) ?? [];
+    const drafts = otherDrafts(record);
     drafts.push({ rootPath: record.project.rootPath, value });
     this.save({ ...record, drafts });
   }
@@ -245,7 +281,7 @@ export class LocalClient {
     };
     const submitted = {
       ...record,
-      drafts: record.drafts?.filter((entry) => entry.value.projectId !== record.project.projectId),
+      drafts: otherDrafts(record),
     };
     this.save({ ...submitted, failed: undefined, pending });
     const stillPending = () =>
@@ -402,7 +438,12 @@ export class LocalClient {
     const receipt = await findReceipt(connection, record.project, pending, current).catch(
       () => undefined,
     );
-    if (!receipt || !current()) return;
+    if (!current()) return;
+    if (!receipt) {
+      this.checkedPending = pending;
+      this.publish();
+      return;
+    }
     const next = localRecordSchema.parse({
       ...record,
       session: receipt.session,
@@ -410,8 +451,48 @@ export class LocalClient {
     });
     this.storage.save(next);
     this.record = next;
+    this.checkedPending = undefined;
     this.feed = receipt;
     this.publish();
+  }
+  async returnToDraft(projectId: string, pendingId: string) {
+    const connection = this.online();
+    const record = this.record;
+    const pending = record?.pending;
+    if (
+      !pending ||
+      pending !== this.checkedPending ||
+      pending.clientActionId !== pendingId ||
+      record.project.projectId !== projectId ||
+      !this.projects.some(
+        (project) =>
+          project.projectId === projectId && project.rootPath === record.project.rootPath,
+      )
+    )
+      throw Error("wrong_pending_target");
+
+    // A receipt may arrive while the user is reading the duplicate-send warning.
+    await this.reconcile(connection);
+    if (this.online() !== connection) throw Error("offline");
+    if (record !== this.record) {
+      if (this.record?.session && !this.record.pending) await this.refreshSession();
+      return;
+    }
+
+    const { prompt, harnessId, model } = pending.input;
+    const drafts = otherDrafts(record);
+    drafts.push({
+      rootPath: record.project.rootPath,
+      value: { projectId, prompt, harnessId, model, pastedTexts: pending.pastedTexts },
+    });
+    // An uncertain prompt already bound to a session can only be retried there.
+    this.save({
+      ...record,
+      drafts,
+      pending: undefined,
+      failed: pending.sessionId ? { ...pending, unconfirmed: true } : undefined,
+    });
+    if (pending.sessionId) await this.refreshSession();
   }
   async refreshSession() {
     if (this.record?.pending) {

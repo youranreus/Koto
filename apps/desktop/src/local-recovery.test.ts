@@ -63,3 +63,72 @@ test("failed first prompt reopens the saved draft in its original session withou
     prompt: "请修改",
   });
 });
+
+test("unknown messages need an explicit warning before editing and cannot be retried offline", ({
+  onTestFinished,
+}) => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  onTestFinished(() => {
+    act(() => root.unmount());
+    document.body.replaceChildren();
+    vi.unstubAllGlobals();
+  });
+  const props: OnboardingProps = {
+    status: null,
+    busy: false,
+    onConnect: vi.fn(),
+    onRefresh: vi.fn(),
+    onSend: vi.fn(),
+    onReturnToDraft: vi.fn(),
+    onSelectProject: vi.fn(),
+    onAddProject: vi.fn(),
+    view: {
+      projects: [{ id: "p", name: "Project", path: "/repo" }],
+      projectId: "p",
+      connected: true,
+      rows: [],
+      detail: "idle",
+      pending: true,
+      harnesses: [],
+    },
+  };
+  const render = () => act(() => root.render(createElement(Onboarding, props)));
+  const find = (label: string) =>
+    Array.from(document.querySelectorAll("button")).find((b) => b.textContent === label);
+  render();
+  expect(find("退回编辑")).toBeUndefined();
+  props.view = { ...props.view, returnableId: "a" };
+  render();
+  expect(find("退回编辑")).toBeDefined();
+  act(() => find("退回编辑")?.click());
+  expect(document.body.textContent).toContain("重复执行");
+  expect(props.onReturnToDraft).not.toHaveBeenCalled();
+  act(() => find("取消")?.click());
+  expect(props.onReturnToDraft).not.toHaveBeenCalled();
+  act(() => find("退回编辑")?.click());
+  props.view = { ...props.view, returnableId: "b" };
+  render();
+  expect(find("确认退回")).toBeUndefined();
+  act(() => find("退回编辑")?.click());
+  act(() => find("确认退回")?.click());
+  expect(props.onReturnToDraft).toHaveBeenCalledWith("p", "b");
+  expect(props.onSend).not.toHaveBeenCalled();
+  props.view = { ...props.view, connected: false };
+  render();
+  expect(find("退回编辑")).toBeUndefined();
+});
+
+test("returning to edit accepts only an exact project and message target", async () => {
+  const { parseIntent } = await import("./access.ts");
+  const intent = { kind: "returnToDraft", projectId: "p", pendingId: "id" };
+  expect(parseIntent(intent)).toEqual(intent);
+  for (const change of [
+    { projectId: "" },
+    { pendingId: 42 },
+    { prompt: "change" },
+    { autoSend: true },
+  ]) {
+    expect(() => parseIntent({ ...intent, ...change })).toThrow();
+  }
+});

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createKotoError, KotoTransportError } from "@koto/transport";
 import { expect, test } from "vitest";
 import { LocalClient, type LocalConnection, type LocalRecord } from "./index.ts";
@@ -744,4 +745,134 @@ test("a late rejection cannot overturn a receipt already recovered by a manual r
   expect(storage.load()?.session?.sessionId).toBe("s");
   expect(client.snapshot().composer).toBeUndefined();
   expect(client.snapshot().failed).toBeUndefined();
+});
+
+test("a rejected first message remains editable after a project switch and restart", async () => {
+  const storage = memory();
+  const client = new LocalClient({ storage });
+  const projects = [project, { ...project, projectId: "p2", rootPath: "/other" }];
+  const input = { prompt: "fix me", model: "mini", harnessId: "codex" as const };
+  const paste = "草稿".repeat(6000);
+  const channel = connection({
+    uploadText: async (text, filename) => ({
+      attachment: {
+        attachmentId: "attachment",
+        filename,
+        source: "paste_text",
+        kind: "text",
+        status: "available",
+        mimeType: "text/plain",
+        sizeBytes: Buffer.byteLength(text),
+        sha256: createHash("sha256").update(text).digest("hex"),
+        createdAt: timestamp,
+        expiresAt: "2099-12-15T11:00:00.000Z",
+      },
+    }),
+    request: async (method) => {
+      if (method === "project.list") return { ...directory, projects };
+      throw new KotoTransportError(createKotoError("forbidden", "blocked", false));
+    },
+  });
+  await client.connect(channel);
+  client.selectProject("p");
+  await expect(client.createSession(input, [paste])).rejects.toThrow("blocked");
+  const rejected = client.snapshot().failed;
+  expect(rejected?.input).toEqual({ ...input, attachmentIds: ["attachment"] });
+  expect(rejected?.pastedTexts).toEqual([paste]);
+  client.selectProject("p2");
+  expect(client.snapshot().failed).toBeUndefined();
+  const restored = new LocalClient({ storage });
+  await restored.connect(channel);
+  restored.selectProject("p");
+  expect(restored.snapshot().failed).toEqual(rejected);
+});
+
+test("returning an unknown send to editing requires a current checked target and never sends", async () => {
+  const storage = waiting();
+  const previous = storage.load();
+  if (!previous?.pending) throw Error("missing fixture");
+  const rejected = previous.pending;
+  rejected.input.harnessId = "codex";
+  rejected.input.model = "small";
+  rejected.input.attachmentIds = ["a"];
+  rejected.pastedTexts = ["山".repeat(11000)];
+  storage.save(previous);
+  const client = new LocalClient({ storage });
+  const reads: string[] = [];
+  await expect(client.returnToDraft("p", "action")).rejects.toThrow();
+  await client.connect(history(async () => ({ ...snapshot, recentEvents: [] }), reads));
+  await expect(client.returnToDraft("p2", "action")).rejects.toThrow();
+  await expect(client.returnToDraft("p", "stale")).rejects.toThrow();
+  expect(client.snapshot().pending).toEqual(rejected);
+  await client.returnToDraft("p", "action");
+  expect(
+    reads.every((method) => ["project.list", "session.list", "session.snapshot"].includes(method)),
+  ).toBe(true);
+  expect(client.snapshot().pending).toBeUndefined();
+  client.disconnect();
+  const restored = new LocalClient({ storage });
+  expect(restored.snapshot().composer).toEqual({
+    projectId: "p",
+    prompt: "go",
+    harnessId: "codex",
+    model: "small",
+    pastedTexts: rejected.pastedTexts,
+  });
+  await restored.connect(history(async () => ({ ...snapshot, recentEvents: [accepted] }), reads));
+  expect(restored.snapshot().session).toBeUndefined();
+  expect(restored.snapshot().composer?.prompt).toBe("go");
+});
+
+test("a late authoritative receipt wins over a request to return an unknown send to editing", async () => {
+  const storage = waiting();
+  const client = new LocalClient({ storage });
+  let confirmed = false;
+  await client.connect(
+    history(async () => ({ ...snapshot, recentEvents: confirmed ? [accepted] : [] })),
+  );
+  confirmed = true;
+  await client.returnToDraft("p", "action");
+  expect(client.snapshot().session?.sessionId).toBe("s");
+  expect(client.snapshot().pending).toBeUndefined();
+  expect(client.snapshot().composer).toBeUndefined();
+});
+
+test("a stale receipt cannot confirm a new explicit send after returning to editing", async () => {
+  const storage = waiting();
+  const client = new LocalClient({ storage, newId: () => "second-action" });
+  let confirmed = false;
+  const reader = history(async () => ({ ...snapshot, recentEvents: confirmed ? [accepted] : [] }));
+  const keys: string[] = [];
+  await client.connect({
+    ...reader,
+    request: async (method, params, id) => {
+      if (method === "session.create") {
+        keys.push(id ?? "");
+        throw Error("lost");
+      }
+      return reader.request(method, params, id);
+    },
+  });
+  await client.returnToDraft("p", "action");
+  expect(keys).toEqual([]);
+  confirmed = true;
+  await expect(client.createSession({ prompt: "go" })).rejects.toThrow("lost");
+  await client.refreshSession();
+  expect(client.snapshot().returnableId).toBe("second-action");
+  await expect(client.returnToDraft("p", "action")).rejects.toThrow();
+  expect(client.snapshot().pending?.clientActionId).toBe("second-action");
+  expect(keys).toEqual(["second-action"]);
+});
+
+test("an unacknowledged message with a different project directory stays locked", async () => {
+  const storage = waiting();
+  const client = new LocalClient({ storage });
+  await client.connect(
+    connection({
+      request: async () => ({ ...directory, projects: [{ ...project, rootPath: "/different" }] }),
+    }),
+  );
+  expect(client.snapshot().returnableId).toBeUndefined();
+  await expect(client.returnToDraft("p", "action")).rejects.toThrow();
+  expect(client.snapshot().pending?.clientActionId).toBe("action");
 });
