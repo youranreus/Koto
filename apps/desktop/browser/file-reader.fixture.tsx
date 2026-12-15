@@ -8,6 +8,19 @@ function ReaderFixture() {
   const [quote, setQuote] = useState("");
   const [doc] = useState<FileReaderProps["document"]>(() => {
     const sample = location.hash.slice(1);
+    if (sample === "pdf" || sample === "broken" || sample === "bad") {
+      return {
+        kind: "pdf",
+        path: "sample.pdf",
+        revision: "4",
+        byteLength: 100,
+        url:
+          sample === "bad"
+            ? "https://example.invalid/book.pdf"
+            : "koto-preview://document/12233445-0000-4111-a222-000000000001",
+        mime: "application/pdf",
+      };
+    }
     if (sample === "large") {
       const text = `${"a".repeat(70000)}前端\n${"1234567890  ".repeat(210000)}\n尾部内容`;
       return { kind: "text", path: "example.txt", revision: "2", byteLength: text.length, text };

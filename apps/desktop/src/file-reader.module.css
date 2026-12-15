@@ -41,3 +41,10 @@
   padding: var(--koto-spacing-md);
   flex: 1;
 }
+.preview canvas,
+.preview img {
+  display: block;
+  max-width: 100%;
+  margin: auto;
+  height: auto;
+}

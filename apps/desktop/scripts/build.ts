@@ -26,6 +26,10 @@ for (const icon of ["sparkles", "sparkles-off"]) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="36" height="36">${icons[icon]}</svg>`;
   await writeFile(`${out}/${icon}@2x.png`, new Resvg(svg).render().asPng());
 }
+await copyFile(
+  createRequire(import.meta.url).resolve("pdfjs-dist/build/pdf.worker.min.mjs"),
+  `${out}/renderer/pdf.worker.mjs`,
+);
 await copyFile("src/index.html", `${out}/renderer/index.html`);
 await build({
   entryPoints: ["src/main.ts", "src/preload.ts"],

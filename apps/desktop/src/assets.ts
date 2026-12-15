@@ -1,6 +1,7 @@
 import { page } from "./access.ts";
 
 const resources = new Map([
+  ["koto-app://desktop/pdf.worker.mjs", { file: "pdf.worker.mjs", type: "text/javascript" }],
   [page, { file: "index.html", type: "text/html" }],
   ["koto-app://desktop/app.js", { file: "app.js", type: "text/javascript" }],
   ["koto-app://desktop/app.css", { file: "app.css", type: "text/css" }],
@@ -9,6 +10,7 @@ const resources = new Map([
 const csp = [
   "default-src 'none'",
   "script-src 'self'",
+  "worker-src 'self'",
   "style-src 'self'",
   "base-uri 'none'",
   "form-action 'none'",

@@ -2,6 +2,7 @@ import { StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { Button, Input, Markdown } from "@koto/design";
 import { useLayoutEffect, useRef, useState } from "react";
+import { BinaryReader } from "./binary-reader.tsx";
 import styles from "./file-reader.module.css";
 import { createSourceView } from "./source-view.ts";
 export type FileReaderProps = {
@@ -170,5 +171,7 @@ function Source({
 export function FileReaderPane({ document: doc, ...props }: FileReaderProps) {
   return doc.kind === "text" ? (
     <Source key={doc.revision} {...props} text={doc.text} path={doc.path} />
-  ) : null;
+  ) : (
+    <BinaryReader key={doc.url} doc={doc} />
+  );
 }
