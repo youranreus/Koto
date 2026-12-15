@@ -58,6 +58,9 @@ public struct ActiveTurnDraft: Codable, Sendable, Equatable {
     public var thinking: String
     public var toolCalls: [KotoToolCallSummary]
     public var lastChunkIndex: Int
+    // Older cached drafts have no gap marker. Only a known gap permits
+    // replacement by a full snapshot with the same chunk index.
+    var hasChunkGap: Bool?
     public var updatedAt: String?
 
     public init(

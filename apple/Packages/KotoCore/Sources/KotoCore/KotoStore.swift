@@ -2249,8 +2249,12 @@ public final class KotoStore {
             switch eventType {
             case .turnDraftSnapshot:
                 if let payload = try? KotoJSONCodec.decode(KotoTurnDraftSnapshotPayload.self, from: frame.payload) {
-                    if let draft = detail.activeDraft, draft.turnId == turnId,
-                       payload.chunkIndex <= draft.lastChunkIndex { continue }
+                    guard frame.chunkIndex == nil || frame.chunkIndex == payload.chunkIndex else { continue }
+                    if let draft = detail.activeDraft, draft.turnId == turnId {
+                        guard payload.chunkIndex > draft.lastChunkIndex ||
+                            (payload.chunkIndex == draft.lastChunkIndex && draft.hasChunkGap == true)
+                        else { continue }
+                    }
                     detail.activeDraft = ActiveTurnDraft(from: payload)
                 }
 
@@ -3217,6 +3221,7 @@ public final class KotoStore {
             ? detail.activeDraft!
             : ActiveTurnDraft(sessionId: sessionId, turnId: turnId)
         guard chunkIndex > draft.lastChunkIndex else { return }
+        if chunkIndex > max(0, draft.lastChunkIndex) + 1 { draft.hasChunkGap = true }
         mutate(&draft)
         draft.lastChunkIndex = chunkIndex
         draft.updatedAt = timestamp

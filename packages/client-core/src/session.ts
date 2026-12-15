@@ -48,7 +48,9 @@ export class SessionFeed {
     this.positions.clear();
     this.lastReply = undefined;
     this.draft = undefined;
+    this.hasChunkGap = false;
   }
+  private hasChunkGap = false;
   private finalized = false;
   private thinkingFinal = false;
   draft: TurnDraftSnapshotPayload | undefined;
@@ -217,7 +219,9 @@ export class SessionFeed {
   }
 
   mergeDraft(next: TurnDraftSnapshotPayload) {
-    if (next.chunkIndex <= (this.draft?.chunkIndex ?? -1)) return false;
+    const last = this.draft?.chunkIndex ?? -1;
+    if (next.chunkIndex < last || (next.chunkIndex === last && !this.hasChunkGap)) return false;
+    this.hasChunkGap = false;
     const previousText = this.draft?.text ?? "";
     this.draft = next;
     if (this.thinkingFinal) this.draft.thinking = "";
@@ -244,15 +248,12 @@ export class SessionFeed {
     )
       return false;
     const index = frame.payload.chunkIndex;
-    if (
-      typeof index !== "number" ||
-      index <= (this.draft?.chunkIndex ?? -1) ||
-      (frame.chunkIndex !== undefined && frame.chunkIndex !== index)
-    )
+    if (typeof index !== "number" || (frame.chunkIndex !== undefined && frame.chunkIndex !== index))
       return false;
     if (frame.event === "turn_draft_snapshot") {
       return this.mergeDraft(turnDraftSnapshotPayloadSchema.parse(frame.payload));
     }
+    if (index <= (this.draft?.chunkIndex ?? -1)) return false;
     const updatedAt = frame.timestamp ?? this.session.updatedAt;
     const draft = this.draft ?? {
       sessionId,
@@ -281,6 +282,8 @@ export class SessionFeed {
         draft.thinking += delta;
       }
     } else return false;
+    // Only a complete snapshot can repair a missing delta at the same watermark.
+    if (index > draft.chunkIndex + 1) this.hasChunkGap = true;
     draft.chunkIndex = index;
     draft.updatedAt = updatedAt;
     this.draft = draft;

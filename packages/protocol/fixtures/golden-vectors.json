@@ -936,6 +936,58 @@
           "chunkIndex": 8
         }
       },
+      "skippedChunk": {
+        "type": "ephemeral",
+        "channel": "session:sess-01",
+        "event": "turn.text_delta",
+        "chunkIndex": 10,
+        "payload": {
+          "sessionId": "sess-01",
+          "turnId": "turn-01",
+          "delta": "!",
+          "chunkIndex": 10
+        }
+      },
+      "repairGap": {
+        "type": "ephemeral",
+        "channel": "session:sess-01",
+        "event": "turn_draft_snapshot",
+        "chunkIndex": 10,
+        "payload": {
+          "sessionId": "sess-01",
+          "turnId": "turn-01",
+          "text": "Here is the overview... continued here!",
+          "thinking": "Analyzing repo layout",
+          "toolCalls": [
+            {
+              "toolCallId": "tool-1",
+              "title": "Read README.md",
+              "kind": "read",
+              "status": "completed",
+              "rawInput": {
+                "path": "README.md"
+              }
+            }
+          ],
+          "chunkIndex": 10,
+          "updatedAt": "2026-12-10T10:01:01.000Z"
+        }
+      },
+      "conflictingDraft": {
+        "type": "ephemeral",
+        "channel": "session:sess-01",
+        "event": "turn_draft_snapshot",
+        "chunkIndex": 10,
+        "payload": {
+          "sessionId": "sess-01",
+          "turnId": "turn-01",
+          "text": "Here is the overview...",
+          "thinking": "",
+          "toolCalls": [],
+          "chunkIndex": 10,
+          "updatedAt": "2026-12-10T10:01:00.000Z"
+        }
+      },
       "resolved": {
         "type": "event",
         "channel": "session:sess-01",
@@ -1006,12 +1058,12 @@
         "type": "ephemeral",
         "channel": "session:sess-01",
         "event": "turn.text_delta",
-        "chunkIndex": 9,
+        "chunkIndex": 11,
         "payload": {
           "sessionId": "sess-01",
           "turnId": "turn-01",
           "delta": " stale",
-          "chunkIndex": 9
+          "chunkIndex": 11
         }
       },
       "epochChanged": {
@@ -1075,10 +1127,37 @@
         }
       },
       {
+        "frame": "skippedChunk",
+        "expect": {
+          "seq": 4,
+          "draft": "Here is the overview... continued!",
+          "pending": 1,
+          "replies": []
+        }
+      },
+      {
+        "frame": "repairGap",
+        "expect": {
+          "seq": 4,
+          "draft": "Here is the overview... continued here!",
+          "pending": 1,
+          "replies": []
+        }
+      },
+      {
+        "frame": "conflictingDraft",
+        "expect": {
+          "seq": 4,
+          "draft": "Here is the overview... continued here!",
+          "pending": 1,
+          "replies": []
+        }
+      },
+      {
         "frame": "resolved",
         "expect": {
           "seq": 5,
-          "draft": "Here is the overview... continued",
+          "draft": "Here is the overview... continued here!",
           "pending": 0,
           "replies": []
         }
@@ -1087,7 +1166,7 @@
         "frame": "resolved",
         "expect": {
           "seq": 5,
-          "draft": "Here is the overview... continued",
+          "draft": "Here is the overview... continued here!",
           "pending": 0,
           "replies": []
         }
@@ -1096,7 +1175,7 @@
         "frame": "reply",
         "expect": {
           "seq": 5,
-          "draft": "Here is the overview... continued",
+          "draft": "Here is the overview... continued here!",
           "pending": 0,
           "replies": []
         },
@@ -1106,7 +1185,7 @@
         "frame": "thinking",
         "expect": {
           "seq": 6,
-          "draft": "Here is the overview... continued",
+          "draft": "Here is the overview... continued here!",
           "pending": 0,
           "replies": []
         }
@@ -1140,6 +1219,15 @@
       },
       {
         "frame": "late",
+        "expect": {
+          "seq": 8,
+          "draft": "",
+          "pending": 0,
+          "replies": ["Final answer"]
+        }
+      },
+      {
+        "frame": "repairGap",
         "expect": {
           "seq": 8,
           "draft": "",
