@@ -1304,6 +1304,14 @@ test("setup, menu settings, protected Escape, cancel, retry and remove key", asy
   await page.getByRole("button", { name: "设置", exact: true }).click();
   const tab = dialog.getByRole("tab", { name: "小助" });
   await tab.click();
+  await dialog.getByRole("tab", { name: "项目", exact: true }).click();
+  await expect(dialog.getByRole("combobox", { name: "选择设备" })).toBeVisible();
+  await dialog.getByRole("tab", { name: "Hub 与多机" }).click();
+  await expect(dialog.getByText("已连接 Hub", { exact: true })).toBeVisible();
+  await tab.click();
+  await expect(dialog.getByRole("button", { name: "保存", exact: true })).toBeInViewport({
+    ratio: 1,
+  });
   const name = dialog.getByLabel("显示名");
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });

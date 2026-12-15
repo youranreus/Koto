@@ -40,6 +40,7 @@
 }
 .body {
   overflow: auto;
+  scroll-padding-bottom: 76px;
   min-height: 0;
   padding: var(--koto-spacing-xs);
 }
@@ -56,7 +57,7 @@
   padding: var(--koto-spacing-lg);
   background: var(--koto-bg-pane);
   border: 1px solid var(--koto-border-tertiary);
-  border-radius: var(--koto-radius-xxl);
+  border-radius: var(--koto-radius-settings-card);
 }
 .body :where(label) {
   display: grid;
@@ -83,4 +84,22 @@
   .tabs [role="tab"] {
     white-space: nowrap;
   }
+}
+
+.actions {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--koto-spacing-sm);
+  background: var(--koto-bg-canvas);
+  box-shadow: 0 -6px 0 var(--koto-bg-canvas);
+  padding: var(--koto-spacing-md) 0 var(--koto-spacing-xs);
+  border-top: 1px solid var(--koto-border-tertiary);
+}
+.actions span {
+  flex: 1;
+  min-width: 160px;
 }

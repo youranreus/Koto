@@ -165,7 +165,7 @@ function AssistantForm({
           />
         </label>
       </section>
-      <div className={styles.row}>
+      <div className={styles.actions}>
         {state === "failed" && <span role="alert">未保存，请检查模型服务、模型和连接后重试。</span>}
         {state === "saved" && <span role="status">已保存</span>}
         <Button
@@ -369,6 +369,7 @@ export function Settings({
           </Tabs.Root>
         )}
         {view.error && <p role="alert">{view.error}</p>}
+        {view.notice && <p role="status">{view.notice}</p>}
       </Dialog.Content>
     </Dialog.Root>
   );
