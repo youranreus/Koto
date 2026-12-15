@@ -1,0 +1,235 @@
+// Test host only. Never load the installed application or use the real account's clipboard/keychain.
+const assert = require("node:assert/strict");
+const { createCipheriv, createDecipheriv, randomBytes } = require("node:crypto");
+const fs = require("node:fs");
+const os = require("node:os");
+const { basename, join } = require("node:path");
+const { setTimeout: delay } = require("node:timers/promises");
+const { app, clipboard, dialog, safeStorage } = require("electron");
+const [, , home, phase] = process.argv;
+assert.match(basename(home), /^koto-dual-[a-zA-Z0-9]{6}$/);
+assert.equal(fs.realpathSync(home), home);
+assert.equal(process.env.HOME, home);
+assert.equal(fs.statSync(home).mode & 0o077, 0);
+const user = os.userInfo();
+assert.equal(fs.statSync(home).uid, user.uid);
+assert.notEqual(home, user.homedir);
+os.userInfo = () => ({ ...user, homedir: home });
+app.setPath("appData", home);
+app.setPath("sessionData", home);
+app.commandLine.appendSwitch("use-mock-keychain");
+app.dock?.hide();
+const { link, direct, other } = JSON.parse(fs.readFileSync(join(home, "scenario.json"), "utf8"));
+const key = phase === "locked" ? randomBytes(32) : fs.readFileSync(join(home, "key"));
+let credential;
+
+Object.assign(safeStorage, {
+  isEncryptionAvailable: () => true,
+  encryptString(value) {
+    credential = JSON.parse(value).credential;
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", key, iv);
+    return Buffer.concat([iv, cipher.update(value), cipher.final(), cipher.getAuthTag()]);
+  },
+  decryptString(value) {
+    const cipher = createDecipheriv("aes-256-gcm", key, value.subarray(0, 12));
+    cipher.setAuthTag(value.subarray(-16));
+    return Buffer.concat([cipher.update(value.subarray(12, -16)), cipher.final()]).toString();
+  },
+});
+clipboard.readText = () => {
+  assert.equal(phase, "pair");
+  return link;
+};
+dialog.showMessageBoxSync = (_owner, options) => {
+  assert.equal(phase, "pair");
+  assert.equal(options.buttons[1], "配对");
+  assert.ok(options.detail.includes("https://127.0.0.1:"));
+  return 1;
+};
+async function check(content) {
+  assert.equal(app.getPath("userData"), join(home, "Koto Desktop"));
+  const js = (source) => content.executeJavaScript(source);
+  const read = () => js('window.koto.local({kind:"read"})');
+  async function until(name, test) {
+    const end = Date.now() + 12000;
+    do {
+      if (await test()) return;
+      await delay(30);
+    } while (Date.now() < end);
+    const view = await read();
+    throw Error(
+      `Timeout ${name}, mode=${view.mode} hub=${view.hubStatus} connected=${view.connected} machines=${view.machines.length}`,
+    );
+  }
+  async function click(text) {
+    await until(text, () =>
+      js(`(()=>{
+      const button=[...document.querySelectorAll("button:enabled")].find(b=>b.textContent.trim()===${JSON.stringify(text)});
+      if(!button)return false;
+      button.click();return true;
+    })()`),
+    );
+  }
+  async function switchTo(machineId) {
+    const view = await read();
+    if (view.machineId !== machineId) {
+      await until("switch", () =>
+        js(`(()=>{
+        const button=[...document.querySelectorAll('[aria-label="设备"] button:enabled')].find(b=>b.value===${JSON.stringify(machineId)});
+        if(!button)return false;
+        button.click();return true;
+      })()`),
+      );
+    }
+    await until("target", async () => {
+      const view = await read();
+      return view.machineId === machineId && view.connected;
+    });
+  }
+  async function edit(text) {
+    await until("type", () =>
+      js(`(()=>{
+      const field=document.querySelector("textarea:enabled");
+      if(!field)return false;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(field,${JSON.stringify(text)});
+      field.dispatchEvent(new Event("input",{bubbles:true}));
+      return true;
+    })()`),
+    );
+    await until("saved", async () => (await read()).composer?.prompt === text);
+  }
+  async function send(label, text, first = false) {
+    if (first) {
+      await click("project");
+      await click("Codex");
+      assert.equal(
+        await js('document.querySelector("bdi").textContent'),
+        join(home, label, "project"),
+      );
+      await edit(text);
+    }
+    await click("发送");
+    await until("reply", () =>
+      js(
+        `[...document.querySelectorAll("[data-kind=assistant]")].some(b=>b.textContent===${JSON.stringify(`done ${label} ${text}`)})`,
+      ),
+    );
+    await until("settled", async () => {
+      const view = await read();
+      return !view.pending && !view.turnActive && !view.composer;
+    });
+  }
+  async function signal(name) {
+    fs.writeFileSync(join(home, name), "");
+    await until(name, () => fs.existsSync(join(home, `${name}-done`)));
+  }
+  async function restored(text) {
+    await until("draft", () =>
+      js(`document.querySelector("textarea")?.value===${JSON.stringify(text)}`),
+    );
+    await until("history", () => js('document.body.innerText.includes("done other one")'));
+    assert.equal((await read()).machineId, other);
+    assert.ok(!(await js('document.body.innerText.includes("done direct")')));
+  }
+  if (phase === "pair") {
+    assert.equal((await read()).mode, "embedded");
+    await click("仅远程");
+    await until("remote", async () => (await read()).mode === "remote");
+    await click("粘贴配对链接");
+    await until("directory", async () => (await read()).machines.length === 2);
+    assert.ok(credential);
+    const file = join(app.getPath("userData"), "connections", "desktop.json");
+    assert.equal(fs.statSync(file).mode & 0o077, 0);
+    for (const serialized of [fs.readFileSync(file, "utf8"), JSON.stringify(await read())]) {
+      assert.ok(!serialized.includes(credential) && !serialized.includes(link));
+    }
+    const machines = (await read()).machines;
+    assert.ok(machines.every((m) => !m.local));
+    assert.equal(machines[0].name, machines[1].name);
+    await switchTo(other);
+    await send("other", "one", true);
+    await switchTo(direct);
+    await click("project");
+    await click("Codex");
+    assert.equal(
+      await js('document.querySelector("bdi").textContent'),
+      join(home, "direct", "project"),
+    );
+    assert.ok(!(await js('document.body.innerText.includes("done other")')));
+    await edit("unrelated");
+    await switchTo(other);
+    await restored("");
+    await edit("draft");
+  } else if (phase === "locked") {
+    await restored("draft");
+    assert.equal((await read()).hubStatus, "reconnect");
+    await until("repair", () => js('document.body.innerText.includes("重新配对")'));
+    await edit("locked draft");
+  } else if (phase === "cold") {
+    await restored("locked draft");
+    const view = await read();
+    assert.equal(view.mode, "remote");
+    assert.equal(view.connected, false);
+    assert.equal(view.hubStatus, "offline");
+    await edit("two");
+    assert.ok(
+      await js(
+        '[...document.querySelectorAll("button:disabled")].some(b=>b.textContent.trim()==="发送")',
+      ),
+    );
+    await signal("online");
+    await until("remote reconnect", async () => (await read()).connected);
+    await restored("two");
+    await send("other", "two");
+  } else if (phase === "dual") {
+    await restored("");
+    await switchTo(other);
+    await click("外部 CLI");
+    await until("dual", async () => {
+      const view = await read();
+      return (
+        view.mode === "cli" &&
+        view.connected &&
+        view.hubStatus === "connected" &&
+        view.machines.length === 2
+      );
+    });
+    const machines = (await read()).machines;
+    assert.equal(machines.filter((m) => m.local).length, 1);
+    assert.equal(machines.find((m) => m.local).machineId, direct);
+    await send("direct", "alpha", true);
+    await switchTo(other);
+    await restored("");
+    await signal("offline");
+    await until("disconnect", async () => !(await read()).connected);
+    await switchTo(direct);
+    await edit("beta");
+    await send("direct", "beta");
+  } else if (phase === "independent") {
+    await until("online", async () => (await read()).hubStatus === "connected");
+    await switchTo(other);
+    await restored("");
+    await signal("stopLocal");
+    await until("local disconnect", async () =>
+      (await read()).machines.some((m) => m.local && !m.connected),
+    );
+    await edit("three");
+    await send("other", "three");
+  } else {
+    throw Error("unknown phase");
+  }
+  fs.writeFileSync(join(home, `${phase}-passed`), "");
+}
+app.once("browser-window-created", (_event, window) => {
+  window.webContents.once("did-finish-load", () =>
+    check(window.webContents).then(
+      () => app.exit(0),
+      (err) => {
+        console.error(err);
+        app.exit(1);
+      },
+    ),
+  );
+});
+require(join(home, "apps/desktop/dist/app/main.cjs"));
