@@ -115,7 +115,7 @@ async function setup() {
     );
     const hub = await connectHub(auth, options);
     cleanup.push(() => hub.close());
-    const client = new DispatchClient();
+    const client = new DispatchClient(dir);
     cleanup.push(() => client.disconnect());
     if (!hub.services) throw Error("no services");
     await client.connect(hub.services);
@@ -146,7 +146,7 @@ async function setup() {
     expect(data.result.structuredContent).toHaveProperty("proposalId");
     return data.result.structuredContent.proposalId;
   }
-  return { attach, open, propose, prompts };
+  return { attach, open, propose, prompts, dir };
 }
 it("requires a scoped IPC action and refuses additional or ambiguous fields", () => {
   expect(() =>
@@ -293,6 +293,7 @@ it("previews unsaved files, checks the exact trusted target, and opens one linke
   });
   expect(client.snapshot().options?.git).toBe(true);
   expect(client.snapshot().preview?.sessionId).toBe(sessionId);
+  execFileSync("git", ["switch", "-c", "feature"], { cwd: two.project, stdio: "ignore" });
   const selected = {
     sourceSessionId: sessionId,
     sourceMachineId: one.machineId,
@@ -307,6 +308,7 @@ it("previews unsaved files, checks the exact trusted target, and opens one linke
   };
   expect(renderedPrompt).toContain("retain the earlier discussion");
   expect(renderedPrompt).toContain("Check this");
+  expect(renderedPrompt).not.toContain("**Target Branch**: `main`");
   await expect(
     services.request(
       "hub.session.handoff",
@@ -360,4 +362,97 @@ it("previews unsaved files, checks the exact trusted target, and opens one linke
       .snapshot()
       .links.some((l) => l.child.machineId === one.machineId && l.parent.sessionId === sessionId),
   ).toBe(true);
+}, 15000);
+
+it.each([
+  ["cancelled", "派发请求已取消。"],
+  ["expired", "派发请求已过期。"],
+])(
+  "distinguishes %s from a decision by another client",
+  async (currentStatus, message) => {
+    const { open, propose, attach } = await setup();
+    const target = await attach("one");
+    const { client, services } = await open();
+    const proposalId = await propose(target.projectId);
+    await expect.poll(() => client.snapshot().proposals[0]?.proposalId).toBe(proposalId);
+    const request = services.request.bind(services);
+    vi.spyOn(services, "request").mockImplementation(async (method, params, id) => {
+      if (method === "dispatch.proposal.respond")
+        throw Object.assign(Error(currentStatus), {
+          code: "already_resolved",
+          details: { currentStatus, proposalId },
+        });
+      return request(method, params, id);
+    });
+    await expect(
+      client.run({ kind: "reject", token: client.snapshot().token, proposalId }),
+    ).rejects.toThrow(message);
+    expect(client.snapshot().notice).toBe(message);
+  },
+  15000,
+);
+it("does not create another child after a failed first turn and exposes the created session", async () => {
+  const { open, attach, dir } = await setup();
+  const a = await attach("one"),
+    b = await attach("two");
+  const { client, services } = await open();
+  const created = (await a.local.request(
+    "session.create",
+    { projectId: a.projectId, harnessId: "codex", title: "Source", prompt: "Source" },
+    crypto.randomUUID(),
+  )) as { session: { sessionId: string } };
+  const source = { machineId: a.machineId, sessionId: created.session.sessionId };
+  const token = client.snapshot().token;
+  await expect
+    .poll(async () =>
+      (
+        (await services.request("hub.session.transcript", source)) as {
+          entries: { event: string }[];
+        }
+      ).entries.map((e) => e.event),
+    )
+    .toContain("session.turn.completed");
+  const read = { kind: "preview" as const, token, ...source };
+  await vi.waitFor(() => client.run(read));
+  const preview = client.snapshot().preview;
+  if (!preview) throw Error("no preview");
+  await client.run({
+    kind: "prepare",
+    token,
+    previewId: preview.previewId,
+    targetMachineId: b.machineId,
+    targetProjectId: b.projectId,
+    targetHarnessId: "codex",
+    autoStartTurn: true,
+  });
+  const prepared = client.snapshot().prepared;
+  if (!prepared) throw Error("no brief");
+  const prompt = vi
+    .spyOn(b.machine.getSessionManager(), "promptSession")
+    .mockRejectedValueOnce(Error("first turn failed"));
+  const confirm = {
+    kind: "handoff" as const,
+    token,
+    confirmationId: prepared.confirmationId,
+    confirmed: true as const,
+  };
+  await expect(client.run(confirm)).rejects.toThrow("派生会话");
+  await expect
+    .poll(() => client.snapshot().links.filter((l) => l.parent.sessionId === source.sessionId))
+    .toHaveLength(1);
+  await expect(client.run(confirm)).rejects.toThrow();
+  await expect(client.run(read)).rejects.toThrow("核对");
+  const recovery = client.snapshot().unverified?.[0];
+  expect(recovery).toMatchObject(source);
+  client.disconnect();
+  const restored = new DispatchClient(dir);
+  cleanup.push(() => restored.disconnect());
+  await restored.connect(services);
+  const reload = { ...read, token: restored.snapshot().token };
+  await expect(restored.run(reload)).rejects.toThrow("核对");
+  await restored.run({ ...reload, reviewedId: recovery?.id });
+  expect(restored.snapshot().preview?.sessionId).toBe(source.sessionId);
+  expect(restored.snapshot().unverified).toEqual([]);
+  expect(prompt).toHaveBeenCalledTimes(1);
+  expect(restored.snapshot().links).toHaveLength(1);
 }, 15000);

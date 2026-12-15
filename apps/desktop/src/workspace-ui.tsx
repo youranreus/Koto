@@ -167,6 +167,9 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
             <HandoffPanel
               key={view.sessionId}
               {...dispatch}
+              onSession={(machineId, projectId, sessionId) =>
+                void commands.openSession({ machineId, projectId, sessionId })
+              }
               machineId={view.machineId}
               sessionId={view.sessionId}
             />

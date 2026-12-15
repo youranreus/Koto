@@ -55,12 +55,33 @@ const view: DispatchView = {
 function App() {
   const [result, setResult] = useState("");
   const [locked, lock] = useState(false);
+  const [failed, fail] = useState(false);
   const [prepared, review] = useState<DispatchView["prepared"]>();
   const props = {
     targetKey: "target",
     view: {
       ...view,
       globalLocked: locked,
+      ...(failed
+        ? {
+            preview: undefined,
+            unverified: [
+              {
+                id: "attempt",
+                machineId: "m",
+                sessionId: "s",
+                targetMachineId: "m",
+                targetProjectId: "repo",
+              },
+            ],
+            links: [
+              {
+                parent: { machineId: "m", sessionId: "s", projectId: "repo", title: "来源" },
+                child: { machineId: "m", sessionId: "child", projectId: "repo", title: "已建会话" },
+              },
+            ],
+          }
+        : {}),
       prepared,
       options: {
         machineId: "m",
@@ -75,8 +96,12 @@ function App() {
       if (action.kind === "prepare")
         review({ confirmationId: "confirmed", action, renderedPrompt: "完整简报示例" });
       setResult(JSON.stringify(action));
+      if (action.kind === "handoff" && prepared?.action.note === "fail") {
+        fail(true);
+        throw Error("lost");
+      }
     },
-    onSession: () => {},
+    onSession: (_machineId: string, _projectId: string, id: string) => setResult(id),
   };
   return (
     <DesignProvider>

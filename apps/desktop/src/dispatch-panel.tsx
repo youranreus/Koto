@@ -323,7 +323,14 @@ export function DispatchPanel({
   );
 }
 type HandoffProps = Props & { machineId: string; sessionId: string };
-function Transfer({ view, run, sessionId, machineId, targetKey: collaborationKey }: HandoffProps) {
+function Transfer({
+  view,
+  run,
+  sessionId,
+  machineId,
+  onSession,
+  targetKey: collaborationKey,
+}: HandoffProps) {
   const { execute, error } = useRun(run);
   const [open, setOpen] = useState(false);
   const [targetKey, select] = useState("");
@@ -344,7 +351,16 @@ function Transfer({ view, run, sessionId, machineId, targetKey: collaborationKey
   const [review, showReview] = useState(false);
   const prepared =
     review && view.prepared?.action.previewId === preview?.previewId ? view.prepared : undefined;
-  const initial = { kind: "preview", machineId, sessionId, token: view.token } as const;
+  const recovery = view.unverified?.find(
+    (v) => v.machineId === machineId && v.sessionId === sessionId,
+  );
+  const initial = {
+    kind: "preview",
+    machineId,
+    sessionId,
+    token: view.token,
+    ...(recovery ? { reviewedId: recovery.id } : {}),
+  } as const;
   const selection = preview &&
     target && {
       token: view.token,
@@ -410,9 +426,9 @@ function Transfer({ view, run, sessionId, machineId, targetKey: collaborationKey
         <Button
           size="sm"
           disabled={!view.connected}
-          onClick={load}
+          onClick={recovery ? undefined : load}
           data-collaboration-target={collaborationKey}
-          data-dispatch-action={JSON.stringify(initial)}
+          data-dispatch-action={recovery ? undefined : JSON.stringify(initial)}
         >
           交接会话
         </Button>
@@ -423,164 +439,221 @@ function Transfer({ view, run, sessionId, machineId, targetKey: collaborationKey
           交接只传递会话摘要，不会同步源码。请核对目标工作目录，执行操作需审批。
         </Dialog.Description>
         <div className={styles.stack}>
-          {preview && (
+          {recovery ? (
             <>
-              <strong>
-                {preview.title} {preview.branch}
-              </strong>
-              {!preview.verified && (
-                <span className={styles.warning}>
-                  未能核实来源设备的工作目录，部分改动可能缺失。
-                </span>
-              )}
-              {preview.hasUncommittedChanges && (
-                <span className={styles.warning}>
-                  有 {preview.changedFilesCount} 个文件未提交，请先核对改动。
-                </span>
-              )}
-              {preview.hasUnpushedCommits && (
-                <span className={styles.warning}>
-                  有 {preview.unpushedCommitCount} 次提交未推送，目标设备可能缺少改动。
-                </span>
-              )}
-              {preview.unpushedCommitCount === undefined && (
-                <span className={styles.warning}>无法核实是否有未推送的提交。</span>
-              )}
-              {prepared ? (
-                <>
-                  <strong>交接简报预览</strong>
-                  <div className={styles.scroll}>{prepared.renderedPrompt}</div>
-                  <div>
-                    {draft.worktreeId
-                      ? options?.worktrees.find((w) => w.id === draft.worktreeId)?.path
-                      : draft.createWorktree
-                        ? "新建 Worktree"
-                        : "项目主目录"}{" "}
-                    · {autoStartTurn ? "交接后立即开始" : "仅创建会话"}
-                  </div>
-                  <Button disabled={busy} onClick={() => showReview(false)}>
-                    修改设置
+              <div role="alert">
+                {busy
+                  ? "正在核对交接结果…"
+                  : "未能确认交接结果。目标设备可能已创建会话，请先核对派生会话，避免重复交接。"}
+              </div>
+              {view.links
+                .filter(
+                  ({ parent, child }) =>
+                    parent.machineId === machineId &&
+                    parent.sessionId === sessionId &&
+                    child.machineId === recovery.targetMachineId &&
+                    child.projectId === recovery.targetProjectId,
+                )
+                .map(({ child }) => (
+                  <Button
+                    key={child.sessionId}
+                    disabled={busy}
+                    onClick={() => {
+                      setOpen(false);
+                      onSession(child.machineId, child.projectId, child.sessionId);
+                    }}
+                  >
+                    打开派生会话 · {child.title}
                   </Button>
-                </>
-              ) : (
+                ))}
+              <Button
+                disabled={busy}
+                onClick={() => void execute({ kind: "refresh", token: view.token })}
+              >
+                刷新派生会话
+              </Button>
+              <Button
+                disabled={busy || !view.connected}
+                data-collaboration-target={collaborationKey}
+                data-dispatch-action={JSON.stringify(initial)}
+                onClick={load}
+              >
+                已核对，重新预览
+              </Button>
+              <Button disabled={busy} onClick={() => setOpen(false)}>
+                取消
+              </Button>
+            </>
+          ) : (
+            <>
+              {preview && (
                 <>
-                  <Select.Root
-                    value={targetKey}
-                    onValueChange={(next) => {
-                      select(next);
-                      setDraft({ prompt: "" });
-                    }}
-                    disabled={busy}
-                  >
-                    <Select.Trigger aria-label="目标设备与项目">
-                      <Select.Value placeholder="选择目标设备与项目" />
-                      <Select.Icon />
-                    </Select.Trigger>
-                    <Select.Content>
-                      {preview.targets.map((t) => {
-                        const m = view.machines.find((entry) => entry.machineId === t.machineId);
-                        return (
-                          <Select.Item key={key(t)} value={key(t)} disabled={!ready(t.machineId)}>
-                            {m?.name ?? "未知设备"} · {t.name} {t.path}
-                            {!ready(t.machineId) && "（离线或已锁定）"}
-                          </Select.Item>
-                        );
-                      })}
-                    </Select.Content>
-                  </Select.Root>
-                  <Select.Root
-                    value={tool}
-                    onValueChange={(value) => {
-                      if (Object.hasOwn(tools, value)) setTool(value as Harness);
-                    }}
-                    disabled={busy}
-                  >
-                    <Select.Trigger aria-label="目标智能体">
-                      <Select.Value />
-                      <Select.Icon />
-                    </Select.Trigger>
-                    <Select.Content>
-                      {Object.entries(tools).map(([id, name]) => (
-                        <Select.Item key={id} value={id}>
-                          {name}
-                        </Select.Item>
-                      ))}
-                    </Select.Content>
-                  </Select.Root>
-                  {selection && (
-                    <WorkspaceOptionsEditor
-                      options={options}
-                      draft={draft}
-                      change={(patch) => setDraft({ ...draft, ...patch })}
-                      disabled={busy}
-                      load={() => void execute({ kind: "options", ...selection })}
-                    />
+                  <strong>
+                    {preview.title} {preview.branch}
+                  </strong>
+                  {!preview.verified && (
+                    <span className={styles.warning}>
+                      未能核实来源设备的工作目录，部分改动可能缺失。
+                    </span>
                   )}
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={autoStartTurn}
-                      disabled={busy}
-                      onChange={(e) => start(e.target.checked)}
-                    />
-                    交接后立即开始
-                  </label>
-                  <TextArea
-                    aria-label="交接备注"
-                    placeholder="补充交接说明"
-                    disabled={busy}
-                    value={note}
-                    onChange={(e) => setNote(e.target.value)}
-                  />
+                  {preview.hasUncommittedChanges && (
+                    <span className={styles.warning}>
+                      有 {preview.changedFilesCount} 个文件未提交，请先核对改动。
+                    </span>
+                  )}
+                  {preview.hasUnpushedCommits && (
+                    <span className={styles.warning}>
+                      有 {preview.unpushedCommitCount} 次提交未推送，目标设备可能缺少改动。
+                    </span>
+                  )}
+                  {preview.unpushedCommitCount === undefined && (
+                    <span className={styles.warning}>无法核实是否有未推送的提交。</span>
+                  )}
+                  {prepared ? (
+                    <>
+                      <strong>交接简报预览</strong>
+                      <div className={styles.scroll}>{prepared.renderedPrompt}</div>
+                      <div>
+                        {draft.worktreeId
+                          ? options?.worktrees.find((w) => w.id === draft.worktreeId)?.path
+                          : draft.createWorktree
+                            ? "新建 Worktree"
+                            : "项目主目录"}{" "}
+                        · {autoStartTurn ? "交接后立即开始" : "仅创建会话"}
+                      </div>
+                      <Button disabled={busy} onClick={() => showReview(false)}>
+                        修改设置
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <Select.Root
+                        value={targetKey}
+                        onValueChange={(next) => {
+                          select(next);
+                          setDraft({ prompt: "" });
+                        }}
+                        disabled={busy}
+                      >
+                        <Select.Trigger aria-label="目标设备与项目">
+                          <Select.Value placeholder="选择目标设备与项目" />
+                          <Select.Icon />
+                        </Select.Trigger>
+                        <Select.Content>
+                          {preview.targets.map((t) => {
+                            const m = view.machines.find(
+                              (entry) => entry.machineId === t.machineId,
+                            );
+                            return (
+                              <Select.Item
+                                key={key(t)}
+                                value={key(t)}
+                                disabled={!ready(t.machineId)}
+                              >
+                                {m?.name ?? "未知设备"} · {t.name} {t.path}
+                                {!ready(t.machineId) && "（离线或已锁定）"}
+                              </Select.Item>
+                            );
+                          })}
+                        </Select.Content>
+                      </Select.Root>
+                      <Select.Root
+                        value={tool}
+                        onValueChange={(value) => {
+                          if (Object.hasOwn(tools, value)) setTool(value as Harness);
+                        }}
+                        disabled={busy}
+                      >
+                        <Select.Trigger aria-label="目标智能体">
+                          <Select.Value />
+                          <Select.Icon />
+                        </Select.Trigger>
+                        <Select.Content>
+                          {Object.entries(tools).map(([id, name]) => (
+                            <Select.Item key={id} value={id}>
+                              {name}
+                            </Select.Item>
+                          ))}
+                        </Select.Content>
+                      </Select.Root>
+                      {selection && (
+                        <WorkspaceOptionsEditor
+                          options={options}
+                          draft={draft}
+                          change={(patch) => setDraft({ ...draft, ...patch })}
+                          disabled={busy}
+                          load={() => void execute({ kind: "options", ...selection })}
+                        />
+                      )}
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={autoStartTurn}
+                          disabled={busy}
+                          onChange={(e) => start(e.target.checked)}
+                        />
+                        交接后立即开始
+                      </label>
+                      <TextArea
+                        aria-label="交接备注"
+                        placeholder="补充交接说明"
+                        disabled={busy}
+                        value={note}
+                        onChange={(e) => setNote(e.target.value)}
+                      />
+                    </>
+                  )}
                 </>
               )}
+              {error}
+              <div className={styles.actions}>
+                <Button
+                  disabled={busy || !view.connected}
+                  data-collaboration-target={collaborationKey}
+                  data-dispatch-action={JSON.stringify(initial)}
+                  onClick={load}
+                >
+                  重新读取
+                </Button>
+                {confirm ? (
+                  <Button
+                    variant="primary"
+                    disabled={busy || !view.connected || !target || !ready(target.machineId)}
+                    data-collaboration-target={collaborationKey}
+                    data-dispatch-action={JSON.stringify(confirm)}
+                    onClick={async () => {
+                      if (await execute(confirm)) {
+                        setOpen(false);
+                        setNote("");
+                      }
+                    }}
+                  >
+                    确认交接
+                  </Button>
+                ) : (
+                  <Button
+                    variant="primary"
+                    disabled={
+                      busy ||
+                      !view.connected ||
+                      !target ||
+                      !ready(target.machineId) ||
+                      !!((draft.createWorktree || draft.worktreeId) && !options?.git) ||
+                      !!(
+                        draft.createWorktree?.createBranch === false && !draft.createWorktree.branch
+                      )
+                    }
+                    onClick={() => void prepare()}
+                  >
+                    预览简报
+                  </Button>
+                )}
+                <Button disabled={busy} onClick={() => setOpen(false)}>
+                  取消
+                </Button>
+              </div>
             </>
           )}
-          {error}
-          <div className={styles.actions}>
-            <Button
-              disabled={busy || !view.connected}
-              data-collaboration-target={collaborationKey}
-              data-dispatch-action={JSON.stringify(initial)}
-              onClick={load}
-            >
-              重新读取
-            </Button>
-            {confirm ? (
-              <Button
-                variant="primary"
-                disabled={busy || !view.connected || !target || !ready(target.machineId)}
-                data-collaboration-target={collaborationKey}
-                data-dispatch-action={JSON.stringify(confirm)}
-                onClick={async () => {
-                  if (await execute(confirm)) {
-                    setOpen(false);
-                    setNote("");
-                  }
-                }}
-              >
-                确认交接
-              </Button>
-            ) : (
-              <Button
-                variant="primary"
-                disabled={
-                  busy ||
-                  !view.connected ||
-                  !target ||
-                  !ready(target.machineId) ||
-                  !!((draft.createWorktree || draft.worktreeId) && !options?.git) ||
-                  !!(draft.createWorktree?.createBranch === false && !draft.createWorktree.branch)
-                }
-                onClick={() => void prepare()}
-              >
-                预览简报
-              </Button>
-            )}
-            <Button disabled={busy} onClick={() => setOpen(false)}>
-              取消
-            </Button>
-          </div>
         </div>
       </Dialog.Content>
     </Dialog.Root>

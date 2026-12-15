@@ -21,12 +21,13 @@ function operation(op: Snapshot["pending"]) {
 export class AssistantDesktop {
   private readonly mind: MindClient;
   private readonly tasks: TaskClient;
-  private readonly dispatch = new DispatchClient();
+  private readonly dispatch: DispatchClient;
   private readonly unsubscribe: (() => void)[];
   private services: HubServices | undefined;
   constructor(root: string, hubId: string, deviceId: string, changed: () => void) {
     this.mind = new MindClient(root, hubId, deviceId);
     this.tasks = new TaskClient(this.mind);
+    this.dispatch = new DispatchClient(root);
     this.unsubscribe = [
       this.mind.subscribe(changed),
       this.tasks.subscribe(changed),

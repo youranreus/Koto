@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   type DispatchProposal,
   dispatchProposalListResultSchema,
@@ -16,6 +16,7 @@ import {
 import { z } from "zod";
 import { links, preview, summary, workspaceOptions } from "./dispatch-handoff.ts";
 import type { HubServices } from "./hub-services.ts";
+import { PrivateJsonFile } from "./storage.ts";
 
 const id = z.string().trim().min(1).max(512);
 const token = z.uuid();
@@ -23,10 +24,20 @@ const panicTarget = z.discriminatedUnion("scope", [
   z.strictObject({ scope: z.literal("global") }),
   z.strictObject({ scope: z.literal("machine"), machineId: id }),
 ]);
+const pendingHandoffs = z.array(
+  z.object({ id: token, machineId: id, sessionId: id, targetMachineId: id, targetProjectId: id }),
+);
+type PendingHandoffs = z.infer<typeof pendingHandoffs>;
 const selection = { token, previewId: token, targetMachineId: id, targetProjectId: id };
 const branch = id.regex(/^[^\r\n\0]+$/);
 const actions = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("preview"), token, machineId: id, sessionId: id }),
+  z.strictObject({
+    kind: z.literal("preview"),
+    reviewedId: token.optional(),
+    token,
+    machineId: id,
+    sessionId: id,
+  }),
   z.strictObject({ kind: z.literal("options"), ...selection }),
   z.strictObject({
     kind: z.literal("prepare"),
@@ -116,6 +127,7 @@ function card({
   };
 }
 export type DispatchView = {
+  unverified?: PendingHandoffs;
   token: string;
   connected: boolean;
   pending: string[];
@@ -179,6 +191,15 @@ async function list(hub: HubServices) {
 
 export class DispatchClient {
   private hub: HubServices | undefined;
+  private readonly directory: string | undefined;
+  private journal: PrivateJsonFile<PendingHandoffs> | undefined;
+  constructor(directory?: string) {
+    this.directory = directory;
+  }
+  private record(unverified: PendingHandoffs) {
+    this.journal?.save(unverified);
+    this.update({ unverified });
+  }
   private view = initial();
   private listeners = new Set<() => void>();
   private subscriptions: (() => void)[] = [];
@@ -208,6 +229,15 @@ export class DispatchClient {
   }
   async connect(hub: HubServices) {
     this.disconnect();
+    if (this.directory) {
+      const key = createHash("sha256")
+        .update(JSON.stringify([hub.hubId, hub.deviceId]))
+        .digest("hex");
+      this.journal = new PrivateJsonFile(this.directory, `handoff-${key}.json`, (raw) =>
+        pendingHandoffs.parse(raw),
+      );
+      this.view.unverified = this.journal.load() ?? [];
+    }
     this.hub = hub;
     this.subscriptions.push(
       hub.onClose(() => {
@@ -279,9 +309,17 @@ export class DispatchClient {
     try {
       switch (action.kind) {
         case "preview": {
+          const pending = this.view.unverified?.find(
+            (v) => v.machineId === action.machineId && v.sessionId === action.sessionId,
+          );
+          if (pending?.id !== action.reviewedId) throw Error("请先核对派生会话，避免重复交接。");
           this.update({ preview: undefined, prepared: undefined, options: undefined });
           const data = await preview(hub, action.machineId, action.sessionId);
-          if (this.hub === hub) this.update({ preview: data });
+          if (this.hub === hub) {
+            if (pending)
+              this.record((this.view.unverified ?? []).filter((v) => v.id !== pending.id));
+            this.update({ preview: data });
+          }
           break;
         }
         case "options":
@@ -413,6 +451,17 @@ export class DispatchClient {
       return;
     }
     if (!previous) throw Error("请先核对简报。");
+    const actionId = previous.confirmationId;
+    this.record([
+      ...(this.view.unverified ?? []),
+      {
+        id: actionId,
+        machineId: sourceMachineId,
+        sessionId: sourceSessionId,
+        targetMachineId,
+        targetProjectId,
+      },
+    ]);
     this.update({ preview: undefined, prepared: undefined, options: undefined });
     try {
       const result = hubSessionHandoffResultSchema.parse(
@@ -424,7 +473,7 @@ export class DispatchClient {
             autoStartTurn: a.autoStartTurn,
             runtimeMode: "approval-required",
           },
-          randomUUID(),
+          actionId,
         ),
       );
       const child = result.session;
@@ -436,7 +485,10 @@ export class DispatchClient {
         child.handoffFromSessionId !== sourceSessionId
       )
         throw Error();
-      if (this.hub === hub) this.update({ notice: "已交接，可打开派生会话。" });
+      if (this.hub === hub) {
+        this.record((this.view.unverified ?? []).filter((v) => v.id !== actionId));
+        this.update({ notice: "已交接，可打开派生会话。" });
+      }
     } catch {
       if (this.hub === hub) this.update({ notice: "未收到交接结果，请先查看派生会话。" });
       throw Error("请先核对派生会话，避免重复交接。");
@@ -523,12 +575,25 @@ export class DispatchClient {
         });
     } catch (error) {
       if (error instanceof Error && "code" in error && error.code === "already_resolved") {
+        const details = z
+          .object({ currentStatus: z.string(), resolvedByDeviceId: z.string().optional() })
+          .safeParse("details" in error ? error.details : undefined);
+        const status = details.data?.currentStatus;
+        const notice =
+          status === "expired"
+            ? "派发请求已过期。"
+            : status === "cancelled"
+              ? "派发请求已取消。"
+              : (status === "approved" || status === "rejected") &&
+                  details.data?.resolvedByDeviceId !== hub.deviceId
+                ? "已在另一台设备处理。"
+                : "派发请求已处理。";
         if (this.hub === hub)
           this.update({
-            notice: "已在另一台设备处理。",
+            notice,
             proposals: this.view.proposals.filter((p) => p.proposalId !== a.proposalId),
           });
-        throw Error("已在另一台设备处理。");
+        throw Error(notice);
       }
       if (this.hub === hub) this.update({ notice: "请核对派发结果，其他设备可能已经处理。" });
       throw Error("未收到有效回执，请核对派发结果。");

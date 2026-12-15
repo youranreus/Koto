@@ -76,3 +76,24 @@ test("reviews the prepared brief before handing off to a selected worktree", asy
   await dialog.getByText("确认交接").click();
   await expect(page.locator("output")).toContainText('"confirmationId":"confirmed"');
 });
+
+test("shows the existing child and requires acknowledgement after an unverified handoff", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: "交接会话" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("目标设备与项目").click();
+  await page.getByRole("option").first().click();
+  await dialog.getByLabel("交接备注").fill("fail");
+  await dialog.getByText("预览简报").click();
+  await dialog.getByText("确认交接").click();
+  await expect(dialog).toContainText("请先核对派生会话", { timeout: 1000 });
+  await expect(dialog.getByRole("button", { name: "确认交接", exact: true })).toHaveCount(0);
+  await expect(dialog.getByText("重新读取")).toHaveCount(0);
+  await dialog.getByRole("button", { name: /已建会话/ }).click();
+  await expect(page.locator("output")).toHaveText("child");
+  await page.getByRole("button", { name: "交接会话" }).click();
+  await expect(page.locator("output")).toHaveText("child");
+  await dialog.getByRole("button", { name: "已核对，重新预览" }).click();
+  await expect(page.locator("output")).toContainText('"reviewedId":"attempt"');
+});

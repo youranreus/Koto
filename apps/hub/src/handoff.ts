@@ -518,9 +518,8 @@ export class CrossMachineHandoffOrchestrator {
     };
 
     const generatedAt = new Date(this.now()).toISOString();
-    const targetBranchHint =
-      params.createWorktree?.branch ??
-      (params.useMainWorkspace === true ? targetProject.defaultBranch : undefined);
+    // The registered default branch may differ from the target checkout's current HEAD.
+    const targetBranchHint = params.createWorktree?.branch;
 
     const brief = buildCrossMachineHandoffBrief({
       sourceSession,
