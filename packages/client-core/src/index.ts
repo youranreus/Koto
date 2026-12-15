@@ -1,13 +1,21 @@
 import { randomUUID } from "node:crypto";
 import {
   ATTACHMENT_MAX_PER_MESSAGE,
+  type CodingSession,
   harnessCatalogGetResultSchema,
   type Project,
+  projectBranchesListResultSchema,
   projectListResultSchema,
   projectRegisterResultSchema,
+  type SessionStrategyUpdateParams,
   sessionCreateResultSchema,
+  sessionDeleteResultSchema,
+  sessionListResultSchema,
   sessionPromptParamsSchema,
   sessionPromptResultSchema,
+  sessionStrategyUpdateParamsSchema,
+  sessionStrategyUpdateResultSchema,
+  worktreeListResultSchema,
 } from "@koto/protocol";
 import { KotoTransportError } from "@koto/transport";
 import type { AttachmentInput, AttachmentRef, AttachmentVault } from "./attachments.ts";
@@ -51,6 +59,7 @@ export {
 } from "./runtime.ts";
 
 import { SessionFeed } from "./session.ts";
+import { SessionStrategies } from "./strategy.ts";
 import type { LocalConnection } from "./types.ts";
 
 export { connectLoopback } from "./loopback.ts";
@@ -88,10 +97,13 @@ export class LocalClient {
   private feed: SessionFeed | undefined;
   private unsubscribe: (() => void) | undefined;
   private generation = 0;
+  private selection = 0;
   private registering = false;
   private readonly newId: () => string;
   private connection: LocalConnection | undefined;
   private ready = false;
+  private sessions: CodingSession[] = [];
+  private directoryGeneration = 0;
   private projects: Project[] = [];
   private record: LocalRecord | undefined;
   private savedHistory: History | undefined;
@@ -105,6 +117,7 @@ export class LocalClient {
     this.newId = options.newId ?? randomUUID;
     const record = this.storage.load();
     this.record = record === undefined ? undefined : localRecordSchema.parse(record);
+    this.sessions = this.record?.sessions ?? [];
     this.projects = this.record?.directory ?? (this.record ? [this.record.project] : []);
     this.restoreHistory();
   }
@@ -172,7 +185,11 @@ export class LocalClient {
     }
   }
   private save(record: LocalRecord) {
-    const checked = localRecordSchema.parse({ ...record, directory: this.projects });
+    const checked = localRecordSchema.parse({
+      ...record,
+      directory: this.projects,
+      sessions: this.sessions,
+    });
     this.commit(checked);
     this.checkedPending = record.pending === this.checkedPending ? checked.pending : undefined;
     this.record = checked;
@@ -204,6 +221,7 @@ export class LocalClient {
       connected: this.connected,
       projects:
         this.projects.length || !this.record || this.ready ? this.projects : [this.record.project],
+      sessions: this.sessions,
       composerTarget: this.record
         ? { projectId: this.record.project.projectId, sessionId: this.record.session?.sessionId }
         : undefined,
@@ -214,7 +232,7 @@ export class LocalClient {
           value.sessionId === this.record.session?.sessionId,
       )?.value,
       project: this.record?.project,
-      session,
+      session: session ? this.strategies.visible(session) : undefined,
       pending: this.record?.pending,
       manualReturnId: this.manualReturnId(),
       returnableId:
@@ -239,6 +257,17 @@ export class LocalClient {
       result.projects.some((p) => p.machineId !== connection.machineId)
     )
       throw new Error("local_directory_mismatch");
+    this.sessions = this.sessions.filter(
+      (s) =>
+        this.record?.epochId === connection.epochId &&
+        result.projects.some(
+          (p) =>
+            p.projectId === s.projectId &&
+            this.projects.some(
+              (old) => old.projectId === p.projectId && old.rootPath === p.rootPath,
+            ),
+        ),
+    );
     this.projects = result.projects;
   }
   async refreshWorkspace() {
@@ -319,6 +348,74 @@ export class LocalClient {
     if (!this.ready || !this.connection?.connected) throw new Error("offline");
     return this.connection;
   }
+  async requestSessions() {
+    const connection = this.online();
+    const generation = ++this.directoryGeneration;
+    const { sessions, epochId } = sessionListResultSchema.parse(
+      await connection.request("session.list", {}),
+    );
+    if (
+      this.online() !== connection ||
+      generation !== this.directoryGeneration ||
+      epochId !== connection.epochId ||
+      new Set(sessions.map((s) => s.sessionId)).size !== sessions.length ||
+      sessions.some(
+        (s) =>
+          s.machineId !== connection.machineId ||
+          !this.projects.some((p) => p.projectId === s.projectId),
+      )
+    )
+      throw Error("wrong_session_list");
+    this.sessions = sessions;
+    if (this.record) this.save(this.record);
+    else this.publish();
+    return structuredClone(sessions);
+  }
+  startSession(projectId: string) {
+    const project = this.projects.find((p) => p.projectId === projectId);
+    const epochId = this.connection?.epochId ?? this.record?.epochId;
+    if (!project || !epochId || this.registering || (this.connection && !this.connected))
+      throw Error("cannot_select");
+    this.activateProject(project, epochId, null);
+  }
+  async selectSession(sessionId: string) {
+    const session = this.sessions.find((s) => s.sessionId === sessionId);
+    const project = this.projects.find((p) => p.projectId === session?.projectId);
+    const epochId = this.connection?.epochId ?? this.record?.epochId;
+    if (
+      !session ||
+      !project ||
+      !epochId ||
+      this.registering ||
+      (this.connection && !this.connected)
+    )
+      throw Error("wrong_session");
+    this.activateProject(project, epochId, session);
+    if (this.connected) await this.refreshSession();
+  }
+  async requestWorkspaceOptions(projectId: string) {
+    const connection = this.online();
+    const generation = this.generation;
+    if (this.record?.project.projectId !== projectId || !this.listed(this.record))
+      throw Error("wrong_project");
+    const [branches, list] = await Promise.all([
+      connection
+        .request("project.branches.list", { projectId })
+        .then((r) => projectBranchesListResultSchema.parse(r)),
+      connection
+        .request("worktree.list", { projectId })
+        .then((r) => worktreeListResultSchema.parse(r)),
+    ]);
+    if (
+      this.online() !== connection ||
+      generation !== this.generation ||
+      branches.projectId !== projectId ||
+      list.epochId !== connection.epochId ||
+      list.worktrees.some((w) => w.machineId !== connection.machineId || w.projectId !== projectId)
+    )
+      throw Error("wrong_project");
+    return { branches, worktrees: list.worktrees.filter((w) => w.status === "active") };
+  }
   async requestCatalog() {
     const connection = this.online();
     const { catalog, epochId } = harnessCatalogGetResultSchema.parse(
@@ -382,7 +479,7 @@ export class LocalClient {
       return;
     this.activateProject(project, epochId);
   }
-  private activateProject(project: Project, epochId: string) {
+  private activateProject(project: Project, epochId: string, target?: CodingSession | null) {
     const previous = this.record;
     const inactive = [...(previous?.inactive ?? [])];
     if (previous) {
@@ -391,10 +488,20 @@ export class LocalClient {
     }
     const matches = (p: Pick<Project, "projectId" | "rootPath">) =>
       p.projectId === project.projectId && p.rootPath === project.rootPath;
-    const selected = inactive.findIndex((item) => matches(item.project));
+    const selected = inactive.findLastIndex(
+      (item) =>
+        matches(item.project) &&
+        (target === undefined ||
+          (!target
+            ? !item.session
+            : (item.session?.sessionId ?? item.failed?.sessionId ?? item.pending?.sessionId) ===
+              target.sessionId)),
+    );
     const stored = selected < 0 ? undefined : inactive.splice(selected, 1)[0];
-    const legacy = previous?.otherFailures?.find(matches)?.failed;
-    const otherFailures = previous?.otherFailures?.filter((item) => !matches(item));
+    const legacy = !target ? previous?.otherFailures?.find(matches)?.failed : undefined;
+    const otherFailures = target
+      ? previous?.otherFailures
+      : previous?.otherFailures?.filter((item) => !matches(item));
     this.clearFeed();
     this.save({
       version: 1,
@@ -403,7 +510,7 @@ export class LocalClient {
           ? stored.epochId
           : epochId,
       project,
-      session: stored?.session,
+      session: stored?.pending || stored?.failed ? stored.session : (target ?? stored?.session),
       pending: stored?.pending,
       failed: stored?.failed ?? legacy,
       drafts: previous?.drafts,
@@ -412,7 +519,11 @@ export class LocalClient {
     });
     this.restoreHistory();
     this.publish();
-    if (this.connected && (stored?.pending || stored?.session || this.record?.failed?.sessionId))
+    if (
+      !target &&
+      this.connected &&
+      (stored?.pending || stored?.session || this.record?.failed?.sessionId)
+    )
       void this.refreshSession().catch(() => {});
   }
   private draft(target: DraftTarget): LocalDraft {
@@ -505,6 +616,173 @@ export class LocalClient {
     if (!draft.references?.some((r) => r.seq === seq)) throw Error("invalid_reference");
     this.replaceDraft({ ...draft, references: draft.references.filter((r) => r.seq !== seq) });
   }
+  private readonly managing = new Set<string>();
+  private requireSession(sessionId: string) {
+    const connection = this.online();
+    const record = this.record;
+    const session = this.feed?.session;
+    if (
+      !record ||
+      record.session?.sessionId !== sessionId ||
+      session?.sessionId !== sessionId ||
+      this.detail !== "ready" ||
+      !this.listed(record) ||
+      record.epochId !== connection.epochId ||
+      this.managing.has(sessionId) ||
+      record.pending
+    )
+      throw Error("wrong_session");
+    return { connection, record, session };
+  }
+  private remember(session: CodingSession) {
+    this.directoryGeneration++;
+    const index = this.sessions.findIndex((s) => s.sessionId === session.sessionId);
+    if (index < 0) this.sessions.push({ ...session });
+    else this.sessions[index] = { ...session };
+  }
+  renameSession(sessionId: string, title: string) {
+    return this.changeSession("session.rename", sessionId, { title: title.trim() });
+  }
+  settleSession(sessionId: string) {
+    return this.changeSession("session.settle", sessionId);
+  }
+  reopenSession(sessionId: string) {
+    return this.changeSession("session.reopen", sessionId);
+  }
+  private readonly strategies = new SessionStrategies();
+  async updateStrategy(input: SessionStrategyUpdateParams) {
+    const { sessionId, ...patch } = sessionStrategyUpdateParamsSchema.strict().parse(input);
+    const connection = this.online();
+    const selection = this.selection;
+    if (
+      this.record?.session?.sessionId !== sessionId ||
+      patch.interactionMode === "plan" ||
+      !Object.keys(patch).length
+    )
+      throw Error("wrong_session");
+    return this.strategies.update(
+      sessionId,
+      patch,
+      (values) => {
+        if (this.online() !== connection || selection !== this.selection)
+          throw Error("wrong_session");
+        return this.changeSession("session.strategy.update", sessionId, values);
+      },
+      () => this.publish(),
+    );
+  }
+  private async changeSession(
+    method: "session.rename" | "session.settle" | "session.reopen" | "session.strategy.update",
+    sessionId: string,
+    params: Record<string, unknown> = {},
+  ) {
+    const { connection, session: target } = this.requireSession(sessionId);
+    const generation = this.generation;
+    if (method === "session.rename" && !params.title) throw Error("invalid_title");
+    this.managing.add(sessionId);
+    try {
+      // All four methods return the same full, Machine-confirmed session envelope.
+      const result = sessionStrategyUpdateResultSchema.parse(
+        await connection.request(method, { sessionId, ...params }, this.newId()),
+      );
+      const next = result.session;
+      if (
+        this.online() !== connection ||
+        result.epochId !== connection.epochId ||
+        next.sessionId !== sessionId ||
+        next.machineId !== connection.machineId ||
+        next.projectId !== target.projectId ||
+        next.cwd !== target.cwd ||
+        next.worktreeId !== target.worktreeId ||
+        next.harnessId !== target.harnessId ||
+        result.sessionSeq !== next.sessionSeq ||
+        !this.record
+      )
+        throw Error("wrong_session");
+      const session = this.feed?.session;
+      if (
+        this.generation !== generation ||
+        session?.sessionId !== sessionId ||
+        this.record.session?.sessionId !== sessionId
+      )
+        throw Error("wrong_session");
+      // Never advance the live cursor past unseen transcript events.
+      const cursor = session.sessionSeq;
+      if (next.sessionSeq >= cursor) Object.assign(session, next, { sessionSeq: cursor });
+      this.remember(session);
+      this.save({ ...this.record, session });
+      if (next.sessionSeq > cursor) await this.refreshSession();
+      return next;
+    } finally {
+      this.managing.delete(sessionId);
+    }
+  }
+  async deleteSession(
+    sessionId: string,
+    confirmation: { confirmed: true; confirmedWorktreeId?: string },
+  ) {
+    const { connection, session, record } = this.requireSession(sessionId);
+    const worktree = confirmation.confirmedWorktreeId;
+    if (
+      confirmation.confirmed !== true ||
+      record.failed ||
+      (worktree !== undefined && (!worktree || session.worktreeId !== worktree))
+    )
+      throw Error("wrong_session");
+    this.managing.add(sessionId);
+    try {
+      const result = sessionDeleteResultSchema.parse(
+        await connection.request(
+          "session.delete",
+          { sessionId, removeWorktree: !!worktree },
+          this.newId(),
+        ),
+      );
+      const current = this.record;
+      if (
+        !current ||
+        this.online() !== connection ||
+        !result.deleted ||
+        result.sessionId !== sessionId ||
+        result.epochId !== connection.epochId ||
+        (result.worktreeRemoved && (!worktree || worktree !== result.removedWorktreeId))
+      )
+        throw Error("wrong_session");
+      this.directoryGeneration++;
+      this.sessions = this.sessions.filter((s) => s.sessionId !== sessionId);
+      const selected = current.session?.sessionId === sessionId;
+      const inactive =
+        current.inactive?.filter((item) => item.session?.sessionId !== sessionId) ?? [];
+      const draftIndex = selected
+        ? inactive.findIndex(
+            (item) =>
+              !item.session &&
+              item.project.projectId === current.project.projectId &&
+              item.project.rootPath === current.project.rootPath,
+          )
+        : -1;
+      const draft = draftIndex < 0 ? undefined : inactive.splice(draftIndex, 1)[0];
+      if (selected) this.clearFeed();
+      this.save({
+        ...current,
+        ...(selected
+          ? {
+              session: undefined,
+              pending: draft?.pending,
+              failed: draft?.failed,
+              epochId: draft?.epochId ?? current.epochId,
+            }
+          : {}),
+        inactive,
+        drafts: current.drafts?.filter((d) => d.value.sessionId !== sessionId),
+      });
+      if (selected && (draft?.pending || draft?.failed?.sessionId))
+        void this.refreshSession().catch(() => {});
+      return result;
+    } finally {
+      this.managing.delete(sessionId);
+    }
+  }
   async promptSession(
     input: Pick<
       LocalCreate,
@@ -512,7 +790,15 @@ export class LocalClient {
     > & { sessionId: string },
     pastedTexts?: readonly string[],
   ) {
+    if (this.strategies.saving(input.sessionId)) {
+      const selection = this.selection;
+      const connection = this.online();
+      await this.strategies.waitForSave(input.sessionId);
+      if (this.online() !== connection || selection !== this.selection)
+        throw Error("wrong_session");
+    }
     const session = this.record?.session;
+    if (this.managing.has(input.sessionId)) throw Error("session_busy");
     if (
       !session ||
       session.sessionId !== input.sessionId ||
@@ -560,6 +846,39 @@ export class LocalClient {
       throw Error("wrong_session");
     return this.submit(input, failed.pastedTexts, record.session?.sessionId, failed);
   }
+  editFailed(clientActionId: string) {
+    const record = this.record;
+    const failed = record?.failed;
+    if (
+      !failed ||
+      failed.clientActionId !== clientActionId ||
+      failed.sessionId ||
+      failed.unconfirmed ||
+      record.session ||
+      record.pending
+    )
+      throw Error("wrong_failed_target");
+    const drafts = otherDrafts(record);
+    if (drafts.length !== (record.drafts?.length ?? 0)) throw Error("draft_in_use");
+    const { attachmentIds, ...input } = failed.input;
+    const { attachments, references, pastedTexts } = failed;
+    if (
+      attachmentIds?.length &&
+      attachmentIds.length !== (attachments?.length ?? 0) + (pastedTexts?.length ?? 0)
+    )
+      throw Error("missing_attachment");
+    drafts.push({
+      rootPath: record.project.rootPath,
+      value: {
+        projectId: record.project.projectId,
+        ...input,
+        attachments,
+        references,
+        pastedTexts,
+      },
+    });
+    this.save({ ...record, drafts, failed: undefined });
+  }
   discardFailed(clientActionId: string) {
     const record = this.record;
     if (!record?.failed || record.failed.clientActionId !== clientActionId)
@@ -582,6 +901,7 @@ export class LocalClient {
     failed?: PendingCreate,
   ) {
     const connection = this.online();
+    if (input.worktreeId && input.createWorktree) throw Error("ambiguous_worktree");
     const record = this.record;
     const retry = followUp ?? record?.failed?.sessionId;
     if (
@@ -729,7 +1049,15 @@ export class LocalClient {
           (rejected || error.code === "internal_error")
         ) {
           await settle({ failed: { ...pending, sessionId } });
-        } else if (rejected) {
+        } else if (
+          rejected ||
+          (!retry &&
+            !sessionId &&
+            input.createWorktree &&
+            typeof error.details?.setupCommand === "string" &&
+            ((error.code === "internal_error" && typeof error.details.exitCode === "number") ||
+              (error.code === "timeout" && typeof error.details.timeoutMs === "number")))
+        ) {
           await settle({ failed: pending });
         }
       }
@@ -761,7 +1089,15 @@ export class LocalClient {
         ? { ...draft, value: { ...draft.value, sessionId: session.sessionId } }
         : draft,
     );
-    return { ...record, session, drafts, pending: undefined, failed: undefined };
+    this.remember(session);
+    return {
+      ...record,
+      sessions: this.sessions,
+      session,
+      drafts,
+      pending: undefined,
+      failed: undefined,
+    };
   }
   private readonly stopping = new Set<string>();
   async stopTurn(input: TurnTarget) {
@@ -823,6 +1159,7 @@ export class LocalClient {
     this.unsubscribe = undefined;
   }
   private clearFeed() {
+    this.selection++;
     this.endSubscription();
     this.feed = undefined;
     this.savedHistory = undefined;

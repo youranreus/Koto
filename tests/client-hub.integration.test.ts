@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -878,3 +879,119 @@ it("preserves long Unicode assistant names and elides oversized labels without s
   displayName = "🌟".repeat(5000);
   expect(await read()).toBe(`${"🌟".repeat(4095)}…`);
 });
+
+it.each(["loopback", "hub"])(
+  "manages a coding session with the same lifecycle on %s",
+  async (route) => {
+    const { server, enrollUri, dir } = await setup();
+    const credential = await enrollHub(enrollUri, "test", options);
+    const prompts: string[] = [];
+    const harness = () => ({
+      harnessId: "codex" as const,
+      harnessSessionId: "lifecycle",
+      capabilities: createDefaultCodexCapabilities(),
+    });
+    const target = await attach(server, dir, "target", {
+      harnessId: "codex",
+      getDefaultCapabilities: createDefaultCodexCapabilities,
+      async createSession() {
+        return harness();
+      },
+      async resumeSession() {
+        return harness();
+      },
+      async prompt(input, cb) {
+        prompts.push(input.prompt);
+        cb.onTextDelta("ok");
+        return { stopReason: "end_turn" };
+      },
+      async cancel() {},
+      async unloadSession() {},
+      isSessionLoaded() {
+        return true;
+      },
+      async dispose() {},
+    });
+    const hub = await connectHub(credential, { ...options, refreshMs: 15 });
+    cleanup.push(() => hub.close());
+    const client = new LocalClient({ storage: new FileLocalStorage(join(dir, "profile")) });
+    cleanup.push(() => client.disconnect());
+    await client.connect(route === "hub" ? await hub.openMachine(target.machineId) : target.local);
+    const projectId = client.snapshot().projects[0]?.projectId;
+    if (!projectId) throw Error("missing project");
+    client.startSession(projectId);
+    expect(await client.requestWorkspaceOptions(projectId)).toMatchObject({
+      branches: { isGitRepository: false },
+      worktrees: [],
+    });
+    const { sessionId } = await client.createSession({ harnessId: "codex", prompt: "first" });
+    await vi.waitFor(() => expect(client.snapshot().session?.status).toBe("idle"));
+    expect((await client.requestSessions()).map((s) => s.sessionId)).toEqual([sessionId]);
+    await client.renameSession(sessionId, "named");
+    expect(client.snapshot().session?.title).toBe("named");
+    await client.updateStrategy({ sessionId, runtimeMode: "approval-required" });
+    await client.settleSession(sessionId);
+    expect(client.snapshot().session?.status).toBe("settled");
+    await client.reopenSession(sessionId);
+    expect(client.snapshot().session?.status).toBe("idle");
+    await client.settleSession(sessionId);
+    await client.promptSession({ sessionId, prompt: "second" });
+    await vi.waitFor(() => expect(client.snapshot().session?.status).toBe("idle"));
+    expect(prompts).toEqual(["first", "second"]);
+    await expect(
+      client.deleteSession(sessionId, { confirmed: true, confirmedWorktreeId: "wrong" }),
+    ).rejects.toThrow();
+    await client.deleteSession(sessionId, { confirmed: true });
+    expect(client.snapshot().session).toBeUndefined();
+    expect(await client.requestSessions()).toEqual([]);
+    const input = {
+      harnessId: "codex",
+      prompt: "worktree",
+      createWorktree: { branch: "feature/test", createBranch: true, baseBranch: "main" },
+    } as const;
+    await expect(client.createSession(input)).rejects.toThrow();
+    client.editFailed(client.snapshot().failed?.clientActionId ?? "");
+    expect(client.snapshot().composer).toMatchObject(input);
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: target.project, stdio: "pipe" });
+    git("init", "-b", "main");
+    git(
+      "-c",
+      "user.name=Koto",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "base",
+    );
+    await target.local.request(
+      "project.update",
+      { projectId, worktreeSetupCommand: "exit 1" },
+      crypto.randomUUID(),
+    );
+    await expect(client.createSession(input)).rejects.toThrow();
+    client.editFailed(client.snapshot().failed?.clientActionId ?? "");
+    expect(client.snapshot().composer).toMatchObject(input);
+    expect((await client.requestWorkspaceOptions(projectId)).worktrees).toHaveLength(0);
+    const wt = await client.createSession({
+      ...input,
+      createWorktree: { ...input.createWorktree, runSetupCommand: false },
+    });
+    expect(wt.branch).toBe("feature/test");
+    expect(wt.cwd).not.toBe(target.project);
+    await vi.waitFor(() => expect(client.snapshot().session?.status).toBe("idle"));
+    expect(
+      (await client.requestWorkspaceOptions(projectId)).worktrees.map((w) => w.worktreeId),
+    ).toEqual([wt.worktreeId]);
+    expect(
+      (
+        await client.deleteSession(wt.sessionId, {
+          confirmed: true,
+          confirmedWorktreeId: wt.worktreeId ?? "",
+        })
+      ).worktreeRemoved,
+    ).toBe(true);
+    expect((await client.requestWorkspaceOptions(projectId)).worktrees).toHaveLength(0);
+  },
+);

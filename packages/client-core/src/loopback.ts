@@ -75,11 +75,10 @@ export async function connectLoopback(input: DaemonDiscoveryInfo): Promise<Local
       uploadAttachment,
       uploadText: (text, filename) => uploadAttachment(textInput(text, filename)),
       async request(method, params, clientActionId) {
-        return mux.request(
-          method,
-          jsonObjectSchema.parse(params),
-          clientActionId === undefined ? {} : { clientActionId },
-        );
+        return mux.request(method, jsonObjectSchema.parse(params), {
+          ...(clientActionId ? { clientActionId } : {}),
+          ...(params.createWorktree ? { timeoutMs: 65000 } : {}),
+        });
       },
       subscribe: subscriptions(mux, machineId, epochId),
       onClose: (listener) => connection.onClose(listener),

@@ -1588,3 +1588,195 @@ test("manual workspace refresh reads projects without creating a session or acce
   expect(client.snapshot().projects.map((p) => p.projectId)).toEqual(["p"]);
   expect(requests).toEqual(["project.list", "project.list", "project.list"]);
 });
+
+test("a session list selects independent drafts within one project and restores offline", async () => {
+  const storage = memory();
+  const client = new LocalClient({ storage });
+  const sessions = [
+    session,
+    { ...session, sessionId: "second", cwd: "/wt", worktreeId: "wt", branch: "feature" },
+  ];
+  await client.connect(
+    connection({
+      request: async (method) =>
+        method === "project.list" ? directory : { ...directory, sessions },
+      subscribe: async (id, _, receive) => {
+        const selected = sessions.find((s) => s.sessionId === id);
+        if (!selected) throw Error("wrong session");
+        receive({ ...snapshot, session: selected });
+        return () => {};
+      },
+    }),
+  );
+  await client.requestSessions();
+  client.startSession("p");
+  const draft = {
+    projectId: "p",
+    prompt: "create",
+    harnessId: "codex",
+    model: "model",
+    thinkingLevel: "high",
+    runtimeMode: "approval-required",
+    createWorktree: {
+      branch: "manual/branch",
+      createBranch: true,
+      baseBranch: "main",
+      runSetupCommand: true,
+    },
+  } as const;
+  client.saveDraft(draft);
+  await client.selectSession("s");
+  client.saveDraft({ projectId: "p", sessionId: "s", prompt: "first" });
+  await client.selectSession("second");
+  expect(client.snapshot()).toMatchObject({
+    session: { cwd: "/wt" },
+    composer: undefined,
+    detail: "ready",
+  });
+  const restored = new LocalClient({ storage });
+  expect(restored.snapshot().sessions.map((s) => s.sessionId)).toEqual(["s", "second"]);
+  await restored.selectSession("s");
+  expect(restored.snapshot().composer?.prompt).toBe("first");
+  restored.startSession("p");
+  expect(restored.snapshot().composer).toEqual(draft);
+  await expect(restored.selectSession("absent")).rejects.toThrow();
+});
+test.each(["internal_error", "timeout"] as const)(
+  "Worktree initialization %s returns a complete editable draft",
+  async (code) => {
+    const storage = memory();
+    const client = new LocalClient({ storage, newId: () => "action" });
+    const branch = {
+      projectId: "p",
+      isGitRepository: true,
+      branches: [{ name: "main", isCurrent: true, isRemote: false }],
+    };
+    await client.connect(
+      connection({
+        request: async (method) => {
+          if (method === "project.list") return directory;
+          if (method === "project.branches.list") return branch;
+          if (method === "worktree.list") return { ...directory, worktrees: [] };
+          throw new KotoTransportError(
+            createKotoError(code, "setup", true, {
+              setupCommand: "exit 1",
+              ...(code === "timeout" ? { timeoutMs: 1 } : { exitCode: 1 }),
+            }),
+          );
+        },
+      }),
+    );
+    client.startSession("p");
+    expect(await client.requestWorkspaceOptions("p")).toEqual({ branches: branch, worktrees: [] });
+    const input = {
+      prompt: "first",
+      harnessId: "codex",
+      model: "model",
+      runtimeMode: "approval-required",
+      thinkingLevel: "high",
+      createWorktree: { branch: "feat/manual", baseBranch: "main", runSetupCommand: true },
+    } as const;
+    client.saveDraft({ projectId: "p", ...input });
+    await expect(client.createSession(input)).rejects.toThrow();
+    const restarted = new LocalClient({ storage });
+    restarted.editFailed("action");
+    expect(restarted.snapshot().composer).toEqual({ ...input, projectId: "p" });
+    expect(restarted.snapshot().failed).toBeUndefined();
+  },
+);
+test("strategy optimistic patches serialize, coalesce and fence pending sends", async () => {
+  const client = new LocalClient({ storage: memory() });
+  const requests: unknown[] = [];
+  const gate = Promise.withResolvers<void>();
+  await client.connect(
+    connection({
+      request: async (method, params) => {
+        if (method === "project.list") return directory;
+        if (method === "session.create") return created;
+        requests.push(params);
+        if (method === "session.strategy.update") {
+          if (requests.length === 1) await gate.promise;
+          return { ...created, session: { ...session, model: "one", ...params } };
+        }
+        return { sessionId: "s", turn, queued: true, epochId: "epoch", sessionSeq: 2 };
+      },
+      subscribe: async (_, __, receive) => {
+        receive(snapshot);
+        return () => {};
+      },
+    }),
+  );
+  client.startSession("p");
+  await client.createSession({ prompt: "go" });
+  const first = client.updateStrategy({ sessionId: "s", model: "one" });
+  const second = client.updateStrategy({ sessionId: "s", model: "two" });
+  const last = client.updateStrategy({ sessionId: "s", thinkingLevel: "high", model: "three" });
+  const send = client.promptSession({ sessionId: "s", prompt: "later" });
+  const result = Promise.all([first, second, last, send]);
+  expect(client.snapshot().session).toMatchObject({ model: "three", thinkingLevel: "high" });
+  expect(requests).toHaveLength(1);
+  gate.resolve();
+  await result;
+  expect(requests).toEqual([
+    { sessionId: "s", model: "one" },
+    { sessionId: "s", model: "three", thinkingLevel: "high" },
+    { sessionId: "s", prompt: "later" },
+  ]);
+});
+test("a failed strategy rolls back the unsaved field and blocks the waiting prompt", async () => {
+  const client = new LocalClient({ storage: memory() });
+  const requests: string[] = [];
+  await client.connect(
+    connection({
+      request: async (method) => {
+        if (method === "project.list") return directory;
+        if (method === "session.create") return created;
+        requests.push(method);
+        throw Error("declined");
+      },
+      subscribe: async (_, __, receive) => {
+        receive(snapshot);
+        return () => {};
+      },
+    }),
+  );
+  client.startSession("p");
+  await client.createSession({ prompt: "go" });
+  client.saveDraft({ projectId: "p", sessionId: "s", prompt: "later" });
+  const patch = client.updateStrategy({ sessionId: "s", runtimeMode: "auto" });
+  const send = client.promptSession({ sessionId: "s", prompt: "later" });
+  expect(await Promise.allSettled([patch, send])).toMatchObject([
+    { status: "rejected" },
+    { status: "rejected" },
+  ]);
+  expect(requests).toEqual(["session.strategy.update"]);
+  expect(client.snapshot()).toMatchObject({
+    session: { runtimeMode: "approval-required" },
+    composer: { prompt: "later" },
+  });
+});
+test("deleting the active session cannot hide an earlier failed new-session message", async () => {
+  const client = new LocalClient({ storage: memory() });
+  await client.connect(
+    connection({
+      request: async (method) => {
+        if (method === "project.list") return directory;
+        if (method === "session.list") return { ...directory, sessions: [session] };
+        if (method === "session.delete")
+          return { ...directory, deleted: true, worktreeRemoved: false, sessionId: "s" };
+        throw new KotoTransportError(createKotoError("forbidden", "rejected", false));
+      },
+      subscribe: async (_, __, receive) => {
+        receive(snapshot);
+        return () => {};
+      },
+    }),
+  );
+  client.startSession("p");
+  await client.requestSessions();
+  await expect(client.createSession({ prompt: "original" })).rejects.toThrow();
+  await client.selectSession("s");
+  await client.deleteSession("s", { confirmed: true });
+  client.startSession("p");
+  expect(client.snapshot().failed?.input.prompt).toBe("original");
+});

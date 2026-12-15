@@ -93,6 +93,7 @@ export const localRecordSchema = z
     project: projectSchema,
     session: codingSessionSchema.optional(),
     directory: z.array(projectSchema).optional(),
+    sessions: z.array(codingSessionSchema).optional(),
     inactive: z.array(projectStateSchema).optional(),
     drafts: z
       .array(z.strictObject({ rootPath: z.string().min(1), value: localDraftSchema }))
@@ -110,12 +111,13 @@ export const localRecordSchema = z
     failed: pendingCreateSchema.optional(),
   })
   .refine(
-    ({ project, session, pending, directory, inactive }) =>
+    ({ project, session, pending, directory, inactive, sessions }) =>
       (!session ||
         ((!pending || pending.sessionId === session.sessionId) &&
           session.projectId === project.projectId &&
           session.machineId === project.machineId)) &&
       !directory?.some((p) => p.machineId !== project.machineId) &&
+      !sessions?.some((s) => s.machineId !== project.machineId) &&
       !inactive?.some((state) => state.project.machineId !== project.machineId),
   );
 export type LocalRecord = z.infer<typeof localRecordSchema>;
