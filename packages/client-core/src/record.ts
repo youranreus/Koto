@@ -19,6 +19,15 @@ export const localCreateSchema = sessionCreateParamsSchema
   .refine(({ prompt, attachmentIds }) => !!prompt.trim() || !!attachmentIds?.length);
 export type LocalCreate = z.infer<typeof localCreateSchema>;
 
+export const localDraftSchema = z.strictObject({
+  projectId: z.string().min(1),
+  prompt: z.string(),
+  harnessId: z.string().min(1).optional(),
+  model: z.string().min(1).optional(),
+  pastedTexts: pastedTextsSchema.optional(),
+});
+export type LocalDraft = z.infer<typeof localDraftSchema>;
+
 const pendingCreateSchema = z.strictObject({
   clientActionId: z.string().min(1),
   createdAt: z.iso.datetime(),
@@ -33,6 +42,9 @@ export const localRecordSchema = z
     epochId: z.string().min(1),
     project: projectSchema,
     session: codingSessionSchema.optional(),
+    drafts: z
+      .array(z.strictObject({ rootPath: z.string().min(1), value: localDraftSchema }))
+      .optional(),
     pending: pendingCreateSchema.optional(),
     failed: pendingCreateSchema.optional(),
   })

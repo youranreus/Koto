@@ -15,6 +15,7 @@ import type { HarnessAdapter } from "../apps/machine/src/harness/adapter.ts";
 import { createDefaultCodexCapabilities } from "../apps/machine/src/harness/codex-adapter.ts";
 import {
   connectLoopback,
+  FileLocalStorage,
   LocalClient,
   type LocalConnection,
   type LocalRecord,
@@ -269,5 +270,91 @@ it("uploads a large UTF-8 paste to the authenticated Machine and rejects an obso
     await expect(uploading).rejects.toThrow();
   } finally {
     connection.close();
+  }
+});
+
+it("reconciles a lost creation reply including a paste on a fresh client using only Machine reads", async () => {
+  let executions = 0;
+  const adapter: HarnessAdapter = {
+    harnessId: "codex",
+    getDefaultCapabilities: createDefaultCodexCapabilities,
+    async createSession() {
+      return {
+        harnessId: "codex",
+        harnessSessionId: "lost-reply",
+        capabilities: createDefaultCodexCapabilities(),
+      };
+    },
+    async resumeSession() {
+      throw Error("unexpected resume");
+    },
+    async prompt(input) {
+      executions++;
+      writeFileSync(join(project, "once.txt"), input.prompt, { flag: "wx" });
+      return { stopReason: "end_turn" };
+    },
+    async cancel() {},
+    async unloadSession() {},
+    isSessionLoaded() {
+      return true;
+    },
+    async dispose() {},
+  };
+  const { project, discovery, stateFile } = await startMachine(adapter);
+  const storage = new FileLocalStorage(stateFile);
+  const writer = new LocalClient({ storage });
+  const connection = await connectLoopback(discovery);
+  const id = "lost acknowledgement";
+  const paste = "山".repeat(11000);
+  try {
+    await writer.connect({
+      ...connection,
+      async request(method, params, action) {
+        const response = await connection.request(method, params, action);
+        if (method === "session.create") {
+          connection.close();
+          throw Error(id);
+        }
+        return response;
+      },
+    });
+    await writer.registerProject(project);
+    await expect(
+      writer.createSession({ harnessId: "codex", prompt: "write once" }, [paste]),
+    ).rejects.toThrow(id);
+    await expect.poll(() => executions).toBe(1);
+    expect(storage.load()?.pending?.pastedTexts).toEqual([paste]);
+  } finally {
+    writer.disconnect();
+  }
+
+  const reader = new LocalClient({ storage: new FileLocalStorage(stateFile) });
+  const reads: string[] = [];
+  const reopened = await connectLoopback(discovery);
+  try {
+    await reader.connect({
+      ...reopened,
+      async request(method, params, action) {
+        reads.push(method);
+        if (
+          action !== undefined ||
+          !["project.list", "session.list", "session.snapshot"].includes(method)
+        ) {
+          throw Error("unexpected write");
+        }
+        return reopened.request(method, params);
+      },
+    });
+    expect(reads).toEqual(["project.list", "session.list", "session.snapshot"]);
+    expect(reader.snapshot().pending).toBeUndefined();
+    expect(storage.load()?.pending).toBeUndefined();
+    expect(reader.snapshot().detail).toBe("ready");
+    expect(
+      reader.snapshot().events.filter((event) => event.event === "session.user_message"),
+    ).toHaveLength(1);
+    expect(readFileSync(join(project, "once.txt"), "utf8")).toBe("write once");
+    expect(executions).toBe(1);
+  } finally {
+    reader.disconnect();
   }
 });

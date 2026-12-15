@@ -596,3 +596,152 @@ test("same-sequence resync cannot roll back stream chunks or erase their dedupli
   await client.refreshSession();
   expect(client.snapshot().draft?.text).toBe("abc");
 });
+
+test("an offline first draft including model and attachments survives restart and stays scoped to the selected project", async () => {
+  const storage = memory();
+  const client = new LocalClient({ storage });
+  const directoryConnection = connection({
+    request: async () => ({
+      ...directory,
+      projects: [project, { ...project, projectId: "p2", rootPath: "/other" }],
+    }),
+  });
+  await client.connect(directoryConnection);
+  client.selectProject("p");
+  const draft = {
+    projectId: "p",
+    harnessId: "codex",
+    model: "model-A",
+    prompt: "edit here",
+    pastedTexts: ["山".repeat(11000)],
+  };
+  client.saveDraft(draft);
+  client.selectProject("p2");
+  expect(client.snapshot().composer).toBeUndefined();
+  expect(() => client.saveDraft(draft)).toThrow();
+  client.saveDraft({ projectId: "p2", prompt: "other" });
+  client.selectProject("p");
+  expect(client.snapshot().composer).toEqual(draft);
+  client.disconnect();
+  client.saveDraft({ ...draft, prompt: "updated offline" });
+  const restored = new LocalClient({ storage });
+  expect(restored.snapshot().composer).toEqual({ ...draft, prompt: "updated offline" });
+  await restored.connect(directoryConnection);
+  restored.selectProject("p2");
+  expect(restored.snapshot().composer).toEqual({ projectId: "p2", prompt: "other" });
+});
+
+const accepted = {
+  type: "event",
+  event: "session.user_message",
+  seq: 2,
+  epochId: "epoch",
+  channel: "session:s",
+  timestamp,
+  clientActionId: "action",
+  payload: { sessionId: "s", turnId: "t", clientActionId: "action", text: "go" },
+} as const;
+function waiting() {
+  const storage = memory();
+  storage.save({
+    version: 1,
+    epochId: "epoch",
+    project,
+    pending: { input: { prompt: "go" }, clientActionId: "action", createdAt: timestamp },
+  });
+  return storage;
+}
+function history(read: () => Promise<unknown>, methods: string[] = []) {
+  return connection({
+    request: async (method) => {
+      methods.push(method);
+      if (method === "project.list") return directory;
+      if (method === "session.list")
+        return { epochId: "epoch", machineSeq: 4, sessions: [session] };
+      if (method === "session.snapshot") return read();
+      throw Error("unexpected write");
+    },
+    subscribe: async () => () => {},
+  });
+}
+
+test.each([
+  ["cropped history", { recentEvents: [] }],
+  ["wrong epoch", { epochId: "other" }],
+  ["wrong project", { session: { ...session, projectId: "other" } }],
+  ["wrong machine", { session: { ...session, machineId: "other" } }],
+  [
+    "wrong session",
+    { recentEvents: [{ ...accepted, payload: { ...accepted.payload, sessionId: "other" } }] },
+  ],
+  ["wrong envelope action", { recentEvents: [{ ...accepted, clientActionId: "other" }] }],
+  [
+    "wrong message action",
+    { recentEvents: [{ ...accepted, payload: { ...accepted.payload, clientActionId: "other" } }] },
+  ],
+  [
+    "changed text",
+    { recentEvents: [{ ...accepted, payload: { ...accepted.payload, text: "different" } }] },
+  ],
+  ["ambiguous match", { recentEvents: [{ ...accepted, seq: 1 }, accepted] }],
+])("preserves unknown sends without issuing writes on %s", async (_, changes) => {
+  const storage = waiting();
+  const previous = storage.load();
+  const client = new LocalClient({ storage });
+  const methods: string[] = [];
+  await client.connect(
+    history(async () => ({ ...snapshot, recentEvents: [accepted], ...changes }), methods),
+  );
+  expect(storage.load()).toEqual(previous);
+  expect(client.snapshot().pending?.clientActionId).toBe("action");
+  expect(methods).toEqual(["project.list", "session.list", "session.snapshot"]);
+  await expect(client.createSession({ prompt: "go" })).rejects.toThrow();
+});
+
+test("missing attachments and late reads cannot settle a pending action on a replaced connection", async () => {
+  const storage = waiting();
+  const client = new LocalClient({ storage });
+  const late = Promise.withResolvers<unknown>();
+  const started = Promise.withResolvers<void>();
+  const stale = client.connect(
+    history(async () => {
+      started.resolve();
+      return late.promise;
+    }),
+  );
+  await started.promise;
+  await client.connect(history(async () => snapshot));
+  late.resolve({ ...snapshot, recentEvents: [accepted] });
+  await expect(stale).rejects.toThrow();
+  expect(storage.load()?.pending?.clientActionId).toBe("action");
+  const missing = waiting();
+  const previous = missing.load();
+  if (!previous?.pending) throw Error("missing fixture");
+  previous.pending.input.attachmentIds = ["attachment"];
+  missing.save(previous);
+  const restarted = new LocalClient({ storage: missing });
+  await restarted.connect(history(async () => ({ ...snapshot, recentEvents: [accepted] })));
+  expect(restarted.snapshot().pending).toEqual(previous.pending);
+});
+
+test("a late rejection cannot overturn a receipt already recovered by a manual refresh", async () => {
+  const storage = memory();
+  const client = new LocalClient({ storage, newId: () => "action" });
+  const late = Promise.withResolvers<unknown>();
+  const reader = history(async () => ({ ...snapshot, recentEvents: [accepted] }));
+  await client.connect({
+    ...reader,
+    request: async (method, params, id) =>
+      method === "session.create" ? late.promise : reader.request(method, params, id),
+  });
+  client.selectProject("p");
+  client.saveDraft({ projectId: "p", prompt: "go" });
+  const sending = client.createSession({ prompt: "go" });
+  await client.refreshSession();
+  expect(client.snapshot().session?.sessionId).toBe("s");
+  late.reject(new KotoTransportError(createKotoError("invalid_request", "late", false)));
+  await expect(sending).rejects.toThrow();
+  expect(storage.load()?.session?.sessionId).toBe("s");
+  expect(client.snapshot().composer).toBeUndefined();
+  expect(client.snapshot().failed).toBeUndefined();
+});
