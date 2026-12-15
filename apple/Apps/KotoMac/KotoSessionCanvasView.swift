@@ -412,6 +412,10 @@ struct KotoSessionCanvasView: View {
                 model.toggleProjectInfoPopover()
             }
 
+            if let session = model.selectedSession, canUseTerminal {
+                KotoRunActionButton(model: model, session: session).id(session.sessionId)
+            }
+
             if !hasSession || canUseTerminal {
                 KotoTopRightControlButton(
                     icon: .terminal,
@@ -793,6 +797,13 @@ struct KotoSessionCanvasView: View {
                     Task { await model.store.openSessionFile(location, sessionID: session.sessionId, pinned: pinned) }
                     return .handled
                 }
+                if ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                    guard model.selectedSession?.sessionId == session.sessionId else { return .discarded }
+                    if !KotoBrowser.open(url, isLocal: model.store.isLocalMachine(session.machineId)) {
+                        model.showGlobalFeedback("无法在本机打开此网页，请检查链接和设备", isError: true)
+                    }
+                    return .handled
+                }
                 return url.scheme == nil || url.isFileURL || url.scheme == KotoSessionFileLocation.previewURLScheme ? .discarded : .systemAction
             })
             .onScrollPhaseChange { _, newPhase in
@@ -893,6 +904,10 @@ struct KotoSessionCanvasView: View {
 
         case .assistantTurn(let turn):
             KotoADEAssistantTurnView(turn: turn, sessionCwd: model.selectedSession?.cwd)
+            if !turn.isRunning, model.canShowTerminalForSelectedSession, let id = model.selectedSession?.sessionId {
+                KotoSuggestedCommands(model: model, sessionID: id, markdown: turn.copyableMarkdown)
+                    .id(turn.id + id)
+            }
 
         case .turnStatus(let entry):
             if case .turnStatus(let status, let stopReason, let errorMessage) = entry.kind {

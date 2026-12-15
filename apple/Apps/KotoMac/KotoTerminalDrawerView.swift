@@ -75,10 +75,17 @@ struct KotoTerminalDrawerView: View {
 
             KotoTerminalHostView(terminalView: controller.terminalView)
                 .id(controller.id)
+                .simultaneousGesture(SpatialTapGesture().onEnded { event in
+                    openDiagnostic(at: event.location)
+                })
+                .help("点击报错路径定位代码，选中输出后可请求修复")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
                 .background(KotoDesignTokens.Colors.surfaceElevated)
+            if controller.commands.draft != nil {
+                KotoTerminalCommandField(model: model, controller: controller)
+            }
         }
         .frame(height: inSidebar ? nil : model.terminalDrawerHeight)
         .task(id: controller.id) {
@@ -226,6 +233,15 @@ struct KotoTerminalDrawerView: View {
             .kotoPointerCursor()
             .help("清屏")
 
+            KotoIconButton(.messageCircleQuestion, size: .xs, accessibilityLabel: "请求修复选中输出") {
+                let selection = controller.terminalView.getSelection() ?? ""
+                if model.store.appendTerminalOutput(selection, sessionID: controller.sessionId) {
+                    model.showGlobalFeedback("已将选中输出和修复请求加入草稿")
+                } else {
+                    model.showGlobalFeedback("请先选中终端输出")
+                }
+            }
+            .help("将选中输出和修复请求加入草稿")
             KotoIconButton(.pencil, size: .xs, accessibilityLabel: "重命名终端") {
                 newName = controller.name
                 renaming = true
@@ -267,5 +283,57 @@ struct KotoTerminalDrawerView: View {
         case .disconnected, .failed:
             return KotoDesignTokens.Colors.statusDanger
         }
+    }
+}
+
+private extension KotoTerminalDrawerView {
+    func openDiagnostic(at point: CGPoint) {
+        let view = controller.terminalView
+        let terminal = view.getTerminal()
+        guard terminal.mouseMode == .off, let size = view.cellSizeInPixels(source: terminal),
+              size.width > 0, size.height > 0 else { return }
+        let scale = view.window?.backingScaleFactor ?? 1
+        let rowIndex = Int(point.y * scale / CGFloat(size.height))
+        let column = Int(point.x * scale / CGFloat(size.width))
+        guard column >= 0, column < terminal.cols, let row = terminal.getLine(row: rowIndex) else { return }
+        let left = row.translateToString(endCol: column, skipNullCellsFollowingWide: true)
+        let right = row.translateToString(trimRight: true, startCol: column, skipNullCellsFollowingWide: true)
+        let token = String(left.reversed().prefix(while: { !$0.isWhitespace }).reversed())
+            + String(right.prefix(while: { !$0.isWhitespace }))
+        guard let location = KotoSessionFileLocation(terminalToken: token, directory: controller.cwd ?? session.cwd,
+                                                     workspace: session.cwd) else { return }
+        Task { await model.store.openSessionFile(location, sessionID: session.sessionId) }
+    }
+}
+
+private struct KotoTerminalCommandField: View {
+    let model: KotoMacWorkbenchModel
+    let controller: KotoTerminalSessionController
+
+    var body: some View {
+        let commands = controller.commands
+        HStack(spacing: KotoDesignTokens.Spacing.sm) {
+            TextField("待执行命令", text: Binding(get: { commands.draft ?? "" }, set: { commands.draft = $0 }), axis: .vertical)
+                .lineLimit(1...4)
+                .font(KotoDesignTokens.Typography.monoCaption)
+            KotoIconButton(.x, size: .xs, accessibilityLabel: "取消填入") { commands.draft = nil }
+            Button("执行") {
+                guard let pty = controller.ptyId else { return }
+                Task {
+                    guard model.selectedSession?.sessionId == controller.sessionId, controller.ptyId == pty,
+                          model.terminal(controller.id, in: controller.sessionId) === controller else { return }
+                    do {
+                        try await commands.confirm { data in
+                            try await model.store.sendPtyInput(ptyId: pty, data: data, machineId: controller.machineId)
+                        }
+                        controller.focus()
+                    } catch { model.showGlobalFeedback("命令发送失败，请检查终端连接", isError: true) }
+                }
+            }
+            .buttonStyle(KotoCapsuleButtonStyle(variant: .outline, size: .compact))
+            .kotoPointerCursor()
+            .disabled(controller.status != .running || commands.draft?.isEmpty != false)
+        }
+        .padding(KotoDesignTokens.Spacing.sm)
     }
 }

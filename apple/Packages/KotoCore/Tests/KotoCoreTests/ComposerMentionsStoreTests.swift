@@ -472,6 +472,39 @@ struct ComposerMentionsStoreTests {
         })
     }
 
+    @Test(arguments: ["machine-local", "machine-remote"])
+    func discoverRunActionsOnlyReadsTheSessionManifest(machineID: String) async throws {
+        let recorded = RecordedRPCs()
+        let (store, cleanup) = try await makeDualStore(recorded: recorded)
+        defer { Task { await cleanup() } }
+        let session = TestFixtures.makeSession(machineId: machineID)
+        let id = session.sessionId
+        store.sessionsById[id] = session
+        recorded.setFileText(#"{"packageManager":"pnpm@10","scripts":{"build:ui":"echo hello","test":"exit 1","a;date":"oops","--help":"oops"}}"#, sessionID: id)
+        let actions = try await store.discoverRunActions(sessionID: id)
+        #expect(actions.map(\.command) == ["pnpm run build:ui", "pnpm run test"])
+        #expect(recorded.localCount(method: "project.file.read") == (machineID == "machine-local" ? 1 : 0))
+        #expect(recorded.remoteCount(method: "project.file.read") == (machineID == "machine-remote" ? 1 : 0))
+        #expect(recorded.localCount(method: "pty.spawn") + recorded.remoteCount(method: "pty.spawn") == 0)
+    }
+
+    @Test func selectedTerminalOutputOnlyAppendsToTheOwningDraft() async throws {
+        let recorded = RecordedRPCs()
+        let (store, cleanup) = try await makeDualStore(recorded: recorded)
+        defer { Task { await cleanup() } }
+        let id = TestFixtures.makeSession().sessionId
+        store.sessionsById[id] = TestFixtures.makeSession()
+        store.setComposerDraft("已有反馈", for: id)
+        #expect(!store.appendTerminalOutput(" ", sessionID: id))
+        #expect(!store.appendTerminalOutput("错误", sessionID: "unknown"))
+        #expect(store.appendTerminalOutput("err\n```\nend", sessionID: id))
+        let draft = store.composerDraft(for: id)
+        #expect(draft.hasPrefix("已有反馈\n\n请"))
+        #expect(draft.contains("修复"))
+        #expect(draft.contains("````\nerr\n```\nend\n````"))
+        #expect(recorded.localCount(method: "session.prompt") == 0)
+    }
+
     @Test func workspaceSearchCancelsTheMachineRequestAndDropsLateResults() async throws {
         let recorded = RecordedRPCs()
         let (store, cleanup) = try await makeDualStore(recorded: recorded)

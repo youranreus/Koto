@@ -262,6 +262,12 @@ struct KotoSettingsModalView: View {
 
                         settingsInsetDivider
 
+                        settingsRow(title: "网页浏览器", subtitle: "用于打开会话与终端中的网页链接") {
+                            KotoBrowserPreference()
+                        }
+
+                        settingsInsetDivider
+
                         settingsRow(
                             title: "初始化引导",
                             subtitle: "重新配置本机智能体或添加项目文件夹"

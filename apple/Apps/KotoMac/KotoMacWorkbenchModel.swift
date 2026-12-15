@@ -1171,15 +1171,33 @@ final class KotoMacWorkbenchModel {
         bottomTerminalSessions.insert(controller.sessionId)
     }
 
+    func terminals(in sessionID: String) -> [KotoTerminalSessionController] {
+        terminalControllers[sessionID] ?? []
+    }
+
+    func stageCommand(_ command: String, terminalID: UUID?, sessionID: String) {
+        guard selectedSession?.sessionId == sessionID, canShowTerminalForSelectedSession else { return }
+        let target: KotoTerminalSessionController?
+        if let terminalID {
+            target = terminal(terminalID, in: sessionID)
+        } else {
+            target = createTerminal()
+        }
+        guard let target else { return }
+        if target.atBottom { selectBottomTerminal(target) } else { showWorkbenchTab(.terminal(target.id)) }
+        let previous = target.commands.draft ?? ""
+        target.commands.draft = previous.isEmpty ? command : previous + "\n" + command
+    }
+
     @discardableResult
-    func createTerminal(cwd: String? = nil, atBottom: Bool? = nil) -> KotoTerminalSessionController? {
+    func createTerminal(cwd: String? = nil, atBottom: Bool? = nil, action: KotoRunAction? = nil) -> KotoTerminalSessionController? {
         guard let session = selectedSession, canShowTerminalForSelectedSession else { return nil }
         let id = session.sessionId
         let names = Set(terminalControllers[id]?.map(\.name) ?? [])
         var index = 1
         while names.contains("终端 \(index)") { index += 1 }
         let controller = KotoTerminalSessionController(
-            sessionId: id, machineId: session.machineId, name: "终端 \(index)", cwd: cwd,
+            sessionId: id, machineId: session.machineId, name: action?.name ?? "终端 \(index)", cwd: action?.directory ?? cwd,
             atBottom: atBottom ?? UserDefaults.standard.bool(forKey: "workbench.terminalAtBottom")
         )
         terminalControllers[id, default: []].append(controller)
@@ -1189,7 +1207,15 @@ final class KotoMacWorkbenchModel {
             showWorkbenchTab(.terminal(controller.id))
         }
         // Starting belongs to the instance, independent of the view's task lifetime.
-        Task { await controller.ensureStarted(store: store) }
+        Task {
+            await controller.ensureStarted(store: store)
+            // Only a user-created instance can launch an action. Recovery never replays it.
+            guard let action, terminal(controller.id, in: id) === controller, controller.status == .running,
+                  let pty = controller.ptyId else { return }
+            do {
+                try await store.sendPtyInput(ptyId: pty, data: action.launchInput, machineId: controller.machineId)
+            } catch { showGlobalFeedback("命令发送失败，请检查终端连接", isError: true) }
+        }
         return controller
     }
 

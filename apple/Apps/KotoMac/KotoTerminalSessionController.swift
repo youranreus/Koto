@@ -78,6 +78,7 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
 
     private var disposed = false
 
+    let commands = KotoTerminalCommands()
     @ObservationIgnored let terminalView: TerminalView
     @ObservationIgnored private weak var activeStore: KotoStore?
     @ObservationIgnored private var streamTask: Task<Void, Never>?
@@ -392,9 +393,8 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
     nonisolated func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
         guard let url = URL(string: link) else { return }
         Task { @MainActor [weak self] in
-            guard let self, let store = self.activeStore, !self.disposed,
-                  KotoTerminalLink.canOpen(url, isLocal: store.isLocalMachine(self.machineId)) else { return }
-            NSWorkspace.shared.open(url)
+            guard let self, let store = self.activeStore, !self.disposed else { return }
+            KotoBrowser.open(url, isLocal: store.isLocalMachine(self.machineId))
         }
     }
 
