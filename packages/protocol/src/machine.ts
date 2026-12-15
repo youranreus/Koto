@@ -602,17 +602,42 @@ export const machineDrainPreflightSchema = z.object({
 export type MachineDrainPreflight = z.infer<typeof machineDrainPreflightSchema>;
 
 export const MACHINE_DRAIN_TIMEOUT_MS = 60_000;
+export const machineDrainPreflightParamsSchema = z.strictObject({ action: z.literal("preflight") });
+export const machineDrainBeginParamsSchema = z.strictObject({
+  action: z.literal("begin"),
+  lease: z.uuid(),
+  wait: z.boolean().optional(),
+});
+export const machineDrainCancelParamsSchema = z.strictObject({
+  action: z.literal("cancel"),
+  lease: z.uuid(),
+});
+export const machineDrainCommitParamsSchema = z.strictObject({
+  action: z.literal("commit"),
+  lease: z.uuid(),
+  confirmInterrupt: z.literal(true).optional(),
+});
 export const machineDrainParamsSchema = z.discriminatedUnion("action", [
-  z.strictObject({ action: z.literal("preflight") }),
-  z.strictObject({ action: z.literal("begin"), lease: z.uuid(), wait: z.boolean().optional() }),
-  z.strictObject({ action: z.literal("cancel"), lease: z.uuid() }),
-  z.strictObject({
-    action: z.literal("commit"),
-    lease: z.uuid(),
-    confirmInterrupt: z.literal(true).optional(),
-  }),
+  machineDrainPreflightParamsSchema,
+  machineDrainBeginParamsSchema,
+  machineDrainCancelParamsSchema,
+  machineDrainCommitParamsSchema,
 ]);
 export type MachineDrainParams = z.infer<typeof machineDrainParamsSchema>;
+
+export const machineDrainStatusSchema = z.enum([
+  "started",
+  "busy",
+  "expired",
+  "cancelled",
+  "accepted",
+]);
+export type MachineDrainStatus = z.infer<typeof machineDrainStatusSchema>;
+export const machineDrainResultSchema = z.union([
+  machineDrainPreflightSchema,
+  machineDrainStatusSchema,
+]);
+export type MachineDrainResult = z.infer<typeof machineDrainResultSchema>;
 
 export function machineDrainBusy(state: MachineDrainPreflight) {
   return state.activeTurns + state.pendingApprovals + state.activeTerminals + state.inFlight > 0;

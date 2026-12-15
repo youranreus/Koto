@@ -13,6 +13,7 @@ interface JsonSchemaNode {
   required?: string[];
   additionalProperties?: boolean | JsonSchemaNode;
   oneOf?: JsonSchemaNode[];
+  anyOf?: JsonSchemaNode[];
 }
 
 interface ProtocolJsonSchema {
@@ -343,16 +344,21 @@ function renderDiscriminatedUnion(
   defs: Record<string, JsonSchemaNode>,
 ): string {
   const typeName = toSwiftTypeName(defName);
+  const key = node.oneOf?.every(
+    (member) => member.$ref && defs[resolveRefName(member.$ref)]?.properties?.action?.const,
+  )
+    ? "action"
+    : "type";
   const variants = (node.oneOf ?? []).map((member) => {
     if (!member.$ref) {
       throw new Error(`Discriminated union "${defName}" member must use $ref`);
     }
     const memberName = resolveRefName(member.$ref);
     const memberDef = defs[memberName];
-    const discriminator = memberDef?.properties?.type?.const;
+    const discriminator = memberDef?.properties?.[key]?.const;
     if (typeof discriminator !== "string" || discriminator.length === 0) {
       throw new Error(
-        `Discriminated union "${defName}" member "${memberName}" must define string const "type"`,
+        `Discriminated union "${defName}" member "${memberName}" must define string const "${key}"`,
       );
     }
     return {
@@ -384,19 +390,19 @@ function renderDiscriminatedUnion(
 ${caseDecls}
 
     private enum DiscriminatorKey: String, CodingKey {
-        case type
+        case ${key}
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: DiscriminatorKey.self)
-        let frameType = try container.decode(String.self, forKey: .type)
+        let frameType = try container.decode(String.self, forKey: .${key})
         switch frameType {
 ${decodeCases}
         default:
             throw DecodingError.dataCorruptedError(
-                forKey: .type,
+                forKey: .${key},
                 in: container,
-                debugDescription: "Unknown ${typeName} type: \\(frameType)"
+                debugDescription: "Unknown ${typeName} ${key}: \\(frameType)"
             )
         }
     }
@@ -404,6 +410,45 @@ ${decodeCases}
     public func encode(to encoder: Encoder) throws {
         switch self {
 ${encodeCases}
+        }
+    }
+}`;
+}
+
+// A bare string status and an object payload have disjoint wire representations.
+function renderObjectOrStatus(
+  defName: string,
+  node: JsonSchemaNode,
+  defs: Record<string, JsonSchemaNode>,
+): string {
+  const members = (node.anyOf ?? []).map((member) => {
+    if (!member.$ref) throw new Error(`Union "${defName}" member must use $ref`);
+    return resolveRefName(member.$ref);
+  });
+  const object = members.find((name) => defs[name]?.type === "object");
+  const status = members.find((name) => defs[name]?.type === "string" && defs[name]?.enum);
+  if (members.length !== 2 || !object || !status) {
+    throw new Error(`Union "${defName}" must contain an object and a string enum`);
+  }
+  return `public enum ${toSwiftTypeName(defName)}: Codable, Sendable, Equatable {
+    case payload(${toSwiftTypeName(object)})
+    case status(${toSwiftTypeName(status)})
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let status = try? container.decode(${toSwiftTypeName(status)}.self) {
+            self = .status(status)
+        } else {
+            self = .payload(try container.decode(${toSwiftTypeName(object)}.self))
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case .payload(let payload):
+            try payload.encode(to: encoder)
+        case .status(let status):
+            try status.encode(to: encoder)
         }
     }
 }`;
@@ -444,7 +489,7 @@ public enum KotoProtocolMetadata: Sendable {
       enumDefs.push([name, def]);
     } else if (def.type === "object" && def.properties) {
       structDefs.push([name, def]);
-    } else if (Array.isArray(def.oneOf)) {
+    } else if (Array.isArray(def.oneOf) || Array.isArray(def.anyOf)) {
       unionDefs.push([name, def]);
     } else {
       throw new Error(`Unsupported $defs entry "${name}": ${JSON.stringify(def)}`);
@@ -458,7 +503,9 @@ public enum KotoProtocolMetadata: Sendable {
     sections.push(renderStruct(name, def, defs));
   }
   for (const [name, def] of unionDefs) {
-    sections.push(renderDiscriminatedUnion(name, def, defs));
+    sections.push(
+      def.anyOf ? renderObjectOrStatus(name, def, defs) : renderDiscriminatedUnion(name, def, defs),
+    );
   }
 
   return `${sections.join("\n\n")}\n`;

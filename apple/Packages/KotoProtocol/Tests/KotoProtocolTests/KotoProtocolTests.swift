@@ -1297,3 +1297,32 @@ private func reencodeAsJSONValue<T: Encodable>(_ value: T) throws -> KotoJSONVal
     )
     #expect(decodedResult == result)
 }
+
+@Test func machineDrainPreservesActionsAndUnwrappedReplies() throws {
+    let lease = UUID().uuidString
+    let actions: [KotoMachineDrainParams] = [
+        .preflight(.init()),
+        .begin(.init(lease: lease, wait: true)),
+        .cancel(.init(lease: lease)),
+        .commit(.init(lease: lease, confirmInterrupt: true)),
+    ]
+    for params in actions {
+        let data = try JSONEncoder().encode(params)
+        #expect(try JSONDecoder().decode(KotoMachineDrainParams.self, from: data) == params)
+    }
+    #expect(throws: DecodingError.self) {
+        try JSONDecoder().decode(KotoMachineDrainParams.self, from: Data(#"{"action":"future"}"#.utf8))
+    }
+    let state = KotoMachineDrainPreflight(
+        activeTurns: 0, pendingApprovals: 1, activeTerminals: 0, inFlight: 0, draining: false
+    )
+    let result = try JSONDecoder().decode(KotoMachineDrainResult.self, from: JSONEncoder().encode(state))
+    #expect(result == .payload(state))
+    #expect(try reencodeAsJSONValue(result) == reencodeAsJSONValue(state))
+    for status in [KotoMachineDrainStatus.accepted, .unknown("future")] {
+        let data = try JSONEncoder().encode(status)
+        let reply = try JSONDecoder().decode(KotoMachineDrainResult.self, from: data)
+        #expect(reply == .status(status))
+        #expect(try JSONEncoder().encode(reply) == data)
+    }
+}

@@ -1953,6 +1953,52 @@ public enum KotoErrorCode: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoMachineDrainStatus: Codable, Sendable, Equatable {
+    case started
+    case busy
+    case expired
+    case cancelled
+    case accepted
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "started":
+            self = .started
+        case "busy":
+            self = .busy
+        case "expired":
+            self = .expired
+        case "cancelled":
+            self = .cancelled
+        case "accepted":
+            self = .accepted
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .started:
+            try container.encode("started")
+        case .busy:
+            try container.encode("busy")
+        case .expired:
+            try container.encode("expired")
+        case .cancelled:
+            try container.encode("cancelled")
+        case .accepted:
+            try container.encode("accepted")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoMachineEphemeralEventType: Codable, Sendable, Equatable {
     case machineMetricsUpdated
     case unknown(String)
@@ -6577,6 +6623,83 @@ public struct KotoMachineDirectorySnapshot: Codable, Sendable, Equatable {
         self.worktrees = worktrees
         self.harnessCatalog = harnessCatalog
         self.generatedAt = generatedAt
+    }
+}
+
+public struct KotoMachineDrainBeginParams: Codable, Sendable, Equatable {
+    public let action: String
+    public let lease: String
+    public let wait: Bool?
+
+    public init(
+        action: String = "begin",
+        lease: String,
+        wait: Bool? = nil
+    ) {
+        self.action = action
+        self.lease = lease
+        self.wait = wait
+    }
+}
+
+public struct KotoMachineDrainCancelParams: Codable, Sendable, Equatable {
+    public let action: String
+    public let lease: String
+
+    public init(
+        action: String = "cancel",
+        lease: String
+    ) {
+        self.action = action
+        self.lease = lease
+    }
+}
+
+public struct KotoMachineDrainCommitParams: Codable, Sendable, Equatable {
+    public let action: String
+    public let lease: String
+    public let confirmInterrupt: Bool?
+
+    public init(
+        action: String = "commit",
+        lease: String,
+        confirmInterrupt: Bool? = nil
+    ) {
+        self.action = action
+        self.lease = lease
+        self.confirmInterrupt = confirmInterrupt
+    }
+}
+
+public struct KotoMachineDrainPreflight: Codable, Sendable, Equatable {
+    public let activeTurns: Int
+    public let pendingApprovals: Int
+    public let activeTerminals: Int
+    public let inFlight: Int
+    public let draining: Bool
+
+    public init(
+        activeTurns: Int,
+        pendingApprovals: Int,
+        activeTerminals: Int,
+        inFlight: Int,
+        draining: Bool
+    ) {
+        self.activeTurns = activeTurns
+        self.pendingApprovals = pendingApprovals
+        self.activeTerminals = activeTerminals
+        self.inFlight = inFlight
+        self.draining = draining
+    }
+}
+
+public struct KotoMachineDrainPreflightParams: Codable, Sendable, Equatable {
+    public let action: String
+
+    public init(
+        action: String = "preflight"
+    ) {
+        self.action = action
     }
 }
 
@@ -11241,6 +11364,74 @@ public struct KotoWorktreeRemovedPayload: Codable, Sendable, Equatable {
         self.machineId = machineId
         self.path = path
         self.branch = branch
+    }
+}
+
+public enum KotoMachineDrainParams: Codable, Sendable, Equatable {
+    case preflight(KotoMachineDrainPreflightParams)
+    case begin(KotoMachineDrainBeginParams)
+    case cancel(KotoMachineDrainCancelParams)
+    case commit(KotoMachineDrainCommitParams)
+
+    private enum DiscriminatorKey: String, CodingKey {
+        case action
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: DiscriminatorKey.self)
+        let frameType = try container.decode(String.self, forKey: .action)
+        switch frameType {
+        case "preflight":
+            self = .preflight(try KotoMachineDrainPreflightParams(from: decoder))
+        case "begin":
+            self = .begin(try KotoMachineDrainBeginParams(from: decoder))
+        case "cancel":
+            self = .cancel(try KotoMachineDrainCancelParams(from: decoder))
+        case "commit":
+            self = .commit(try KotoMachineDrainCommitParams(from: decoder))
+        default:
+            throw DecodingError.dataCorruptedError(
+                forKey: .action,
+                in: container,
+                debugDescription: "Unknown KotoMachineDrainParams action: \(frameType)"
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case .preflight(let payload):
+            try payload.encode(to: encoder)
+        case .begin(let payload):
+            try payload.encode(to: encoder)
+        case .cancel(let payload):
+            try payload.encode(to: encoder)
+        case .commit(let payload):
+            try payload.encode(to: encoder)
+        }
+    }
+}
+
+public enum KotoMachineDrainResult: Codable, Sendable, Equatable {
+    case payload(KotoMachineDrainPreflight)
+    case status(KotoMachineDrainStatus)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let status = try? container.decode(KotoMachineDrainStatus.self) {
+            self = .status(status)
+        } else {
+            self = .payload(try container.decode(KotoMachineDrainPreflight.self))
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case .payload(let payload):
+            try payload.encode(to: encoder)
+        case .status(let status):
+            try status.encode(to: encoder)
+        }
     }
 }
 

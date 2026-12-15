@@ -11,6 +11,8 @@ import {
   machineConfigUpdateResultSchema,
   machineConfigViewSchema,
   machineDirectorySnapshotSchema,
+  machineDrainParamsSchema,
+  machineDrainResultSchema,
   machineEphemeralEventTypeSchema,
   machineEventTypeSchema,
   machineMetricsSnapshotSchema,
@@ -60,6 +62,41 @@ const fixturesPath = resolve(
 );
 
 describe("@koto/protocol machine, project, and sync schemas", () => {
+  it("publishes machine.drain actions and both existing reply shapes", () => {
+    expect(buildProtocolJsonSchema().$defs).toMatchObject({
+      MachineDrainParams: {
+        oneOf: ["Preflight", "Begin", "Cancel", "Commit"].map((action) => ({
+          $ref: `#/$defs/MachineDrain${action}Params`,
+        })),
+      },
+      MachineDrainResult: {
+        anyOf: [{ $ref: "#/$defs/MachineDrainPreflight" }, { $ref: "#/$defs/MachineDrainStatus" }],
+      },
+    });
+    const state = {
+      activeTurns: 0,
+      pendingApprovals: 0,
+      activeTerminals: 1,
+      inFlight: 0,
+      draining: false,
+    };
+    expect(machineDrainResultSchema.parse({ ...state, future: true })).toEqual(state);
+    for (const status of ["started", "busy", "expired", "cancelled", "accepted"]) {
+      expect(machineDrainResultSchema.parse(status)).toBe(status);
+    }
+    expect(machineDrainResultSchema.safeParse("unknown").success).toBe(false);
+    expect(machineDrainResultSchema.safeParse({ ...state, activeTurns: -1 }).success).toBe(false);
+    const lease = crypto.randomUUID();
+    expect(
+      machineDrainParamsSchema.safeParse({ action: "begin", lease, confirmInterrupt: true })
+        .success,
+    ).toBe(false);
+    expect(
+      machineDrainParamsSchema.safeParse({ action: "commit", lease, confirmInterrupt: false })
+        .success,
+    ).toBe(false);
+  });
+
   it("validates MachineState, Project, DaemonDiscoveryInfo, and RPC payloads", () => {
     const machine = machineStateSchema.parse({
       machineId: "machine-1",

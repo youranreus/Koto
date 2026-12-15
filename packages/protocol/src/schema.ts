@@ -206,6 +206,14 @@ import {
   machineConfigUpdateResultSchema,
   machineConfigViewSchema,
   machineDirectorySnapshotSchema,
+  machineDrainBeginParamsSchema,
+  machineDrainCancelParamsSchema,
+  machineDrainCommitParamsSchema,
+  machineDrainParamsSchema,
+  machineDrainPreflightParamsSchema,
+  machineDrainPreflightSchema,
+  machineDrainResultSchema,
+  machineDrainStatusSchema,
   machineEnrollParamsSchema,
   machineEnrollResultSchema,
   machineEphemeralEventTypeSchema,
@@ -467,6 +475,14 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(daemonDiscoveryInfoSchema, { id: "DaemonDiscoveryInfo" });
   registry.add(machineEnrollParamsSchema, { id: "MachineEnrollParams" });
   registry.add(machineEnrollResultSchema, { id: "MachineEnrollResult" });
+  registry.add(machineDrainBeginParamsSchema, { id: "MachineDrainBeginParams" });
+  registry.add(machineDrainCancelParamsSchema, { id: "MachineDrainCancelParams" });
+  registry.add(machineDrainCommitParamsSchema, { id: "MachineDrainCommitParams" });
+  registry.add(machineDrainParamsSchema, { id: "MachineDrainParams" });
+  registry.add(machineDrainPreflightParamsSchema, { id: "MachineDrainPreflightParams" });
+  registry.add(machineDrainPreflightSchema, { id: "MachineDrainPreflight" });
+  registry.add(machineDrainResultSchema, { id: "MachineDrainResult" });
+  registry.add(machineDrainStatusSchema, { id: "MachineDrainStatus" });
   registry.add(machineShutdownParamsSchema, { id: "MachineShutdownParams" });
   registry.add(machineShutdownResultSchema, { id: "MachineShutdownResult" });
   registry.add(projectRegisteredPayloadSchema, { id: "ProjectRegisteredPayload" });

@@ -5149,6 +5149,163 @@
       ],
       "type": "object"
     },
+    "MachineDrainBeginParams": {
+      "$id": "#/$defs/MachineDrainBeginParams",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "const": "begin",
+          "type": "string"
+        },
+        "lease": {
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "type": "string"
+        },
+        "wait": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action",
+        "lease"
+      ],
+      "type": "object"
+    },
+    "MachineDrainCancelParams": {
+      "$id": "#/$defs/MachineDrainCancelParams",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "const": "cancel",
+          "type": "string"
+        },
+        "lease": {
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "lease"
+      ],
+      "type": "object"
+    },
+    "MachineDrainCommitParams": {
+      "$id": "#/$defs/MachineDrainCommitParams",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "const": "commit",
+          "type": "string"
+        },
+        "confirmInterrupt": {
+          "const": true,
+          "type": "boolean"
+        },
+        "lease": {
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "lease"
+      ],
+      "type": "object"
+    },
+    "MachineDrainParams": {
+      "$id": "#/$defs/MachineDrainParams",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/MachineDrainPreflightParams"
+        },
+        {
+          "$ref": "#/$defs/MachineDrainBeginParams"
+        },
+        {
+          "$ref": "#/$defs/MachineDrainCancelParams"
+        },
+        {
+          "$ref": "#/$defs/MachineDrainCommitParams"
+        }
+      ]
+    },
+    "MachineDrainPreflight": {
+      "$id": "#/$defs/MachineDrainPreflight",
+      "additionalProperties": false,
+      "properties": {
+        "activeTerminals": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "activeTurns": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "draining": {
+          "type": "boolean"
+        },
+        "inFlight": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pendingApprovals": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "activeTurns",
+        "pendingApprovals",
+        "activeTerminals",
+        "inFlight",
+        "draining"
+      ],
+      "type": "object"
+    },
+    "MachineDrainPreflightParams": {
+      "$id": "#/$defs/MachineDrainPreflightParams",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "const": "preflight",
+          "type": "string"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    },
+    "MachineDrainResult": {
+      "$id": "#/$defs/MachineDrainResult",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MachineDrainPreflight"
+        },
+        {
+          "$ref": "#/$defs/MachineDrainStatus"
+        }
+      ]
+    },
+    "MachineDrainStatus": {
+      "$id": "#/$defs/MachineDrainStatus",
+      "enum": [
+        "started",
+        "busy",
+        "expired",
+        "cancelled",
+        "accepted"
+      ],
+      "type": "string"
+    },
     "MachineEnrollParams": {
       "$id": "#/$defs/MachineEnrollParams",
       "additionalProperties": false,

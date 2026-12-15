@@ -28,6 +28,7 @@ import {
   machineDrainBusy,
   machineDrainParamsSchema,
   machineDrainPreflightSchema,
+  machineDrainStatusSchema,
   machineEnrollParamsSchema,
   machineEnrollResultSchema,
   machineMetricsSubscribeParamsSchema,
@@ -1634,7 +1635,8 @@ export class MachineDaemon {
           });
           if (params.action === "preflight") return state;
           if (params.action === "begin") {
-            if (state.draining || (!params.wait && machineDrainBusy(state))) return "busy";
+            if (state.draining || (!params.wait && machineDrainBusy(state)))
+              return machineDrainStatusSchema.enum.busy;
             const timer = setTimeout(() => this.releaseDrain(), MACHINE_DRAIN_TIMEOUT_MS);
             timer.unref();
             this.drainLease = {
@@ -1643,20 +1645,21 @@ export class MachineDaemon {
               deadline: Date.now() + MACHINE_DRAIN_TIMEOUT_MS,
               timer,
             };
-            return "started";
+            return machineDrainStatusSchema.enum.started;
           }
           if (this.drainLease?.owner !== connection || this.drainLease.lease !== params.lease)
-            return "expired";
+            return machineDrainStatusSchema.enum.expired;
           if (params.action === "cancel") {
             this.releaseDrain();
-            return "cancelled";
+            return machineDrainStatusSchema.enum.cancelled;
           }
-          if (machineDrainBusy(state) && !params.confirmInterrupt) return "busy";
+          if (machineDrainBusy(state) && !params.confirmInterrupt)
+            return machineDrainStatusSchema.enum.busy;
           // Seal admission before acknowledging the irreversible step. Only now may
           // the daemon stop, even if the owning connection closes before teardown.
           this.releaseDrain();
           this.scheduleStop("local_drain", params.confirmInterrupt ? 0 : undefined);
-          return "accepted";
+          return machineDrainStatusSchema.enum.accepted;
         }
 
         case "machine.shutdown": {
