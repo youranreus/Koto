@@ -1374,14 +1374,57 @@ it("runs desktop actions only in authorized worktree subdirectories", async () =
   expect(storage.terminals.load()?.panels[0]?.items[0]?.cwd).toBe(nested);
   rmSync(join(target.project, "inside"));
   symlinkSync(other, join(target.project, "inside"));
-  const pid = client.terminals.list(sessionId).items[0]?.pid;
+  symlinkSync(".", join(target.project, "here"));
+  await run("here");
+  await vi.waitFor(() =>
+    expect(readFileSync(join(target.project, "marker"), "utf8")).toBe(`${target.project}\n`),
+  );
+  const live = client.terminals
+    .list(sessionId)
+    .items.map(({ id, pid }) => ({ id, pid, status: "live" }));
+  expect(live).toHaveLength(2);
   client.disconnect();
   const restored = new LocalClient({ storage });
   cleanup.push(() => restored.disconnect());
   await restored.connect(await connectLoopback(target.discovery));
-  await vi.waitFor(() =>
-    expect(restored.terminals.list(sessionId).items).toMatchObject([{ pid, status: "live" }]),
+  await vi.waitFor(() => expect(restored.terminals.list(sessionId).items).toMatchObject(live));
+  for (const item of live) await restored.terminals.close(sessionId, item.id);
+  await vi.waitFor(() => expect(target.machine.getPtyManager().getActivePtyCount()).toBe(0));
+}, 20000);
+
+it("keeps multibyte paste and following input ordered across the PTY byte budget", async () => {
+  const { server, dir } = await setup();
+  const target = await attach(server, dir, "paste", codingHarness());
+  const client = new LocalClient({ storage: new FileLocalStorage(join(dir, "profile")) });
+  cleanup.push(() => client.disconnect());
+  await client.connect(target.local);
+  client.startSession(client.snapshot().projects[0]?.projectId ?? "");
+  const { sessionId } = await client.createSession({ harnessId: "codex", prompt: "ready" });
+  await vi.waitFor(() => expect(client.snapshot().session?.status).toBe("idle"));
+  const id = await client.terminals.open(sessionId, {
+    cols: 80,
+    rows: 24,
+    runCommand: "stty raw -echo && touch ready && exec cat > pasted",
+  });
+  await vi.waitFor(() => expect(existsSync(join(target.project, "ready"))).toBe(true));
+  const input = (data: string) =>
+    terminalAction(
+      client,
+      dir,
+      undefined,
+      { targetKey: target.machineId, sessionId, scope: "a".repeat(64), kind: "input", id, data },
+      () => true,
+    );
+  const boundary = `${"中".repeat(174762)}ab`;
+  expect(Buffer.byteLength(boundary)).toBe(512 * 1024);
+  const paste = "中".repeat(180000);
+  await Promise.all([input(boundary), input(`${boundary}!`), input(paste), input("完")]);
+  await vi.waitFor(
+    () =>
+      expect(readFileSync(join(target.project, "pasted"), "utf8")).toBe(
+        `${boundary}${boundary}!${paste}完`,
+      ),
+    { timeout: 5000 },
   );
-  const item = restored.terminals.list(sessionId).items[0];
-  if (item) await restored.terminals.close(sessionId, item.id);
+  await client.terminals.close(sessionId, id);
 }, 20000);

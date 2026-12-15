@@ -723,8 +723,9 @@ describe("koto-machine local loopback PTY integration", () => {
     await waitForCondition(() => daemon.getPtyManager().getActivePtyCount() === 0);
   });
 
-  it("isolates slow_consumer backpressure to the stalled PTY stream without dropping WebSocket or control RPCs", async () => {
+  async function startFloodFixture() {
     const floodProcesses: Array<{
+      paused: boolean;
       readonly emitData: (chunk: Uint8Array) => void;
     }> = [];
 
@@ -758,7 +759,8 @@ describe("koto-machine local loopback PTY integration", () => {
           }
         };
 
-        floodProcesses.push({ emitData });
+        const output = { emitData, paused: false };
+        floodProcesses.push(output);
 
         return {
           pid: 4242,
@@ -769,8 +771,12 @@ describe("koto-machine local loopback PTY integration", () => {
             }
           },
           resize() {},
-          pause() {},
-          resume() {},
+          pause() {
+            output.paused = true;
+          },
+          resume() {
+            output.paused = false;
+          },
           kill(signal = "SIGHUP") {
             finish({ signal });
           },
@@ -793,6 +799,44 @@ describe("koto-machine local loopback PTY integration", () => {
       ptyBackend: mockBackend,
     });
 
+    return { daemon, projectDir, clientMux, floodProcesses };
+  }
+
+  it("resumes a PTY on delayed credit after exactly exhausting the window", async () => {
+    const { projectDir, clientMux, floodProcesses } = await startFloodFixture();
+    const { ptyId } = ptySpawnResultSchema.parse(
+      await clientMux.request("pty.spawn", { cwd: projectDir }),
+    );
+    const stream = clientMux.openPty(ptyId);
+    const proc = floodProcesses[0];
+    if (!proc) throw Error("missing process");
+    const gate = Promise.withResolvers<void>();
+    let received = 0;
+    stream.onData(async (chunk) => {
+      received += chunk.byteLength;
+      await gate.promise;
+    });
+    try {
+      proc.emitData(new Uint8Array(240 * 1024));
+      await waitForCondition(() => received > 0);
+      proc.emitData(new Uint8Array(16 * 1024));
+      await waitForCondition(() => proc.paused, 1000);
+      // Let the final send settle while the receiver is still withholding credit.
+      await clientMux.request("machine.status");
+      expect(proc.paused).toBe(true);
+      gate.resolve();
+      await waitForCondition(() => received === 256 * 1024);
+      await waitForCondition(() => !proc.paused, 1000);
+      proc.emitData(Uint8Array.of(42));
+      await waitForCondition(() => received === 256 * 1024 + 1);
+    } finally {
+      gate.resolve();
+      await clientMux.request("pty.close", { ptyId });
+    }
+  });
+
+  it("isolates slow_consumer backpressure to the stalled PTY stream without dropping WebSocket or control RPCs", async () => {
+    const { daemon, projectDir, clientMux, floodProcesses } = await startFloodFixture();
     const stalledSpawn = ptySpawnResultSchema.parse(
       await clientMux.request("pty.spawn", { cwd: projectDir, cols: 80, rows: 24 }),
     );

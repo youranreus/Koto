@@ -758,23 +758,22 @@ export class PtyManager {
       )
         proc.write(chunk);
     });
+    // The final write can settle at zero credit. Only a later CREDIT frame
+    // can make the process writable again, even with no pending writes.
+    const unsubCredit = stream.onSendCredit(() => {
+      if (entry.binding?.stream === stream) proc.resume();
+    });
     const unsubOutput = proc.onData((chunk) => {
       if (entry.binding?.stream !== stream || stream.state !== "open") return;
       const sending = stream.send(chunk);
-      if (stream.availableSendCreditBytes === 0) proc.pause();
-      void sending.then(
-        () => {
-          if (entry.binding?.stream === stream && stream.availableSendCreditBytes > 0)
-            proc.resume();
-        },
-        (err) => {
-          if (entry.binding?.stream === stream)
-            this.disconnectStream(
-              entry,
-              isKotoTransportError(err) && err.kotoError.code === "slow_consumer",
-            );
-        },
-      );
+      if (stream.availableSendCreditBytes <= stream.bufferedSendBytes) proc.pause();
+      void sending.catch((err) => {
+        if (entry.binding?.stream === stream)
+          this.disconnectStream(
+            entry,
+            isKotoTransportError(err) && err.kotoError.code === "slow_consumer",
+          );
+      });
     });
     const unsubClose = stream.onClose((ev) => {
       if (entry.binding?.stream === stream)
@@ -787,6 +786,7 @@ export class PtyManager {
       unsubscribe: () => {
         unsubInput();
         unsubOutput();
+        unsubCredit();
         unsubClose();
       },
     };

@@ -138,6 +138,8 @@ export interface PtyStream {
   readonly bufferedSendBytes: number;
   readonly paused: boolean;
   send(data: Uint8Array): Promise<void>;
+  /** Notify a paused producer when new credit exceeds already queued bytes. */
+  onSendCredit(listener: () => void): () => void;
   onData(
     handler: (chunk: Uint8Array) => Promise<void> | void,
     batch?: { bytes: number; delayMs: number },
@@ -305,6 +307,7 @@ class ManagedPtyStream implements PtyStream {
 
   // Outbound state (sender credit window)
   private sendCreditBytes: number;
+  private readonly creditListeners = new Set<() => void>();
   private readonly pendingWrites: PendingPtyWrite[] = [];
   private pendingSendBytes = 0;
   private creditStarvedTimer: ReturnType<typeof setTimeout> | null = null;
@@ -467,14 +470,23 @@ class ManagedPtyStream implements PtyStream {
     };
   }
 
+  onSendCredit(listener: () => void): () => void {
+    this.creditListeners.add(listener);
+    return () => this.creditListeners.delete(listener);
+  }
+
   addSendCredit(creditBytes: number): void {
     if (this._state !== "open" || creditBytes <= 0) {
       return;
     }
+    const blocked = this.sendCreditBytes <= this.pendingSendBytes;
     this.sendCreditBytes += creditBytes;
     if (this.creditStarvedTimer !== null) {
       clearTimeout(this.creditStarvedTimer);
       this.creditStarvedTimer = null;
+    }
+    if (blocked && this.sendCreditBytes > this.pendingSendBytes) {
+      for (const listener of this.creditListeners) listener();
     }
   }
 
@@ -496,6 +508,7 @@ class ManagedPtyStream implements PtyStream {
       return;
     }
     this._state = "closed";
+    this.creditListeners.clear();
     if (this.creditStarvedTimer !== null) {
       clearTimeout(this.creditStarvedTimer);
       this.creditStarvedTimer = null;

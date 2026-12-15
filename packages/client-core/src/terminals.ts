@@ -8,7 +8,12 @@ import {
   ptySpawnParamsSchema,
   ptySpawnResultSchema,
 } from "@koto/protocol";
-import { KotoTransportError, type PtyStream, ptyChannel } from "@koto/transport";
+import {
+  DEFAULT_PTY_MAX_CHUNK_BYTES,
+  KotoTransportError,
+  type PtyStream,
+  ptyChannel,
+} from "@koto/transport";
 import { z } from "zod";
 import type { LocalConnection } from "./types.ts";
 
@@ -59,6 +64,7 @@ function empty(): Panel {
 }
 
 export class Terminals {
+  private readonly inputs = new WeakMap<PtyStream, { tail: Promise<void>; bytes: number }>();
   private readonly panels = new Map<string, Panel>();
   private readonly listeners = new Set<(sessionId: string) => void>();
   private readonly data = new Set<DataListener>();
@@ -244,10 +250,10 @@ export class Terminals {
       result.channel !== ptyChannel(result.ptyId) ||
       result.sessionId !== sessionId ||
       result.projectId !== item.projectId ||
-      (item.pendingSubdirectory
-        ? posix.normalize(result.cwd) !== result.cwd ||
-          !result.cwd.startsWith(posix.join(item.cwd, "/"))
-        : result.cwd !== item.cwd) ||
+      (result.cwd !== item.cwd &&
+        (!item.pendingSubdirectory ||
+          posix.normalize(result.cwd) !== result.cwd ||
+          !result.cwd.startsWith(posix.join(item.cwd, "/")))) ||
       (run && !result.runStarted)
     )
       throw Error("wrong_terminal");
@@ -301,7 +307,25 @@ export class Terminals {
     return { connection, item, stream };
   }
   async input(sessionId: string, id: string, data: Uint8Array) {
-    await this.live(sessionId, id).stream.send(data);
+    // Encode once upstream. Serialize whole pastes per live stream so later
+    // keystrokes cannot interleave, or follow a reconnect onto a new stream.
+    const { stream } = this.live(sessionId, id);
+    const queue = this.inputs.get(stream) ?? { tail: Promise.resolve(), bytes: 0 };
+    if (queue.bytes + data.byteLength > 2 * 1024 * 1024) throw Error("input_busy");
+    queue.bytes += data.byteLength;
+    const write = queue.tail.then(async () => {
+      for (let offset = 0; offset < data.byteLength; offset += DEFAULT_PTY_MAX_CHUNK_BYTES) {
+        await stream.send(data.subarray(offset, offset + DEFAULT_PTY_MAX_CHUNK_BYTES));
+      }
+    });
+    queue.tail = write;
+    this.inputs.set(stream, queue);
+    try {
+      await write;
+    } finally {
+      queue.bytes -= data.byteLength;
+      if (queue.tail === write) this.inputs.delete(stream);
+    }
   }
   async resize(sessionId: string, id: string, cols: number, rows: number) {
     const { connection, item, stream } = this.live(sessionId, id);
