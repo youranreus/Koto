@@ -1109,3 +1109,106 @@ test("after disabling the local service, restart reconnects only the paired Hub"
   expect(io.connect).not.toHaveBeenCalled();
   expect(next.currentView().machines?.map((m) => m.machineId)).toEqual(["mac", "other"]);
 });
+
+test("assistant attachments stay on Hub when local disconnects and an expired receipt preserves both the failed file and history", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "cli", localId: "mac" });
+  p.pair(auth);
+  const io = { ...services(), attachment: async () => ({ path: join(dir, "notes.txt") }) };
+  writeFileSync(join(dir, "notes.txt"), "text");
+  const local = machine("mac");
+  io.connect.mockResolvedValueOnce(local);
+  const createdAt = "2020-01-01T00:00:00.000Z";
+  const session = {
+    sessionId: "main",
+    title: "助理",
+    status: "idle",
+    messageCount: 1,
+    linkedTaskIds: [],
+    createdAt,
+    updatedAt: createdAt,
+  };
+  const request = vi.fn(async (method: string) => {
+    if (method === "mind.session.list") return { epochId: "e", hubSeq: 1, sessions: [session] };
+    if (method === "mind.session.get")
+      return {
+        session,
+        messages: [
+          {
+            messageId: "m",
+            sessionId: "main",
+            role: "user",
+            createdAt,
+            text: "历史\n\n[Koto Attachments]\n- [Koto Attachment] id=old name=old.txt mime=text/plain bytes=4 path=/private/removed",
+          },
+        ],
+      };
+    throw Error("unexpected_request");
+  });
+  const uploadAttachment = vi.fn(async () => ({
+    attachment: {
+      attachmentId: "old",
+      status: "expired",
+      filename: "notes.txt",
+      mimeType: "text/plain",
+      source: "upload",
+      kind: "text",
+      sizeBytes: 4,
+      sha256: createHash("sha256").update("text").digest("hex"),
+      createdAt,
+      expiresAt: createdAt,
+      expiredAt: createdAt,
+    },
+  }));
+  io.open.mockResolvedValueOnce({
+    ...hub(),
+    services: {
+      hubId: "h",
+      deviceId: "client",
+      epochId: "e",
+      connected: true,
+      onClose: () => () => {},
+      onEvent: () => () => {},
+      subscribeMind: async () => () => {},
+      request,
+      uploadAttachment,
+    },
+  });
+  const app = new DesktopWorkspace(dir, p, io, vi.fn());
+  onTestFinished(() => app.close());
+  await app.run({ kind: "connect", targetKey: app.currentView().targetKey ?? "" });
+  await vi.waitFor(() => expect(app.currentView().assistant?.connected).toBe(true));
+  local.close();
+  expect(app.currentView().connected).toBe(false);
+  const targetKey = app.currentView().targetKey ?? "";
+  const draft = await app.run(
+    parseIntent({ kind: "assistant", targetKey, action: { kind: "attachFile" } }),
+  );
+  expect(uploadAttachment).not.toHaveBeenCalled();
+  const attachments = draft.assistant?.draft.attachments ?? [];
+  expect(attachments).toHaveLength(1);
+  const result = await app.run(
+    parseIntent({
+      kind: "assistant",
+      targetKey,
+      action: {
+        kind: "send",
+        text: "",
+        attachmentIds: attachments.map((a) => a.id),
+        references: [],
+      },
+    }),
+  );
+  expect(uploadAttachment).toHaveBeenCalledOnce();
+  expect(request.mock.calls.some(([method]) => method === "mind.session.send")).toBe(false);
+  expect(result.assistant?.failed?.input.attachments).toEqual(attachments);
+  expect(result.assistant?.groups[0]?.messages[0]).toMatchObject({
+    text: "历史",
+    attachments: [{ filename: "old.txt", sizeBytes: 4 }],
+  });
+  expect(JSON.stringify(result.assistant)).not.toContain("/private/removed");
+  expect(result.assistantError).toContain("过期");
+});

@@ -1,5 +1,6 @@
 import { DispatchClient, type HubServices, MindClient, TaskClient } from "@koto/client-core";
 import type { CollaborationIntent } from "./assistant-actions.ts";
+import { attachmentError } from "./attachment-error.ts";
 import type { AttachmentServices } from "./attachment-input.ts";
 import { maxPastes } from "./paste.ts";
 
@@ -174,8 +175,8 @@ export function assistantFailure(error: unknown) {
   if (message === "draft_changed") return "草稿已经变化，请核对后再发送。";
   if (message === "attachment_changed" || message === "unsafe_attachment_file")
     return "附件已失效，请重新选择文件。";
-  if ((error as NodeJS.ErrnoException)?.code === "ENOSPC")
-    return "可用空间不足，请腾出空间后重试。";
+  const attachment = attachmentError(error);
+  if (attachment) return attachment;
   if (message === "offline") return "Hub 已断开，请重新连接。";
   return "操作未完成，请检查连接与输入后重试。";
 }
