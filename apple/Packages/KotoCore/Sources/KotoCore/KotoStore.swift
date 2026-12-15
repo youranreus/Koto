@@ -905,9 +905,10 @@ public final class KotoStore {
         diffHash: String? = nil,
         path: String? = nil,
         scope: KotoGitFileScope = .all,
-        baseRef: String? = nil
+        baseRef: String? = nil,
+        includeContext: Bool = false
     ) async throws -> KotoSessionDiffPatchResult {
-        if let diffHash {
+        if !includeContext, let diffHash {
             let key = DiffPatchCacheKey(
                 sessionId: sessionId,
                 diffHash: diffHash,
@@ -923,6 +924,7 @@ public final class KotoStore {
             targetMachineId: sessionsById[sessionId]?.machineId,
             method: "session.diff.patch",
             params: KotoSessionDiffPatchParams(
+                includeContext: includeContext ? true : nil,
                 baseRef: baseRef,
                 sessionId: sessionId,
                 diffHash: diffHash,
@@ -933,6 +935,12 @@ public final class KotoStore {
 
         guard result.sessionId == sessionId, result.path == path, result.scope == scope else {
             throw KotoCoreError.decodingFailed("变更内容与所选文件或范围不符")
+        }
+        if includeContext {
+            guard diffHash == nil || diffHash == result.diffHash else {
+                throw KotoCoreError.decodingFailed("变更已更新，请刷新后重试")
+            }
+            return result
         }
         let canonicalKey = DiffPatchCacheKey(
             sessionId: sessionId,

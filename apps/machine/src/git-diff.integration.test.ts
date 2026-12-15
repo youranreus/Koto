@@ -155,6 +155,54 @@ describe("koto-machine git diff & file-level actions integration", () => {
     return session.sessionId;
   }
 
+  it("expands omitted context from the selected Git versions, even with a dirty working tree", async () => {
+    const root = mkdtempSync(join(tmpdir(), "koto-context-"));
+    tempDirs.push(root);
+    const repo = createTempGitRepo(root);
+    const path = "README.md";
+    const save = (first: string, last: string) =>
+      writeFileSync(
+        join(repo, path),
+        [first, ...Array.from({ length: 30 }, (_, i) => String(i)), last, ""].join("\n"),
+      );
+    save("base", "original");
+    runGit(repo, ["commit", "-am", "base"]);
+    const { mux, close } = await startDaemonAndConnect(join(root, "home"));
+    try {
+      const sessionId = await createReviewSession(mux, repo, "topic");
+      save("branch", "original");
+      runGit(repo, ["commit", "-am", "branch"]);
+      save("index", "original");
+      runGit(repo, ["add", path]);
+      save("index", "dirty");
+      for (const [scope, baseRef, expected] of [
+        ["all", "refs/heads/main", "-base"],
+        ["staged", undefined, "-branch"],
+        ["unstaged", undefined, " index"],
+        ["all", undefined, "+dirty"],
+      ] as const) {
+        const params = { sessionId, path, scope, ...(baseRef ? { baseRef } : {}) };
+        const compact = sessionDiffPatchResultSchema.parse(
+          await mux.request("session.diff.patch", params),
+        );
+        const expanded = sessionDiffPatchResultSchema.parse(
+          await mux.request("session.diff.patch", {
+            ...params,
+            diffHash: compact.diffHash,
+            includeContext: true,
+          }),
+        );
+        expect(expanded.patch).toBe(compact.patch);
+        expect(expanded.diffHash).toBe(compact.diffHash);
+        expect(expanded.contextPatch).toContain("\n 15\n");
+        expect(expanded.contextPatch).toContain(expected);
+        if (baseRef || scope === "staged") expect(expanded.contextPatch).not.toContain("dirty");
+      }
+    } finally {
+      await close();
+    }
+  });
+
   it.each(["feature", "main"])(
     "resolves configured main when registration happened on %s",
     async (branch) => {

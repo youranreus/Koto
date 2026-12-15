@@ -17,6 +17,23 @@ struct DiffReviewTests {
         )
     }
 
+    @Test("Scrolling follows files without triggering navigation, and late scroll events cannot replace a new scope")
+    @MainActor
+    func readingPosition() throws {
+        let store = KotoStore()
+        store.showWorkbenchTab(.diff, sessionID: "a")
+        let id = try #require(store.sessionFilePanes["a"]?.workbench.diff.id)
+        store.saveDiffPosition(path: "b", y: 74, targetID: id, sessionID: "a")
+        let position = try #require(store.sessionFilePanes["a"]?.workbench.diff)
+        #expect(position.id == id)
+        #expect(position.path == "b")
+        #expect(position.scrollY == 74)
+        store.setWorkbenchDiffScope(.staged, sessionID: "a")
+        store.saveDiffPosition(path: "c", y: 19, targetID: id, sessionID: "a")
+        #expect(store.sessionFilePanes["a"]?.workbench.diff.path == "b")
+        #expect(store.sessionFilePanes["a"]?.workbench.diff.scrollY == 0)
+    }
+
     @Test("Branch comparison is read-only and resets the file target without changing the workspace")
     @MainActor
     func comparison() async throws {

@@ -503,7 +503,9 @@ export class GitDiffManager {
     entry: ParsedStatusEntry,
     scope: GitFileScope,
     revisions?: readonly string[],
+    fullContext = false,
   ): Promise<ComputedPatch> {
+    const options = ["--full-index", ...(fullContext ? ["--unified=2147483647"] : [])];
     let rawPatch = "";
 
     if (revisions) {
@@ -515,7 +517,8 @@ export class GitDiffManager {
           "--no-ext-diff",
           "--no-textconv",
           "--no-color",
-          "--full-index",
+          ...options,
+
           ...revisions,
           "--",
           entry.path,
@@ -530,6 +533,7 @@ export class GitDiffManager {
             "--cached",
             "--no-ext-diff",
             "--no-color",
+            ...options,
             "--",
             entry.path,
           ])
@@ -539,25 +543,49 @@ export class GitDiffManager {
         // `git diff --no-index` exits 1 when differences exist, 0 when identical
         const diffRes = await this.runGit(
           repoRoot,
-          ["diff", "--no-index", "--no-ext-diff", "--no-color", "--", "/dev/null", entry.path],
+          [
+            "diff",
+            "--no-index",
+            "--no-ext-diff",
+            "--no-color",
+            ...options,
+            "--",
+            "/dev/null",
+            entry.path,
+          ],
           { allowExitCodes: [0, 1] },
         );
         rawPatch += diffRes.stdout;
       }
     } else if (scope === "staged") {
-      const args = ["diff", "--cached", "--no-ext-diff", "--no-color", "--", entry.path];
+      const args = [
+        "diff",
+        "--cached",
+        "--no-ext-diff",
+        "--no-color",
+        ...options,
+        "--",
+        entry.path,
+      ];
       if (entry.previousPath !== undefined) {
         args.push(entry.previousPath);
       }
       rawPatch = (await this.runGit(repoRoot, args)).stdout;
     } else if (scope === "unstaged") {
       rawPatch = (
-        await this.runGit(repoRoot, ["diff", "--no-ext-diff", "--no-color", "--", entry.path])
+        await this.runGit(repoRoot, [
+          "diff",
+          "--no-ext-diff",
+          "--no-color",
+          ...options,
+          "--",
+          entry.path,
+        ])
       ).stdout;
     } else {
       // scope === "all"
       if (hasHead) {
-        const args = ["diff", "--no-ext-diff", "--no-color", "HEAD", "--", entry.path];
+        const args = ["diff", "--no-ext-diff", "--no-color", ...options, "HEAD", "--", entry.path];
         if (entry.previousPath !== undefined) {
           args.push(entry.previousPath);
         }
@@ -568,6 +596,7 @@ export class GitDiffManager {
           "--cached",
           "--no-ext-diff",
           "--no-color",
+          ...options,
           "--",
           entry.path,
         ]);
@@ -575,6 +604,7 @@ export class GitDiffManager {
           "diff",
           "--no-ext-diff",
           "--no-color",
+          ...options,
           "--",
           entry.path,
         ]);
@@ -748,7 +778,7 @@ export class GitDiffManager {
     const normalizedPath =
       params.path !== undefined ? normalizeRelativeRepoPath(params.path, repo.repoRoot) : undefined;
 
-    if (params.diffHash !== undefined) {
+    if (params.diffHash !== undefined && !params.includeContext) {
       const cached = this.getCachedPatch(params.sessionId, params.diffHash, normalizedPath, scope);
       if (cached !== undefined) {
         return cached;
@@ -800,7 +830,36 @@ export class GitDiffManager {
         scope,
         comparison?.revisions,
       );
+      // Match both Git object IDs. A concurrent index/worktree edit must never
+      // splice new context into an older patch. Keep oversized previews usable.
+      let contextPatch: string | undefined;
+      const index = computed.patch.match(/^index [a-f0-9]+\.\.[a-f0-9]+/gm);
+      if (
+        params.includeContext &&
+        !computed.isBinary &&
+        !computed.truncated &&
+        index?.length === 1 &&
+        (!params.diffHash || computed.diffHash === params.diffHash)
+      ) {
+        const full = await this.computeFilePatch(
+          repo.repoRoot,
+          repo.hasHead,
+          entry,
+          scope,
+          comparison?.revisions,
+          true,
+        ).catch(() => undefined);
+        if (
+          full &&
+          !full.truncated &&
+          full.byteLength + computed.byteLength <= this.maxPatchBytes &&
+          full.patch.match(/^index [a-f0-9]+\.\.[a-f0-9]+/gm)?.join() === index[0]
+        ) {
+          contextPatch = full.patch;
+        }
+      }
       const result = sessionDiffPatchResultSchema.parse({
+        ...(contextPatch ? { contextPatch } : {}),
         sessionId: params.sessionId,
         diffHash: computed.diffHash,
         path: normalizedPath,
@@ -811,7 +870,7 @@ export class GitDiffManager {
         byteLength: computed.byteLength,
         generatedAt,
       });
-      this.setCachedPatch(result);
+      if (!params.includeContext) this.setCachedPatch(result);
       return result;
     }
 

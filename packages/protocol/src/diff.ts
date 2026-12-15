@@ -60,6 +60,7 @@ export const sessionDiffSummaryResultSchema = z.object({
 export type SessionDiffSummaryResult = z.infer<typeof sessionDiffSummaryResultSchema>;
 
 export const sessionDiffPatchParamsSchema = z.object({
+  includeContext: z.boolean().optional(),
   baseRef: nonEmptyString.optional(),
   sessionId: nonEmptyString,
   diffHash: nonEmptyString.optional(),
@@ -74,6 +75,7 @@ export const sessionDiffPatchResultSchema = z.object({
   path: nonEmptyString.optional(),
   scope: gitFileScopeSchema,
   patch: z.string(),
+  contextPatch: z.string().optional(),
   isBinary: z.boolean(),
   truncated: z.boolean(),
   byteLength: nonNegativeInt,

@@ -50,7 +50,7 @@ public struct KotoDiffReview: Sendable, Equatable {
 }
 
 extension KotoGitDiffFileSummary {
-    func version(for scope: KotoGitFileScope) -> String? {
+    public func version(for scope: KotoGitFileScope) -> String? {
         switch scope {
         case .staged: stagedHash
         case .unstaged: unstagedHash

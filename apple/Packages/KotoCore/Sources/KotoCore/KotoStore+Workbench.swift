@@ -9,7 +9,7 @@ public enum KotoWorkbenchTab: Hashable, Sendable {
 
 public struct KotoWorkbenchDiff: Equatable, Sendable {
     public let id = UUID()
-    public let path: String?
+    public fileprivate(set) var path: String?
     public let scope: KotoGitFileScope
     public fileprivate(set) var scrollY = 0
 
@@ -204,6 +204,15 @@ extension KotoStore {
         guard let tabs = sessionFilePanes[sessionID]?.workbench, tabs.order.contains(.diff),
               tabs.diff.path != path || tabs.diff.scope != scope else { return }
         sessionFilePanes[sessionID]?.workbench.diff = KotoWorkbenchDiff(path: path, scope: scope)
+    }
+
+    /// Follow the reader without issuing another navigation request.
+    public func saveDiffPosition(path: String, y: Int, targetID: UUID, sessionID: String) {
+        guard var target = sessionFilePanes[sessionID]?.workbench.diff, target.id == targetID,
+              y >= 0, target.path != path || target.scrollY != y else { return }
+        target.path = path
+        target.scrollY = y
+        sessionFilePanes[sessionID]?.workbench.diff = target
     }
 
     public func saveDiffScroll(_ y: Int, targetID: UUID, sessionID: String) {

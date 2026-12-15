@@ -9487,6 +9487,7 @@ public struct KotoSessionDiffFileSummary: Codable, Sendable, Equatable {
 }
 
 public struct KotoSessionDiffPatchParams: Codable, Sendable, Equatable {
+    public let includeContext: Bool?
     public let baseRef: String?
     public let sessionId: String
     public let diffHash: String?
@@ -9494,12 +9495,14 @@ public struct KotoSessionDiffPatchParams: Codable, Sendable, Equatable {
     public let scope: KotoGitFileScope?
 
     public init(
+        includeContext: Bool? = nil,
         baseRef: String? = nil,
         sessionId: String,
         diffHash: String? = nil,
         path: String? = nil,
         scope: KotoGitFileScope? = nil
     ) {
+        self.includeContext = includeContext
         self.baseRef = baseRef
         self.sessionId = sessionId
         self.diffHash = diffHash
@@ -9514,6 +9517,7 @@ public struct KotoSessionDiffPatchResult: Codable, Sendable, Equatable {
     public let path: String?
     public let scope: KotoGitFileScope
     public let patch: String
+    public let contextPatch: String?
     public let isBinary: Bool
     public let truncated: Bool
     public let byteLength: Int
@@ -9525,6 +9529,7 @@ public struct KotoSessionDiffPatchResult: Codable, Sendable, Equatable {
         path: String? = nil,
         scope: KotoGitFileScope,
         patch: String,
+        contextPatch: String? = nil,
         isBinary: Bool,
         truncated: Bool,
         byteLength: Int,
@@ -9535,6 +9540,7 @@ public struct KotoSessionDiffPatchResult: Codable, Sendable, Equatable {
         self.path = path
         self.scope = scope
         self.patch = patch
+        self.contextPatch = contextPatch
         self.isBinary = isBinary
         self.truncated = truncated
         self.byteLength = byteLength

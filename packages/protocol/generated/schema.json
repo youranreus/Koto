@@ -9706,6 +9706,9 @@
           "minLength": 1,
           "type": "string"
         },
+        "includeContext": {
+          "type": "boolean"
+        },
         "path": {
           "minLength": 1,
           "type": "string"
@@ -9731,6 +9734,9 @@
           "maximum": 9007199254740991,
           "minimum": 0,
           "type": "integer"
+        },
+        "contextPatch": {
+          "type": "string"
         },
         "diffHash": {
           "minLength": 1,
