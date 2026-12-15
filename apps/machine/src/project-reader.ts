@@ -1,11 +1,13 @@
 import { execFile } from "node:child_process";
-import { readdirSync, realpathSync, statSync } from "node:fs";
-import { open } from "node:fs/promises";
+import { constants, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { type FileHandle, open } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
   type ProjectDirectoryListParams,
   type ProjectDirectoryListResult,
+  type ProjectFileChunkParams,
+  type ProjectFileChunkResult,
   type ProjectFileReadParams,
   type ProjectFileReadResult,
   type ProjectGitStatusEntry,
@@ -16,7 +18,7 @@ import {
   projectGitStatusResultSchema,
 } from "@koto/protocol";
 import { createKotoError, KotoTransportError } from "@koto/transport";
-import { readSourcePage } from "./source-page.ts";
+import { readSourceChunk, readSourcePage } from "./source-page.ts";
 import type { MachineStore } from "./store.ts";
 import { WorkspaceSearches } from "./workspace-search.ts";
 
@@ -135,6 +137,7 @@ export class ProjectReadManager {
   private resolveTargetDirectory(
     projectId: string,
     sessionId?: string,
+    expectedCwd?: string,
   ): {
     readonly projectId: string;
     readonly machineId: string;
@@ -170,10 +173,17 @@ export class ProjectReadManager {
       cwd = session.cwd;
     }
 
+    const actualCwd = withSourceFileErrors(() => realpathSync(cwd));
+    if (
+      expectedCwd !== undefined &&
+      (expectedCwd !== cwd || withSourceFileErrors(() => lstatSync(cwd)).isSymbolicLink())
+    ) {
+      throw new KotoTransportError(createKotoError("conflict", "Workspace changed", false));
+    }
     return {
       projectId: project.projectId,
       machineId: project.machineId,
-      cwd: withSourceFileErrors(() => realpathSync(cwd)),
+      cwd: actualCwd,
     };
   }
 
@@ -181,13 +191,17 @@ export class ProjectReadManager {
 
   searchProject(params: ProjectSearchParams) {
     return this.searches.run(
-      this.resolveTargetDirectory(params.projectId, params.sessionId),
+      this.resolveTargetDirectory(params.projectId, params.sessionId, params.expectedCwd),
       params,
     );
   }
 
   listDirectory(params: ProjectDirectoryListParams): ProjectDirectoryListResult {
-    const { cwd, machineId } = this.resolveTargetDirectory(params.projectId, params.sessionId);
+    const { cwd, machineId } = this.resolveTargetDirectory(
+      params.projectId,
+      params.sessionId,
+      params.expectedCwd,
+    );
     const path = params.path;
     if (
       isAbsolute(path) ||
@@ -209,11 +223,44 @@ export class ProjectReadManager {
       .filter((entry) => entry.isDirectory() || entry.isFile() || entry.isSymbolicLink())
       .map((entry) => ({ name: entry.name, directory: entry.isDirectory() }))
       .sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name));
-    return { ...params, machineId, entries };
+    return { projectId: params.projectId, sessionId: params.sessionId, path, machineId, entries };
   }
 
-  async readProjectFile(params: ProjectFileReadParams): Promise<ProjectFileReadResult> {
-    const target = this.resolveTargetDirectory(params.projectId, params.sessionId);
+  readFileChunk(params: ProjectFileChunkParams): Promise<ProjectFileChunkResult> {
+    return this.withFile(params, async (file, path, machineId) => ({
+      projectId: params.projectId,
+      sessionId: params.sessionId,
+      machineId,
+      path,
+      ...(await readSourceChunk(file, params)),
+    }));
+  }
+
+  readProjectFile(params: ProjectFileReadParams): Promise<ProjectFileReadResult> {
+    return this.withFile(params, async (file, path, machineId) =>
+      projectFileReadResultSchema.parse({
+        projectId: params.projectId,
+        machineId,
+        path,
+        ...(await readSourcePage(file, { ...params, path })),
+      }),
+    );
+  }
+
+  private async withFile<T>(
+    params: {
+      projectId: string;
+      sessionId?: string | undefined;
+      path: string;
+      expectedCwd?: string;
+    },
+    read: (file: FileHandle, path: string, machineId: string) => Promise<T>,
+  ): Promise<T> {
+    const target = this.resolveTargetDirectory(
+      params.projectId,
+      params.sessionId,
+      params.expectedCwd,
+    );
     const rawPath = params.path;
 
     if (
@@ -266,7 +313,10 @@ export class ProjectReadManager {
       );
     }
 
-    const file = await open(realFilePath, "r").catch(sourceFileError);
+    const file = await open(
+      realFilePath,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    ).catch(sourceFileError);
     try {
       const opened = await file.stat();
       if (st.dev !== opened.dev || st.ino !== opened.ino) {
@@ -275,12 +325,20 @@ export class ProjectReadManager {
         );
       }
       const path = relative(target.cwd, realFilePath).replaceAll("\\", "/");
-      return projectFileReadResultSchema.parse({
-        projectId: target.projectId,
-        machineId: target.machineId,
-        path,
-        ...(await readSourcePage(file, { ...params, path })),
-      });
+      const result = await read(file, path, target.machineId);
+      if (
+        params.expectedCwd &&
+        withSourceFileErrors(() => {
+          const current = statSync(candidatePath);
+          return (
+            realpathSync(candidatePath) !== realFilePath ||
+            current.dev !== opened.dev ||
+            current.ino !== opened.ino
+          );
+        })
+      )
+        throw new KotoTransportError(createKotoError("conflict", "Source changed", false));
+      return result;
     } finally {
       await file.close();
     }

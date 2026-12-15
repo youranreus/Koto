@@ -904,6 +904,7 @@ export class MachineDispatchGuard {
     readonly method:
       | "project.search"
       | "project.directory.list"
+      | "project.file.chunk"
       | "project.file.read"
       | "project.git.status";
     readonly projectId: string;
@@ -973,6 +974,7 @@ export class MachineDispatchGuard {
     readonly method:
       | "project.search"
       | "project.directory.list"
+      | "project.file.chunk"
       | "project.file.read"
       | "project.git.status";
     readonly projectId: string;

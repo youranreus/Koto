@@ -23,6 +23,8 @@ import {
   machineSubscribeModeSchema,
   PROJECT_FILE_READ_MAX_BYTES,
   PROJECT_FILE_READ_MAX_LINES,
+  projectFileChunkParamsSchema,
+  projectFileChunkResultSchema,
   projectFileReadParamsSchema,
   projectFileReadResultSchema,
   projectFileSearchEntrySchema,
@@ -47,6 +49,7 @@ import {
 } from "./index.ts";
 
 interface MachineGoldenVectors {
+  fileChunks: Array<{ params: unknown; result: unknown }>;
   machineDirectorySnapshots: Array<{ name: string; snapshot: unknown }>;
   resyncPayloads: Array<{ name: string; payload: unknown }>;
 }
@@ -167,6 +170,11 @@ describe("@koto/protocol machine, project, and sync schemas", () => {
 
   it("round-trips machine directory snapshot and resync golden vectors losslessly", () => {
     const vectors = JSON.parse(readFileSync(fixturesPath, "utf8")) as MachineGoldenVectors;
+    expect(vectors.fileChunks.length).toBeGreaterThan(0);
+    for (const { params, result } of vectors.fileChunks) {
+      expect(projectFileChunkParamsSchema.parse(params)).toEqual(params);
+      expect(projectFileChunkResultSchema.parse(result)).toEqual(result);
+    }
     expect(vectors.machineDirectorySnapshots.length).toBeGreaterThan(0);
     expect(vectors.resyncPayloads.length).toBeGreaterThan(0);
 
@@ -272,6 +280,8 @@ describe("@koto/protocol machine, project, and sync schemas", () => {
       "MachineMetricsSubscribeParams",
       "MachineMetricsSubscribeResult",
       "MachineMetricsUnsubscribeResult",
+      "ProjectFileChunkParams",
+      "ProjectFileChunkResult",
       "ProjectFileReadParams",
       "ProjectFileReadResult",
       "ProjectGitStatusEntry",

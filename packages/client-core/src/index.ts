@@ -24,6 +24,10 @@ import type { AttachmentInput, AttachmentRef, AttachmentVault } from "./attachme
 
 export * from "./attachments.ts";
 
+import { workspaceFiles } from "./workspace-files.ts";
+
+export type { WorkspaceDocument, WorkspaceFiles } from "./workspace-files.ts";
+
 import { uploadPastes } from "./pastes.ts";
 import { findReceipt, matchesCreation } from "./receipts.ts";
 import {
@@ -479,6 +483,30 @@ export class LocalClient {
       throw Error("wrong_session");
     this.activateProject(project, epochId, session);
     if (this.connected) await this.refreshSession();
+  }
+  workspaceFiles(sessionId: string) {
+    const connection = this.online();
+    const session = this.feed?.session;
+    const generation = this.generation;
+    if (!session || session.sessionId !== sessionId) throw Error("wrong_session");
+    const assertCurrent = () => {
+      const record = this.record;
+      if (
+        this.online() !== connection ||
+        generation !== this.generation ||
+        this.detail !== "ready" ||
+        connection.machineId !== session.machineId ||
+        record?.epochId !== connection.epochId ||
+        record.session?.sessionId !== sessionId ||
+        record.session.cwd !== session.cwd ||
+        record.project.projectId !== session.projectId ||
+        !this.listed(record) ||
+        !this.sessionListed(session)
+      )
+        throw Error("wrong_workspace");
+    };
+    assertCurrent();
+    return workspaceFiles(connection, session, assertCurrent);
   }
   async requestWorkspaceOptions(projectId: string) {
     const connection = this.online();

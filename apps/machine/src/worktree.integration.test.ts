@@ -15,6 +15,7 @@ import {
   type HarnessId,
   machineDirectorySnapshotSchema,
   projectBranchesListResultSchema,
+  projectFileChunkResultSchema,
   projectFileReadResultSchema,
   projectRegisterResultSchema,
   sessionCreateResultSchema,
@@ -321,6 +322,49 @@ describe("MachineDaemon Worktree RPC & CodingSession isolation integration", () 
         "second worktree",
       );
       expect((await readSessionFile(createdSess1.session.sessionId)).startLine).toBe(2);
+      const chunk = (
+        session: typeof createdSess1.session,
+        path: string,
+        offset = 0,
+        revision?: string,
+      ) =>
+        client.mux.request("project.file.chunk", {
+          projectId,
+          sessionId: session.sessionId,
+          expectedCwd: session.cwd,
+          path,
+          offset,
+          ...(revision ? { revision } : {}),
+        });
+      for (const [session, expected] of [
+        [createdSess1.session, "first worktree"],
+        [createdSess3.session, "second worktree"],
+      ] as const) {
+        expect(await chunk(session, "README.md")).toMatchObject({
+          sessionId: session.sessionId,
+          path: "README.md",
+          offset: 0,
+          data: Buffer.from(`heading\n${expected}\n`).toString("base64"),
+        });
+      }
+      await expect(
+        chunk({ ...createdSess1.session, cwd: createdSess3.session.cwd }, "README.md"),
+      ).rejects.toMatchObject({ kotoError: { code: "conflict" } });
+      const longPath = join(expectedWorktreePath, "huge.md");
+      writeFileSync(longPath, "a".repeat(5 * 1024 * 1024));
+      const first = projectFileChunkResultSchema.parse(
+        await chunk(createdSess1.session, "huge.md"),
+      );
+      expect(first).toMatchObject({ revision: expect.any(String), size: 5 * 1024 * 1024 });
+      writeFileSync(longPath, "b".repeat(5 * 1024 * 1024));
+      await expect(chunk(createdSess1.session, "huge.md", 1, first.revision)).rejects.toMatchObject(
+        { kotoError: { code: "conflict" } },
+      );
+      await expect(chunk(createdSess1.session, "huge.md", 1)).rejects.toMatchObject({
+        kotoError: { code: "invalid_request" },
+      });
+      rmSync(longPath);
+
       writeFileSync(
         join(createdWt2.worktree.path, "README.md"),
         readFileSync(join(repoDir, "README.md")),
@@ -364,6 +408,9 @@ describe("MachineDaemon Worktree RPC & CodingSession isolation integration", () 
         kotoError: { code: "invalid_request", details: { previewTooLarge: true } },
       });
       for (const path of ["../image.png", "escape/README.md"]) {
+        await expect(chunk(createdSess1.session, path)).rejects.toMatchObject({
+          kotoError: { code: "forbidden" },
+        });
         await expect(preview(path)).rejects.toMatchObject({ kotoError: { code: "forbidden" } });
       }
 

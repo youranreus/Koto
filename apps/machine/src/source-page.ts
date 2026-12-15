@@ -2,8 +2,10 @@ import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import type { FileHandle } from "node:fs/promises";
 import {
+  PROJECT_FILE_CHUNK_BYTES,
   PROJECT_FILE_READ_MAX_BYTES,
   PROJECT_FILE_READ_MAX_LINES,
+  type ProjectFileChunkParams,
   type ProjectFileReadParams,
 } from "@koto/protocol";
 import { createKotoError, KotoTransportError } from "@koto/transport";
@@ -123,6 +125,22 @@ async function readWindow(file: FileHandle, offset: number, length: number, revi
   }
   if ((await identity(file)).revision !== revision) changed();
   return bytes;
+}
+
+// Unlike line navigation, a sequential download never scans outside its requested range.
+export async function readSourceChunk(file: FileHandle, params: ProjectFileChunkParams) {
+  const { offset } = params;
+  if (offset && !params.revision) invalid("Missing revision");
+  const { size, revision } = await identity(file);
+  if (params.revision && params.revision !== revision) changed();
+  if (offset > size || !Number.isSafeInteger(size)) invalid("Invalid file range");
+  const bytes = await readWindow(
+    file,
+    offset,
+    Math.min(size - offset, PROJECT_FILE_CHUNK_BYTES),
+    revision,
+  );
+  return { revision, size, offset, data: bytes.toString("base64") };
 }
 
 // The cursor is exclusive. Prefer complete preceding lines. If the nearest

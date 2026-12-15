@@ -379,6 +379,7 @@ export const projectSearchCancelParamsSchema = z.object({
 });
 export type ProjectSearchCancelParams = z.infer<typeof projectSearchCancelParamsSchema>;
 export const projectSearchParamsSchema = projectSearchCancelParamsSchema.extend({
+  expectedCwd: nonEmptyString.optional(),
   query: z.string().min(1).max(512),
   mode: z.enum(["name", "text"]),
 });
@@ -399,6 +400,7 @@ export const projectSearchResultSchema = projectSearchCancelParamsSchema.extend(
 export type ProjectSearchResult = z.infer<typeof projectSearchResultSchema>;
 
 export const projectDirectoryListParamsSchema = z.object({
+  expectedCwd: nonEmptyString.optional(),
   projectId: nonEmptyString,
   sessionId: nonEmptyString,
   path: nonEmptyString,
@@ -417,6 +419,29 @@ export const projectDirectoryListResultSchema = z.object({
   entries: z.array(projectDirectoryEntrySchema),
 });
 export type ProjectDirectoryListResult = z.infer<typeof projectDirectoryListResultSchema>;
+
+// Binary-safe ranges stay well under the transport cap after base64 and proxy framing.
+export const PROJECT_FILE_CHUNK_BYTES = 256 * 1024;
+export const projectFileChunkParamsSchema = z.object({
+  projectId: nonEmptyString,
+  sessionId: nonEmptyString,
+  expectedCwd: nonEmptyString,
+  path: nonEmptyString,
+  offset: nonNegativeInt,
+  revision: nonEmptyString.optional(),
+});
+export type ProjectFileChunkParams = z.infer<typeof projectFileChunkParamsSchema>;
+export const projectFileChunkResultSchema = z.object({
+  machineId: nonEmptyString,
+  projectId: nonEmptyString,
+  sessionId: nonEmptyString,
+  path: nonEmptyString,
+  revision: nonEmptyString,
+  offset: nonNegativeInt,
+  size: nonNegativeInt,
+  data: z.string(),
+});
+export type ProjectFileChunkResult = z.infer<typeof projectFileChunkResultSchema>;
 
 export const projectFileReadParamsSchema = z.object({
   preview: z.boolean().optional(),

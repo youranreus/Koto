@@ -886,32 +886,7 @@ it.each(["loopback", "hub"])(
     const { server, enrollUri, dir } = await setup();
     const credential = await enrollHub(enrollUri, "test", options);
     const prompts: string[] = [];
-    const harness = () => ({
-      harnessId: "codex" as const,
-      harnessSessionId: "lifecycle",
-      capabilities: createDefaultCodexCapabilities(),
-    });
-    const target = await attach(server, dir, "target", {
-      harnessId: "codex",
-      getDefaultCapabilities: createDefaultCodexCapabilities,
-      async createSession() {
-        return harness();
-      },
-      async resumeSession() {
-        return harness();
-      },
-      async prompt(input, cb) {
-        prompts.push(input.prompt);
-        cb.onTextDelta("ok");
-        return { stopReason: "end_turn" };
-      },
-      async cancel() {},
-      async unloadSession() {},
-      isSessionLoaded() {
-        return true;
-      },
-      async dispose() {},
-    });
+    const target = await attach(server, dir, "target", codingHarness(prompts));
     const hub = await connectHub(credential, { ...options, refreshMs: 15 });
     cleanup.push(() => hub.close());
     const client = new LocalClient({ storage: new FileLocalStorage(join(dir, "profile")) });
@@ -1001,3 +976,76 @@ it.each(["loopback", "hub"])(
     expect((await client.requestWorkspaceOptions(projectId)).worktrees).toHaveLength(0);
   },
 );
+function codingHarness(prompts: string[] = []): HarnessAdapter {
+  const harness = () => ({
+    harnessId: "codex" as const,
+    harnessSessionId: "lifecycle",
+    capabilities: createDefaultCodexCapabilities(),
+  });
+  return {
+    harnessId: "codex",
+    getDefaultCapabilities: createDefaultCodexCapabilities,
+    async createSession() {
+      return harness();
+    },
+    async resumeSession() {
+      return harness();
+    },
+    async prompt(input, cb) {
+      prompts.push(input.prompt);
+      cb.onTextDelta("ok");
+      return { stopReason: "end_turn" };
+    },
+    async cancel() {},
+    async unloadSession() {},
+    isSessionLoaded() {
+      return true;
+    },
+    async dispose() {},
+  };
+}
+
+it("reads complete matching revisions from the selected local and remote workspaces", async () => {
+  const { server, enrollUri, dir } = await setup();
+  const direct = await attach(server, dir, "direct", codingHarness());
+  const remote = await attach(server, dir, "remote", codingHarness());
+  const hub = await connectHub(await enrollHub(enrollUri, "test", options), options);
+  cleanup.push(() => hub.close());
+  for (const machine of [direct, remote]) {
+    const client = new LocalClient({
+      storage: new FileLocalStorage(join(dir, machine.machineId, "profile")),
+    });
+    cleanup.push(() => client.disconnect());
+    const connection = machine === direct ? direct.local : await hub.openMachine(machine.machineId);
+    await client.connect(connection);
+    client.startSession(client.snapshot().projects[0]?.projectId ?? "");
+    const { sessionId } = await client.createSession({ harnessId: "codex", prompt: "ready" });
+    await vi.waitFor(() => expect(client.snapshot().session?.status).toBe("idle"));
+    const files = client.workspaceFiles(sessionId);
+    const path = "Folder/notes.md";
+    mkdirSync(join(machine.project, "Folder"));
+    const lines = Array.from({ length: 926 }, (_, index) => `line ${index + 1}`);
+    lines[0] = `${"x".repeat(262143)}🧪${"界".repeat(1500000)}`;
+    lines[400] = `CaseSensitive ${machine.machineId}`;
+    const text = lines.join("\r\n");
+    writeFileSync(join(machine.project, path), text);
+    expect((await files.list("Folder")).entries).toEqual([{ name: "notes.md", directory: false }]);
+    expect((await files.search("folder/not", "name")).matches).toEqual([{ path }]);
+    expect((await files.search("casesensitive", "text")).matches).toEqual([]);
+    expect((await files.search("CaseSensitive", "text")).matches).toMatchObject([
+      { path, line: 401 },
+    ]);
+    const doc = await files.read(path);
+    if (doc.kind !== "text") throw Error("expected text");
+    expect(doc.byteLength).toBe(Buffer.byteLength(text));
+    expect(doc.text === text).toBe(true);
+    writeFileSync(join(machine.project, path), "updated");
+    await expect(files.read(path, { revision: doc.revision })).rejects.toMatchObject({
+      code: "conflict",
+    });
+    const pending = files.read(path);
+    client.startSession(client.snapshot().projects[0]?.projectId ?? "");
+    await expect(pending).rejects.toThrow();
+    await expect(files.list(".")).rejects.toThrow();
+  }
+}, 30000);

@@ -7735,6 +7735,10 @@
       "$id": "#/$defs/ProjectDirectoryListParams",
       "additionalProperties": false,
       "properties": {
+        "expectedCwd": {
+          "minLength": 1,
+          "type": "string"
+        },
         "path": {
           "minLength": 1,
           "type": "string"
@@ -7788,6 +7792,95 @@
         "sessionId",
         "path",
         "entries"
+      ],
+      "type": "object"
+    },
+    "ProjectFileChunkParams": {
+      "$id": "#/$defs/ProjectFileChunkParams",
+      "additionalProperties": false,
+      "properties": {
+        "expectedCwd": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "offset": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "revision": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "sessionId",
+        "expectedCwd",
+        "path",
+        "offset"
+      ],
+      "type": "object"
+    },
+    "ProjectFileChunkResult": {
+      "$id": "#/$defs/ProjectFileChunkResult",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "type": "string"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "offset": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "revision": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "size": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "machineId",
+        "projectId",
+        "sessionId",
+        "path",
+        "revision",
+        "offset",
+        "size",
+        "data"
       ],
       "type": "object"
     },
@@ -8711,6 +8804,10 @@
       "$id": "#/$defs/ProjectSearchParams",
       "additionalProperties": false,
       "properties": {
+        "expectedCwd": {
+          "minLength": 1,
+          "type": "string"
+        },
         "mode": {
           "enum": [
             "name",

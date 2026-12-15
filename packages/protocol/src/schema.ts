@@ -223,6 +223,8 @@ import {
   projectDirectoryEntrySchema,
   projectDirectoryListParamsSchema,
   projectDirectoryListResultSchema,
+  projectFileChunkParamsSchema,
+  projectFileChunkResultSchema,
   projectFileReadParamsSchema,
   projectFileReadResultSchema,
   projectFileSearchEntrySchema,
@@ -497,6 +499,8 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(projectSearchResultSchema, { id: "ProjectSearchResult" });
   registry.add(projectDirectoryListParamsSchema, { id: "ProjectDirectoryListParams" });
   registry.add(projectDirectoryListResultSchema, { id: "ProjectDirectoryListResult" });
+  registry.add(projectFileChunkParamsSchema, { id: "ProjectFileChunkParams" });
+  registry.add(projectFileChunkResultSchema, { id: "ProjectFileChunkResult" });
   registry.add(projectFileReadParamsSchema, { id: "ProjectFileReadParams" });
   registry.add(projectFileReadResultSchema, { id: "ProjectFileReadResult" });
   registry.add(projectFileSearchEntrySchema, { id: "ProjectFileSearchEntry" });

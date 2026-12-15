@@ -48,6 +48,7 @@ import {
   panicTriggerResultSchema,
   projectBranchesListParamsSchema,
   projectDirectoryListParamsSchema,
+  projectFileChunkParamsSchema,
   projectFileReadParamsSchema,
   projectFilesSearchParamsSchema,
   projectGitStatusParamsSchema,
@@ -2278,6 +2279,32 @@ export class MachineDaemon {
               isLocal: connection.isLocal,
             },
             () => reader.listDirectory(parsed.data),
+          );
+        }
+
+        case "project.file.chunk": {
+          const reader = this.projectReader;
+          if (!reader)
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Project reader unavailable", true),
+            );
+          const rawParams = req.params ?? {};
+          const parsed = projectFileChunkParamsSchema.safeParse(rawParams);
+          if (!parsed.success)
+            throw new KotoTransportError(
+              createKotoError("invalid_request", "Invalid file range", false),
+            );
+          const { projectId, sessionId, path } = parsed.data;
+          return await this.auditedSourceRead(
+            {
+              method: "project.file.chunk",
+              projectId,
+              sessionId,
+              path,
+              rawParams,
+              isLocal: connection.isLocal,
+            },
+            () => reader.readFileChunk(parsed.data),
           );
         }
 

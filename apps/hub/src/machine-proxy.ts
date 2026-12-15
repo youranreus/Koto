@@ -36,6 +36,7 @@ export const PROXIABLE_MACHINE_RPC_METHODS = new Set<string>([
   "project.search",
   "project.search.cancel",
   "project.directory.list",
+  "project.file.chunk",
   "project.file.read",
   "project.files.search",
   "project.image.thumbnail",

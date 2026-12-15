@@ -8214,15 +8214,18 @@ public struct KotoProjectDirectoryEntry: Codable, Sendable, Equatable {
 }
 
 public struct KotoProjectDirectoryListParams: Codable, Sendable, Equatable {
+    public let expectedCwd: String?
     public let projectId: String
     public let sessionId: String
     public let path: String
 
     public init(
+        expectedCwd: String? = nil,
         projectId: String,
         sessionId: String,
         path: String
     ) {
+        self.expectedCwd = expectedCwd
         self.projectId = projectId
         self.sessionId = sessionId
         self.path = path
@@ -8248,6 +8251,62 @@ public struct KotoProjectDirectoryListResult: Codable, Sendable, Equatable {
         self.sessionId = sessionId
         self.path = path
         self.entries = entries
+    }
+}
+
+public struct KotoProjectFileChunkParams: Codable, Sendable, Equatable {
+    public let projectId: String
+    public let sessionId: String
+    public let expectedCwd: String
+    public let path: String
+    public let offset: Int
+    public let revision: String?
+
+    public init(
+        projectId: String,
+        sessionId: String,
+        expectedCwd: String,
+        path: String,
+        offset: Int,
+        revision: String? = nil
+    ) {
+        self.projectId = projectId
+        self.sessionId = sessionId
+        self.expectedCwd = expectedCwd
+        self.path = path
+        self.offset = offset
+        self.revision = revision
+    }
+}
+
+public struct KotoProjectFileChunkResult: Codable, Sendable, Equatable {
+    public let machineId: String
+    public let projectId: String
+    public let sessionId: String
+    public let path: String
+    public let revision: String
+    public let offset: Int
+    public let size: Int
+    public let data: String
+
+    public init(
+        machineId: String,
+        projectId: String,
+        sessionId: String,
+        path: String,
+        revision: String,
+        offset: Int,
+        size: Int,
+        data: String
+    ) {
+        self.machineId = machineId
+        self.projectId = projectId
+        self.sessionId = sessionId
+        self.path = path
+        self.revision = revision
+        self.offset = offset
+        self.size = size
+        self.data = data
     }
 }
 
@@ -8875,6 +8934,7 @@ public struct KotoProjectSearchParams: Codable, Sendable, Equatable {
     public let projectId: String
     public let sessionId: String
     public let searchId: String
+    public let expectedCwd: String?
     public let query: String
     public let mode: String
 
@@ -8882,12 +8942,14 @@ public struct KotoProjectSearchParams: Codable, Sendable, Equatable {
         projectId: String,
         sessionId: String,
         searchId: String,
+        expectedCwd: String? = nil,
         query: String,
         mode: String
     ) {
         self.projectId = projectId
         self.sessionId = sessionId
         self.searchId = searchId
+        self.expectedCwd = expectedCwd
         self.query = query
         self.mode = mode
     }
