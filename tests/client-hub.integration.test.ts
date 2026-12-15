@@ -1049,3 +1049,128 @@ it("reads complete matching revisions from the selected local and remote workspa
     await expect(files.list(".")).rejects.toThrow();
   }
 }, 30000);
+
+it.each(["loopback", "hub"])(
+  "loads complete versioned Git patches over %s without falling back",
+  async (route) => {
+    const { server, enrollUri, dir } = await setup();
+    const target = await attach(server, dir, route, codingHarness());
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: target.project, stdio: "pipe" });
+    git("init", "-b", "main");
+    const path = "notes.md";
+    writeFileSync(join(target.project, path), `${"context\n".repeat(100)}old\n`);
+    git("add", path);
+    git("-c", "user.name=Koto", "-c", "user.email=test@example.invalid", "commit", "-m", "base");
+    const hub = await connectHub(await enrollHub(enrollUri, "test", options), options);
+    cleanup.push(() => hub.close());
+    const client = new LocalClient({ storage: new FileLocalStorage(join(dir, "profile")) });
+    cleanup.push(() => client.disconnect());
+    await client.connect(
+      route === "loopback" ? target.local : await hub.openMachine(target.machineId),
+    );
+    client.startSession(client.snapshot().projects[0]?.projectId ?? "");
+    const { sessionId } = await client.createSession({ harnessId: "codex", prompt: "ready" });
+    await vi.waitFor(() => expect(client.snapshot().session?.status).toBe("idle"));
+    const diff = client.workspaceDiff(sessionId);
+    const text = `first\n${"🧪界".repeat(1_250_000)}\nlast\n`;
+    writeFileSync(join(target.project, path), "context\n".repeat(100) + text);
+    const review = await diff.summary();
+    const result = await diff.patch(review, path, "all", { includeContext: true });
+    expect(result.truncated).toBe(false);
+    expect(result.patch.endsWith(`+first\n+${text.slice(6, -5)}+last\n`)).toBe(true);
+    expect(result.byteLength).toBe(Buffer.byteLength(result.patch));
+    expect(result.contextPatch?.includes(" context\n".repeat(100))).toBe(true);
+    writeFileSync(join(target.project, path), "changed");
+    await expect(diff.patch(review, path, "all")).rejects.toThrow();
+    client.startSession(client.snapshot().projects[0]?.projectId ?? "");
+    await expect(diff.summary()).rejects.toThrow();
+  },
+  30000,
+);
+
+it("applies only confirmed versioned changes in a temporary Git workspace", async () => {
+  const { server, enrollUri, dir } = await setup();
+  const target = await attach(server, dir, "diff-actions", codingHarness());
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: target.project, stdio: "pipe", encoding: "utf8" }).trim();
+  git("init", "-b", "main");
+  git("config", "user.email", "test@example.invalid");
+  git("config", "user.name", "Koto");
+  const hub = await connectHub(await enrollHub(enrollUri, "test", options), options);
+  cleanup.push(() => hub.close());
+  const client = new LocalClient({ storage: new FileLocalStorage(join(dir, "profile")) });
+  cleanup.push(() => client.disconnect());
+  await client.connect(await hub.openMachine(target.machineId));
+  client.startSession(client.snapshot().projects[0]?.projectId ?? "");
+  const { sessionId } = await client.createSession({ harnessId: "codex", prompt: "ready" });
+  await vi.waitFor(() => expect(client.snapshot().session?.status).toBe("idle"));
+  const diff = client.workspaceDiff(sessionId);
+  const path = "sample.txt";
+  const write = (text: string) => writeFileSync(join(target.project, path), text);
+  write("first");
+  const first = await diff.summary();
+  expect(first.workspaceVersion).toBeTruthy();
+  await expect(
+    diff.fileAction(
+      { ...first, files: first.files.map(({ actionVersion, ...rest }) => rest) },
+      path,
+      "stage",
+    ),
+  ).rejects.toThrow();
+  await expect(diff.fileAction(first, path, "discard")).rejects.toThrow();
+  const staged = await diff.fileAction(first, path, "stage");
+  expect(git("show", `:${path}`)).toBe("first");
+  expect((await diff.patch(staged.summary, path, "staged")).patch).toContain("+first");
+  const unstaged = await diff.fileAction(staged.summary, path, "unstage");
+  expect(git("ls-files")).toBe("");
+  expect((await diff.patch(unstaged.summary, path, "unstaged")).patch).toContain("+first");
+  write("changed after confirmation");
+  await expect(
+    diff.fileAction(unstaged.summary, path, "discard", { confirmDiscard: true }),
+  ).rejects.toThrow();
+  await expect(
+    diff.commit(unstaged.summary, { message: "stale", stageAll: true, push: false }),
+  ).rejects.toThrow();
+  expect(git("ls-files")).toBe("");
+  const committed = await diff.commit(await diff.summary(), {
+    message: "initial",
+    stageAll: true,
+    push: false,
+  });
+  expect(git("rev-parse", "HEAD")).toBe(committed.commitSha);
+  git("checkout", "-qb", "topic");
+  write("topic");
+  const branchReview = await diff.summary();
+  git("checkout", "-q", "main");
+  await expect(diff.fileAction(branchReview, path, "stage")).rejects.toThrow();
+  expect(git("diff", "--cached", "--name-only")).toBe("");
+  git("checkout", "-q", "topic");
+  await expect(
+    diff.commit(await diff.summary(), { message: "committed only", stageAll: true, push: true }),
+  ).rejects.toThrow();
+  expect(git("show", `HEAD:${path}`)).toBe("topic");
+  const comparison = await diff.summary({ compare: true, baseRef: "refs/heads/main" });
+  expect((await diff.patch(comparison, path, "all")).patch).toContain("+topic");
+  write("keep");
+  await expect(
+    diff.fileAction(comparison, path, "discard", { confirmDiscard: true }),
+  ).rejects.toThrow();
+  await expect(
+    diff.commit(comparison, { message: "no", stageAll: true, push: false }),
+  ).rejects.toThrow();
+  expect(readFileSync(join(target.project, path), "utf8")).toBe("keep");
+  await diff.fileAction(await diff.summary(), path, "discard", { confirmDiscard: true });
+  expect(readFileSync(join(target.project, path), "utf8")).toBe("topic");
+  const remote = join(dir, "remote.git");
+  git("init", "--bare", "-b", "main", remote);
+  git("remote", "add", "origin", remote);
+  write("publish to local test repository");
+  const pushed = await diff.commit(await diff.summary(), {
+    message: "new",
+    stageAll: true,
+    push: true,
+  });
+  expect(pushed.pushed).toBe(true);
+  expect(git(`--git-dir=${remote}`, "rev-parse", "refs/heads/topic")).toBe(pushed.commitSha);
+}, 30000);

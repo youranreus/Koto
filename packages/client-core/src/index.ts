@@ -24,6 +24,10 @@ import type { AttachmentInput, AttachmentRef, AttachmentVault } from "./attachme
 
 export * from "./attachments.ts";
 
+import { workspaceDiff } from "./workspace-diff.ts";
+
+export type { WorkspaceDiff } from "./workspace-diff.ts";
+
 import { workspaceFiles } from "./workspace-files.ts";
 
 export type { WorkspaceDocument, WorkspaceFiles } from "./workspace-files.ts";
@@ -485,6 +489,12 @@ export class LocalClient {
     if (this.connected) await this.refreshSession();
   }
   workspaceFiles(sessionId: string) {
+    return workspaceFiles(...this.workspaceTarget(sessionId));
+  }
+  workspaceDiff(sessionId: string) {
+    return workspaceDiff(...this.workspaceTarget(sessionId));
+  }
+  private workspaceTarget(sessionId: string) {
     const connection = this.online();
     const session = this.feed?.session;
     const generation = this.generation;
@@ -506,7 +516,7 @@ export class LocalClient {
         throw Error("wrong_workspace");
     };
     assertCurrent();
-    return workspaceFiles(connection, session, assertCurrent);
+    return [connection, session, assertCurrent] as const;
   }
   async requestWorkspaceOptions(projectId: string) {
     const connection = this.online();

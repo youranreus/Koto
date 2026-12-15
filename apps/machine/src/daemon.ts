@@ -81,6 +81,7 @@ import {
   sessionCancelParamsSchema,
   sessionCreateParamsSchema,
   sessionDeleteParamsSchema,
+  sessionDiffChunkParamsSchema,
   sessionDiffPatchParamsSchema,
   sessionDiffSummaryParamsSchema,
   sessionGetParamsSchema,
@@ -2968,6 +2969,21 @@ export class MachineDaemon {
             );
           }
           return (await this.gitDiff.getSessionDiffSummary(parsed.data)) as unknown as JsonObject;
+        }
+
+        case "session.diff.chunk": {
+          if (this.gitDiff === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Git diff manager is not initialized", true),
+            );
+          }
+          const parsed = sessionDiffChunkParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return (await this.gitDiff.getSessionDiffChunk(parsed.data)) as unknown as JsonObject;
         }
 
         case "session.diff.patch": {

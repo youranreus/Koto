@@ -4402,6 +4402,7 @@ public struct KotoGitDiffFileSummary: Codable, Sendable, Equatable {
     public let unstaged: Bool
     public let untracked: Bool
     public let binary: Bool?
+    public let submodule: Bool?
     public let additions: Int
     public let deletions: Int
     public let diffHash: String
@@ -4417,6 +4418,7 @@ public struct KotoGitDiffFileSummary: Codable, Sendable, Equatable {
         unstaged: Bool,
         untracked: Bool,
         binary: Bool? = nil,
+        submodule: Bool? = nil,
         additions: Int,
         deletions: Int,
         diffHash: String,
@@ -4431,6 +4433,7 @@ public struct KotoGitDiffFileSummary: Codable, Sendable, Equatable {
         self.unstaged = unstaged
         self.untracked = untracked
         self.binary = binary
+        self.submodule = submodule
         self.additions = additions
         self.deletions = deletions
         self.diffHash = diffHash
@@ -9588,6 +9591,86 @@ public struct KotoSessionDeletedPayload: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoSessionDiffChunkParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let cwd: String
+    public let path: String
+    public let diffHash: String
+    public let scope: KotoGitFileScope
+    public let baseRef: String?
+    public let fullContext: Bool
+    public let offset: Int
+    public let transferId: String?
+
+    public init(
+        sessionId: String,
+        cwd: String,
+        path: String,
+        diffHash: String,
+        scope: KotoGitFileScope,
+        baseRef: String? = nil,
+        fullContext: Bool,
+        offset: Int,
+        transferId: String? = nil
+    ) {
+        self.sessionId = sessionId
+        self.cwd = cwd
+        self.path = path
+        self.diffHash = diffHash
+        self.scope = scope
+        self.baseRef = baseRef
+        self.fullContext = fullContext
+        self.offset = offset
+        self.transferId = transferId
+    }
+}
+
+public struct KotoSessionDiffChunkResult: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let cwd: String
+    public let path: String
+    public let diffHash: String
+    public let scope: KotoGitFileScope
+    public let baseRef: String?
+    public let fullContext: Bool
+    public let offset: Int
+    public let transferId: String
+    public let byteLength: Int
+    public let isBinary: Bool
+    public let data: String
+    public let generatedAt: String
+
+    public init(
+        sessionId: String,
+        cwd: String,
+        path: String,
+        diffHash: String,
+        scope: KotoGitFileScope,
+        baseRef: String? = nil,
+        fullContext: Bool,
+        offset: Int,
+        transferId: String,
+        byteLength: Int,
+        isBinary: Bool,
+        data: String,
+        generatedAt: String
+    ) {
+        self.sessionId = sessionId
+        self.cwd = cwd
+        self.path = path
+        self.diffHash = diffHash
+        self.scope = scope
+        self.baseRef = baseRef
+        self.fullContext = fullContext
+        self.offset = offset
+        self.transferId = transferId
+        self.byteLength = byteLength
+        self.isBinary = isBinary
+        self.data = data
+        self.generatedAt = generatedAt
+    }
+}
+
 public struct KotoSessionDiffFileSummary: Codable, Sendable, Equatable {
     public let path: String
     public let previousPath: String?
@@ -9695,6 +9778,7 @@ public struct KotoSessionDiffSummaryResult: Codable, Sendable, Equatable {
     public let cwd: String
     public let branch: String?
     public let isGitRepository: Bool
+    public let workspaceVersion: String?
     public let diffHash: String
     public let files: [KotoGitDiffFileSummary]
     public let totalAdditions: Int
@@ -9712,6 +9796,7 @@ public struct KotoSessionDiffSummaryResult: Codable, Sendable, Equatable {
         cwd: String,
         branch: String? = nil,
         isGitRepository: Bool,
+        workspaceVersion: String? = nil,
         diffHash: String,
         files: [KotoGitDiffFileSummary],
         totalAdditions: Int,
@@ -9728,6 +9813,7 @@ public struct KotoSessionDiffSummaryResult: Codable, Sendable, Equatable {
         self.cwd = cwd
         self.branch = branch
         self.isGitRepository = isGitRepository
+        self.workspaceVersion = workspaceVersion
         self.diffHash = diffHash
         self.files = files
         self.totalAdditions = totalAdditions
@@ -9851,6 +9937,7 @@ public struct KotoSessionGitCheckoutResult: Codable, Sendable, Equatable {
 }
 
 public struct KotoSessionGitCommitPushParams: Codable, Sendable, Equatable {
+    public let expectedWorkspaceVersion: String?
     public let sessionId: String
     public let message: String
     public let stageAll: Bool?
@@ -9859,6 +9946,7 @@ public struct KotoSessionGitCommitPushParams: Codable, Sendable, Equatable {
     public let branch: String?
 
     public init(
+        expectedWorkspaceVersion: String? = nil,
         sessionId: String,
         message: String,
         stageAll: Bool? = nil,
@@ -9866,6 +9954,7 @@ public struct KotoSessionGitCommitPushParams: Codable, Sendable, Equatable {
         remote: String? = nil,
         branch: String? = nil
     ) {
+        self.expectedWorkspaceVersion = expectedWorkspaceVersion
         self.sessionId = sessionId
         self.message = message
         self.stageAll = stageAll
@@ -9919,6 +10008,7 @@ public struct KotoSessionGitCommitPushResult: Codable, Sendable, Equatable {
 }
 
 public struct KotoSessionGitFileActionParams: Codable, Sendable, Equatable {
+    public let expectedWorkspaceVersion: String?
     public let sessionId: String
     public let path: String
     public let action: KotoGitFileAction
@@ -9926,12 +10016,14 @@ public struct KotoSessionGitFileActionParams: Codable, Sendable, Equatable {
     public let confirmDiscard: Bool?
 
     public init(
+        expectedWorkspaceVersion: String? = nil,
         sessionId: String,
         path: String,
         action: KotoGitFileAction,
         expectedVersion: String? = nil,
         confirmDiscard: Bool? = nil
     ) {
+        self.expectedWorkspaceVersion = expectedWorkspaceVersion
         self.sessionId = sessionId
         self.path = path
         self.action = action

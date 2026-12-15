@@ -1696,6 +1696,9 @@
         "status": {
           "$ref": "#/$defs/DiffFileStatus"
         },
+        "submodule": {
+          "type": "boolean"
+        },
         "unstaged": {
           "type": "boolean"
         },
@@ -9838,6 +9841,129 @@
       ],
       "type": "object"
     },
+    "SessionDiffChunkParams": {
+      "$id": "#/$defs/SessionDiffChunkParams",
+      "additionalProperties": false,
+      "properties": {
+        "baseRef": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "cwd": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "diffHash": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "fullContext": {
+          "type": "boolean"
+        },
+        "offset": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/GitFileScope"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "transferId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "cwd",
+        "path",
+        "diffHash",
+        "scope",
+        "fullContext",
+        "offset"
+      ],
+      "type": "object"
+    },
+    "SessionDiffChunkResult": {
+      "$id": "#/$defs/SessionDiffChunkResult",
+      "additionalProperties": false,
+      "properties": {
+        "baseRef": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "byteLength": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cwd": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "data": {
+          "type": "string"
+        },
+        "diffHash": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "fullContext": {
+          "type": "boolean"
+        },
+        "generatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "isBinary": {
+          "type": "boolean"
+        },
+        "offset": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/GitFileScope"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "transferId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "cwd",
+        "path",
+        "diffHash",
+        "scope",
+        "fullContext",
+        "offset",
+        "transferId",
+        "byteLength",
+        "isBinary",
+        "data",
+        "generatedAt"
+      ],
+      "type": "object"
+    },
     "SessionDiffFileSummary": {
       "$id": "#/$defs/SessionDiffFileSummary",
       "additionalProperties": false,
@@ -10049,6 +10175,10 @@
           "type": "integer"
         },
         "unstagedHash": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "workspaceVersion": {
           "minLength": 1,
           "type": "string"
         }
@@ -10285,6 +10415,10 @@
           "minLength": 1,
           "type": "string"
         },
+        "expectedWorkspaceVersion": {
+          "minLength": 1,
+          "type": "string"
+        },
         "message": {
           "minLength": 1,
           "type": "string"
@@ -10386,6 +10520,10 @@
           "type": "boolean"
         },
         "expectedVersion": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "expectedWorkspaceVersion": {
           "minLength": 1,
           "type": "string"
         },

@@ -25,6 +25,7 @@ export const gitDiffFileSummarySchema = z.object({
   unstaged: z.boolean(),
   untracked: z.boolean(),
   binary: z.boolean().optional(),
+  submodule: z.boolean().optional(),
   additions: nonNegativeInt,
   deletions: nonNegativeInt,
   diffHash: nonEmptyString,
@@ -48,6 +49,7 @@ export const sessionDiffSummaryResultSchema = z.object({
   cwd: nonEmptyString,
   branch: nonEmptyString.optional(),
   isGitRepository: z.boolean(),
+  workspaceVersion: nonEmptyString.optional(),
   diffHash: nonEmptyString,
   files: z.array(gitDiffFileSummarySchema),
   totalAdditions: nonNegativeInt,
@@ -85,6 +87,7 @@ export const sessionDiffPatchResultSchema = z.object({
 export type SessionDiffPatchResult = z.infer<typeof sessionDiffPatchResultSchema>;
 
 export const sessionGitFileActionParamsSchema = z.object({
+  expectedWorkspaceVersion: nonEmptyString.optional(),
   sessionId: nonEmptyString,
   path: nonEmptyString,
   action: gitFileActionSchema,
@@ -104,6 +107,7 @@ export const sessionGitFileActionResultSchema = z.object({
 export type SessionGitFileActionResult = z.infer<typeof sessionGitFileActionResultSchema>;
 
 export const sessionGitCommitPushParamsSchema = z.object({
+  expectedWorkspaceVersion: nonEmptyString.optional(),
   sessionId: nonEmptyString,
   message: nonEmptyString,
   stageAll: z.boolean().optional(),
@@ -147,3 +151,27 @@ export const sessionGitCheckoutResultSchema = z.object({
   sessionSeq: nonNegativeInt,
 });
 export type SessionGitCheckoutResult = z.infer<typeof sessionGitCheckoutResultSchema>;
+
+// The existing patch RPC remains the bounded iOS preview. Only a selected file
+// can start a desktop transfer; subsequent offsets name an immutable snapshot.
+export const DIFF_CHUNK_BYTES = 256 * 1024;
+export const sessionDiffChunkParamsSchema = z.object({
+  sessionId: nonEmptyString,
+  cwd: nonEmptyString,
+  path: nonEmptyString,
+  diffHash: nonEmptyString,
+  scope: gitFileScopeSchema,
+  baseRef: nonEmptyString.optional(),
+  fullContext: z.boolean(),
+  offset: nonNegativeInt,
+  transferId: nonEmptyString.optional(),
+});
+export type SessionDiffChunkParams = z.infer<typeof sessionDiffChunkParamsSchema>;
+export const sessionDiffChunkResultSchema = sessionDiffChunkParamsSchema.extend({
+  transferId: nonEmptyString,
+  byteLength: nonNegativeInt,
+  isBinary: z.boolean(),
+  data: z.string(),
+  generatedAt: isoTimestamp,
+});
+export type SessionDiffChunkResult = z.infer<typeof sessionDiffChunkResultSchema>;

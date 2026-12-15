@@ -1,0 +1,199 @@
+import { randomUUID } from "node:crypto";
+import {
+  type CodingSession,
+  DIFF_CHUNK_BYTES,
+  type GitFileAction,
+  type GitFileScope,
+  type SessionDiffPatchResult,
+  type SessionDiffSummaryResult,
+  type SessionGitCommitPushResult,
+  type SessionGitFileActionResult,
+  sessionDiffChunkResultSchema,
+  sessionDiffSummaryResultSchema,
+  sessionGitCommitPushResultSchema,
+  sessionGitFileActionResultSchema,
+} from "@koto/protocol";
+import type { LocalConnection } from "./types.ts";
+
+type Summary = SessionDiffSummaryResult;
+export interface WorkspaceDiff {
+  summary(options?: { compare?: boolean; baseRef?: string }): Promise<Summary>;
+  fileAction(
+    summary: Summary,
+    path: string,
+    action: GitFileAction,
+    options?: { confirmDiscard?: boolean },
+  ): Promise<SessionGitFileActionResult>;
+  commit(
+    summary: Summary,
+    options: { message: string; stageAll: boolean; push: boolean },
+  ): Promise<SessionGitCommitPushResult>;
+  patch(
+    summary: Summary,
+    path: string,
+    scope: GitFileScope,
+    options?: { includeContext?: boolean; signal?: AbortSignal },
+  ): Promise<SessionDiffPatchResult>;
+}
+
+export function workspaceDiff(
+  connection: Pick<LocalConnection, "request">,
+  session: Pick<CodingSession, "sessionId" | "cwd">,
+  assertCurrent: () => void,
+): WorkspaceDiff {
+  const { sessionId, cwd } = session;
+  function verify(review: Summary) {
+    assertCurrent();
+    if (review.sessionId !== sessionId || review.cwd !== cwd) throw Error("wrong_workspace");
+    return review;
+  }
+  function writable(review: Summary) {
+    verify(review);
+    if (review.baseRef || !review.isGitRepository || !review.workspaceVersion)
+      throw Error("missing_version");
+    return review.workspaceVersion;
+  }
+  return {
+    async fileAction(review, path, action, options = {}) {
+      const expectedWorkspaceVersion = writable(review);
+      const file = review.files.find((f) => f.path === path);
+      if (
+        !file?.actionVersion ||
+        file.actionVersion === "unavailable" ||
+        (action === "discard" && (!options.confirmDiscard || file.submodule))
+      )
+        throw Error("invalid_file_action");
+      const result = sessionGitFileActionResultSchema.parse(
+        await connection.request(
+          "session.git.file_action",
+          {
+            sessionId,
+            path,
+            action,
+            expectedWorkspaceVersion,
+            expectedVersion: file.actionVersion,
+            confirmDiscard: action === "discard",
+          },
+          randomUUID(),
+        ),
+      );
+      verify(result.summary);
+      if (result.sessionId !== sessionId || result.path !== path || result.action !== action)
+        throw Error("wrong_workspace");
+      return result;
+    },
+    async commit(review, { message, stageAll, push }) {
+      const expectedWorkspaceVersion = writable(review);
+      if (
+        !message.trim() ||
+        typeof stageAll !== "boolean" ||
+        typeof push !== "boolean" ||
+        review.files.some((file) => !file.actionVersion || file.actionVersion === "unavailable")
+      )
+        throw Error("invalid_commit");
+      const result = sessionGitCommitPushResultSchema.parse(
+        await connection.request(
+          "session.git.commit_push",
+          { sessionId, message, stageAll, push, expectedWorkspaceVersion },
+          randomUUID(),
+        ),
+      );
+      verify(result.summary);
+      if (
+        result.sessionId !== sessionId ||
+        result.branch !== review.branch ||
+        result.pushed !== push
+      )
+        throw Error("wrong_workspace");
+      return result;
+    },
+    async summary(options = {}) {
+      assertCurrent();
+      const result = verify(
+        sessionDiffSummaryResultSchema.parse(
+          await connection.request("session.diff.summary", { ...options, sessionId }),
+        ),
+      );
+      if (
+        (options.baseRef && result.baseRef !== options.baseRef) ||
+        (result.isGitRepository && !!result.baseRef !== !!(options.compare || options.baseRef))
+      )
+        throw Error("wrong_comparison");
+      return result;
+    },
+    async patch(review, path, scope, options = {}) {
+      const { baseRef, files } = verify(review);
+      const file = files.find((f) => f.path === path);
+      const diffHash =
+        scope === "all"
+          ? file?.diffHash
+          : scope === "staged"
+            ? file?.stagedHash
+            : file?.unstagedHash;
+      if (!diffHash || diffHash === "unavailable" || (baseRef && scope !== "all"))
+        throw Error("missing_version");
+      const selected = { sessionId, cwd, path, scope, diffHash, ...(baseRef ? { baseRef } : {}) };
+      async function read(fullContext: boolean) {
+        const bytes: Buffer[] = [];
+        let transferId: string | undefined;
+        let size: number | undefined;
+        let offset = 0;
+        for (;;) {
+          assertCurrent();
+          options.signal?.throwIfAborted();
+          const chunk = sessionDiffChunkResultSchema.parse(
+            await connection.request("session.diff.chunk", {
+              ...selected,
+              fullContext,
+              offset,
+              ...(transferId ? { transferId } : {}),
+            }),
+          );
+          assertCurrent();
+          options.signal?.throwIfAborted();
+          transferId ??= chunk.transferId;
+          size ??= chunk.byteLength;
+          if (
+            chunk.sessionId !== sessionId ||
+            chunk.cwd !== cwd ||
+            chunk.scope !== scope ||
+            chunk.path !== path ||
+            chunk.baseRef !== baseRef ||
+            chunk.diffHash !== diffHash ||
+            chunk.transferId !== transferId ||
+            chunk.fullContext !== fullContext ||
+            chunk.byteLength !== size ||
+            chunk.offset !== offset
+          )
+            throw Error("wrong_patch");
+          const block = Buffer.from(chunk.data, "base64");
+          if (
+            block.length !== Math.min(DIFF_CHUNK_BYTES, size - offset) ||
+            chunk.data !== block.toString("base64")
+          )
+            throw Error("invalid_chunk");
+          bytes.push(block);
+          offset += block.length;
+          if (offset === size)
+            return {
+              patch: Buffer.concat(bytes, size).toString("utf8"),
+              byteLength: size,
+              isBinary: chunk.isBinary,
+              generatedAt: chunk.generatedAt,
+            };
+        }
+      }
+      const result = await read(false);
+      const context = options.includeContext && !result.isBinary ? await read(true) : undefined;
+      return {
+        sessionId,
+        path,
+        scope,
+        diffHash,
+        ...result,
+        truncated: false,
+        ...(context ? { contextPatch: context.patch } : {}),
+      };
+    },
+  };
+}

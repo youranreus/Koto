@@ -1,15 +1,18 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, existsSync, realpathSync, rmSync } from "node:fs";
 import { lstat, readlink } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
+  DIFF_CHUNK_BYTES,
   type DiffFileStatus,
   type EventFrame,
   type GitDiffFileSummary,
   type GitFileScope,
   type JsonObject,
+  type SessionDiffChunkParams,
+  type SessionDiffChunkResult,
   type SessionDiffFileSummary,
   type SessionDiffPatchParams,
   type SessionDiffPatchResult,
@@ -250,7 +253,29 @@ class PatchPreview {
   }
 }
 
+function isSubmodule(entry: ParsedStatusEntry) {
+  return !!(
+    entry.gitlink ||
+    entry.head?.startsWith("160000:") ||
+    entry.index?.startsWith("160000:")
+  );
+}
+
+function staleDiff() {
+  return new KotoTransportError(
+    createKotoError("conflict", "Git review changed", false, { staleVersion: true }),
+  );
+}
+interface PatchTransfer {
+  id: string;
+  key: string;
+  bytes: Buffer;
+  isBinary: boolean;
+  generatedAt: string;
+  next: number;
+}
 export class GitDiffManager {
+  private readonly transfers = new Map<string, PatchTransfer>();
   private readonly store: MachineStore;
   private readonly getEnv: () => NodeJS.ProcessEnv;
   private readonly onSessionEvent: (sessionId: string, event: EventFrame) => void;
@@ -313,14 +338,16 @@ export class GitDiffManager {
   private async runGit(
     cwd: string,
     args: readonly string[],
-    options?: { readonly allowExitCodes?: readonly number[] },
+    options?: { readonly allowExitCodes?: readonly number[]; fullPatch?: boolean },
   ): Promise<GitExecResult> {
     try {
       const { stdout, stderr } = await execFileAsync("git", [...args], {
         cwd,
         env: { ...this.getEnv(), GIT_TERMINAL_PROMPT: "0", GIT_LITERAL_PATHSPECS: "1" },
         timeout: this.gitTimeoutMs,
-        maxBuffer: Math.max(this.maxPatchBytes * 4, 8 * 1024 * 1024),
+        maxBuffer: options?.fullPatch
+          ? Infinity
+          : Math.max(this.maxPatchBytes * 4, 8 * 1024 * 1024),
       });
       return { stdout, stderr, exitCode: 0 };
     } catch (error) {
@@ -375,6 +402,7 @@ export class GitDiffManager {
     readonly isGitRepository: boolean;
     readonly repoRoot: string;
     readonly branch?: string;
+    readonly head?: string;
     readonly hasHead: boolean;
   }> {
     if (!existsSync(cwd)) {
@@ -415,6 +443,7 @@ export class GitDiffManager {
       repoRoot,
       ...(branch !== undefined ? { branch } : {}),
       hasHead,
+      ...(hasHead ? { head: headCheck.stdout.trim() } : {}),
     };
   }
 
@@ -603,7 +632,10 @@ export class GitDiffManager {
     scope: GitFileScope,
     revisions?: readonly string[],
     fullContext = false,
+    fullPatch = false,
   ): Promise<ComputedPatch> {
+    const diff = (args: string[], options?: { allowExitCodes: number[] }) =>
+      this.runGit(repoRoot, args, { ...options, fullPatch });
     const options = [
       "--no-textconv",
       "--full-index",
@@ -615,7 +647,7 @@ export class GitDiffManager {
 
     if (revisions) {
       rawPatch = (
-        await this.runGit(repoRoot, [
+        await diff([
           "--literal-pathspecs",
           "diff",
           "--no-renames",
@@ -630,7 +662,7 @@ export class GitDiffManager {
     } else if (entry.untracked) {
       if (entry.staged && scope !== "unstaged") {
         rawPatch = (
-          await this.runGit(repoRoot, [
+          await diff([
             "--literal-pathspecs",
             "diff",
             "--cached",
@@ -644,8 +676,7 @@ export class GitDiffManager {
       }
       if (scope !== "staged") {
         // `git diff --no-index` exits 1 when differences exist, 0 when identical
-        const diffRes = await this.runGit(
-          repoRoot,
+        const diffRes = await diff(
           [
             "diff",
             "--no-index",
@@ -673,18 +704,10 @@ export class GitDiffManager {
       if (entry.previousPath !== undefined) {
         args.push(entry.previousPath);
       }
-      rawPatch = (await this.runGit(repoRoot, args)).stdout;
+      rawPatch = (await diff(args)).stdout;
     } else if (scope === "unstaged") {
-      rawPatch = (
-        await this.runGit(repoRoot, [
-          "diff",
-          "--no-ext-diff",
-          "--no-color",
-          ...options,
-          "--",
-          entry.path,
-        ])
-      ).stdout;
+      rawPatch = (await diff(["diff", "--no-ext-diff", "--no-color", ...options, "--", entry.path]))
+        .stdout;
     } else {
       // scope === "all"
       if (hasHead) {
@@ -692,9 +715,9 @@ export class GitDiffManager {
         if (entry.previousPath !== undefined) {
           args.push(entry.previousPath);
         }
-        rawPatch = (await this.runGit(repoRoot, args)).stdout;
+        rawPatch = (await diff(args)).stdout;
       } else {
-        const stagedRes = await this.runGit(repoRoot, [
+        const stagedRes = await diff([
           "diff",
           "--cached",
           "--no-ext-diff",
@@ -703,7 +726,7 @@ export class GitDiffManager {
           "--",
           entry.path,
         ]);
-        const unstagedRes = await this.runGit(repoRoot, [
+        const unstagedRes = await diff([
           "diff",
           "--no-ext-diff",
           "--no-color",
@@ -715,7 +738,9 @@ export class GitDiffManager {
       }
     }
 
-    const { patch, truncated, byteLength } = truncatePatchUtf8(rawPatch, this.maxPatchBytes);
+    const { patch, truncated, byteLength } = fullPatch
+      ? { patch: rawPatch, truncated: false, byteLength: Buffer.byteLength(rawPatch) }
+      : truncatePatchUtf8(rawPatch, this.maxPatchBytes);
 
     return {
       patch,
@@ -723,6 +748,86 @@ export class GitDiffManager {
       truncated,
       byteLength,
     };
+  }
+
+  // Bind each transfer to one selected file and one Git version. Never build a
+  // later segment from a second git diff invocation, even for the same path.
+  private async selectedDiff(params: SessionDiffChunkParams) {
+    const { sessionId, path, baseRef, scope, diffHash } = params;
+    const { cwd } = this.resolveSessionWorkingDirectory(sessionId);
+    const repo = await this.inspectRepo(cwd);
+    if (
+      !repo.isGitRepository ||
+      repo.repoRoot !== params.cwd ||
+      normalizeRelativeRepoPath(path, repo.repoRoot) !== path ||
+      (baseRef && scope !== "all")
+    ) {
+      throw staleDiff();
+    }
+    const comparison = baseRef
+      ? await this.compareBranches(sessionId, repo.repoRoot, repo.branch, baseRef)
+      : undefined;
+    const entries = comparison?.entries ?? (await this.workspaceEntries(repo.repoRoot));
+    const entry = entries.find((e) => e.path === path);
+    if (!entry || (scope !== "all" && !entry[scope])) throw staleDiff();
+    const versions = await this.fileVersions(repo.repoRoot, entry, !!comparison, repo.hasHead);
+    if (versions[scope] !== diffHash) throw staleDiff();
+    return { repo, entry, comparison };
+  }
+
+  async getSessionDiffChunk(params: SessionDiffChunkParams): Promise<SessionDiffChunkResult> {
+    const { offset, transferId, ...selection } = params;
+    const { cwd } = this.resolveSessionWorkingDirectory(params.sessionId);
+    if (cwd !== params.cwd) throw staleDiff();
+    const key = JSON.stringify(selection);
+    let transfer = transferId ? this.transfers.get(transferId) : undefined;
+    if (!transferId && offset === 0) {
+      const { repo, entry, comparison } = await this.selectedDiff(params);
+      const computed = await this.computeFilePatch(
+        repo.repoRoot,
+        repo.hasHead,
+        entry,
+        params.scope,
+        comparison?.revisions,
+        params.fullContext,
+        true,
+      );
+      const bytes = Buffer.from(computed.patch);
+      transfer = {
+        id: randomUUID(),
+        key,
+        bytes,
+        isBinary: computed.isBinary,
+        generatedAt: new Date().toISOString(),
+        next: 0,
+      };
+    }
+    if (!transfer || transfer.key !== key || offset !== transfer.next) throw staleDiff();
+    const end = Math.min(offset + DIFF_CHUNK_BYTES, transfer.bytes.length);
+    const result = {
+      ...params,
+      transferId: transfer.id,
+      byteLength: transfer.bytes.length,
+      isBinary: transfer.isBinary,
+      data: transfer.bytes.toString("base64", offset, end),
+      generatedAt: transfer.generatedAt,
+    };
+    transfer.next = end;
+    if (end === transfer.bytes.length) {
+      this.transfers.delete(transfer.id);
+      // A change during transfer invalidates the whole file before the client
+      // can publish the final bytes. Rehash only at the two endpoints.
+      await this.selectedDiff(params);
+    } else if (!transferId) {
+      while (this.transfers.size >= 8) {
+        const oldest = this.transfers.keys().next().value;
+        if (oldest) this.transfers.delete(oldest);
+      }
+      this.transfers.set(transfer.id, transfer);
+      const id = transfer.id;
+      setTimeout(() => this.transfers.delete(id), 60_000).unref();
+    }
+    return result;
   }
 
   async getSessionDiffSummary({
@@ -811,6 +916,7 @@ export class GitDiffManager {
           staged: entry.staged,
           unstaged: entry.unstaged,
           untracked: entry.untracked,
+          ...(isSubmodule(entry) ? { submodule: true } : {}),
           ...(entry.previousPath ? { previousPath: entry.previousPath } : {}),
           ...(state ? { actionVersion: state.actionVersion } : {}),
           ...(entry.staged ? { stagedHash } : {}),
@@ -836,6 +942,19 @@ export class GitDiffManager {
         ...(await this.branchTips(repo.repoRoot)).commits.keys(),
       ],
       diffHash: summaryDiffHash,
+      ...(!comparison
+        ? {
+            workspaceVersion: sha256Hex(
+              JSON.stringify([
+                sessionId,
+                repo.repoRoot,
+                repo.branch,
+                repo.head,
+                files.map((file) => [file.path, file.actionVersion]),
+              ]),
+            ),
+          }
+        : {}),
       ...(stagedCount ? { stagedHash: sha256Hex(stagedParts.join("\n")) } : {}),
       ...(unstagedCount ? { unstagedHash: sha256Hex(unstagedParts.join("\n")) } : {}),
       files,
@@ -1039,6 +1158,17 @@ export class GitDiffManager {
     return result;
   }
 
+  // Legacy clients retain their existing write contract. A desktop review
+  // always pins the repository identity, HEAD, index and working contents.
+  private async verifyReview(sessionId: string, expected: string, committing = false) {
+    const summary = await this.getSessionDiffSummary({ sessionId });
+    if (
+      summary.workspaceVersion !== expected ||
+      (committing && summary.files.some((file) => !file.actionVersion))
+    )
+      throw staleDiff();
+  }
+
   async performGitFileAction(
     params: SessionGitFileActionParams,
     clientActionId: string,
@@ -1077,6 +1207,10 @@ export class GitDiffManager {
 
     const filePath = normalizeRelativeRepoPath(params.path, repo.repoRoot);
 
+    if (params.expectedWorkspaceVersion) {
+      if (!params.expectedVersion || params.path !== filePath) throw staleDiff();
+      await this.verifyReview(params.sessionId, params.expectedWorkspaceVersion);
+    }
     // Legacy clients may still stage/unstage. Discard always needs a review.
     const verify = async () => {
       const entry = (await this.workspaceEntries(repo.repoRoot)).find((e) => e.path === filePath);
@@ -1115,11 +1249,7 @@ export class GitDiffManager {
 
       case "discard": {
         const entry = await verify();
-        if (
-          entry.gitlink ||
-          entry.head?.startsWith("160000:") ||
-          entry.index?.startsWith("160000:")
-        ) {
+        if (isSubmodule(entry)) {
           throw new KotoTransportError(
             createKotoError("invalid_request", "Cannot discard submodule changes", false),
           );
@@ -1256,6 +1386,10 @@ export class GitDiffManager {
       );
     }
 
+    if (params.expectedWorkspaceVersion) {
+      if (params.branch || params.remote) throw staleDiff();
+      await this.verifyReview(params.sessionId, params.expectedWorkspaceVersion, true);
+    }
     const stageAll = params.stageAll ?? true;
     if (stageAll) {
       await this.runGit(repo.repoRoot, ["add", "-A"]);

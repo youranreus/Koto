@@ -62,6 +62,7 @@ export const PROXIABLE_MACHINE_RPC_METHODS = new Set<string>([
   "session.runtime_request.list",
   "session.diff.summary",
   "session.diff.patch",
+  "session.diff.chunk",
   "session.git.file_action",
   "session.git.commit_push",
   "session.git.checkout",

@@ -69,6 +69,7 @@ export {
   stableJsonForHash,
 } from "./audit.ts";
 export {
+  DIFF_CHUNK_BYTES,
   DIFF_VIEW_MODES,
   type DiffViewMode,
   diffViewModeSchema,
@@ -80,6 +81,8 @@ export {
   gitDiffFileSummarySchema,
   gitFileActionSchema,
   gitFileScopeSchema,
+  type SessionDiffChunkParams,
+  type SessionDiffChunkResult,
   type SessionDiffPatchParams,
   type SessionDiffPatchResult,
   type SessionDiffSummaryParams,
@@ -90,6 +93,8 @@ export {
   type SessionGitCommitPushResult,
   type SessionGitFileActionParams,
   type SessionGitFileActionResult,
+  sessionDiffChunkParamsSchema,
+  sessionDiffChunkResultSchema,
   sessionDiffPatchParamsSchema,
   sessionDiffPatchResultSchema,
   sessionDiffSummaryParamsSchema,

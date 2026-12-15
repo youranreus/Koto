@@ -28,6 +28,8 @@ import {
   gitDiffFileSummarySchema,
   gitFileActionSchema,
   gitFileScopeSchema,
+  sessionDiffChunkParamsSchema,
+  sessionDiffChunkResultSchema,
   sessionDiffPatchParamsSchema,
   sessionDiffPatchResultSchema,
   sessionDiffSummaryParamsSchema,
@@ -640,6 +642,8 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(gitDiffFileSummarySchema, { id: "GitDiffFileSummary" });
   registry.add(sessionDiffSummaryParamsSchema, { id: "SessionDiffSummaryParams" });
   registry.add(sessionDiffSummaryResultSchema, { id: "SessionDiffSummaryResult" });
+  registry.add(sessionDiffChunkParamsSchema, { id: "SessionDiffChunkParams" });
+  registry.add(sessionDiffChunkResultSchema, { id: "SessionDiffChunkResult" });
   registry.add(sessionDiffPatchParamsSchema, { id: "SessionDiffPatchParams" });
   registry.add(sessionDiffPatchResultSchema, { id: "SessionDiffPatchResult" });
   registry.add(sessionGitFileActionParamsSchema, { id: "SessionGitFileActionParams" });
