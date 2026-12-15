@@ -846,5 +846,400 @@
       },
       "timestamp": "2026-12-12T05:36:00.000Z"
     }
+  },
+  "clientReplay": {
+    "initial": "coding_session_active_turn_with_draft",
+    "timedOutApproval": {
+      "sessionId": "sess-01",
+      "turnId": "turn-01",
+      "requestId": "req-perm-01",
+      "decision": "accept",
+      "selectedOptionId": "allow_once"
+    },
+    "forbidden": [
+      "session.create",
+      "session.prompt",
+      "session.cancel",
+      "session.runtime_request.respond"
+    ],
+    "frames": {
+      "wrongSession": {
+        "type": "ephemeral",
+        "channel": "session:sess-01",
+        "event": "turn.text_delta",
+        "chunkIndex": 9,
+        "payload": {
+          "sessionId": "sess-02",
+          "turnId": "turn-01",
+          "delta": " wrong session",
+          "chunkIndex": 9
+        }
+      },
+      "wrongTurn": {
+        "type": "ephemeral",
+        "channel": "session:sess-01",
+        "event": "turn.text_delta",
+        "chunkIndex": 9,
+        "payload": {
+          "sessionId": "sess-01",
+          "turnId": "turn-99",
+          "delta": " wrong turn",
+          "chunkIndex": 9
+        }
+      },
+      "staleDraft": {
+        "type": "ephemeral",
+        "channel": "session:sess-01",
+        "event": "turn_draft_snapshot",
+        "chunkIndex": 7,
+        "payload": {
+          "sessionId": "sess-01",
+          "turnId": "turn-01",
+          "text": "Here is the overview...",
+          "thinking": "Analyzing repo layout",
+          "toolCalls": [
+            {
+              "toolCallId": "tool-1",
+              "title": "Read README.md",
+              "kind": "read",
+              "status": "completed",
+              "rawInput": {
+                "path": "README.md"
+              }
+            }
+          ],
+          "chunkIndex": 7,
+          "updatedAt": "2026-12-10T10:01:00.000Z"
+        }
+      },
+      "chunk": {
+        "type": "ephemeral",
+        "channel": "session:sess-01",
+        "event": "turn.text_delta",
+        "chunkIndex": 8,
+        "payload": {
+          "sessionId": "sess-01",
+          "turnId": "turn-01",
+          "delta": " continued",
+          "chunkIndex": 8
+        }
+      },
+      "duplicateChunk": {
+        "type": "ephemeral",
+        "channel": "session:sess-01",
+        "event": "turn.text_delta",
+        "chunkIndex": 8,
+        "payload": {
+          "sessionId": "sess-01",
+          "turnId": "turn-01",
+          "delta": " duplicate",
+          "chunkIndex": 8
+        }
+      },
+      "resolved": {
+        "type": "event",
+        "channel": "session:sess-01",
+        "event": "session.runtime_request.resolved",
+        "seq": 5,
+        "epochId": "epoch-machine-001",
+        "timestamp": "2026-12-10T10:01:01.000Z",
+        "payload": {
+          "sessionId": "sess-01",
+          "turnId": "turn-01",
+          "request": {
+            "requestId": "req-perm-01",
+            "sessionId": "sess-01",
+            "turnId": "turn-01",
+            "kind": "permission",
+            "status": "resolved",
+            "title": "Run shell command",
+            "options": [],
+            "decision": "decline",
+            "resolvedByClientActionId": "other-device",
+            "createdAt": "2026-12-10T10:00:50.000Z",
+            "resolvedAt": "2026-12-10T10:01:01.000Z"
+          }
+        }
+      },
+      "thinking": {
+        "type": "event",
+        "channel": "session:sess-01",
+        "event": "session.thinking",
+        "seq": 6,
+        "epochId": "epoch-machine-001",
+        "timestamp": "2026-12-10T10:01:01.000Z",
+        "payload": {
+          "sessionId": "sess-01",
+          "turnId": "turn-01",
+          "text": "Plan",
+          "futureHint": "safe to ignore"
+        }
+      },
+      "reply": {
+        "type": "event",
+        "channel": "session:sess-01",
+        "event": "session.assistant_message",
+        "seq": 7,
+        "epochId": "epoch-machine-001",
+        "timestamp": "2026-12-10T10:01:01.000Z",
+        "payload": {
+          "sessionId": "sess-01",
+          "turnId": "turn-01",
+          "text": "Final answer"
+        }
+      },
+      "ended": {
+        "type": "event",
+        "channel": "session:sess-01",
+        "event": "session.turn.completed",
+        "seq": 8,
+        "epochId": "epoch-machine-001",
+        "timestamp": "2026-12-10T10:01:01.000Z",
+        "payload": {
+          "sessionId": "sess-01",
+          "turnId": "turn-01",
+          "status": "completed",
+          "completedAt": "2026-12-10T10:01:01.000Z"
+        }
+      },
+      "late": {
+        "type": "ephemeral",
+        "channel": "session:sess-01",
+        "event": "turn.text_delta",
+        "chunkIndex": 9,
+        "payload": {
+          "sessionId": "sess-01",
+          "turnId": "turn-01",
+          "delta": " stale",
+          "chunkIndex": 9
+        }
+      },
+      "epochChanged": {
+        "type": "event",
+        "channel": "session:sess-01",
+        "event": "session.assistant_message",
+        "seq": 13,
+        "epochId": "epoch-machine-002",
+        "timestamp": "2026-12-10T10:01:01.000Z",
+        "payload": {
+          "sessionId": "sess-01",
+          "turnId": "turn-01",
+          "text": "wrong epoch"
+        }
+      }
+    },
+    "steps": [
+      {
+        "frame": "chunk",
+        "expect": {
+          "seq": 4,
+          "draft": "Here is the overview... continued",
+          "pending": 1,
+          "replies": []
+        }
+      },
+      {
+        "frame": "duplicateChunk",
+        "expect": {
+          "seq": 4,
+          "draft": "Here is the overview... continued",
+          "pending": 1,
+          "replies": []
+        }
+      },
+      {
+        "frame": "wrongSession",
+        "expect": {
+          "seq": 4,
+          "draft": "Here is the overview... continued",
+          "pending": 1,
+          "replies": []
+        }
+      },
+      {
+        "frame": "wrongTurn",
+        "expect": {
+          "seq": 4,
+          "draft": "Here is the overview... continued",
+          "pending": 1,
+          "replies": []
+        }
+      },
+      {
+        "frame": "staleDraft",
+        "expect": {
+          "seq": 4,
+          "draft": "Here is the overview... continued",
+          "pending": 1,
+          "replies": []
+        }
+      },
+      {
+        "frame": "resolved",
+        "expect": {
+          "seq": 5,
+          "draft": "Here is the overview... continued",
+          "pending": 0,
+          "replies": []
+        }
+      },
+      {
+        "frame": "resolved",
+        "expect": {
+          "seq": 5,
+          "draft": "Here is the overview... continued",
+          "pending": 0,
+          "replies": []
+        }
+      },
+      {
+        "frame": "reply",
+        "expect": {
+          "seq": 5,
+          "draft": "Here is the overview... continued",
+          "pending": 0,
+          "replies": []
+        },
+        "resync": true
+      },
+      {
+        "frame": "thinking",
+        "expect": {
+          "seq": 6,
+          "draft": "Here is the overview... continued",
+          "pending": 0,
+          "replies": []
+        }
+      },
+      {
+        "frame": "reply",
+        "expect": {
+          "seq": 7,
+          "draft": "",
+          "pending": 0,
+          "replies": ["Final answer"]
+        }
+      },
+      {
+        "frame": "reply",
+        "expect": {
+          "seq": 7,
+          "draft": "",
+          "pending": 0,
+          "replies": ["Final answer"]
+        }
+      },
+      {
+        "frame": "ended",
+        "expect": {
+          "seq": 8,
+          "draft": "",
+          "pending": 0,
+          "replies": ["Final answer"]
+        }
+      },
+      {
+        "frame": "late",
+        "expect": {
+          "seq": 8,
+          "draft": "",
+          "pending": 0,
+          "replies": ["Final answer"]
+        }
+      },
+      {
+        "frame": "fallback",
+        "expect": {
+          "seq": 12,
+          "draft": "",
+          "pending": 0,
+          "replies": ["Snapshot reply"]
+        }
+      },
+      {
+        "frame": "reply",
+        "expect": {
+          "seq": 12,
+          "draft": "",
+          "pending": 0,
+          "replies": ["Snapshot reply"]
+        }
+      },
+      {
+        "frame": "epochChanged",
+        "expect": {
+          "seq": 12,
+          "draft": "",
+          "pending": 0,
+          "replies": ["Snapshot reply"]
+        },
+        "resync": true
+      }
+    ],
+    "unknownDisplay": "awaiting_trace",
+    "unknownDecision": "accept_for_organization",
+    "incompatibleAck": {
+      "type": "hello_ack",
+      "role": "machine",
+      "protocolVersion": 99,
+      "capabilities": [],
+      "epochId": "epoch-machine-001"
+    },
+    "fallback": {
+      "epochId": "epoch-machine-001",
+      "sessionSeq": 12,
+      "session": {
+        "sessionId": "sess-01",
+        "projectId": "proj-koto",
+        "machineId": "mac-studio-home",
+        "harnessId": "antigravity",
+        "harnessSessionId": "acp-sess-100",
+        "title": "Implement ACP adapter",
+        "cwd": "/Users/dev/Code/Koto",
+        "status": "idle",
+        "runtimeMode": "approval-required",
+        "interactionMode": "default",
+        "origin": "user",
+        "capabilities": {
+          "resumeSession": true,
+          "loadSession": true,
+          "listSessions": true,
+          "cancelTurn": true,
+          "steerTurn": false,
+          "requestPermission": true,
+          "thinkingStream": true,
+          "planStream": true,
+          "diffStream": false,
+          "imageInput": true,
+          "embeddedContext": true,
+          "rewindCheckpoint": false
+        },
+        "sessionSeq": 12,
+        "queuedTurnCount": 0,
+        "pendingRuntimeRequestCount": 0,
+        "harnessLoaded": true,
+        "createdAt": "2026-12-10T10:00:00.000Z",
+        "updatedAt": "2026-12-10T10:01:00.000Z",
+        "lastActivityAt": "2026-12-10T10:01:00.000Z"
+      },
+      "queuedTurns": [],
+      "pendingRuntimeRequests": [],
+      "recentEvents": [
+        {
+          "type": "event",
+          "channel": "session:sess-01",
+          "event": "session.assistant_message",
+          "seq": 12,
+          "epochId": "epoch-machine-001",
+          "timestamp": "2026-12-10T10:01:01.000Z",
+          "payload": {
+            "sessionId": "sess-01",
+            "turnId": "turn-03",
+            "text": "Snapshot reply"
+          }
+        }
+      ],
+      "generatedAt": "2026-12-10T10:01:01.000Z"
+    }
   }
 }
