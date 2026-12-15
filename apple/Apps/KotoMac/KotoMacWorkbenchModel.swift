@@ -192,8 +192,14 @@ final class KotoMacWorkbenchModel {
             && currentPane?.pendingLocation == nil && currentPane?.failure == nil
     }
     var diffViewMode: KotoDiffViewMode = .split
-    var diffScope: KotoGitFileScope = .all
-    var selectedDiffFilePath: String?
+    var diffScope: KotoGitFileScope { currentPane?.workbench.diff.scope ?? .all }
+    var selectedDiffFilePath: String? {
+        get { currentPane?.workbench.diff.path }
+        set {
+            guard let id = selectedSession?.sessionId else { return }
+            store.selectWorkbenchDiff(path: newValue, scope: diffScope, sessionID: id)
+        }
+    }
     var activeDiffPatch: KotoSessionDiffPatchResult?
     var activeLineSelection: DiffLineSelectionQuote?
     var isLoadingDiffSummary: Bool = false
@@ -1075,7 +1081,6 @@ final class KotoMacWorkbenchModel {
         isComposingNewSession = false
         pendingNewSessionLaunch = nil
         inlineErrorMessage = nil
-        selectedDiffFilePath = nil
         activeDiffPatch = nil
         activeLineSelection = nil
         diffErrorMessage = nil
@@ -2761,7 +2766,10 @@ final class KotoMacWorkbenchModel {
 
     func setDiffScope(_ scope: KotoGitFileScope) {
         guard diffScope != scope else { return }
-        diffScope = scope
+        guard let id = selectedSession?.sessionId else { return }
+        store.selectWorkbenchDiff(path: selectedDiffFilePath, scope: scope, sessionID: id)
+        activeDiffPatch = nil
+        activeLineSelection = nil
         Task {
             await loadActiveDiffPatch()
         }
@@ -2769,6 +2777,7 @@ final class KotoMacWorkbenchModel {
 
     func selectDiffFile(_ path: String?) {
         selectedDiffFilePath = path
+        activeDiffPatch = nil
         activeLineSelection = nil
         Task {
             await loadActiveDiffPatch()

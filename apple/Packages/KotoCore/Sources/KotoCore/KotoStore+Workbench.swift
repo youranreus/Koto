@@ -1,4 +1,5 @@
 import Foundation
+import KotoProtocol
 
 public enum KotoWorkbenchTab: Hashable, Sendable {
     case file(String?)
@@ -6,10 +7,18 @@ public enum KotoWorkbenchTab: Hashable, Sendable {
     case terminal
 }
 
+public struct KotoWorkbenchDiff: Equatable, Sendable {
+    public let id = UUID()
+    public let path: String?
+    public let scope: KotoGitFileScope
+    public fileprivate(set) var scrollY = 0
+}
+
 public struct KotoWorkbenchTabs: Equatable, Sendable {
     public private(set) var order: [KotoWorkbenchTab] = []
     public private(set) var selected: KotoWorkbenchTab?
     public internal(set) var scrollPositions: [KotoWorkbenchTab: Int] = [:]
+    public fileprivate(set) var diff = KotoWorkbenchDiff(path: nil, scope: .all)
     public fileprivate(set) var pinned: Set<KotoWorkbenchTab> = []
 
     mutating func show(_ tab: KotoWorkbenchTab) {
@@ -53,6 +62,7 @@ public struct KotoWorkbenchTabs: Equatable, Sendable {
     mutating func close(_ tab: KotoWorkbenchTab) {
         guard let index = order.firstIndex(of: tab) else { return }
         order.remove(at: index)
+        if tab == .diff { diff = KotoWorkbenchDiff(path: nil, scope: .all) }
         pinned.remove(tab)
         scrollPositions[tab] = nil
         if selected == tab { selected = order.indices.contains(index) ? order[index] : order.last }
@@ -60,6 +70,18 @@ public struct KotoWorkbenchTabs: Equatable, Sendable {
 }
 
 extension KotoStore {
+    public func selectWorkbenchDiff(path: String?, scope: KotoGitFileScope, sessionID: String) {
+        guard let tabs = sessionFilePanes[sessionID]?.workbench, tabs.order.contains(.diff),
+              tabs.diff.path != path || tabs.diff.scope != scope else { return }
+        sessionFilePanes[sessionID]?.workbench.diff = KotoWorkbenchDiff(path: path, scope: scope)
+    }
+
+    public func saveDiffScroll(_ y: Int, targetID: UUID, sessionID: String) {
+        guard let tabs = sessionFilePanes[sessionID]?.workbench, tabs.diff.id == targetID,
+              tabs.diff.scrollY != y, y >= 0 else { return }
+        sessionFilePanes[sessionID]?.workbench.diff.scrollY = y
+    }
+
     public func moveWorkbenchTab(_ tab: KotoWorkbenchTab, to target: KotoWorkbenchTab, sessionID: String) {
         sessionFilePanes[sessionID]?.workbench.move(tab, to: target)
     }

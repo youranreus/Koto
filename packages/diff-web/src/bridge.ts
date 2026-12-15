@@ -6,6 +6,7 @@ export type DiffWebLineSide = "additions" | "deletions";
 
 export interface DiffWebRenderPayload {
   readonly patch: string;
+  readonly scrollY?: number;
   readonly path?: string;
   readonly diffHash?: string;
   readonly viewMode: DiffWebViewMode;
@@ -23,6 +24,7 @@ export interface DiffWebLineSelection {
 }
 
 export type DiffWebBridgeOutboundMessage =
+  | { readonly type: "scroll"; readonly payload: { readonly y: number } }
   | {
       readonly type: "ready";
       readonly payload: { readonly version: string };

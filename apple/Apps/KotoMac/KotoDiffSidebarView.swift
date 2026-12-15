@@ -436,24 +436,32 @@ struct KotoDiffSidebarView: View {
 
     private var diffWebContent: some View {
         ZStack {
-            KotoDiffWebIslandView(
-                patch: model.activeDiffPatch?.patch ?? "",
-                path: model.activeDiffPatch?.path ?? model.selectedDiffFilePath,
-                diffHash: model.activeDiffPatch?.diffHash,
-                viewMode: model.diffViewMode,
-                readOnly: model.isActiveTargetReadOnly,
-                hasActiveSelection: model.activeLineSelection != nil,
-                onLineSelectionChanged: { selection in
-                    model.activeLineSelection = selection
-                },
-                onQuoteSelection: { selection in
-                    model.injectLineSelectionIntoComposer(selection)
-                },
-                onRenderError: { message in
-                    model.diffErrorMessage = message
-                }
-            )
-            .clipShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous))
+            if let target = model.currentPane?.workbench.diff, let sessionID = model.selectedSession?.sessionId,
+               let patch = model.activeDiffPatch {
+                KotoDiffWebIslandView(
+                    patch: patch.patch,
+                    scrollY: target.scrollY,
+                    onScroll: { y in
+                        model.store.saveDiffScroll(y, targetID: target.id, sessionID: sessionID)
+                    },
+                    path: model.activeDiffPatch?.path ?? model.selectedDiffFilePath,
+                    diffHash: model.activeDiffPatch?.diffHash,
+                    viewMode: model.diffViewMode,
+                    readOnly: model.isActiveTargetReadOnly,
+                    hasActiveSelection: model.activeLineSelection != nil,
+                    onLineSelectionChanged: { selection in
+                        model.activeLineSelection = selection
+                    },
+                    onQuoteSelection: { selection in
+                        model.injectLineSelectionIntoComposer(selection)
+                    },
+                    onRenderError: { message in
+                        model.diffErrorMessage = message
+                    }
+                )
+                .id(target.id)
+                .clipShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous))
+            }
 
             if model.isLoadingDiffPatch {
                 VStack {

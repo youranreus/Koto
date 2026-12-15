@@ -6,10 +6,19 @@ import KotoProtocol
 import SwiftUI
 import WebKit
 
+@MainActor
+private final class DiffMessages: NSObject, WKScriptMessageHandler {
+    weak var host: KotoDiffWebBridgeHost?
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        host?.receive(message)
+    }
+}
+
 /// Bridge controller owning a macOS 26 `WebPage` instance that hosts the offline `@koto/diff-web`
 /// (`@pierre/diffs`) review island and forwards line-selection quotes back to SwiftUI.
 @MainActor
-final class KotoDiffWebBridgeHost: NSObject, WKScriptMessageHandler {
+final class KotoDiffWebBridgeHost: NSObject {
     let page: WebPage
 
     private var isBridgeReady = false
@@ -18,6 +27,7 @@ final class KotoDiffWebBridgeHost: NSObject, WKScriptMessageHandler {
 
     var onLineSelectionChanged: ((DiffLineSelectionQuote?) -> Void)?
     var onQuoteSelection: ((DiffLineSelectionQuote) -> Void)?
+    var onScroll: ((Int) -> Void)?
     var onRenderError: ((String) -> Void)?
 
     override init() {
@@ -26,7 +36,9 @@ final class KotoDiffWebBridgeHost: NSObject, WKScriptMessageHandler {
         config.userContentController = contentController
         self.page = WebPage(configuration: config)
         super.init()
-        contentController.add(self, name: "kotoDiff")
+        let messages = DiffMessages()
+        messages.host = self
+        contentController.add(messages, name: "kotoDiff")
         loadOfflineBundle()
     }
 
@@ -40,6 +52,7 @@ final class KotoDiffWebBridgeHost: NSObject, WKScriptMessageHandler {
 
     func render(
         patch: String,
+        scrollY: Int,
         path: String?,
         diffHash: String?,
         viewMode: KotoDiffViewMode,
@@ -60,6 +73,7 @@ final class KotoDiffWebBridgeHost: NSObject, WKScriptMessageHandler {
 
         var payload: [String: Any] = [
             "patch": patch,
+            "scrollY": scrollY,
             "viewMode": modeString,
             "theme": themeString,
             "readOnly": readOnly,
@@ -98,10 +112,7 @@ final class KotoDiffWebBridgeHost: NSObject, WKScriptMessageHandler {
         }
     }
 
-    nonisolated func userContentController(
-        _ userContentController: WKUserContentController,
-        didReceive message: WKScriptMessage
-    ) {
+    fileprivate func receive(_ message: WKScriptMessage) {
         guard message.name == "kotoDiff",
               let dict = message.body as? [String: Any],
               let type = dict["type"] as? String else {
@@ -123,6 +134,11 @@ final class KotoDiffWebBridgeHost: NSObject, WKScriptMessageHandler {
             case "ready":
                 self.isBridgeReady = true
                 self.flushPendingRender()
+
+            case "scroll":
+                if let payloadJSONData,
+                   let values = try? JSONDecoder().decode([String: Int].self, from: payloadJSONData),
+                   let y = values["y"] { self.onScroll?(y) }
 
             case "line_selection":
                 if let payloadJSONData,
@@ -155,6 +171,8 @@ final class KotoDiffWebBridgeHost: NSObject, WKScriptMessageHandler {
 /// Native SwiftUI `WebView` wrapper hosting the offline `@pierre/diffs` island on a solid surface.
 struct KotoDiffWebIslandView: View {
     let patch: String
+    let scrollY: Int
+    let onScroll: (Int) -> Void
     let path: String?
     let diffHash: String?
     let viewMode: KotoDiffViewMode
@@ -171,6 +189,7 @@ struct KotoDiffWebIslandView: View {
         WebView(host.page)
             .background(KotoDesignTokens.Colors.canvasBackground)
             .onAppear {
+                host.onScroll = onScroll
                 host.onLineSelectionChanged = onLineSelectionChanged
                 host.onQuoteSelection = onQuoteSelection
                 host.onRenderError = onRenderError
@@ -192,6 +211,7 @@ struct KotoDiffWebIslandView: View {
     private func syncToWeb() {
         host.render(
             patch: patch,
+            scrollY: scrollY,
             path: path,
             diffHash: diffHash,
             viewMode: viewMode,
