@@ -47,12 +47,12 @@ async function tokenize(code: string, lang: keyof typeof loaders) {
 const cache = new Map<string, ReturnType<typeof tokenize>>();
 export function highlight(code: string, language: string) {
   const lang = aliases.get(language) ?? language;
-  if (!Object.hasOwn(loaders, lang)) return;
+  if (code.length > 64 * 1024 || !Object.hasOwn(loaders, lang)) return;
   const key = `${lang}\0${code}`;
   const hit = cache.get(key);
   if (hit) return hit;
   if (cache.size >= 32) cache.delete(cache.keys().next().value ?? "");
   const result = tokenize(code, lang as keyof typeof loaders);
-  if (code.length <= 64 * 1024) cache.set(key, result);
+  cache.set(key, result);
   return result;
 }

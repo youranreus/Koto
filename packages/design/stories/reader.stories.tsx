@@ -139,3 +139,60 @@ export function Conversation() {
     </>
   );
 }
+
+export function Sources() {
+  const [url, setUrl] = useState("");
+  return (
+    <div style={{ height: 480 }}>
+      <Transcript
+        mode="coding"
+        skillNames={["lint"]}
+        onLink={setUrl}
+        rows={[
+          { id: "src", kind: "user", text: "请参考 **示例** [app.ts](src/app.ts) $lint $PATH" },
+          { id: "dst", kind: "assistant", text: "还有 [文档](https://example.org/doc) 和注释" },
+          {
+            id: "escape",
+            kind: "assistant",
+            text: "[越界](%2e%2e/private) [非法](javascript:foo)",
+          },
+        ]}
+      />
+      <output>{url}</output>
+    </div>
+  );
+}
+
+export function BigBlock() {
+  return (
+    <Markdown
+      text={
+        "\n```ts\n//" +
+        "x".repeat(65537) +
+        "\nconst sample = 2;\n```\n\n```ts\nconst ready = 1;\n```"
+      }
+    />
+  );
+}
+
+export function Finalize() {
+  const [done, finish] = useState(false);
+  return (
+    <div style={{ height: 480 }}>
+      <button type="button" onClick={() => finish(true)}>
+        收到正式回复
+      </button>
+      <Transcript
+        mode="coding"
+        rows={
+          done
+            ? [{ id: "answer", kind: "assistant", text: "合并后的正文" }]
+            : [
+                { id: "start", kind: "assistant", text: "开始的内容" },
+                { id: "tail", kind: "assistant", text: "后续的内容" },
+              ]
+        }
+      />
+    </div>
+  );
+}

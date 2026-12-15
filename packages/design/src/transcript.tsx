@@ -37,6 +37,7 @@ function Step({
       </button>
       {open && (
         <section
+          data-body=""
           aria-label="步骤详情"
           className={styles.details}
           onPointerDown={() => setOpen(true)}
@@ -50,9 +51,10 @@ function Step({
   );
 }
 
-export function Transcript({ rows, mode, ...actions }: TranscriptProps) {
+export function Transcript({ rows: incoming, mode, ...actions }: TranscriptProps) {
   const [choices, setChoices] = useState(new Map<string, boolean>());
-  const win = useReadingWindow(rows);
+  const win = useReadingWindow(incoming);
+  const { rows } = win;
   return (
     <div className={styles.transcript} data-mode={mode}>
       <section
@@ -65,10 +67,8 @@ export function Transcript({ rows, mode, ...actions }: TranscriptProps) {
       >
         <div className={styles.track} style={{ height: win.size }}>
           {win.positions.map(({ index, start }) => {
-            const source = rows[index];
-            if (!source) return null;
-            const text = win.selection.get(source.id);
-            const row = text === undefined ? source : { ...source, text };
+            const row = rows[index];
+            if (!row) return null;
             const group = mode === "assistant" && row.kind === rows[index - 1]?.kind;
             return (
               <div
@@ -89,7 +89,7 @@ export function Transcript({ rows, mode, ...actions }: TranscriptProps) {
                   {row.kind === "step" ? (
                     <Step
                       row={row}
-                      manual={text !== undefined ? true : choices.get(row.id)}
+                      manual={win.selection.has(row.id) ? true : choices.get(row.id)}
                       setOpen={(value) =>
                         setChoices((prev) =>
                           prev.get(row.id) === value ? prev : new Map(prev).set(row.id, value),
@@ -98,7 +98,7 @@ export function Transcript({ rows, mode, ...actions }: TranscriptProps) {
                       {...actions}
                     />
                   ) : (
-                    <div data-kind={row.kind}>
+                    <div data-body="" data-kind={row.kind}>
                       <Markdown text={row.text} {...actions} />
                     </div>
                   )}

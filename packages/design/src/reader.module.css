@@ -228,3 +228,16 @@
   color: inherit;
   background: var(--koto-bg-elevated);
 }
+
+.mention {
+  background: var(--koto-fill-hover);
+  border: none;
+  color: inherit;
+  font: inherit;
+  padding: 0 var(--koto-spacing-xxs);
+  border-radius: var(--koto-radius-sm);
+  user-select: text;
+}
+button.mention {
+  cursor: pointer;
+}

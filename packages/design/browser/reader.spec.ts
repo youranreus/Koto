@@ -124,3 +124,78 @@ test("两种排版保留片段边界的空格并复制原始标记", async ({ pa
     await page.screenshot({ path: info.outputPath(`conversation-${colorScheme}.png`) });
   }
 });
+
+test("跨消息截取原文，完整保留粗体与相对链接，仅派发安全路径", async ({ page }) => {
+  await page.goto("/iframe.html?id=reader--sources&viewMode=story");
+  const viewport = page.getByRole("region", { name: "消息记录" });
+  await expect(viewport.getByText("示例")).toBeVisible();
+  const copied = await viewport.evaluate((view) => {
+    const start = view.querySelector('[data-message-id="src"] p > span')?.firstChild;
+    const end = view.querySelector('[data-message-id="dst"] p > span:last-child')?.lastChild;
+    if (!start || !end) throw Error("未显示消息正文");
+    document.getSelection()?.setBaseAndExtent(start, 1, end, 2);
+    const clipboardData = new DataTransfer();
+    view.dispatchEvent(
+      new ClipboardEvent("copy", { clipboardData, bubbles: true, cancelable: true }),
+    );
+    return clipboardData.getData("text/plain");
+  });
+  expect(copied).toBe(
+    "参考 **示例** [app.ts](src/app.ts) $lint $PATH\n还有 [文档](https://example.org/doc) 和",
+  );
+  await expect(viewport.locator("[data-skill]")).toHaveText("$lint");
+  await viewport.getByRole("button", { name: "app.ts" }).click();
+  await expect(page.getByRole("status")).toHaveText("src/app.ts");
+  await expect(viewport.getByRole("button", { name: /越界|非法/ })).toHaveCount(0);
+});
+
+test("超大代码块保留全文且不分词，后续小块仍可高亮", async ({ page }) => {
+  await page.goto("/iframe.html?id=reader--big-block&viewMode=story");
+  const blocks = page.locator("#storybook-root pre code");
+  await expect(blocks.last().locator("span").first()).toBeVisible();
+  await expect(blocks.first()).toHaveText(`//${"x".repeat(65537)}\nconst sample = 2;`);
+  await expect(blocks.first().locator("span")).toHaveCount(0, { timeout: 300 });
+});
+
+test("流式片段合并时暂留选中节点，取消选择后显示正式回复", async ({ page }) => {
+  await page.goto("/iframe.html?id=reader--finalize&viewMode=story");
+  const view = page.getByRole("region", { name: "消息记录" });
+  await expect(view.getByText("开始的内容")).toBeVisible();
+  await view.evaluate((node) => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    document.getSelection()?.removeAllRanges();
+    document.getSelection()?.addRange(range);
+  });
+  await expect(page.getByRole("button", { name: "回到底部" })).toBeVisible();
+  await page
+    .getByRole("button", { name: "收到正式回复" })
+    .evaluate((node) => (node as HTMLButtonElement).click());
+  await expect(view.getByText("开始的内容")).toBeVisible({ timeout: 500 });
+  expect(await view.evaluate(() => document.getSelection()?.toString())).toContain("后续的内容");
+  await page.evaluate(() => document.getSelection()?.removeAllRanges());
+  await expect(view.getByText("合并后的正文")).toBeVisible();
+});
+test("选中文件名的一部分不夹带残缺标记", async ({ page }) => {
+  await page.goto("/iframe.html?id=reader--sources&viewMode=story");
+  const label = page.getByRole("button", { name: "app.ts" });
+  const copy = await label.evaluate((node) => {
+    const text = node.querySelector("span")?.firstChild;
+    if (!text) throw Error("缺少文件名");
+    return (
+      [
+        [0, 3],
+        [3, 6],
+        [0, 6],
+      ] as const
+    ).map(([from, to]) => {
+      document.getSelection()?.setBaseAndExtent(text, from, text, to);
+      const clipboardData = new DataTransfer();
+      node.dispatchEvent(
+        new ClipboardEvent("copy", { clipboardData, bubbles: true, cancelable: true }),
+      );
+      return clipboardData.getData("text/plain");
+    });
+  });
+  expect(copy).toEqual(["app", ".ts", "[app.ts](src/app.ts)"]);
+});

@@ -8,13 +8,15 @@ import {
   useRef,
   useState,
 } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { highlight } from "./highlight.ts";
+import { skillMentions, workspacePath } from "./mentions.ts";
 import styles from "./reader.module.css";
 import { Icon } from "./widgets.tsx";
 
 export type ReadingActions = {
+  skillNames?: readonly string[] | undefined;
   onLink?: (href: string) => void;
   onCopy?: (text: string) => Promise<void>;
 };
@@ -115,15 +117,68 @@ const Code = memo(function Code({ text, lang }: { text: string; lang: string }) 
     </code>
   );
 });
+type ElementNode = NonNullable<ExtraProps["node"]>;
+function sourceMarks(skills: readonly string[]) {
+  // Track Markdown offsets, not DOM offsets. A fully selected formatted span
+  // includes its delimiters while partial selections stay within the text.
+  function visit(parent: Pick<ElementNode, "children">) {
+    for (const [index, node] of parent.children.entries()) {
+      const position = node.position;
+      if (node.type === "element") {
+        if (position) {
+          node.properties["data-md-start"] = position.start.offset;
+          node.properties["data-md-end"] = position.end.offset;
+        }
+        if (node.tagName !== "pre" && node.tagName !== "code") visit(node);
+      } else if (node.type === "text" && position && node.value) {
+        const children: ElementNode["children"] = [];
+        let cursor = 0;
+        for (const { start, end } of skillMentions(node.value, skills)) {
+          if (start > cursor)
+            children.push({ type: "text", value: node.value.slice(cursor, start) });
+          children.push({
+            type: "element",
+            tagName: "span",
+            properties: { className: [styles.mention ?? ""], "data-skill": true },
+            children: [{ type: "text", value: node.value.slice(start, end) }],
+          });
+          cursor = end;
+        }
+        if (cursor < node.value.length)
+          children.push({ type: "text", value: node.value.slice(cursor) });
+        parent.children[index] = {
+          type: "element",
+          tagName: "span",
+          properties: {
+            "data-md-start": position.start.offset,
+            "data-md-end": position.end.offset,
+          },
+          children,
+        };
+      }
+    }
+  }
+  return visit;
+}
 const components: Components = {
-  a: function RoutedLink({ href, children }) {
+  a: function RoutedLink({ href, children, node, ...props }) {
     const { onLink } = useContext(Actions);
+    const path = href && workspacePath(href);
     return href && onLink ? (
-      <button className={styles.link} type="button" onClick={() => onLink(href)}>
+      <button
+        data-md-start={node?.position?.start.offset}
+        data-md-end={node?.position?.end.offset}
+        className={path ? styles.mention : styles.link}
+        type="button"
+        title={path}
+        onClick={() => onLink(href)}
+      >
         {children}
       </button>
     ) : (
-      children
+      <span {...props} className={path ? styles.mention : undefined} title={path || undefined}>
+        {children}
+      </span>
     );
   },
   img: ({ alt }) => <>{alt}</>,
@@ -138,7 +193,11 @@ const components: Components = {
     const lang =
       /language-([\w+-]+)/.exec(String(block.properties.className))?.[1]?.toLowerCase() ?? "";
     return (
-      <div className={styles.block}>
+      <div
+        className={styles.block}
+        data-md-start={node?.position?.start.offset}
+        data-md-end={node?.position?.end.offset}
+      >
         <pre>
           <Code text={text} lang={lang} />
         </pre>
@@ -166,7 +225,10 @@ export const Markdown = memo(function Markdown({
           skipHtml
           components={components}
           remarkPlugins={plugins}
-          urlTransform={(href) => (/^(https?:\/\/|koto:\/\/)/i.test(href) ? href : "")}
+          rehypePlugins={[[sourceMarks, actions.skillNames ?? []]]}
+          urlTransform={(href) =>
+            /^(https?:\/\/|koto:\/\/)/i.test(href) ? href : (workspacePath(href) ?? "")
+          }
         >
           {text}
         </ReactMarkdown>
