@@ -2193,9 +2193,14 @@ public final class KotoStore {
             return
         }
 
-        // Deduplicate by seq
-        if detail.epochId == frame.epochId && frame.seq <= detail.lastSessionSeq {
-            return
+        // Keep the last contiguous cursor for incremental replay. Snapshot history can
+        // be truncated and is folded separately by applySessionSnapshot.
+        if detail.epochId == frame.epochId {
+            guard frame.seq > detail.lastSessionSeq else { return }
+            guard frame.seq == detail.lastSessionSeq + 1 else {
+                triggerSessionResyncIfConnected(sessionId: sessionId)
+                return
+            }
         }
 
         reduceSessionEvent(frame, into: &detail, emitNotices: true)
@@ -2234,10 +2239,18 @@ public final class KotoStore {
                 ?? sessionDetailsById[sessionId]
                 ?? SessionDetailState(sessionId: sessionId)
 
+            // A late frame cannot replace another session's draft or resurrect a
+            // completed turn. Before hydration the stream may start with a draft.
+            guard frame.payload["sessionId"] == .string(sessionId),
+                  case .string(let turnId) = frame.payload["turnId"],
+                  detail.epochId == nil || detail.activeTurn?.turnId == turnId else { continue }
+
             let eventType = decodeEnum(KotoSessionEphemeralEventType.self, rawValue: frame.event)
             switch eventType {
             case .turnDraftSnapshot:
                 if let payload = try? KotoJSONCodec.decode(KotoTurnDraftSnapshotPayload.self, from: frame.payload) {
+                    if let draft = detail.activeDraft, draft.turnId == turnId,
+                       payload.chunkIndex <= draft.lastChunkIndex { continue }
                     detail.activeDraft = ActiveTurnDraft(from: payload)
                 }
 
