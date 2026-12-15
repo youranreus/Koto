@@ -2,7 +2,7 @@ import { Button } from "@koto/design";
 import { useCallback, useEffect, useState } from "react";
 import type { DesktopBridge, Intent, Snapshot, View } from "./access.ts";
 import type { CollaborationIntent } from "./assistant-actions.ts";
-import { AssistantSurface } from "./assistant-surface.tsx";
+import { AssistantSurface, resolveSource, sourceOptions } from "./assistant-surface.tsx";
 import { Devices } from "./devices.tsx";
 import { DispatchPanel, HandoffPanel } from "./dispatch-panel.tsx";
 import { Onboarding } from "./onboarding.tsx";
@@ -118,6 +118,29 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
     if (result.assistantError) throw Error(result.assistantError);
   }
   const commands = useWorkspaceCommands(bridge, view, busy, run);
+  function openLink(url: string) {
+    if (/^koto:\/\//i.test(url)) {
+      const source = resolveSource(sourceOptions(view, commands), url);
+      if (source) source.open();
+      else commands.report("来源已失效或尚未同步，请刷新后重试。");
+      return;
+    }
+    if (!targetKey || !bridge.system || !/^https?:\/\//i.test(url)) {
+      commands.report("无法打开此链接，请检查地址。");
+      return;
+    }
+    void bridge
+      .system({
+        kind: "web",
+        targetKey,
+        url,
+        ...(commands.page ? { assistant: true as const } : {}),
+      })
+      .then((result) => {
+        if (result.message) commands.report(result.message);
+      })
+      .catch(() => commands.report("无法打开此链接，请检查地址。"));
+  }
   const dispatch = view.assistant && {
     targetKey,
     view: view.assistant.dispatch,
@@ -154,6 +177,7 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
       {view.notice && <p role="status">{view.notice}</p>}
       {commands.page && view.assistant ? (
         <AssistantSurface
+          onLink={openLink}
           view={view}
           assistant={view.assistant}
           commands={commands}
@@ -175,6 +199,7 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
             />
           )}
           <Onboarding
+            onLink={openLink}
             panel={commands.panel}
             complete={bridge.complete}
             status={undefined}

@@ -1,4 +1,4 @@
-import { Button, ComposerEditor, Select } from "@koto/design";
+import { Button, ComposerEditor, Select, Transcript, type TranscriptRow } from "@koto/design";
 import { type ReactNode, useState } from "react";
 import type { View } from "./access.ts";
 import styles from "./assistant.module.css";
@@ -15,6 +15,7 @@ type Props = {
   commands: Commands;
   run: (intent: CollaborationIntent) => Promise<void>;
   children?: ReactNode;
+  onLink: (href: string) => void;
 };
 type Source = { uri: string; title: string; open: () => void; aliases?: string[] };
 export function sourceOptions(view: View, commands: Commands) {
@@ -65,71 +66,84 @@ function Messages({
   data,
   name,
   reference,
+  onLink,
 }: {
   data: Assistant;
   name: string;
   reference: (uri: string) => ReactNode;
+  onLink: Props["onLink"];
 }) {
-  return (
-    <>
-      {data.groups.map((group) => {
-        const first = group.messages[0];
-        if (!first) return null;
-        return (
-          <article
-            key={first.messageId}
-            data-user={group.role === "user"}
-            className={styles.bubble}
-          >
-            <strong>
-              {group.role === "user" ? "你" : group.role === "system" ? "系统" : name}
-            </strong>
-            {group.messages.map((message) => {
-              const body = (
-                <>
-                  {message.reasoning && (
-                    <details>
-                      <summary>思考过程</summary>
-                      {message.reasoning}
-                    </details>
-                  )}
-                  {message.text && <p>{message.text}</p>}
-                  {message.attachments.length > 0 && (
-                    <div>
-                      {message.attachments
-                        .map((file) => `${file.filename} · ${file.sizeBytes} 字节`)
-                        .join("，")}
-                    </div>
-                  )}
-                  {message.references.map(reference)}
-                </>
-              );
-              return group.role === "assistant" && message.messageId !== group.finalReplyId ? (
-                <details key={message.messageId}>
-                  <summary>{message.role === "tool" ? "工具操作" : "回复步骤"}</summary>
-                  {body}
-                </details>
-              ) : (
-                <div key={message.messageId}>{body}</div>
-              );
-            })}
-          </article>
-        );
-      })}
-      {data.stream && (
-        <article className={styles.bubble}>
-          <strong>{name}正在回复</strong>
-          {data.stream.reasoning && (
-            <details>
-              <summary>思考过程</summary>
-              {data.stream.reasoning}
-            </details>
-          )}
-          <p>{data.stream.text}</p>
-        </article>
-      )}
-    </>
-  );
+  const rows: TranscriptRow[] = [];
+  for (const group of data.groups) {
+    for (const message of group.messages) {
+      const status =
+        message.status === "error" ||
+        message.status === "interrupted" ||
+        message.status === "unknown_outcome"
+          ? "failed"
+          : message.status === "queued"
+            ? "pending"
+            : message.status === "streaming"
+              ? "running"
+              : "success";
+      const id = message.messageId;
+      if (message.reasoning)
+        rows.push({
+          id: `reason:${id}`,
+          kind: "step",
+          title: "思考过程",
+          text: message.reasoning,
+          status,
+        });
+      const step = group.role === "assistant" && id !== group.finalReplyId;
+      rows.push({
+        id: `message:${id}`,
+        kind: step ? "step" : group.role === "user" ? "user" : "assistant",
+        ...(step && { title: message.role === "tool" ? "工具操作" : "回复步骤" }),
+        text: message.text,
+        status,
+        timestamp: Date.parse(message.createdAt),
+        extra: (
+          <>
+            {message.attachments.length > 0 && (
+              <div>
+                {message.attachments
+                  .map((file) => `${file.filename} · ${file.sizeBytes} 字节`)
+                  .join("，")}
+              </div>
+            )}
+            {message.references.map(reference)}
+          </>
+        ),
+        actions:
+          message === group.messages[0] ? (
+            <span>{group.role === "user" ? "你" : group.role === "system" ? "系统" : name}</span>
+          ) : null,
+      });
+    }
+  }
+  if (data.stream) {
+    if (data.stream.reasoning)
+      rows.push({
+        id: "stream:reason",
+        kind: "step",
+        title: "思考过程",
+        text: data.stream.reasoning,
+        status: "running",
+      });
+    rows.push({
+      id: "stream:reply",
+      kind: "assistant",
+      text: data.stream.text,
+      status: "running",
+      actions: <span>{name}正在回复</span>,
+    });
+  }
+  return rows.length ? (
+    <article aria-label={`${name}会话消息`} className={styles.transcript}>
+      <Transcript key={data.sessionId} mode="assistant" rows={rows} onLink={onLink} />
+    </article>
+  ) : null;
 }
 function Retry({
   data,
@@ -204,7 +218,14 @@ function Retry({
     </section>
   );
 }
-export function AssistantSurface({ view, assistant: data, commands, run, children }: Props) {
+export function AssistantSurface({
+  view,
+  assistant: data,
+  commands,
+  run,
+  children,
+  onLink,
+}: Props) {
   const [drawer, setDrawer] = useState(false);
   const [problem, setProblem] = useState("");
   const [edit, setEdit] = useState<{ text: string }>();
@@ -310,7 +331,7 @@ export function AssistantSurface({ view, assistant: data, commands, run, childre
       )}
       {children}
       {view.assistantError && !problem && <p role="alert">{view.assistantError}</p>}
-      <Messages data={data} name={name} reference={reference} />
+      <Messages data={data} name={name} reference={reference} onLink={onLink} />
       {unknown && (
         <div className={styles.warning}>
           上次回复的状态未知，请先核对结果。结束等待不会重发消息。

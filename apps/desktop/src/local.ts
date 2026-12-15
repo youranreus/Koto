@@ -126,8 +126,34 @@ export function transcript({
   order?: LocalSnapshot["order"];
 }): LocalView["rows"] {
   const rows = new Map<string, LocalView["rows"][number]>();
-  function add(id: string, kind: "step" | "assistant" | "user", text: unknown, seq?: number) {
-    if (typeof text === "string" && text) rows.set(id, { id, kind, text, ...(seq ? { seq } : {}) });
+  const turnState = new Map<unknown, "success" | "failed">();
+  for (const { event, payload } of events) {
+    if (event === "session.turn.completed" || event === "session.assistant_message")
+      turnState.set(payload.turnId, "success");
+    if (
+      ["session.turn.cancelled", "session.turn.interrupted", "session.turn.failed"].includes(event)
+    )
+      turnState.set(payload.turnId, "failed");
+  }
+  let timestamp: number | undefined;
+  function add(
+    id: string,
+    kind: "step" | "assistant" | "user",
+    text: unknown,
+    seq?: number,
+    status?: LocalView["rows"][number]["status"],
+    title?: string,
+  ) {
+    if (typeof text === "string" && text)
+      rows.set(id, {
+        id,
+        kind,
+        text,
+        ...(seq ? { seq } : {}),
+        ...(status && { status }),
+        ...(title && { title }),
+        ...(timestamp && { timestamp }),
+      });
   }
   function step(turn: unknown, value: unknown) {
     if (!value || typeof value !== "object" || typeof turn !== "string") return;
@@ -139,10 +165,19 @@ export function transcript({
       id,
       kind: "step",
       text: `${label ?? "状态未知"} · ${title}`,
+      status:
+        status === "completed"
+          ? "success"
+          : status === "in_progress"
+            ? "running"
+            : status === "pending"
+              ? "pending"
+              : "failed",
       ...(!label && typeof status === "string" ? { rawStatus: status } : {}),
     });
   }
   for (const frame of events) {
+    timestamp = Date.parse(frame.timestamp);
     const { turnId, text, toolCall } = frame.payload;
     switch (frame.event) {
       case "session.user_message": {
@@ -175,7 +210,14 @@ export function transcript({
         );
         break;
       case "session.thinking":
-        add(`${turnId}:thinking`, "step", text);
+        add(
+          `${turnId}:thinking`,
+          "step",
+          text,
+          undefined,
+          turnState.get(turnId) ?? "running",
+          "思考过程",
+        );
         break;
       case "session.tool_call":
       case "session.tool_call.updated":
@@ -211,10 +253,11 @@ export function transcript({
         break;
     }
   }
+  timestamp = undefined;
   if (draft) {
-    add(`${draft.turnId}:thinking`, "step", draft.thinking);
+    add(`${draft.turnId}:thinking`, "step", draft.thinking, undefined, "running", "思考过程");
     for (const call of draft.toolCalls) step(draft.turnId, call);
-    for (const part of order) add(part.id, "assistant", part.text);
+    for (const part of order) add(part.id, "assistant", part.text, undefined, "running");
   }
   if (pending) {
     const labels = pending.attachments?.map((file) => file.filename) ?? [];

@@ -70,7 +70,12 @@ export function parseSystemIntent(value: unknown): SystemIntent {
         return v;
       break;
     case "web":
-      if (size === 3 && validText(v.targetKey) && validText(v.url)) return v;
+      if (
+        (size === 3 || (size === 4 && v.assistant === true)) &&
+        validText(v.targetKey) &&
+        validText(v.url)
+      )
+        return v;
       break;
     case "file":
       if (

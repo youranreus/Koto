@@ -62,6 +62,13 @@ test("remote links cannot target the local machine in any common representation"
   await visit("https://example.org");
   expect(io.open).toHaveBeenCalledWith("https://example.org/");
   view.remote = false;
+  const source = parseSystemIntent({
+    kind: "web",
+    targetKey: "k",
+    url: "http://[::1]:3000",
+    assistant: true,
+  });
+  expect((await tools.run(source)).message).toBeTruthy();
   await visit("http://[::1]:3000");
   expect(io.open).toHaveBeenLastCalledWith("http://[::1]:3000/");
   view.targetKey = "replaced";

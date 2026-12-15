@@ -153,7 +153,7 @@ export class ExternalTools {
           if (!target || intent.targetKey !== target.targetKey) throw Error();
           return externalUrl(
             intent.url,
-            target.remote !== false || !target.connected || !target.machineId,
+            intent.assistant || target.remote !== false || !target.connected || !target.machineId,
           );
         };
         const url = resolve();

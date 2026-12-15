@@ -26,22 +26,12 @@
   background: var(--koto-bg-pane);
   border-radius: var(--koto-radius-lg);
 }
-.bubble {
-  padding: var(--koto-spacing-sm);
-  min-width: 0;
-  overflow-wrap: anywhere;
+.transcript {
+  height: clamp(160px, 48vh, 1000px);
 }
-.bubble p,
 .warning p {
   white-space: pre-wrap;
   margin: var(--koto-spacing-xs) 0;
-}
-.bubble[data-user="true"] {
-  align-self: flex-end;
-  max-width: 85%;
-  border-radius: var(--koto-radius-lg);
-  background: var(--koto-bg-pane);
-  padding: var(--koto-spacing-md);
 }
 .warning,
 .composer {

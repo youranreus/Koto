@@ -68,27 +68,8 @@
   min-height: 5em;
 }
 .transcript {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  margin: var(--koto-spacing-xl) 0;
-  font: var(--koto-font-size-transcript) / var(--koto-line-height-transcript) var(--koto-font-sans);
-}
-.transcript p {
-  white-space: pre-wrap;
-  margin: 0;
-  user-select: text;
-}
-.transcript [data-row="user"] {
-  align-self: flex-end;
-  max-width: 85%;
-  border-radius: var(--koto-radius-bubble);
-  padding: var(--koto-spacing-sm) var(--koto-spacing-md);
-  background: var(--koto-bg-sidebar);
-}
-.transcript [data-kind="step"] {
-  color: var(--koto-text-secondary);
-  font: var(--koto-font-size-sm) / var(--koto-line-height-base) var(--koto-font-mono);
+  height: clamp(160px, 48vh, 1000px);
+  margin: var(--koto-spacing-md) 0;
 }
 @media (max-width: 740px) {
   .layout {

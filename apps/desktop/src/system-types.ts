@@ -28,7 +28,7 @@ export type SystemIntent =
   | MenuState
   | { kind: "browsers" }
   | { kind: "browser"; browserId: string }
-  | { kind: "web"; targetKey: string; url: string }
+  | { kind: "web"; targetKey: string; url: string; assistant?: true }
   | { kind: "privacy"; pane: "automation" | "disk" }
   | { kind: "terminal"; action: "check" | "login"; harness: "antigravity" }
   | { kind: "terminal"; action: "start"; harness: "acp" }

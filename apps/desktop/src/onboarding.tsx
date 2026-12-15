@@ -1,4 +1,10 @@
-import { Button, ChoiceGroup, ComposerEditor, TextArea } from "@koto/design";
+import {
+  Button,
+  ChoiceGroup,
+  ComposerEditor,
+  Transcript as ReadingLane,
+  TextArea,
+} from "@koto/design";
 import { useEffect, useState } from "react";
 import styles from "./onboarding.module.css";
 import {
@@ -673,6 +679,7 @@ function ReturnToDraft({ busy, onConfirm }: { busy: boolean; onConfirm: () => vo
 }
 
 function Transcript({
+  onLink,
   view,
   busy,
   onRefresh,
@@ -713,10 +720,13 @@ function Transcript({
         </div>
       )}
       <article aria-label="会话消息" className={styles.transcript}>
-        {view.rows.map((row) => (
-          <div data-row={row.kind} key={row.id}>
-            <p data-kind={row.kind}>{row.text}</p>
-            {onComposerAction &&
+        <ReadingLane
+          key={JSON.stringify([view.targetKey, projectId, sessionId])}
+          mode="coding"
+          {...(onLink && { onLink })}
+          rows={view.rows.map((row) => ({
+            ...row,
+            actions: onComposerAction &&
               sessionId &&
               sessionId === view.sessionId &&
               projectId &&
@@ -740,9 +750,9 @@ function Transcript({
                 >
                   引用
                 </Button>
-              )}
-          </div>
-        ))}
+              ),
+          }))}
+        />
       </article>
       {view.requests?.map((request) =>
         request.kind === "unsupported" ? (

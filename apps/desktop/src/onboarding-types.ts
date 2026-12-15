@@ -88,6 +88,9 @@ export interface LocalView {
     kind: "user" | "step" | "assistant";
     text: string;
     seq?: number;
+    status?: "running" | "success" | "failed" | "pending";
+    title?: string;
+    timestamp?: number;
     rawStatus?: string;
   }[];
   detail: "idle" | "loading" | "ready" | "failed";
@@ -122,6 +125,7 @@ export interface FirstMessage {
   prompt: string;
 }
 export interface OnboardingProps {
+  onLink?: ((href: string) => void) | undefined;
   complete?: import("./access.ts").DesktopBridge["complete"];
   panel?: boolean;
   status: ReactNode;

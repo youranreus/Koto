@@ -340,10 +340,20 @@ test("one assistant surface handles shell commands, native task links, streaming
             role: "assistant",
             messages: [
               {
+                messageId: "tool",
+                sessionId: "s",
+                role: "tool",
+                status: "error",
+                text: "**执行异常**",
+                attachments: [],
+                references: [],
+                createdAt: "2026-12-15T00:00:00Z",
+              },
+              {
                 messageId: "first",
                 sessionId: "s",
                 role: "assistant",
-                text: "已完成",
+                text: "已完成 ~~检查~~",
                 attachments: [],
                 references: ["koto://session/deleted"],
                 createdAt: "2026-12-15T00:00:00Z",
@@ -352,7 +362,7 @@ test("one assistant surface handles shell commands, native task links, streaming
             finalReplyId: "first",
           },
         ],
-        stream: { text: "正在核对…", reasoning: "" },
+        stream: { text: "**正在核对…**", reasoning: "" },
         pending: {
           clientActionId: "old",
           input: {
@@ -402,7 +412,14 @@ test("one assistant surface handles shell commands, native task links, streaming
       event,
     );
   await invoke({ kind: "command", command: "assistant" });
-  await expect(page.getByText("正在核对…")).toBeVisible();
+  const transcript = page.getByLabel("消息记录");
+  await expect(transcript.locator("strong").filter({ hasText: "正在核对…" })).toBeVisible();
+  await expect(transcript.locator("del")).toHaveText("检查");
+  await expect(transcript.getByRole("button", { name: "工具操作" })).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  await expect(transcript.getByText("执行异常")).toBeVisible();
   await button("停止小满回复").click();
   await button("来源不可用").click();
   await expect(page.getByRole("alert")).toContainText("来源已失效");
@@ -493,4 +510,128 @@ test("Lexical accepts only current file candidates and defers to system panels a
   expect(await sent()).toEqual([]);
   await edit.press("Enter");
   await expect.poll(sent).toEqual(["[older](src/older) "]);
+});
+
+test("coding transcript preserves manual steps and routes only safe links and quotes", async ({
+  page,
+}) => {
+  await serveWorkspace(page);
+  await page.addInitScript((initial) => {
+    const actions: unknown[] = [];
+    Object.assign(window, {
+      actions,
+      koto: {
+        listen: (send: (v: View) => void) => {
+          Object.assign(window, { publish: send });
+          return () => {};
+        },
+        onSystem: () => () => {},
+        system: async (action: { kind: string }) => {
+          if (action.kind !== "menu") actions.push(action);
+          return {};
+        },
+        local: async (action: { kind: string }) => {
+          if (action.kind !== "read") actions.push(action);
+          return initial;
+        },
+      },
+    });
+  }, view);
+  await page.goto("https://desktop.invalid/index.html");
+  await expect(page.getByText("恢复工作台", { exact: true }).first()).toBeVisible();
+  const rows = [
+    { kind: "step", id: "tool", text: "读取目录", status: "running" },
+    {
+      kind: "assistant",
+      id: "result",
+      seq: 2,
+      text: "**结果** [文档](https://example.org/) [页面](koto://enroll/bad) [拒绝](javascript:alert(1))\n\n```ts\nconst item = 3;\n```",
+    },
+  ] as const;
+  const update = async (next: View) =>
+    page.evaluate((v) => (window as unknown as { publish: (v: View) => void }).publish(v), next);
+  await update({ ...view, revision: 2, rows });
+  const transcript = page.getByLabel("消息记录");
+  await expect(transcript.locator("strong")).toHaveText("结果");
+  await expect(transcript.locator("pre code span").first()).toBeVisible();
+  const step = transcript.getByRole("button", { name: "读取目录" });
+  await expect(step).toHaveAttribute("aria-expanded", "true");
+  await step.click();
+  await step.click();
+  await update({ ...view, revision: 3, rows: [{ ...rows[0], status: "success" }, rows[1]] });
+  await expect(step).toHaveAttribute("aria-expanded", "true");
+  await expect(transcript.getByRole("button", { name: "拒绝" })).toHaveCount(0);
+  await transcript.getByText("文档").click();
+  await transcript.getByText("页面").click();
+  await expect(page.getByRole("alert")).toContainText("来源");
+  await transcript.getByRole("button", { name: "引用" }).click();
+  expect(await page.evaluate(() => (window as unknown as { actions: unknown[] }).actions)).toEqual([
+    { kind: "web", targetKey: "desktop", url: "https://example.org/" },
+    { kind: "quoteMessage", projectId: "repo", sessionId: "session", seq: 2, targetKey: "desktop" },
+  ]);
+});
+
+test("long coding sessions keep the reading anchor while composing and prepending history", async ({
+  page,
+}) => {
+  await serveWorkspace(page);
+  const rows = Array.from({ length: 160 }, (_, index) => ({
+    kind: "assistant" as const,
+    id: String(index),
+    text: `第 ${index} 条回复\n\n${"正文 ".repeat(index % 10)}`,
+  }));
+  await page.addInitScript(
+    (state) => {
+      Object.assign(window, {
+        koto: {
+          listen: (send: (v: View) => void) => {
+            Object.assign(window, { publish: send });
+            return () => {};
+          },
+          onSystem: () => () => {},
+          system: async () => ({}),
+          local: async () => state,
+        },
+      });
+    },
+    { ...view, rows },
+  );
+  await page.goto("https://desktop.invalid/index.html");
+  const viewport = page.getByLabel("消息记录");
+  await expect(viewport.locator('[data-message-id="159"]')).toBeInViewport();
+  await expect(viewport.locator('[data-message-id="0"]')).toHaveCount(0);
+  await viewport.evaluate((node) => {
+    node.scrollTop -= 500;
+  });
+  const back = page.getByRole("button", { name: "回到底部" });
+  await expect(back).toBeVisible();
+  const marker = await viewport.evaluate((node) => {
+    const top = node.getBoundingClientRect().top;
+    const row = Array.from(node.querySelectorAll("[data-message-id]")).find(
+      (e) => e.getBoundingClientRect().top >= top,
+    );
+    return { id: row?.getAttribute("data-message-id"), y: row?.getBoundingClientRect().top };
+  });
+  if (!marker.id || !marker.y) throw Error("missing anchor");
+  await page.locator("[data-lexical-editor]").fill("新草稿");
+  const next: View = {
+    ...view,
+    revision: 2,
+    rows: [
+      { id: "old", kind: "user", text: "先前的指令" },
+      ...rows,
+      { id: "live", kind: "assistant", text: "**回复正在更新", status: "running" },
+    ],
+  };
+  await page.evaluate(
+    (v) => (window as unknown as { publish: (v: View) => void }).publish(v),
+    next,
+  );
+  const anchor = viewport.locator(`[data-message-id="${marker.id}"]`);
+  await expect
+    .poll(async () => Math.abs(((await anchor.boundingBox())?.y ?? 0) - (marker.y ?? 0)))
+    .toBeLessThan(3);
+  await back.click();
+  await expect(viewport.locator('[data-message-id="live"]')).toBeInViewport();
+  await expect(page.locator("[data-lexical-editor]")).toHaveText("新草稿");
 });
