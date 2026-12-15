@@ -9,7 +9,9 @@ test("a healthy CLI keeps ownership when connecting and an unconfirmed exit bloc
   onTestFinished,
 }) => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "koto-service-")));
+  const stopped = vi.fn();
   const daemon = new MachineDaemon({
+    onShutdownRequested: stopped,
     baseDir: join(home, ".koto"),
     port: 0,
     managedBy: "cli",
@@ -25,6 +27,7 @@ test("a healthy CLI keeps ownership when connecting and an unconfirmed exit bloc
   const host = {
     home,
     status: () => "notRegistered" as const,
+    free: () => true,
     confirm: vi.fn(() => true),
     register: vi.fn(() => "enabled" as const),
     current: () => true,
@@ -36,10 +39,12 @@ test("a healthy CLI keeps ownership when connecting and an unconfirmed exit bloc
   expect(offer).toHaveBeenLastCalledWith(false);
   expect(host.confirm).not.toHaveBeenCalled();
   await expect(manageService("embedded", "takeover", host, offer)).rejects.toThrow("退出");
-  expect(host.confirm).toHaveBeenCalledTimes(1);
+  expect(host.confirm).toHaveBeenCalledWith(true);
+  expect(stopped).toHaveBeenCalledWith("local_drain");
   expect(host.register).not.toHaveBeenCalled();
-  await expect(manageService("embedded", "connect", host, offer)).resolves.toEqual(expected);
-});
+  // The daemon stopped, but its host process (this worker) is still alive.
+  await expect(manageService("embedded", "connect", host, offer)).rejects.toThrow("尚未启动");
+}, 15000);
 
 test("after manual CLI exit a registration failure preserves identity and explicit retry starts only one replacement", async ({
   onTestFinished,
@@ -64,12 +69,16 @@ test("after manual CLI exit a registration failure preserves identity and explic
     home,
     current: () => true,
     status: () => "notRegistered" as const,
+    free: () => true,
     confirm: vi.fn(() => true),
     register: vi.fn(() => "failed" as const),
   };
   await expect(manageService("embedded", "connect", host)).resolves.toEqual(cli);
   await external.shutdown({ drainTimeoutMs: 1000 });
-  await expect(manageService("embedded", "takeover", host)).rejects.toThrow("按原方式启动外部 CLI");
+  await expect(manageService("embedded", "takeover", host)).rejects.toThrow("尚未启动");
+  expect(host.register).not.toHaveBeenCalled();
+  await expect(manageService("embedded", "enable", host)).rejects.toThrow("按原方式启动外部 CLI");
+  expect(host.confirm).toHaveBeenCalledWith(false);
   expect(host.register).toHaveBeenCalledTimes(1);
   let start: ReturnType<MachineDaemon["start"]> | undefined;
   const register = vi.fn((safe: () => boolean) => {
@@ -77,7 +86,7 @@ test("after manual CLI exit a registration failure preserves identity and explic
     start = embedded.start();
     return "enabled" as const;
   });
-  const replacement = await manageService("embedded", "takeover", { ...host, register });
+  const replacement = await manageService("embedded", "enable", { ...host, register });
   expect(replacement).toEqual(await start);
   expect(replacement.machineId).toBe(cli.machineId);
   expect(replacement.ownerId).not.toBe(cli.ownerId);
