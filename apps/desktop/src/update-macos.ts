@@ -78,7 +78,7 @@ async function runtime(path: string, requirement: string) {
   if (!seal || !/^CodeDirectory .*flags=.*\bruntime\b/m.test(stderr)) throw Error();
   return seal;
 }
-async function payloadDigest(contents: string) {
+async function payloadDigest(contents: string, seals: Map<string, string>) {
   const root = join(contents, "Resources/koto-machine");
   const hash = createHash("sha256");
   hash.update(await readFile(join(contents, "Library/LaunchAgents/dev.koto.machine.plist")));
@@ -87,7 +87,10 @@ async function payloadDigest(contents: string) {
     .sort()) {
     const path = join(root, name);
     const entry = lstatSync(path);
-    hash.update(JSON.stringify([name, entry.mode, entry.size]));
+    const seal = seals.get(path);
+    // Signing timestamps change the CMS envelope, even for identical service code.
+    hash.update(JSON.stringify([name, entry.mode, seal ?? entry.size]));
+    if (seal) continue;
     if (entry.isSymbolicLink()) {
       const target = await readlink(path);
       if (target.startsWith("/") || relative(root, await realpath(path)).startsWith(".."))
@@ -98,13 +101,24 @@ async function payloadDigest(contents: string) {
   }
   return hash.digest("hex");
 }
-export async function inspectBundle(path: string): Promise<Release> {
+// Scope trust to this transaction. Always verify the code locally, even if the
+// network drops after stopping the service or swapping the two bundles.
+export function bundleInspector() {
+  const notarized = new Set<string>();
+  return (path: string) => inspect(path, notarized);
+}
+export function inspectBundle(path: string) {
+  return bundleInspector()(path);
+}
+async function inspect(path: string, notarized: Set<string>): Promise<Release> {
   if (resolve(path) !== path || (await realpath(path)) !== path || !lstatSync(path).isDirectory())
     throw Error();
   const contents = join(path, "Contents");
   const seal = await runtime(path, signature.requirement);
-  await systemTool("/usr/bin/codesign", ["--verify", "--check-notarization", path]);
-  await systemTool("/usr/sbin/spctl", ["--assess", "--type", "execute", "--ignore-cache", path]);
+  if (!notarized.has(seal)) {
+    await systemTool("/usr/bin/codesign", ["--verify", "--check-notarization", path]);
+    await systemTool("/usr/sbin/spctl", ["--assess", "--type", "execute", "--ignore-cache", path]);
+  }
   const plist = join(contents, "Info.plist");
   const value = async (key: string) =>
     (await systemTool("/usr/bin/plutil", ["-extract", key, "raw", "-o", "-", plist])).stdout.trim();
@@ -147,18 +161,24 @@ export async function inspectBundle(path: string): Promise<Release> {
     if (item.endsWith(".framework") || item.endsWith(".app"))
       await runtime(join(frameworks, item), team);
   }
+  const seals = new Map<string, string>();
   for (const binary of [
     join(resources, "koto-native.node"),
     join(machine, "bin/node"),
     join(machine, "koto-machine-launcher"),
   ]) {
-    await runtime(binary, team);
+    seals.set(binary, await runtime(binary, team));
   }
   for (const item of await readdir(machine, { recursive: true, withFileTypes: true })) {
-    if (item.isFile() && /\.(node|dylib|so)$/.test(item.name))
-      await runtime(join(item.parentPath, item.name), team);
+    if (item.isFile() && /\.(node|dylib|so)$/.test(item.name)) {
+      const file = join(item.parentPath, item.name);
+      seals.set(file, await runtime(file, team));
+    }
   }
-  return { version, payload: await payloadDigest(contents), seal };
+  const payload = await payloadDigest(contents, seals);
+  if ((await runtime(path, signature.requirement)) !== seal) throw Error();
+  notarized.add(seal);
+  return { version, payload, seal };
 }
 
 // This is a display-only recovery hint. Never load, move or execute a path from it.

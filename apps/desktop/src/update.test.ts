@@ -90,3 +90,12 @@ test("a failed request to restart the installed version reverts the exchange", a
   expect((await installUpdate(host)).ok).toBe(false);
   expect(versions[0]?.version).toBe("1.0.0");
 });
+test("a different release cannot replace the approved app between the probe and relaunch", async () => {
+  const { host, versions } = fixture();
+  host.launch.mockImplementationOnce(async () => {
+    versions[0] = { version: "1.0.1", payload: "one", seal: "unapproved" };
+  });
+  expect((await installUpdate(host)).ok).toBe(false);
+  expect(host.scheduleRestart).not.toHaveBeenCalled();
+  expect(versions[0]?.version).toBe("1.0.0");
+});

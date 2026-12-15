@@ -58,7 +58,8 @@ export async function installUpdate(
     swapped = true;
     if (!same(await host.inspect("installed"), next)) throw Error();
     await host.launch();
-    if (!host.current()) throw Error();
+    if (!host.current() || !same(await host.inspect("installed"), next) || !host.current())
+      throw Error();
     host.scheduleRestart();
     return { ok: true, installed: true, message: "已安装更新。" };
   } catch {

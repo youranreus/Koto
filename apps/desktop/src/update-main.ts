@@ -8,8 +8,8 @@ import { enableEmbedded } from "./native.ts";
 import { prepareForUpdate, type ServiceReport, serviceHost } from "./service-settings.ts";
 import { installUpdate } from "./update.ts";
 import {
+  bundleInspector,
   exchangeBundles,
-  inspectBundle,
   systemTool,
   updateReceipt,
   verifyImage,
@@ -113,6 +113,7 @@ export async function manualUpdate(
         }) === "enabled"
       );
     };
+    const inspectBundle = bundleInspector();
     const result = await installUpdate({
       current,
       async inspect(slot) {
