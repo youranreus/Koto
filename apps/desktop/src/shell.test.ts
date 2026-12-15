@@ -213,7 +213,21 @@ it("enables the assistant and board commands only for a paired scope and opens t
   assistant.close();
 });
 
-it("opens files via the enabled shortcut and restores a pinned file without saving a preview", async () => {
+it("opens files via the enabled shortcut and restores a pinned file without saving a preview", async ({
+  onTestFinished,
+}) => {
+  // jsdom has no Range geometry. Exercise CodeMirror's first measurement
+  // frame with the same empty layout jsdom provides for elements.
+  for (const name of ["getClientRects", "getBoundingClientRect"] as const) {
+    if (name in Range.prototype) continue;
+    Object.defineProperty(Range.prototype, name, {
+      configurable: true,
+      value: () => document.body[name](),
+    });
+    onTestFinished(() => {
+      Reflect.deleteProperty(Range.prototype, name);
+    });
+  }
   const files = vi.fn(
     async (
       input: import("./file-access.ts").FileRequest,
@@ -247,6 +261,7 @@ it("opens files via the enabled shortcut and restores a pinned file without savi
   expect(system.at(-1)).toMatchObject({ enabled: expect.arrayContaining(["files"]) });
   await act(async () => dispatch({ kind: "command", command: "files" }));
   await click("打开 note.md");
+  await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
   expect(files).toHaveBeenCalledWith({
     kind: "read",
     readId: expect.any(String),

@@ -110,7 +110,7 @@ function point(event: PointerEvent) {
 }
 
 type Match = { file: FileDiffMetadata; query: string; result: Line };
-type Search = (file: FileDiffMetadata, query: string, after?: Line) => void;
+type Search = (file: FileDiffMetadata, query: string) => void;
 function PatchBody({
   match,
   search,
@@ -138,7 +138,7 @@ function PatchBody({
     const after = !number && last.current?.query === query ? last.current.result : undefined;
     if (search && query && !number) {
       report(false);
-      search(file, query, after);
+      search(file, query);
       return;
     }
     reveal(
@@ -284,8 +284,8 @@ export function InlineDiff({
       {open && (
         <Virtualizer className={styles.scroller ?? ""}>
           {files.length
-            ? files.map((file) => (
-                <div key={file.name}>
+            ? files.map((file, part) => (
+                <div key={JSON.stringify([file.name, part])}>
                   {!path && (
                     <div className={styles.path}>
                       <FileIcon path={file.name} />
@@ -500,9 +500,9 @@ function Change({
         ) : !loaded.files.some((f) => f.hunks.length) ? (
           "无文本差异"
         ) : (
-          loaded.files.map((part) => (
+          loaded.files.map((part, index) => (
             <PatchBody
-              key={JSON.stringify([context, part.name])}
+              key={JSON.stringify([context, part.name, index])}
               match={match}
               search={search}
               path={path}
@@ -578,6 +578,7 @@ export function DiffReview(props: DiffReviewProps) {
   const versions = useMemo(() => new Map(summary.files.map((f) => [f.path, f])), [summary.files]);
   const entries = useMemo<Entries>(() => new Map(), []);
   const searchToken = useRef(0);
+  const cursor = useRef<(Match & { path: string; context: boolean }) | undefined>(undefined);
   const [notice, notify] = useState("");
   const searchScope = JSON.stringify([
     summary.sessionId,
@@ -591,6 +592,7 @@ export function DiffReview(props: DiffReviewProps) {
   const activeScope = useRef(searchScope);
   useLayoutEffect(() => {
     activeScope.current = searchScope;
+    cursor.current = undefined;
     notify("");
     return () => {
       searchToken.current++;
@@ -607,7 +609,14 @@ export function DiffReview(props: DiffReviewProps) {
   function section(path: string) {
     return entries.get(path)?.element;
   }
-  async function search(path: string, source: FileDiffMetadata, query: string, after?: Line) {
+  async function search(path: string, source: FileDiffMetadata, query: string) {
+    const last = cursor.current;
+    let after: Line | undefined;
+    if (last?.query === query && entries.get(last.path)?.context === last.context) {
+      path = last.path;
+      source = last.file;
+      after = last.result;
+    }
     const token = ++searchToken.current;
     notify("正在查找…");
     const start = visible.findIndex((file) => file.path === path);
@@ -629,7 +638,7 @@ export function DiffReview(props: DiffReviewProps) {
         incomplete = true;
         continue;
       }
-      const index = data.files.indexOf(source);
+      const index = Math.max(0, data.files.indexOf(source));
       const parts =
         n === 0
           ? data.files.slice(index)
@@ -640,7 +649,9 @@ export function DiffReview(props: DiffReviewProps) {
         const result = findLine(part, query, false, n === 0 && part === source ? after : undefined);
         if (result) {
           notify("");
-          entry.reveal({ file: part, query, result }, data);
+          const hit = { file: part, query, result };
+          cursor.current = { ...hit, path: current.path, context: entry.context };
+          entry.reveal(hit, data);
           return;
         }
       }
@@ -777,7 +788,7 @@ export function DiffReview(props: DiffReviewProps) {
               ])}
               file={file}
               entries={entries}
-              search={(source, query, after) => void search(file.path, source, query, after)}
+              search={(source, query) => void search(file.path, source, query)}
               review={props}
               readyForScroll={readyForScroll}
               scope={scope}

@@ -30,7 +30,7 @@ test("a stale comparison or abandoned read cannot authorize git writes", async (
     isGitRepository: true,
     branch: "main",
     files: [{ path: "file.txt", actionVersion: "v1", unstaged: true }],
-    workspaceVersion: "w1",
+    workspaceVersion: `git-review-v2:${"a".repeat(64)}`,
   };
   const client = {
     summary: vi.fn(async () => summary),
@@ -117,6 +117,9 @@ test("historical inline patches require the event version and preserve the live 
 });
 test.each([
   { workspaceVersion: "" },
+  { workspaceVersion: "a".repeat(64) },
+  { workspaceVersion: `git-review-v2:${"Z".repeat(64)}` },
+  { workspaceVersion: `git-review-v2:${"a".repeat(63)}` },
   { baseRef: "main" },
   { submodule: true },
   { actionVersion: "unavailable" },
@@ -124,7 +127,7 @@ test.each([
   const review = new ReviewSession();
   const client = {
     summary: async () => ({
-      workspaceVersion: "w",
+      workspaceVersion: `git-review-v2:${"a".repeat(64)}`,
       isGitRepository: true,
       files: [{ path: "file.txt", unstaged: true, actionVersion: "v", ...change }],
       ...change,
@@ -157,7 +160,7 @@ test("a confirmed whole-file discard also covers staged-only changes", async () 
   const review = new ReviewSession();
   const client = {
     summary: async () => ({
-      workspaceVersion: "w",
+      workspaceVersion: `git-review-v2:${"a".repeat(64)}`,
       isGitRepository: true,
       files: [{ path: "staged.txt", staged: true, unstaged: false, actionVersion: "v" }],
     }),

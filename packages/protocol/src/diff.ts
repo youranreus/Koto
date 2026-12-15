@@ -42,6 +42,12 @@ export const sessionDiffSummaryParamsSchema = z.object({
 });
 export type SessionDiffSummaryParams = z.infer<typeof sessionDiffSummaryParamsSchema>;
 
+// Older Machines can still supply a readable summary. Only v2 binds writes
+// to the current Git branch, directory and full workspace snapshot.
+export function isGitReviewVersion(value: string | undefined): value is string {
+  return typeof value === "string" && /^git-review-v2:[0-9a-f]{64}$/.test(value);
+}
+
 export const sessionDiffSummaryResultSchema = z.object({
   baseRef: nonEmptyString.optional(),
   branchRefs: z.array(nonEmptyString).optional(),

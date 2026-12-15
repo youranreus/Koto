@@ -81,6 +81,7 @@ export {
   gitDiffFileSummarySchema,
   gitFileActionSchema,
   gitFileScopeSchema,
+  isGitReviewVersion,
   type SessionDiffChunkParams,
   type SessionDiffChunkResult,
   type SessionDiffPatchParams,

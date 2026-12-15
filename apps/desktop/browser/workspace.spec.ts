@@ -988,8 +988,10 @@ test("session diff uses the pinned workspace, restores progress and confirms exa
                   sessionId: "session",
                   isGitRepository: true,
                   cwd: "/workspace/worktrees/sidebar",
-                  workspaceVersion: "version",
-                  stagedCount: 0,
+                  workspaceVersion: sessionStorage.getItem("old")
+                    ? "a".repeat(64)
+                    : `git-review-v2:${"b".repeat(64)}`,
+                  stagedCount: 1,
                   unstagedCount: 1,
                   totalAdditions: 1,
                   totalDeletions: 1,
@@ -998,8 +1000,8 @@ test("session diff uses the pinned workspace, restores progress and confirms exa
                       path: "main.ts",
                       status: "modified",
                       unstaged: true,
-                      staged: false,
-                      untracked: false,
+                      staged: true,
+                      untracked: true,
                       actionVersion: "v1",
                       diffHash: "d1",
                       unstagedHash: "d1",
@@ -1083,6 +1085,7 @@ test("session diff uses the pinned workspace, restores progress and confirms exa
   await button("丢弃更改…").click();
   await expect(page.getByRole("dialog")).toContainText("main.ts");
   await expect(page.getByRole("dialog")).toContainText("已暂存和未暂存");
+  await expect(page.getByRole("dialog")).toContainText("恢复到上次提交的版本", { timeout: 1500 });
   await button("取消").click();
   const write = () => page.evaluate(() => JSON.parse(sessionStorage.getItem("write") ?? "null"));
   expect(await write()).toBeNull();
@@ -1091,6 +1094,7 @@ test("session diff uses the pinned workspace, restores progress and confirms exa
   expect(await write()).toMatchObject({ path: "main.ts", action: "discard", confirmed: true });
   await button("提交…").click();
   await page.getByLabel("提交说明").fill("更新");
+  await page.getByRole("switch", { name: "暂存全部变更" }).click();
   await page.getByRole("switch", { name: "提交后推送" }).click();
   await button("确认提交并推送").click();
   expect(await write()).toMatchObject({
@@ -1101,4 +1105,10 @@ test("session diff uses the pinned workspace, restores progress and confirms exa
     confirmed: true,
   });
   await expect(page.getByText(/未确认推送成功/)).toBeVisible();
+  await page.evaluate(() => sessionStorage.setItem("old", "yes"));
+  await button("刷新变更").click();
+  await expect(page.getByText("无法确认版本，仅可查看变更。")).toBeVisible();
+  await expect(button("标记已审阅").or(button("取消已审阅"))).toBeVisible();
+  for (const label of ["暂存", "取消暂存", "丢弃更改…", "提交…"])
+    await expect(button(label)).toHaveCount(0);
 });

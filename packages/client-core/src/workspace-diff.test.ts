@@ -14,7 +14,7 @@ function fixture(cwd = "/repo", reported = cwd) {
             cwd: reported,
             isGitRepository: true,
             branch: "main",
-            workspaceVersion: "w",
+            workspaceVersion: "a".repeat(64),
             diffHash: "h",
             generatedAt,
             totalAdditions: 1,
@@ -31,6 +31,7 @@ function fixture(cwd = "/repo", reported = cwd) {
                 additions: 1,
                 deletions: 1,
                 diffHash: "a",
+                actionVersion: "version",
                 stagedHash: "a",
               },
             ],
@@ -87,6 +88,18 @@ test("revocation during a cache hit prevents a stale result, and placeholders ca
   await expect(pending).rejects.toThrow();
   await expect(
     client.fileAction({ ...review, workspaceVersion: "unavailable" }, "file", "stage"),
+  ).rejects.toThrow("missing_version");
+  expect(calls).toHaveLength(1);
+});
+test("legacy workspace hashes allow patch reads but cannot authorize file actions or commits", async () => {
+  const { client, calls } = fixture();
+  const review = await client.summary();
+  expect((await client.patch(review, "file", "all")).patch).toBe("a");
+  await expect(
+    client.fileAction(review, "file", "discard", { confirmDiscard: true }),
+  ).rejects.toThrow("missing_version");
+  await expect(
+    client.commit(review, { message: "change", stageAll: true, push: true }),
   ).rejects.toThrow("missing_version");
   expect(calls).toHaveLength(1);
 });

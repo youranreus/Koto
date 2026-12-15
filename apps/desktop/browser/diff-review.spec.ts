@@ -128,6 +128,12 @@ test("search reaches the next file across a failed transfer", async ({ page }) =
   const section = page.locator('section[data-path="src/b.txt"]');
   await section.getByRole("button", { name: "引用追问" }).click({ timeout: 2000 });
   await expect(page.locator("output")).toHaveText(JSON.stringify(["src/b.txt", 1, 1, "b-only"]));
+  await query.press("Enter");
+  await section.getByRole("button", { name: "引用追问" }).click();
+  await expect(page.locator("output")).toHaveText(
+    JSON.stringify(["src/b.txt", 2, 2, "b-only again"]),
+    { timeout: 1500 },
+  );
 });
 test("context toggles reuse the current version only", async ({ page }) => {
   const section = page.locator('section[data-path="src/a.txt"]');

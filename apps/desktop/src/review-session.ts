@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { WorkspaceDiff } from "@koto/client-core";
+import { isGitReviewVersion } from "@koto/protocol";
 import type { DiffRequest, DiffResult, ReviewSummary } from "./diff-access.ts";
 import type { FileTarget } from "./file-access.ts";
 
@@ -68,8 +69,7 @@ export class ReviewSession {
     }
     if (
       summary.baseRef ||
-      !summary.workspaceVersion ||
-      summary.workspaceVersion === "unavailable" ||
+      !isGitReviewVersion(summary.workspaceVersion) ||
       !summary.isGitRepository
     )
       throw Error("此视图仅供阅读");

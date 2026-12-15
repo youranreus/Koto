@@ -1,4 +1,5 @@
 import { Button, Dialog, Select, Switch, TextArea } from "@koto/design";
+import { isGitReviewVersion } from "@koto/protocol";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { type DiffBridge, type DiffResult, gitGesture, type WriteChange } from "./diff-access.ts";
 import styles from "./diff-panel.module.css";
@@ -115,10 +116,7 @@ export function DiffPanel({
   const { files, branch = "", baseRef = "", branchRefs = [] } = summary;
   const state = saved.find((item) => item.baseRef === baseRef && item.branch === branch)?.state;
   const writable =
-    summary.isGitRepository &&
-    !baseRef &&
-    !!summary.workspaceVersion &&
-    summary.workspaceVersion !== "unavailable";
+    summary.isGitRepository && !baseRef && isGitReviewVersion(summary.workspaceVersion);
   const commitAllowed =
     writable &&
     !!branch &&
@@ -273,8 +271,10 @@ export function DiffPanel({
                   <>
                     将移除新路径并恢复原路径 <bdi>{confirmation.previousPath}</bdi>。
                   </>
-                ) : confirmation.untracked || confirmation.status === "added" ? (
+                ) : confirmation.status === "added" ? (
                   "文件将被永久删除。"
+                ) : confirmation.untracked ? (
+                  "将移除同名的新文件，并恢复到上次提交的版本。"
                 ) : (
                   "文件将恢复到上次提交的版本。"
                 )}

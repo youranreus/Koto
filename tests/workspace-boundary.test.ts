@@ -75,7 +75,13 @@ describe("monorepo workspace boundaries (ADR-0007)", () => {
       "@koto/transport": ["@koto/protocol"],
       "@koto/client-core": ["@koto/protocol", "@koto/transport"],
       "@koto/design": ["@koto/design-tokens"],
-      "@koto/desktop": ["@koto/client-core", "@koto/design", "@koto/design-tokens"],
+      "@koto/desktop": [
+        "@koto/client-core",
+        "@koto/design",
+        "@koto/design-tokens",
+        "@koto/diff-web",
+        "@koto/protocol",
+      ],
       "@koto/hub": ["@koto/protocol", "@koto/transport"],
       "@koto/machine": ["@koto/protocol", "@koto/transport"],
     };

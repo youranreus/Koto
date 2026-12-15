@@ -29,7 +29,7 @@ function App() {
     cwd: "/test",
     isGitRepository: true,
     branch: "main",
-    workspaceVersion: "workspace",
+    workspaceVersion: `git-review-v2:${"a".repeat(64)}`,
     diffHash: String(revision),
     totalAdditions: 2,
     totalDeletions: 1,
@@ -87,7 +87,7 @@ function App() {
               location.hash === "#large"
                 ? longPatch()
                 : path === "src/b.txt"
-                  ? patch.replace("after", "b-only")
+                  ? patch.replace("after", "b-only").replace("next", "b-only again")
                   : patch;
             return {
               sessionId: summary.sessionId,

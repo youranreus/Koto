@@ -4,6 +4,7 @@ import {
   DIFF_CHUNK_BYTES,
   type GitFileAction,
   type GitFileScope,
+  isGitReviewVersion,
   type SessionDiffPatchResult,
   type SessionDiffSummaryResult,
   type SessionGitCommitPushResult,
@@ -56,12 +57,7 @@ export function workspaceDiff(
   }
   function writable(review: Summary) {
     verify(review);
-    if (
-      review.baseRef ||
-      !review.isGitRepository ||
-      !review.workspaceVersion ||
-      review.workspaceVersion === "unavailable"
-    )
+    if (review.baseRef || !review.isGitRepository || !isGitReviewVersion(review.workspaceVersion))
       throw Error("missing_version");
     return review.workspaceVersion;
   }
