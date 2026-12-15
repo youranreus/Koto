@@ -2822,13 +2822,6 @@ final class KotoMacWorkbenchModel {
             activeLineSelection = nil
             return
         }
-        let targetDiffHash: String?
-        if target.scope == .all, let path = target.path {
-            targetDiffHash = summary.files.first(where: { $0.path == path })?.diffHash
-        } else {
-            targetDiffHash = summary.diffHash
-        }
-
         let request = UUID()
         patchRequest = request
         diffErrorMessage = nil
@@ -2840,7 +2833,8 @@ final class KotoMacWorkbenchModel {
 
         do {
             let patch = try await store.fetchSessionDiffPatch(
-                sessionId: session.sessionId, diffHash: targetDiffHash, path: target.path, scope: target.scope
+                sessionId: session.sessionId, diffHash: target.cacheHash(in: summary),
+                path: target.path, scope: target.scope
             )
             guard isCurrent() else { return }
             if activeDiffPatch?.diffHash != patch.diffHash { activeLineSelection = nil }

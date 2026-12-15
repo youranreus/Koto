@@ -356,6 +356,7 @@ struct DiffPatchCacheTests {
             action: .stage
         )
         #expect(actionResult.summary.stagedCount == 1)
+
         #expect(!selection.hasChanges(in: actionResult.summary))
         #expect(store.sessionFilePanes["sess-1"]?.workbench.diff.path == "unchanged.swift")
         await #expect(throws: KotoCoreError.self) {
@@ -363,6 +364,24 @@ struct DiffPatchCacheTests {
         }
         #expect(store.cachedDiffPatch(sessionId: "sess-1", diffHash: "hash-auto", path: "src/main.swift") == nil)
         #expect(store.diffSummariesBySessionId["sess-1"]?.diffHash == "hash-after-stage")
+
+        // Partial staging can change the index while leaving the combined workspace patch untouched.
+        for scope in [KotoGitFileScope.staged, .unstaged] {
+            store.selectWorkbenchDiff(path: "src/main.swift", scope: scope, sessionID: "sess-1")
+            let target = try #require(store.sessionFilePanes["sess-1"]?.workbench.diff)
+            let before = try await store.fetchSessionDiffPatch(
+                sessionId: "sess-1", diffHash: target.cacheHash(in: actionResult.summary), path: target.path, scope: scope
+            )
+            let after = try await store.fetchSessionDiffPatch(
+                sessionId: "sess-1", diffHash: target.cacheHash(in: actionResult.summary), path: target.path, scope: scope
+            )
+            #expect(before.patch != after.patch)
+            store.selectWorkbenchDiff(path: nil, scope: scope, sessionID: "sess-1")
+            let whole = try #require(store.sessionFilePanes["sess-1"]?.workbench.diff)
+            #expect(whole.cacheHash(in: actionResult.summary) == nil)
+        }
+        store.selectWorkbenchDiff(path: "src/main.swift", scope: .all, sessionID: "sess-1")
+        #expect(store.sessionFilePanes["sess-1"]?.workbench.diff.cacheHash(in: actionResult.summary) == "hash-v2")
 
         await store.stop()
     }

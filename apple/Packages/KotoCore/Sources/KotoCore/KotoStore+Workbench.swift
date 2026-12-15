@@ -13,6 +13,13 @@ public struct KotoWorkbenchDiff: Equatable, Sendable {
     public let scope: KotoGitFileScope
     public fileprivate(set) var scrollY = 0
 
+    public func cacheHash(in summary: KotoSessionDiffSummaryResult) -> String? {
+        // Partial staging can change the index without changing the combined workspace diff.
+        guard scope == .all else { return nil }
+        guard let path else { return summary.diffHash }
+        return summary.files.first(where: { $0.path == path })?.diffHash
+    }
+
     public func hasChanges(in summary: KotoSessionDiffSummaryResult) -> Bool {
         summary.files.contains { file in
             guard path == nil || file.path == path else { return false }
