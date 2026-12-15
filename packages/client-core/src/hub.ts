@@ -501,6 +501,8 @@ async function remoteMachine(
     get connected() {
       return connected();
     },
+    terminalScope: JSON.stringify([auth.hubUrl, auth.hubId, auth.deviceId]),
+    openPty: (id) => mux.claimPty(id),
     request,
     uploadAttachment,
     uploadText: (text, filename) => uploadAttachment(textInput(text, filename)),

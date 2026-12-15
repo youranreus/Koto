@@ -342,6 +342,11 @@ describe("StreamMux integration", () => {
 
     await vi.waitFor(() => expect(openedIds).toEqual(["ghost"]));
     expect(receiver.getPty("ghost")).toBeUndefined();
+    // A delayed spawn or attach response must not reclaim a dead channel.
+    expect(() => receiver.claimPty("ghost")).toThrow();
+    const owned = receiver.claimPty("live");
+    expect(() => receiver.claimPty("live")).toThrow();
+    owned.close();
     expect(receiver.getStats().activePtyStreams).toBe(0);
 
     receiver.close();

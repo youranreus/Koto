@@ -170,6 +170,7 @@ export const sessionDirectorySchema = z
   );
 type SessionDirectory = z.infer<typeof sessionDirectorySchema>;
 export interface LocalStorage {
+  readonly terminals?: import("./terminals.ts").TerminalStorage;
   readonly directoryCache?: {
     load(): SessionDirectory | undefined;
     save(directory: SessionDirectory): void;

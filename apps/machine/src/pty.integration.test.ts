@@ -468,6 +468,20 @@ describe("koto-machine local loopback PTY integration", () => {
     });
   });
 
+  it("rejects a replaced session directory before starting a shell or a run action", async () => {
+    const { clientMux, baseDir, target, daemon } = await startSessionTerminalFixture();
+    const project = realpathSync(join(baseDir, "..", "project"));
+    renameSync(project, `${project}-old`);
+    mkdirSync(project);
+    for (const params of [{ runCommand: "touch unexpected" }, { shell: "/bin/sh" }]) {
+      await expect(clientMux.request("pty.spawn", { ...target, ...params })).rejects.toMatchObject({
+        kotoError: { code: "conflict" },
+      });
+    }
+    expect(daemon.getPtyManager().getActivePtyCount()).toBe(0);
+    expect(existsSync(join(project, "unexpected"))).toBe(false);
+  });
+
   it("starts run actions in the authorized directory without running a login profile", async () => {
     const { clientMux, baseDir, target } = await startSessionTerminalFixture();
     const project = realpathSync(join(baseDir, "..", "project"));

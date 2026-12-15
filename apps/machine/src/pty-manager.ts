@@ -30,6 +30,7 @@ import {
   type StreamMux,
   type TransportConnection,
 } from "@koto/transport";
+import { resolveTargetDirectory } from "./project-reader.ts";
 import type { MachineStore } from "./store.ts";
 
 const DEFAULT_PTY_COLS = 80;
@@ -55,6 +56,7 @@ export interface PtyProcess {
 }
 
 export interface PtySpawnBackendOptions {
+  readonly directoryId?: string;
   readonly runCommand?: string;
   readonly shell: string;
   readonly cwd: string;
@@ -83,22 +85,23 @@ shell = sys.argv[1]
 cwd = sys.argv[2]
 rows = int(sys.argv[3])
 cols = int(sys.argv[4])
+# Validate the inherited cwd before either a login shell or a run action.
+# The path may have been replaced after the Machine checked its registration.
+current = os.stat(".")
+if sys.argv[5] and (os.getcwd() != cwd or sys.argv[5] != f"{current.st_dev}:{current.st_ino}"):
+    os._exit(126)
 
+# Apply the initial geometry exactly once, before the child can run. A
+# second ioctl in the child could overwrite a resize already sent by Main.
+ready_read, ready_write = os.pipe()
 pid, master_fd = pty.fork()
 if pid == 0:
-    # The helper was launched with cwd already set. Never resolve the path
-    # again for actions, or a replacement symlink could redirect execution.
-    if len(sys.argv) > 5:
-        if os.getcwd() != cwd:
-            os._exit(126)
-    else:
-        os.chdir(cwd)
-    try:
-        fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
-    except OSError:
-        pass
-    if len(sys.argv) > 5:
-        os.execve("/bin/sh", ["sh", "-c", "--", sys.argv[5]], os.environ)
+    os.close(ready_write)
+    if not os.read(ready_read, 1):
+        os._exit(126)
+    os.close(ready_read)
+    if len(sys.argv) > 6:
+        os.execve("/bin/sh", ["sh", "-c", "--", sys.argv[6]], os.environ)
     argv0 = "-" + os.path.basename(shell)
     os.execvpe(shell, [argv0], os.environ)
     os._exit(127)
@@ -109,7 +112,10 @@ def set_winsize(r, c):
     except OSError:
         pass
 
+os.close(ready_read)
 set_winsize(rows, cols)
+os.write(ready_write, b"1")
+os.close(ready_write)
 
 def write_all(fd, data):
     view = memoryview(data)
@@ -203,17 +209,6 @@ while master_open:
             elif e.errno != errno.EINTR:
                 master_open = False
 
-    if stdin_open and 0 in ready:
-        try:
-            data = os.read(0, 16384)
-            if not data:
-                stdin_open = False
-            else:
-                if not write_all(master_fd, data):
-                    master_open = False
-        except OSError:
-            stdin_open = False
-
     if ctrl_open and 3 in ready:
         try:
             data = os.read(3, 4096)
@@ -245,6 +240,17 @@ while master_open:
                         signal_child(str(msg.get("signal", "SIGTERM")))
         except OSError:
             ctrl_open = False
+
+    if stdin_open and 0 in ready:
+        try:
+            data = os.read(0, 16384)
+            if not data:
+                stdin_open = False
+            else:
+                if not write_all(master_fd, data):
+                    master_open = False
+        except OSError:
+            stdin_open = False
 
     try:
         waited_pid, status = os.waitpid(pid, os.WNOHANG)
@@ -498,6 +504,7 @@ export class PythonPtyBackend implements PtyBackend {
     const child = spawn(
       this.pythonExecutable,
       [
+        "-I",
         "-u",
         "-c",
         PYTHON_PTY_HELPER_SCRIPT,
@@ -505,6 +512,7 @@ export class PythonPtyBackend implements PtyBackend {
         options.cwd,
         String(options.rows),
         String(options.cols),
+        options.directoryId ?? "",
         ...(options.runCommand === undefined ? [] : [options.runCommand]),
       ],
       {
@@ -621,6 +629,8 @@ export class PtyManager {
     this.assertConnectionAllowed(connection);
 
     const { cwd, sessionId, projectId } = this.resolveTargetDirectory(params);
+    const directory = statSync(cwd, { bigint: true });
+    if (projectId) resolveTargetDirectory(this.store, projectId, sessionId, true);
     const cols = params.cols ?? DEFAULT_PTY_COLS;
     const rows = params.rows ?? DEFAULT_PTY_ROWS;
     const { runCommand } = params;
@@ -656,6 +666,7 @@ export class PtyManager {
     let proc: PtyProcess;
     try {
       proc = this.backend.spawn({
+        directoryId: `${directory.dev}:${directory.ino}`,
         shell,
         cwd,
         cols,

@@ -1146,6 +1146,19 @@ export class StreamMux implements PtyStreamHost {
 
   // ---- Tier 2: PTY binary streams ----
 
+  // DATA and CLOSE can precede an RPC response. Bind buffered DATA exactly once,
+  // without stealing an existing stream or reviving a channel already closed.
+  private readonly claims = new WeakSet<PtyStream>();
+  claimPty(ptyId: string): PtyStream {
+    if (this.closedPtyTombstones.has(ptyId))
+      throw new KotoTransportError(createKotoError("not_found", "终端已退出", false));
+    const stream = this.openPty(ptyId);
+    if (this.claims.has(stream))
+      throw new KotoTransportError(createKotoError("forbidden", "终端已连接", false));
+    this.claims.add(stream);
+    return stream;
+  }
+
   openPty(ptyId: string): PtyStream {
     if (this._state !== "open") {
       throw new KotoTransportError(

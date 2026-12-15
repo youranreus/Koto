@@ -72,6 +72,8 @@ export async function connectLoopback(input: DaemonDiscoveryInfo): Promise<Local
       get connected() {
         return connected();
       },
+      terminalScope: "local",
+      openPty: (id) => mux.claimPty(id),
       uploadAttachment,
       uploadText: (text, filename) => uploadAttachment(textInput(text, filename)),
       async request(method, params, clientActionId) {

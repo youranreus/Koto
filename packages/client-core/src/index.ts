@@ -24,6 +24,10 @@ import type { AttachmentInput, AttachmentRef, AttachmentVault } from "./attachme
 
 export * from "./attachments.ts";
 
+import { Terminals } from "./terminals.ts";
+
+export type { TerminalItem, TerminalLayout } from "./terminals.ts";
+
 import { workspaceDiff } from "./workspace-diff.ts";
 
 export type { WorkspaceDiff } from "./workspace-diff.ts";
@@ -149,8 +153,15 @@ export class LocalClient {
   private receiptCheck = 0;
   private checkedPending: LocalRecord["pending"];
   private stopClose: (() => void) | undefined;
+  readonly terminals: Terminals;
   constructor(options: LocalClientOptions) {
     this.storage = options.storage;
+    this.terminals = new Terminals((sessionId) => {
+      const [, session] = this.workspaceTarget(sessionId);
+      if (session.status === "settled" || session.status === "archived")
+        throw Error("wrong_session");
+      return session;
+    }, options.storage.terminals);
     this.now = options.now ?? Date.now;
     this.newId = options.newId ?? randomUUID;
     const record = this.storage.load();
@@ -220,6 +231,9 @@ export class LocalClient {
     }
   }
   private publish() {
+    const active = this.feed?.session;
+    if (active?.status === "settled" || active?.status === "archived")
+      this.terminals.release(active.sessionId);
     this.cacheFeed();
     for (const listener of this.listeners) listener(this.snapshot());
   }
@@ -378,6 +392,7 @@ export class LocalClient {
       if (this.record?.pending) await this.reconcile(connection);
       if (this.connection !== connection || !connection.connected) throw new Error("disconnected");
       this.ready = true;
+      this.terminals.connect(connection);
       this.publish();
       if (!this.record?.pending && (this.record?.session || this.record?.failed?.sessionId))
         await this.refreshSession();
@@ -395,6 +410,7 @@ export class LocalClient {
     this.endSubscription();
     this.stopClose?.();
     this.stopClose = undefined;
+    this.terminals.disconnect();
     previous?.close();
     if (previous) this.publish();
   }
@@ -1027,6 +1043,7 @@ export class LocalClient {
       )
         throw Error("wrong_session");
       this.directoryGeneration++;
+      this.terminals.release(sessionId);
       this.sessions = this.sessions.filter((s) => s.sessionId !== sessionId);
       const selected = current.session?.sessionId === sessionId;
       const inactive =

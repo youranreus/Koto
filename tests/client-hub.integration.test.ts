@@ -103,7 +103,8 @@ async function attach(server: HubDaemon, dir: string, label: string, adapter?: H
     baseDir,
     port: 0,
     autoProbeHarnessesOnStart: false,
-    shellCapturer: async () => ({}),
+    shell: "/bin/sh",
+    shellCapturer: async () => ({ HOME: baseDir }),
     ...(adapter ? { harnessAdapters: new Map([[adapter.harnessId, adapter]]) } : {}),
   });
   const discovery = await machine.start();
@@ -1177,3 +1178,136 @@ it("applies only confirmed versioned changes in a temporary Git workspace", asyn
   expect(pushed.pushed).toBe(true);
   expect(git(`--git-dir=${remote}`, "rev-parse", "refs/heads/topic")).toBe(pushed.commitSha);
 }, 30000);
+
+it.each(["loopback", "hub"])(
+  "owns independent binary terminal streams on %s",
+  async (route) => {
+    const { server, enrollUri, dir } = await setup();
+    const target = await attach(server, dir, "pty", codingHarness());
+    const hub = await connectHub(await enrollHub(enrollUri, "test", options), options);
+    cleanup.push(() => hub.close());
+    const dial = () =>
+      route === "hub" ? hub.openMachine(target.machineId) : connectLoopback(target.discovery);
+    const profile = join(dir, "profile");
+    const create = async () => {
+      const client = new LocalClient({ storage: new FileLocalStorage(profile) });
+      cleanup.push(() => client.disconnect());
+      await client.connect(await dial());
+      return client;
+    };
+    const client = await create();
+    client.startSession(client.snapshot().projects[0]?.projectId ?? "");
+    const { sessionId } = await client.createSession({ harnessId: "codex", prompt: "ready" });
+    await vi.waitFor(() => expect(client.snapshot().session?.status).toBe("idle"));
+    const terminals = client.terminals;
+    const init = { cols: 80, rows: 24, runCommand: "echo start >> runs; exec /bin/sh -i" };
+    if (route === "hub") {
+      await expect(terminals.open(sessionId, init)).rejects.toMatchObject({ code: "forbidden" });
+      await target.local.request(
+        "machine.config.update",
+        { allowRemoteTerminal: true },
+        crypto.randomUUID(),
+      );
+      await vi.waitFor(() => expect(hub.directory().machines[0]?.allowRemoteTerminal).toBe(true));
+    }
+    const chunks: Buffer[] = [];
+    const first = await terminals.open(sessionId, init);
+    terminals.onData((sid, id, data) => {
+      if (sid === sessionId && id === first) chunks.push(Buffer.from(data));
+    });
+    const second = await terminals.open(sessionId, init);
+    const pids = terminals.list(sessionId).items.map((item) => item.pid);
+    expect(new Set(pids).size).toBe(2);
+    await expect(terminals.input("other", first, new Uint8Array([13]))).rejects.toThrow();
+    await terminals.resize(sessionId, first, 109, 36);
+    await terminals.input(
+      sessionId,
+      first,
+      Buffer.from("stty size; pwd; head -c 300000 /dev/zero | tr '\\0' X; echo done\r"),
+    );
+    await vi.waitFor(
+      () => expect(Buffer.concat(chunks).toString()).toContain(`${"X".repeat(300000)}done`),
+      { timeout: 5000 },
+    );
+    expect(Buffer.concat(chunks).toString()).toContain("36 109");
+    expect(Buffer.concat(chunks).toString()).toContain(target.project);
+    terminals.layout(sessionId, { activeId: first, collapsed: true, dock: "right" });
+    client.disconnect();
+    expect(terminals.list(sessionId).items.map((i) => i.status)).toEqual(["offline", "offline"]);
+    const next = await create();
+    const restored = next.terminals;
+    await vi.waitFor(() =>
+      expect(restored.list(sessionId)).toMatchObject({
+        activeId: first,
+        collapsed: true,
+        dock: "right",
+        items: [
+          { id: first, pid: pids[0], status: "live", cols: 109, rows: 36 },
+          { id: second, pid: pids[1], status: "live" },
+        ],
+      }),
+    );
+    const out: Buffer[] = [];
+    restored.onData((_sid, id, chunk) => {
+      if (id === second) out.push(Buffer.from(chunk));
+    });
+    await restored.input(sessionId, second, Buffer.from("echo stable-$$\r"));
+    await vi.waitFor(() => expect(Buffer.concat(out).toString()).toMatch(/stable-\d+/));
+    expect(readFileSync(join(target.project, "runs"), "utf8")).toBe("start\nstart\n");
+    await restored.close(sessionId, second);
+    expect(restored.list(sessionId).items).toHaveLength(1);
+    await next.settleSession(sessionId);
+    await vi.waitFor(() => expect(restored.list(sessionId).items).toHaveLength(0));
+  },
+  20000,
+);
+
+it("attaches only to the original session and never replays an expired run", async () => {
+  const { server, dir } = await setup();
+  const machine = await attach(server, dir, "plain", codingHarness());
+  const storage = new FileLocalStorage(join(dir, "desktop"));
+  const client = new LocalClient({ storage });
+  cleanup.push(() => client.disconnect());
+  await client.connect(machine.local);
+  const projectId = client.snapshot().projects[0]?.projectId ?? "";
+  client.startSession(projectId);
+  const { sessionId } = await client.createSession({ harnessId: "codex", prompt: "first" });
+  await vi.waitFor(() => expect(client.snapshot().session?.status).toBe("idle"));
+  const terminals = client.terminals;
+  const shell = await terminals.open(sessionId, { cols: 80, rows: 30 });
+  const run = await terminals.open(sessionId, {
+    cols: 80,
+    rows: 30,
+    runCommand: "echo once >> test-runs",
+  });
+  await vi.waitFor(() => expect(terminals.list(sessionId).items[1]?.status).toBe("expired"));
+  const saved = storage.terminals.load();
+  const instanceId = saved?.panels[0]?.items[0]?.instanceId;
+  expect(instanceId).toBeTruthy();
+  expect(JSON.stringify(saved)).not.toContain("test-runs");
+  expect(JSON.stringify(terminals.list(sessionId))).not.toContain(instanceId);
+  client.startSession(projectId);
+  const other = await client.createSession({ harnessId: "codex", prompt: "second" });
+  await vi.waitFor(() => expect(client.snapshot().session?.status).toBe("idle"));
+  await expect(terminals.input(sessionId, shell, Buffer.from("echo blocked\r"))).rejects.toThrow();
+  const intruder = await connectLoopback(machine.discovery);
+  cleanup.push(() => intruder.close());
+  await expect(
+    intruder.request("pty.attach", { sessionId: other.sessionId, instanceId }),
+  ).rejects.toMatchObject({ code: "forbidden" });
+  client.disconnect();
+  const next = new LocalClient({ storage });
+  cleanup.push(() => next.disconnect());
+  await next.connect(await connectLoopback(machine.discovery));
+  await vi.waitFor(() =>
+    expect(next.terminals.list(sessionId).items).toMatchObject([
+      { id: shell, status: "live" },
+      { id: run, status: "expired" },
+    ]),
+  );
+  expect(readFileSync(join(machine.project, "test-runs"), "utf8")).toBe("once\n");
+  await next.selectSession(sessionId);
+  await next.terminals.close(sessionId, shell);
+  await next.terminals.close(sessionId, run);
+  await vi.waitFor(() => expect(machine.machine.getPtyManager().getActivePtyCount()).toBe(0));
+});

@@ -21,6 +21,7 @@ import {
   localRecordSchema,
   sessionDirectorySchema,
 } from "./record.ts";
+import { terminalRecoverySchema } from "./terminals.ts";
 
 /** Main supplies a dedicated subdirectory of the new desktop profile. */
 export class PrivateJsonFile<T> {
@@ -84,11 +85,15 @@ export class PrivateJsonFile<T> {
 }
 
 export class FileLocalStorage extends PrivateJsonFile<LocalRecord> implements LocalStorage {
+  readonly terminals: NonNullable<LocalStorage["terminals"]>;
   readonly attachments: AttachmentVault;
   readonly directoryCache: NonNullable<LocalStorage["directoryCache"]>;
   readonly history: NonNullable<LocalStorage["history"]>;
   constructor(directory: string) {
     super(directory, "local.json", (value) => localRecordSchema.parse(value));
+    this.terminals = new PrivateJsonFile(directory, "terminals.json", (value) =>
+      terminalRecoverySchema.parse(value),
+    );
     this.directoryCache = new PrivateJsonFile(directory, "session-directory.json", (value) =>
       sessionDirectorySchema.parse(value),
     );
