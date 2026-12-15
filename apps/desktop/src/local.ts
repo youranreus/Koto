@@ -44,7 +44,7 @@ function tools(catalog: Catalog) {
       id,
       name,
       ...(supportedThinkingLevels.length
-        ? { levels: supportedThinkingLevels.map((level) => level.value) }
+        ? { levels: supportedThinkingLevels.map(({ value, label }) => ({ value, label })) }
         : {}),
     })),
   }));
@@ -452,7 +452,9 @@ export class LocalDesktop {
         model: state.session.model,
         thinkingLevel: state.session.thinkingLevel,
         runtimeMode: state.session.runtimeMode ?? "approval-required",
-        levels: state.session.availableThinkingLevels?.map((v) => v.value) ?? [],
+        levels:
+          state.session.availableThinkingLevels?.map(({ value, label }) => ({ value, label })) ??
+          [],
         settled: state.session.status === "settled",
       },
       sessionId: state.session?.sessionId,
@@ -515,7 +517,8 @@ export class LocalDesktop {
     if (draft?.thinkingLevel) {
       const selected = tools([tool])[0];
       const model = selected?.models.find((m) => m.id === (input.model ?? selected.defaultModel));
-      if (!model?.levels?.includes(draft.thinkingLevel)) throw Error("invalid_strategy");
+      if (!model?.levels?.some((level) => level.value === draft.thinkingLevel))
+        throw Error("invalid_strategy");
     }
     if (draft?.worktreeId) {
       const options = await this.client.requestWorkspaceOptions(input.projectId);
@@ -593,7 +596,9 @@ export class LocalDesktop {
     }
     if (answering && card(answering).kind === "unsupported")
       return { ...this.view(), error: "当前版本暂不支持此操作。" };
-    this.busy = intent;
+    // SessionStrategies serializes writes per session. Let subsequent changes
+    // and sends reach that queue instead of taking the desktop-wide lock.
+    if (intent.kind !== "strategy") this.busy = intent;
     try {
       switch (intent.kind) {
         case "enable": {
@@ -644,14 +649,16 @@ export class LocalDesktop {
             throw Error("wrong_session");
           if (intent.kind === "renameSession")
             await this.client.renameSession(intent.sessionId, intent.title);
-          else if (intent.kind === "deleteSession")
-            await this.client.deleteSession(intent.sessionId, {
+          else if (intent.kind === "deleteSession") {
+            const result = await this.client.deleteSession(intent.sessionId, {
               confirmed: intent.confirmed,
               ...(intent.confirmedWorktreeId
                 ? { confirmedWorktreeId: intent.confirmedWorktreeId }
                 : {}),
             });
-          else if (intent.kind === "strategy") {
+            if (intent.confirmedWorktreeId && !result.worktreeRemoved)
+              return { ...this.view(), notice: "会话已删除，Worktree 已保留。" };
+          } else if (intent.kind === "strategy") {
             const tool = tools(this.catalog).find((t) => t.id === state.session?.harnessId);
             const model = tool?.models.find(
               (m) => m.id === (intent.model ?? state.session?.model ?? tool.defaultModel),
@@ -661,7 +668,7 @@ export class LocalDesktop {
               tool.unavailable ||
               (intent.model && !model) ||
               (intent.thinkingLevel &&
-                !model?.levels?.includes(intent.thinkingLevel) &&
+                !model?.levels?.some((level) => level.value === intent.thinkingLevel) &&
                 !(state.session.availableThinkingLevels ?? []).some(
                   (t) => t.value === intent.thinkingLevel,
                 ))
@@ -749,7 +756,11 @@ export class LocalDesktop {
       }
       return this.view();
     } catch (cause) {
-      if (this.busy !== intent) return this.view();
+      if (intent.kind === "strategy") {
+        const session = this.client.snapshot().session;
+        if (session?.sessionId !== intent.sessionId || session.projectId !== intent.projectId)
+          return this.view();
+      } else if (this.busy !== intent) return this.view();
       if (cause instanceof Error && "code" in cause && cause.code === "protocol_incompatible") {
         this.client.disconnect();
         return { ...this.view(), error: "Koto 与设备上的后台服务版本不兼容，请升级后重新连接" };
@@ -801,6 +812,7 @@ export class LocalDesktop {
         if (cause.message === "draft_in_use")
           return { ...view, error: "已有新草稿，无法覆盖。请先保存或清空新稿。" };
       }
+      if (intent.kind === "strategy") return { ...view, error: "会话设置未保存，请重新选择。" };
       if (intent.kind === "draft") return { ...view, error: "草稿未保存，请检查可用空间后重试。" };
       if (intent.kind === "send" && intent.pastedTexts?.length && !view.pending && !view.failed) {
         return { ...view, error: "未能发送，请检查设备连接和附件后重试。" };

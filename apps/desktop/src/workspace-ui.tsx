@@ -79,7 +79,7 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
   const busy = !targetKey || operation?.targetKey === targetKey;
   async function run(intent: Intent) {
     if (!targetKey) return;
-    if (intent.kind !== "loadSessions" && intent.kind !== "draft")
+    if (intent.kind !== "loadSessions" && intent.kind !== "draft" && intent.kind !== "strategy")
       setOperation({ targetKey, intent });
     try {
       const result = await bridge.local({ ...intent, targetKey: intent.targetKey ?? targetKey });
@@ -120,6 +120,7 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
         </>
       }
     >
+      {view.notice && <p role="status">{view.notice}</p>}
       <Onboarding
         status={undefined}
         view={view}

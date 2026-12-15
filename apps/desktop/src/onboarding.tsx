@@ -367,7 +367,7 @@ function Composer({
     !busy &&
     !blocked &&
     !invalidReference &&
-    (!draft.createWorktree || !!draft.createWorktree.branch?.trim()) &&
+    (draft.createWorktree?.createBranch !== false || !!draft.createWorktree.branch?.trim()) &&
     (draft.prompt.trim() || count > 0 || references.length > 0) &&
     (sessionId
       ? onPrompt &&

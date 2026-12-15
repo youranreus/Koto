@@ -58,6 +58,7 @@ export type View = LocalView & {
   hubStatus?: HubStatus | undefined;
   assistantName?: string | undefined;
   takeoverAvailable?: boolean | undefined;
+  notice?: string | undefined;
   error?: string | undefined;
 };
 export interface DesktopBridge extends Partial<SystemBridge> {

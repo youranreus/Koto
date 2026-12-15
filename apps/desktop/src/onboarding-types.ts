@@ -61,7 +61,7 @@ export interface LocalView {
         model?: string | undefined;
         thinkingLevel?: string | undefined;
         runtimeMode: NonNullable<LocalDraft["runtimeMode"]>;
-        levels: string[];
+        levels: { value: string; label: string }[];
         settled: boolean;
       }
     | undefined;
@@ -80,7 +80,7 @@ export interface LocalView {
     name: string;
     unavailable?: string | undefined;
     defaultModel?: string | undefined;
-    models: readonly { id: string; name: string; levels?: string[] }[];
+    models: readonly { id: string; name: string; levels?: { value: string; label: string }[] }[];
   }[];
   session?: { title: string; cwd: string } | undefined;
   rows: readonly {

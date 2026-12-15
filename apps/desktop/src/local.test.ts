@@ -61,6 +61,21 @@ test("only reads the private user-owned local daemon file and refuses symbolic l
   await expect(readDiscovery(home)).rejects.toThrow();
 });
 
+const caps = {
+  resumeSession: true,
+  loadSession: true,
+  listSessions: true,
+  cancelTurn: true,
+  steerTurn: false,
+  requestPermission: true,
+  thinkingStream: false,
+  planStream: false,
+  diffStream: false,
+  imageInput: false,
+  embeddedContext: false,
+  rewindCheckpoint: false,
+};
+
 test("desktop exposes only user-facing catalog data, checks project and model, and never repeats an uncertain send", async () => {
   const createdAt = "2026-12-15T00:00:00.000Z";
   const project = {
@@ -75,20 +90,6 @@ test("desktop exposes only user-facing catalog data, checks project and model, a
   const writes: unknown[] = [];
   const receipt = Promise.withResolvers<void>();
   const client = new LocalClient({ storage: { load: () => undefined, save: () => {} } });
-  const caps = {
-    resumeSession: true,
-    loadSession: true,
-    listSessions: true,
-    cancelTurn: true,
-    steerTurn: false,
-    requestPermission: true,
-    thinkingStream: false,
-    planStream: false,
-    diffStream: false,
-    imageInput: false,
-    embeddedContext: false,
-    rewindCheckpoint: false,
-  };
   const connection: LocalConnection = {
     machineId: "m",
     epochId: "e",
@@ -694,3 +695,148 @@ test("new session settings persist empty drafts and replace a previously selecte
   ).toBeTruthy();
   desktop.close();
 });
+
+async function sessionDesktop(succeeds: boolean) {
+  const timestamp = "2026-12-15T00:00:00.000Z";
+  const project = {
+    machineId: "m",
+    projectId: "p",
+    rootPath: "/repo",
+    name: "repo",
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  };
+  const target = { projectId: "p", sessionId: "s" };
+  const base = { epochId: "e", machineSeq: 1 };
+  const session = {
+    ...target,
+    machineId: "m",
+    harnessId: "codex",
+    worktreeId: "wt",
+    title: "title",
+    cwd: "/repo",
+    status: "running",
+    runtimeMode: "approval-required",
+    interactionMode: "default",
+    origin: "user",
+    capabilities: caps,
+    sessionSeq: 2,
+    activeTurnId: "t",
+    queuedTurnCount: 0,
+    pendingRuntimeRequestCount: 0,
+    harnessLoaded: true,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    lastActivityAt: timestamp,
+  } as const;
+  const turn = {
+    turnId: "t",
+    sessionId: "s",
+    status: "running",
+    prompt: "go",
+    runtimeMode: "approval-required",
+    interactionMode: "default",
+    createdAt: timestamp,
+  } as const;
+  const created = { ...base, sessionSeq: 2, session, turn };
+  const gate = Promise.withResolvers<void>();
+  const writes: unknown[] = [];
+  const client = new LocalClient({ storage: { load: () => undefined, save: () => {} } });
+  await client.connect({
+    machineId: "m",
+    epochId: "e",
+    connected: true,
+    close() {},
+    onClose: () => () => {},
+    subscribe: async (_, __, receive) => {
+      receive({
+        ...created,
+        activeTurn: turn,
+        queuedTurns: [],
+        pendingRuntimeRequests: [],
+        recentEvents: [],
+        generatedAt: timestamp,
+      });
+      return () => {};
+    },
+    request: async (method, params) => {
+      if (method === "project.list") return { ...base, projects: [project] };
+      if (method === "session.create") return created;
+      if (method === "harness.catalog.get")
+        return {
+          ...base,
+          catalog: {
+            updatedAt: timestamp,
+            harnesses: [
+              {
+                harnessId: "codex",
+                displayName: "Codex",
+                enabled: true,
+                status: "ready",
+                capabilities: caps,
+                models: [{ id: "one", name: "One", supportedThinkingLevels: [] }],
+              },
+            ],
+          },
+        };
+      if (method === "session.delete")
+        return { ...base, sessionId: "s", deleted: true, worktreeRemoved: false };
+      writes.push(params);
+      if (method === "session.strategy.update") {
+        await gate.promise;
+        if (!succeeds) throw Error("denied");
+        return { ...created, session: { ...session, ...params } };
+      }
+      return { sessionId: "s", turn, queued: true, epochId: "e", sessionSeq: 2 };
+    },
+  });
+  client.startSession("p");
+  await client.createSession({ prompt: "go" });
+  const desktop = new LocalDesktop(client, { pick: async () => undefined }, () => {});
+  await desktop.loadCatalog();
+  return { desktop, client, gate, writes, target };
+}
+
+test("deleting a session reports a retained shared Worktree", async () => {
+  const { desktop, client, target } = await sessionDesktop(true);
+  const result = await desktop.run({
+    kind: "deleteSession",
+    ...target,
+    confirmed: true,
+    confirmedWorktreeId: "wt",
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.notice).toBe("会话已删除，Worktree 已保留。");
+  desktop.close();
+  client.disconnect();
+});
+
+test.each([true, false])(
+  "desktop saves strategy changes before sending (save succeeds: %s)",
+  async (succeeds) => {
+    const { desktop, client, gate, writes, target } = await sessionDesktop(succeeds);
+    const first = desktop.run({ kind: "strategy", ...target, model: "one" });
+    const next = desktop.run({ kind: "strategy", ...target, runtimeMode: "auto" });
+    const edit = await desktop.run({ kind: "draft", ...target, prompt: "message" });
+    const send = desktop.run({ kind: "prompt", sessionId: "s", prompt: "message" });
+    expect(writes).toHaveLength(1);
+    gate.resolve();
+    const [one, two, result] = await Promise.all([first, next, send]);
+    expect(edit.error).toBeUndefined();
+    expect(edit.strategy).toMatchObject({ model: "one", runtimeMode: "auto" });
+    expect(writes).toEqual([
+      { sessionId: "s", model: "one" },
+      { sessionId: "s", runtimeMode: "auto" },
+      ...(succeeds ? [{ sessionId: "s", prompt: "message" }] : []),
+    ]);
+    if (succeeds)
+      expect([one.error, two.error, result.error]).toEqual([undefined, undefined, undefined]);
+    else {
+      expect(one.error).toContain("保存");
+      expect(result.error).toBeTruthy();
+      expect(desktop.view().composer?.prompt).toBe("message");
+    }
+    desktop.close();
+    client.disconnect();
+  },
+);

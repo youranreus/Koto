@@ -521,7 +521,7 @@ export class DesktopWorkspace {
     if (this.remote && !this.machine) throw new StatusDenied();
     const result = await this.active.run(action, dropped);
     return targetKey === this.key
-      ? this.wrap({ ...this.active.view(), error: result.error })
+      ? this.wrap({ ...this.active.view(), error: result.error, notice: result.notice })
       : this.view();
   }
 }

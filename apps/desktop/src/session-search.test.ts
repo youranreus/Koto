@@ -38,8 +38,8 @@ it("keeps attention first and completed last, ordering by activity even when dev
   const request = { ...item, sessionId: "request", attention: true };
   const completed = { ...newer, settled: true, sessionId: "done" };
   expect(searchSessions([item, completed, newer, request], "")).toEqual([
-    { title: "需要关注", rows: [request] },
-    { title: "进行中", rows: [newer, item] },
-    { title: "已完成", rows: [completed] },
+    { id: "attention", title: "需要关注", rows: [request] },
+    { id: "active", title: "进行中", rows: [newer, item] },
+    { id: "settled", title: "已完成", rows: [completed] },
   ]);
 });

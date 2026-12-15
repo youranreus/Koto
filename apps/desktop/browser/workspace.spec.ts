@@ -33,18 +33,7 @@ const view: View = {
 for (const colorScheme of ["light", "dark"] as const) {
   test(`desktop shell • ${colorScheme}`, async ({ page }, info) => {
     await page.emulateMedia({ colorScheme });
-    await page.route("**/*", async (route) => {
-      const url = new URL(route.request().url());
-      if (url.origin !== "https://desktop.invalid") return route.abort();
-      const response = await serveAsset(new Request(`koto-app://desktop${url.pathname}`), (name) =>
-        readFile(`dist/app/renderer/${name}`),
-      );
-      await route.fulfill({
-        status: response.status,
-        headers: Object.fromEntries(response.headers),
-        body: Buffer.from(await response.arrayBuffer()),
-      });
-    });
+    await serveWorkspace(page);
     await page.addInitScript((initial) => {
       Object.assign(window, {
         koto: {
@@ -104,18 +93,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 test("manages a session, opts into Worktree deletion separately and preserves branch edits in a new session", async ({
   page,
 }) => {
-  await page.route("**/*", async (route) => {
-    const url = new URL(route.request().url());
-    if (url.origin !== "https://desktop.invalid") return route.abort();
-    const response = await serveAsset(new Request(`koto-app://desktop${url.pathname}`), (name) =>
-      readFile(`dist/app/renderer/${name}`),
-    );
-    await route.fulfill({
-      status: response.status,
-      headers: Object.fromEntries(response.headers),
-      body: Buffer.from(await response.arrayBuffer()),
-    });
-  });
+  await serveWorkspace(page);
   await page.addInitScript(
     (initial) => {
       const intents: unknown[] = [];
@@ -128,6 +106,12 @@ test("manages a session, opts into Worktree deletion separately and preserves br
           onSystem: () => () => {},
           local: async (input: import("../src/access.ts").Intent) => {
             intents.push(input);
+            if (input.kind === "deleteSession")
+              return {
+                ...current,
+                revision: ++current.revision,
+                notice: "会话已删除，Worktree 已保留。",
+              };
             if (input.kind === "startSession")
               current = {
                 ...current,
@@ -167,7 +151,11 @@ test("manages a session, opts into Worktree deletion separately and preserves br
         ],
       },
       harnesses: [
-        { id: "codex", name: "Codex", models: [{ id: "one", name: "标准", levels: ["high"] }] },
+        {
+          id: "codex",
+          name: "Codex",
+          models: [{ id: "one", name: "标准", levels: [{ value: "high", label: "high" }] }],
+        },
       ],
       workspaceOptions: {
         path: "/workspace/koto",
@@ -207,6 +195,9 @@ test("manages a session, opts into Worktree deletion separately and preserves br
       targetKey: "desktop",
     },
   ]);
+  await expect(
+    page.getByRole("status").filter({ hasText: "会话已删除，Worktree 已保留。" }),
+  ).toBeVisible();
   await button("新建会话").click();
   await page.getByRole("button", { name: /Koto ·/ }).click();
   await page.getByText("Codex", { exact: true }).click();
@@ -225,4 +216,72 @@ test("manages a session, opts into Worktree deletion separately and preserves br
       createWorktree: { branch: "feature/x", createBranch: true },
       prompt: "第一条",
     });
+});
+
+async function serveWorkspace(page: import("@playwright/test").Page) {
+  await page.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== "https://desktop.invalid") return route.abort();
+    const response = await serveAsset(new Request(`koto-app://desktop${url.pathname}`), (name) =>
+      readFile(`dist/app/renderer/${name}`),
+    );
+    await route.fulfill({
+      status: response.status,
+      headers: Object.fromEntries(response.headers),
+      body: Buffer.from(await response.arrayBuffer()),
+    });
+  });
+}
+
+test("strategy saves leave other choices and send available", async ({ page }) => {
+  await serveWorkspace(page);
+  await page.addInitScript(
+    (initial) => {
+      const actions: string[] = [];
+      Object.assign(window, {
+        actions,
+        koto: {
+          listen: () => () => {},
+          system: async () => ({}),
+          onSystem: () => () => {},
+          local: async (input: import("../src/access.ts").Intent) => {
+            actions.push(input.kind);
+            if (input.kind === "strategy") await new Promise(() => {});
+            return initial;
+          },
+        },
+      });
+    },
+    {
+      ...view,
+      strategy: {
+        harnessId: "codex",
+        model: "one",
+        runtimeMode: "approval-required",
+        levels: [
+          { value: "high", label: "high" },
+          { value: "future-level", label: "future-level" },
+        ],
+        settled: false,
+      },
+      harnesses: [{ id: "codex", name: "Codex", models: [{ id: "one", name: "标准" }] }],
+    } as View,
+  );
+  await page.goto("https://desktop.invalid/index.html");
+  await page.getByLabel("继续会话").fill("保留这条消息");
+  const mode = page.getByRole("combobox", { name: "执行权限" });
+  await expect(mode.locator("svg")).toHaveCount(1);
+  await mode.click();
+  await expect(page.getByRole("option").locator("svg").first()).toBeVisible();
+  await expect(page.getByRole("option").filter({ has: page.locator("svg") })).toHaveCount(4);
+  await page.getByRole("option", { name: "自动执行" }).click();
+  const levels = page.getByRole("combobox", { name: "思考深度" });
+  await expect(levels).toBeEnabled();
+  await levels.click();
+  await expect(page.getByRole("option", { name: "其他档位" })).toBeVisible();
+  await page.getByRole("option", { name: "高" }).click();
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { actions: string[] }).actions.slice(-3)))
+    .toEqual(["strategy", "strategy", "prompt"]);
 });

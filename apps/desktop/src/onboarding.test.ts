@@ -682,7 +682,11 @@ it("keeps branch, permission and thinking level while editing the first prompt a
       worktrees: [],
     },
     harnesses: [
-      { id: "codex", name: "Codex", models: [{ id: "small", name: "Small", levels: ["high"] }] },
+      {
+        id: "codex",
+        name: "Codex",
+        models: [{ id: "small", name: "Small", levels: [{ value: "high", label: "high" }] }],
+      },
     ],
   });
   expect(document.querySelector<HTMLInputElement>('[aria-label="分支名"]')?.value).toBe("fix");
@@ -710,3 +714,22 @@ it("does not send with old permissions if the settings draft was not saved", () 
   click("发送");
   expect(props.onSend).not.toHaveBeenCalled();
 });
+
+it.each([true, false])(
+  "allows an empty branch only for a newly generated name (create %s)",
+  (createBranch) => {
+    props.onSessionAction = vi.fn();
+    render({
+      ...connected,
+      projectId: "one",
+      composer: {
+        projectId: "one",
+        harnessId: "codex",
+        prompt: "go",
+        createWorktree: { createBranch },
+      },
+    });
+    click("发送");
+    expect(props.onSend).toHaveBeenCalledTimes(createBranch ? 1 : 0);
+  },
+);

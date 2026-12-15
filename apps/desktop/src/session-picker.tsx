@@ -108,13 +108,13 @@ export function SessionSidebar({ items, ...props }: SidebarProps) {
   return (
     <nav aria-label="会话">
       {groups.map((group) => {
-        const done = group.title === "已完成";
+        const done = group.id === "settled";
         const selected = props.selected;
         const containsSelection =
           selected && group.rows.some((row) => sessionKey(row) === sessionKey(selected));
         const visible = !done || expanded || containsSelection;
         return (
-          <section key={group.title}>
+          <section key={group.id}>
             {done && !containsSelection ? (
               <Button
                 variant="quiet"
@@ -123,7 +123,7 @@ export function SessionSidebar({ items, ...props }: SidebarProps) {
                 onClick={() => setExpanded(!expanded)}
               >
                 <Icon size="xs" name={expanded ? "chevron-down" : "chevron-right"} />{" "}
-                <span>已完成</span> · {group.rows.length}
+                <span>{group.title}</span> · {group.rows.length}
               </Button>
             ) : (
               <div className={styles.heading}>
@@ -242,7 +242,7 @@ function SearchResults({
       />
       <div role="listbox" id={list} aria-label="搜索结果" className={styles.results}>
         {groups.map((group) => (
-          <fieldset aria-label={group.title} key={group.title}>
+          <fieldset aria-label={group.title} key={group.id}>
             <div className={styles.heading}>
               {group.title} · {group.rows.length}
             </div>

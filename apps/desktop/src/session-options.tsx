@@ -1,4 +1,4 @@
-import { Button, ChoiceGroup, Input, Select } from "@koto/design";
+import { Button, ChoiceGroup, Icon, type IconName, Input, Select } from "@koto/design";
 import styles from "./onboarding.module.css";
 import type { LocalView, OnboardingProps } from "./onboarding-types.ts";
 import { runtimeNames, type SessionOptions } from "./session-actions.ts";
@@ -19,7 +19,7 @@ function Choice({
 }: {
   label: string;
   value: string;
-  items: { id: string; name: string }[];
+  items: { id: string; name: string; icon?: IconName }[];
   onChange: (value: string) => void;
   disabled?: boolean;
 }) {
@@ -34,7 +34,7 @@ function Choice({
         <Select.Content>
           {items.map((item) => (
             <Select.Item key={item.id} value={item.id}>
-              {item.name}
+              {item.icon && <Icon name={item.icon} size="sm" />} {item.name}
             </Select.Item>
           ))}
         </Select.Content>
@@ -42,6 +42,12 @@ function Choice({
     </span>
   );
 }
+const runtimeIcons = {
+  "approval-required": "shield",
+  "auto-accept-edits": "pencil",
+  auto: "terminal",
+  "full-access": "laugh",
+} satisfies Record<keyof typeof runtimeNames, IconName>;
 const levelNames = new Map([
   ["low", "低"],
   ["medium", "中"],
@@ -101,7 +107,10 @@ export function SessionOptionsEditor({
               value={selected.thinkingLevel ?? (strategy ? "" : "@default")}
               items={[
                 ...(!strategy ? [{ id: "@default", name: "默认" }] : []),
-                ...levels.map((id) => ({ id, name: levelNames.get(id) ?? id })),
+                ...levels.map(({ value: id, label }) => ({
+                  id,
+                  name: levelNames.get(id) ?? (label.trim() && label !== id ? label : "其他档位"),
+                })),
               ]}
               onChange={(thinkingLevel) =>
                 sessionId
@@ -116,7 +125,11 @@ export function SessionOptionsEditor({
             label="执行权限"
             disabled={disabled}
             value={mode}
-            items={Object.entries(runtimeNames).map(([id, name]) => ({ id, name }))}
+            items={Object.entries(runtimeNames).map(([id, name]) => ({
+              id,
+              name,
+              icon: runtimeIcons[id as keyof typeof runtimeNames],
+            }))}
             onChange={(id) => {
               if (!Object.hasOwn(runtimeNames, id)) return;
               const runtimeMode = id as keyof typeof runtimeNames;
@@ -210,10 +223,13 @@ export function SessionOptionsEditor({
                   aria-label="分支名"
                   disabled={disabled}
                   value={create.branch ?? ""}
-                  placeholder="分支名"
+                  placeholder={create.createBranch === false ? "分支名" : "留空自动命名"}
                   onChange={(e) =>
                     change({
-                      createWorktree: { ...create, branch: e.currentTarget.value || undefined },
+                      createWorktree: {
+                        ...create,
+                        branch: e.currentTarget.value.trim() ? e.currentTarget.value : undefined,
+                      },
                     })
                   }
                 />

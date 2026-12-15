@@ -42,11 +42,12 @@ export function searchSessions(items: readonly SessionItem[], query: string) {
       a.sessionId.localeCompare(b.sessionId) ||
       sessionKey(a).localeCompare(sessionKey(b)),
   );
+  const titles = { attention: "需要关注", active: "进行中", settled: "已完成" };
   const buckets = Object.groupBy(rows, (row) =>
-    row.attention ? "需要关注" : row.settled ? "已完成" : "进行中",
+    row.attention ? "attention" : row.settled ? "settled" : "active",
   );
-  return (["需要关注", "进行中", "已完成"] as const).flatMap((title) => {
-    const members = buckets[title];
-    return members ? [{ title, rows: members }] : [];
+  return (["attention", "active", "settled"] as const).flatMap((id) => {
+    const members = buckets[id];
+    return members ? [{ id, title: titles[id], rows: members }] : [];
   });
 }
