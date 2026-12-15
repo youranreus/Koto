@@ -645,6 +645,261 @@ describe("koto-machine git diff & file-level actions integration", () => {
     }
   });
 
+  it.each(["pre-commit", "post-commit", "post-index-change", "none", "reject", "switch"])(
+    "only pushes the reviewed tree and branch through %s",
+    async (hook) => {
+      const root = mkdtempSync(join(tmpdir(), "koto-commit-"));
+      tempDirs.push(root);
+      const repo = createTempGitRepo(root);
+      const remote = join(root, "bare.git");
+      runGit(root, ["init", "--bare", "-b", "main", remote]);
+      runGit(repo, ["remote", "add", "origin", remote]);
+      runGit(repo, ["config", "user.name", "Koto"]);
+      runGit(repo, ["config", "user.email", "test@koto.local"]);
+      const { mux, close } = await startDaemonAndConnect(join(root, "home"));
+      try {
+        const sessionId = await createReviewSession(mux, repo);
+        const before = runGit(repo, ["rev-parse", "HEAD"]);
+        writeFileSync(join(repo, "README.md"), "reviewed");
+        const review = sessionDiffSummaryResultSchema.parse(
+          await mux.request("session.diff.summary", { sessionId }),
+        );
+        if (!review.workspaceVersion) throw Error("No version");
+        const hooks = join(root, "custom hooks");
+        mkdirSync(hooks);
+        runGit(repo, ["config", "core.hooksPath", hooks]);
+        writeFileSync(
+          join(hooks, "reference-transaction"),
+          `#!/bin/sh
+echo "$1" >> "${root}/transactions"
+cat >> "${root}/transactions"
+${hook === "reject" ? 'test "$1" != prepared' : "exit 0"}
+`,
+          { mode: 0o755 },
+        );
+        if (hook !== "none" && hook !== "reject") {
+          runGit(repo, ["branch", "other"]);
+
+          const script =
+            hook === "post-commit" || hook === "switch"
+              ? "git symbolic-ref HEAD refs/heads/other"
+              : hook === "post-index-change"
+                ? 'test "$(git show :README.md)" != reviewed || git symbolic-ref HEAD refs/heads/other'
+                : "echo changed > README.md && git add README.md";
+          writeFileSync(
+            join(hooks, hook === "switch" ? "pre-commit" : hook),
+            `#!/bin/sh\n${script}\n`,
+            {
+              mode: 0o755,
+            },
+          );
+        }
+        const result = mux.request(
+          "session.git.commit_push",
+          {
+            sessionId,
+            message: "review",
+            stageAll: true,
+            push: true,
+            expectedWorkspaceVersion: review.workspaceVersion,
+          },
+          { clientActionId: randomUUID() },
+        );
+        if (hook === "none") {
+          await expect(result).resolves.toMatchObject({ pushed: true });
+          expect(runGit(remote, ["show", "main:README.md"])).toBe("reviewed");
+          const transactions = readFileSync(join(root, "transactions"), "utf8");
+          expect(transactions).toContain("prepared");
+          expect(transactions).toContain("refs/heads/main");
+          expect(transactions).toContain("committed");
+          expect(runGit(repo, ["rev-parse", "@{upstream}"])).toBe(
+            runGit(repo, ["rev-parse", "main"]),
+          );
+        } else if (hook === "reject") {
+          await expect(result).rejects.toThrow();
+          expect(runGit(repo, ["rev-parse", "main"])).toBe(before);
+          expect(runGit(remote, ["branch"])).toBe("");
+        } else {
+          await expect(result).rejects.toMatchObject({
+            kotoError: { details: { staleVersion: true } },
+          });
+          expect(runGit(remote, ["branch"])).toBe("");
+          expect(runGit(repo, ["rev-parse", "other"])).toBe(before);
+          if (hook !== "post-commit") expect(runGit(repo, ["rev-parse", "main"])).toBe(before);
+        }
+      } finally {
+        await close();
+      }
+    },
+  );
+
+  it("only discards the confirmed file including staged, unstaged, new and deleted content", async () => {
+    const root = mkdtempSync(join(tmpdir(), "koto-discard-"));
+    tempDirs.push(root);
+    const repo = createTempGitRepo(root);
+    const { mux, close } = await startDaemonAndConnect(join(root, "home"));
+    try {
+      const sessionId = await createReviewSession(mux, repo);
+      const discard = async (path: string, confirmDiscard = true) => {
+        const review = sessionDiffSummaryResultSchema.parse(
+          await mux.request("session.diff.summary", { sessionId }),
+        );
+        return mux.request(
+          "session.git.file_action",
+          {
+            sessionId,
+            path,
+            action: "discard",
+            confirmDiscard,
+            expectedVersion:
+              review.files.find((file) => file.path === path)?.actionVersion ?? "missing",
+            expectedWorkspaceVersion: review.workspaceVersion ?? "missing",
+          },
+          { clientActionId: randomUUID() },
+        );
+      };
+      writeFileSync(join(repo, "README.md"), "staged");
+      writeFileSync(join(repo, "new"), "new");
+      runGit(repo, ["add", "."]);
+      writeFileSync(join(repo, "README.md"), "working");
+      runGit(repo, ["rm", "src/index.ts"]);
+      writeFileSync(join(repo, "untracked"), "untracked");
+      await expect(discard("untracked", false)).rejects.toThrow();
+      expect(readFileSync(join(repo, "untracked"), "utf8")).toBe("untracked");
+      await discard("untracked");
+      expect(runGit(repo, ["show", ":README.md"])).toBe("staged");
+      await discard("README.md");
+      expect(readFileSync(join(repo, "README.md"), "utf8")).toBe("# Koto Repo\nline 2\n");
+      expect(runGit(repo, ["show", ":new"])).toBe("new");
+      await discard("new");
+      await discard("src/index.ts");
+      expect(runGit(repo, ["status", "--porcelain"])).toBe("");
+    } finally {
+      await close();
+    }
+  });
+
+  it("unstages a partially staged file before the initial commit and can discard it", async () => {
+    const root = mkdtempSync(join(tmpdir(), "koto-unborn-"));
+    tempDirs.push(root);
+    const repo = join(root, "repo");
+    runGit(root, ["init", "-b", "main", repo]);
+    const { mux, close } = await startDaemonAndConnect(join(root, "home"));
+    try {
+      const sessionId = await createReviewSession(mux, repo);
+      const path = "new";
+      writeFileSync(join(repo, path), "staged");
+      runGit(repo, ["add", path]);
+      writeFileSync(join(repo, path), "working");
+      for (const action of ["unstage", "discard"] as const) {
+        const review = sessionDiffSummaryResultSchema.parse(
+          await mux.request("session.diff.summary", { sessionId }),
+        );
+        await mux.request(
+          "session.git.file_action",
+          {
+            sessionId,
+            path,
+            action,
+            confirmDiscard: action === "discard",
+            expectedVersion: review.files[0]?.actionVersion ?? "missing",
+            expectedWorkspaceVersion: review.workspaceVersion ?? "missing",
+          },
+          { clientActionId: randomUUID() },
+        );
+        expect(runGit(repo, ["ls-files"])).toBe("");
+        if (action === "unstage") expect(readFileSync(join(repo, path), "utf8")).toBe("working");
+      }
+      expect(existsSync(join(repo, path))).toBe(false);
+    } finally {
+      await close();
+    }
+  });
+
+  it("commits only the reviewed index on an unborn branch and preserves custom hooks", async () => {
+    const root = mkdtempSync(join(tmpdir(), "koto-unborn-"));
+    tempDirs.push(root);
+    const repo = join(root, "repo");
+    runGit(root, ["init", "-b", "main", repo]);
+    runGit(repo, ["config", "user.name", "Koto"]);
+    runGit(repo, ["config", "user.email", "test@koto.local"]);
+    runGit(repo, ["config", "core.hooksPath", ".git/hooks"]);
+    writeFileSync(join(repo, ".git/hooks/pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o644 });
+    writeFileSync(join(repo, ".git/hooks/commit-msg"), '#!/bin/sh\necho checked >> "$1"\n', {
+      mode: 0o755,
+    });
+    const { mux, close } = await startDaemonAndConnect(join(root, "home"));
+    try {
+      const sessionId = await createReviewSession(mux, repo);
+      writeFileSync(join(repo, "new"), "staged");
+      runGit(repo, ["add", "new"]);
+      writeFileSync(join(repo, "new"), "worktree");
+      const review = sessionDiffSummaryResultSchema.parse(
+        await mux.request("session.diff.summary", { sessionId }),
+      );
+      await mux.request(
+        "session.git.commit_push",
+        {
+          sessionId,
+          message: "first",
+          stageAll: false,
+          push: false,
+          expectedWorkspaceVersion: review.workspaceVersion ?? "missing",
+        },
+        { clientActionId: randomUUID() },
+      );
+      expect(runGit(repo, ["show", "HEAD:new"])).toBe("staged");
+      expect(runGit(repo, ["log", "-1", "--format=%B"])).toContain("checked");
+      expect(runGit(repo, ["config", "core.hooksPath"]).trim()).toBe(".git/hooks");
+      expect(readFileSync(join(repo, "new"), "utf8")).toBe("worktree");
+    } finally {
+      await close();
+    }
+  });
+
+  it("discards both halves of a reviewed rename without overwriting a replacement", async () => {
+    const root = mkdtempSync(join(tmpdir(), "koto-rename-"));
+    tempDirs.push(root);
+    const repo = createTempGitRepo(root);
+    const { mux, close } = await startDaemonAndConnect(join(root, "home"));
+    try {
+      const sessionId = await createReviewSession(mux, repo);
+      const path = "new.md";
+      const original = join(repo, "README.md");
+      runGit(repo, ["mv", "README.md", path]);
+      writeFileSync(join(repo, path), "unstaged");
+      const discard = async () => {
+        const summary = sessionDiffSummaryResultSchema.parse(
+          await mux.request("session.diff.summary", { sessionId }),
+        );
+        return mux.request(
+          "session.git.file_action",
+          {
+            sessionId,
+            path,
+            action: "discard",
+            confirmDiscard: true,
+            expectedVersion:
+              summary.files.find((file) => file.path === path)?.actionVersion ?? "missing",
+            expectedWorkspaceVersion: summary.workspaceVersion ?? "missing",
+          },
+          { clientActionId: randomUUID() },
+        );
+      };
+      writeFileSync(original, "replacement");
+      await expect(discard()).rejects.toThrow();
+      expect(readFileSync(original, "utf8")).toBe("replacement");
+      expect(readFileSync(join(repo, path), "utf8")).toBe("unstaged");
+      rmSync(original);
+      await discard();
+      expect(runGit(repo, ["status", "--porcelain"])).toBe("");
+      expect(readFileSync(original, "utf8")).toBe("# Koto Repo\nline 2\n");
+      expect(existsSync(join(repo, path))).toBe(false);
+    } finally {
+      await close();
+    }
+  });
+
   it("reviews a staged deletion and a replacement at the same path as one file with two versions", async () => {
     const root = mkdtempSync(join(tmpdir(), "koto-replaced-"));
     tempDirs.push(root);

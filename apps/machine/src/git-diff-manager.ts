@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, existsSync, realpathSync, rmSync } from "node:fs";
-import { lstat, readlink } from "node:fs/promises";
+import { copyFile, lstat, mkdtemp, readlink, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
@@ -31,6 +32,7 @@ import {
   sessionGitFileActionResultSchema,
 } from "@koto/protocol";
 import { createKotoError, KotoTransportError } from "@koto/transport";
+import { withCommitGuard } from "./git-commit-guard.ts";
 import { PatchSpool } from "./patch-spool.ts";
 import { resolveTargetDirectory, workspaceGitEnv } from "./project-reader.ts";
 import type { MachineStore } from "./store.ts";
@@ -341,7 +343,11 @@ export class GitDiffManager {
   private async runGit(
     cwd: string,
     args: readonly string[],
-    options?: { readonly allowExitCodes?: readonly number[] },
+    options?: {
+      readonly allowExitCodes?: readonly number[];
+      readonly indexFile?: string;
+      readonly guardEnv?: NodeJS.ProcessEnv;
+    },
   ): Promise<GitExecResult> {
     try {
       const { stdout, stderr } = await execFileAsync("git", [...args], {
@@ -350,6 +356,8 @@ export class GitDiffManager {
           ...workspaceGitEnv(cwd, this.getEnv()),
           GIT_TERMINAL_PROMPT: "0",
           GIT_LITERAL_PATHSPECS: "1",
+          ...options?.guardEnv,
+          ...(options?.indexFile ? { GIT_INDEX_FILE: options.indexFile } : {}),
         },
         timeout: this.gitTimeoutMs,
         maxBuffer: Math.max(this.maxPatchBytes * 4, 8 * 1024 * 1024),
@@ -1304,13 +1312,8 @@ export class GitDiffManager {
       case "unstage": {
         if (params.expectedVersion) await verify();
         this.resolveSessionWorkingDirectory(params.sessionId);
-        if (repo.hasHead) {
-          await this.runGit(repo.repoRoot, ["reset", "-q", "HEAD", "--", filePath]);
-        } else {
-          await this.runGit(repo.repoRoot, ["rm", "--cached", "-q", "--", filePath], {
-            allowExitCodes: [0, 128],
-          });
-        }
+        // The implicit HEAD resets to the empty tree on an unborn branch.
+        await this.runGit(repo.repoRoot, ["reset", "-q", "--", filePath]);
         break;
       }
 
@@ -1324,7 +1327,28 @@ export class GitDiffManager {
         this.resolveSessionWorkingDirectory(params.sessionId);
         // HEAD can still contain a path deleted in the index, including when
         // an untracked replacement now occupies that same path.
-        if (entry.head && !entry.head.startsWith("000000:") && !entry.previousPath) {
+        if (entry.previousPath) {
+          // Restore the original and remove the destination in one Git operation.
+          // A replacement (even an ignored file or broken symlink) is a separate change.
+          const original = entry.previousPath;
+          const occupied = await lstat(resolve(repo.repoRoot, original)).catch(
+            (error: NodeJS.ErrnoException) => {
+              if (error.code !== "ENOENT") throw error;
+            },
+          );
+          if (occupied || (await this.runGit(repo.repoRoot, ["ls-files", "--", original])).stdout)
+            throw staleDiff();
+          this.resolveSessionWorkingDirectory(params.sessionId);
+          await this.runGit(repo.repoRoot, [
+            "restore",
+            "--source=HEAD",
+            "--staged",
+            "--worktree",
+            "--",
+            original,
+            filePath,
+          ]);
+        } else if (entry.head && !entry.head.startsWith("000000:")) {
           await this.runGit(repo.repoRoot, ["checkout", "HEAD", "--", filePath]);
         } else if (entry.untracked) {
           rmSync(resolve(repo.repoRoot, filePath), { force: true });
@@ -1383,6 +1407,36 @@ export class GitDiffManager {
     );
     this.onSessionEvent(sessionId, eventFrame);
     return eventFrame;
+  }
+
+  // Compute the exact tree on a private index, including Git clean filters,
+  // before mutating the real index. Recheck the review after this dry run.
+  private async reviewedTree(root: string, stageAll: boolean) {
+    const dir = await mkdtemp(resolve(tmpdir(), "koto-review-"));
+    try {
+      const indexFile = resolve(dir, "index");
+      const index = (await this.runGit(root, ["rev-parse", "--git-path", "index"])).stdout.replace(
+        /\n$/,
+        "",
+      );
+      const source = resolve(root, index);
+      if (existsSync(source)) await copyFile(source, indexFile);
+      // User hooks belong to the real operation only.
+      const dryRun = ["-c", "core.hooksPath=/dev/null"];
+      if (stageAll) await this.runGit(root, [...dryRun, "add", "-A"], { indexFile });
+      return (await this.runGit(root, [...dryRun, "write-tree"], { indexFile })).stdout.trim();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  private async verifyCommitTarget(root: string, branch: string, head: string | undefined) {
+    const ref = await this.runGit(root, ["symbolic-ref", "HEAD"], { allowExitCodes: [128, 1] });
+    const sha = await this.runGit(root, ["rev-parse", "--verify", "HEAD"], {
+      allowExitCodes: [128, 1],
+    });
+    if (ref.stdout.trim() !== `refs/heads/${branch}` || (sha.stdout.trim() || undefined) !== head)
+      throw staleDiff();
   }
 
   async commitAndPush(
@@ -1454,11 +1508,14 @@ export class GitDiffManager {
       );
     }
 
+    const stageAll = params.stageAll ?? true;
+    let reviewedTree: string | undefined;
     if (params.expectedWorkspaceVersion) {
-      if (params.branch || params.remote) throw staleDiff();
+      if (params.branch || params.remote || currentBranch !== repo.branch) throw staleDiff();
+      await this.verifyReview(params.sessionId, params.expectedWorkspaceVersion, true);
+      reviewedTree = await this.reviewedTree(repo.repoRoot, stageAll);
       await this.verifyReview(params.sessionId, params.expectedWorkspaceVersion, true);
     }
-    const stageAll = params.stageAll ?? true;
     if (stageAll) {
       this.resolveSessionWorkingDirectory(params.sessionId);
       await this.runGit(repo.repoRoot, ["add", "-A"]);
@@ -1484,10 +1541,36 @@ export class GitDiffManager {
       );
     }
 
-    this.resolveSessionWorkingDirectory(params.sessionId);
-    const commitRes = await this.runGit(repo.repoRoot, ["commit", "-m", message], {
-      allowExitCodes: [0, 1, 128],
-    });
+    if (reviewedTree) {
+      const index = await this.runGit(repo.repoRoot, ["write-tree"]);
+      if (index.stdout.trim() !== reviewedTree) throw staleDiff();
+      await this.verifyCommitTarget(repo.repoRoot, currentBranch, repo.head);
+    }
+    const commit = async (hooksPath?: string, guardEnv?: NodeJS.ProcessEnv) => {
+      this.resolveSessionWorkingDirectory(params.sessionId);
+      return this.runGit(
+        repo.repoRoot,
+        [...(hooksPath ? ["-c", `core.hooksPath=${hooksPath}`] : []), "commit", "-m", message],
+        { allowExitCodes: [0, 1, 128], ...(guardEnv ? { guardEnv } : {}) },
+      );
+    };
+    const guarded = reviewedTree
+      ? await withCommitGuard(
+          resolve(
+            repo.repoRoot,
+            (await this.runGit(repo.repoRoot, ["rev-parse", "--git-path", "hooks"])).stdout.replace(
+              /\n$/,
+              "",
+            ),
+          ),
+          currentBranch,
+          reviewedTree,
+          repo.head,
+          commit,
+        )
+      : undefined;
+    if (guarded?.stale) throw staleDiff();
+    const commitRes = guarded ? guarded.result : await commit();
     if (commitRes.exitCode !== 0) {
       throw new KotoTransportError(
         createKotoError(
@@ -1504,6 +1587,22 @@ export class GitDiffManager {
 
     const shaRes = await this.runGit(repo.repoRoot, ["rev-parse", "HEAD"]);
     const commitSha = shaRes.stdout.trim();
+
+    if (reviewedTree) {
+      if (guarded?.sha !== commitSha) throw staleDiff();
+      // Hooks may have changed the tree or moved HEAD inside git commit.
+      const committed = await this.runGit(repo.repoRoot, [
+        "--no-replace-objects",
+        "show",
+        "--no-show-signature",
+        "-s",
+        "--format=%T %P",
+        commitSha,
+      ]);
+      if (committed.stdout.trim() !== [reviewedTree, repo.head].filter(Boolean).join(" "))
+        throw staleDiff();
+      await this.verifyCommitTarget(repo.repoRoot, currentBranch, commitSha);
+    }
 
     const shouldPush = params.push ?? true;
     let pushed = false;
@@ -1560,8 +1659,10 @@ export class GitDiffManager {
         ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
         { allowExitCodes: [0, 128] },
       );
-      const pushArgs =
-        upstreamCheck.exitCode === 0
+      if (reviewedTree) await this.verifyCommitTarget(repo.repoRoot, currentBranch, commitSha);
+      const pushArgs = reviewedTree
+        ? ["push", "--no-follow-tags", "--", remoteName, `${commitSha}:refs/heads/${targetBranch}`]
+        : upstreamCheck.exitCode === 0
           ? ["push", remoteName, targetBranch]
           : ["push", "-u", remoteName, targetBranch];
 
@@ -1594,6 +1695,20 @@ export class GitDiffManager {
         );
       }
 
+      // A raw SHA refspec cannot set upstream with -u. Track the explicit
+      // destination after success, without changing whichever branch is current.
+      if (reviewedTree && upstreamCheck.exitCode !== 0) {
+        await this.runGit(
+          repo.repoRoot,
+          [
+            "branch",
+            `--set-upstream-to=refs/remotes/${remoteName}/${targetBranch}`,
+            "--",
+            currentBranch,
+          ],
+          { allowExitCodes: [1, 128] },
+        );
+      }
       pushed = true;
       upstream = `${remoteName}/${targetBranch}`;
       const combinedOut = [pushRes.stdout.trim(), pushRes.stderr.trim()]
