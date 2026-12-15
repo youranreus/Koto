@@ -28,10 +28,22 @@ function validFileTabs(state: WorkspaceLayout) {
             Number.isSafeInteger(location.line) &&
             location.line > 0 &&
             Object.keys(location).every((key) =>
-              ["path", "line", "lineByteOffset", "revision", "visit", "previewTop"].includes(key),
+              [
+                "path",
+                "line",
+                "lineByteOffset",
+                "revision",
+                "visit",
+                "previewTop",
+                "previewOffset",
+              ].includes(key),
             ) &&
             (!("visit" in location) ||
               (Number.isSafeInteger(location.visit) && location.visit >= 0)) &&
+            (!("previewOffset" in location) ||
+              ("previewTop" in location &&
+                Number.isSafeInteger(location.previewOffset) &&
+                location.previewOffset >= 0)) &&
             (!("previewTop" in location) ||
               (Number.isSafeInteger(location.previewTop) && location.previewTop >= 0)) &&
             (!("lineByteOffset" in location) ||

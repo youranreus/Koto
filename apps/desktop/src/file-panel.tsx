@@ -14,7 +14,13 @@ import { FileReaderPane } from "./file-reader.tsx";
 import type { FileTab } from "./layout.ts";
 import type { SystemIntent } from "./system-types.ts";
 
-export type BrowserState = { query: string; mode: "name" | "text"; expanded: string[] };
+export type BrowserState = {
+  query: string;
+  mode: "name" | "text";
+  expanded: string[];
+  focus?: string | undefined;
+  visit?: number;
+};
 export const newBrowser: BrowserState = { query: "", mode: "name", expanded: [] };
 export interface FilePanelProps {
   target: FileTarget;
@@ -29,8 +35,12 @@ export interface FilePanelProps {
   report: (message: string) => void;
   closeAll: () => void;
 }
-type Request = (action: FileAction) => Promise<FileResult>;
+type Request = (action: FileAction, signal?: AbortSignal) => Promise<FileResult>;
 const failure = "无法读取，请检查设备连接和工作目录。";
+
+function reveal(element: HTMLElement | null) {
+  element?.scrollIntoView({ block: "nearest" });
+}
 
 function Directory({
   path,
@@ -53,11 +63,31 @@ function Directory({
     };
   }, [path]);
   if (!result) return <small>正在读取目录…</small>;
+  const focus = props.browser.focus;
+  const onRoute = focus && (path === "." || focus === path || focus.startsWith(`${path}/`));
   if (result.kind !== "list")
-    return <span role="alert">{result.kind === "error" ? result.message : failure}</span>;
-  if (!result.entries.length) return <small>空目录</small>;
+    return (
+      <span ref={onRoute ? reveal : undefined} role="alert">
+        {result.kind === "error" ? result.message : failure}
+      </span>
+    );
+  const next =
+    path === "."
+      ? focus?.split("/")[0]
+      : focus?.startsWith(`${path}/`)
+        ? focus.slice(path.length + 1).split("/")[0]
+        : undefined;
+  const missing = next && !result.entries.some((entry) => entry.directory && entry.name === next);
+  if (!result.entries.length && !missing) return <small>空目录</small>;
   return (
     <ul>
+      {missing && (
+        <li>
+          <span ref={reveal} role="alert">
+            目录不存在或已移除。
+          </span>
+        </li>
+      )}
       {result.entries.map((entry) => {
         const child = path === "." ? entry.name : `${path}/${entry.name}`;
         const expanded = entry.directory && props.browser.expanded.includes(child);
@@ -99,18 +129,21 @@ function FileRow({
   const { browser } = props;
   const expanded = browser.expanded.includes(path);
   return (
-    <div className={styles.row}>
+    <div className={styles.row} ref={directory && browser.focus === path ? reveal : undefined}>
       <Button
         variant="quiet"
         size="sm"
         className={styles.label}
         title={path}
         aria-label={`打开 ${path}`}
-        {...(directory ? { "aria-expanded": expanded } : {})}
+        {...(directory
+          ? { "aria-expanded": expanded, "aria-current": browser.focus === path }
+          : {})}
         onClick={(event) => {
           if (directory)
             props.setBrowser({
               ...browser,
+              focus: undefined,
               expanded: expanded
                 ? browser.expanded.filter((i) => i !== path)
                 : [...browser.expanded, path],
@@ -168,7 +201,9 @@ function Explorer({ props, request }: { props: FilePanelProps; request: Request 
           placeholder={mode === "name" ? "文件名或路径" : "搜索内容（区分大小写）"}
           value={query}
           maxLength={512}
-          onChange={(e) => props.setBrowser({ ...props.browser, query: e.target.value })}
+          onChange={(e) =>
+            props.setBrowser({ ...props.browser, focus: undefined, query: e.target.value })
+          }
         />
         <Button
           size="sm"
@@ -193,7 +228,12 @@ function Explorer({ props, request }: { props: FilePanelProps; request: Request 
       </div>
       <div className={styles.tree}>
         {!query.trim() ? (
-          <Directory path="." props={props} request={request} key={refresh} />
+          <Directory
+            path="."
+            props={props}
+            request={request}
+            key={JSON.stringify([refresh, props.browser.visit])}
+          />
         ) : !result ? (
           <p role="status">正在搜索…</p>
         ) : result.kind !== "search" ? (
@@ -264,21 +304,27 @@ function DocumentView({
   const load = useEffectEvent(request);
   const original = useState(location.revision)[0];
   useEffect(() => {
-    let valid = true;
-    load({ kind: "read", path, ...(!retry && original ? { revision: original } : {}) }).then(
-      (result) => {
-        if (!valid) return;
-        if (result.kind !== "read" || result.document.path !== path)
-          set(result.kind === "error" ? result.message : failure);
-        else if (result.document.kind === "utf8") set(failure);
-        else {
-          set(result.document);
-          loaded(result.document.revision);
-        }
+    const controller = new AbortController();
+    load(
+      {
+        kind: "read",
+        readId: crypto.randomUUID(),
+        path,
+        ...(!retry && original ? { revision: original } : {}),
       },
-    );
+      controller.signal,
+    ).then((result) => {
+      if (controller.signal.aborted) return;
+      if (result.kind !== "read" || result.document.path !== path)
+        set(result.kind === "error" ? result.message : failure);
+      else if (result.document.kind === "utf8") set(failure);
+      else {
+        set(result.document);
+        loaded(result.document.revision);
+      }
+    });
     return () => {
-      valid = false;
+      controller.abort();
       unloading();
     };
   }, [original, path, retry]);
@@ -304,11 +350,17 @@ function DocumentView({
       line={location.line}
       lineByteOffset={location.lineByteOffset}
       previewTop={location.previewTop}
-      onPreview={(top) => {
+      previewOffset={location.previewOffset}
+      onPreview={(top, offset) => {
         const next = { ...location };
         if (top === undefined) delete next.previewTop;
         else next.previewTop = Math.max(0, top);
-        if (next.previewTop !== location.previewTop)
+        if (offset === undefined) delete next.previewOffset;
+        else next.previewOffset = offset;
+        if (
+          next.previewTop !== location.previewTop ||
+          next.previewOffset !== location.previewOffset
+        )
           savePosition(next, top !== undefined && location.previewTop !== undefined);
       }}
       onLine={(line) => {
@@ -331,18 +383,42 @@ function DocumentView({
 export function FilePanel(props: FilePanelProps) {
   const { tab, target, bridge } = props;
   const location = tab?.history[tab.index];
-  const key = JSON.stringify([target.scope, tab?.id, tab?.index, location?.path, location?.visit]);
+  const key = JSON.stringify([
+    target.scope,
+    target.targetKey,
+    target.sessionId,
+    tab?.id,
+    tab?.index,
+    location?.path,
+    location?.visit,
+  ]);
   const [loaded, setLoaded] = useState<string>();
   const [browse, setBrowse] = useState(false);
   const readable = loaded === key && !browse;
-  const request: Request = async (action) => {
+  const request: Request = async (action, signal) => {
     try {
       if (bridge.files) {
+        if (action.kind === "read") {
+          signal?.addEventListener(
+            "abort",
+            () => {
+              void bridge
+                .files?.({ ...target, kind: "cancelRead", readId: action.readId })
+                .catch(() => {});
+            },
+            { once: true },
+          );
+        }
         const result = await bridge.files({ ...target, ...action });
+        signal?.throwIfAborted();
         if (result.kind === "read" && result.document.kind === "utf8") {
           const handle = result.document;
-          const response = await fetch(handle.url, { redirect: "error", credentials: "omit" });
-          return { kind: "read", document: await decodeSource(handle, response) };
+          const response = await fetch(handle.url, {
+            redirect: "error",
+            credentials: "omit",
+            ...(signal && { signal }),
+          });
+          return { kind: "read", document: await decodeSource(handle, response, signal) };
         }
         return result;
       }

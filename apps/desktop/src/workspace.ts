@@ -155,9 +155,7 @@ export class DesktopWorkspace {
   }
   close() {
     this.closed = true;
-    this.displayedFile = undefined;
-    this.readController?.abort();
-    this.previews.clear();
+    this.stopReading();
     this.searchController?.abort();
     this.assistant?.close();
     this.assistant = undefined;
@@ -168,7 +166,7 @@ export class DesktopWorkspace {
     this.dual?.disconnect();
   }
   private bind(id?: string) {
-    this.displayedFile = undefined;
+    this.stopReading();
     const client = id ? this.dual.select(id) : this.local;
     this.active?.close();
     this.assistant?.invalidate();
@@ -429,7 +427,15 @@ export class DesktopWorkspace {
   }
   readonly previews = new PreviewStore();
   private searchController?: AbortController;
-  private readController?: AbortController;
+  private reading:
+    | { request: Extract<FileRequest, { kind: "read" }>; controller: AbortController }
+    | undefined;
+  private stopReading() {
+    this.reading?.controller.abort();
+    this.reading = undefined;
+    this.displayedFile = undefined;
+    this.previews.clear();
+  }
   private displayedFile: { scope: string; path: string; revision: string } | undefined;
   async authorizeFile(input: FileIntent) {
     const displayed = this.displayedFile;
@@ -453,6 +459,18 @@ export class DesktopWorkspace {
       throw new StatusDenied();
   }
   async files(input: FileRequest): Promise<FileResult> {
+    if (input.kind === "cancelRead") {
+      const active = this.reading?.request;
+      if (
+        active &&
+        active.readId === input.readId &&
+        active.scope === input.scope &&
+        active.targetKey === input.targetKey &&
+        active.sessionId === input.sessionId
+      )
+        this.stopReading();
+      return { kind: "cancelled" };
+    }
     const active = this.active;
     const current = () => {
       if (this.closed || this.key !== input.targetKey || this.active !== active) return false;
@@ -464,7 +482,7 @@ export class DesktopWorkspace {
       );
     };
     if (!current()) throw new StatusDenied();
-    if (input.kind === "read") this.displayedFile = undefined;
+    if (input.kind === "read") this.stopReading();
     try {
       const client = active.workspaceFiles(input.sessionId);
       if (input.kind === "list") {
@@ -480,9 +498,8 @@ export class DesktopWorkspace {
         if (!current() || job.signal.aborted || result.cancelled) throw new StatusDenied();
         return { kind: "search", matches: result.matches, truncated: result.truncated };
       }
-      this.readController?.abort();
       const job = new AbortController();
-      this.readController = job;
+      this.reading = { request: input, controller: job };
       const doc = await this.previews.read(
         client,
         input.path,

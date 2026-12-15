@@ -9,7 +9,8 @@ export interface FileTarget {
 export type FileAction =
   | { kind: "list"; path: string }
   | { kind: "search"; query: string; mode: "name" | "text" }
-  | { kind: "read"; path: string; revision?: string };
+  | { kind: "cancelRead"; readId: string }
+  | { kind: "read"; readId: string; path: string; revision?: string };
 export type FileRequest = FileTarget & FileAction;
 export type FileDocument = { path: string; revision: string; byteLength: number } & (
   | { kind: "text"; text: string }
@@ -25,16 +26,19 @@ export type SourceHandle = {
 export async function decodeSource(
   handle: SourceHandle,
   response: Response,
+  signal?: AbortSignal,
 ): Promise<FileDocument> {
   if (!response.ok || response.headers.get("Content-Type") !== "text/plain; charset=utf-8")
     throw Error();
   const bytes = await response.arrayBuffer();
+  signal?.throwIfAborted();
   if (bytes.byteLength !== handle.byteLength) throw Error();
   const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   const { path, revision, byteLength } = handle;
   return { kind: "text", text, path, revision, byteLength };
 }
 export type FileResult =
+  | { kind: "cancelled" }
   | { kind: "list"; entries: Awaited<ReturnType<WorkspaceFiles["list"]>>["entries"] }
   | {
       kind: "search";
@@ -83,10 +87,14 @@ export function parseFileRequest(args: unknown[]): FileRequest {
         )
           return request;
         break;
+      case "cancelRead":
+        if (count === 5 && text(request.readId, 64)) return request;
+        break;
       case "read":
         if (
+          text(request.readId, 64) &&
           workspacePath(request.path) &&
-          ("revision" in request ? count === 6 && text(request.revision, 512) : count === 5)
+          ("revision" in request ? count === 7 && text(request.revision, 512) : count === 6)
         )
           return request;
     }
@@ -101,6 +109,7 @@ export interface FileLocation {
   lineByteOffset?: number;
   visit?: number;
   previewTop?: number;
+  previewOffset?: number;
 }
 export function fileLocation(href: string, cwd: string): FileLocation | undefined {
   if (!text(href, 12288) || href.includes("?") || href.startsWith("//")) return;

@@ -4,7 +4,7 @@ import { Button, Input } from "@koto/design";
 import { useLayoutEffect, useRef, useState } from "react";
 import { BinaryReader } from "./binary-reader.tsx";
 import styles from "./file-reader.module.css";
-import { MarkdownWindow } from "./markdown-window.tsx";
+import { MarkdownWindow, markdownPosition } from "./markdown-window.tsx";
 import { createSourceView } from "./source-view.ts";
 import { StaticVector } from "./static-vector.tsx";
 export type FileReaderProps = {
@@ -14,7 +14,8 @@ export type FileReaderProps = {
   );
   line: number;
   previewTop?: number | undefined;
-  onPreview?: (top: number | undefined) => void;
+  previewOffset?: number | undefined;
+  onPreview?: (top: number | undefined, offset?: number) => void;
   lineByteOffset?: number | undefined;
   onLine: (line: number) => void;
   onQuote: (first: number, last: number, text: string) => void;
@@ -45,6 +46,7 @@ function Source({
   line,
   lineByteOffset,
   previewTop,
+  previewOffset,
   onPreview,
   onLine,
   onQuote,
@@ -187,12 +189,15 @@ function Source({
       {preview && (
         <article
           className={styles.preview}
-          onScroll={(e) => onPreview?.(Math.round(e.currentTarget.scrollTop))}
+          onScroll={(e) => {
+            const pos = markdownPosition(e.currentTarget);
+            onPreview?.(pos.top, pos.offset);
+          }}
         >
           {vector ? (
             <StaticVector text={text} />
           ) : (
-            <MarkdownWindow text={text} top={previewTop ?? 0} />
+            <MarkdownWindow text={text} top={previewTop ?? 0} offset={previewOffset} />
           )}
         </article>
       )}

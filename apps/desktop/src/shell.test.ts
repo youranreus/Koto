@@ -249,6 +249,7 @@ it("opens files via the enabled shortcut and restores a pinned file without savi
   await click("打开 note.md");
   expect(files).toHaveBeenCalledWith({
     kind: "read",
+    readId: expect.any(String),
     targetKey: "machine",
     sessionId: "s",
     scope: "a".repeat(64),
@@ -260,7 +261,16 @@ it("opens files via the enabled shortcut and restores a pinned file without savi
     kind: "layout",
     layout: { files: [{ history: [{ path: "note.md", line: 1, revision: "first" }] }] },
   });
+  const read = files.mock.calls.at(-1)?.[0];
   await click("关闭全部文件");
+  if (read?.kind !== "read") throw Error("expected an active read");
+  expect(files).toHaveBeenCalledWith({
+    targetKey: read.targetKey,
+    scope: read.scope,
+    sessionId: read.sessionId,
+    kind: "cancelRead",
+    readId: read.readId,
+  });
   expect(calls.at(-1)).toMatchObject({ kind: "layout", layout: { pinned: [] } });
 });
 

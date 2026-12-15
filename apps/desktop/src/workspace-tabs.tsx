@@ -94,6 +94,8 @@ export function WorkspaceTabs({
         setBrowser({
           ...browser,
           query: "",
+          focus: parts.join("/"),
+          visit: (browser.visit ?? 0) + 1,
           expanded: [...new Set([...browser.expanded, ...ancestors])],
         });
       }

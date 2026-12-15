@@ -175,3 +175,30 @@ test("book remembers the preview scroll position after remount", async ({ page }
   await expect(page.getByText("源码", { exact: true })).toBeVisible();
   await expect.poll(() => article.evaluate((el) => el.scrollTop)).toBeGreaterThan(1000);
 });
+
+test("dense Markdown restores the paragraph at the bottom despite collapsed estimates", async ({
+  page,
+}) => {
+  await page.getByText("预览").click();
+  const article = page.locator("article");
+  await expect(article.getByRole("heading", { name: "标题 0", exact: true })).toBeInViewport();
+  const last = article.getByRole("heading", { name: "标题 649", exact: true });
+  await expect
+    .poll(async () => {
+      await article.evaluate((el) => (el.scrollTop = el.scrollHeight));
+      return last.evaluateAll(([el]) => {
+        const box = el?.closest("article");
+        return (
+          !!el && !!box && el.getBoundingClientRect().bottom <= box.getBoundingClientRect().bottom
+        );
+      });
+    })
+    .toBe(true);
+  await expect(last).toBeInViewport();
+  const y = await last.evaluate((el) => el.getBoundingClientRect().top);
+  await page.getByText("重建").click();
+  await expect(last).toBeInViewport();
+  await expect
+    .poll(async () => Math.abs((await last.evaluate((el) => el.getBoundingClientRect().top)) - y))
+    .toBeLessThan(2);
+});

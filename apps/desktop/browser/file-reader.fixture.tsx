@@ -5,6 +5,7 @@ import { FileReaderPane, type FileReaderProps } from "../src/file-reader.tsx";
 
 function ReaderFixture() {
   const [line, setLine] = useState(location.hash === "#pdf" ? 1 : 390);
+  const [section, setSection] = useState<number>();
   const [offset, setOffset] = useState<number>();
   const [generation, bump] = useState(0);
   const [quote, setQuote] = useState("");
@@ -30,6 +31,19 @@ function ReaderFixture() {
           : "") +
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" onload="alert(1)"><script>alert(1)</script><image href="https://example.invalid/img"/><foreignObject/><path fill="red" d="M 0 0 L 10 0 L 10 10 Z" stroke="url(https://example.invalid/paint)" /></svg>';
       return { kind: "text", path: "vector.svg", revision: "5", byteLength: text.length, text };
+    }
+    if (sample === "dense") {
+      const text = Array.from(
+        { length: 650 },
+        (_, i) => `## 标题 ${i}\n\n${"小段落 ".repeat(20)}\n\n`,
+      ).join("");
+      return {
+        kind: "text",
+        text,
+        path: "dense.md",
+        byteLength: new TextEncoder().encode(text).length,
+        revision: "dense",
+      };
     }
     if (sample === "book") {
       const text = `# 首节\n\n${Array.from({ length: 1200 }, (_, i) => `## 小节 ${i}\n\n${"内容 ".repeat(620)}\n\n`).join("")}# 末节`;
@@ -59,7 +73,11 @@ function ReaderFixture() {
         <FileReaderPane
           key={generation}
           previewTop={offset}
-          onPreview={setOffset}
+          previewOffset={section}
+          onPreview={(top, id) => {
+            setOffset(top);
+            setSection(id);
+          }}
           document={doc}
           line={line}
           onLine={setLine}

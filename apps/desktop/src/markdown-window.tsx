@@ -17,9 +17,38 @@ function sections(text: string) {
   return chunks;
 }
 
-const Section = memo(function Section({ text }: { text: string }) {
+// Store a source offset and an intra-section displacement: virtual placeholder
+// heights are estimates and cannot be used as absolute coordinates on reopen.
+export function markdownPosition(host: HTMLElement) {
+  const top = host.getBoundingClientRect().top;
+  let low = 1,
+    high = host.children.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    const box = host.children.item(middle);
+    if (box && box.getBoundingClientRect().top <= top) low = middle + 1;
+    else high = middle;
+  }
+  const section = host.children.item(low - 1);
+  if (!section?.hasAttribute("data-section")) return { top: Math.round(host.scrollTop) };
+  return {
+    offset: Number(section.getAttribute("data-section")),
+    top: Math.round(top - section.getBoundingClientRect().top),
+  };
+}
+const Section = memo(function Section({
+  text,
+  offset,
+  restore,
+}: {
+  text: string;
+  offset: number;
+  restore: boolean;
+}) {
   const box = useRef<HTMLDivElement>(null);
-  const [height, setHeight] = useState<number | undefined>(Math.ceil(text.length / 80) * 20);
+  const [height, setHeight] = useState<number | undefined>(
+    restore ? undefined : Math.ceil(text.length / 80) * 20,
+  );
   useEffect(() => {
     const element = box.current;
     if (!element) return;
@@ -35,14 +64,22 @@ const Section = memo(function Section({ text }: { text: string }) {
     return () => observer.disconnect();
   }, []);
   return (
-    <div ref={box} style={{ height, display: "flow-root" }}>
+    <div data-section={offset} ref={box} style={{ height, display: "flow-root" }}>
       {height === undefined && <Markdown text={text} />}
     </div>
   );
 });
 
-export function MarkdownWindow({ text, top }: { text: string; top: number }) {
-  const initial = useRef(top);
+export function MarkdownWindow({
+  text,
+  top,
+  offset,
+}: {
+  text: string;
+  top: number;
+  offset?: number | undefined;
+}) {
+  const initial = useRef({ top, offset });
   const origin = useRef<HTMLSpanElement>(null);
   const [chunks, setChunks] = useState<ReturnType<typeof sections>>();
   const [failed, setFailed] = useState(false);
@@ -60,7 +97,14 @@ export function MarkdownWindow({ text, top }: { text: string; top: number }) {
   useLayoutEffect(() => {
     if (text.length > chunkLength && !chunks) return;
     const host = origin.current?.parentElement;
-    if (host && initial.current) host.scrollTop = initial.current;
+    if (!host) return;
+    const { top, offset } = initial.current;
+    const item = offset !== undefined ? host.querySelector(`[data-section="${offset}"]`) : null;
+    host.scrollTop =
+      top +
+      (item
+        ? item.getBoundingClientRect().top - host.getBoundingClientRect().top + host.scrollTop
+        : 0);
   }, [chunks, text.length]);
   if (text.length <= chunkLength)
     return (
@@ -75,7 +119,12 @@ export function MarkdownWindow({ text, top }: { text: string; top: number }) {
     <>
       <span hidden ref={origin} />
       {chunks.map((chunk) => (
-        <Section key={chunk.offset} text={chunk.text} />
+        <Section
+          key={chunk.offset}
+          text={chunk.text}
+          offset={chunk.offset}
+          restore={initial.current.offset === chunk.offset}
+        />
       ))}
     </>
   );

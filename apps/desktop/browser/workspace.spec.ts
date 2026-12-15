@@ -702,6 +702,7 @@ test("routes files through the session, keeps independent tab history and restor
               request.targetKey !== "desktop"
             )
               throw Error();
+            if (request.kind === "cancelRead") return { kind: "cancelled" };
             if (request.kind === "list")
               return {
                 kind: "list",
@@ -862,4 +863,82 @@ test("repeated same-path links after 64 visits move to the new line and denied f
   await expect(button("重新打开")).toBeVisible();
   await expect(button("Finder")).toBeDisabled();
   await expect(button("用 VS Code 打开")).toBeDisabled();
+});
+
+test("directory links select a distant row and report deletion on revisit", async ({ page }) => {
+  await serveWorkspace(page);
+  await page.addInitScript(
+    (initial) => {
+      let removed = false;
+      Object.assign(window, {
+        koto: {
+          listen: () => () => {},
+          system: async () => ({}),
+          local: async () => ({ ...initial, revision: ++initial.revision }),
+          files: async ({ path }: { path: string }) => {
+            const entries = Array.from({ length: 90 }, (_, n) => ({
+              name: String(n),
+              directory: false,
+            }));
+            if (!removed) entries.push({ name: "target", directory: true });
+            removed = true;
+            return { kind: "list", entries: path === "." ? entries : [] };
+          },
+        },
+      });
+    },
+    { ...view, rows: [{ kind: "assistant", text: "[跳转](target/)", id: "folder" }] },
+  );
+  await page.goto("https://desktop.invalid/index.html");
+  const link = page.getByRole("button", { name: "跳转", exact: true });
+  await link.click();
+  const row = page.getByRole("button", { name: "打开 target", exact: true });
+  await expect(row).toBeInViewport();
+  await expect(row).toHaveAttribute("aria-current", "true");
+  await link.click();
+  await expect(page.getByText("目录不存在或已移除。")).toBeInViewport();
+  await expect(row).toHaveCount(0);
+});
+test("leaving a pending read cancels its ID and discards late handles", async ({ page }) => {
+  await serveWorkspace(page);
+  await page.addInitScript(
+    (initial) => {
+      const calls: unknown[] = [];
+      Object.assign(window, {
+        calls,
+        koto: {
+          listen: () => () => {},
+          system: async () => ({}),
+          local: async () => ({ ...initial, revision: ++initial.revision }),
+          files: async (request: { kind: string }) => {
+            calls.push(request);
+            if (request.kind === "read") {
+              await new Promise<void>((resolve) => Object.assign(window, { releaseRead: resolve }));
+              return { kind: "read", document: { kind: "utf8", url: "stale", path: "long.ts" } };
+            }
+            return { kind: "list", entries: [] };
+          },
+        },
+      });
+    },
+    { ...view, rows: [{ kind: "assistant", text: "[阅读](long.ts)", id: "long" }] },
+  );
+  await page.goto("https://desktop.invalid/index.html");
+  await page.getByRole("button", { name: "阅读", exact: true }).click();
+  await expect(page.getByText("正在打开文件…")).toBeVisible();
+  await page.getByRole("button", { name: "浏览文件", exact: true }).click();
+  await expect(page.getByText("空目录")).toBeVisible();
+  const calls = await page.evaluate(async () => {
+    window.fetch = async () => {
+      Reflect.get(window, "calls").push("fetch");
+      throw Error();
+    };
+    Reflect.get(window, "releaseRead")();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return Reflect.get(window, "calls");
+  });
+  const id = calls[0].readId;
+  expect(id).toBeTruthy();
+  expect(calls).toContainEqual(expect.objectContaining({ kind: "cancelRead", readId: id }));
+  expect(calls).not.toContain("fetch");
 });

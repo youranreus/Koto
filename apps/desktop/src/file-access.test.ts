@@ -21,10 +21,16 @@ it("only opens document links inside the active checkout and refuses forged requ
     "test\\x",
   ])
     expect(fileLocation(path, "/work/a")).toBeUndefined();
-  const request = { ...target, kind: "read", path: "src/ok.ts" };
+  const readId = crypto.randomUUID();
+  const cancel = { ...target, kind: "cancelRead", readId };
+  expect(parseFileRequest([cancel])).toEqual(cancel);
+  expect(() => parseFileRequest([{ ...cancel, path: "any" }])).toThrow();
+  const request = { ...target, kind: "read", path: "src/ok.ts", readId };
   expect(parseFileRequest([request])).toEqual(request);
   for (const change of [
     { kind: "write" },
+    { readId: undefined },
+    { readId: "" },
     { path: "/tmp/x" },
     { path: "foo/../bar" },
     { cwd: "/etc" },

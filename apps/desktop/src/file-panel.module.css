@@ -41,6 +41,7 @@
 .tree > ul {
   padding: 0;
 }
+.row:has([aria-current="true"]),
 .row:hover {
   background: var(--koto-bg-pane);
 }

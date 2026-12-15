@@ -167,8 +167,10 @@ async function check(content) {
       scope: view.workbench.scope,
       sessionId: view.sessionId,
     };
-    const get = (path, fields = target) =>
-      js(`window.koto.files(${JSON.stringify({ ...fields, kind: "read", path })})`);
+    const cancel = (readId) =>
+      js(`window.koto.files(${JSON.stringify({ ...target, kind: "cancelRead", readId })})`);
+    const get = (path, fields = target, readId = require("node:crypto").randomUUID()) =>
+      js(`window.koto.files(${JSON.stringify({ ...fields, kind: "read", path, readId })})`);
     if (stale) await assert.rejects(get("same.txt", stale));
     await assert.rejects(get("../same.txt"));
     const file = await get("same.txt");
@@ -183,7 +185,9 @@ async function check(content) {
       label,
     );
     assert.equal((await get("absent.txt")).kind, "error");
-    const image = await get("image.png");
+    const prior = await get("image.png", target, "prior");
+    const image = await get("image.png", target, "current");
+    await cancel("prior");
     assert.ok(!image.document.base64);
     assert.ok(image.document.url.startsWith("koto-preview://document/"));
     const sample = await js(
@@ -193,6 +197,14 @@ async function check(content) {
       "image/png",
       fs.statSync(join(home, label, "project", "image.png")).size,
     ]);
+    await cancel("current");
+    for (const doc of [prior, image])
+      assert.equal(
+        await js(
+          `fetch(${JSON.stringify(doc.document.url)},{cache:"no-store"}).then(r=>r.ok,()=>false)`,
+        ),
+        false,
+      );
     await js(`document.querySelector('[aria-label="浏览会话文件"]').click()`);
     await click("sample.pdf");
     await until("PDF canvas", () =>
