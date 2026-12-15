@@ -5,6 +5,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { BinaryReader } from "./binary-reader.tsx";
 import styles from "./file-reader.module.css";
 import { createSourceView } from "./source-view.ts";
+import { StaticVector } from "./static-vector.tsx";
 export type FileReaderProps = {
   document: { path: string; revision: string; byteLength: number } & (
     | { kind: "text"; text: string }
@@ -38,6 +39,7 @@ function Source({
   const [preview, setPreview] = useState(false);
   const [count, setCount] = useState(0);
   const markdown = /\.(md|markdown|mdown)$/i.test(path);
+  const vector = /\.svg$/i.test(path);
   function find(reverse: boolean) {
     const source = reader.current;
     const query = search.current?.value;
@@ -108,7 +110,7 @@ function Source({
   return (
     <div className={styles.pane}>
       <div className={styles.tools}>
-        {markdown && (
+        {(markdown || vector) && (
           <Button size="sm" onClick={() => setPreview(!preview)}>
             {preview ? "源码" : "预览"}
           </Button>
@@ -162,7 +164,7 @@ function Source({
       <div className={styles.host} hidden={preview} ref={host} />
       {preview && (
         <article className={styles.preview}>
-          <Markdown text={text} />
+          {vector ? <StaticVector text={text} /> : <Markdown text={text} />}
         </article>
       )}
     </div>

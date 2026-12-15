@@ -14,6 +14,10 @@
   overflow: auto;
   flex: none;
   white-space: nowrap;
+  flex-wrap: wrap;
+  color: var(--koto-text-secondary);
+  font-size: var(--koto-font-size-xs);
+  font-variant-numeric: tabular-nums;
 }
 .tools input[type="number"] {
   width: 7em;
@@ -25,12 +29,7 @@
   min-width: 0;
   overflow: hidden;
 }
-.tools {
-  flex-wrap: wrap;
-  color: var(--koto-text-secondary);
-  font-size: var(--koto-font-size-xs);
-  font-variant-numeric: tabular-nums;
-}
+
 .tools input[type="search"] {
   flex: 1;
   min-width: 9em;
@@ -42,7 +41,8 @@
   flex: 1;
 }
 .preview canvas,
-.preview img {
+.preview img,
+.preview > svg {
   display: block;
   max-width: 100%;
   margin: auto;

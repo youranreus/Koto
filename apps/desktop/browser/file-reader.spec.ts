@@ -105,3 +105,17 @@ for (const name of ["bad URL", "broken MIME"])
     await expect(page.getByRole("alert")).toContainText("无法预览");
     await expect(page.locator("canvas,img,object,iframe")).toHaveCount(0);
   });
+test("svg rebuilds static geometry without document actions, CSS or references", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: "预览" }).click();
+  const preview = page.getByRole("img", { name: "静态图形" });
+  await expect(preview.locator("path")).toHaveAttribute("fill", "red");
+  await expect(preview.locator("script,image,foreignObject,[stroke]")).toHaveCount(0);
+  expect(await preview.getAttribute("onload")).toBeNull();
+});
+test("entities keep the SVG in text mode", async ({ page }) => {
+  await page.getByRole("button", { name: "预览" }).click();
+  await expect(page.getByRole("alert")).toContainText("无法预览");
+  await expect(page.getByRole("img")).toHaveCount(0);
+});
