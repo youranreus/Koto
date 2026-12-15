@@ -54,6 +54,7 @@ async function crashRenderer(content, response = "auto") {
 }
 
 const [, , home, mode] = process.argv;
+const loseReceipt = process.argv.includes("--lose-receipt");
 const crash = process.argv.includes("--crash");
 assert.match(basename(home), /^koto-local-ui-[a-zA-Z0-9]{6}$/);
 assert.equal(fs.realpathSync(home), home);
@@ -117,6 +118,20 @@ async function check(content) {
       );
     }
     await click("发送");
+    if (loseReceipt) {
+      await waitFor(
+        "pending submission",
+        'window.koto.local({kind:"read"}).then(v=>v.connected && v.pending)',
+      );
+      const until = Date.now() + 6000;
+      while (!fs.existsSync(join(home, "accepted"))) {
+        assert.ok(Date.now() < until, "Harness has not started");
+        await delay(25);
+      }
+      fs.writeFileSync(join(home, mode), "", { flag: "wx" });
+      console.log("Closing client before session.create returns");
+      return;
+    }
     if (crash) {
       const pending = 'window.koto.local({kind:"read"}).then(v=>v.connected && v.pending)';
       await waitFor("pending submission", pending);
@@ -170,12 +185,17 @@ async function check(content) {
     );
     fs.writeFileSync(join(home, "segmented"), "");
   } else {
+    if (loseReceipt) {
+      const offline = await js('window.koto.local({kind:"read"})');
+      assert.ok(!offline.connected && offline.pending);
+    }
     await click("重新连接");
   }
   await waitFor(
     "reply",
     'document.querySelector("[data-kind=assistant]")?.textContent==="writing done"',
   );
+  if (loseReceipt) assert.equal((await js('window.koto.local({kind:"read"})')).pending, false);
   assert.equal(await js('document.querySelector("bdi").textContent'), join(home, "project"));
   assert.deepEqual(
     await js(
@@ -187,6 +207,29 @@ async function check(content) {
       ["assistant", "writing done"],
     ],
   );
+  if (process.argv.includes("--outage") && mode === "first") {
+    fs.writeFileSync(join(home, "ready-for-outage"), "", { flag: "wx" });
+    await waitFor("Machine disconnect", 'window.koto.local({kind:"read"}).then(v=>!v.connected)');
+    assert.equal(
+      await js('document.querySelector("[data-kind=assistant]")?.textContent'),
+      "writing done",
+    );
+    const until = Date.now() + 6000;
+    while (!fs.existsSync(join(home, "restarted"))) {
+      assert.ok(Date.now() < until, "Machine did not restart");
+      await delay(25);
+    }
+    await click("重新连接");
+    await waitFor(
+      "same Machine reconnect",
+      'window.koto.local({kind:"read"}).then(v=>v.connected && v.detail==="ready")',
+    );
+    assert.deepEqual(
+      await js('Array.from(document.querySelectorAll("[data-kind=user]"),p=>p.textContent)'),
+      ["edit this project"],
+    );
+    console.log("Client remained open across Machine restart");
+  }
   if (crash && mode === "first") await crashRenderer(content, "close");
   fs.writeFileSync(join(home, mode), "", { flag: "wx" });
   console.log("Local desktop UI verified:", mode);
@@ -203,4 +246,4 @@ app.once("browser-window-created", (_event, window) => {
     );
   });
 });
-require(join(home, "app/main.cjs"));
+require(join(home, process.argv.includes("--signed") ? "app.asar/main.cjs" : "app/main.cjs"));

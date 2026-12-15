@@ -17,22 +17,40 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
-import { MachineDaemon } from "../apps/machine/src/daemon.ts";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { HarnessAdapter } from "../apps/machine/src/harness/adapter.ts";
-import { createDefaultCodexCapabilities } from "../apps/machine/src/harness/codex-adapter.ts";
 import { connectLoopback } from "../packages/client-core/src/index.ts";
+import { sessionSnapshotSchema } from "../packages/protocol/src/index.ts";
 import { runtimeMode, runtimeScenario } from "./fixtures/runtime-ui.ts";
 
 const desktop = fileURLToPath(new URL("../apps/desktop/", import.meta.url));
 const electron: string = createRequire(join(desktop, "package.json"))("electron");
-const scenario = runtimeMode(process.argv.slice(2));
+const signed = process.argv[2] === "--signed";
+const resources = join(desktop, "dist/KotoMac.app/Contents/Resources");
+const embedded = join(resources, "koto-machine");
+if (signed) assert.equal(process.execPath, realpathSync(join(embedded, "bin/node")));
+// The signed check must still work when dist/app has been removed.
+const source = signed
+  ? join(embedded, "app/apps/machine/src")
+  : fileURLToPath(new URL("../apps/machine/src/", import.meta.url));
+const { MachineDaemon }: typeof import("../apps/machine/src/daemon.ts") = await import(
+  pathToFileURL(join(source, "daemon.ts")).href
+);
+const {
+  createDefaultCodexCapabilities,
+}: typeof import("../apps/machine/src/harness/codex-adapter.ts") = await import(
+  join(source, "harness/codex-adapter.ts")
+);
+const scenario = runtimeMode(process.argv.slice(signed ? 3 : 2));
 const home = realpathSync(mkdtempSync(join(tmpdir(), "koto-local-ui-")));
 const repo = join(home, "project");
 const machineRoot = join(home, ".koto");
 let cwd: string | undefined;
 let attempts = 0;
+let startedSession: string | undefined;
 const stop = new AbortController();
+const outage = process.argv.includes("--outage");
+const loseReceipt = process.argv.includes("--lose-receipt");
 const crash = process.argv.includes("--crash");
 
 async function gate(name: string) {
@@ -58,6 +76,12 @@ const adapter: HarnessAdapter = {
     assert.equal(input.cwd, repo);
     assert.equal(input.model, "fixture");
     if (crash) await gate("pending");
+    if (loseReceipt) {
+      assert.equal(startedSession, undefined);
+      startedSession = input.sessionId;
+      writeFileSync(join(home, "accepted"), "", { flag: "wx" });
+      await gate("disconnected");
+    }
     cwd = input.cwd;
     return {
       harnessId: "codex",
@@ -71,14 +95,14 @@ const adapter: HarnessAdapter = {
   async prompt(input, callbacks) {
     attempts++;
     assert.equal(cwd, repo);
-    await gate("sent");
+    if (!loseReceipt) await gate("sent");
     if (runtime) return runtime.prompt(input, callbacks);
     callbacks.onTextDelta("writing");
     callbacks.onToolCall({ toolCallId: "edit", title: "write file", status: "completed" });
     writeFileSync(join(repo, "result.txt"), input.prompt, { flag: "wx" });
-    await gate("streamed");
+    if (!loseReceipt) await gate("streamed");
     callbacks.onTextDelta(" done");
-    await gate("segmented");
+    if (!loseReceipt) await gate("segmented");
     return { stopReason: "end_turn" };
   },
   async cancel() {
@@ -91,18 +115,58 @@ const adapter: HarnessAdapter = {
   },
   async dispose() {},
 };
-const machine = new MachineDaemon({
-  baseDir: machineRoot,
-  port: 0,
-  shellCapturer: async () => ({}),
-  autoProbeHarnessesOnStart: false,
-  autoConnectHub: false,
-  streamThrottleMaxBytes: 1,
-  harnessAdapters: new Map([["codex", adapter]]),
-});
+const newMachine = () =>
+  new MachineDaemon({
+    baseDir: machineRoot,
+    port: 0,
+    shellCapturer: async () => ({}),
+    autoProbeHarnessesOnStart: false,
+    autoConnectHub: false,
+    streamThrottleMaxBytes: 1,
+    harnessAdapters: new Map([["codex", adapter]]),
+  });
 
-async function launch(mode: "first" | "reopen") {
+let machine = newMachine();
+
+type Discovery = Awaited<ReturnType<typeof machine.start>>;
+async function finishAfterDisconnect(discovery: Discovery) {
+  assert.equal(attempts, 0, "First launch must close with a submission in flight");
+  assert.ok(startedSession);
+  writeFileSync(join(home, "disconnected"), "", { flag: "wx" });
+  // Wait for an authoritative result while no desktop process exists.
+  const observer = await connectLoopback(discovery);
+  try {
+    const until = Date.now() + 6000;
+    for (;;) {
+      const snapshot = sessionSnapshotSchema.parse(
+        await observer.request("session.snapshot", { sessionId: startedSession }),
+      );
+      if (
+        !snapshot.session.activeTurnId &&
+        snapshot.recentEvents.some((event) => event.event === "session.assistant_message")
+      ) {
+        const users = snapshot.recentEvents.filter(
+          (event) => event.event === "session.user_message",
+        );
+        assert.equal(users.length, 1);
+        assert.ok(users[0]?.clientActionId);
+        assert.equal(users[0].clientActionId, users[0].payload.clientActionId);
+        assert.equal(attempts, 1);
+        break;
+      }
+      assert.ok(Date.now() < until, "Missing authoritative reply after disconnect");
+      await delay(25);
+    }
+  } finally {
+    observer.close();
+  }
+}
+
+async function launch(mode: "first" | "reopen", discovery: Discovery) {
   const flags = scenario ? ["--runtime", scenario] : crash ? ["--crash"] : [];
+  if (outage) flags.push("--outage");
+  if (signed) flags.push("--signed");
+  if (loseReceipt) flags.push("--lose-receipt");
   const child = spawn(electron, [join(desktop, "scripts/local-ui.cjs"), home, mode, ...flags], {
     cwd: home,
     env: { HOME: home, TMPDIR: home, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
@@ -110,9 +174,29 @@ async function launch(mode: "first" | "reopen") {
     timeout: 30000,
     killSignal: "SIGKILL",
   });
-  const [code, signal] = await once(child, "close");
+  const closed = once(child, "close");
+  if (outage && mode === "first") {
+    try {
+      await gate("ready-for-outage");
+      await machine.shutdown({ drainTimeoutMs: 1000 });
+      machine = newMachine();
+      const resumed = await machine.start();
+      assert.equal(resumed.machineId, discovery.machineId);
+      assert.equal(resumed.epochId, discovery.epochId);
+      await machine.getHarnessCatalogManager().refreshCatalog(["codex"]);
+      writeFileSync(join(home, "restarted"), "", { flag: "wx" });
+    } catch (error) {
+      child.kill("SIGKILL");
+      await closed;
+      throw error;
+    }
+  }
+  const [code, signal] = await closed;
   assert.equal(code, 0, `Electron ${mode} failed (${signal ?? code})`);
   assert.ok(existsSync(join(home, mode)), `Missing UI confirmation: ${mode}`);
+  if (loseReceipt && mode === "first") {
+    return finishAfterDisconnect(discovery);
+  }
   assert.equal(attempts, 1);
   if (runtime) return runtime.verify();
   assert.equal(readFileSync(join(repo, "result.txt"), "utf8"), "edit this project");
@@ -120,7 +204,8 @@ async function launch(mode: "first" | "reopen") {
 
 try {
   mkdirSync(repo);
-  cpSync(join(desktop, "dist/app"), join(home, "app"), { recursive: true });
+  if (signed) cpSync(join(resources, "app.asar"), join(home, "app.asar"));
+  else cpSync(join(desktop, "dist/app"), join(home, "app"), { recursive: true });
   const discovery = await machine.start();
   const local = await connectLoopback(discovery);
   try {
@@ -128,15 +213,15 @@ try {
     if (runtime) {
       runtime.connect(local);
       await machine.getHarnessCatalogManager().refreshCatalog(["codex"]);
-      await launch("first");
+      await launch("first", discovery);
     }
   } finally {
     local.close();
   }
   if (!runtime) {
     await machine.getHarnessCatalogManager().refreshCatalog(["codex"]);
-    await launch("first");
-    await launch("reopen");
+    await launch("first", discovery);
+    await launch("reopen", discovery);
     console.log("Desktop local first turn passed, one edit across two launches");
   }
 } finally {
@@ -147,3 +232,5 @@ try {
     rmSync(home, { recursive: true, force: true });
   }
 }
+
+if (signed) console.log("Signed Node and Machine with packaged ASAR passed");
