@@ -14,6 +14,7 @@ export const updatesChannel = "desktop:local-changed";
 export type Intent =
   | { kind: "read" | "enable" | "connect" | "pick" | "refresh" }
   | { kind: "select"; projectId: string }
+  | { kind: "returnToDraft"; projectId: string; pendingId: string }
   | ({ kind: "draft" } & LocalDraft)
   | ({ kind: "answer" } & RuntimeAnswer)
   | ({ kind: "stop" } & TurnTarget)
@@ -114,6 +115,12 @@ export function parseIntent(request: unknown): Intent {
     case "refresh":
       if (keys.length === 1) return { kind };
       break;
+    case "returnToDraft": {
+      const { pendingId } = request as Record<string, unknown>;
+      if (keys.length === 3 && nonempty(projectId) && nonempty(pendingId))
+        return { kind, projectId, pendingId };
+      break;
+    }
     case "select":
       if (keys.length === 2 && nonempty(projectId)) return { kind, projectId };
       break;

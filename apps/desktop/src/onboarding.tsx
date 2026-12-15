@@ -89,7 +89,11 @@ export function Onboarding(props: OnboardingProps) {
             <Transcript {...props} />
             {view.failed && !view.pending && (
               <>
-                <p role="status">首条消息未发送，草稿已保留。</p>
+                <p role="status">
+                  {view.failed.unconfirmed
+                    ? "上次发送结果未知，再次发送可能会重复执行。"
+                    : "首条消息未发送，草稿已保留。"}
+                </p>
                 {editor}
               </>
             )}
@@ -294,7 +298,45 @@ function Composer({
   );
 }
 
-function Transcript({ view, busy, onRefresh, onConnect, onAnswer, onStop }: OnboardingProps) {
+function ReturnToDraft({ busy, onConfirm }: { busy: boolean; onConfirm: () => void }) {
+  const [warning, setWarning] = useState(false);
+  if (!warning)
+    return (
+      <Button disabled={busy} onClick={() => setWarning(true)}>
+        退回编辑
+      </Button>
+    );
+  return (
+    <>
+      <p role="alert">消息可能已送达，再次发送可能会重复执行。退回后只恢复草稿，不会自动发送。</p>
+      <div className={styles.actions}>
+        <Button disabled={busy} onClick={() => setWarning(false)}>
+          取消
+        </Button>
+        <Button
+          disabled={busy}
+          onClick={() => {
+            setWarning(false);
+            onConfirm();
+          }}
+        >
+          确认退回
+        </Button>
+      </div>
+    </>
+  );
+}
+
+function Transcript({
+  view,
+  busy,
+  onRefresh,
+  onConnect,
+  onAnswer,
+  onStop,
+  onReturnToDraft,
+}: OnboardingProps) {
+  const { projectId, returnableId } = view;
   return (
     <>
       <h2>{view.session?.title || "新建会话"}</h2>
@@ -342,6 +384,13 @@ function Transcript({ view, busy, onRefresh, onConnect, onAnswer, onStop }: Onbo
           <Button disabled={busy || !view.connected} onClick={onRefresh}>
             核对发送结果
           </Button>
+          {view.connected && projectId && returnableId && onReturnToDraft && (
+            <ReturnToDraft
+              key={returnableId}
+              busy={busy}
+              onConfirm={() => onReturnToDraft(projectId, returnableId)}
+            />
+          )}
         </>
       )}
       {view.detail === "loading" && <p role="status">正在加载会话…</p>}

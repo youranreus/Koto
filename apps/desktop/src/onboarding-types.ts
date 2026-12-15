@@ -33,6 +33,7 @@ export interface LocalView {
   rows: readonly { id: string; kind: "user" | "step" | "assistant"; text: string }[];
   detail: "idle" | "loading" | "ready" | "failed";
   pending: boolean;
+  returnableId?: string | undefined;
   composer?: LocalDraft | undefined;
   failed?:
     | {
@@ -40,6 +41,7 @@ export interface LocalView {
         harnessId?: string;
         model?: string;
         created: boolean;
+        unconfirmed?: boolean | undefined;
         pastedTexts?: string[] | undefined;
       }
     | undefined;
@@ -62,6 +64,7 @@ export interface OnboardingProps {
   onSelectProject: (projectId: string) => void;
   onStop?: (turn: TurnTarget) => void;
   onAnswer?: (answer: RuntimeAnswer) => void;
+  onReturnToDraft?: (projectId: string, pendingId: string) => void;
   onDraft?: (draft: LocalDraft) => void;
   onSend: (message: FirstMessage) => void;
   onRefresh: () => void;

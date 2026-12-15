@@ -192,6 +192,7 @@ export class LocalDesktop {
       rows: transcript(state),
       detail: state.detail,
       pending: !!state.pending,
+      returnableId: state.returnableId,
       composer: state.composer,
       requests: state.runtimeRequests.map(card),
       stopTarget:
@@ -200,6 +201,7 @@ export class LocalDesktop {
           : undefined,
       failed: state.failed && {
         created: Boolean(state.failed.sessionId),
+        unconfirmed: state.failed.unconfirmed,
         prompt: state.failed.input.prompt,
         ...(state.failed.input.harnessId ? { harnessId: state.failed.input.harnessId } : {}),
         ...(state.failed.input.model ? { model: state.failed.input.model } : {}),
@@ -265,6 +267,9 @@ export class LocalDesktop {
           if (root) await this.client.registerProject(root);
           break;
         }
+        case "returnToDraft":
+          await this.client.returnToDraft(intent.projectId, intent.pendingId);
+          break;
         case "select":
           this.client.selectProject(intent.projectId);
           break;
