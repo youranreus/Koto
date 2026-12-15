@@ -912,12 +912,14 @@ struct WorkbenchTreeSplit<Content: View, Tree: View>: View {
             }
             .overlay(alignment: .trailing) {
                 if narrow && overlay.wrappedValue == kind {
-                    Color.clear.contentShape(Rectangle()).onTapGesture { overlay.wrappedValue = nil }
-                    tree.frame(width: min(max(width, KotoDesignTokens.Workbench.treeWidth), geometry.size.width * 0.8))
-                        .frame(maxHeight: .infinity, alignment: .top)
-                        .background(KotoDesignTokens.Colors.workbenchBackground)
-                        .kotoElevation(.popover)
-                        .onExitCommand { overlay.wrappedValue = nil }
+                    ZStack(alignment: .trailing) {
+                        Color.clear.contentShape(Rectangle()).onTapGesture { overlay.wrappedValue = nil }
+                        tree.frame(width: min(max(width, KotoDesignTokens.Workbench.treeWidth), geometry.size.width * 0.8))
+                            .frame(maxHeight: .infinity, alignment: .top)
+                            .background(KotoDesignTokens.Colors.workbenchBackground)
+                            .kotoElevation(.popover)
+                            .onExitCommand { overlay.wrappedValue = nil }
+                    }
                 }
             }
         }

@@ -243,6 +243,7 @@ struct DiffPatchCacheTests {
                             conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: encoded)))
                         }
                     } else if req.method == "session.git.file_action" {
+                        #expect(req.params?["expectedVersion"] == .string("reviewed-index-and-worktree"))
                         let summary = KotoSessionDiffSummaryResult(
                             sessionId: "sess-1",
                             cwd: "/tmp/repo",
@@ -375,7 +376,7 @@ struct DiffPatchCacheTests {
         let actionResult = try await store.performGitFileAction(
             sessionId: "sess-1",
             path: "src/main.swift",
-            action: .stage
+            action: .stage, expectedVersion: "reviewed-index-and-worktree"
         )
         #expect(actionResult.summary.stagedCount == 1)
 

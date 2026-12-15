@@ -42,7 +42,7 @@ struct KotoDiffSidebarView: View {
                     ProgressView("正在读取变更…").controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     emptyState(icon: .fileSearch, title: "变更审阅",
-                               subtitle: model.isActiveTargetReadOnly ? "所属设备离线，暂不可读取实时 Git 变更" : "点击刷新以加载变更")
+                               subtitle: model.isActiveTargetReadOnly ? "所属设备离线，暂不可读取实时 Git 变更" : "选择「刷新变更」加载文件，窗口较窄时可在「更多」菜单中找到")
                 }
             }
         }
@@ -121,7 +121,7 @@ struct KotoDiffSidebarView: View {
         func mode(_ title: String, _ value: String) -> KotoCascadeMenuItem {
             .init(title, mark: .radio(layout == value)) { layout = value }
         }
-        return [
+        var items: [KotoCascadeMenuItem] = [
             mode("自动布局", "auto"), mode("单栏", "unified"), mode("双栏", "split"),
             .init("全部折叠", icon: .chevronRight) { fold = .init(collapsed: true) },
             .init("全部展开", icon: .chevronDown) { fold = .init(collapsed: false) },
@@ -133,6 +133,10 @@ struct KotoDiffSidebarView: View {
                 Task { await model.refreshDiffSummary() }
             },
         ]
+        if let summary = model.activeDiffSummary, model.diffScope == .all {
+            items.insert(.init("变更行数", detail: "+\(summary.totalAdditions) −\(summary.totalDeletions)", disabled: true) {}, at: 0)
+        }
+        return items
     }
 
     private func toolbar(_ width: CGFloat) -> some View {
@@ -144,14 +148,20 @@ struct KotoDiffSidebarView: View {
                     if width < 480, let base = model.activeDiffSummary?.baseRef {
                         Text(verbatim: branchName(base)).truncationMode(.middle)
                     } else if width >= 480, let summary = model.activeDiffSummary, model.diffScope == .all {
-                        Text("+\(summary.totalAdditions)").foregroundStyle(KotoDesignTokens.Colors.statusOnlineText)
-                        Text("−\(summary.totalDeletions)").foregroundStyle(KotoDesignTokens.Colors.statusDangerText)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 4) {
+                                Text("+\(summary.totalAdditions)").foregroundStyle(KotoDesignTokens.Colors.addition)
+                                Text("−\(summary.totalDeletions)").foregroundStyle(KotoDesignTokens.Colors.deletion)
+                            }.fixedSize()
+                            Color.clear.frame(width: 0, height: 0)
+                        }
                     }
                     KotoIcon(.chevronDown, size: 12)
                 }
                 .padding(.horizontal, 6).frame(height: 28).contentShape(Rectangle())
             }
             .buttonStyle(.plain).kotoPointerCursor()
+            .layoutPriority(width >= 480 ? 1 : 0)
             .kotoCascadeMenu(isPresented: $rangeOpen) { rangeItems }
             if width >= 480, let summary = model.activeDiffSummary, summary.branchRefs?.isEmpty == false {
                 Button { branchOpen.toggle() } label: {
@@ -160,7 +170,7 @@ struct KotoDiffSidebarView: View {
                         Text(verbatim: branchName(summary.baseRef ?? summary.branch ?? "HEAD"))
                             .truncationMode(.middle)
                         KotoIcon(.chevronDown, size: 12)
-                    }.frame(maxWidth: 148, alignment: .leading).contentShape(Rectangle())
+                    }.frame(minWidth: 38, maxWidth: 148, alignment: .leading).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).kotoPointerCursor().help("选择比较基线")
                 .kotoCascadeMenu(isPresented: $branchOpen) { branchItems }
@@ -284,9 +294,9 @@ struct KotoDiffSidebarView: View {
                                 Spacer(minLength: 4)
                                 HStack(spacing: 4) {
                                     Text("+\(file.additions)")
-                                        .foregroundStyle(KotoDesignTokens.Colors.statusOnlineText)
+                                        .foregroundStyle(KotoDesignTokens.Colors.addition)
                                     Text("-\(file.deletions)")
-                                        .foregroundStyle(KotoDesignTokens.Colors.statusDangerText)
+                                        .foregroundStyle(KotoDesignTokens.Colors.deletion)
                                 }
                                 .font(KotoDesignTokens.Typography.monoCaption)
                             }
@@ -313,8 +323,8 @@ struct KotoDiffSidebarView: View {
 
     private func compactFileStatusBadge(for status: KotoDiffFileStatus) -> some View {
         let (letter, color): (String, Color) = switch status {
-        case .added: ("A", KotoDesignTokens.Colors.statusOnlineText)
-        case .deleted: ("D", KotoDesignTokens.Colors.statusDangerText)
+        case .added: ("A", KotoDesignTokens.Colors.addition)
+        case .deleted: ("D", KotoDesignTokens.Colors.deletion)
         case .renamed: ("R", KotoDesignTokens.accentColor)
         case .modified, .unknown: ("M", KotoDesignTokens.Colors.statusAttention)
         }

@@ -969,6 +969,7 @@ public final class KotoStore {
         path: String,
         action: KotoGitFileAction,
         confirmDiscard: Bool = false,
+        expectedVersion: String? = nil,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoSessionGitFileActionResult {
         try requireWorkspaceGitAccess(sessionId)
@@ -979,6 +980,7 @@ public final class KotoStore {
                 sessionId: sessionId,
                 path: path,
                 action: action,
+                expectedVersion: expectedVersion,
                 confirmDiscard: action == .discard ? confirmDiscard : nil
             ),
             clientActionId: clientActionId

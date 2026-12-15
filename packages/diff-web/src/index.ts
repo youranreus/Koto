@@ -163,10 +163,10 @@ body {
 
 #koto-diff-root.review { --koto-bg:var(--koto-bg-workbench); background:var(--koto-bg); min-height:100vh; display:block; padding:0 0 calc(100vh - var(--koto-workbench-diff-header-height)); overflow-anchor:none; font-size:var(--koto-workbench-code-font-size); font-variant-numeric:tabular-nums; }
 .review header, .review .gap { display:flex; align-items:center; gap:4px; background:var(--koto-bg); color:var(--koto-text-secondary); }
-.review header {position:sticky;top:0;z-index:5;height:var(--koto-workbench-diff-header-height);border-bottom:1px solid var(--koto-bg-workbench-divider);padding:0 6px;user-select:none;white-space:nowrap;}
+.review header {position:sticky;top:0;z-index:5;height:var(--koto-workbench-diff-header-height);border-bottom:var(--koto-hairline-width) solid var(--koto-bg-workbench-divider);padding:0 6px;user-select:none;white-space:nowrap;}
 .review .path {min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex:1;cursor:pointer;color:var(--koto-text-primary);}
-.review .added {color:var(--koto-status-online-text);}
-.review .deleted {color:var(--koto-status-danger-text);}
+.review .added {color:var(--koto-status-addition);}
+.review .deleted {color:var(--koto-status-deletion);}
 .review svg {width:16px;height:16px;flex:none;}
 .review button {display:inline-flex;align-items:center;justify-content:center;height:24px;flex:none;min-width:22px;padding:0 3px;cursor:pointer;border:none;background:transparent;border-radius:var(--koto-radius-md);font:inherit;color:inherit;}
 .review button:hover {background:var(--koto-bg-workbench-hover);color:var(--koto-text-primary);}
@@ -179,10 +179,12 @@ body {
   --diffs-font-size:var(--koto-workbench-code-font-size);
   --diffs-line-height:var(--koto-workbench-code-line-height);
   --diffs-bg-override:var(--koto-bg);
-  --diffs-bg-addition-override:var(--koto-status-online-tint);
-  --diffs-bg-deletion-override:var(--koto-status-danger-tint);
-  --diffs-bg-addition-emphasis-override:color-mix(in srgb,var(--koto-status-online) 28%,transparent);
-  --diffs-bg-deletion-emphasis-override:color-mix(in srgb,var(--koto-status-danger) 28%,transparent);
+  --diffs-addition-color-override:var(--koto-status-addition);
+  --diffs-bg-addition-override:var(--koto-status-addition-line);
+  --diffs-deletion-color-override:var(--koto-status-deletion);
+  --diffs-bg-deletion-override:var(--koto-status-deletion-line);
+  --diffs-bg-addition-emphasis-override:var(--koto-status-addition-inline);
+  --diffs-bg-deletion-emphasis-override:var(--koto-status-deletion-inline);
 }
 
 #koto-diff-root.koto-source {

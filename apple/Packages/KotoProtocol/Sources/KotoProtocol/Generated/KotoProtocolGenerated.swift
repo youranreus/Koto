@@ -4405,6 +4405,7 @@ public struct KotoGitDiffFileSummary: Codable, Sendable, Equatable {
     public let additions: Int
     public let deletions: Int
     public let diffHash: String
+    public let actionVersion: String?
     public let stagedHash: String?
     public let unstagedHash: String?
 
@@ -4419,6 +4420,7 @@ public struct KotoGitDiffFileSummary: Codable, Sendable, Equatable {
         additions: Int,
         deletions: Int,
         diffHash: String,
+        actionVersion: String? = nil,
         stagedHash: String? = nil,
         unstagedHash: String? = nil
     ) {
@@ -4432,6 +4434,7 @@ public struct KotoGitDiffFileSummary: Codable, Sendable, Equatable {
         self.additions = additions
         self.deletions = deletions
         self.diffHash = diffHash
+        self.actionVersion = actionVersion
         self.stagedHash = stagedHash
         self.unstagedHash = unstagedHash
     }
@@ -9798,17 +9801,20 @@ public struct KotoSessionGitFileActionParams: Codable, Sendable, Equatable {
     public let sessionId: String
     public let path: String
     public let action: KotoGitFileAction
+    public let expectedVersion: String?
     public let confirmDiscard: Bool?
 
     public init(
         sessionId: String,
         path: String,
         action: KotoGitFileAction,
+        expectedVersion: String? = nil,
         confirmDiscard: Bool? = nil
     ) {
         self.sessionId = sessionId
         self.path = path
         self.action = action
+        self.expectedVersion = expectedVersion
         self.confirmDiscard = confirmDiscard
     }
 }

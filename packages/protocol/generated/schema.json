@@ -1657,6 +1657,10 @@
       "$id": "#/$defs/GitDiffFileSummary",
       "additionalProperties": false,
       "properties": {
+        "actionVersion": {
+          "minLength": 1,
+          "type": "string"
+        },
         "additions": {
           "maximum": 9007199254740991,
           "minimum": 0,
@@ -10206,6 +10210,10 @@
         },
         "confirmDiscard": {
           "type": "boolean"
+        },
+        "expectedVersion": {
+          "minLength": 1,
+          "type": "string"
         },
         "path": {
           "minLength": 1,

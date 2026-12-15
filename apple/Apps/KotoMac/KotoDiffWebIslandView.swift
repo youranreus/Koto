@@ -63,7 +63,7 @@ final class KotoDiffWebBridgeHost {
                 "icon": KotoFileIcon.token(path: file.path),
                 "path": file.path, "version": file.version(for: target.scope) ?? "",
                 "staged": file.staged, "unstaged": file.unstaged || file.untracked,
-                "reviewed": progress.reviewed.contains(file.path), "writable": writable,
+                "reviewed": progress.reviewed.contains(file.path), "writable": writable && file.actionVersion != nil,
             ]
             row["previousPath"] = file.previousPath
             if target.scope == .all {
@@ -138,6 +138,7 @@ final class KotoDiffWebBridgeHost {
                     result["binary"] = patch.isBinary
                     result["truncated"] = patch.truncated
                 } catch {
+                    // Failure carries only the error. An empty patch is a successful empty diff.
                     result["error"] = "读取失败，请刷新或重试"
                 }
                 guard let self, generation == id, current, !Task.isCancelled else { return }

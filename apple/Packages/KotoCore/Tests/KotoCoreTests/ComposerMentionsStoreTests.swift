@@ -840,6 +840,29 @@ struct ComposerMentionsStoreTests {
         #expect(store.sessionFilePanes[id]?.workbench.canGoBack == false)
     }
 
+    @Test func readmeHistoryRestoresSourceMode() async throws {
+        let (store, cleanup) = try await makeDualStore(recorded: RecordedRPCs())
+        defer { Task { await cleanup() } }
+        let session = TestFixtures.makeSession()
+        let id = session.sessionId
+        store.sessionsById[id] = session
+        let readme = try #require(KotoSessionFileLocation(path: "README.md"))
+        let other = try #require(KotoSessionFileLocation(path: "other.swift"))
+        await store.openSessionFile(readme, sessionID: id)
+        store.saveDocumentScroll(386, path: readme.path, sessionID: id)
+        store.setSessionFileSource(true, sessionID: id)
+        store.saveWorkbenchScroll(42, tab: .file(readme.path), sessionID: id)
+        await store.openSessionFile(other, sessionID: id)
+        await store.navigateSessionHistory(back: true, sessionID: id)
+        #expect(store.sessionFilePanes[id]?.selectedTab?.showSource == true)
+        #expect(store.sessionFilePanes[id]?.workbench.scrollPositions[.file(readme.path)] == 42)
+        store.setSessionFileSource(false, sessionID: id)
+        await store.navigateSessionHistory(back: false, sessionID: id)
+        await store.navigateSessionHistory(back: true, sessionID: id)
+        #expect(store.sessionFilePanes[id]?.selectedTab?.showSource == false)
+        #expect(store.sessionFilePanes[id]?.selectedTab?.previewY == 386)
+    }
+
     @Test func pinnedPreviewRetainsItsOwnHistoryAndReadingPosition() async throws {
         let (store, cleanup) = try await makeDualStore(recorded: RecordedRPCs())
         defer { Task { await cleanup() } }

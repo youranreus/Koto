@@ -34,16 +34,19 @@ interface Review {
   path?: string;
   y?: number;
 }
-interface Response {
+interface ReviewTarget {
   id: string;
   path: string;
   version: string;
+}
+interface ReviewSuccess extends ReviewTarget {
   patch: string;
   contextPatch?: string;
-  error?: string;
+  error?: never;
   binary?: boolean;
   truncated?: boolean;
 }
+type Response = ReviewSuccess | (ReviewTarget & { error: string; patch?: never });
 interface Row {
   file: Entry;
   section: HTMLElement;
@@ -57,6 +60,8 @@ function icon(name: string) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.innerHTML = reviewIcons[name] ?? "";
+  for (const path of svg.querySelectorAll("path"))
+    path.style.strokeWidth = "var(--koto-icon-stroke)";
   return svg;
 }
 function button(title: string, action: () => void, name?: string) {
@@ -69,7 +74,7 @@ function button(title: string, action: () => void, name?: string) {
 }
 
 // Hydrate Git's original hunks without re-diffing or reading the live file.
-function parse(response: Response) {
+function parse(response: ReviewSuccess) {
   const files = parsePatchFiles(response.patch).flatMap((p) => p.files);
   if (files.length === 1 && response.contextPatch) {
     const full = processFile(response.contextPatch);
@@ -326,7 +331,7 @@ export class ContinuousReview {
       row.body.className = "";
       row.body.replaceChildren();
       try {
-        if (response.error) throw Error();
+        if (response.error !== undefined) throw Error();
         const files = parse(response);
         if (response.truncated) row.body.append("变更过长，仅显示已加载的行");
         if (response.binary) row.body.append("二进制文件");

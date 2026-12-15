@@ -15,7 +15,7 @@ import {
   sessionGitFileActionResultSchema,
 } from "@koto/protocol";
 import { LocalLoopbackAdapter, sessionChannel } from "@koto/transport";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { MachineDaemon } from "./daemon.ts";
 import { MAX_PATCH_BYTES } from "./git-diff-manager.ts";
 import type { HarnessAdapter } from "./harness/adapter.ts";
@@ -154,6 +154,98 @@ describe("koto-machine git diff & file-level actions integration", () => {
     )) as { session: { sessionId: string } };
     return session.sessionId;
   }
+
+  it.each(["tracked", "untracked", "index"])(
+    "refuses stale %s discard after confirmation",
+    async (kind) => {
+      const root = mkdtempSync(join(tmpdir(), "koto-confirm-"));
+      tempDirs.push(root);
+      const repo = createTempGitRepo(root);
+      const { mux, close } = await startDaemonAndConnect(join(root, "home"));
+      try {
+        const sessionId = await createReviewSession(mux, repo);
+        const path = kind === "untracked" ? "x" : "README.md";
+        const file = join(repo, path);
+        if (kind === "index") {
+          writeFileSync(file, "old index");
+          runGit(repo, ["add", path]);
+        }
+        writeFileSync(file, "before");
+        const review = sessionDiffSummaryResultSchema.parse(
+          await mux.request("session.diff.summary", { sessionId }),
+        );
+        const expectedVersion = review.files[0]?.actionVersion;
+        if (!expectedVersion) throw new Error("Missing reviewed file version");
+        if (kind === "index") {
+          writeFileSync(file, "new index");
+          runGit(repo, ["add", path]);
+          writeFileSync(file, "before");
+        } else writeFileSync(file, "edited");
+        await expect(
+          mux.request(
+            "session.git.file_action",
+            {
+              sessionId,
+              path,
+              action: "discard",
+              confirmDiscard: true,
+              expectedVersion,
+            },
+            { clientActionId: randomUUID() },
+          ),
+        ).rejects.toThrow(/version/i);
+        expect(readFileSync(file, "utf8")).toBe(kind === "index" ? "before" : "edited");
+        if (kind === "index") expect(runGit(repo, ["show", `:${path}`])).toBe("new index");
+      } finally {
+        await close();
+      }
+    },
+  );
+
+  it("lists many changes without generating patches and reuses the reviewed compact patch", async () => {
+    const root = mkdtempSync(join(tmpdir(), "koto-lazy-"));
+    tempDirs.push(root);
+    const repo = createTempGitRepo(root);
+    const { mux, close } = await startDaemonAndConnect(join(root, "home"));
+    try {
+      const sessionId = await createReviewSession(mux, repo);
+      for (let i = 0; i < 24; i++) writeFileSync(join(repo, `${i}.txt`), "added");
+      writeFileSync(join(repo, "README.md"), "first");
+      runGit(repo, ["add", "README.md"]);
+      writeFileSync(join(repo, "README.md"), "later");
+      const trace = join(root, "git.log");
+      vi.stubEnv("GIT_TRACE", trace);
+      const review = sessionDiffSummaryResultSchema.parse(
+        await mux.request("session.diff.summary", { sessionId }),
+      );
+      expect(review.files).toHaveLength(25);
+      const diffs = () =>
+        readFileSync(trace, "utf8")
+          .split("\n")
+          .filter((line) => line.includes("git diff ") && !line.includes("--numstat"));
+      expect(diffs()).toHaveLength(0);
+      const params = {
+        sessionId,
+        path: "0.txt",
+        diffHash: review.files[0]?.diffHash ?? "missing",
+        includeContext: true,
+      };
+      const first = await mux.request("session.diff.patch", params);
+      expect(diffs()).toHaveLength(1);
+      expect(await mux.request("session.diff.patch", params)).toEqual(first);
+      expect(diffs()).toHaveLength(1);
+      writeFileSync(join(repo, "0.txt"), "other");
+      const changed = sessionDiffPatchResultSchema.parse(
+        await mux.request("session.diff.patch", params),
+      );
+      expect(changed.diffHash).not.toBe(params.diffHash);
+      expect(changed.contextPatch).toBeUndefined();
+      expect(changed.patch).toContain("+other");
+    } finally {
+      vi.unstubAllEnvs();
+      await close();
+    }
+  });
 
   it("keeps other files readable when one tracked patch exceeds Git's output limit", async () => {
     const root = mkdtempSync(join(tmpdir(), "koto-isolated-diff-"));
@@ -357,6 +449,21 @@ describe("koto-machine git diff & file-level actions integration", () => {
       expect(updated?.stagedHash).toBe(staged.diffHash);
       expect(updated?.unstagedHash).not.toBe(unstaged.diffHash);
       expect(updated?.diffHash).not.toBe(all.diffHash);
+      const restored = sessionGitFileActionResultSchema.parse(
+        await mux.request(
+          "session.git.file_action",
+          {
+            sessionId,
+            path,
+            action: "discard",
+            confirmDiscard: true,
+            expectedVersion: updated?.actionVersion ?? "missing",
+          },
+          { clientActionId: randomUUID() },
+        ),
+      );
+      expect(restored.summary.files).toEqual([]);
+      expect(readFileSync(join(repo, path), "utf8")).toBe("# Koto Repo\nline 2\n");
     } finally {
       await close();
     }
@@ -584,11 +691,25 @@ describe("koto-machine git diff & file-level actions integration", () => {
         ),
       ).rejects.toThrow(/confirmDiscard/i);
 
+      await expect(
+        mux.request(
+          "session.git.file_action",
+          { sessionId, path: "src/index.ts", action: "discard", confirmDiscard: true },
+          { clientActionId: randomUUID() },
+        ),
+      ).rejects.toThrow(/version/i);
+
       // 7. Discard tracked file with confirmDiscard: true restores HEAD content
       const discardTracked = sessionGitFileActionResultSchema.parse(
         await mux.request(
           "session.git.file_action",
-          { sessionId, path: "src/index.ts", action: "discard", confirmDiscard: true },
+          {
+            sessionId,
+            path: "src/index.ts",
+            action: "discard",
+            confirmDiscard: true,
+            expectedVersion: indexSummary.actionVersion ?? "missing",
+          },
           { clientActionId: randomUUID() },
         ),
       );
@@ -601,7 +722,13 @@ describe("koto-machine git diff & file-level actions integration", () => {
       const discardUntracked = sessionGitFileActionResultSchema.parse(
         await mux.request(
           "session.git.file_action",
-          { sessionId, path: "notes.txt", action: "discard", confirmDiscard: true },
+          {
+            sessionId,
+            path: "notes.txt",
+            action: "discard",
+            confirmDiscard: true,
+            expectedVersion: notesSummary.actionVersion ?? "missing",
+          },
           { clientActionId: randomUUID() },
         ),
       );
@@ -697,15 +824,23 @@ describe("koto-machine git diff & file-level actions integration", () => {
       expect(readFileSync(join(repoDir, "README.md"), "utf8")).toBe("# Koto Repo\nline 2\n");
 
       // Stage & discard inside worktree
-      await mux.request(
-        "session.git.file_action",
-        { sessionId, path: "README.md", action: "stage" },
-        { clientActionId: randomUUID() },
+      const staged = sessionGitFileActionResultSchema.parse(
+        await mux.request(
+          "session.git.file_action",
+          { sessionId, path: "README.md", action: "stage" },
+          { clientActionId: randomUUID() },
+        ),
       );
       const afterDiscard = sessionGitFileActionResultSchema.parse(
         await mux.request(
           "session.git.file_action",
-          { sessionId, path: "README.md", action: "discard", confirmDiscard: true },
+          {
+            sessionId,
+            path: "README.md",
+            action: "discard",
+            confirmDiscard: true,
+            expectedVersion: staged.summary.files[0]?.actionVersion ?? "missing",
+          },
           { clientActionId: randomUUID() },
         ),
       );

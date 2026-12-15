@@ -83,6 +83,8 @@ struct FileHistory: Equatable, Sendable {
         let location: KotoSessionFileLocation
         let byteOffset: Int?
         var scroll: Int?
+        var sourceOverride: Bool?
+        var previewY = 0
     }
 
     var entries: [Entry] = []
@@ -111,6 +113,14 @@ public struct KotoWorkbenchTabs: Equatable, Sendable {
     var activeHistory: FileHistory { selected.flatMap { histories[$0] } ?? FileHistory() }
     public var canGoBack: Bool { activeHistory.cursor > 0 }
     public var canGoForward: Bool { activeHistory.entries.indices.contains(activeHistory.cursor + 1) }
+
+    mutating func saveDocumentState(_ tab: KotoSessionFileTab) {
+        let key = KotoWorkbenchTab.file(tab.path)
+        guard let history = histories[key], history.entries.indices.contains(history.cursor),
+              history.entries[history.cursor].location.path == tab.path else { return }
+        histories[key]?.entries[history.cursor].sourceOverride = tab.sourceOverride
+        histories[key]?.entries[history.cursor].previewY = tab.previewY
+    }
 
     mutating func saveScroll(_ line: Int, tab: KotoWorkbenchTab) {
         scrollPositions[tab] = line

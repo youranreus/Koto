@@ -3018,6 +3018,10 @@ final class KotoMacWorkbenchModel {
         guard let session = selectedSession, store.isSessionWritable(session.sessionId) else { return }
         guard !comparingBranches, let target = currentPane?.workbench.diff,
               let file = activeDiffSummary?.files.first(where: { $0.path == path }) else { return }
+        guard let version = file.actionVersion else {
+            diffErrorMessage = "无法核对文件版本，请刷新变更或更新目标设备上的 Koto"
+            return
+        }
         if action == .discard && !confirmedDiscard {
             pendingDiscard = PendingDiscard(sessionID: session.sessionId, targetID: target.id, path: path, file: file)
             return
@@ -3035,13 +3039,14 @@ final class KotoMacWorkbenchModel {
                     sessionId: session.sessionId,
                     path: path,
                     action: action,
-                    confirmDiscard: confirmedDiscard
+                    confirmDiscard: confirmedDiscard, expectedVersion: version
                 )
                 guard selectedSession?.sessionId == session.sessionId, !comparingBranches else { return }
                 alignReviewSelection()
             } catch {
                 guard selectedSession?.sessionId == session.sessionId, !comparingBranches else { return }
-                diffErrorMessage = "Git 操作失败，请重试"
+                diffErrorMessage = (error as? KotoCoreError)?.kotoError?.details?["staleVersion"] == .bool(true)
+                    ? "变更已更新，请刷新变更后重新确认" : "Git 操作失败，请重试"
             }
         }
     }

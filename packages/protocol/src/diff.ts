@@ -28,6 +28,7 @@ export const gitDiffFileSummarySchema = z.object({
   additions: nonNegativeInt,
   deletions: nonNegativeInt,
   diffHash: nonEmptyString,
+  actionVersion: nonEmptyString.optional(),
   stagedHash: nonEmptyString.optional(),
   unstagedHash: nonEmptyString.optional(),
 });
@@ -87,6 +88,7 @@ export const sessionGitFileActionParamsSchema = z.object({
   sessionId: nonEmptyString,
   path: nonEmptyString,
   action: gitFileActionSchema,
+  expectedVersion: nonEmptyString.optional(),
   confirmDiscard: z.boolean().optional(),
 });
 export type SessionGitFileActionParams = z.infer<typeof sessionGitFileActionParamsSchema>;

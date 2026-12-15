@@ -109,6 +109,7 @@ public struct KotoSessionFileTab: Identifiable, Equatable, Sendable {
     public internal(set) var selection: ClosedRange<Int>?
     var selectionAnchor: Int?
     var sourceOverride: Bool?
+    public internal(set) var previewY = 0
     public var showSource: Bool { sourceOverride ?? (targetLines != nil) }
 
     public var lines: [String] {
@@ -174,10 +175,21 @@ extension KotoStore {
     }
 
     public func setSessionFileSource(_ enabled: Bool, sessionID: String) {
-        guard let pane = sessionFilePanes[sessionID],
+        guard var pane = sessionFilePanes[sessionID],
               let index = pane.tabs.firstIndex(where: { $0.path == pane.selectedPath }),
               KotoDocumentFormat(path: pane.tabs[index].path)?.requiresBinary == false else { return }
-        sessionFilePanes[sessionID]?.tabs[index].sourceOverride = enabled
+        pane.tabs[index].sourceOverride = enabled
+        pane.workbench.saveDocumentState(pane.tabs[index])
+        sessionFilePanes[sessionID] = pane
+    }
+
+    public func saveDocumentScroll(_ y: Int, path: String, sessionID: String) {
+        guard var pane = sessionFilePanes[sessionID], pane.selectedPath == path,
+              let index = pane.tabs.firstIndex(where: { $0.path == path }),
+              !pane.tabs[index].showSource, pane.tabs[index].previewY != y else { return }
+        pane.tabs[index].previewY = max(0, y)
+        pane.workbench.saveDocumentState(pane.tabs[index])
+        sessionFilePanes[sessionID] = pane
     }
 
     public func openSessionFile(
@@ -225,7 +237,14 @@ extension KotoStore {
                 sessionFilePanes[sessionID] = pane
                 return
             }
-            let tab = KotoSessionFileTab(snapshot: result, targetLines: location.lines)
+            var tab = KotoSessionFileTab(snapshot: result, targetLines: location.lines)
+            if let historyIndex {
+                let history = pane.workbench.activeHistory
+                guard history.entries.indices.contains(historyIndex),
+                      history.entries[historyIndex].location == location else { return }
+                tab.sourceOverride = history.entries[historyIndex].sourceOverride
+                tab.previewY = history.entries[historyIndex].previewY
+            }
             if let index = pane.tabs.firstIndex(where: { $0.path == tab.path }) {
                 pane.tabs[index] = tab
             } else {

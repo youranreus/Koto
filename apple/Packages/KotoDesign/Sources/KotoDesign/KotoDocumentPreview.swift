@@ -15,6 +15,16 @@ public struct KotoDocumentPreview: View {
     }
 
     private let content: Content
+    private var initialY = 0
+    private var onScroll: (Int) -> Void = { _ in }
+    @State private var position = ScrollPosition()
+
+    public func restoringScroll(_ y: Int, onScroll: @escaping (Int) -> Void) -> Self {
+        var copy = self
+        copy.initialY = y
+        copy.onScroll = onScroll
+        return copy
+    }
 
     public init(format: KotoDocumentFormat, data: Data) {
         switch format {
@@ -32,6 +42,13 @@ public struct KotoDocumentPreview: View {
             ScrollView {
                 KotoStreamingMarkdownView(markdown: text, isolatedPreview: true)
                     .padding(.vertical, KotoDesignTokens.Spacing.sm)
+            }
+            .scrollPosition($position)
+            .onAppear { position.scrollTo(y: CGFloat(initialY)) }
+            .onScrollGeometryChange(for: Int.self) { geometry in
+                max(0, Int(geometry.contentOffset.y.rounded()))
+            } action: { _, y in
+                if position.isPositionedByUser { onScroll(y) }
             }
         case .svg(let image): Image(nsImage: image).resizable().scaledToFit()
         case .image(let image): RasterPreview(image: image)

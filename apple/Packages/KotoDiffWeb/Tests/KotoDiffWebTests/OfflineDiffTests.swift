@@ -131,6 +131,16 @@ import WebKit
         review.receive({id:"now",...files[1],patch:"diff --git a/ok.ts b/ok.ts\n--- a/ok.ts\n+++ b/ok.ts\n@@ -1 +1 @@\n-old\n+new\n"});
         await wait();
         if (!document.body.textContent.includes("读取失败")) return "lost error";
+        const retry = [...document.querySelectorAll("button")].find(b => b.textContent === "重试");
+        if (!retry) return "missing retry";
+        retry.click();
+        review.receive({id:"now",...files[0],patch:""});
+        if (document.body.textContent.includes("读取失败") || !document.body.textContent.includes("无文本差异")) return "retry failed";
+        const icon = document.querySelector("header button svg path");
+        document.documentElement.style.setProperty("--koto-icon-stroke","3");
+        document.documentElement.style.setProperty("--koto-hairline-width","2px");
+        if (!icon || parseFloat(getComputedStyle(icon).strokeWidth)!==3) return "wrong icon stroke";
+        if (getComputedStyle(document.querySelector("header")).borderBottomWidth!=="2px") return "wrong divider";
         if (document.querySelector('[aria-label="丢弃更改"]')) return "write in comparison";
         const root=document.querySelector("diffs-container")?.shadowRoot;
         const line=root?.querySelector("code[data-additions] [data-line]");

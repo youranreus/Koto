@@ -228,7 +228,10 @@ struct KotoSessionFilePaneView: View {
 
     private func fileContent(_ tab: KotoSessionFileTab) -> some View {
         VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
-            DocumentBody(format: KotoDocumentFormat(path: tab.path), showSource: tab.showSource) {
+            DocumentBody(format: KotoDocumentFormat(path: tab.path), showSource: tab.showSource,
+                         previewY: tab.previewY, savePreview: { y in
+                store.saveDocumentScroll(y, path: tab.path, sessionID: sessionID)
+            }) {
                 try await store.documentPreview(for: tab, sessionID: sessionID)
             } message: { message(for: $0) } source: {
                 KotoSourceReader(store: store, sessionID: sessionID, tab: tab,
@@ -272,6 +275,8 @@ private let documentSizeWarning = "文件超过 \(KotoDocumentFormat.maxBytes / 
 private struct DocumentBody<Source: View>: View {
     let format: KotoDocumentFormat?
     let showSource: Bool
+    var previewY = 0
+    var savePreview: (Int) -> Void = { _ in }
     let load: () async throws -> Data
     let message: (KotoSessionFileFailure) -> String
     @ViewBuilder let source: () -> Source
@@ -283,7 +288,7 @@ private struct DocumentBody<Source: View>: View {
             if showSource && !format.requiresBinary {
                 source()
             } else if let preview {
-                preview
+                preview.restoringScroll(previewY, onScroll: savePreview)
             } else if let failure {
                 Text(message(failure))
             } else {
