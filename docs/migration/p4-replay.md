@@ -26,3 +26,22 @@ swift test --package-path apple/Packages/KotoProtocol -j 2
 ```
 
 本次 TS 回放 3 项、Swift 回放 4 项通过。完整 KotoCore 182 项、KotoProtocol 22 项通过。断言失败时使用输出中的步骤序号和帧名定位对应样本。
+
+## Apple 独立复验（2026-12-15）
+
+在 `ee77fa2` 上，原有 20 步共享回放通过，但额外的两组输入暴露了问题。用两版编译出的 KotoCore 分别回放相同输入。
+
+| 输入 | `ee77fa2` | `b5e1163` |
+| --- | --- | --- |
+| 跳过第 9 片，将第 10 片的完整草稿延到正式回复 7 与轮次结束 8 之间 | 正式回复和草稿正文同时出现 | 只显示一条正式回复，迟到草稿未恢复 |
+| 序号 6 后收到回复 7，频道为 `session:sess-01`，正文所属会话为 `sess-02` | 回复写入 `sess-01`，游标推进至 7 | 无新回复，游标停在 6，原草稿不变 |
+
+`b5e1163` 的共享回放扩展到 27 步，另验证了拒绝跨会话帧后仍能接收同序号的合法回复，下一轮可正常追加文本。内存连接测试验证了序号从 5 跳到 7 时从 5 重新订阅，补齐 6、7 时不重发写请求。活动连接和缓存恢复时的纪元切换测试也通过了。
+
+两版分别用 `git archive` 导出，按 [P0 构建步骤](p0-build.md) 在不含 Node 的 PATH 下测试，不共享 `.build` 或 DerivedData。使用 Xcode 27.3、Swift 6.4.4，Swift 编译并发设为 3，SQLiteLib 复用本机锁定的 `69395d1`。每版均通过 342 项测试，其中 KotoProtocol 22 项、KotoCore 182 项、KotoDesign 131 项、KotoDiffWeb 7 项。
+
+两版 KotoIOS 模拟器构建均包含 arm64 和 x86_64。Xcode 提示 CoreSimulator 1174.21.0 低于 1215.3.0。本次只构建通用模拟器目标，未启动模拟器或更改系统组件。
+
+两版 TestFlight 归档干跑均通过，脚本确认 `dev.koto.ios`、`koto://`、远程通知和 AppIcon 配置。归档内 KotoDiffWeb 离线资源与源码逐项一致。未验证真实签名、上传或推送送达。
+
+本机 `~/Library/Application Support/KotoMigration/P4/` 下的 `20261215-ee77fa2-apple` 和 `20261215-b5e1163-apple` 分别保留回放程序、输入、测试和构建日志。进入对应目录执行 `shasum -a 256 -c SHA256SUMS` 可校验文件。
