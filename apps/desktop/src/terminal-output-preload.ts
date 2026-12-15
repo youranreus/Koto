@@ -8,10 +8,12 @@ const consumers = new Set<Consumer>();
 // Keep the receipt in the isolated world. Frames for unmounted screens
 // drain immediately, without retaining or replaying their contents.
 ipcRenderer.on(terminalData, async (_event, frame: TerminalFrame, token: string) => {
+  let retire: (() => void) | undefined;
   try {
-    observeTerminalOutput(frame);
+    retire = observeTerminalOutput(frame);
     await Promise.allSettled(Array.from(consumers, async (consume) => consume(frame)));
   } finally {
+    retire?.();
     ipcRenderer.send(terminalConsumed, token);
   }
 });

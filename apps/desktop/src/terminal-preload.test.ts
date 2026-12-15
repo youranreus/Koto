@@ -185,3 +185,31 @@ it("requires a same-task trusted text event for a Chromium composition marked un
   await expect(terminal(input)).rejects.toThrow();
   expect(invoke).toHaveBeenCalledTimes(1);
 });
+
+it("binds RGB reports to the queried color, instance and complete OSC terminator", async () => {
+  const { observeTerminalOutput } = await import("./terminal-preload.ts");
+  const output = (text: string) =>
+    observeTerminalOutput({ ...request, data: new TextEncoder().encode(text) });
+  const response = { ...request, data: "\x1b]11;rgb:1212/3434/5656\x1b\\" };
+  output("\x1b]11;?\x1b");
+  await expect(terminal(response)).rejects.toThrow();
+  output("\\");
+  await expect(terminal({ ...response, id: "two" })).rejects.toThrow();
+  await expect(
+    terminal({ ...response, data: response.data.replace("11;", "10;") }),
+  ).rejects.toThrow();
+  await expect(terminal({ ...response, data: `${response.data}\r` })).rejects.toThrow();
+  await expect(
+    terminal({ ...response, data: response.data.replace("1212", "nope") }),
+  ).rejects.toThrow();
+  await terminal(response);
+  await expect(terminal(response)).rejects.toThrow();
+  expect(invoke).toHaveBeenCalledTimes(1);
+});
+
+it("retires unused background replies as soon as xterm consumes the frame", async () => {
+  const { observeTerminalOutput } = await import("./terminal-preload.ts");
+  const consumed = observeTerminalOutput({ ...request, data: new TextEncoder().encode("\x1b[6n") });
+  consumed?.();
+  await expect(terminal({ ...request, data: "\x1b[1;1R" })).rejects.toThrow();
+});

@@ -56,7 +56,7 @@ export function emulator(
     fontFamily: getComputedStyle(node).getPropertyValue("--koto-font-mono"),
     documentOverride: terminalDocument(),
     linkHandler: { activate },
-    disableStdin: item.status !== "live",
+    disableStdin: true,
     scrollback: 5000,
   });
   const fit = new FitAddon();
@@ -71,7 +71,17 @@ export function emulator(
     markers.push(marker);
     if (markers.length > 500) markers.shift()?.dispose();
   }
+  // xterm also emits automatic reports on onData. Suppress unsupported
+  // queries at the parser so they never masquerade as a failed user action.
+  term.parser.registerDcsHandler({ intermediates: "$", final: "q" }, () => true);
+  term.parser.registerCsiHandler({ intermediates: "$", final: "p" }, () => true);
+  term.parser.registerCsiHandler({ prefix: "?", intermediates: "$", final: "p" }, () => true);
+  term.parser.registerOscHandler(4, (text) => text.includes("?"));
+  for (const id of [10, 11, 12])
+    term.parser.registerOscHandler(id, (text) => text !== "?" && text.includes("?"));
   term.onData((data) => {
+    // Focus reports can be emitted on programmatic focus without a query.
+    if (data === "\x1b[I" || data === "\x1b[O") return;
     if (data === "\r") mark();
     send({ kind: "input", id, data });
   });
@@ -116,7 +126,9 @@ export function emulator(
       const focus = visible && next.status === "live" && (!shown || current.status !== "live");
       shown = visible;
       current = next;
-      term.options.disableStdin = next.status !== "live";
+      // Keep parsing hidden output, but xterm must not answer queries as
+      // interactive input while Main considers this instance inactive.
+      term.options.disableStdin = !visible || next.status !== "live";
       if (visible) {
         measure();
         if (focus) term.focus();
