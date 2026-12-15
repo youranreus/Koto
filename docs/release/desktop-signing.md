@@ -14,7 +14,7 @@ pnpm exec tsc --noEmit -p tsconfig.json
 
 原 [P1 签名](../migration/p1-native.md)单参数命令和 [P6 双版本夹具](../migration/p6-update-signed.md)保留本地 Developer ID 与 `--timestamp=none`，只供演练。它们需要本机签名身份，不能作为正式签名证据。
 
-另在获准使用系统公证检查的隔离 Mac 上，按下列步骤复查历史拒绝。此检查可能联网，不提交公证。用 Bash 从仓库根目录运行。仅解压副本，前后复核原件。出口非零时核对错误确为未公证或无时间戳，缺文件、工具异常和访问受限都不能当成通过。
+另在获准使用系统公证检查的隔离 Mac 上，按下列步骤复查历史拒绝。此检查可能联网，不提交公证。用 Bash 从仓库根目录运行。仅解压副本，前后复核原件。只有 notarized 检查在 Gatekeeper 对该应用返回拒绝（退出码 3），且详细复查再次拒绝并报告 `source=Unnotarized Developer ID` 时，负例才通过。意外放行、其他拒绝、缺文件、工具异常或访问受限都应停止。
 
 ```bash
 set -euo pipefail
@@ -26,10 +26,10 @@ ditto -x -k "$archive/1/KotoMac.zip" "$work"
 app="$work/KotoMac.app"
 node --input-type=module -e 'import {inspectLocalBundle} from "./apps/desktop/src/update-macos.ts"; console.log(await inspectLocalBundle(process.argv[1]))' "$app"
 status=0
-node deploy/scripts/desktop-release.ts notarized "$app" 0.0.1 1.0.0 >"$work/rejection.log" 2>&1 || status=$?
+node --input-type=module -e 'import {expectUnnotarized} from "./deploy/scripts/desktop-release.ts"; console.log(await expectUnnotarized(process.argv[1], "0.0.1", "1.0.0"))' "$app" >"$work/rejection.log" 2>&1 || status=$?
 check_archive
 cat "$work/rejection.log"
-test "$status" -ne 0
+test "$status" -eq 0
 ```
 
 ## 正式候选
@@ -54,8 +54,8 @@ bash deploy/scripts/sign-desktop.sh --release "$version" "$machine" "$previous" 
 ## 公证和安装前置
 
 1. 签名成功后用 `ditto -c -k --keepParent "$app" "$zip"` 归档到新的 ZIP。另行授权后使用发布机现有公证流程提交 ZIP，只接受 Accepted。对原应用执行 `xcrun stapler staple "$app"` 和 `xcrun stapler validate "$app"`，再运行 `node deploy/scripts/desktop-release.ts notarized "$app" "$version" "$machine" "$digest"`。这里的 `digest` 为刚核准的候选载荷摘要。该入口强制公证及 Gatekeeper 检查。
-2. 只把该应用放进空目录，用 `hdiutil create -srcfolder "$folder" -fs HFS+ -format UDZO "$image"` 制作镜像。文件名按 Node 架构使用 `KotoMac-arm64.dmg` 或 `KotoMac-x64.dmg`。执行 `codesign --timestamp --sign "$DEVELOPER_ID_APPLICATION" "$image"`。单独公证镜像，Accepted 后对镜像执行相同的 staple 和 validate，再执行 `hdiutil verify "$image"` 及下列生产检查。记录最终镜像 SHA-256。
+2. 将 `image` 设为新镜像的绝对路径，后续所有步骤沿用同一路径。只把该应用放进空目录，用 `hdiutil create -srcfolder "$folder" -fs HFS+ -format UDZO "$image"` 制作镜像。文件名按 Node 架构使用 `KotoMac-arm64.dmg` 或 `KotoMac-x64.dmg`。执行 `codesign --timestamp --sign "$DEVELOPER_ID_APPLICATION" "$image"`。单独公证镜像，Accepted 后对镜像执行相同的 staple 和 validate，再执行 `hdiutil verify "$image"` 及下列生产检查。记录最终镜像 SHA-256。
    ```bash
-   node --input-type=module -e 'import {verifyImage} from "./apps/desktop/src/update-macos.ts"; await verifyImage(process.argv[1])' "$image"
+   node --input-type=module -e 'import {resolve} from "node:path"; import {verifyImage} from "./apps/desktop/src/update-macos.ts"; await verifyImage(resolve(process.argv[1]))' "$image"
    ```
 3. 在隔离机只读挂载，复验镜像内应用的 notarized 入口、版本、应用签名摘要和载荷摘要与候选一致，卸载。两版分别通过且满足前序验收后，才可按 [P6 实机步骤](../migration/p6-release.md)由用户手动安装、验证授权与服务归属、兼容更新 PID、失败恢复和数据完整性。禁止静默或 Hub 触发，禁止回切 Swift。

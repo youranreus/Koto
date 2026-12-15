@@ -40,9 +40,11 @@ export async function audit(
   assert.equal(manifest.platform, "darwin");
   assert.equal(manifest.arch, arch);
   assert.match(manifest.nodeVersion, /^26\.\d+\.\d+$/);
+  // The updater reports seals only. Release signing also requires the host architecture
+  // and a secure timestamp on every slice, including non-host slices.
   for (const file of files) {
     const slices = (await systemTool("/usr/bin/lipo", ["-archs", file])).stdout.trim().split(/\s+/);
-    assert(slices.includes(arch), file);
+    assert(slices.includes(arch), `missing architecture ${arch} in ${file}`);
     for (const slice of slices) {
       const info = await systemTool("/usr/bin/codesign", [
         "--display",
@@ -51,10 +53,39 @@ export async function audit(
         slice,
         file,
       ]);
-      assert(/^Timestamp=(?!none)\S/m.test(info.stderr), file);
+      assert(
+        /^Timestamp=(?!none)\S/m.test(info.stderr),
+        `missing timestamp for ${slice} in ${file}`,
+      );
     }
   }
   return release;
+}
+
+// Only the archived P6 negative control should pass this assertion.
+export async function expectUnnotarized(path: string, version: string, machineVersion: string) {
+  const tool = "/usr/sbin/spctl";
+  const args = ["--assess", "--type", "execute", "--ignore-cache"];
+  async function rejection(check: Promise<unknown>, flags: string[]) {
+    try {
+      await check;
+    } catch (error) {
+      const { cmd, code, stderr } = error as { cmd?: string; code?: number; stderr?: string };
+      if (
+        cmd !== [tool, ...args, ...flags, path].join(" ") ||
+        code !== 3 ||
+        stderr?.split("\n")[0] !== `${path}: rejected`
+      )
+        throw error;
+      return stderr;
+    }
+    assert.fail("expected Gatekeeper rejection");
+  }
+  await rejection(audit("notarized", path, version, machineVersion), []);
+  const verbose = ["-vvv"];
+  const evidence = await rejection(systemTool(tool, [...args, ...verbose, path]), verbose);
+  assert.match(evidence, /^source=Unnotarized Developer ID$/m);
+  return evidence;
 }
 
 if (import.meta.main) {

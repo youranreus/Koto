@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import { audit } from "../deploy/scripts/desktop-release.ts";
+import { audit, expectUnnotarized } from "../deploy/scripts/desktop-release.ts";
 
 const command = vi.hoisted(() =>
   vi.fn<(tool: string, args: string[]) => { stdout: string; stderr: string }>(),
@@ -76,8 +76,11 @@ function bundle(failure = "") {
   });
   return root;
 }
-test.each(["arch", "timestamp"])("rejects a nested Mach-O with invalid %s", async (reason) => {
-  await expect(audit("signed", bundle(reason), "1.2.3", "1.0.0")).rejects.toThrow(/hidden/);
+test.each([
+  ["arch", /missing architecture .*hidden/],
+  ["timestamp", /missing timestamp .*hidden/],
+] as const)("rejects a nested Mach-O with invalid %s", async (reason, rejection) => {
+  await expect(audit("signed", bundle(reason), "1.2.3", "1.0.0")).rejects.toThrow(rejection);
 });
 
 test("reuse requires an approved payload from a notarized earlier release and identical output", async () => {
@@ -96,3 +99,33 @@ test("reuse requires an approved payload from a notarized earlier release and id
   writeFileSync(join(app, "Contents/Resources/koto-machine/new"), "drift");
   await expect(audit("signed", app, "1.2.3", "1.0.0", approved.payload)).rejects.toThrow();
 });
+
+function historicalSample(failure = "") {
+  const app = bundle();
+  const tools = command.getMockImplementation();
+  if (!tools) throw Error();
+  command.mockImplementation((tool, args) => {
+    if (!tool.endsWith("spctl")) return tools(tool, args);
+    if (failure === "accepted") return { stdout: "", stderr: "" };
+    if (failure === "tool") throw Error("access denied");
+    const source =
+      args.includes("-vvv") && failure !== "other" ? "source=Unnotarized Developer ID\n" : "";
+    throw Object.assign(Error("rejected"), {
+      cmd: [tool, ...args].join(" "),
+      code: failure === "exit" ? 1 : 3,
+      stderr: `${app}: rejected\n${source}`,
+    });
+  });
+  return expectUnnotarized(app, "1.2.3", "1.0.0");
+}
+
+test("historical sample requires Gatekeeper rejection confirmed as unnotarized", async () => {
+  await expect(historicalSample()).resolves.toContain("Unnotarized Developer ID");
+});
+
+test.each(["tool", "exit", "other", "accepted"])(
+  "historical sample fails on unexpected Gatekeeper result %s",
+  async (result) => {
+    await expect(historicalSample(result)).rejects.toThrow();
+  },
+);
