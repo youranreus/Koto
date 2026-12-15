@@ -3,13 +3,12 @@ import ImageIO
 import KotoCore
 import PDFKit
 import SwiftUI
-import WebKit
 
 /// Receives bytes only. The renderer never learns the local or remote workspace URL.
 public struct KotoDocumentPreview: View {
     private enum Content {
         case markdown(String)
-        case svg(String)
+        case svg(NSImage)
         case image(CGImage)
         case pdf(PDFDocument)
         case damaged
@@ -19,8 +18,9 @@ public struct KotoDocumentPreview: View {
 
     public init(format: KotoDocumentFormat, data: Data) {
         switch format {
-        case .markdown: content = String(data: data, encoding: .utf8).map(Content.markdown) ?? .damaged
-        case .svg: content = KotoSVGDocument.html(data).map(Content.svg) ?? .damaged
+        case .markdown:
+            content = data.contains(0) ? .damaged : String(data: data, encoding: .utf8).map(Content.markdown) ?? .damaged
+        case .svg: content = KotoSVGDocument.image(data).map(Content.svg) ?? .damaged
         case .image: content = Self.raster(data).map(Content.image) ?? .damaged
         case .pdf: content = Self.pdf(data).map(Content.pdf) ?? .damaged
         }
@@ -33,7 +33,7 @@ public struct KotoDocumentPreview: View {
                 KotoStreamingMarkdownView(markdown: text, isolatedPreview: true)
                     .padding(.vertical, KotoDesignTokens.Spacing.sm)
             }
-        case .svg(let html): KotoSVGDocument(html: html)
+        case .svg(let image): Image(nsImage: image).resizable().scaledToFit()
         case .image(let image): RasterPreview(image: image)
         case .pdf(let document): PDFPreview(document: document)
         case .damaged:
@@ -86,10 +86,10 @@ private struct RasterPreview: View {
                     KotoIconButton(.circleMinus, size: .xs, accessibilityLabel: "缩小") { scale = zoom / 1.25 }
                         .disabled(zoom <= 0.01)
                     Button(Double(zoom).formatted(.percent.precision(.fractionLength(0)))) { scale = 1 }
-                        .monospacedDigit().help("原始大小")
+                        .monospacedDigit().help("原始大小").kotoPointerCursor()
                     KotoIconButton(.circlePlus, size: .xs, accessibilityLabel: "放大") { scale = zoom * 1.25 }
                         .disabled(zoom >= 16)
-                    Button("适应窗口") { scale = nil }
+                    Button("适应窗口") { scale = nil }.kotoPointerCursor()
                 }
                 .buttonStyle(.plain)
                 .padding(KotoDesignTokens.Spacing.sm)
@@ -119,31 +119,42 @@ private struct PDFPreview: NSViewRepresentable {
     func updateNSView(_ view: Reader, context: Context) {}
 }
 
-/// Use SVG's restricted image mode. Never insert SVG markup into the DOM.
-struct KotoSVGDocument: NSViewRepresentable {
-    let html: String
+/// Pass only a static SVG subtree to AppKit. No document URL, processing
+/// instructions, active elements, external stylesheets or resource references.
+enum KotoSVGDocument {
+    private static let elements: Set<String> = [
+        "svg", "g", "defs", "path", "rect", "circle", "ellipse", "line", "polygon",
+        "polyline", "text", "tspan", "title", "desc", "use", "symbol", "clipPath",
+        "mask", "pattern", "linearGradient", "radialGradient", "stop", "marker", "style"
+    ]
 
-    static func html(_ data: Data) -> String? {
+    static func image(_ data: Data) -> NSImage? {
         guard let text = String(data: data, encoding: .utf8),
               !text.contains("<!DOCTYPE"), !text.contains("\0"),
-              let document = try? XMLDocument(data: data, options: [.nodeLoadExternalEntitiesNever]),
-              document.rootElement()?.name == "svg" else { return nil }
-        return """
-        <!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:">
-        <body marginwidth="0" marginheight="0"><img width="100%" height="100%" alt="图片已损坏，无法预览"
-        src="data:image/svg+xml;base64,\(data.base64EncodedString())"></body>
-        """
+              let document = try? XMLDocument(xmlString: text, options: [.nodeLoadExternalEntitiesNever]),
+              let root = document.rootElement(), root.name == "svg", isStatic(root) else { return nil }
+        return NSImage(data: Data(root.xmlString.utf8))
     }
 
-    func makeNSView(context: Context) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
-        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
-        let view = WKWebView(frame: .zero, configuration: configuration)
-        view.loadHTMLString(html, baseURL: nil)
-        return view
+    private static func isStatic(_ element: XMLElement) -> Bool {
+        guard let name = element.name, elements.contains(name) else { return false }
+        for attribute in element.attributes ?? [] {
+            guard let key = attribute.localName?.lowercased(), let value = attribute.stringValue,
+                  !key.hasPrefix("on"), key != "base", key != "src",
+                  key != "href" || value.hasPrefix("#"), safeStyle(value) else { return false }
+        }
+        if name == "style", !safeStyle(element.stringValue ?? "") { return false }
+        return (element.children ?? []).allSatisfy { child in
+            if let nested = child as? XMLElement { return isStatic(nested) }
+            return child.kind == .text || child.kind == .comment
+        }
     }
 
-    func updateNSView(_ view: WKWebView, context: Context) {}
+    /// Permit paint servers inside this image, without CSS escapes or imports.
+    private static func safeStyle(_ value: String) -> Bool {
+        let css = value.lowercased()
+        guard !css.contains("@"), !css.contains("\\"), !css.contains("/*") else { return false }
+        return !css.replacingOccurrences(of: "url(#", with: "").contains("url")
+    }
 }
 #endif

@@ -11,6 +11,16 @@ import { createKotoError, KotoTransportError } from "@koto/transport";
 function invalid(message: string): never {
   throw new KotoTransportError(createKotoError("invalid_request", message, false));
 }
+const sourceDocument = /\.(?:md|markdown|svg)$/i;
+const binaryDocument = /\.(?:png|jpe?g|gif|webp|heic|heif|tiff?|bmp|avif|pdf)$/i;
+
+function invalidText(path: string, reason: string): never {
+  if (!sourceDocument.test(path)) invalid(reason);
+  throw new KotoTransportError(
+    createKotoError("invalid_request", reason, false, { damagedDocument: true }),
+  );
+}
+
 function changed(): never {
   throw new KotoTransportError(createKotoError("conflict", "File changed during preview", false));
 }
@@ -51,11 +61,11 @@ async function locate(file: FileHandle, size: number, params: ProjectFileReadPar
     const { bytesRead } = await file.read(block, 0, Math.min(block.length, size - cursor), cursor);
     if (!bytesRead) changed();
     const data = block.subarray(0, bytesRead);
-    if (data.includes(0)) invalid("Binary file");
+    if (data.includes(0)) invalidText(params.path, "Binary file");
     try {
       decoder.decode(data, { stream: cursor + bytesRead < size });
     } catch {
-      invalid("Invalid UTF-8 file");
+      invalidText(params.path, "Invalid UTF-8 file");
     }
     let start = 0;
     while (start <= bytesRead) {
@@ -172,13 +182,14 @@ async function precedingPage(
 export async function readSourcePage(file: FileHandle, params: ProjectFileReadParams) {
   const { size, revision } = await identity(file);
   if (params.revision && params.revision !== revision) changed();
-  if (params.preview) {
-    if (
-      !params.sessionId ||
-      !/\.(?:md|markdown|svg|png|jpe?g|gif|webp|heic|heif|tiff?|bmp|avif|pdf)$/i.test(params.path)
-    ) {
-      invalid("Preview requires a session and a supported document");
-    }
+  // Choose by the authorized, resolved target, never the extension of a symlink.
+  // Source documents first open a normal page. A versioned follow-up asks for
+  // the complete rendering snapshot only when the first page was insufficient.
+  if (
+    params.preview &&
+    (binaryDocument.test(params.path) || (params.revision && sourceDocument.test(params.path)))
+  ) {
+    if (!params.sessionId) invalid("Preview requires a session");
     // Base64 expansion and the Hub envelope must fit in a single 4 MiB frame.
     if (size > 2 * 1024 * 1024) {
       throw new KotoTransportError(

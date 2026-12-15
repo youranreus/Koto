@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -8,6 +16,7 @@ import {
   machineConfigGetResultSchema,
   machinePolicyUpdateResultSchema,
   machineStatusResultSchema,
+  projectFileReadResultSchema,
   projectPolicyUpdateResultSchema,
   projectRegisterResultSchema,
   sessionCreateResultSchema,
@@ -307,16 +316,46 @@ describe("Machine independent localCeiling validator, policy tightening, red-lin
         preview: true,
         actor,
       });
-    for (const [path, content] of Object.entries({
-      "example.md": "# Heading",
-      "example.svg": '<svg xmlns="http://www.w3.org/2000/svg"/>',
-      "example.png": "\x89PNG\r\n\x1a\n\0",
-      "example.pdf": "%PDF-1.7\n%\x80\0",
-    })) {
-      const bytes = Buffer.from(content, "latin1");
+    const fixtures = join(import.meta.dirname, "../../../tests/fixtures/preview");
+    for (const path of ["example.md", "example.svg", "example.png", "example.pdf"]) {
+      const bytes = readFileSync(join(fixtures, path));
       writeFileSync(join(repoDir, path), bytes);
+      const binary = path.endsWith(".png") || path.endsWith(".pdf");
+      const expected = binary
+        ? { previewBase64: bytes.toString("base64") }
+        : { content: bytes.toString() };
+      const alias = path + (binary ? ".md" : ".png");
+      symlinkSync(path, join(repoDir, alias));
       for (const mux of [localMux, remoteHubMux]) {
-        expect(await read(mux, path)).toMatchObject({ previewBase64: bytes.toString("base64") });
+        expect(await read(mux, path)).toMatchObject({ path, ...expected });
+        expect(await read(mux, alias)).toMatchObject({ path, ...expected });
+      }
+    }
+    const expanded = `# Large\n${"x".repeat(80_000)}`;
+    writeFileSync(join(repoDir, "large.md"), expanded);
+    const page = projectFileReadResultSchema.parse(await read(remoteHubMux, "large.md"));
+    expect(page.truncated).toBe(true);
+    const { revision } = page;
+    if (!revision) throw new Error("Expected source revision");
+    const fullDocument = () =>
+      remoteHubMux.request("project.file.read", {
+        projectId,
+        sessionId: session.sessionId,
+        path: "large.md",
+        preview: true,
+        revision,
+      });
+    expect(await fullDocument()).toMatchObject({
+      previewBase64: Buffer.from(expanded).toString("base64"),
+    });
+    writeFileSync(join(repoDir, "large.md"), "changed");
+    await expect(fullDocument()).rejects.toMatchObject({ kotoError: { code: "conflict" } });
+    for (const path of ["broken.md", "broken.svg"]) {
+      for (const bytes of [Buffer.from([0]), Buffer.from([0xff])]) {
+        writeFileSync(join(repoDir, path), bytes);
+        await expect(read(remoteHubMux, path)).rejects.toMatchObject({
+          kotoError: { code: "invalid_request", details: { damagedDocument: true } },
+        });
       }
     }
     await remoteHubMux.request(

@@ -185,12 +185,14 @@ struct KotoSessionFilePaneView: View {
         case .forbidden: "没有权限读取此文件"
         case .notFound: "找不到此文件"
         case .unsupported: "此文件不支持预览"
-        case .tooLarge: "文件超过 2 MB，无法预览"
+        case .tooLarge: documentSizeWarning
         case .damaged: "文件已损坏，无法预览"
         case .failed: "读取文件失败"
         }
     }
 }
+
+private let documentSizeWarning = "文件超过 \(KotoDocumentFormat.maxBytes / (1024 * 1024)) MB，无法预览"
 
 private struct DocumentBody<Source: View>: View {
     let format: KotoDocumentFormat?
@@ -250,7 +252,7 @@ private struct StandalonePreview: Identifiable {
                 return "此文件无法作为文本预览"
             }
             return text
-        case .failure(.tooLarge): return "文件超过 2 MB，无法预览"
+        case .failure(.tooLarge): return documentSizeWarning
         case .failure: return "无法读取所选文件"
         }
     }

@@ -150,12 +150,13 @@ struct ComposerMentionsStoreTests {
         }
         let line = params.startLine ?? 1
         let lastLine = line + content.filter { $0 == "\n" }.count
+        let binary = params.preview == true && KotoDocumentFormat(path: params.path)?.requiresBinary == true
         let result = KotoProjectFileReadResult(
-            previewBase64: params.preview == true ? Data(content.utf8).base64EncodedString() : nil,
+            previewBase64: binary ? content : nil,
             projectId: params.projectId, machineId: machineID, path: params.path,
-            startLine: line, endLine: lastLine, totalLines: lastLine,
-            revision: content == "replaced" ? "v2" : "v1", content: content,
-            truncated: false, byteLength: content.utf8.count
+            startLine: line, endLine: binary ? 0 : lastLine, totalLines: binary ? 0 : lastLine,
+            revision: content == "replaced" ? "v2" : "v1", content: binary ? "" : content,
+            truncated: false, byteLength: binary ? (Data(base64Encoded: content)?.count ?? 0) : content.utf8.count
         )
         let response = KotoResFrame(id: req.id, ok: true, result: try? KotoJSONCodec.encodeToValue(result))
         if params.path == "slow.swift" || params.findText == "delayed" {
@@ -563,13 +564,17 @@ struct ComposerMentionsStoreTests {
         let session = TestFixtures.makeSession(machineId: machineID)
         let id = session.sessionId
         store.sessionsById[id] = session
-        for path in ["report.md", "report.svg", "photo.PNG", "report.pdf"] {
-            recorded.setFileText(machineID + path, sessionID: id)
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../../../../tests/fixtures/preview")
+        for path in ["example.md", "example.svg", "example.png", "example.pdf"] {
+            let expected = try Data(contentsOf: root.appending(path: path))
+            let binary = path.hasSuffix(".png") || path.hasSuffix(".pdf")
+            recorded.setFileText(binary ? expected.base64EncodedString() : String(decoding: expected, as: UTF8.self), sessionID: id)
             let location = try #require(KotoSessionFileLocation(path: path))
             await store.openSessionFile(location, sessionID: id)
             let tab = try #require(store.sessionFilePanes[id]?.selectedTab)
             let bytes = try await store.documentPreview(for: tab, sessionID: id)
-            #expect(bytes == Data((machineID + path).utf8))
+            #expect(bytes == expected)
         }
         #expect(recorded.localCount(method: "project.file.read") == (machineID == "machine-local" ? 4 : 0))
         #expect(recorded.remoteCount(method: "project.file.read") == (machineID == "machine-remote" ? 4 : 0))

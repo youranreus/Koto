@@ -19,14 +19,35 @@ import PDFKit
 import AppKit
 
 extension DocumentPreviewTests {
-    @Test func svgIsOnlyAnInertImageWithNoBaseURL() throws {
-        let input = #"<svg xmlns="http://www.w3.org/2000/svg"><script>bad()</script><image href="../secret.png"/></svg>"#
-        let html = try #require(KotoSVGDocument.html(Data(input.utf8)))
-        #expect(!html.contains("secret.png"))
-        #expect(!html.contains("<script"))
-        #expect(html.contains("default-src 'none'; img-src data:"))
-        #expect(KotoSVGDocument.html(Data("<svg>".utf8)) == nil)
-        #expect(KotoSVGDocument.html(Data("<!DOCTYPE svg SYSTEM 'file:///tmp/foo'><svg/>".utf8)) == nil)
+    @Test func macReadersDecodeTheSameSnapshotsAsMachineAndHub() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../../../../tests/fixtures/preview")
+        func bytes(_ ext: String) throws -> Data {
+            try Data(contentsOf: root.appending(path: "example." + ext))
+        }
+        let text = String(decoding: try bytes("md"), as: UTF8.self)
+        let parsed = try KotoPreviewMarkdownParser().attributedString(for: text)
+        #expect(String(parsed.characters).contains("Report"))
+        let vector = try #require(KotoSVGDocument.image(try bytes("svg")))
+        #expect(vector.tiffRepresentation != nil)
+        #expect(KotoDocumentPreview.raster(try bytes("png"))?.width == 16)
+        let pdf = try #require(KotoDocumentPreview.pdf(try bytes("pdf")))
+        #expect(pdf.pageCount == 2)
+        #expect(pdf.page(at: 1)?.thumbnail(of: NSSize(width: 40, height: 40), for: .mediaBox).isValid == true)
+    }
+
+    @Test func noExternalReferencesReachTheNativeSVGDecoder() throws {
+        for markup in [
+            #"<script>bad()</script>"#, #"<image href="../secret.png"/>"#,
+            #"<use href="file:///tmp/private.svg"/>"#, #"<style>@import 'https://example.org/test.css'</style>"#,
+            #"<path fill="url(https://example.org/pattern)"/>"#, #"<rect onclick="bad()"/>"#,
+            ##"<g xml:base="file:///tmp/"><use href="#object"/></g>"##
+        ] {
+            let source = "<svg xmlns=\"http://www.w3.org/2000/svg\">\(markup)</svg>"
+            #expect(KotoSVGDocument.image(Data(source.utf8)) == nil)
+        }
+        #expect(KotoSVGDocument.image(Data("<svg>".utf8)) == nil)
+        #expect(KotoSVGDocument.image(Data("<!DOCTYPE svg SYSTEM 'file:///tmp/foo'><svg/>".utf8)) == nil)
     }
 
     @Test func nativeReadersValidateContentsBeforeDisplay() throws {

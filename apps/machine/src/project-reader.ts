@@ -274,11 +274,12 @@ export class ProjectReadManager {
           createKotoError("conflict", "File changed while opening", false),
         );
       }
+      const path = relative(target.cwd, realFilePath).replaceAll("\\", "/");
       return projectFileReadResultSchema.parse({
         projectId: target.projectId,
         machineId: target.machineId,
-        path: relative(target.cwd, realFilePath).replaceAll("\\", "/"),
-        ...(await readSourcePage(file, params)),
+        path,
+        ...(await readSourcePage(file, { ...params, path })),
       });
     } finally {
       await file.close();

@@ -96,7 +96,9 @@ public enum KotoSessionFileFailure: Error, Equatable, Sendable {
             case .forbidden, .unauthorized: self = .forbidden
             case .notFound: self = .notFound
             case .invalidRequest:
-                self = error.kotoError?.details?["previewTooLarge"] == .bool(true) ? .tooLarge : .unsupported
+                if error.kotoError?.details?["previewTooLarge"] == .bool(true) { self = .tooLarge }
+                else if error.kotoError?.details?["damagedDocument"] == .bool(true) { self = .damaged }
+                else { self = .unsupported }
             default: self = .failed
             }
         }
@@ -177,7 +179,7 @@ extension KotoStore {
                 targetMachineId: session.machineId,
                 method: "project.file.read",
                 params: KotoProjectFileReadParams(
-                    preview: KotoDocumentFormat(path: location.path)?.requiresBinary == true ? true : nil,
+                    preview: true,
                     projectId: session.projectId, path: location.path, sessionId: sessionID,
                     startLine: location.lines?.lowerBound, lineByteOffset: lineByteOffset
                 )
