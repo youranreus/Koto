@@ -6,7 +6,7 @@ import type {
   ProjectSearchParams,
   ProjectSearchResult,
 } from "@koto/protocol";
-import { createKotoError, KotoTransportError } from "@koto/transport";
+import { createKotoError, KotoTransportError, MAX_TEXT_FRAME_BYTES } from "@koto/transport";
 
 const maxMatches = 200;
 const maxLine = 4096;
@@ -149,6 +149,17 @@ export class WorkspaceSearches {
         } catch (error) {
           if (!folder) throw error;
           truncated = true;
+        }
+      }
+      // A control character may occupy six bytes in JSON. Limit the encoded
+      // excerpts too, leaving room for the RPC envelope and Hub forwarding.
+      let budget = MAX_TEXT_FRAME_BYTES * 0.75;
+      for (const [index, match] of matches.entries()) {
+        budget -= Buffer.byteLength(JSON.stringify(match)) + 1;
+        if (budget < 0) {
+          matches.length = index;
+          truncated = true;
+          break;
         }
       }
       const cancelled = job.signal.aborted;

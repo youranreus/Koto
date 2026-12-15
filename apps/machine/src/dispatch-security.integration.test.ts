@@ -348,6 +348,15 @@ describe("Machine independent localCeiling validator, policy tightening, red-lin
     expect(await fullDocument()).toMatchObject({
       previewBase64: Buffer.from(expanded).toString("base64"),
     });
+    const range = {
+      projectId,
+      sessionId: session.sessionId,
+      expectedCwd: session.cwd,
+      path: "large.md",
+      actor: "mind",
+      offset: 0,
+    };
+    expect(await remoteHubMux.request("project.file.chunk", range)).toMatchObject({ revision });
     writeFileSync(join(repoDir, "large.md"), "changed");
     await expect(fullDocument()).rejects.toMatchObject({ kotoError: { code: "conflict" } });
     for (const path of ["broken.md", "broken.svg"]) {
@@ -366,6 +375,10 @@ describe("Machine independent localCeiling validator, policy tightening, red-lin
       },
       { clientActionId: "deny-previews" },
     );
+    // Re-authorize before revealing a changed revision or returning any part of a file.
+    await expect(
+      remoteHubMux.request("project.file.chunk", { ...range, offset: 1, revision }),
+    ).rejects.toMatchObject({ kotoError: { code: "forbidden" } });
     await expect(read(remoteHubMux, "example.pdf", "mind")).rejects.toMatchObject({
       kotoError: { code: "forbidden" },
     });
