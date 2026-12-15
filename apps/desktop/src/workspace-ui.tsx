@@ -1,0 +1,133 @@
+import { Button } from "@koto/design";
+import { useCallback, useEffect, useState } from "react";
+import type { DesktopBridge, Intent, Snapshot, View } from "./access.ts";
+import { Devices } from "./devices.tsx";
+import { Onboarding } from "./onboarding.tsx";
+
+const label = {
+  enabled: "已启用",
+  requiresApproval: "等待批准",
+  notRegistered: "未启用",
+  notFound: "未安装",
+  granted: "已允许",
+  denied: "未允许",
+  unknown: "未确定",
+};
+
+function Status({ bridge }: { bridge: DesktopBridge }) {
+  const [snapshot, setSnapshot] = useState<Snapshot | null>();
+  const refresh = useCallback(() => {
+    setSnapshot(undefined);
+    void bridge.readStatus().then(setSnapshot, () => setSnapshot(null));
+  }, [bridge]);
+  useEffect(refresh, [refresh]);
+  return (
+    <>
+      <h1>本机状态</h1>
+      {snapshot ? (
+        <dl>
+          <dt>本机后台服务</dt>
+          <dd>{label[snapshot.service]}</dd>
+          <dt>完全磁盘访问权限</dt>
+          <dd>{label[snapshot.disk]}</dd>
+          <dt>终端自动化</dt>
+          <dd>{label[snapshot.automation]}</dd>
+          <dt>浏览器</dt>
+          <dd>{snapshot.browserCount ? `已找到 ${snapshot.browserCount} 个` : "系统默认"}</dd>
+        </dl>
+      ) : (
+        <p>{snapshot === null ? "无法读取本机状态，请重试" : "正在检查…"}</p>
+      )}
+      <Button data-check-service="" disabled={snapshot === undefined} onClick={refresh}>
+        重新检查
+      </Button>
+    </>
+  );
+}
+const initial: View = {
+  revision: 0,
+  connected: false,
+  projects: [],
+  harnesses: [],
+  rows: [],
+  detail: "idle",
+  pending: false,
+};
+
+export function Workspace({ bridge }: { bridge: DesktopBridge }) {
+  const [view, setView] = useState(initial);
+  const [busyKey, setBusyKey] = useState<string>();
+  const [statusKey, setStatusKey] = useState(0);
+  const update = useCallback(
+    (next: View) => setView((current) => (next.revision > current.revision ? next : current)),
+    [],
+  );
+  useEffect(() => {
+    const stop = bridge.listen(update);
+    void bridge.local({ kind: "read" }).then(update, () => {
+      setView((current) =>
+        current === initial ? { ...initial, error: "无法读取工作台，请重新打开 Koto。" } : current,
+      );
+    });
+    return stop;
+  }, [bridge, update]);
+
+  const { targetKey } = view;
+  const busy = !targetKey || busyKey === targetKey;
+  async function run(intent: Intent) {
+    if (!targetKey) return;
+    if (intent.kind !== "draft") setBusyKey(targetKey);
+    try {
+      update(await bridge.local({ ...intent, targetKey }));
+    } catch {
+      setView((current) =>
+        current.targetKey === targetKey
+          ? {
+              ...current,
+              error:
+                intent.kind === "draft"
+                  ? "草稿未保存，请重试。"
+                  : "操作未完成，请检查设备连接后重试。",
+            }
+          : current,
+      );
+    } finally {
+      if (intent.kind === "enable" || intent.kind === "takeover")
+        setStatusKey((value) => value + 1);
+      if (intent.kind !== "draft")
+        setBusyKey((current) => (current === targetKey ? undefined : current));
+    }
+  }
+  if (!targetKey) return view.error ? <p role="alert">{view.error}</p> : <p>正在打开工作台…</p>;
+  return (
+    <Onboarding
+      key={targetKey}
+      status={
+        <>
+          <Devices view={view} busy={busy} onIntent={run} />
+          {view.mode !== "remote" && <Status key={statusKey} bridge={bridge} />}
+        </>
+      }
+      view={view}
+      busy={busy}
+      error={view.error}
+      onEnable={
+        view.mode === "cli" || view.mode === "remote" || view.remote
+          ? undefined
+          : () => void run({ kind: "enable" })
+      }
+      onConnect={() => void run({ kind: "connect" })}
+      onAddProject={() => void run({ kind: "pick" })}
+      onSelectProject={(projectId) => void run({ kind: "select", projectId })}
+      onStop={(target) => void run({ kind: "stop", ...target })}
+      onAnswer={(answer) => void run({ kind: "answer", ...answer })}
+      onReturnToDraft={(projectId, pendingId) =>
+        void run({ kind: "returnToDraft", projectId, pendingId })
+      }
+      onDraft={(draft) => void run({ kind: "draft", ...draft })}
+      onSend={(input) => void run({ kind: "send", ...input })}
+      onPrompt={(input) => void run({ kind: "prompt", ...input })}
+      onRefresh={() => void run({ kind: "refresh" })}
+    />
+  );
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readStatus } from "./access.ts";
+import { parseIntent, readStatus } from "./access.ts";
 import { serveAsset } from "./assets.ts";
 
 describe("Desktop status request", () => {
@@ -75,5 +75,43 @@ describe("read-only desktop resources", () => {
       });
       expect(response.status).toBe(403);
     }
+  });
+});
+
+describe("multi-machine intents", () => {
+  it("keeps target bindings on all routed actions, never accepts credentials, local paths or arbitrary addresses", () => {
+    const targetKey = "scope-2";
+    for (const intent of [
+      { kind: "pair" },
+      { kind: "mode", mode: "remote" },
+      { kind: "mode", mode: "embedded" },
+      { kind: "mode", mode: "cli" },
+      { kind: "switch", machineId: "m" },
+      { kind: "reconnectHub" },
+      { kind: "takeover" },
+      { kind: "connect" },
+      { kind: "prompt", sessionId: "s", prompt: "继续" },
+      { kind: "draft", sessionId: "s", projectId: "p", prompt: "草稿" },
+    ]) {
+      const request = { ...intent, targetKey };
+      expect(parseIntent(request)).toEqual(request);
+      for (const extra of [
+        { token: "secret" },
+        { path: "/" },
+        { address: "localhost" },
+        { targetKey: "" },
+      ])
+        expect(() => parseIntent({ ...request, ...extra })).toThrow();
+    }
+    for (const request of [
+      { kind: "pair", uri: "koto://enroll" },
+      { kind: "mode", mode: "dual" },
+      { kind: "prompt", sessionId: "s", prompt: " " },
+      { kind: "prompt", sessionId: "", prompt: "Hi" },
+      { kind: "switch", machineId: " " },
+      { kind: "draft", sessionId: 3, projectId: "p", prompt: "hi" },
+      { kind: "send", projectId: "p", harnessId: "h", sessionId: "s", prompt: "hi" },
+    ])
+      expect(() => parseIntent({ ...request, targetKey })).toThrow();
   });
 });

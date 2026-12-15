@@ -11,17 +11,29 @@ export type Snapshot = Pick<NativeStatus, "service" | "automation" | "disk"> & {
 };
 export const localChannel = "desktop:local";
 export const updatesChannel = "desktop:local-changed";
-export type Intent =
+export type Mode = "embedded" | "cli" | "remote";
+export type HubStatus = "unpaired" | "reconnect" | "offline" | "connected" | "waiting";
+export type Device = { machineId: string; name: string; local: boolean; connected: boolean };
+export type Intent = { targetKey?: string } & (
+  | { kind: "mode"; mode: Mode }
+  | { kind: "switch"; machineId: string }
+  | { kind: "pair" | "reconnectHub" | "takeover" }
+  | { kind: "prompt"; sessionId: string; prompt: string; pastedTexts?: string[] }
   | { kind: "read" | "enable" | "connect" | "pick" | "refresh" }
   | { kind: "select"; projectId: string }
   | { kind: "returnToDraft"; projectId: string; pendingId: string }
   | ({ kind: "draft" } & LocalDraft)
   | ({ kind: "answer" } & RuntimeAnswer)
   | ({ kind: "stop" } & TurnTarget)
-  | ({ kind: "send" } & FirstMessage);
+  | ({ kind: "send" } & FirstMessage)
+);
 export type View = LocalView & {
   revision: number;
-  machineId?: string | undefined;
+  targetKey?: string | undefined;
+  mode?: Mode | undefined;
+  machines?: readonly Device[] | undefined;
+  hubStatus?: HubStatus | undefined;
+  takeoverAvailable?: boolean | undefined;
   error?: string | undefined;
 };
 export interface DesktopBridge {
@@ -78,6 +90,20 @@ export function localIntent(
 export function parseIntent(request: unknown): Intent {
   if (!request || typeof request !== "object" || Array.isArray(request))
     throw new StatusDenied("拒绝访问");
+  const { targetKey, ...payload } = request as Record<string, unknown>;
+  const intent = parsePayload(payload);
+  if (!Object.hasOwn(request, "targetKey")) {
+    if (
+      ["mode", "switch", "pair", "takeover", "reconnectHub", "prompt"].includes(intent.kind) ||
+      (intent.kind === "draft" && intent.sessionId !== undefined)
+    )
+      throw new StatusDenied("拒绝访问");
+    return intent;
+  }
+  if (!nonempty(targetKey) || intent.kind === "read") throw new StatusDenied("拒绝访问");
+  return { ...intent, targetKey };
+}
+function parsePayload(request: Record<string, unknown>): Intent {
   const keys = Object.keys(request);
   const { kind, projectId, harnessId, model, prompt, pastedTexts } = request as Record<
     string,
@@ -86,6 +112,26 @@ export function parseIntent(request: unknown): Intent {
   const { sessionId, turnId, requestId, decision, selectedOptionId, text, answers } =
     request as Record<string, unknown>;
   switch (kind) {
+    case "mode": {
+      const mode = request.mode;
+      if (keys.length === 2 && (mode === "embedded" || mode === "cli" || mode === "remote"))
+        return { kind, mode };
+      break;
+    }
+    case "switch":
+      if (keys.length === 2 && nonempty(request.machineId))
+        return { kind, machineId: request.machineId };
+      break;
+    case "prompt":
+      if (
+        keys.every((key) => ["kind", "sessionId", "prompt", "pastedTexts"].includes(key)) &&
+        nonempty(sessionId) &&
+        typeof prompt === "string" &&
+        (pastedTexts === undefined || validPastes(pastedTexts)) &&
+        (nonempty(prompt) || pastedTexts)
+      )
+        return { kind, sessionId, prompt, ...(pastedTexts ? { pastedTexts } : {}) };
+      break;
     case "stop":
       if (keys.length === 3 && nonempty(sessionId) && nonempty(turnId))
         return { kind, sessionId, turnId };
@@ -129,6 +175,9 @@ export function parseIntent(request: unknown): Intent {
         };
       break;
     case "read":
+    case "pair":
+    case "takeover":
+    case "reconnectHub":
     case "enable":
     case "connect":
     case "pick":
@@ -147,8 +196,10 @@ export function parseIntent(request: unknown): Intent {
     case "draft":
     case "send":
       if (
-        keys.every((key) =>
-          ["kind", "projectId", "harnessId", "prompt", "model", "pastedTexts"].includes(key),
+        keys.every(
+          (key) =>
+            (key === "sessionId" && kind === "draft" && nonempty(sessionId)) ||
+            ["kind", "projectId", "harnessId", "prompt", "model", "pastedTexts"].includes(key),
         ) &&
         nonempty(projectId) &&
         (nonempty(harnessId) ||
@@ -164,7 +215,13 @@ export function parseIntent(request: unknown): Intent {
           ...(pastedTexts ? { pastedTexts } : {}),
           ...(model ? { model } : {}),
         };
-        if (kind === "draft") return { kind, ...message, ...(harnessId ? { harnessId } : {}) };
+        if (kind === "draft")
+          return {
+            kind,
+            ...message,
+            ...(nonempty(sessionId) ? { sessionId } : {}),
+            ...(harnessId ? { harnessId } : {}),
+          };
         if (harnessId) return { kind, ...message, harnessId };
       }
   }

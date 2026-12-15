@@ -351,3 +351,64 @@ it("requires one answer per question and submits the note with the selected opti
     ],
   });
 });
+
+it("never offers a local picker, connection or service activation for remote targets", () => {
+  render({ remote: true });
+  expect(document.body.textContent).not.toContain("连接本机");
+  expect(document.body.textContent).not.toContain("启用本机");
+  render({ connected: true });
+  expect(document.body.textContent).toContain("该设备上还没有项目");
+  expect(document.body.textContent).not.toContain("添加项目文件夹");
+  render({ ...connected, remote: true });
+  click("Koto");
+  expect(props.onSelectProject).toHaveBeenCalledWith("one");
+  expect(document.body.textContent).not.toContain("添加项目文件夹");
+});
+it("keeps a session's offline follow-up isolated from other sessions and sends only when ready", () => {
+  props.onDraft = vi.fn();
+  props.onPrompt = vi.fn();
+  render({
+    ...active,
+    projectId: "one",
+    stopTarget: undefined,
+    remote: true,
+    sessionId: "A",
+    connected: false,
+  });
+  expect(document.body.textContent).not.toContain("本机已断开");
+  typeDraft("继续核对");
+  expect(props.onDraft).toHaveBeenCalledWith({
+    projectId: "one",
+    sessionId: "A",
+    prompt: "继续核对",
+  });
+  click("发送");
+  expect(props.onPrompt).not.toHaveBeenCalled();
+  render({ sessionId: "B", connected: true });
+  expect(document.querySelector("textarea")?.value).toBe("");
+  render({ sessionId: "A" });
+  expect(document.querySelector("textarea")?.value).toBe("继续核对");
+  click("发送");
+  expect(props.onPrompt).toHaveBeenCalledWith({ sessionId: "A", prompt: "继续核对" });
+  expect(props.onSend).not.toHaveBeenCalled();
+  render({ pending: true });
+  render({ pending: false });
+  expect(document.querySelector("textarea")?.value).toBe("");
+});
+
+it("keeps the next draft editable during a turn even when the device cannot stop it", () => {
+  props.onPrompt = vi.fn();
+  render({ ...active, projectId: "one", sessionId: "A", turnActive: true, stopTarget: undefined });
+  typeDraft("追加信息");
+  click("发送");
+  expect(props.onPrompt).not.toHaveBeenCalled();
+  render({ turnActive: false });
+  click("发送");
+  expect(props.onPrompt).toHaveBeenCalledWith({ sessionId: "A", prompt: "追加信息" });
+});
+
+it("offers a retry on a remote device without cached projects", () => {
+  render({ remote: true, machineId: "A" });
+  click("重新连接");
+  expect(props.onConnect).toHaveBeenCalledOnce();
+});

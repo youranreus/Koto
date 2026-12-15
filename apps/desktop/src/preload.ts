@@ -12,7 +12,9 @@ import {
 contextBridge.exposeInMainWorld("koto", {
   local: async (...args: unknown[]) => {
     if (args.length !== 1) throw Error("拒绝访问");
-    return ipcRenderer.invoke(localChannel, parseIntent(args[0]));
+    const intent = parseIntent(args[0]);
+    if (intent.kind !== "read" && !intent.targetKey) throw Error("拒绝访问");
+    return ipcRenderer.invoke(localChannel, intent);
   },
   listen: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, view: View) => listener(view);

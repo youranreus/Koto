@@ -30,6 +30,10 @@ export function isDecision(value: unknown): value is RuntimeAnswer["decision"] {
 }
 
 export interface LocalView {
+  turnActive?: boolean;
+  machineId?: string | undefined;
+  sessionId?: string | undefined;
+  remote?: boolean | undefined;
   stopTarget?: TurnTarget | undefined;
   requests?: readonly RequestCard[];
   connected: boolean;
@@ -78,6 +82,7 @@ export interface OnboardingProps {
   onAnswer?: (answer: RuntimeAnswer) => void;
   onReturnToDraft?: (projectId: string, pendingId: string) => void;
   onDraft?: (draft: LocalDraft) => void;
+  onPrompt?: (message: { sessionId: string; prompt: string; pastedTexts?: string[] }) => void;
   onSend: (message: FirstMessage) => void;
   onRefresh: () => void;
 }

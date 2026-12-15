@@ -24,7 +24,7 @@ async function checkStatusRefresh(content) {
   });
   for (const service of ["等待批准", "已启用"]) {
     const displayed = await content.executeJavaScript(`(async()=>{
-    const button = document.querySelector("button");
+    const button = document.querySelector("button[data-check-service]");
     if (!button || button.textContent !== "重新检查") return null;
     const done = new Promise(resolve => {
       const observer = new MutationObserver(() => {
@@ -41,6 +41,37 @@ async function checkStatusRefresh(content) {
     assert.deepEqual(displayed, [service, "已允许", "未确定", "已找到 2 个"]);
   }
   assert.equal(calls, readings.length);
+}
+
+// Exercise the packaged mode switch and its IPC binding using only the empty test profile.
+async function checkRemoteMode(content) {
+  const result = await content.executeJavaScript(`(async()=>{
+    const previous = await window.koto.local({kind:"read"});
+    const remote = document.querySelector('[role="radio"][value="remote"]');
+    if (!remote || remote.disabled) return null;
+    const changed = new Promise(resolve => {
+      const observer = new MutationObserver(() => {
+        if (document.querySelector('[role="radio"][value="remote"][aria-checked="true"]')) {
+          observer.disconnect();
+          resolve();
+        }
+      });
+      observer.observe(document.body, { attributes:true, subtree:true, childList:true });
+    });
+    remote.click();
+    await changed;
+    const next = await window.koto.local({kind:"read"});
+    return [
+      next.mode,
+      next.hubStatus,
+      next.targetKey !== previous.targetKey,
+      await window.koto.local({kind:"refresh",targetKey:previous.targetKey}).then(()=>false,()=>true),
+      document.querySelectorAll("dd").length,
+      document.body.innerText.includes("粘贴配对链接"),
+      document.body.innerText.includes("连接本机")
+    ];
+  })()`);
+  assert.deepEqual(result, ["remote", "unpaired", true, true, 0, true, false]);
 }
 
 app.once("browser-window-created", (_event, window) => {
@@ -101,6 +132,7 @@ app.once("browser-window-created", (_event, window) => {
         ["本机后台服务", "tabular-nums"],
       );
       await checkStatusRefresh(content);
+      await checkRemoteMode(content);
       const notified = once(app, "second-instance");
       const second = spawn(process.execPath, process.argv.slice(1), { stdio: "inherit" });
       const [[code]] = await Promise.all([once(second, "exit"), notified]);

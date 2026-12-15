@@ -1,0 +1,27 @@
+.devices {
+  display: grid;
+  gap: var(--koto-spacing-md);
+  margin-block: var(--koto-spacing-lg);
+}
+.devices h2 {
+  font-size: var(--koto-font-size-base);
+  font-weight: 600;
+  margin: 0 0 var(--koto-spacing-sm);
+}
+.devices p {
+  color: var(--koto-text-secondary);
+  font-size: var(--koto-font-size-sm);
+  margin: var(--koto-spacing-sm) 0;
+}
+.devices button {
+  font-size: var(--koto-font-size-sm);
+}
+.devices .list {
+  margin-top: var(--koto-spacing-md);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.list button {
+  text-align: left;
+  padding-block: var(--koto-spacing-sm);
+}

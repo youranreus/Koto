@@ -16,23 +16,27 @@ export function Onboarding(props: OnboardingProps) {
   const [later, setLater] = useState(false);
   const [drafts, setDrafts] = useState(new Map<string, Draft>());
   const project = view.projects.find((item) => item.id === view.projectId);
-  const target = project && JSON.stringify([project.id, project.path]);
+  const sessionId = view.session && view.sessionId;
+  const projectTarget = project && JSON.stringify([project.id, project.path]);
+  const target = sessionId ? JSON.stringify([projectTarget, sessionId]) : projectTarget;
   const draft = target ? (drafts.get(target) ?? view.composer ?? view.failed) : undefined;
   useEffect(() => {
-    if (!target || !view.session || view.failed || view.pending) return;
+    if (!projectTarget || !target || !view.session) return;
     setDrafts((current) => {
-      if (!current.has(target)) return current;
+      if (!current.has(projectTarget) && !(view.pending && current.has(target))) return current;
       const next = new Map(current);
-      next.delete(target);
+      next.delete(projectTarget);
+      if (view.pending) next.delete(target);
       return next;
     });
-  }, [target, view.session, view.failed, view.pending]);
+  }, [target, projectTarget, view.session, view.pending]);
   const update = (next: Draft) => {
     if (!project || !target) return;
     setDrafts((current) => new Map(current).set(target, next));
     const { prompt, harnessId, model, pastedTexts } = next;
     props.onDraft?.({
       projectId: project.id,
+      ...(sessionId ? { sessionId } : {}),
       prompt,
       ...(harnessId ? { harnessId } : {}),
       ...(model ? { model } : {}),
@@ -63,7 +67,21 @@ export function Onboarding(props: OnboardingProps) {
         {!view.connected &&
           !project &&
           !hasSession &&
-          (later ? (
+          (view.remote ? (
+            <>
+              <h2>连接远程设备</h2>
+              {view.machineId ? (
+                <>
+                  <p>远程设备已断开，重新连接后即可查看项目。</p>
+                  <Button disabled={busy} onClick={props.onConnect}>
+                    重新连接
+                  </Button>
+                </>
+              ) : (
+                <p>请在「Hub 与多机」中配对或选择设备，连接后即可查看项目。</p>
+              )}
+            </>
+          ) : later ? (
             <Button onClick={() => setLater(false)}>继续设置</Button>
           ) : (
             <>
@@ -87,12 +105,13 @@ export function Onboarding(props: OnboardingProps) {
         {hasSession ? (
           <>
             <Transcript {...props} />
+            {sessionId && !view.failed && props.onPrompt && editor}
             {view.failed && !view.pending && (
               <>
                 <p role="status">
                   {view.failed.unconfirmed
                     ? "上次发送结果未知，再次发送可能会重复执行。"
-                    : "首条消息未发送，草稿已保留。"}
+                    : "消息未发送，草稿已保留。"}
                 </p>
                 {editor}
               </>
@@ -101,7 +120,7 @@ export function Onboarding(props: OnboardingProps) {
         ) : !view.connected && project ? (
           <>
             <h2>{project.name}</h2>
-            <p>本机已断开，仍可编辑草稿。</p>
+            <p>{view.remote ? "远程设备已断开" : "本机已断开"}，仍可编辑草稿。</p>
             <Button onClick={props.onConnect} disabled={busy}>
               重新连接
             </Button>
@@ -128,9 +147,13 @@ export function Onboarding(props: OnboardingProps) {
                   </ChoiceGroup.Item>
                 ))}
               </ChoiceGroup.Root>
-              <Button onClick={props.onAddProject} disabled={busy}>
-                添加项目文件夹
-              </Button>
+              {view.remote ? (
+                view.projects.length === 0 && <p>该设备上还没有项目</p>
+              ) : (
+                <Button onClick={props.onAddProject} disabled={busy}>
+                  添加项目文件夹
+                </Button>
+              )}
               {project && (
                 <>
                   <p className={styles.directory}>
@@ -154,6 +177,7 @@ function Composer({
   update,
   busy,
   onSend,
+  onPrompt,
 }: OnboardingProps & {
   draft: Draft;
   projectId: string;
@@ -163,15 +187,31 @@ function Composer({
   const model = draft.model;
   const [pasteError, setPasteError] = useState("");
   const pastedTexts = draft.pastedTexts ?? [];
+  const sessionId = view.session && view.sessionId;
   const ready =
     view.connected &&
     !busy &&
-    (!view.failed?.created || view.detail === "ready") &&
-    harness &&
     (draft.prompt.trim() || pastedTexts.length > 0) &&
-    (!model || harness.models.some((item) => item.id === model));
+    (sessionId
+      ? onPrompt &&
+        view.detail === "ready" &&
+        !view.turnActive &&
+        !view.stopTarget &&
+        !view.requests?.length
+      : (!view.failed?.created || view.detail === "ready") &&
+        harness &&
+        (!model || harness.models.some((item) => item.id === model)));
   function submit() {
-    if (ready && harness)
+    if (!ready) return;
+    if (sessionId) {
+      onPrompt?.({
+        sessionId,
+        prompt: draft.prompt,
+        ...(pastedTexts.length ? { pastedTexts } : {}),
+      });
+      return;
+    }
+    if (harness)
       onSend({
         projectId,
         harnessId: harness.id,
@@ -182,7 +222,7 @@ function Composer({
   }
   return (
     <>
-      {view.connected && (
+      {view.connected && !sessionId && (
         <>
           <h3>智能体</h3>
           <ChoiceGroup.Root
@@ -259,9 +299,9 @@ function Composer({
           </p>
         )}
         <TextArea
-          aria-label="首条消息"
+          aria-label={sessionId ? "继续会话" : "首条消息"}
           rows={3}
-          placeholder="希望在这个项目里完成什么？"
+          placeholder={sessionId ? "输入消息…" : "希望在这个项目里完成什么？"}
           disabled={busy}
           value={draft.prompt}
           onChange={(event) => update({ ...draft, prompt: event.target.value })}
@@ -347,7 +387,7 @@ function Transcript({
       )}
       {!view.connected && (
         <div className={styles.actions}>
-          <span>本机已断开，重新连接后可以继续操作</span>
+          <span>{view.remote ? "远程设备已断开" : "本机已断开"}，重新连接后可以继续操作</span>
           <Button onClick={onConnect} disabled={busy}>
             重新连接
           </Button>
