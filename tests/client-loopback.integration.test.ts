@@ -1,0 +1,229 @@
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, it } from "vitest";
+import { MachineDaemon } from "../apps/machine/src/daemon.ts";
+import type { HarnessAdapter } from "../apps/machine/src/harness/adapter.ts";
+import { createDefaultCodexCapabilities } from "../apps/machine/src/harness/codex-adapter.ts";
+import {
+  connectLoopback,
+  LocalClient,
+  type LocalConnection,
+  type LocalRecord,
+} from "../packages/client-core/src/index.ts";
+
+async function startMachine(adapter?: HarnessAdapter) {
+  const baseDir = realpathSync(mkdtempSync(join(tmpdir(), "koto-test-client-")));
+  const project = join(baseDir, "repo");
+  mkdirSync(project);
+  const daemon = new MachineDaemon({
+    baseDir: join(baseDir, "machine"),
+    port: 0,
+    shellCapturer: async () => ({}),
+    autoProbeHarnessesOnStart: false,
+    autoConnectHub: false,
+    streamThrottleMaxBytes: 1,
+    ...(adapter ? { harnessAdapters: new Map([[adapter.harnessId, adapter]]) } : {}),
+  });
+  cleanup.push(async () => {
+    await daemon.shutdown({ drainTimeoutMs: 1000 });
+    rmSync(baseDir, { recursive: true, force: true });
+  });
+  return {
+    project,
+    stateFile: join(baseDir, "desktop-state.json"),
+    discovery: await daemon.start(),
+  };
+}
+
+const cleanup: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const stop of cleanup.splice(0)) await stop();
+});
+
+it("requires canonical local discovery and agrees on protocol, epoch and live Machine identity", async () => {
+  const { discovery } = await startMachine();
+  for (const invalid of [
+    { host: "localhost" },
+    { wsUrl: `${discovery.wsUrl}?channel=other` },
+    { wsUrl: discovery.wsUrl.replace("127.0.0.1", "127.1") },
+    { port: discovery.port + 1 },
+    { machineId: "wrong-machine" },
+    { startedAt: "2021-01-01T00:00:00.000Z" },
+    { epochId: "expired-epoch" },
+    { loopbackToken: "invalid" },
+    { protocolVersion: discovery.protocolVersion + 1 },
+  ]) {
+    await expect(connectLoopback({ ...discovery, ...invalid })).rejects.toThrow();
+  }
+  const connection = await connectLoopback(discovery);
+  try {
+    expect(connection).toMatchObject({
+      machineId: discovery.machineId,
+      epochId: discovery.epochId,
+      connected: true,
+    });
+    expect(await connection.request("project.list", {})).toMatchObject({ projects: [] });
+  } finally {
+    connection.close();
+  }
+  expect(connection.connected).toBe(false);
+  await expect(connection.request("project.list", {})).rejects.toThrow();
+});
+
+it("rejects a missing session instead of reporting a usable subscription", async () => {
+  const { discovery } = await startMachine();
+  const connection = await connectLoopback(discovery);
+  try {
+    await expect(
+      connection.subscribe(
+        "missing",
+        () => {},
+        () => {},
+      ),
+    ).rejects.toMatchObject({ code: "not_found" });
+  } finally {
+    connection.close();
+  }
+});
+
+async function checkSubscriptionReplacement(
+  observer: LocalConnection,
+  sessionId: string,
+  proceed: () => void,
+) {
+  const stale: string[] = [];
+  const observed: string[] = [];
+  try {
+    await expect(
+      observer.subscribe(
+        sessionId,
+        (frame) => stale.push(frame.event),
+        () => {
+          throw new Error("unusable snapshot");
+        },
+      ),
+    ).rejects.toThrow("unusable snapshot");
+    const off = await observer.subscribe(
+      sessionId,
+      (frame) => stale.push(frame.event),
+      () => {},
+    );
+    await observer.subscribe(
+      sessionId,
+      (frame) => observed.push(frame.event),
+      () => {},
+    );
+    off();
+    proceed();
+    await expect.poll(() => observed).toContain("turn.text_delta");
+    expect(stale).toEqual([]);
+  } finally {
+    observer.close();
+  }
+}
+
+it("runs one first turn through Machine, records a real edit and reopens without resending", async () => {
+  const proceed = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  let cwd = "";
+  let prompts = 0;
+  let savedBeforeCreate: string | undefined;
+  const adapter: HarnessAdapter = {
+    harnessId: "codex",
+    getDefaultCapabilities: createDefaultCodexCapabilities,
+    async createSession(input) {
+      savedBeforeCreate = storage.load()?.pending?.clientActionId;
+      cwd = input.cwd;
+      return {
+        harnessId: "codex",
+        harnessSessionId: "fixture",
+        capabilities: createDefaultCodexCapabilities(),
+      };
+    },
+    async resumeSession() {
+      throw new Error("unexpected Harness resume");
+    },
+    async prompt(input, callbacks) {
+      prompts++;
+      await proceed.promise;
+      if (cwd !== project) throw new Error("Unexpected project directory");
+      callbacks.onTextDelta("writing");
+      callbacks.onToolCall({ toolCallId: "edit", title: "write file", status: "completed" });
+      writeFileSync(join(cwd, "result.txt"), input.prompt, { flag: "wx" });
+      await finish.promise;
+      callbacks.onTextDelta(" done");
+      return { stopReason: "end_turn" };
+    },
+    async cancel() {
+      finish.resolve();
+    },
+    async unloadSession() {},
+    isSessionLoaded() {
+      return cwd.length > 0;
+    },
+    async dispose() {},
+  };
+  const { project, discovery, stateFile } = await startMachine(adapter);
+  const storage = {
+    load: (): LocalRecord | undefined =>
+      existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : undefined,
+    save: (next: LocalRecord) => writeFileSync(stateFile, JSON.stringify(next), { mode: 0o600 }),
+  };
+  const client = new LocalClient({ storage });
+  try {
+    await client.connect(await connectLoopback(discovery));
+    const registered = await client.registerProject(project);
+    expect(registered.rootPath).toBe(project);
+    const session = await client.createSession({ prompt: "edit only here", harnessId: "codex" });
+    expect(session.cwd).toBe(project);
+    expect(savedBeforeCreate).toBeTruthy();
+    expect(storage.load()?.pending).toBeUndefined();
+    await checkSubscriptionReplacement(
+      await connectLoopback(discovery),
+      session.sessionId,
+      proceed.resolve,
+    );
+    expect(client.snapshot().detail).toBe("ready");
+    expect(client.snapshot().events.some((e) => e.event === "session.user_message")).toBe(true);
+    await expect.poll(() => client.snapshot().draft?.text).toBe("writing");
+    await expect
+      .poll(() => client.snapshot().events.some((e) => e.event === "session.tool_call"))
+      .toBe(true);
+    expect(readFileSync(join(project, "result.txt"), "utf8")).toBe("edit only here");
+    finish.resolve();
+    await expect.poll(() => client.snapshot().events.at(-1)?.event).toBe("session.turn.completed");
+    expect(client.snapshot().draft).toBeUndefined();
+    expect(
+      client
+        .snapshot()
+        .events.filter((e) => e.event === "session.assistant_message")
+        .map((e) => e.payload.text),
+    ).toEqual(["writing done"]);
+    client.disconnect();
+    const reopened = new LocalClient({ storage });
+    try {
+      await reopened.connect(await connectLoopback(discovery));
+      expect(reopened.snapshot().detail).toBe("ready");
+      expect(reopened.snapshot().session?.sessionId).toBe(session.sessionId);
+      expect(
+        reopened.snapshot().events.filter((e) => e.event === "session.assistant_message"),
+      ).toHaveLength(1);
+      expect(prompts).toBe(1);
+    } finally {
+      reopened.disconnect();
+    }
+  } finally {
+    proceed.resolve();
+    finish.resolve();
+    client.disconnect();
+  }
+});
