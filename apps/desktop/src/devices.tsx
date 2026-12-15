@@ -1,4 +1,5 @@
 import { Button, ChoiceGroup } from "@koto/design";
+import { useState } from "react";
 import type { HubStatus, Intent, Mode, View } from "./access.ts";
 import styles from "./devices.module.css";
 
@@ -20,7 +21,7 @@ interface Props {
   busy: boolean;
   onIntent: (intent: Intent) => void;
 }
-export function Devices({ view, busy, onIntent }: Props) {
+export function PairingChoice({ view, busy, onIntent }: Props) {
   const mode = view.mode ?? "embedded";
   const hub = view.hubStatus ?? "unpaired";
   const devices = view.machines?.filter((item) => mode !== "remote" || !item.local) ?? [];
@@ -32,62 +33,92 @@ export function Devices({ view, busy, onIntent }: Props) {
     names.add(item.name);
   }
   return (
-    <div className={styles.devices}>
-      <section>
-        <h2>运行方式</h2>
+    <section>
+      <h2>Hub 与多机</h2>
+      <p>{descriptions[hub]}</p>
+      {(hub === "unpaired" || hub === "reconnect") && (
+        <Button size="sm" disabled={busy} onClick={() => onIntent({ kind: "pair" })}>
+          {hub === "reconnect" ? "重新配对" : "粘贴配对链接"}
+        </Button>
+      )}
+      {hub === "offline" && (
+        <Button size="sm" disabled={busy} onClick={() => onIntent({ kind: "reconnectHub" })}>
+          重连 Hub
+        </Button>
+      )}
+      {devices.length > 0 && (
         <ChoiceGroup.Root
-          aria-label="运行方式"
-          value={mode}
+          aria-label="设备"
+          value={view.machineId ?? ""}
           disabled={busy}
-          onValueChange={(value) => {
-            if (Object.hasOwn(modes, value)) onIntent({ kind: "mode", mode: value as Mode });
-          }}
+          className={styles.list}
+          orientation="vertical"
+          onValueChange={(machineId) => onIntent({ kind: "switch", machineId })}
         >
-          {Object.entries(modes).map(([value, name]) => (
-            <ChoiceGroup.Item key={value} value={value}>
-              {name}
+          {devices.map((item) => (
+            <ChoiceGroup.Item key={item.machineId} value={item.machineId}>
+              {item.local ? "本机" : item.name}
+              {!item.local && duplicates.has(item.name) && `（${item.machineId}）`}
+              {!item.connected && (item.local || hub !== "connected" ? " · 离线" : " · 未连接")}
             </ChoiceGroup.Item>
           ))}
         </ChoiceGroup.Root>
-        <p>{guidance[mode]}</p>
-        {mode !== "remote" && view.takeoverAvailable && (
-          <Button size="sm" disabled={busy} onClick={() => onIntent({ kind: "takeover" })}>
-            接管服务
+      )}
+    </section>
+  );
+}
+
+export function ModeChoice({ view, busy, onIntent, staged = false }: Props & { staged?: boolean }) {
+  const [draft, setDraft] = useState<Mode>();
+  const saved = view.mode ?? "embedded";
+  const mode = draft ?? saved;
+  return (
+    <section>
+      <h2>运行方式</h2>
+      <ChoiceGroup.Root
+        aria-label="运行方式"
+        value={mode}
+        disabled={busy}
+        onValueChange={(value) => {
+          if (!Object.hasOwn(modes, value)) return;
+          if (staged) setDraft(value as Mode);
+          else onIntent({ kind: "mode", mode: value as Mode });
+        }}
+      >
+        {Object.entries(modes).map(([value, name]) => (
+          <ChoiceGroup.Item key={value} value={value}>
+            {name}
+          </ChoiceGroup.Item>
+        ))}
+      </ChoiceGroup.Root>
+      <p>{guidance[mode]}</p>
+      {mode !== saved && (
+        <div>
+          <Button disabled={busy} onClick={() => setDraft(undefined)}>
+            还原
           </Button>
-        )}
-      </section>
-      <section>
-        <h2>Hub 与多机</h2>
-        <p>{descriptions[hub]}</p>
-        {(hub === "unpaired" || hub === "reconnect") && (
-          <Button size="sm" disabled={busy} onClick={() => onIntent({ kind: "pair" })}>
-            {hub === "reconnect" ? "重新配对" : "粘贴配对链接"}
-          </Button>
-        )}
-        {hub === "offline" && (
-          <Button size="sm" disabled={busy} onClick={() => onIntent({ kind: "reconnectHub" })}>
-            重连 Hub
-          </Button>
-        )}
-        {devices.length > 0 && (
-          <ChoiceGroup.Root
-            aria-label="设备"
-            value={view.machineId ?? ""}
+          <Button
             disabled={busy}
-            className={styles.list}
-            orientation="vertical"
-            onValueChange={(machineId) => onIntent({ kind: "switch", machineId })}
+            variant="primary"
+            onClick={() => onIntent({ kind: "mode", mode })}
           >
-            {devices.map((item) => (
-              <ChoiceGroup.Item key={item.machineId} value={item.machineId}>
-                {item.local ? "本机" : item.name}
-                {!item.local && duplicates.has(item.name) && `（${item.machineId}）`}
-                {!item.connected && (item.local || hub !== "connected" ? " · 离线" : " · 未连接")}
-              </ChoiceGroup.Item>
-            ))}
-          </ChoiceGroup.Root>
-        )}
-      </section>
+            保存方式
+          </Button>
+        </div>
+      )}
+      {mode === saved && mode !== "remote" && view.takeoverAvailable && (
+        <Button size="sm" disabled={busy} onClick={() => onIntent({ kind: "takeover" })}>
+          接管服务
+        </Button>
+      )}
+    </section>
+  );
+}
+export function Devices(props: Props) {
+  return (
+    <div className={styles.devices}>
+      <ModeChoice {...props} />
+      <PairingChoice {...props} />
     </div>
   );
 }

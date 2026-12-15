@@ -161,6 +161,7 @@ export function Shell({
               返回编码
             </Button>
           )}
+          {bridge.settings && <Tool name="settings" label="设置" onClick={commands.showSettings} />}
           <Tool
             name="rotate-cw"
             label="刷新工作台"

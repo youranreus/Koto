@@ -20,7 +20,10 @@ import { LocalDesktop } from "./local.ts";
 import { PreviewStore } from "./preview-store.ts";
 import type { DesktopProfile } from "./profile.ts";
 import { ReviewSession } from "./review-session.ts";
+import type { ServiceAction, ServiceReport } from "./service-settings.ts";
 import { sessionDirectory } from "./session-directory.ts";
+import type { SettingsRequest, SettingsResult } from "./settings-access.ts";
+import { assistantSettings } from "./settings-main.ts";
 import type { FileIntent } from "./system-external.ts";
 import { parseDesktopLink } from "./system-routing.ts";
 import type { TerminalFrame, TerminalRequest } from "./terminal-access.ts";
@@ -79,6 +82,7 @@ export class DesktopWorkspace {
   private localDelay = 1000;
   private hubDelay = 1000;
   private localWanted = false;
+  private stopping = false;
   private lastTopology = "";
   private failure: string | undefined;
 
@@ -113,11 +117,16 @@ export class DesktopWorkspace {
     const { pairing, machines, mode, localId, selected } = this.profile.current;
     this.incompatibleHub = false;
     this.repair = !!pairing && !this.profile.credentials;
-    this.localWanted = this.mode !== "remote" && !!(mode || pairing);
+    this.localWanted =
+      this.mode !== "remote" && !this.profile.current.servicePaused && !!(mode || pairing);
     this.local =
       this.mode === "remote"
         ? emptyClient()
-        : new LocalClient({ storage: new FileLocalStorage(join(this.root, "local")) });
+        : new LocalClient({
+            storage: new FileLocalStorage(
+              join(this.root, this.profile.current.localCache ?? "local"),
+            ),
+          });
     this.dual = new DualClient({
       mode: this.mode === "remote" ? "remote" : "dual",
       local: this.local,
@@ -262,6 +271,8 @@ export class DesktopWorkspace {
       terminals,
       backgroundTerminals,
       revision: ++this.revision,
+      editor: this.profile.current.editor ?? "vscode",
+      needsSetup: !this.profile.current.setupComplete,
       mode: this.mode,
       targetKey: this.key,
       remote: this.remote,
@@ -306,7 +317,13 @@ export class DesktopWorkspace {
   }
   private retry() {
     if (this.closed) return;
-    if (this.localWanted && !this.local.connected && !this.localTimer && !this.connecting) {
+    if (
+      !this.stopping &&
+      this.localWanted &&
+      !this.local.connected &&
+      !this.localTimer &&
+      !this.connecting
+    ) {
       this.localTimer = setTimeout(() => {
         this.localTimer = undefined;
         void this.direct("connect");
@@ -329,12 +346,15 @@ export class DesktopWorkspace {
     }
   }
   private direct(action: "connect" | "enable" | "takeover") {
+    if (this.stopping) throw new StatusDenied();
     if (this.connecting) return this.connecting;
     const dual = this.dual;
     const mode = this.mode;
     if (mode === "remote" || this.closed) throw new StatusDenied();
     clearTimeout(this.localTimer);
     this.localTimer = undefined;
+    if (this.profile.current.servicePaused)
+      this.profile.save({ ...this.profile.current, servicePaused: undefined });
     this.localWanted = true;
     const key = this.key;
     // Passive reconnects follow the local route. An explicit management action
@@ -358,6 +378,8 @@ export class DesktopWorkspace {
         return;
       }
       await dual.connectLocal(connection);
+      if (dual === this.dual && !this.closed && !this.profile.current.mode)
+        this.profile.save({ ...this.profile.current, mode });
       if (dual !== this.dual || this.closed) return;
       if (!this.remote) this.failure = undefined;
       this.localDelay = 1000;
@@ -621,6 +643,74 @@ export class DesktopWorkspace {
     const results = await active.complete(input);
     return this.closed || this.key !== input.targetKey || this.active !== active ? [] : results;
   }
+  async settings(
+    input: SettingsRequest,
+    current = () => true,
+    manage?: (action: ServiceAction, current: () => boolean) => Promise<ServiceReport>,
+  ): Promise<SettingsResult> {
+    const valid = () => !this.closed && input.targetKey === this.key && current();
+    if (!valid()) throw new StatusDenied();
+    if (input.kind === "editor") {
+      this.profile.save({ ...this.profile.current, editor: input.editor });
+      this.publish(this.view());
+      return { editor: input.editor };
+    }
+    if (input.kind === "assistant" || input.kind === "updateAssistant") {
+      const hub = this.dual.services();
+      if (!hub) throw new StatusDenied();
+      const assistant = await assistantSettings(
+        hub,
+        input.kind === "updateAssistant" ? input.patch : undefined,
+      );
+      if (!valid() || hub !== this.dual.services()) throw new StatusDenied();
+      return { assistant };
+    }
+    if (this.remote) throw new StatusDenied();
+    if (input.kind === "service") {
+      if (!manage) throw new StatusDenied();
+      const stopping = input.action === "reset" || input.action === "disable";
+      if (stopping && (this.stopping || this.connecting || this.mode !== "embedded"))
+        throw new StatusDenied();
+      const active = () => valid() && !this.remote;
+      if (stopping) {
+        this.stopping = true;
+        clearTimeout(this.localTimer);
+        this.localTimer = undefined;
+      }
+      try {
+        const service = await manage(input.action, active);
+        if (!active()) throw new StatusDenied();
+        if (stopping && service.ok) {
+          this.localWanted = false;
+          this.failure = undefined;
+          const reset = input.action === "reset";
+          this.profile.save({
+            ...this.profile.current,
+            servicePaused: true,
+            ...(reset
+              ? { localId: undefined, selected: undefined, localCache: `local-${randomUUID()}` }
+              : {}),
+          });
+          if (reset) this.reset();
+          this.publish({ ...this.view(), notice: service.message });
+        }
+        return { service };
+      } finally {
+        if (stopping) {
+          this.stopping = false;
+          if (!this.closed) this.retry();
+        }
+      }
+    }
+    const tools = await this.local.toolSettings(input.kind === "tool" ? input.patch : undefined);
+    if (!valid()) throw new StatusDenied();
+    if (input.kind !== "tools") {
+      await this.active.loadCatalog(input.kind === "probe");
+      if (!valid()) throw new StatusDenied();
+      this.publish(this.view());
+    }
+    return { tools };
+  }
   async run(intent: Intent, dropped?: string): Promise<View> {
     if (
       this.closed ||
@@ -677,8 +767,16 @@ export class DesktopWorkspace {
     }
     this.failure = undefined;
     switch (action.kind) {
+      case "finishSetup":
+        this.profile.save({ ...this.profile.current, setupComplete: true });
+        return this.view();
       case "mode":
-        this.profile.save({ ...this.profile.current, mode: action.mode, selected: undefined });
+        this.profile.save({
+          ...this.profile.current,
+          mode: action.mode,
+          selected: undefined,
+          servicePaused: undefined,
+        });
         this.reset();
         this.start();
         return this.view();

@@ -8,6 +8,7 @@ import { DispatchPanel, HandoffPanel } from "./dispatch-panel.tsx";
 import { fileLocation } from "./file-access.ts";
 import { Onboarding } from "./onboarding.tsx";
 import { SessionNavigation } from "./session-navigation.tsx";
+import { Settings } from "./settings.tsx";
 import { Shell } from "./shell.tsx";
 import { useWorkspaceCommands } from "./workspace-commands.ts";
 
@@ -176,118 +177,128 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
   };
   if (!targetKey) return view.error ? <p role="alert">{view.error}</p> : <p>正在打开工作台…</p>;
   return (
-    <Shell
-      appendReference={(text) => {
-        if (!appendFile.current?.(text)) commands.report("无法加入草稿，请先回到原会话。");
-      }}
-      commands={commands}
-      view={view}
-      bridge={bridge}
-      key={targetKey}
-      status={
-        <>
-          {view.assistant && (
-            <div>
-              <Button size="sm" variant="quiet" onClick={commands.assistant}>
-                {view.assistantName ?? "助理"}
-              </Button>
-              <Button size="sm" variant="quiet" onClick={() => commands.board()}>
-                任务看板
-              </Button>
-            </div>
-          )}
-          <SessionNavigation view={view} run={run} busy={busy} commands={commands} />
-          <Devices view={view} busy={busy} onIntent={run} />
-          {view.mode !== "remote" && <Status key={statusKey} bridge={bridge} />}
-        </>
-      }
-    >
-      {view.notice && <p role="status">{view.notice}</p>}
-      {commands.page && view.assistant ? (
-        <AssistantSurface
-          onLink={openLink}
-          view={view}
-          assistant={view.assistant}
-          commands={commands}
-          run={collaborate}
-        >
-          {dispatch && <DispatchPanel {...dispatch} assistantName={view.assistantName ?? "助理"} />}
-        </AssistantSurface>
-      ) : (
-        <>
-          {dispatch && view.machineId && view.sessionId && view.session && (
-            <HandoffPanel
-              key={view.sessionId}
-              {...dispatch}
-              onSession={(machineId, projectId, sessionId) =>
-                void commands.openSession({ machineId, projectId, sessionId })
-              }
-              machineId={view.machineId}
-              sessionId={view.sessionId}
-            />
-          )}
-          <Onboarding
-            referenceSink={appendFile}
-            onPatch={
-              bridge.diff && view.workbench
-                ? async (path, diffHash) => {
-                    if (!bridge.diff || !view.workbench || !view.targetKey || !view.sessionId)
-                      throw Error();
-                    const response = await bridge.diff({
-                      kind: "inline",
-                      path,
-                      diffHash,
-                      targetKey: view.targetKey,
-                      scope: view.workbench.scope,
-                      sessionId: view.sessionId,
-                    });
-                    if (
-                      response.kind !== "patch" ||
-                      response.patch.truncated ||
-                      response.patch.isBinary ||
-                      !response.patch.patch
-                    )
-                      throw Error();
-                    return response.patch.patch;
-                  }
-                : undefined
-            }
-            onReview={
-              bridge.diff && view.workbench
-                ? () => commands.openPage("diff", undefined, true)
-                : undefined
-            }
-            onLink={openLink}
-            panel={commands.panel}
-            complete={bridge.complete}
-            status={undefined}
-            view={view}
-            busy={busy}
-            error={view.error}
-            onEnable={
-              view.mode === "cli" || view.mode === "remote" || view.remote
-                ? undefined
-                : () => void run({ kind: "enable" })
-            }
-            onConnect={() => void run({ kind: "connect" })}
-            onAddProject={() => void run({ kind: "pick" })}
-            onSelectProject={(projectId) =>
-              void run({ kind: view.session || view.pending ? "select" : "newSession", projectId })
-            }
-            onStop={(target) => void run({ kind: "stop", ...target })}
-            onAnswer={(answer) => void run({ kind: "answer", ...answer })}
-            onReturnToDraft={(projectId, pendingId) =>
-              void run({ kind: "returnToDraft", projectId, pendingId })
-            }
-            onComposerAction={run}
-            onSessionAction={run}
-            onDraft={(draft) => void run({ kind: "draft", ...draft })}
-            onSend={(input) => void run({ kind: "send", ...input })}
-            onPrompt={(input) => void run({ kind: "prompt", ...input })}
-            onRefresh={() => void run({ kind: "refresh" })}
-          />
-        </>
+    <>
+      {commands.settings && bridge.settings && (
+        <Settings bridge={bridge} run={run} view={view} busy={busy} commands={commands} />
       )}
-    </Shell>
+      <Shell
+        appendReference={(text) => {
+          if (!appendFile.current?.(text)) commands.report("无法加入草稿，请先回到原会话。");
+        }}
+        commands={commands}
+        view={view}
+        bridge={bridge}
+        key={targetKey}
+        status={
+          <>
+            {view.assistant && (
+              <div>
+                <Button size="sm" variant="quiet" onClick={commands.assistant}>
+                  {view.assistantName ?? "助理"}
+                </Button>
+                <Button size="sm" variant="quiet" onClick={() => commands.board()}>
+                  任务看板
+                </Button>
+              </div>
+            )}
+            <SessionNavigation view={view} run={run} busy={busy} commands={commands} />
+            <Devices view={view} busy={busy} onIntent={run} />
+            {view.mode !== "remote" && <Status key={statusKey} bridge={bridge} />}
+          </>
+        }
+      >
+        {view.notice && <p role="status">{view.notice}</p>}
+        {commands.page && view.assistant ? (
+          <AssistantSurface
+            onLink={openLink}
+            view={view}
+            assistant={view.assistant}
+            commands={commands}
+            run={collaborate}
+          >
+            {dispatch && (
+              <DispatchPanel {...dispatch} assistantName={view.assistantName ?? "助理"} />
+            )}
+          </AssistantSurface>
+        ) : (
+          <>
+            {dispatch && view.machineId && view.sessionId && view.session && (
+              <HandoffPanel
+                key={view.sessionId}
+                {...dispatch}
+                onSession={(machineId, projectId, sessionId) =>
+                  void commands.openSession({ machineId, projectId, sessionId })
+                }
+                machineId={view.machineId}
+                sessionId={view.sessionId}
+              />
+            )}
+            <Onboarding
+              referenceSink={appendFile}
+              onPatch={
+                bridge.diff && view.workbench
+                  ? async (path, diffHash) => {
+                      if (!bridge.diff || !view.workbench || !view.targetKey || !view.sessionId)
+                        throw Error();
+                      const response = await bridge.diff({
+                        kind: "inline",
+                        path,
+                        diffHash,
+                        targetKey: view.targetKey,
+                        scope: view.workbench.scope,
+                        sessionId: view.sessionId,
+                      });
+                      if (
+                        response.kind !== "patch" ||
+                        response.patch.truncated ||
+                        response.patch.isBinary ||
+                        !response.patch.patch
+                      )
+                        throw Error();
+                      return response.patch.patch;
+                    }
+                  : undefined
+              }
+              onReview={
+                bridge.diff && view.workbench
+                  ? () => commands.openPage("diff", undefined, true)
+                  : undefined
+              }
+              onLink={openLink}
+              panel={commands.panel}
+              complete={bridge.complete}
+              status={undefined}
+              view={view}
+              busy={busy}
+              error={view.error}
+              onEnable={
+                view.mode === "cli" || view.mode === "remote" || view.remote
+                  ? undefined
+                  : () => void run({ kind: "enable" })
+              }
+              onConnect={() => void run({ kind: "connect" })}
+              onAddProject={() => void run({ kind: "pick" })}
+              onSelectProject={(projectId) =>
+                void run({
+                  kind: view.session || view.pending ? "select" : "newSession",
+                  projectId,
+                })
+              }
+              onStop={(target) => void run({ kind: "stop", ...target })}
+              onAnswer={(answer) => void run({ kind: "answer", ...answer })}
+              onReturnToDraft={(projectId, pendingId) =>
+                void run({ kind: "returnToDraft", projectId, pendingId })
+              }
+              onComposerAction={run}
+              onSessionAction={run}
+              onDraft={(draft) => void run({ kind: "draft", ...draft })}
+              onSend={(input) => void run({ kind: "send", ...input })}
+              onPrompt={(input) => void run({ kind: "prompt", ...input })}
+              onRefresh={() => void run({ kind: "refresh" })}
+            />
+          </>
+        )}
+      </Shell>
+    </>
   );
 }

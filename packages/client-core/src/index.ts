@@ -2,8 +2,12 @@ import { randomUUID } from "node:crypto";
 import {
   ATTACHMENT_MAX_PER_MESSAGE,
   type CodingSession,
+  type HarnessConfigPatch,
   harnessCatalogGetResultSchema,
+  harnessConfigPatchSchema,
   harnessSkillsListResultSchema,
+  machineConfigGetResultSchema,
+  machineConfigUpdateResultSchema,
   type Project,
   projectBranchesListResultSchema,
   projectFilesSearchResultSchema,
@@ -667,10 +671,24 @@ export class LocalClient {
     }
     return [...unique.values()];
   }
-  async requestCatalog() {
+  async toolSettings(patch?: HarnessConfigPatch) {
+    const connection = this.online();
+    const { config } = patch
+      ? machineConfigUpdateResultSchema.parse(
+          await connection.request(
+            "machine.config.update",
+            { harnesses: [harnessConfigPatchSchema.strict().parse(patch)] },
+            this.newId(),
+          ),
+        )
+      : machineConfigGetResultSchema.parse(await connection.request("machine.config.get", {}));
+    if (this.online() !== connection || !config.harnesses) throw Error("wrong_configuration");
+    return config.harnesses;
+  }
+  async requestCatalog(refresh = false) {
     const connection = this.online();
     const { catalog, epochId } = harnessCatalogGetResultSchema.parse(
-      await connection.request("harness.catalog.get", {}),
+      await connection.request(refresh ? "harness.catalog.refresh" : "harness.catalog.get", {}),
     );
     if (this.online() !== connection || epochId !== connection.epochId)
       throw Error("wrong_catalog");

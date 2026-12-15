@@ -152,6 +152,7 @@ export function WorkspaceTabs({
     }
     const panel = (tab?: FileTab) => (
       <FilePanel
+        editor={view.editor ?? "vscode"}
         {...(tab && { tab })}
         target={target}
         bridge={bridge}

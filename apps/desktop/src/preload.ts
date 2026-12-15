@@ -13,6 +13,7 @@ import {
 } from "./access.ts";
 import { diffChannel, gitGesture, parseDiffRequest } from "./diff-access.ts";
 import { fileChannel, parseFileRequest } from "./file-access.ts";
+import { parseSettings, settingsChannel, settingsGesture } from "./settings-access.ts";
 import { parseSystemIntent, systemChannel, systemEvent } from "./system-access.ts";
 import type { SystemEvent } from "./system-types.ts";
 import { onTerminal } from "./terminal-output-preload.ts";
@@ -88,6 +89,7 @@ function captureActivation(event: Event) {
     event,
     targetKey: button?.dataset.collaborationTarget,
     dispatch: button?.dataset.dispatchAction,
+    settings: button?.dataset.settingsAction,
     git: button?.dataset.gitAction,
     assistant: button?.dataset.assistantAction,
   };
@@ -113,6 +115,21 @@ window.addEventListener(
 contextBridge.exposeInMainWorld("koto", {
   terminal,
   onTerminal,
+  settings: async (...args: unknown[]) => {
+    const input = parseSettings(args);
+    const needed = settingsGesture(input);
+    if (needed) {
+      const click = activation;
+      activation = undefined;
+      if (
+        click?.event.type !== "click" ||
+        click.event.eventPhase === Event.NONE ||
+        click.settings !== needed
+      )
+        throw Error("拒绝访问");
+    }
+    return ipcRenderer.invoke(settingsChannel, input);
+  },
   diff: async (...args: unknown[]) => {
     const request = parseDiffRequest(args);
     if (request.kind === "file" || request.kind === "commit") {

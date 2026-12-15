@@ -524,8 +524,8 @@ export class LocalDesktop {
     if (input.kind !== "file" && !tool) return [];
     return this.client.complete(input, tool?.capabilities.slashCommands);
   }
-  async loadCatalog() {
-    this.catalog = await this.client.requestCatalog();
+  async loadCatalog(refresh = false) {
+    this.catalog = await this.client.requestCatalog(refresh);
     this.publish(this.view());
   }
   view(state = this.client.snapshot()): View {

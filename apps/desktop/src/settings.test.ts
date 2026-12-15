@@ -1,0 +1,52 @@
+import { expect, test, vi } from "vitest";
+import { parseSettings } from "./settings-access.ts";
+import { assistantSettings } from "./settings-main.ts";
+
+test("Hub settings expose presence only, clear an explicit provider and never return stored key material", async () => {
+  const settings = {
+    displayName: "小助",
+    model: "model",
+    provider: "anthropic",
+    apiKeyConfigured: true,
+    apiKeyMasked: "private",
+    apiKeySource: "user",
+    providerKeys: [
+      { provider: "anthropic", configured: true, maskedKey: "private", source: "user" },
+    ],
+    soulMarkdown: "记住",
+    managedProfile: "user",
+    managedLockedKeys: [],
+    updatedAt: "2026-12-15T00:00:00.000Z",
+  };
+  const request = vi.fn(async () => ({
+    settings,
+    sidecar: { status: "ready", restartCount: 0, lastError: "private" },
+  }));
+  const hub = { connected: true, request };
+  const result = await assistantSettings(hub);
+  expect(result.providers).toEqual([{ provider: "anthropic", configured: true }]);
+  expect(JSON.stringify(result)).not.toContain("private");
+  const patch = { apiKey: "", apiKeyProvider: "anthropic" };
+  await assistantSettings(hub, patch);
+  expect(request).toHaveBeenCalledWith("mind.settings.update", patch, expect.any(String));
+  await expect(assistantSettings(hub, { apiKey: "oops" })).rejects.toThrow();
+});
+
+test("settings IPC rejects unknown fields, unsafe values, and key updates without explicit service", () => {
+  const request = { kind: "tool", targetKey: "mac", patch: { harnessId: "codex", enabled: true } };
+  expect(parseSettings([request])).toEqual(request);
+  for (const value of [
+    { ...request, machineId: "remote" },
+    { ...request, patch: { ...request.patch, allowRemoteTerminal: true } },
+    { ...request, patch: { ...request.patch, cliArgs: ["a\0b"] } },
+    { kind: "updateAssistant", targetKey: "mac", patch: { apiKey: "oops" } },
+    {
+      kind: "updateAssistant",
+      targetKey: "mac",
+      patch: { apiKey: "a\nb", apiKeyProvider: "codex" },
+    },
+    { kind: "service", targetKey: "mac", action: "start" },
+    { kind: "service", targetKey: "mac", action: "reset", force: true },
+  ])
+    expect(() => parseSettings([value])).toThrow();
+});

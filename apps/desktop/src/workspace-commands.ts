@@ -77,6 +77,13 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
   const [dialog, setDialog] = useState<"newSession" | "search">();
   const [managing, setManaging] =
     useState<import("./session-navigation.tsx").SessionDialogTarget>();
+  const [preferences, setPreferences] = useState<"settings" | "setup">();
+  const settings = preferences ?? (view.needsSetup ? "setup" : undefined);
+  function showSettings() {
+    if (!bridge.settings || busy || modal) return;
+    setInfo(false);
+    setPreferences("settings");
+  }
   const [nativeModal, setNativeModal] = useState(false);
   useEffect(() => {
     const read = () => setNativeModal(document.body.style.pointerEvents === "none");
@@ -84,7 +91,7 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
     observer.observe(document.body, { attributes: true, attributeFilter: ["style"] });
     return () => observer.disconnect();
   }, []);
-  const modal = nativeModal || panel || composing || !!dialog || !!managing;
+  const modal = !!settings || nativeModal || panel || composing || !!dialog || !!managing;
   function show(kind: "newSession" | "search") {
     if (modal || busy) return;
     setInfo(false);
@@ -153,6 +160,7 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
         return;
       case "command":
         if (modal) return;
+        if (event.command === "settings") showSettings();
         if (event.command === "newSession" || event.command === "search") show(event.command);
         if (event.command === "info" && active) setInfo(!info);
         if (
@@ -210,6 +218,7 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
     if (active && filesReady && bridge.diff) enabled.push("diff");
     if (active && filesReady && bridge.files) enabled.push("files");
     if (refresh) enabled.push("refresh");
+    if (!busy && bridge.settings) enabled.push("settings");
     if (!busy) enabled.push("newSession", "search");
     if (paired && !busy) enabled.push("assistant", "kanban");
     void bridge
@@ -234,6 +243,10 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
     paired,
   ]);
   return {
+    settings,
+    showSettings,
+    setPreferences,
+    composing,
     openPage,
     pageRequest,
     finishPage: () => requestPage(undefined),

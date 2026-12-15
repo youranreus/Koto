@@ -163,6 +163,7 @@ app.once("browser-window-created", (_event, window) => {
           "onSystem",
           "onTerminal",
           "readStatus",
+          "settings",
           "system",
           "terminal",
         ],

@@ -35,7 +35,7 @@ export type Intent = { targetKey?: string } & (
   | { kind: "layout"; scope: string; layout: WorkspaceLayout }
   | { kind: "mode"; mode: Mode }
   | { kind: "switch"; machineId: string }
-  | { kind: "loadSessions" }
+  | { kind: "loadSessions" | "finishSetup" }
   | { kind: "startSession"; machineId: string; projectId: string; projectPath: string }
   | { kind: "openProject"; machineId: string; projectId: string; sessionId?: string }
   | { kind: "pair" | "reconnectHub" | "takeover" }
@@ -56,6 +56,8 @@ export type View = LocalView & {
   terminals?: import("@koto/client-core").TerminalLayout | undefined;
   workbench?: { scope: string; layout: WorkspaceLayout } | undefined;
   revision: number;
+  needsSetup?: boolean;
+  editor?: import("./settings-access.ts").Editor;
   targetKey?: string | undefined;
   mode?: Mode | undefined;
   directory?: ReturnType<typeof import("./session-directory.ts").sessionDirectory>;
@@ -73,6 +75,9 @@ export interface DesktopBridge extends Partial<SystemBridge> {
   onTerminal?(
     listener: (frame: import("./terminal-access.ts").TerminalFrame) => void | Promise<void>,
   ): () => void;
+  settings?: (
+    input: import("./settings-access.ts").SettingsRequest,
+  ) => Promise<import("./settings-access.ts").SettingsResult>;
   diff?: import("./diff-access.ts").DiffBridge;
   files?: import("./file-access.ts").FileBridge;
   complete?(input: CompletionQuery): ReturnType<CompletionRequest>;
@@ -152,6 +157,7 @@ export function parseIntent(request: unknown): Intent {
         "mode",
         "switch",
         "loadSessions",
+        "finishSetup",
         "startSession",
         "openProject",
         "pair",
@@ -230,6 +236,7 @@ function parsePayload(request: Record<string, unknown>): Intent {
         return { kind, mode };
       break;
     }
+    case "finishSetup":
     case "loadSessions":
       if (keys.length === 1) return { kind };
       break;

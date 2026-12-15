@@ -126,3 +126,18 @@ it("binds interactive shell input and launch to a trusted terminal gesture", asy
   await expect(bridge.terminal?.({ ...target, kind: "close", id })).rejects.toThrow();
   expect(electron.ipcRenderer.invoke).not.toHaveBeenCalled();
 });
+it("blocks sensitive settings writes without a trusted click on the corresponding control", async () => {
+  vi.resetModules();
+  await import("./preload.ts");
+  const bridge: DesktopBridge = electron.contextBridge.exposeInMainWorld.mock.calls[0]?.[1];
+  await expect(
+    bridge.settings?.({ kind: "service", targetKey: "mac", action: "reset" }),
+  ).rejects.toThrow("拒绝访问");
+  await expect(
+    bridge.settings?.({
+      kind: "tool",
+      targetKey: "mac",
+      patch: { harnessId: "codex", enabled: false },
+    }),
+  ).rejects.toThrow("拒绝访问");
+});

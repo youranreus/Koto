@@ -1227,3 +1227,212 @@ test("terminal drawer moves and collapses without replacing either shell", async
   expect(await page.evaluate("calls.some(r=>r.kind==='resize')")).toEqual(true);
   expect(violations).toEqual([]);
 });
+
+test("setup, menu settings, protected Escape, cancel, retry and remove key", async ({
+  page,
+}, info) => {
+  await serveWorkspace(page);
+  await page.addInitScript((value) => {
+    let initial = { ...value, needsSetup: true, assistantName: "小助" };
+    let assistant = {
+      displayName: "小助",
+      model: "model",
+      provider: "anthropic",
+      reasoningEffort: "high",
+      soulMarkdown: "",
+      providers: [],
+      configured: true,
+      status: "ready",
+    };
+    let fail = true;
+    Object.assign(window, {
+      koto: {
+        listen: () => () => {},
+        onSystem: (dispatch: unknown) => {
+          Object.assign(window, { dispatch });
+          return () => {};
+        },
+        system: async () => ({}),
+        local: async ({ kind }: { kind: string }) => {
+          if (kind === "finishSetup")
+            initial = { ...initial, needsSetup: false, revision: initial.revision + 1 };
+          return initial;
+        },
+        settings: async ({
+          kind,
+          patch,
+        }: {
+          kind: string;
+          patch: { displayName?: string; apiKey?: string };
+        }) => {
+          if (kind === "updateAssistant") {
+            if (fail) {
+              fail = false;
+              throw Error("BAD_RESPONSE");
+            }
+            assistant = {
+              ...assistant,
+              displayName: patch.displayName ?? assistant.displayName,
+              configured: patch.apiKey !== "",
+            };
+          } else if (kind !== "assistant") throw Error("Unexpected local operation");
+          return { assistant };
+        },
+      },
+    });
+  }, view);
+  await page.goto("https://desktop.invalid/index.html");
+  const dialog = page.getByRole("dialog");
+  const click = (name: string) => dialog.getByRole("button", { name, exact: true }).click();
+  const send = (event: object) =>
+    page.evaluate((event) => Reflect.get(window, "dispatch")(event), event);
+  await expect(dialog).toContainText("初始设置");
+  await click("下一步");
+  await click("上一步");
+  await click("跳过");
+  await expect(dialog).toHaveCount(0);
+  await send({ kind: "command", command: "settings" });
+  await expect(dialog.getByRole("tab")).toHaveText([
+    "通用",
+    "小助",
+    "智能体",
+    "项目",
+    "Hub 与多机",
+  ]);
+  await click("重新打开");
+  await click("跳过");
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  const tab = dialog.getByRole("tab", { name: "小助" });
+  await tab.click();
+  const name = dialog.getByLabel("显示名");
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
+    await page.screenshot({
+      path: info.outputPath(`settings-${colorScheme}.png`),
+      animations: "disabled",
+      caret: "hide",
+    });
+  }
+  await name.fill("临时改名");
+  await name.dispatchEvent("compositionstart");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeVisible();
+  await name.dispatchEvent("compositionend");
+  await send({ kind: "panel", open: true });
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeVisible();
+  await send({ kind: "panel", open: false });
+  await click("取消");
+  await send({ kind: "command", command: "settings" });
+  await tab.click();
+  await expect(name).toHaveValue("小助");
+  await name.fill("新名字");
+  await click("清除密钥");
+  await click("保存");
+  await expect(dialog.getByRole("alert")).toContainText("未保存");
+  await expect(name).toHaveValue("新名字");
+  await click("保存");
+  await expect(dialog).toContainText("已保存");
+  await expect(dialog).toContainText("未配置");
+});
+
+test("local setup re-probes permissions and tools, saves CLI arguments discretely and cancels a drain", async ({
+  page,
+}) => {
+  await serveWorkspace(page);
+  await page.addInitScript(
+    (value) => {
+      let changed = false;
+      const commands: unknown[] = [];
+      let stop: () => void;
+      let tools = [{ harnessId: "codex", enabled: true, cliPath: "/old", cliArgs: ["--old"] }];
+      Object.assign(window, {
+        commands,
+        koto: {
+          listen: () => () => {},
+          onSystem: () => () => {},
+          system: async () => ({ browsers: ["com.browser"], browserId: "" }),
+          local: async () => value,
+          readStatus: async () => ({
+            service: "enabled",
+            disk: changed ? "granted" : "denied",
+            automation: "unknown",
+            browserCount: 1,
+          }),
+          settings: async (input: {
+            kind: string;
+            action: string;
+            patch: (typeof tools)[number];
+          }) => {
+            commands.push(input);
+            if (input.kind === "service") {
+              if (input.action === "disable")
+                await new Promise<void>((resolve) => {
+                  stop = resolve;
+                });
+              if (input.action === "cancelDrain") stop();
+              return {
+                service: {
+                  link: "absent",
+                  message: input.action === "disable" ? "已取消停止" : "服务正在运行",
+                  ok: input.action === "inspect",
+                },
+              };
+            }
+            if (input.kind === "probe") changed = true;
+            if (input.kind === "tool") tools = [{ ...tools[0], ...input.patch }];
+            return { tools };
+          },
+        },
+      });
+    },
+    {
+      ...view,
+      remote: false,
+      mode: "embedded",
+      harnesses: [
+        {
+          id: "codex",
+          name: "Codex",
+          models: [{ id: "x", name: "模型一", levels: [{ value: "high", label: "高" }] }],
+        },
+      ],
+    },
+  );
+  await page.goto("https://desktop.invalid/index.html");
+  const dialog = page.getByRole("dialog");
+  const click = (name: string) => dialog.getByRole("button", { name, exact: true }).click();
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await dialog.getByRole("radio", { name: "仅远程" }).click();
+  await expect(dialog.getByRole("button", { name: "保存方式" })).toBeVisible();
+  await click("还原");
+  await click("关闭服务");
+  await click("取消等待");
+  await expect(dialog).toContainText("已取消停止");
+  await dialog.getByRole("tab", { name: "智能体" }).click();
+  await click("重新探测");
+  await dialog.getByRole("combobox", { name: "默认模型" }).click();
+  await page.getByRole("option", { name: "模型一" }).click();
+  await dialog.getByRole("combobox", { name: "思考深度" }).click();
+  await page.getByRole("option", { name: "高" }).click();
+  await dialog.getByLabel("CLI 路径").fill("/tmp/cli");
+  await dialog.getByLabel("启动参数").fill("--flag\na b");
+  await click("保存");
+  await expect(dialog).toContainText("已保存");
+  await dialog.getByRole("tab", { name: "通用" }).click();
+  await click("重新打开");
+  await click("下一步");
+  await expect(dialog).toContainText("完全磁盘访问权限 · 已允许");
+  expect(await page.evaluate(() => Reflect.get(window, "commands"))).toContainEqual(
+    expect.objectContaining({
+      kind: "tool",
+      patch: expect.objectContaining({
+        defaultModel: "x",
+        defaultThinkingLevel: "high",
+        cliPath: "/tmp/cli",
+        cliArgs: ["--flag", "a b"],
+      }),
+    }),
+  );
+});

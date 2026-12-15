@@ -38,6 +38,8 @@ import { readNativeStatus, runRegistrationProbe } from "./native.ts";
 import { previewUrl } from "./preview-store.ts";
 import { DesktopProfile } from "./profile.ts";
 import { checkSandbox } from "./sandbox-check.ts";
+import { serviceAction } from "./service-settings.ts";
+import { parseSettings, settingsChannel } from "./settings-access.ts";
 import { systemChannel, systemEvent, systemIntent } from "./system-access.ts";
 import { macTools } from "./system-macos.ts";
 import { desktopMenu } from "./system-menu.ts";
@@ -386,6 +388,27 @@ function start() {
       return await activeWorkspace().complete(parseCompletion(args));
     } catch {
       return [];
+    }
+  });
+  ipcMain.handle(settingsChannel, async (event, ...args: unknown[]) => {
+    const owner = main;
+    if (sandboxCheck || !owner?.isFocused() || panels || !trusted(owner.webContents, event))
+      throw new StatusDenied("拒绝访问");
+    const pid = owner.webContents.getOSProcessId();
+    const current = () =>
+      main === owner &&
+      !owner.isDestroyed() &&
+      !owner.webContents.isCrashed() &&
+      owner.webContents.getOSProcessId() === pid &&
+      trusted(owner.webContents, event);
+    try {
+      const input = parseSettings(args);
+      return await activeWorkspace().settings(input, current, (action, active) =>
+        serviceAction(action, owner, active),
+      );
+    } catch {
+      // Never expose a Hub validation message, service details or a submitted key.
+      throw Error("无法完成设置，请检查连接后重试。");
     }
   });
   ipcMain.handle(localChannel, async (event, ...args: unknown[]) => {

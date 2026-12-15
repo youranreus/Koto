@@ -688,3 +688,113 @@ test("a handoff preview must refer to the active coding session and cannot carry
     ),
   ).rejects.toThrow();
 });
+
+test("skipping setup survives restart without enabling service or enrolling", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const io = services();
+  function launch() {
+    const app = new DesktopWorkspace(dir, open(), io, vi.fn());
+    app.start();
+    onTestFinished(() => app.close());
+    return app;
+  }
+  const app = launch();
+  const first = app.currentView();
+  expect(first.needsSetup).toBe(true);
+  await app.run(parseIntent({ kind: "finishSetup", targetKey: first.targetKey }));
+  app.close();
+  expect(launch().currentView().needsSetup).toBe(false);
+  expect(io.connect).not.toHaveBeenCalled();
+  expect(io.enroll).not.toHaveBeenCalled();
+});
+test("settings change only local tool preferences and invalidate stale writes", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const conn = machine("mac");
+  const request = conn.request;
+  const patch = {
+    harnessId: "codex" as const,
+    enabled: true,
+    cliPath: "/tmp/test-cli",
+    cliArgs: ["a b", "-x"],
+    defaultModel: "model",
+    defaultThinkingLevel: "high",
+  };
+  const config = {
+    name: "mac",
+    localCeiling: "read-only",
+    maxRuntimeMode: "approval-required",
+    mindMaxRuntimeMode: "approval-required",
+    allowRemoteTerminal: false,
+    harnesses: [patch],
+  };
+  conn.request = vi.fn(async (method, params, id) => {
+    if (method === "machine.config.update" || method === "machine.config.get") return { config };
+    return request(method, params, id);
+  });
+  const app = new DesktopWorkspace(
+    dir,
+    open(),
+    { ...services(), connect: async () => conn },
+    vi.fn(),
+  );
+  onTestFinished(() => app.close());
+  const targetKey = app.currentView().targetKey ?? "";
+  await app.run({ kind: "connect", targetKey });
+  expect(await app.settings({ kind: "tool", targetKey, patch })).toEqual({ tools: [patch] });
+  expect(conn.request).toHaveBeenCalledWith(
+    "machine.config.update",
+    { harnesses: [patch] },
+    expect.any(String),
+  );
+  const next = await app.run({ kind: "mode", targetKey, mode: "remote" });
+  for (const key of [targetKey, next.targetKey ?? ""])
+    await expect(app.settings({ kind: "tool", targetKey: key, patch })).rejects.toThrow();
+});
+test("confirmed service reset detaches only the old local cache and accepts a new local identity", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const io = services();
+  io.connect.mockResolvedValueOnce(machine("old")).mockResolvedValueOnce(machine("new"));
+  const app = new DesktopWorkspace(dir, open(), io, vi.fn());
+  onTestFinished(() => app.close());
+  const targetKey = app.currentView().targetKey ?? "";
+  await app.run({ kind: "connect", targetKey });
+  const reset = { kind: "service" as const, action: "reset" as const, targetKey };
+  await app.settings(
+    reset,
+    () => true,
+    async () => ({ ok: false, message: "取消" }),
+  );
+  expect(open().current.localId).toBe("old");
+  await app.settings(
+    reset,
+    () => true,
+    async () => ({ ok: true, message: "完成" }),
+  );
+  expect(open().current.localId).toBeUndefined();
+  app.close();
+  const next = new DesktopWorkspace(dir, open(), io, vi.fn());
+  onTestFinished(() => next.close());
+  expect(
+    await next.run({ kind: "connect", targetKey: next.currentView().targetKey ?? "" }),
+  ).toMatchObject({ machineId: "new", connected: true });
+});
+test("external editor preference persists and stays separate from service activation", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const io = services();
+  const app = new DesktopWorkspace(dir, open(), io, vi.fn());
+  const targetKey = app.currentView().targetKey ?? "";
+  await app.settings({ kind: "editor", targetKey, editor: "zed" });
+  app.close();
+  const restored = new DesktopWorkspace(dir, open(), io, vi.fn());
+  onTestFinished(() => restored.close());
+  expect(restored.currentView().editor).toBe("zed");
+  expect(io.connect).not.toHaveBeenCalled();
+});

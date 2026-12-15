@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { type HubCredentials, hubEnrollResponseSchema, PrivateJsonFile } from "@koto/client-core";
 import type { Mode } from "./access.ts";
+import { type Editor, editors } from "./settings-access.ts";
 
 type Cipher = Pick<
   Electron.SafeStorage,
@@ -12,6 +13,10 @@ interface Pairing {
   sealed: string;
 }
 type Preferences = {
+  setupComplete?: true;
+  editor?: Editor;
+  localCache?: string;
+  servicePaused?: true | undefined;
   mode?: Mode | undefined;
   localId?: string | undefined;
   machines: { machineId: string; name: string }[];
@@ -25,6 +30,11 @@ function preferences(value: unknown): Preferences {
   const p = value as Preferences;
   if (
     !p ||
+    (p.editor !== undefined && !Object.hasOwn(editors, p.editor)) ||
+    (p.servicePaused !== undefined && p.servicePaused !== true) ||
+    (p.localCache !== undefined &&
+      (!string(p.localCache) || !/^local-[0-9a-f-]{36}$/.test(p.localCache))) ||
+    (p.setupComplete !== undefined && p.setupComplete !== true) ||
     !Array.isArray(p.machines) ||
     !p.machines.every((m) => m && string(m.machineId) && string(m.name)) ||
     (p.mode !== undefined && !["embedded", "cli", "remote"].includes(p.mode)) ||

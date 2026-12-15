@@ -12,6 +12,7 @@ import { decodeSource } from "./file-access.ts";
 import styles from "./file-panel.module.css";
 import { FileReaderPane } from "./file-reader.tsx";
 import type { FileTab } from "./layout.ts";
+import { type Editor, editors } from "./settings-access.ts";
 import type { SystemIntent } from "./system-types.ts";
 
 export type BrowserState = {
@@ -22,7 +23,9 @@ export type BrowserState = {
   visit?: number;
 };
 export const newBrowser: BrowserState = { query: "", mode: "name", expanded: [] };
+
 export interface FilePanelProps {
+  editor: Editor;
   target: FileTarget;
   bridge: DesktopBridge;
   remote: boolean;
@@ -487,9 +490,11 @@ export function FilePanel(props: FilePanelProps) {
                 variant="quiet"
                 size="sm"
                 disabled={!readable}
-                onClick={() => external("vscode")}
+                onClick={() => external(props.editor)}
               >
-                用 VS Code 打开
+                {props.editor === "system"
+                  ? "用系统默认编辑器打开"
+                  : `用 ${editors[props.editor]} 打开`}
               </Button>
             </>
           )}
