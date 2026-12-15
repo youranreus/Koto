@@ -85,11 +85,15 @@ class KotoDiffBridgeController {
     this.emptyEl.textContent = "暂无变更补丁";
 
     root.append(this.selectionBarEl, this.listEl, this.emptyEl);
-    window.addEventListener("scroll", () => {
-      if (this.currentPayload?.patch) {
-        this.emit({ type: "scroll", payload: { y: Math.max(0, Math.round(window.scrollY)) } });
-      }
-    }, { passive: true });
+    window.addEventListener(
+      "scroll",
+      () => {
+        if (this.currentPayload?.patch) {
+          this.emit({ type: "scroll", payload: { y: Math.max(0, Math.round(window.scrollY)) } });
+        }
+      },
+      { passive: true },
+    );
     this.emit({ type: "ready", payload: { version: DIFF_WEB_BUNDLE_VERSION } });
   }
 
