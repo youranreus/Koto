@@ -17,6 +17,32 @@ public struct KotoWorkbenchTabs: Equatable, Sendable {
         selected = tab
     }
 
+    mutating func openFile(_ path: String, pin: Bool) -> String? {
+        let tab = KotoWorkbenchTab.file(path)
+        var replaced: String?
+        if !order.contains(tab) {
+            let empty = selected == .file(nil) ? order.firstIndex(of: .file(nil)) : nil
+            let preview = order.firstIndex {
+                if case .file(.some) = $0 { return !pinned.contains($0) }
+                return false
+            }
+            if let index = empty ?? (pin ? nil : preview) {
+                let old = order[index]
+                if case .file(let previous) = old { replaced = previous }
+                scrollPositions[old] = nil
+                if pinned.remove(old) != nil { pinned.insert(tab) }
+                order[index] = tab
+                if let empty, let preview, !pin, !pinned.contains(tab), empty != preview {
+                    if case .file(let previous) = order[preview] { replaced = previous }
+                    close(order[preview])
+                }
+            }
+        }
+        show(tab)
+        if pin { pinned.insert(tab) }
+        return replaced
+    }
+
     mutating func move(_ tab: KotoWorkbenchTab, to target: KotoWorkbenchTab) {
         guard let old = order.firstIndex(of: tab), let new = order.firstIndex(of: target) else { return }
         order.remove(at: old)
@@ -40,7 +66,14 @@ extension KotoStore {
 
     public func toggleWorkbenchPin(_ tab: KotoWorkbenchTab, sessionID: String) {
         guard var pane = sessionFilePanes[sessionID], pane.workbench.order.contains(tab) else { return }
-        if !pane.workbench.pinned.insert(tab).inserted { pane.workbench.pinned.remove(tab) }
+        if !pane.workbench.pinned.insert(tab).inserted {
+            if case .file(.some) = tab {
+                for other in pane.workbench.order {
+                    if case .file(.some) = other { pane.workbench.pinned.insert(other) }
+                }
+            }
+            pane.workbench.pinned.remove(tab)
+        }
         sessionFilePanes[sessionID] = pane
     }
 

@@ -233,9 +233,22 @@ struct ComposerMentionsStoreTests {
                             draftSnapshot: nil, generatedAt: "2026-12-13T17:00:00Z"
                         )
                         conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try? KotoJSONCodec.encodeToValue(snapshot))))
+                    } else if req.method == "project.directory.list",
+                              let params = try? KotoJSONCodec.decode(KotoProjectDirectoryListParams.self, from: req.params ?? [:]) {
+                        let result = KotoProjectDirectoryListResult(
+                            projectId: params.projectId, machineId: "machine-local", sessionId: params.sessionId,
+                            path: params.path, entries: [.init(name: "main.swift", directory: false)]
+                        )
+                        conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try? KotoJSONCodec.encodeToValue(result))))
                     } else if req.method == "project.file.read",
                        let params = try? KotoJSONCodec.decode(KotoProjectFileReadParams.self, from: req.params ?? [:]) {
-                        Self.replyToFileRead(req, params: params, machineID: "machine-local", on: conn, recorded: recorded)
+                        if params.path == "src/demo" {
+                            conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: false, error: KotoError(
+                                code: .invalidRequest, message: "Directory", retryable: false, details: ["directory": .bool(true)]
+                            ))))
+                        } else {
+                            Self.replyToFileRead(req, params: params, machineID: "machine-local", on: conn, recorded: recorded)
+                        }
                     } else if req.method == "harness.skills.list",
                        let params = try? KotoJSONCodec.decode(KotoHarnessSkillsListParams.self, from: req.params ?? [:]) {
                         let result = KotoHarnessSkillsListResult(
@@ -514,6 +527,51 @@ struct ComposerMentionsStoreTests {
         #expect(store.sessionFilePanes[remote.sessionId]?.failure == .offline)
         #expect(recorded.remoteCount(method: "project.file.read") == 1)
         #expect(recorded.localCount(method: "project.file.read") == 0)
+    }
+
+    @Test func fileBrowserReusesOnePreviewAndRetainsPinnedFiles() async throws {
+        let recorded = RecordedRPCs()
+        let (store, cleanup) = try await makeDualStore(recorded: recorded)
+        defer { Task { await cleanup() } }
+        let session = TestFixtures.makeSession()
+        let id = session.sessionId
+        store.sessionsById[id] = session
+        store.showWorkbenchTab(.file(nil), sessionID: id)
+        func open(_ path: String) async throws {
+            let url = try #require(URL(string: path))
+            let location = try #require(KotoSessionFileLocation(url: url, cwd: session.cwd))
+            await store.openSessionFile(location, sessionID: id)
+        }
+        try await open("a.swift")
+        try await open("b.swift")
+        #expect(store.sessionFilePanes[id]?.workbench.order == [.file("b.swift")])
+        store.toggleWorkbenchPin(.file("b.swift"), sessionID: id)
+        try await open("c.swift")
+        try await open("b.swift")
+        #expect(store.sessionFilePanes[id]?.workbench.order == [.file("b.swift"), .file("c.swift")])
+        #expect(store.sessionFilePanes[id]?.selectedPath == "b.swift")
+        #expect(recorded.localCount(method: "project.file.read") == 3)
+    }
+
+    @Test func directoryLinkExpandsItsParentsAndHistoryRestoresTheFile() async throws {
+        let recorded = RecordedRPCs()
+        let (store, cleanup) = try await makeDualStore(recorded: recorded)
+        defer { Task { await cleanup() } }
+        let session = TestFixtures.makeSession()
+        let id = session.sessionId
+        store.sessionsById[id] = session
+        let file = try #require(KotoSessionFileLocation(path: "first.swift"))
+        let directory = try #require(KotoSessionFileLocation(path: "src/demo"))
+        await store.openSessionFile(file, sessionID: id)
+        await store.openSessionFile(directory, sessionID: id)
+        #expect(store.sessionFilePanes[id]?.browser.expanded == [".", "src", "src/demo"])
+        #expect(store.sessionFilePanes[id]?.workbench.selected == .file(nil))
+        await store.loadSessionDirectory("src/demo", sessionID: id)
+        #expect(store.sessionFilePanes[id]?.browser.directories["src/demo"]?.first?.name == "main.swift")
+        await store.navigateSessionHistory(back: true, sessionID: id)
+        #expect(store.sessionFilePanes[id]?.selectedPath == "first.swift")
+        await store.navigateSessionHistory(back: false, sessionID: id)
+        #expect(store.sessionFilePanes[id]?.browser.focusedDirectory == "src/demo")
     }
 
     @Test func olderFileReadDoesNotReplaceNewerSelection() async throws {

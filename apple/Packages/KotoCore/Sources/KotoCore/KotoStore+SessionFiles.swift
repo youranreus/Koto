@@ -16,6 +16,13 @@ public struct KotoSessionFileLocation: Equatable, Sendable {
         return components.url
     }
 
+    public init?(path: String, lines: ClosedRange<Int>? = nil) {
+        guard !path.isEmpty, !path.hasPrefix("/"), !path.contains("\0"),
+              !path.split(separator: "/").contains("..") else { return nil }
+        self.path = path
+        self.lines = lines
+    }
+
     public init?(url: URL, cwd: String) {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               components.host == nil || (url.isFileURL && components.host == ""),
@@ -117,6 +124,7 @@ public struct KotoSessionFileTab: Identifiable, Equatable, Sendable {
 }
 
 public struct KotoSessionFilePane: Equatable, Sendable {
+    public internal(set) var browser = KotoSessionBrowser()
     public internal(set) var tabs: [KotoSessionFileTab] = []
     public internal(set) var workbench = KotoWorkbenchTabs()
     public var selectedPath: String? {
@@ -134,8 +142,21 @@ public struct KotoSessionFilePane: Equatable, Sendable {
 }
 
 extension KotoStore {
-    public func openSessionFile(_ location: KotoSessionFileLocation, sessionID: String) async {
+    public func openSessionFile(_ location: KotoSessionFileLocation, sessionID: String, pinned: Bool = false) async {
+        await navigate(location, sessionID: sessionID, pinned: pinned, historyIndex: nil)
+    }
+
+    func navigate(_ location: KotoSessionFileLocation, sessionID: String, pinned: Bool, historyIndex: Int?) async {
         guard let session = sessionsById[sessionID] else { return }
+        if location.lines == nil, isMachineWritable(session.machineId),
+           var pane = sessionFilePanes[sessionID], pane.tabs.contains(where: { $0.path == location.path }) {
+            pane.browser.record(location, historyIndex: historyIndex)
+            pane.browser.reveal(location.path, directory: false)
+            _ = pane.workbench.openFile(location.path, pin: pinned)
+            sessionFilePanes[sessionID] = pane
+            showWorkbenchTab(.file(location.path), sessionID: sessionID)
+            return
+        }
         let requestID = UUID()
         sessionFilePanes[sessionID, default: .init()].requestID = requestID
         sessionFilePanes[sessionID]?.pendingLocation = location
@@ -169,12 +190,22 @@ extension KotoStore {
             } else {
                 pane.tabs.append(tab)
             }
-            pane.workbench.show(.file(tab.path))
+            if let previous = pane.workbench.openFile(tab.path, pin: pinned) {
+                pane.tabs.removeAll { $0.path == previous }
+            }
+            pane.browser.record(location, historyIndex: historyIndex)
+            pane.browser.reveal(tab.path, directory: false)
             pane.workbench.scrollPositions[.file(tab.path)] = location.lines?.lowerBound
             sessionFilePanes[sessionID] = pane
         } catch {
             guard !Task.isCancelled, sessionFilePanes[sessionID]?.requestID == requestID else { return }
-            sessionFilePanes[sessionID]?.failure = KotoSessionFileFailure(error)
+            if (error as? KotoCoreError)?.kotoError?.details?["directory"] == .bool(true) {
+                showWorkbenchTab(.file(nil), sessionID: sessionID)
+                sessionFilePanes[sessionID]?.browser.reveal(location.path, directory: true)
+                sessionFilePanes[sessionID]?.browser.record(location, historyIndex: historyIndex)
+            } else {
+                sessionFilePanes[sessionID]?.failure = KotoSessionFileFailure(error)
+            }
         }
     }
 

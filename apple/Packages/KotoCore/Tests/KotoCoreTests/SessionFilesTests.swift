@@ -19,4 +19,15 @@ struct SessionFilesTests {
         #expect(KotoSessionFileLocation(url: try #require(URL(string: "https://example.com/File.swift#L12")), cwd: root) == nil)
         #expect(KotoSessionFileLocation(url: try #require(URL(string: "/worktrees/feature-other/File.swift")), cwd: root) == nil)
     }
+
+    @Test func agentPreviewRequiresAnExplicitRequestAndWorkspaceLink() {
+        func preview(_ prompt: String, _ reply: String) -> String? {
+            KotoSessionFileLocation.requestedPreview(prompt: prompt, reply: reply, cwd: "/work")?.path
+        }
+        #expect(preview("请预览报告", "[报告](reports/today.md)") == "reports/today.md")
+        #expect(preview("总结一下", "[报告](reports/today.md)") == nil)
+        #expect(preview("请不要预览报告", "[报告](reports/today.md)") == nil)
+        #expect(preview("请预览报告", "[报告](../private.md)") == nil)
+        #expect(preview("请预览报告", "[报告](https://example.org)") == nil)
+    }
 }

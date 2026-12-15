@@ -248,6 +248,7 @@ export class ProjectReadManager {
     if (!st.isFile()) {
       throw new KotoTransportError(
         createKotoError("invalid_request", `Path "${params.path}" is not a regular file`, false, {
+          directory: st.isDirectory(),
           projectId: target.projectId,
           path: params.path,
         }),
