@@ -3,9 +3,16 @@ import {
   type LocalClient,
   type LocalConnection,
   type LocalSnapshot,
+  permissionDecisions,
+  type RuntimeRequest,
 } from "@koto/client-core";
 import type { Intent, View } from "./access.ts";
-import type { FirstMessage, LocalView } from "./onboarding-types.ts";
+import {
+  decisionLabels,
+  type FirstMessage,
+  type LocalView,
+  type RequestCard,
+} from "./onboarding-types.ts";
 
 interface Services {
   connect(): Promise<LocalConnection>;
@@ -28,6 +35,16 @@ function tools(catalog: Catalog) {
     unavailable: entry.enabled ? unavailable[entry.status] : "未启用",
     models: entry.models.map(({ id, name }) => ({ id, name })),
   }));
+}
+
+function card(request: RuntimeRequest): RequestCard {
+  const { sessionId, turnId, requestId, title, message, kind } = request;
+  const header = { sessionId, turnId, requestId, title, message };
+  if (kind === "permission") return { ...header, kind, decisions: permissionDecisions(request) };
+  const choices = request.options
+    .filter((option) => option.kind === "choice" && !option.decision)
+    .map(({ optionId, name }) => ({ id: optionId, name }));
+  return { ...header, kind, choices };
 }
 
 export function transcript({
@@ -81,6 +98,29 @@ export function transcript({
       case "session.tool_call.updated":
         step(turnId, toolCall);
         break;
+      case "session.runtime_request.resolved": {
+        const request = frame.payload.request;
+        if (!request || typeof request !== "object" || Array.isArray(request)) break;
+        const { kind, status, decision } = request;
+        if (status === "cancelled") add(String(frame.seq), "step", "请求已取消");
+        else if (
+          status === "resolved" &&
+          (decision === "accept" ||
+            decision === "acceptForSession" ||
+            decision === "acceptAlways" ||
+            decision === "decline")
+        ) {
+          if (kind === "permission")
+            add(String(frame.seq), "step", `权限请求 · ${decisionLabels[decision]}`);
+          if (kind === "elicitation")
+            add(
+              String(frame.seq),
+              "step",
+              decision === "decline" ? "补充提问已拒绝" : "补充提问已回答",
+            );
+        }
+        break;
+      }
       case "session.turn.failed":
         add(String(frame.seq), "step", "本次执行失败");
         break;
@@ -144,12 +184,20 @@ export class LocalDesktop {
       machineId: state.machineId,
       connected: state.connected,
       projects: state.projects.map((p) => ({ id: p.projectId, name: p.name, path: p.rootPath })),
-      projectId: state.project?.projectId,
+      projectId: state.projects.find(
+        (p) => p.projectId === state.project?.projectId && p.rootPath === state.project.rootPath,
+      )?.projectId,
       harnesses: tools(this.catalog),
       session: state.session ? { title: state.session.title, cwd: state.session.cwd } : undefined,
       rows: transcript(state),
       detail: state.detail,
       pending: !!state.pending,
+      composer: state.composer,
+      requests: state.runtimeRequests.map(card),
+      stopTarget:
+        state.session?.activeTurnId && state.session.capabilities.cancelTurn
+          ? { sessionId: state.session.sessionId, turnId: state.session.activeTurnId }
+          : undefined,
       failed: state.failed && {
         created: Boolean(state.failed.sessionId),
         prompt: state.failed.input.prompt,
@@ -220,6 +268,19 @@ export class LocalDesktop {
         case "select":
           this.client.selectProject(intent.projectId);
           break;
+        case "draft": {
+          const { kind: _, ...draft } = intent;
+          this.client.saveDraft(draft);
+          break;
+        }
+        case "stop":
+          await this.client.stopTurn({ sessionId: intent.sessionId, turnId: intent.turnId });
+          break;
+        case "answer": {
+          const { kind: _, ...answer } = intent;
+          await this.client.respondRuntime(answer);
+          break;
+        }
         case "send":
           await this.send(intent);
           break;
@@ -234,6 +295,16 @@ export class LocalDesktop {
         return { ...this.view(), error: "Koto 与本机后台服务版本不兼容，请升级后重新连接" };
       }
       const view = this.view();
+      if (
+        intent.kind === "answer" &&
+        cause instanceof Error &&
+        (("code" in cause && cause.code === "already_resolved") ||
+          cause.message === "expired_request")
+      )
+        return { ...view, error: "请求已处理或已过期。" };
+      if (intent.kind === "stop" && cause instanceof Error && cause.message === "expired_turn")
+        return { ...view, error: "本次执行已结束或无法停止。" };
+      if (intent.kind === "draft") return { ...view, error: "草稿未保存，请检查可用空间后重试。" };
       if (intent.kind === "send" && intent.pastedTexts?.length && !view.pending && !view.failed) {
         return { ...view, error: "未能发送，请检查本机连接和附件后重试。" };
       }

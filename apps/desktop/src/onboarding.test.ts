@@ -213,3 +213,100 @@ it("shows a paste limit and retains the previous prompt and attachments for edit
     pastedTexts: Array(4).fill(text),
   });
 });
+
+it("allows editing an offline cold draft without writing to Machine and only checks unknown sends", () => {
+  props.onDraft = vi.fn();
+  const composer = { projectId: "one", prompt: "离线", harnessId: "codex", model: "small" };
+  render({ projectId: "one", projects: [project], composer });
+  expect(document.querySelector("textarea")?.value).toBe("离线");
+  expect(props.onDraft).not.toHaveBeenCalled();
+  typeDraft("编辑");
+  expect(props.onDraft).toHaveBeenCalledWith({ ...composer, prompt: "编辑" });
+  click("发送");
+  expect(props.onSend).not.toHaveBeenCalled();
+  render({ ...connected, pending: true });
+  click("核对发送结果");
+  expect(props.onRefresh).toHaveBeenCalledOnce();
+  expect(props.onSend).not.toHaveBeenCalled();
+});
+
+const turn = { sessionId: "s", turnId: "t" };
+const request = { ...turn, requestId: "r" };
+const active = {
+  ...connected,
+  session: { title: "审查", cwd: "/work" },
+  detail: "ready" as const,
+  stopTarget: turn,
+};
+
+it("keeps the request until a receipt, limits permissions and binds stop to one turn", () => {
+  props.onAnswer = vi.fn();
+  props.onStop = vi.fn();
+  render({
+    ...active,
+    requests: [
+      {
+        ...request,
+        kind: "permission",
+        title: "修改文件",
+        decisions: ["acceptForSession", "decline"],
+      },
+    ],
+  });
+  expect(document.body.textContent).not.toContain("始终允许");
+  click("本会话允许");
+  expect(props.onAnswer).toHaveBeenCalledWith({ ...request, decision: "acceptForSession" });
+  expect(document.body.textContent).toContain("修改文件");
+  click("拒绝");
+  expect(props.onAnswer).toHaveBeenLastCalledWith({ ...request, decision: "decline" });
+  click("停止");
+  expect(props.onStop).toHaveBeenCalledWith(turn);
+  render({ connected: false });
+  click("停止");
+  click("拒绝");
+  expect(props.onStop).toHaveBeenCalledOnce();
+  expect(props.onAnswer).toHaveBeenCalledTimes(2);
+  render({ requests: [], stopTarget: undefined });
+  expect(document.body.textContent).not.toContain("修改文件");
+});
+it("answers questions with a choice or text, and isolates drafts by request", () => {
+  props.onAnswer = vi.fn();
+  const question = {
+    ...request,
+    kind: "elicitation" as const,
+    title: "选择范围",
+    choices: [{ id: "a", name: "项目内" }],
+  };
+  render({ ...active, requests: [question] });
+  click("项目内");
+  expect(props.onAnswer).not.toHaveBeenCalled();
+  click("提交回答");
+  expect(props.onAnswer).toHaveBeenCalledWith({
+    ...request,
+    decision: "accept",
+    selectedOptionId: "a",
+  });
+  typeDraft("之前的回答");
+  render({ requests: [{ ...question, requestId: "r2" }] });
+  expect(document.querySelector("textarea")?.value).toBe("");
+  typeDraft("只读");
+  click("提交回答");
+  expect(props.onAnswer).toHaveBeenLastCalledWith({
+    ...request,
+    requestId: "r2",
+    decision: "accept",
+    text: "只读",
+  });
+});
+
+it("clears the editor cache after confirmation and never restores content into a changed directory", () => {
+  render({ ...connected, projectId: project.id });
+  typeDraft("原项目草稿");
+  render({ projects: [{ ...project, path: "/replacement" }] });
+  expect(document.querySelector("textarea")?.value).toBe("");
+  render(connected);
+  typeDraft("已发送的消息");
+  render({ session: { title: "已创建", cwd: "/tmp/one" }, detail: "ready" });
+  render({ session: undefined, detail: "idle" });
+  expect(document.querySelector("textarea")?.value).toBe("");
+});

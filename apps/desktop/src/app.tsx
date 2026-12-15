@@ -69,14 +69,14 @@ function Workspace() {
   );
   const run = useCallback(
     async (intent: Intent) => {
-      setBusy(true);
+      if (intent.kind !== "draft") setBusy(true);
       try {
         update(await window.koto.local(intent));
       } catch {
         setView((current) => ({ ...current, error: "无法读取本机会话，请重试" }));
       } finally {
         if (intent.kind === "enable") setStatusKey((value) => value + 1);
-        setBusy(false);
+        if (intent.kind !== "draft") setBusy(false);
       }
     },
     [update],
@@ -97,6 +97,9 @@ function Workspace() {
       onConnect={() => void run({ kind: "connect" })}
       onAddProject={() => void run({ kind: "pick" })}
       onSelectProject={(projectId) => void run({ kind: "select", projectId })}
+      onStop={(target) => void run({ kind: "stop", ...target })}
+      onAnswer={(answer) => void run({ kind: "answer", ...answer })}
+      onDraft={(draft) => void run({ kind: "draft", ...draft })}
       onSend={(input) => void run({ kind: "send", ...input })}
       onRefresh={() => void run({ kind: "refresh" })}
     />

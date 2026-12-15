@@ -109,3 +109,23 @@
   justify-content: space-between;
   gap: var(--koto-spacing-sm);
 }
+
+.request {
+  margin-block: var(--koto-spacing-lg);
+  padding: var(--koto-spacing-lg);
+  border: 1px solid var(--koto-border-secondary);
+  border-radius: var(--koto-radius-settings-card);
+  background: var(--koto-bg-pane);
+}
+.request > span {
+  color: var(--koto-text-secondary);
+  font-size: var(--koto-font-size-sm);
+}
+.request h3 {
+  margin-top: var(--koto-spacing-sm);
+  font-weight: 600;
+}
+.request p {
+  white-space: pre-wrap;
+  user-select: text;
+}

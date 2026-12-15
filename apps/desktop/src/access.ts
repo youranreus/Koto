@@ -1,3 +1,4 @@
+import type { LocalDraft, RuntimeAnswer, TurnTarget } from "@koto/client-core";
 import type { NativeStatus } from "./native.ts";
 import type { FirstMessage, LocalView } from "./onboarding-types.ts";
 import { validPastes } from "./paste.ts";
@@ -13,6 +14,9 @@ export const updatesChannel = "desktop:local-changed";
 export type Intent =
   | { kind: "read" | "enable" | "connect" | "pick" | "refresh" }
   | { kind: "select"; projectId: string }
+  | ({ kind: "draft" } & LocalDraft)
+  | ({ kind: "answer" } & RuntimeAnswer)
+  | ({ kind: "stop" } & TurnTarget)
   | ({ kind: "send" } & FirstMessage);
 export type View = LocalView & {
   revision: number;
@@ -48,21 +52,61 @@ export function localIntent(
   event: Request,
   args: readonly unknown[],
 ): Intent {
-  const [request] = args;
-  if (
-    !trusted(owner, event) ||
-    args.length !== 1 ||
-    !request ||
-    typeof request !== "object" ||
-    Array.isArray(request)
-  )
+  if (!trusted(owner, event) || args.length !== 1) throw new StatusDenied("拒绝访问");
+  return parseIntent(args[0]);
+}
+
+export function parseIntent(request: unknown): Intent {
+  if (!request || typeof request !== "object" || Array.isArray(request))
     throw new StatusDenied("拒绝访问");
   const keys = Object.keys(request);
   const { kind, projectId, harnessId, model, prompt, pastedTexts } = request as Record<
     string,
     unknown
   >;
+  const { sessionId, turnId, requestId, decision, selectedOptionId, text } = request as Record<
+    string,
+    unknown
+  >;
   switch (kind) {
+    case "stop":
+      if (keys.length === 3 && nonempty(sessionId) && nonempty(turnId))
+        return { kind, sessionId, turnId };
+      break;
+    case "answer":
+      if (
+        keys.every((k) =>
+          [
+            "kind",
+            "sessionId",
+            "turnId",
+            "requestId",
+            "decision",
+            "selectedOptionId",
+            "text",
+          ].includes(k),
+        ) &&
+        nonempty(sessionId) &&
+        nonempty(turnId) &&
+        nonempty(requestId) &&
+        (decision === "accept" ||
+          decision === "acceptForSession" ||
+          decision === "acceptAlways" ||
+          decision === "decline") &&
+        (selectedOptionId === undefined || nonempty(selectedOptionId)) &&
+        (text === undefined || nonempty(text)) &&
+        (decision === "accept" || (selectedOptionId === undefined && text === undefined))
+      )
+        return {
+          kind,
+          sessionId,
+          turnId,
+          requestId,
+          decision,
+          ...(selectedOptionId ? { selectedOptionId } : {}),
+          ...(text ? { text } : {}),
+        };
+      break;
     case "read":
     case "enable":
     case "connect":
@@ -73,26 +117,29 @@ export function localIntent(
     case "select":
       if (keys.length === 2 && nonempty(projectId)) return { kind, projectId };
       break;
+    case "draft":
     case "send":
       if (
         keys.every((key) =>
           ["kind", "projectId", "harnessId", "prompt", "model", "pastedTexts"].includes(key),
         ) &&
         nonempty(projectId) &&
-        nonempty(harnessId) &&
+        (nonempty(harnessId) ||
+          (kind === "draft" && harnessId === undefined && model === undefined)) &&
         typeof prompt === "string" &&
         (pastedTexts === undefined || validPastes(pastedTexts)) &&
-        (nonempty(prompt) || pastedTexts !== undefined) &&
+        (kind === "draft" || nonempty(prompt) || pastedTexts !== undefined) &&
         (model === undefined || nonempty(model))
-      )
-        return {
-          kind,
+      ) {
+        const message = {
           projectId,
-          harnessId,
           prompt,
           ...(pastedTexts ? { pastedTexts } : {}),
           ...(model ? { model } : {}),
         };
+        if (kind === "draft") return { kind, ...message, ...(harnessId ? { harnessId } : {}) };
+        if (harnessId) return { kind, ...message, harnessId };
+      }
   }
   throw new StatusDenied("拒绝访问");
 }

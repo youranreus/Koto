@@ -1,14 +1,14 @@
 import { Button, ChoiceGroup, TextArea } from "@koto/design";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import styles from "./onboarding.module.css";
-import type { OnboardingProps } from "./onboarding-types.ts";
+import { decisionLabels, type OnboardingProps, type RequestCard } from "./onboarding-types.ts";
 import { maxPastes, pasteLimit, pasteSize, pasteThreshold } from "./paste.ts";
 
 interface Draft {
   pastedTexts?: string[] | undefined;
   prompt: string;
-  harnessId?: string;
-  model?: string;
+  harnessId?: string | undefined;
+  model?: string | undefined;
 }
 
 export function Onboarding(props: OnboardingProps) {
@@ -16,16 +16,35 @@ export function Onboarding(props: OnboardingProps) {
   const [later, setLater] = useState(false);
   const [drafts, setDrafts] = useState(new Map<string, Draft>());
   const project = view.projects.find((item) => item.id === view.projectId);
-  const draft = project ? (drafts.get(project.id) ?? view.failed) : undefined;
+  const target = project && JSON.stringify([project.id, project.path]);
+  const draft = target ? (drafts.get(target) ?? view.composer ?? view.failed) : undefined;
+  useEffect(() => {
+    if (!target || !view.session || view.failed || view.pending) return;
+    setDrafts((current) => {
+      if (!current.has(target)) return current;
+      const next = new Map(current);
+      next.delete(target);
+      return next;
+    });
+  }, [target, view.session, view.failed, view.pending]);
   const update = (next: Draft) => {
-    if (project) setDrafts((current) => new Map(current).set(project.id, next));
+    if (!project || !target) return;
+    setDrafts((current) => new Map(current).set(target, next));
+    const { prompt, harnessId, model, pastedTexts } = next;
+    props.onDraft?.({
+      projectId: project.id,
+      prompt,
+      ...(harnessId ? { harnessId } : {}),
+      ...(model ? { model } : {}),
+      ...(pastedTexts?.length ? { pastedTexts } : {}),
+    });
   };
   const hasSession = Boolean(
     view.failed?.created || view.session || view.pending || view.detail !== "idle",
   );
-  const editor = project && view.connected && !view.pending && (
+  const editor = project && !view.pending && (
     <Composer
-      key={project.id}
+      key={target}
       {...props}
       draft={draft ?? { prompt: "" }}
       projectId={project.id}
@@ -42,6 +61,7 @@ export function Onboarding(props: OnboardingProps) {
           </p>
         )}
         {!view.connected &&
+          !project &&
           !hasSession &&
           (later ? (
             <Button onClick={() => setLater(false)}>继续设置</Button>
@@ -73,6 +93,15 @@ export function Onboarding(props: OnboardingProps) {
                 {editor}
               </>
             )}
+          </>
+        ) : !view.connected && project ? (
+          <>
+            <h2>{project.name}</h2>
+            <p>本机已断开，仍可编辑草稿。</p>
+            <Button onClick={props.onConnect} disabled={busy}>
+              重新连接
+            </Button>
+            {editor}
           </>
         ) : (
           view.connected && (
@@ -131,6 +160,7 @@ function Composer({
   const [pasteError, setPasteError] = useState("");
   const pastedTexts = draft.pastedTexts ?? [];
   const ready =
+    view.connected &&
     !busy &&
     (!view.failed?.created || view.detail === "ready") &&
     harness &&
@@ -148,44 +178,48 @@ function Composer({
   }
   return (
     <>
-      <h3>智能体</h3>
-      <ChoiceGroup.Root
-        aria-label="智能体"
-        value={harness?.id ?? ""}
-        disabled={busy || view.failed?.created}
-        onValueChange={(harnessId) => update({ prompt: draft.prompt, pastedTexts, harnessId })}
-      >
-        {view.harnesses.map((item) => (
-          <ChoiceGroup.Item key={item.id} value={item.id} disabled={Boolean(item.unavailable)}>
-            {item.name}
-            {item.unavailable && ` · ${item.unavailable}`}
-          </ChoiceGroup.Item>
-        ))}
-      </ChoiceGroup.Root>
-      {view.harnesses.length === 0 && <p>没有可用的智能体，请先安装并登录。</p>}
-      {harness && (
+      {view.connected && (
         <>
-          <h3>模型</h3>
+          <h3>智能体</h3>
           <ChoiceGroup.Root
-            aria-label="模型"
-            value={model ?? ""}
+            aria-label="智能体"
+            value={harness?.id ?? ""}
             disabled={busy || view.failed?.created}
-            onValueChange={(id) =>
-              update({
-                prompt: draft.prompt,
-                pastedTexts,
-                harnessId: harness.id,
-                ...(id ? { model: id } : {}),
-              })
-            }
+            onValueChange={(harnessId) => update({ prompt: draft.prompt, pastedTexts, harnessId })}
           >
-            <ChoiceGroup.Item value="">默认</ChoiceGroup.Item>
-            {harness.models.map((item) => (
-              <ChoiceGroup.Item key={item.id} value={item.id}>
+            {view.harnesses.map((item) => (
+              <ChoiceGroup.Item key={item.id} value={item.id} disabled={Boolean(item.unavailable)}>
                 {item.name}
+                {item.unavailable && ` · ${item.unavailable}`}
               </ChoiceGroup.Item>
             ))}
           </ChoiceGroup.Root>
+          {view.harnesses.length === 0 && <p>没有可用的智能体，请先安装并登录。</p>}
+          {harness && (
+            <>
+              <h3>模型</h3>
+              <ChoiceGroup.Root
+                aria-label="模型"
+                value={model ?? ""}
+                disabled={busy || view.failed?.created}
+                onValueChange={(id) =>
+                  update({
+                    prompt: draft.prompt,
+                    pastedTexts,
+                    harnessId: harness.id,
+                    ...(id ? { model: id } : {}),
+                  })
+                }
+              >
+                <ChoiceGroup.Item value="">默认</ChoiceGroup.Item>
+                {harness.models.map((item) => (
+                  <ChoiceGroup.Item key={item.id} value={item.id}>
+                    {item.name}
+                  </ChoiceGroup.Item>
+                ))}
+              </ChoiceGroup.Root>
+            </>
+          )}
         </>
       )}
       <div className={styles.composer}>
@@ -260,7 +294,7 @@ function Composer({
   );
 }
 
-function Transcript({ view, busy, onRefresh, onConnect }: OnboardingProps) {
+function Transcript({ view, busy, onRefresh, onConnect, onAnswer, onStop }: OnboardingProps) {
   return (
     <>
       <h2>{view.session?.title || "新建会话"}</h2>
@@ -271,7 +305,7 @@ function Transcript({ view, busy, onRefresh, onConnect }: OnboardingProps) {
       )}
       {!view.connected && (
         <div className={styles.actions}>
-          <span>本机已断开，当前只能阅读</span>
+          <span>本机已断开，重新连接后可以继续操作</span>
           <Button onClick={onConnect} disabled={busy}>
             重新连接
           </Button>
@@ -284,7 +318,32 @@ function Transcript({ view, busy, onRefresh, onConnect }: OnboardingProps) {
           </p>
         ))}
       </article>
-      {view.pending && <p role="status">消息正在等待确认，请勿重复发送。</p>}
+      {view.requests?.map((request) => (
+        <Request
+          key={JSON.stringify([request.sessionId, request.turnId, request.requestId])}
+          request={request}
+          disabled={busy || !view.connected || view.detail !== "ready" || !onAnswer}
+          onAnswer={onAnswer}
+        />
+      ))}
+      {view.stopTarget && (
+        <Button
+          disabled={busy || !view.connected || view.detail !== "ready" || !onStop}
+          onClick={() => {
+            if (view.stopTarget) onStop?.(view.stopTarget);
+          }}
+        >
+          停止
+        </Button>
+      )}
+      {view.pending && (
+        <>
+          <p role="status">消息正在等待确认，请勿重复发送。</p>
+          <Button disabled={busy || !view.connected} onClick={onRefresh}>
+            核对发送结果
+          </Button>
+        </>
+      )}
       {view.detail === "loading" && <p role="status">正在加载会话…</p>}
       {view.detail === "failed" && (
         <>
@@ -295,5 +354,92 @@ function Transcript({ view, busy, onRefresh, onConnect }: OnboardingProps) {
         </>
       )}
     </>
+  );
+}
+
+function Request({
+  request,
+  disabled,
+  onAnswer,
+}: {
+  request: RequestCard;
+  disabled: boolean;
+  onAnswer: OnboardingProps["onAnswer"];
+}) {
+  const { sessionId, turnId, requestId } = request;
+  const target = { sessionId, turnId, requestId };
+  const [text, setText] = useState("");
+  const [choice, setChoice] = useState("");
+  return (
+    <section
+      className={styles.request}
+      aria-label={request.kind === "permission" ? "权限请求" : "补充提问"}
+    >
+      <span>{request.kind === "permission" ? "权限请求" : "补充提问"}</span>
+      <h3>{request.title}</h3>
+      {request.message && <p>{request.message}</p>}
+      {request.kind === "permission" ? (
+        <div className={styles.actions}>
+          {request.decisions.map((decision) => (
+            <Button
+              disabled={disabled}
+              key={decision}
+              onClick={() => onAnswer?.({ ...target, decision })}
+            >
+              {decisionLabels[decision]}
+            </Button>
+          ))}
+          {!request.decisions.length && <span>暂不支持此请求，请停止当前任务。</span>}
+        </div>
+      ) : (
+        <>
+          {request.choices.length > 0 && (
+            <ChoiceGroup.Root
+              aria-label="选择答案"
+              disabled={disabled}
+              value={choice}
+              onValueChange={setChoice}
+            >
+              {request.choices.map((item) => (
+                <ChoiceGroup.Item key={item.id} value={item.id}>
+                  {item.name}
+                </ChoiceGroup.Item>
+              ))}
+              <ChoiceGroup.Item value="">自行填写</ChoiceGroup.Item>
+            </ChoiceGroup.Root>
+          )}
+          <TextArea
+            rows={2}
+            disabled={disabled}
+            value={text}
+            aria-label="回答"
+            placeholder={choice ? "补充说明（选填）" : "填写回答"}
+            onChange={(event) => setText(event.currentTarget.value)}
+          />
+          <div className={styles.actions}>
+            <Button
+              disabled={disabled}
+              onClick={() => onAnswer?.({ ...target, decision: "decline" })}
+            >
+              拒绝
+            </Button>
+            <Button
+              variant="primary"
+              disabled={disabled || (!choice && !text.trim())}
+              onClick={() =>
+                onAnswer?.({
+                  ...target,
+                  decision: "accept",
+                  ...(choice ? { selectedOptionId: choice } : {}),
+                  ...(text.trim() ? { text: text.trim() } : {}),
+                })
+              }
+            >
+              提交回答
+            </Button>
+          </div>
+        </>
+      )}
+    </section>
   );
 }

@@ -296,3 +296,44 @@ test("streaming preserves text around tools until the durable reply takes sequen
   expect(settled.map((row) => row.text)).toEqual(["go", "已完成 · 读取文件", "完成"]);
   expect(settled[1]?.id).toBe(streaming[2]?.id);
 });
+
+test("accepts only targeted decisions, single-turn stops and local draft edits", () => {
+  const mainFrame = { url: "koto-app://desktop/index.html" };
+  const sender = { mainFrame };
+  const parse = (input: unknown) =>
+    localIntent(sender, { sender, senderFrame: mainFrame }, [input]);
+  const stop = { kind: "stop", sessionId: "s", turnId: "t" };
+  const answer = { ...stop, kind: "answer", requestId: "r", decision: "accept", text: "继续" };
+  const draft = { kind: "draft", projectId: "p", prompt: "" };
+  for (const input of [stop, answer, draft]) expect(parse(input)).toEqual(input);
+  for (const input of [
+    { ...stop, text: "附带内容" },
+    { ...stop, turnId: " " },
+    { ...answer, decision: "all" },
+    { ...answer, path: "file" },
+    { ...answer, requestId: 1 },
+    { ...draft, sessionId: "s" },
+    { ...draft, pastedTexts: [""] },
+  ])
+    expect(() => parse(input)).toThrow();
+});
+
+test("stale answers and stops fail closed before any connection", async () => {
+  const client = new LocalClient({ storage: { load: () => undefined, save: () => {} } });
+  const desktop = new LocalDesktop(
+    client,
+    {
+      enable: () => "blocked",
+      connect: async () => {
+        throw Error();
+      },
+      pick: async () => undefined,
+    },
+    () => {},
+  );
+  const target = { sessionId: "s", turnId: "t" };
+  expect((await desktop.run({ ...target, kind: "stop" })).error).toBeTruthy();
+  expect(
+    (await desktop.run({ ...target, kind: "answer", requestId: "r", decision: "accept" })).error,
+  ).toBeTruthy();
+});

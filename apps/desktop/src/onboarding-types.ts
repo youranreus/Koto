@@ -1,6 +1,25 @@
+import type { LocalDraft, RuntimeAnswer, TurnTarget } from "@koto/client-core";
 import type { ReactNode } from "react";
 
+export type RequestCard = TurnTarget & {
+  requestId: string;
+  title: string;
+  message?: string | undefined;
+} & (
+    | { kind: "permission"; decisions: readonly RuntimeAnswer["decision"][] }
+    | { kind: "elicitation"; choices: readonly { id: string; name: string }[] }
+  );
+
+export const decisionLabels = {
+  accept: "允许本次",
+  acceptForSession: "本会话允许",
+  acceptAlways: "始终允许",
+  decline: "拒绝",
+} satisfies Record<RuntimeAnswer["decision"], string>;
+
 export interface LocalView {
+  stopTarget?: TurnTarget | undefined;
+  requests?: readonly RequestCard[];
   connected: boolean;
   projects: readonly { id: string; name: string; path: string }[];
   projectId?: string | undefined;
@@ -14,6 +33,7 @@ export interface LocalView {
   rows: readonly { id: string; kind: "user" | "step" | "assistant"; text: string }[];
   detail: "idle" | "loading" | "ready" | "failed";
   pending: boolean;
+  composer?: LocalDraft | undefined;
   failed?:
     | {
         prompt: string;
@@ -40,6 +60,9 @@ export interface OnboardingProps {
   onConnect: () => void;
   onAddProject: () => void;
   onSelectProject: (projectId: string) => void;
+  onStop?: (turn: TurnTarget) => void;
+  onAnswer?: (answer: RuntimeAnswer) => void;
+  onDraft?: (draft: LocalDraft) => void;
   onSend: (message: FirstMessage) => void;
   onRefresh: () => void;
 }
