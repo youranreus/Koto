@@ -139,7 +139,8 @@ app.once("browser-window-created", (_event, window) => {
           });
         }
         return {
-          api:Object.keys(window.koto),
+          api:Object.keys(window.koto).sort(),
+          completionDenied:await window.koto.complete({kind:"file",targetKey:"test",projectId:"test",query:"",cwd:"/"}).then(()=>false,()=>true),
           localDenied:await window.koto.local({kind:"pick",path:"/etc"}).then(()=>false,()=>true),
           illegal:await window.koto.readStatus({path:"credentials"}).then(()=>false,()=>true),
           keys:Object.keys(status).sort(),
@@ -151,7 +152,8 @@ app.once("browser-window-created", (_event, window) => {
         };
       })()`);
       assert.deepEqual(result, {
-        api: ["local", "listen", "readStatus", "system", "onSystem"],
+        api: ["complete", "listen", "local", "onSystem", "readStatus", "system"],
+        completionDenied: true,
         illegal: true,
         localDenied: true,
         keys: ["automation", "browserCount", "disk", "service"],
