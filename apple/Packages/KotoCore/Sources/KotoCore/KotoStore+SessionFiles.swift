@@ -244,11 +244,15 @@ extension KotoStore {
         let content = tab.lines
         guard content.indices.contains(start), content.indices.contains(end) else { return false }
         let snippet = content[start...end].joined(separator: "\n")
+        return appendFileQuote(path: tab.path, lines: lines, snippet: snippet, sessionID: sessionID)
+    }
+
+    func appendFileQuote(path: String, lines: ClosedRange<Int>, snippet: String, sessionID: String) -> Bool {
         var fence = "```"
         let longestRun = snippet.split(whereSeparator: { $0 != "`" }).map(\.count).max() ?? 0
         if longestRun >= fence.count { fence = String(repeating: "`", count: longestRun + 1) }
         var link = URLComponents()
-        link.path = "./" + tab.path
+        link.path = "./" + path
         let lineLabel = ComposerQuoteFormatting.lineLabel(lines)
         link.fragment = lineLabel
         guard let destination = link.string else { return false }

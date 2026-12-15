@@ -29,6 +29,7 @@ struct KotoSessionFilePaneView: View {
                         }
                     }
                 }
+                KotoProjectSearchButton(store: store, sessionID: sessionID)
                 KotoIconButton(.moreHorizontal, size: .xs, accessibilityLabel: "文件操作") {
                     showingActions.toggle()
                 }

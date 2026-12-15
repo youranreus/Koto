@@ -234,6 +234,20 @@ struct ComposerMentionsStoreTests {
                             draftSnapshot: nil, generatedAt: "2026-12-13T17:00:00Z"
                         )
                         conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try? KotoJSONCodec.encodeToValue(snapshot))))
+                    } else if req.method == "project.search",
+                              let params = try? KotoJSONCodec.decode(KotoProjectSearchParams.self, from: req.params ?? [:]) {
+                        let result = KotoProjectSearchResult(
+                            projectId: params.projectId, sessionId: params.sessionId, searchId: params.searchId,
+                            machineId: "machine-local", matches: [.init(path: params.query)], truncated: false, cancelled: false
+                        )
+                        let response = KotoResFrame(id: req.id, ok: true, result: try? KotoJSONCodec.encodeToValue(result))
+                        if params.query == "old" {
+                            recorded.deferFileResponse { conn.pushServerFrame(.res(response)) }
+                        } else {
+                            conn.pushServerFrame(.res(response))
+                        }
+                    } else if req.method == "project.search.cancel" {
+                        conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: .object(["cancelled": .bool(true)]))))
                     } else if req.method == "project.directory.list",
                               let params = try? KotoJSONCodec.decode(KotoProjectDirectoryListParams.self, from: req.params ?? [:]) {
                         let result = KotoProjectDirectoryListResult(
@@ -442,6 +456,25 @@ struct ComposerMentionsStoreTests {
             await store.stop()
             await dualRouter.stop()
         })
+    }
+
+    @Test func workspaceSearchCancelsTheMachineRequestAndDropsLateResults() async throws {
+        let recorded = RecordedRPCs()
+        let (store, cleanup) = try await makeDualStore(recorded: recorded)
+        defer { Task { await cleanup() } }
+        let session = TestFixtures.makeSession(machineId: "machine-local")
+        let id = session.sessionId
+        store.sessionsById[id] = session
+        let old = Task { try? await store.searchWorkspace(query: "old", byName: true, sessionID: id) }
+        let pending = await waitUntilMain { recorded.hasPendingFileResponse }
+        try #require(pending)
+        old.cancel()
+        let current = try await store.searchWorkspace(query: "new", byName: true, sessionID: id)
+        #expect(current.groups.first?.path == "new")
+        let cancelled = await waitUntilMain { recorded.localCount(method: "project.search.cancel") == 1 }
+        #expect(cancelled)
+        recorded.releaseFileResponse()
+        #expect(await old.value == nil)
     }
 
     @Test func fileSnapshotsAndDraftsStayWithTheirSessions() async throws {
