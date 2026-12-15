@@ -165,14 +165,19 @@ export function TerminalTools(props: Props) {
     </>
   );
 }
+function screenKey(target: { sessionId: string; scope: string }, id: string) {
+  return JSON.stringify([target.scope, target.sessionId, id]);
+}
 type Screens = Map<string, ReturnType<typeof emulator>>;
 function Screen({
+  screenId,
   api,
   item,
   screens,
   visible,
 }: {
-  api: Actions;
+  screenId: string;
+  api: Actions | undefined;
   item: TerminalItem;
   screens: Screens;
   visible: boolean;
@@ -189,46 +194,35 @@ function Screen({
     const term = emulator(
       ref.current,
       initial.current,
-      (action) => void latest.current.send(action),
-      (href) => latest.current.link(id, href),
+      (action) => void latest.current?.send(action),
+      (href) => latest.current?.link(id, href),
     );
-    screens.set(id, term);
+    screens.set(screenId, term);
     return () => {
-      screens.delete(id);
+      screens.delete(screenId);
       term.dispose();
     };
-  }, [screens, id]);
+  }, [screens, id, screenId]);
   useLayoutEffect(() => {
-    screens.get(id)?.update({ id, status: item.status, cols: item.cols, rows: item.rows }, visible);
-  }, [id, screens, item.status, item.cols, item.rows, visible]);
+    screens
+      .get(screenId)
+      ?.update({ id, status: item.status, cols: item.cols, rows: item.rows }, visible);
+  }, [id, screenId, screens, item.status, item.cols, item.rows, visible]);
   return (
     <div
       className={styles.screen}
       hidden={!visible}
       ref={ref}
-      data-terminal-input={terminalGesture({ ...api.target, kind: "input", id, data: "" })}
+      data-terminal-input={api && terminalGesture({ ...api.target, kind: "input", id, data: "" })}
     />
   );
 }
-function Drawer({ api, bridge, shown }: { api: Actions; bridge: DesktopBridge; shown: boolean }) {
-  const [screens] = useState<Screens>(() => new Map());
-  const {
-    panel,
-    control,
-    target: { scope, targetKey, sessionId },
-  } = api;
+function Toolbar({ api, screens }: { api: Actions; screens: Screens }) {
+  const { panel, control } = api;
   const active = panel.items.find((item) => item.id === panel.activeId);
-  useLayoutEffect(
-    () =>
-      bridge.onTerminal?.((frame) => {
-        if (frame.scope === scope && frame.targetKey === targetKey && frame.sessionId === sessionId)
-          return screens.get(frame.id)?.write(frame.data);
-      }),
-    [bridge, scope, targetKey, sessionId, screens],
-  );
   const bottom = panel.dock === "bottom";
   return (
-    <section className={styles.drawer} aria-label="会话终端">
+    <>
       <div className={styles.bar}>
         <div className={styles.tabs}>
           {panel.items.map(({ id }, index) => (
@@ -259,7 +253,7 @@ function Drawer({ api, bridge, shown }: { api: Actions; bridge: DesktopBridge; s
               variant="quiet"
               aria-label="上一条命令"
               title="上一条命令"
-              onClick={() => screens.get(active.id)?.jump(-1)}
+              onClick={() => screens.get(screenKey(api.target, active.id))?.jump(-1)}
             >
               <Icon name="arrow-up" size="sm" />
             </Button>
@@ -268,7 +262,7 @@ function Drawer({ api, bridge, shown }: { api: Actions; bridge: DesktopBridge; s
               variant="quiet"
               aria-label="下一条命令"
               title="下一条命令"
-              onClick={() => screens.get(active.id)?.jump(1)}
+              onClick={() => screens.get(screenKey(api.target, active.id))?.jump(1)}
             >
               <Icon name="arrow-down" size="sm" />
             </Button>
@@ -314,15 +308,53 @@ function Drawer({ api, bridge, shown }: { api: Actions; bridge: DesktopBridge; s
           )}
         </div>
       )}
-      {panel.items.map((item) => (
-        <Screen
-          key={item.id}
-          item={item}
-          screens={screens}
-          api={api}
-          visible={shown && item.id === active?.id}
-        />
-      ))}
+    </>
+  );
+}
+function Drawer({
+  api,
+  bridge,
+  view,
+  shown,
+}: {
+  api: Actions | undefined;
+  bridge: DesktopBridge;
+  view: View;
+  shown: boolean;
+}) {
+  const [screens] = useState<Screens>(() => new Map());
+  const groups = [...(view.backgroundTerminals ?? [])];
+  if (api) groups.push({ ...api.target, items: api.panel.items });
+  useLayoutEffect(
+    () =>
+      bridge.onTerminal?.((frame) => {
+        if (frame.targetKey === view.targetKey)
+          return screens.get(screenKey(frame, frame.id))?.write(frame.data);
+      }),
+    [bridge, view.targetKey, screens],
+  );
+  return (
+    <section className={styles.drawer} aria-label="会话终端">
+      {api && <Toolbar api={api} screens={screens} />}
+      {groups.flatMap((group) =>
+        group.items.map((item) => {
+          const screenId = screenKey(group, item.id);
+          const current =
+            group.scope === api?.target.scope && group.sessionId === api.target.sessionId
+              ? api
+              : undefined;
+          return (
+            <Screen
+              key={screenId}
+              screenId={screenId}
+              item={item}
+              screens={screens}
+              api={current}
+              visible={shown && item.id === current?.panel.activeId}
+            />
+          );
+        }),
+      )}
     </section>
   );
 }
@@ -339,7 +371,7 @@ export function TerminalDock(props: Props & { children: ReactNode }) {
       onChange={(next) => resize({ ...sizes, [side]: next.size })}
       minSize={side === "bottom" ? 144 : 320}
       minMain={side === "bottom" ? 185 : 340}
-      panel={api && <Drawer key={api.target.scope} api={api} bridge={props.bridge} shown={shown} />}
+      panel={<Drawer view={props.view} api={api} bridge={props.bridge} shown={shown} />}
     >
       {props.children}
     </SplitPane>

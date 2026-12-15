@@ -1134,6 +1134,35 @@ test("terminal drawer moves and collapses without replacing either shell", async
     Object.assign(window, {
       calls,
       shortcut: () => command({ kind: "command", command: "terminal" }),
+      switchTerminalSession: (away: boolean) => {
+        if (!initial.workbench) throw Error("missing workspace");
+        notify({
+          ...initial,
+          revision: ++initial.revision,
+          ...(away
+            ? {
+                sessionId: "other",
+                workbench: { ...initial.workbench, scope: "f".repeat(64) },
+                backgroundTerminals: [
+                  {
+                    sessionId: "session",
+                    scope: initial.workbench.scope,
+                    items: structuredClone(state.items),
+                  },
+                ],
+                terminals: { dock: "right", collapsed: true, items: [] },
+              }
+            : { terminals: structuredClone(state) }),
+        });
+      },
+      backgroundOutput: () =>
+        data({
+          targetKey: "desktop",
+          sessionId: "session",
+          scope: "e".repeat(64),
+          id: state.activeId ?? "",
+          data: new TextEncoder().encode("hidden-output"),
+        }),
       koto: {
         listen: (cb: typeof notify) => {
           notify = cb;
@@ -1184,6 +1213,12 @@ test("terminal drawer moves and collapses without replacing either shell", async
   await expect(page.locator(".xterm-rows:visible")).toHaveCount(0);
   await button("打开终端").click();
   await button("终端 1").click();
+  await expect(page.locator(".xterm-rows:visible")).toContainText("hello-1");
+  await page.evaluate("switchTerminalSession(true)");
+  await expect(page.locator(".xterm-rows:visible")).toHaveCount(0);
+  await page.evaluate("backgroundOutput()");
+  await page.evaluate("switchTerminalSession(false)");
+  await expect(page.locator(".xterm-rows:visible")).toContainText("hidden-output");
   await expect(page.locator(".xterm-rows:visible")).toContainText("hello-1");
   await page.keyboard.type("test");
   await expect

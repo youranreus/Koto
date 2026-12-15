@@ -52,6 +52,7 @@ export type Intent = { targetKey?: string } & (
   | ({ kind: "send" } & FirstMessage)
 );
 export type View = LocalView & {
+  backgroundTerminals?: import("./terminal-screens.ts").ScreenGroup[];
   terminals?: import("@koto/client-core").TerminalLayout | undefined;
   workbench?: { scope: string; layout: WorkspaceLayout } | undefined;
   revision: number;

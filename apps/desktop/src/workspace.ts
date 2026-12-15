@@ -25,6 +25,7 @@ import type { FileIntent } from "./system-external.ts";
 import { parseDesktopLink } from "./system-routing.ts";
 import type { TerminalFrame, TerminalRequest } from "./terminal-access.ts";
 import { terminalAction } from "./terminal-actions.ts";
+import { TerminalScreens } from "./terminal-screens.ts";
 
 interface Operations extends AttachmentServices {
   terminalWeb?(url: string, current: () => boolean): Promise<unknown>;
@@ -160,6 +161,7 @@ export class DesktopWorkspace {
     if (this.mode === "remote") void this.link();
   }
   private stopTerminal?: () => void;
+  private readonly terminalScopes = new TerminalScreens();
   private terminalTarget: Pick<TerminalRequest, "scope" | "targetKey" | "sessionId"> | undefined;
   close() {
     this.stopTerminal?.();
@@ -179,6 +181,7 @@ export class DesktopWorkspace {
     this.review.close();
     this.stopReading();
     this.stopTerminal?.();
+    this.terminalScopes.clear();
     this.terminalTarget = undefined;
     const client = id ? this.dual.select(id) : this.local;
     this.active?.close();
@@ -187,13 +190,17 @@ export class DesktopWorkspace {
     const key = this.key;
     this.machine = id;
     const unsubscribe = client.terminals.subscribe((sid) => {
-      if (!this.closed && this.key === key && client.snapshot().session?.sessionId === sid)
+      if (
+        !this.closed &&
+        this.key === key &&
+        (client.snapshot().session?.sessionId === sid || this.terminalScopes.has(sid))
+      )
         this.publish(this.view());
     });
     const stop = client.terminals.onData((sessionId, id, data) => {
-      const target = this.terminalTarget;
-      if (target && key === target.targetKey && target.sessionId === sessionId && !this.closed)
-        return this.io.terminalData?.({ ...target, id, data });
+      const scope = this.terminalScopes.scope(sessionId, id);
+      if (scope && key === this.key && !this.closed)
+        return this.io.terminalData?.({ targetKey: key, scope, sessionId, id, data });
     });
     this.stopTerminal = () => {
       unsubscribe();
@@ -240,13 +247,20 @@ export class DesktopWorkspace {
       workbench && view.sessionId && !view.strategy?.settled
         ? { scope: workbench.scope, targetKey: this.key, sessionId: view.sessionId }
         : undefined;
+    const terminals = this.terminalTarget
+      ? this.active.terminals.list(this.terminalTarget.sessionId)
+      : undefined;
+    const backgroundTerminals = this.terminalScopes.visit(
+      view.sessionId,
+      this.terminalTarget?.scope,
+      (sid) => this.active.terminals.list(sid),
+    );
     const { machines, assistantName } = this.dual.snapshot();
     return {
       ...view,
       workbench,
-      terminals: this.terminalTarget
-        ? this.active.terminals.list(this.terminalTarget.sessionId)
-        : undefined,
+      terminals,
+      backgroundTerminals,
       revision: ++this.revision,
       mode: this.mode,
       targetKey: this.key,
