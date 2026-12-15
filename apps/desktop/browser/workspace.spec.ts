@@ -1613,64 +1613,102 @@ test("remote setup can switch to local and continue without tools or disk access
   await expect(dialog.getByRole("button", { name: "添加项目文件夹" })).toBeVisible();
 });
 
-test("file and change trees keep independent visibility, widths and folders across pages and sessions", async ({
+test("file and change trees restore both widths on live session switches and ignore late replies", async ({
   page,
 }) => {
   await serveWorkspace(page);
   await page.setViewportSize({ width: 1660, height: 950 });
   await page.addInitScript(
     (initial) => {
-      const id = location.hash || "first";
-      const layout = JSON.parse(sessionStorage.getItem(id) ?? "null") ?? initial.workbench?.layout;
-      const workbench = { scope: (id === "first" ? "a" : "b").repeat(64), layout };
+      let id = "first";
+      let notify: (next: View) => void;
+      const scope = () => (id === "first" ? "a" : "b").repeat(64);
+      const snapshot = (): View => ({
+        ...initial,
+        revision: ++initial.revision,
+        sessionId: id,
+        workbench: {
+          scope: scope(),
+          layout: JSON.parse(sessionStorage.getItem(scope()) ?? "null") ?? initial.workbench.layout,
+        },
+      });
+      const pause = (name: string) =>
+        new Promise<void>((resolve) => Reflect.set(window, name, resolve));
       Object.assign(window, {
+        switchSession: (session: string) => {
+          id = session;
+          notify(snapshot());
+        },
         koto: {
-          listen: () => () => {},
+          listen: (fn: typeof notify) => {
+            notify = fn;
+            return () => {};
+          },
           system: async () => ({}),
           onSystem: () => () => {},
           local: async (input: import("../src/access.ts").Intent) => {
             if (input.kind === "layout") {
-              workbench.layout = input.layout;
-              sessionStorage.setItem(id, JSON.stringify(input.layout));
+              if (input.scope !== scope()) throw Error("stale layout");
+              sessionStorage.setItem(input.scope, JSON.stringify(input.layout));
             }
-            return { ...initial, workbench, sessionId: id, revision: ++initial.revision };
+            return snapshot();
           },
-          files: async ({ kind, path }: { kind: string; path: string }) =>
-            kind === "list"
-              ? {
-                  kind,
-                  entries:
-                    path === "."
-                      ? [{ name: "src", directory: true }]
-                      : [{ name: "a.ts", directory: false }],
-                }
-              : {
-                  kind: "read",
-                  document: { kind: "text", path, text: "hello", byteLength: 5, revision: "r" },
-                },
-          diff: async ({ kind }: { kind: string }) =>
-            kind === "summary"
-              ? {
-                  kind,
-                  reviewId: id,
-                  summary: {
-                    branch: "main",
-                    sessionId: id,
-                    isGitRepository: true,
-                    cwd: "/repo",
-                    files: [
-                      {
-                        path: "src/a.ts",
-                        diffHash: "v1",
-                        additions: 1,
-                        deletions: 0,
-                        unstaged: true,
-                        status: "modified",
-                      },
-                    ],
+          files: async (request: import("../src/file-access.ts").FileRequest) => {
+            if (request.kind === "cancelRead") return { kind: "cancelled" };
+            if (request.kind === "list") {
+              if (request.path === ".")
+                return { kind: "list", entries: [{ name: "src", directory: true }] };
+              if (request.sessionId === "second" && !("releaseDirectory" in window))
+                await pause("releaseDirectory");
+              return {
+                kind: "list",
+                entries: [
+                  { name: request.sessionId === "first" ? "a.ts" : "b.ts", directory: false },
+                ],
+              };
+            }
+            if (request.kind !== "read") throw Error("unexpected file request");
+            return {
+              kind: "read",
+              document: {
+                kind: "text",
+                path: request.path,
+                text: "hello",
+                byteLength: 5,
+                revision: "r",
+              },
+            };
+          },
+          diff: async (request: import("../src/diff-access.ts").DiffRequest) => {
+            if (request.kind === "close") {
+              if (request.reviewId === "delayed")
+                Reflect.set(window, "releasedReview", request.sessionId);
+              return { kind: "closed" };
+            }
+            if (request.kind !== "summary") return { kind: "error", message: "未加载" };
+            const delayed = request.sessionId === "second" && Reflect.get(window, "deferReview");
+            if (delayed) await pause("releaseReview");
+            return {
+              kind: "summary",
+              reviewId: delayed ? "delayed" : request.sessionId,
+              summary: {
+                branch: "main",
+                sessionId: request.sessionId,
+                isGitRepository: true,
+                cwd: "/repo",
+                files: [
+                  {
+                    path: request.sessionId === "first" ? "src/a.ts" : "src/b.ts",
+                    diffHash: "v1",
+                    additions: 1,
+                    deletions: 0,
+                    unstaged: true,
+                    status: "modified",
                   },
-                }
-              : { kind: "error", message: "未加载" },
+                ],
+              },
+            };
+          },
         },
       });
     },
@@ -1700,20 +1738,61 @@ test("file and change trees keep independent visibility, widths and folders acro
   await page.getByRole("tab", { name: "a.ts" }).click();
   await expect(button("打开 src/a.ts")).toBeVisible();
   await expect(divider("文件树")).toHaveAttribute("aria-valuenow", "170");
-  await page.goto("https://desktop.invalid/index.html?other#second");
+  // Change the session in place. The device, target key and renderer stay the same.
+  await page.evaluate("switchSession('second')");
+  await expect(page.getByRole("tab", { name: "a.ts" })).toHaveCount(0);
   await button("浏览会话文件").click();
   await expect(button("打开 src")).toHaveAttribute("aria-expanded", "false");
+  await button("打开 src").click();
+  await page.waitForFunction(() => "releaseDirectory" in window);
+  await page.evaluate("switchSession('first')");
+  await expect(button("打开 src/a.ts")).toBeVisible();
+  await page.evaluate("releaseDirectory()");
+  await expect(divider("文件树")).toHaveAttribute("aria-valuenow", "170");
+  await expect(button("打开 src")).toHaveAttribute("aria-expanded", "true");
+  await expect(button("打开 src/b.ts")).toHaveCount(0);
+
+  await page.evaluate("switchSession('second')");
+  await expect(page.getByRole("tab", { name: "a.ts" })).toHaveCount(0);
+  await button("浏览会话文件").click();
+  await button("打开 src/b.ts").click({ modifiers: ["Meta"] });
+  await button("浏览文件").click();
+  await expect(divider("文件树")).toHaveAttribute("aria-valuenow", "160");
+  await divider("文件树").press("ArrowRight");
+  await expect(divider("文件树")).toHaveAttribute("aria-valuenow", "150");
   await button("变更审阅").click();
+  await expect(tree.getByText("b.ts")).toBeVisible();
+  await expect(divider("变更树")).toHaveAttribute("aria-valuenow", "160");
+  await divider("变更树").press("ArrowLeft");
+  await expect(divider("变更树")).toHaveAttribute("aria-valuenow", "170");
+  await page.evaluate(() => Reflect.set(window, "deferReview", true));
+  await button("刷新变更").click();
+  await page.waitForFunction(() => "releaseReview" in window);
+  await page.evaluate("switchSession('first')");
+  await expect(button("打开 src/a.ts")).toBeVisible();
+  await expect(divider("文件树")).toHaveAttribute("aria-valuenow", "170");
+  await button("变更审阅").click();
+  await button("展开变更树").click();
+  await expect(tree.locator("summary")).toBeVisible();
+  await page.evaluate("releaseReview()");
+  await page.waitForFunction(() => Reflect.get(window, "releasedReview") === "second");
+  await expect(divider("变更树")).toHaveAttribute("aria-valuenow", "150");
+  await expect(tree.getByText("a.ts")).toBeHidden();
+  await tree.locator("summary").click();
   await expect(tree.getByText("a.ts")).toBeVisible();
-  await page.goto("https://desktop.invalid/index.html");
+  await expect(tree.getByText("b.ts")).toHaveCount(0);
+  await tree.locator("summary").click();
+  await button("收起变更树").click();
+
+  await page.reload();
   await button("变更审阅").click();
-  await expect(tree).toBeHidden();
   await button("展开变更树").click();
   await expect(divider("变更树")).toHaveAttribute("aria-valuenow", "150");
   await expect(tree.locator("summary")).toBeVisible();
   await expect(tree.getByText("a.ts")).toBeHidden();
   await page.getByRole("tab", { name: "a.ts" }).click();
   await expect(button("打开 src/a.ts")).toBeVisible();
+  await expect(divider("文件树")).toHaveAttribute("aria-valuenow", "170");
   await button("收起文件树").click();
   await button("变更审阅").click();
   await expect(tree.locator("summary")).toBeVisible();
