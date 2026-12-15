@@ -1,0 +1,36 @@
+# P6 手动更新与既有路径回归
+
+2026-12-16 对 [#116](https://github.com/youranreus/Koto/issues/116) 和 [#97](https://github.com/youranreus/Koto/issues/97) 故事 2、28、29 做隔离回归。使用 `git clone --no-hardlinks` 新副本，检出 [3b6be1f](https://github.com/youranreus/Koto/tree/3b6be1fc74f8cad3c5267a3c1129e48a7efcce07)。环境为 macOS 27.2.1 (26B131) arm64、Node 26.15.0、pnpm 12.29.0、Git 2.54.0、Electron 45.7.0。
+
+**本记录不构成发布许可。** 实际签名包、公证与安装限制见[双版本演练](p6-update-signed.md)。本轮未连接更新源、触发远端 CI、上传或发布，未安装或启动同身份应用。只使用临时服务和数据目录，附件使用内存 IPC 和剪贴板替身。
+
+## 更新与恢复
+
+本机证据位于 `~/Library/Application Support/KotoMigration/P6/20261216-3b6be1f-regression/`。下表对应 focus.log 中的测试文件，均在 apps/desktop/src/ 下，另注明路径者除外。37 项更新测试和 1 项数据恢复测试已计入聚焦及全仓结果。
+
+| 操作与样本 | 预期与实测 | 测试文件 |
+| --- | --- | --- |
+| 从设置请求检查更新，替身返回 v1.10.0，当前为 1.9.0 | 设置拒绝传入地址或路径。拒绝下载只取一次元数据，确认后按架构下载。四种不可信跳转全部拒绝，内容不足声明长度时不留可用镜像 | settings、update-source |
+| 在临时目录模拟签名工具与公证结果，放入无执行位的 Mach-O、框架工具、动态库和两处同名 Claude | 初验及复验拒绝错误签名或缺失运行时保护。离线回退复核本地签名，拒绝变化的签名摘要 | update-verification |
+| 模拟一条活跃终端和服务更新，推进虚拟时钟 60 秒 | 载荷相同时不连接停服。变化时等待超时解除排空，保留注册，另行确认强制中断后才提交。旧服务缺排空能力时拒绝 | service-settings |
+| 删除发现记录，模拟旧 PID 420 尚未退出，虚拟时钟推进 12 秒后重试 | 首次及重试均受阻，确认原进程退出后才通过。停服提交或解除注册后取消会保留对应进度，提示重新启用，临时数据库原值不变 | service-settings |
+| 用替身从 Electron 1.0.0 更新到 1.0.1，模拟拒绝、降级、改包、启动探测失败和丢失备份 | 拒绝时不交换。版本或签名异常时停止。探测失败可换回旧版，交换不明或备份消失时不擅自恢复服务或安排重启 | update |
+| 在 macOS 上两次交换临时目录，再读取不同中断记录 | 目录内容互换后可换回。拒绝符号链接与越界备份名。版本号相符仍需确认，交换或回退中断提示结果不明 | update-macos、update-main |
+| 独立调用恢复逻辑，分别模拟确认、取消、服务运行、Swift 或未签名、备份替换、版本颠倒、交换后损坏 | 仅确认且复验完整时成功。交换后损坏报告失败，其他拒绝分支未交换。七种情况均未启动应用或恢复服务。未执行指向真实安装位置的[恢复命令](../release/desktop-update-recovery.md) | update |
+| 关闭再打开临时 Machine 和桌面存储，分别删库、清空桌面记录 | 代次、序号、项目、会话、排队任务、草稿和未确认发送记录均匹配。两种破坏均被检出 | tests/desktop-update-data.test.ts |
+
+随后 `30c137d` 调整了恢复提示，仅在确认保留或换回的应用后才建议重新启用服务。本页结果限定于 `3b6be1f`，后续提交的整体验证由 #117 集成回归另记。
+
+## 既有路径与 Apple 对照
+
+| 范围 | 实测 | 日志 |
+| --- | --- | --- |
+| 锁定安装、类型检查、lint、Vitest 两个 worker | 聚焦 17 文件 174 项，全仓 154 文件 1012 项通过。跳过 1 项须真实 agy 登录的用例。jsdom 提示缺少画布实现，另有浏览器覆盖 | install、setup、typecheck、lint、focus、test |
+| 协议与令牌生成、离线差异页面重建 | 跟踪文件无变化 | protocol、tokens、diff-web、drift |
+| macOS arm64 打包与冒烟 | 普通 Electron 加载打包内容。沙箱、IPC、凭据隔离、Node、文件、网络和附件手势通过 | package、smoke、gestures |
+| 临时双路与本机启动 | 双路分别收发 2 条和 3 条，两个终端保留原 PID 后关闭。本机常规、崩溃恢复和多问题三种模式都只创建一次会话，没有重复追加 | dual、local、crash、multi |
+| Storybook 和两包 Playwright | 构建成功。各跑两轮，桌面 138 项和设计包 42 项通过。[#115](p5-workbench.md) 索引中的八张浅深色原图与本次两轮对应截图哈希均相同，仍待用户确认 | storybook、shell、design、screenshots、visual-compare |
+
+Apple 对照沿用 [#114](p5-settings.md) 的 `87d3685`。原始记录中 Swift 四包共 344 项通过，模拟器通用构建包含 x86_64 与 arm64，TestFlight 归档演练通过。本轮比对 apple、packages/protocol、packages/design-tokens、packages/diff-web 四棵 Git 树均一致。重新校验 29 份记录、Swift 生成代码、schema、黄金向量和五件离线资源，见 apple-trees、apple-verify 和 apple-resources。本轮没有重新运行 Swift 测试或归档。
+
+21 步退出码均为零，副本工作树干净，53 份本机证据校验通过。执行脚本和记录见 start.sh、verify.sh、status、tracked.log、worktree.log 和 SHA256SUMS。临时副本已清理。
