@@ -10,9 +10,9 @@ function Unavailable() {
 
 // The worker parses local bytes only. Never mount a PDF viewer, scripting manager,
 // annotation layer or a document-provided URL in the desktop page.
-function Pdf({ url }: { url: string }) {
+function Pdf({ url, line, onLine }: { url: string } & Pick<FileReaderProps, "line" | "onLine">) {
   const [pdf, setPdf] = useState<PDFDocumentProxy>();
-  const [page, setPage] = useState(1);
+  const page = Math.min(line, pdf?.numPages ?? 1);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -87,13 +87,13 @@ function Pdf({ url }: { url: string }) {
   return (
     <div className={styles.pane}>
       <div className={styles.tools}>
-        <Button size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+        <Button size="sm" disabled={page <= 1} onClick={() => onLine(page - 1)}>
           上一页
         </Button>
         <span>
           {page} / {pdf.numPages}
         </span>
-        <Button size="sm" disabled={page >= pdf.numPages} onClick={() => setPage(page + 1)}>
+        <Button size="sm" disabled={page >= pdf.numPages} onClick={() => onLine(page + 1)}>
           下一页
         </Button>
       </div>
@@ -105,7 +105,9 @@ function Pdf({ url }: { url: string }) {
 }
 export function BinaryReader({
   doc,
-}: {
+  line,
+  onLine,
+}: Pick<FileReaderProps, "line" | "onLine"> & {
   doc: Exclude<FileReaderProps["document"], { kind: "text" }>;
 }) {
   const [failed, setFailed] = useState(false);
@@ -114,7 +116,8 @@ export function BinaryReader({
     !/^koto-preview:\/\/document\/[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(doc.url)
   )
     return <Unavailable />;
-  if (doc.kind === "pdf" && doc.mime === "application/pdf") return <Pdf url={doc.url} />;
+  if (doc.kind === "pdf" && doc.mime === "application/pdf")
+    return <Pdf url={doc.url} line={line} onLine={onLine} />;
   if (doc.kind === "image" && /^image\/(png|jpeg|gif|webp|heic|heif|avif|bmp|tiff)$/.test(doc.mime))
     return (
       <div className={styles.preview}>

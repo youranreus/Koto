@@ -717,11 +717,13 @@ test("routes files through the session, keeps independent tab history and restor
               const match = request.query === "Change" && request.mode === "text";
               return {
                 kind: "search",
-                matches: match ? [{ line: 402, path: "src/a.ts", text: "Change" }] : [],
+                matches: match
+                  ? [{ line: 402, lineByteOffset: 84005, path: "src/a.ts", text: "Change" }]
+                  : [],
                 truncated: match,
               };
             }
-            const text = `${"line\n".repeat(401)}Change\n${"end\n".repeat(500)}`;
+            const text = `${"line\n".repeat(401)}Begin${"你".repeat(28000)}Change\n${"end\n".repeat(500)}`;
             return {
               kind: "read",
               document: {
@@ -741,7 +743,7 @@ test("routes files through the session, keeps independent tab history and restor
       rows: [
         {
           kind: "assistant",
-          text: "[查看源码](/workspace/worktrees/sidebar/src/a.ts#L402)",
+          text: "[查看源码](/workspace/worktrees/sidebar/src/a.ts#L402) [查看目录](src/)",
           id: "message",
         },
       ],
@@ -751,7 +753,11 @@ test("routes files through the session, keeps independent tab history and restor
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   await expect(button("浏览会话文件")).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new Event("file-menu")));
-  await button("打开 src").click();
+  await button("引用 src").click();
+  await expect(page.locator("[data-lexical-editor]")).toContainText("[src](src/)");
+  await button("查看目录").click();
+  await expect(button("打开 src")).toHaveAttribute("aria-expanded", "true");
+  await expect(button("查看源码").locator("img")).toHaveCount(2);
   await button("引用 src/a.ts").click();
   await expect(page.locator("[data-lexical-editor]")).toContainText("[a.ts](src/a.ts)");
   await button("按路径").click();
@@ -762,6 +768,9 @@ test("routes files through the session, keeps independent tab history and restor
   await expect(page.getByText("仅显示部分结果，请缩小搜索范围。")).toBeVisible();
   await button("打开 src/a.ts").click({ modifiers: ["Meta"] });
   await expect(button("Finder")).toHaveCount(0);
+  await expect
+    .poll(() => page.locator(".cm-scroller").evaluate((el) => el.scrollLeft))
+    .toBeGreaterThan(200000);
   await button("浏览文件").click();
   await button("清除").click();
   await button("打开 b.ts").click();
@@ -773,7 +782,7 @@ test("routes files through the session, keeps independent tab history and restor
   await expect(tabs).toHaveText(["b.ts"]);
   await button("查看源码").click();
   await expect(page.locator(".cm-scroller")).toHaveCSS("overflow-y", "auto");
-  await expect(page.locator(".cm-line").filter({ hasText: "Change" })).toBeVisible();
+  await expect(page.locator(".cm-line").filter({ hasText: "Begin" })).toBeVisible();
   await expect(tabs).toHaveText(["b.ts", "a.ts"]);
   await button("固定页签").click();
   await expect
@@ -788,4 +797,69 @@ test("routes files through the session, keeps independent tab history and restor
   await page.getByRole("tab", { name: "a.ts" }).click();
   await button("关闭全部文件").click();
   await expect(tabs).toHaveText(["项目"]);
+});
+
+test("repeated same-path links after 64 visits move to the new line and denied files cannot open externally", async ({
+  page,
+}) => {
+  await serveWorkspace(page);
+  await page.addInitScript(
+    (initial) => {
+      Object.assign(window, {
+        koto: {
+          listen: () => () => {},
+          system: async () => ({}),
+          local: async () => ({ ...initial, revision: ++initial.revision }),
+          files: async (request: { path: string }) =>
+            request.path === "blocked.ts"
+              ? { kind: "error", message: "无法读取" }
+              : {
+                  kind: "read",
+                  document: {
+                    path: request.path,
+                    kind: "text",
+                    revision: "same",
+                    text: Array.from({ length: 800 }, (_, n) => `row ${n + 1}`).join("\n"),
+                    byteLength: 5000,
+                  },
+                },
+        },
+      });
+    },
+    {
+      ...view,
+      remote: false,
+      rows: [{ kind: "assistant", text: "[阅读](read.ts#L511) [拒绝](blocked.ts)", id: "r" }],
+      workbench: {
+        scope: "e".repeat(64),
+        layout: {
+          ...defaultLayout(),
+          right: { size: 510, mode: "split" },
+          pinned: ["file:one"],
+          selected: "file:one",
+          files: [
+            {
+              id: "file:one",
+              history: Array.from({ length: 64 }, () => ({
+                path: "read.ts",
+                line: 1,
+                revision: "same",
+              })),
+              index: 63,
+            },
+          ],
+        },
+      },
+    },
+  );
+  await page.goto("https://desktop.invalid/index.html");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await expect(page.getByText("row 1", { exact: true })).toBeInViewport();
+  await button("阅读").click();
+  await expect(page.getByText("row 511", { exact: true })).toBeInViewport();
+  await expect(button("Finder")).toBeEnabled();
+  await button("拒绝").click();
+  await expect(button("重新打开")).toBeVisible();
+  await expect(button("Finder")).toBeDisabled();
+  await expect(button("用 VS Code 打开")).toBeDisabled();
 });

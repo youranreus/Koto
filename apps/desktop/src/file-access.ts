@@ -98,6 +98,9 @@ export interface FileLocation {
   path: string;
   line: number;
   revision?: string;
+  lineByteOffset?: number;
+  visit?: number;
+  previewTop?: number;
 }
 export function fileLocation(href: string, cwd: string): FileLocation | undefined {
   if (!text(href, 12288) || href.includes("?") || href.startsWith("//")) return;
@@ -121,5 +124,6 @@ export function fileLocation(href: string, cwd: string): FileLocation | undefine
     path = path.slice(root.length);
   }
   path = path.replace(/^(?:\.\/)+/, "");
+  if (!suffix && path.endsWith("/") && workspacePath(path.slice(0, -1))) return { path, line };
   if (workspacePath(path)) return { path, line };
 }

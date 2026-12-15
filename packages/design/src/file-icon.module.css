@@ -1,0 +1,11 @@
+.icon {
+  display: inline-flex;
+  flex: none;
+}
+.icon img:last-child,
+:global([data-theme="dark"]) .icon img:first-child {
+  display: none;
+}
+:global([data-theme="dark"]) .icon img:last-child {
+  display: block;
+}

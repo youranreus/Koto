@@ -1,5 +1,5 @@
 import table from "@koto/design-tokens/file-icons.json" with { type: "json" };
-import styles from "./file-panel.module.css";
+import styles from "./file-icon.module.css";
 
 const names: Record<string, string> = table.names;
 const extensions: Record<string, string> = table.extensions;

@@ -13,20 +13,39 @@ export type FileReaderProps = {
     | { kind: "image" | "pdf"; mime: string; url: string }
   );
   line: number;
+  previewTop?: number | undefined;
+  onPreview?: (top: number | undefined) => void;
+  lineByteOffset?: number | undefined;
   onLine: (line: number) => void;
   onQuote: (first: number, last: number, text: string) => void;
 };
-function jump(view: EditorView, line: number) {
-  const from = view.state.doc.line(Math.max(1, Math.min(line, view.state.doc.lines))).from;
+// Search returns UTF-8 byte positions. CodeMirror counts UTF-16 units.
+function columnAtByte(text: string, bytes: number) {
+  let column = 0;
+  for (const character of text) {
+    if (bytes <= 0) break;
+    const scalar = character.codePointAt(0) ?? 0;
+    bytes -= scalar < 128 ? 1 : scalar < 2048 ? 2 : scalar < 65536 ? 3 : 4;
+    if (bytes < 0) break;
+    column += character.length;
+  }
+  return column;
+}
+function jump(view: EditorView, line: number, byteOffset = 0) {
+  const target = view.state.doc.line(Math.max(1, Math.min(line, view.state.doc.lines)));
+  const from = target.from + (byteOffset ? columnAtByte(target.text, byteOffset) : 0);
   view.dispatch({
     selection: { anchor: from },
-    effects: EditorView.scrollIntoView(from, { y: "start" }),
+    effects: EditorView.scrollIntoView(from, { y: "start", x: "center" }),
   });
 }
 function Source({
   text,
   path,
   line,
+  lineByteOffset,
+  previewTop,
+  onPreview,
   onLine,
   onQuote,
 }: Omit<FileReaderProps, "document"> & { text: string; path: string }) {
@@ -34,10 +53,10 @@ function Source({
   const reader = useRef<ReturnType<typeof createSourceView> | null>(null);
   const [selected, setSelected] = useState(false);
   const [position, setPosition] = useState(String(line));
-  const initial = useRef(line);
+  const initial = useRef({ line, lineByteOffset });
   const search = useRef<HTMLInputElement>(null);
   const [missing, setMissing] = useState(false);
-  const [preview, setPreview] = useState(false);
+  const [preview, setPreview] = useState(previewTop !== undefined);
   const [count, setCount] = useState(0);
   const markdown = /\.(md|markdown|mdown)$/i.test(path);
   const vector = /\.svg$/i.test(path);
@@ -75,7 +94,7 @@ function Source({
     void source.language.then((extension) => {
       if (active) view.dispatch({ effects: StateEffect.appendConfig.of(extension) });
     });
-    jump(view, initial.current);
+    jump(view, initial.current.line, initial.current.lineByteOffset);
     const shortcut = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.isComposing || event.altKey || event.shiftKey)
         return;
@@ -87,21 +106,18 @@ function Source({
       else search.current?.select();
     };
     view.dom.addEventListener("keydown", shortcut);
-    let timer = 0;
     const scroll = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        const first = view.state.doc.lineAt(
-          view.lineBlockAtHeight(view.scrollDOM.scrollTop).from,
-        ).number;
-        setPosition(String(first));
-        report.current(first);
-      }, 125);
+      if (!view.scrollDOM.clientHeight) return;
+      const first = view.state.doc.lineAt(
+        view.lineBlockAtHeight(view.scrollDOM.scrollTop).from,
+      ).number;
+      setPosition(String(first));
+      report.current(first);
     };
     view.scrollDOM.addEventListener("scroll", scroll);
     return () => {
       active = false;
-      window.clearTimeout(timer);
+      view.scrollDOM.removeEventListener("scroll", scroll);
       reader.current = null;
       view.dom.removeEventListener("keydown", shortcut);
       view.destroy();
@@ -111,7 +127,13 @@ function Source({
     <div className={styles.pane}>
       <div className={styles.tools}>
         {(markdown || vector) && (
-          <Button size="sm" onClick={() => setPreview(!preview)}>
+          <Button
+            size="sm"
+            onClick={() => {
+              setPreview(!preview);
+              onPreview?.(preview ? undefined : 0);
+            }}
+          >
             {preview ? "源码" : "预览"}
           </Button>
         )}
@@ -163,8 +185,15 @@ function Source({
       </div>
       <div className={styles.host} hidden={preview} ref={host} />
       {preview && (
-        <article className={styles.preview}>
-          {vector ? <StaticVector text={text} /> : <MarkdownWindow text={text} />}
+        <article
+          className={styles.preview}
+          onScroll={(e) => onPreview?.(Math.round(e.currentTarget.scrollTop))}
+        >
+          {vector ? (
+            <StaticVector text={text} />
+          ) : (
+            <MarkdownWindow text={text} top={previewTop ?? 0} />
+          )}
         </article>
       )}
     </div>
@@ -174,6 +203,6 @@ export function FileReaderPane({ document: doc, ...props }: FileReaderProps) {
   return doc.kind === "text" ? (
     <Source key={doc.revision} {...props} text={doc.text} path={doc.path} />
   ) : (
-    <BinaryReader key={doc.url} doc={doc} />
+    <BinaryReader key={doc.url} doc={doc} line={props.line} onLine={props.onLine} />
   );
 }

@@ -39,12 +39,18 @@ async function scan(
     let lineByteOffset = 0;
     let excerpt: string | undefined;
     let partial = false;
+    let afterCR = false;
     const bytes = Buffer.allocUnsafe(65536);
     while (!signal.aborted) {
       const { bytesRead } = await file.read(bytes);
       const chunk = bytes.subarray(0, bytesRead);
       if (chunk.includes(0)) return [];
-      const text = decoder.decode(chunk, { stream: bytesRead > 0 });
+      const decoded = decoder.decode(chunk, { stream: bytesRead > 0 });
+      const text = (afterCR && decoded.startsWith("\n") ? decoded.slice(1) : decoded).replace(
+        /\r\n?/g,
+        "\n",
+      );
+      if (decoded) afterCR = decoded.endsWith("\r");
       let start = 0;
       while (start < text.length || !bytesRead) {
         const end = text.indexOf("\n", start);
@@ -73,7 +79,7 @@ async function scan(
             path,
             line,
             lineByteOffset,
-            text: excerpt.toWellFormed().replace(/\r$/, ""),
+            text: excerpt.toWellFormed(),
             partial,
           });
           if (matches.length >= limit) return matches;

@@ -23,3 +23,16 @@ test("large escaped search excerpts yield a usable partial result instead of an 
     rmSync(cwd, { recursive: true, force: true });
   }
 });
+test("content search counts CR, CRLF split between buffers, and UTF-8 columns like the source reader", async () => {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "koto-cr-")));
+  try {
+    writeFileSync(join(cwd, "example.txt"), `a\rb${"x".repeat(65532)}\r\n😀命中`);
+    const result = await new WorkspaceSearches().run(
+      { cwd, machineId: "m" },
+      { sessionId: "s", projectId: "p", searchId: "q", mode: "text", query: "命中" },
+    );
+    expect(result.matches[0]).toMatchObject({ line: 3, lineByteOffset: 4 });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});

@@ -27,12 +27,19 @@ function validFileTabs(state: WorkspaceLayout) {
             workspacePath(location.path) &&
             Number.isSafeInteger(location.line) &&
             location.line > 0 &&
-            ("revision" in location
-              ? Object.keys(location).length === 3 &&
-                typeof location.revision === "string" &&
+            Object.keys(location).every((key) =>
+              ["path", "line", "lineByteOffset", "revision", "visit", "previewTop"].includes(key),
+            ) &&
+            (!("visit" in location) ||
+              (Number.isSafeInteger(location.visit) && location.visit >= 0)) &&
+            (!("previewTop" in location) ||
+              (Number.isSafeInteger(location.previewTop) && location.previewTop >= 0)) &&
+            (!("lineByteOffset" in location) ||
+              (Number.isSafeInteger(location.lineByteOffset) && location.lineByteOffset >= 0)) &&
+            (!("revision" in location) ||
+              (typeof location.revision === "string" &&
                 location.revision.length > 0 &&
-                location.revision.length <= 512
-              : Object.keys(location).length === 2),
+                location.revision.length <= 512)),
         ),
     )
   );

@@ -10,6 +10,7 @@ import {
 } from "react";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { FileIcon } from "./file-icon.tsx";
 import { highlight } from "./highlight.ts";
 import { skillMentions, workspacePath } from "./mentions.ts";
 import styles from "./reader.module.css";
@@ -170,6 +171,13 @@ const components: Components = {
   a: function RoutedLink({ href, children, node, ...props }) {
     const { onLink } = useContext(Actions);
     const path = href && documentPath(href);
+    const glyph =
+      path &&
+      (path.endsWith("/") ? (
+        <Icon name="folder" size="sm" />
+      ) : (
+        <FileIcon path={decodeURIComponent(path.replace(/(?:#|:)L?\d+(?:-L?\d+)?$/, ""))} />
+      ));
     return href && onLink ? (
       <button
         data-md-start={node?.position?.start.offset}
@@ -179,10 +187,12 @@ const components: Components = {
         title={path}
         onClick={() => onLink(href)}
       >
+        {glyph}
         {children}
       </button>
     ) : (
       <span {...props} className={path ? styles.mention : undefined} title={path || undefined}>
+        {glyph}
         {children}
       </span>
     );

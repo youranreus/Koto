@@ -1,8 +1,7 @@
-import { Button, Icon, type IconName, Tabs } from "@koto/design";
+import { Button, FileIcon, Icon, type IconName, Tabs } from "@koto/design";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 import type { DesktopBridge, View } from "./access.ts";
 import type { FileLocation } from "./file-access.ts";
-import { FileIcon } from "./file-icon.tsx";
 import { FilePanel, newBrowser } from "./file-panel.tsx";
 import { closedFiles, navigate, pinnedMetadata } from "./file-tabs.ts";
 import type { FileTab, WorkspaceLayout } from "./layout.ts";
@@ -89,7 +88,17 @@ export function WorkspaceTabs({
     const command = commands.pageRequest;
     if (!command) return;
     if (command.scope === view.workbench?.scope) {
-      if (command.location) open(command.location, !!command.pin);
+      if (command.location?.path.endsWith("/")) {
+        const parts = command.location.path.slice(0, -1).split("/");
+        const ancestors = parts.map((_, index) => parts.slice(0, index + 1).join("/"));
+        setBrowser({
+          ...browser,
+          query: "",
+          expanded: [...new Set([...browser.expanded, ...ancestors])],
+        });
+      }
+      if (command.location && !command.location.path.endsWith("/"))
+        open(command.location, !!command.pin);
       else if (command.pin || pinned.includes(command.id)) {
         setPreview(null);
         change({

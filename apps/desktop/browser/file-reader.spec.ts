@@ -34,7 +34,10 @@ test.beforeEach(async ({ page }, info) => {
         return new Response(data, { headers: { "content-type": type } });
       };
     },
-    { data: samplePdf(), type: sample === "broken" ? "text/html" : "application/pdf" },
+    {
+      data: samplePdf(info.title.includes("remembers")),
+      type: sample === "broken" ? "text/html" : "application/pdf",
+    },
   );
   for (const file of files.outputFiles)
     if (file.path.endsWith(".css")) await page.addStyleTag({ content: file.text });
@@ -155,4 +158,20 @@ test("book previews mount only nearby Markdown blocks while keeping the end reac
     el.scrollTop = el.scrollHeight;
   });
   await expect(article.getByRole("heading", { name: "末节" })).toBeVisible();
+});
+
+test("pdf remembers the current page when remounted", async ({ page }) => {
+  await page.getByText("下一页").click();
+  await expect(page.getByLabel("第 2 页")).toBeVisible();
+  await page.getByText("重建").click();
+  await expect(page.getByLabel("第 2 页")).toBeVisible();
+});
+test("book remembers the preview scroll position after remount", async ({ page }) => {
+  await page.getByText("预览").click();
+  const article = page.locator("article");
+  await expect(article.getByRole("heading", { name: "首节" })).toBeVisible();
+  await article.evaluate((el) => (el.scrollTop = 1200));
+  await page.getByText("重建").click();
+  await expect(page.getByText("源码", { exact: true })).toBeVisible();
+  await expect.poll(() => article.evaluate((el) => el.scrollTop)).toBeGreaterThan(1000);
 });

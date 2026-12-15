@@ -1,6 +1,6 @@
 import { markdownLanguage } from "@codemirror/lang-markdown";
 import { Markdown } from "@koto/design";
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 const chunkLength = 16 * 1024;
 // Break only between top-level GFM blocks, never inside a table or a fenced code block.
@@ -41,7 +41,9 @@ const Section = memo(function Section({ text }: { text: string }) {
   );
 });
 
-export function MarkdownWindow({ text }: { text: string }) {
+export function MarkdownWindow({ text, top }: { text: string; top: number }) {
+  const initial = useRef(top);
+  const origin = useRef<HTMLSpanElement>(null);
   const [chunks, setChunks] = useState<ReturnType<typeof sections>>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -55,8 +57,26 @@ export function MarkdownWindow({ text }: { text: string }) {
     }, 0);
     return () => clearTimeout(id);
   }, [text]);
-  if (text.length <= chunkLength) return <Markdown text={text} />;
+  useLayoutEffect(() => {
+    if (text.length > chunkLength && !chunks) return;
+    const host = origin.current?.parentElement;
+    if (host && initial.current) host.scrollTop = initial.current;
+  }, [chunks, text.length]);
+  if (text.length <= chunkLength)
+    return (
+      <>
+        <span hidden ref={origin} />
+        <Markdown text={text} />
+      </>
+    );
   if (failed) return <p role="alert">无法预览此文档，请查看源码。</p>;
   if (!chunks) return <p role="status">正在整理文档…</p>;
-  return chunks.map((chunk) => <Section key={chunk.offset} text={chunk.text} />);
+  return (
+    <>
+      <span hidden ref={origin} />
+      {chunks.map((chunk) => (
+        <Section key={chunk.offset} text={chunk.text} />
+      ))}
+    </>
+  );
 }

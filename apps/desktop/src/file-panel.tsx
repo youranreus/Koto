@@ -1,4 +1,4 @@
-import { Button, Icon, Input } from "@koto/design";
+import { Button, FileIcon, Icon, Input } from "@koto/design";
 import { useEffect, useEffectEvent, useState } from "react";
 import type { DesktopBridge } from "./access.ts";
 import type {
@@ -9,7 +9,6 @@ import type {
   FileTarget,
 } from "./file-access.ts";
 import { decodeSource } from "./file-access.ts";
-import { FileIcon } from "./file-icon.tsx";
 import styles from "./file-panel.module.css";
 import { FileReaderPane } from "./file-reader.tsx";
 import type { FileTab } from "./layout.ts";
@@ -73,26 +72,28 @@ function Directory({
   );
 }
 
-function link(path: string, line?: number, last?: number) {
+function link(path: string, line?: number, last?: number, directory = false) {
   const name = (path.split("/").at(-1) ?? path).replace(/[\\[\]]/g, "\\$&");
   const suffix = line ? `#L${line}${last && last !== line ? `-L${last}` : ""}` : "";
   const encoded = path
     .split("/")
     .map((p) => encodeURIComponent(p).replaceAll("(", "%28").replaceAll(")", "%29"))
     .join("/");
-  return `[${name}${suffix}](${encoded}${suffix})`;
+  return `[${name}${suffix}](${encoded}${directory ? "/" : suffix})`;
 }
 function FileRow({
   path,
   label,
   directory = false,
   line,
+  lineByteOffset,
   props,
 }: {
   path: string;
   label: string;
   directory?: boolean;
   line?: number | undefined;
+  lineByteOffset?: number | undefined;
   props: FilePanelProps;
 }) {
   const { browser } = props;
@@ -114,7 +115,11 @@ function FileRow({
                 ? browser.expanded.filter((i) => i !== path)
                 : [...browser.expanded, path],
             });
-          else props.open({ path, line: line ?? 1 }, event.metaKey);
+          else
+            props.open(
+              { path, line: line ?? 1, ...(lineByteOffset && { lineByteOffset }) },
+              event.metaKey,
+            );
         }}
       >
         {directory ? (
@@ -129,7 +134,7 @@ function FileRow({
         size="sm"
         aria-label={`引用 ${path}`}
         title="加入草稿"
-        onClick={() => props.append(link(path, line))}
+        onClick={() => props.append(link(path, line, undefined, directory))}
       >
         引用
       </Button>
@@ -199,7 +204,13 @@ function Explorer({ props, request }: { props: FilePanelProps; request: Request 
             {result.truncated && <p role="status">仅显示部分结果，请缩小搜索范围。</p>}
             {result.matches.map((m) => (
               <div key={JSON.stringify([m.path, m.line, m.lineByteOffset])}>
-                <FileRow props={props} path={m.path} label={m.path} line={m.line} />
+                <FileRow
+                  props={props}
+                  path={m.path}
+                  label={m.path}
+                  line={m.line}
+                  lineByteOffset={m.lineByteOffset}
+                />
                 {m.line && (
                   <span className={styles.match}>
                     {m.line} · {m.text}
@@ -219,20 +230,37 @@ function DocumentView({
   props,
   tab,
   location,
+  ready,
   request,
 }: {
   props: FilePanelProps;
   tab: FileTab;
   location: FileLocation;
+  ready: (state: boolean) => void;
   request: Request;
 }) {
   const { path } = location;
   const [state, set] = useState<FileDocument | string>();
   const [retry, setRetry] = useState(0);
-  const savePosition = useEffectEvent((revision: string) => {
-    const history = tab.history.map((item, i) => (i === tab.index ? { ...item, revision } : item));
-    props.save({ ...tab, history });
+  function savePosition(next: FileLocation, throttle = false) {
+    const history = tab.history.map((item, i) => (i === tab.index ? next : item));
+    props.save({ ...tab, history }, throttle);
+  }
+  const loaded = useEffectEvent((revision: string) => {
+    ready(true);
+    if (location.revision !== revision)
+      savePosition(
+        location.revision
+          ? {
+              path,
+              line: 1,
+              revision,
+              ...(location.visit !== undefined && { visit: location.visit }),
+            }
+          : { ...location, revision },
+      );
   });
+  const unloading = useEffectEvent(() => ready(false));
   const load = useEffectEvent(request);
   const original = useState(location.revision)[0];
   useEffect(() => {
@@ -245,12 +273,13 @@ function DocumentView({
         else if (result.document.kind === "utf8") set(failure);
         else {
           set(result.document);
-          if (original !== result.document.revision) savePosition(result.document.revision);
+          loaded(result.document.revision);
         }
       },
     );
     return () => {
       valid = false;
+      unloading();
     };
   }, [original, path, retry]);
   if (!state) return <p role="status">正在打开文件…</p>;
@@ -273,17 +302,20 @@ function DocumentView({
     <FileReaderPane
       document={state}
       line={location.line}
+      lineByteOffset={location.lineByteOffset}
+      previewTop={location.previewTop}
+      onPreview={(top) => {
+        const next = { ...location };
+        if (top === undefined) delete next.previewTop;
+        else next.previewTop = Math.max(0, top);
+        if (next.previewTop !== location.previewTop)
+          savePosition(next, top !== undefined && location.previewTop !== undefined);
+      }}
       onLine={(line) => {
-        if (Number.isSafeInteger(line) && line > 0 && line !== location.line)
-          props.save(
-            {
-              ...tab,
-              history: tab.history.map((item, i) =>
-                i === tab.index ? { ...item, line, revision: state.revision } : item,
-              ),
-            },
-            true,
-          );
+        if (!Number.isSafeInteger(line) || line < 1 || line === location.line) return;
+        const next = { ...location, line };
+        delete next.lineByteOffset;
+        savePosition(next, state.kind === "text");
       }}
       onQuote={(first, last, text) => {
         if (!text || first < 1 || last < first) return;
@@ -299,7 +331,10 @@ function DocumentView({
 export function FilePanel(props: FilePanelProps) {
   const { tab, target, bridge } = props;
   const location = tab?.history[tab.index];
+  const key = JSON.stringify([target.scope, tab?.id, tab?.index, location?.path, location?.visit]);
+  const [loaded, setLoaded] = useState<string>();
   const [browse, setBrowse] = useState(false);
+  const readable = loaded === key && !browse;
   const request: Request = async (action) => {
     try {
       if (bridge.files) {
@@ -315,7 +350,7 @@ export function FilePanel(props: FilePanelProps) {
     return { kind: "error", message: failure };
   };
   function external(editor: Extract<SystemIntent, { kind: "file" }>["editor"]) {
-    if (!location || !bridge.system) return;
+    if (!readable || !location || !bridge.system) return;
     void bridge
       .system({
         kind: "file",
@@ -367,10 +402,20 @@ export function FilePanel(props: FilePanelProps) {
           </Button>
           {!props.remote && (
             <>
-              <Button variant="quiet" size="sm" onClick={() => external("finder")}>
+              <Button
+                variant="quiet"
+                size="sm"
+                disabled={!readable}
+                onClick={() => external("finder")}
+              >
                 Finder
               </Button>
-              <Button variant="quiet" size="sm" onClick={() => external("vscode")}>
+              <Button
+                variant="quiet"
+                size="sm"
+                disabled={!readable}
+                onClick={() => external("vscode")}
+              >
                 用 VS Code 打开
               </Button>
             </>
@@ -383,7 +428,8 @@ export function FilePanel(props: FilePanelProps) {
       {tab && location && !browse ? (
         <div className={styles.reader}>
           <DocumentView
-            key={JSON.stringify([tab.index, location.path])}
+            key={key}
+            ready={(ok) => setLoaded(ok ? key : undefined)}
             props={props}
             tab={tab}
             location={location}

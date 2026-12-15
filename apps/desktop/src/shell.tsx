@@ -50,8 +50,7 @@ function useLayout(view: View, bridge: DesktopBridge) {
     window.addEventListener("pointercancel", finish, true);
     window.addEventListener("keyup", finish, true);
     return () => {
-      clearTimeout(pending.current);
-      flush.current = undefined;
+      finish();
       window.removeEventListener("pointerup", finish, true);
       window.removeEventListener("pointercancel", finish, true);
       window.removeEventListener("keyup", finish, true);

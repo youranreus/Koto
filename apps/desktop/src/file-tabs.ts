@@ -3,7 +3,9 @@ import type { FileTab, WorkspaceLayout } from "./layout.ts";
 
 export function navigate(tab: FileTab | undefined, location: FileLocation): FileTab {
   if (!tab) return { id: `file:${crypto.randomUUID()}`, history: [location], index: 0 };
-  const history = [...tab.history.slice(0, tab.index + 1), location].slice(-64);
+  // At the history cap, neither the index nor the path changes on a same-file jump.
+  const visit = (tab.history[tab.index]?.visit ?? 0) + 1;
+  const history = [...tab.history.slice(0, tab.index + 1), { ...location, visit }].slice(-64);
   return { ...tab, history, index: history.length - 1 };
 }
 export function closedFiles(layout: WorkspaceLayout): WorkspaceLayout {

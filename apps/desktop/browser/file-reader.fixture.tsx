@@ -4,7 +4,9 @@ import "../src/app.css";
 import { FileReaderPane, type FileReaderProps } from "../src/file-reader.tsx";
 
 function ReaderFixture() {
-  const [line, setLine] = useState(390);
+  const [line, setLine] = useState(location.hash === "#pdf" ? 1 : 390);
+  const [offset, setOffset] = useState<number>();
+  const [generation, bump] = useState(0);
   const [quote, setQuote] = useState("");
   const [doc] = useState<FileReaderProps["document"]>(() => {
     const sample = location.hash.slice(1);
@@ -55,12 +57,18 @@ function ReaderFixture() {
     <>
       <section style={{ height: "600px" }}>
         <FileReaderPane
+          key={generation}
+          previewTop={offset}
+          onPreview={setOffset}
           document={doc}
           line={line}
           onLine={setLine}
           onQuote={(start, end, text) => setQuote(JSON.stringify({ start, end, text }))}
         />
       </section>
+      <button type="button" onClick={() => bump(generation + 1)}>
+        重建
+      </button>
       <output>{quote}</output>
     </>
   );
