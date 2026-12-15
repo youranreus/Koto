@@ -181,7 +181,7 @@ export class DesktopWorkspace {
     } catch {
       view = { ...view, error: view.error ?? "无法恢复工作台布局，请检查本机文件权限。" };
     }
-    const { machines } = this.dual.snapshot();
+    const { machines, assistantName } = this.dual.snapshot();
     return {
       ...view,
       workbench,
@@ -190,6 +190,7 @@ export class DesktopWorkspace {
       targetKey: this.key,
       remote: this.remote,
       hubStatus: this.hubStatus(),
+      assistantName,
       machines,
       machineId: this.machine ?? view.machineId,
       takeoverAvailable: this.takeover && !this.remote,
@@ -416,6 +417,31 @@ export class DesktopWorkspace {
       case "reconnectHub":
         await this.link();
         return this.view();
+      case "openProject": {
+        const { machineId, projectId, sessionId } = action;
+        const device = this.dual.snapshot().machines.find((m) => m.machineId === machineId);
+        if (!device) return { ...this.view(), error: "设备尚未同步，请刷新后重试。" };
+        try {
+          const client = device.local ? this.local : await this.dual.open(machineId);
+          if (this.closed || this.key !== targetKey) throw new StatusDenied();
+          if (!client.connected || client.snapshot().machineId !== machineId)
+            return { ...this.view(), error: "设备离线，请重新连接。" };
+          // Validate the complete route against this device before persisting either selection.
+          client.selectProject(projectId, sessionId);
+          if (this.machine !== (device.local ? undefined : machineId)) {
+            this.select(machineId);
+            await this.active.loadCatalog().catch(() => {});
+          }
+          return this.view();
+        } catch (error) {
+          if (error instanceof StatusDenied) throw error;
+          if (error instanceof Error && error.message === "session_not_synced")
+            return { ...this.view(), error: "会话尚未同步，请刷新后重试。" };
+          if (error instanceof Error && error.message === "cannot_select")
+            return { ...this.view(), error: "项目尚未同步，请刷新后重试。" };
+          return { ...this.view(), error: "无法打开链接，请稍后重试。" };
+        }
+      }
       case "switch": {
         this.select(action.machineId);
         if (this.machine) await this.openRemote(this.machine).catch(() => this.retry());

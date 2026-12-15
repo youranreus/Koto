@@ -9,6 +9,7 @@ import {
   type MachineState,
   machineStateSchema,
   machineStatusResultSchema,
+  mindSettingsSchema,
   PROTOCOL_VERSION,
   parseKotoUri,
   sessionSnapshotSchema,
@@ -35,6 +36,7 @@ export interface HubOptions extends PairOptions {
   refreshMs?: number;
 }
 export interface HubClient {
+  onAssistantName?(listener: (name: string | undefined) => void): void;
   directory(): HubDirectorySnapshot;
   onDirectory(listener: (snapshot: HubDirectorySnapshot) => void): () => void;
   openMachine(machineId: string): Promise<LocalConnection>;
@@ -246,6 +248,44 @@ export async function connectHub(
     };
     if (latest > snapshot.hubSeq) void refresh(true);
     return {
+      onAssistantName(listener) {
+        // Read settings without blocking machine discovery. A live change takes
+        // precedence over any older response. Only the label leaves this scope.
+        let seen = snapshot.hubSeq;
+        let revision = 0;
+        function apply(raw: unknown) {
+          if (closed) return;
+          const result = mindSettingsSchema.safeParse(raw);
+          const label = result.success ? result.data.displayName?.trim() : undefined;
+          listener(label && label.length <= 64 && !/[\p{Cc}]/u.test(label) ? label : undefined);
+        }
+        async function read() {
+          const request = ++revision;
+          try {
+            const result = await mux.request("mind.settings.get", { includeProviderKeys: false });
+            if (revision === request) apply(jsonObjectSchema.parse(result).settings);
+          } catch {
+            if (revision === request) apply(undefined);
+          }
+        }
+        const off = mux.onEvent((frame) => {
+          if (
+            closed ||
+            frame.channel !== EVENTS_CHANNEL ||
+            frame.epochId !== snapshot.epochId ||
+            frame.seq <= seen
+          )
+            return;
+          const gap = frame.seq !== seen + 1;
+          seen = frame.seq;
+          if (frame.event === "mind.settings.updated") {
+            revision++;
+            apply(frame.payload.settings);
+          } else if (gap) void read();
+        });
+        connection.onClose(off);
+        void read();
+      },
       directory: () => structuredClone(snapshot),
       onDirectory(listener) {
         listeners.add(listener);

@@ -6,27 +6,38 @@ type Run = (intent: Intent) => Promise<View | undefined>;
 type Route = Extract<SystemEvent, { machineId: string }>;
 
 async function follow(view: View, route: Route, run: Run) {
-  let target: View | undefined = view;
-  if (view.machineId !== route.machineId) {
-    if (!view.machines?.some((item) => item.machineId === route.machineId))
-      return "设备尚未同步，请刷新后重试。";
-    target = await run({ kind: "switch", machineId: route.machineId });
+  const machineId = route.machineId;
+  if (view.machineId !== machineId && !view.machines?.some((item) => item.machineId === machineId))
+    return "设备尚未同步，请刷新后重试。";
+  if (route.kind === "machine") {
+    if (
+      view.machineId !== machineId &&
+      (await run({ kind: "switch", machineId }))?.machineId !== machineId
+    )
+      return "无法打开设备，请稍后重试。";
+    return;
   }
-  if (!target || target.machineId !== route.machineId) return "无法打开设备，请稍后重试。";
-  if (route.kind === "machine") return;
-  if (!target.projects.some((item) => item.id === route.projectId))
-    return "项目尚未同步，请刷新后重试。";
-  if (target.projectId !== route.projectId) {
-    if (!target.targetKey) return "无法打开项目，请稍后重试。";
-    target = await run({ kind: "select", projectId: route.projectId, targetKey: target.targetKey });
+  const { projectId } = route;
+  if (view.machineId === machineId && view.projectId === projectId) {
+    if (route.kind === "session" && view.sessionId !== route.sessionId)
+      return "会话尚未同步，请刷新后重试。";
+    return;
   }
-  if (target?.machineId !== route.machineId || target.projectId !== route.projectId)
+  const target = await run({
+    kind: "openProject",
+    machineId,
+    projectId,
+    ...(route.kind === "session" ? { sessionId: route.sessionId } : {}),
+  });
+  if (target?.error) return target.error;
+  if (target?.machineId !== machineId || target.projectId !== projectId)
     return "无法打开项目，请稍后重试。";
   if (route.kind === "session" && target.sessionId !== route.sessionId)
     return "会话尚未同步，请刷新后重试。";
 }
 
 export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: boolean, run: Run) {
+  const [linkedSession, setLinkedSession] = useState<Extract<Route, { kind: "session" }>>();
   const [panel, setPanel] = useState(false);
   const [composing, setComposing] = useState(false);
   const [message, setMessage] = useState<string>();
@@ -67,8 +78,12 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
           return;
         }
         setInfo(false);
-        void follow(view, event, run).then(setMessage, () =>
-          setMessage("无法打开链接，请稍后重试。"),
+        void follow(view, event, run).then(
+          (error) => {
+            setMessage(error);
+            if (!error && event.kind === "session") setLinkedSession({ ...event });
+          },
+          () => setMessage("无法打开链接，请稍后重试。"),
         );
     }
   });
@@ -92,11 +107,19 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
     if (active) enabled.push("info");
     if (refresh) enabled.push("refresh");
     void bridge
-      .system?.({ kind: "menu", enabled, activeSession: active, modal })
+      .system?.({
+        kind: "menu",
+        enabled,
+        activeSession: active,
+        modal,
+        ...(view.assistantName ? { assistantName: view.assistantName } : {}),
+      })
       .catch(() => setMessage("无法更新菜单，请重新打开窗口。"));
-  }, [bridge, active, refresh, ready, modal]);
+  }, [bridge, active, refresh, ready, modal, view.assistantName]);
   return {
     panel,
+    linkedSession,
+    finishLink: () => setLinkedSession(undefined),
     info,
     setInfo,
     active,

@@ -618,7 +618,7 @@ export class LocalDesktop {
           await this.send(intent);
           break;
         case "refreshWorkspace":
-          await this.client.refreshWorkspace();
+          await Promise.all([this.client.refreshWorkspace(), this.loadCatalog()]);
           break;
         case "refresh":
           await this.client.refreshSession(this.client.snapshot().historyTruncated);

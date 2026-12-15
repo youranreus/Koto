@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HubClient, HubCredentials, LocalConnection } from "@koto/client-core";
 import { expect, test, vi } from "vitest";
+import { parseIntent } from "./access.ts";
 import { DesktopProfile } from "./profile.ts";
 import { DesktopWorkspace } from "./workspace.ts";
 
@@ -523,4 +524,97 @@ test("a deep link requires explicit native confirmation and never reads the clip
   expect(JSON.stringify(result)).not.toContain("secret");
   await app.pair(link);
   expect(io.enroll).toHaveBeenCalledWith(link);
+});
+
+test("current Hub names follow renames and clear on disconnect, ignoring delayed old results", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "remote" });
+  p.pair(auth);
+  const io = services();
+  const service = hub();
+  let notify: (name: string | undefined) => void = () => {};
+  service.onAssistantName = (fn) => {
+    notify = fn;
+  };
+  io.open.mockResolvedValue(service);
+  const publish = vi.fn();
+  const app = new DesktopWorkspace(dir, p, io, publish);
+  onTestFinished(() => app.close());
+  await app.run({ kind: "reconnectHub", targetKey: app.currentView().targetKey ?? "" });
+  notify("小满");
+  expect(app.currentView().assistantName).toBe("小满");
+  notify("小雨");
+  expect(publish.mock.lastCall?.[0].assistantName).toBe("小雨");
+  service.close();
+  notify("小满");
+  expect(app.currentView().assistantName).toBeUndefined();
+});
+
+test("deep links validate the complete destination before changing the saved device and project", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "remote" });
+  p.pair(auth);
+  const io = services();
+  const service = hub();
+  io.open.mockResolvedValue(service);
+  const app = new DesktopWorkspace(dir, p, io, vi.fn());
+  onTestFinished(() => app.close());
+  const first = await app.run({
+    kind: "reconnectHub",
+    targetKey: app.currentView().targetKey ?? "",
+  });
+  const before = await app.run({
+    kind: "select",
+    projectId: "p",
+    targetKey: first.targetKey ?? "",
+  });
+  expect(before.machineId).toBe("mac");
+  for (const route of [{ projectId: "absent" }, { projectId: "p", sessionId: "absent" }]) {
+    const request = {
+      kind: "openProject" as const,
+      machineId: "other",
+      targetKey: before.targetKey ?? "",
+      ...route,
+    };
+    expect(parseIntent(request)).toEqual(request);
+    const result = await app.run(request);
+    expect(result.error).toContain("尚未同步");
+    expect(app.currentView()).toMatchObject({
+      targetKey: before.targetKey,
+      machineId: "mac",
+      projectId: "p",
+    });
+    expect(open().current.selected).toBe("mac");
+  }
+  expect(
+    await app.run({
+      kind: "openProject",
+      machineId: "other",
+      projectId: "p",
+      targetKey: before.targetKey ?? "",
+    }),
+  ).toMatchObject({ machineId: "other", projectId: "p" });
+});
+test("workspace refresh reloads the selected machine project and harness catalog", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const io = services();
+  const local = machine("mac");
+  const requests = vi.spyOn(local, "request");
+  io.connect.mockResolvedValue(local);
+  const app = new DesktopWorkspace(dir, open(), io, vi.fn());
+  onTestFinished(() => app.close());
+  const current = await app.run({ kind: "connect", targetKey: app.currentView().targetKey ?? "" });
+  requests.mockClear();
+  await app.run({ kind: "refreshWorkspace", targetKey: current.targetKey ?? "" });
+  expect(requests.mock.calls.map(([method]) => method)).toEqual(
+    expect.arrayContaining(["project.list", "harness.catalog.get"]),
+  );
 });

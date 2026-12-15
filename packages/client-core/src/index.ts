@@ -353,11 +353,28 @@ export class LocalClient {
       this.registering = false;
     }
   }
-  selectProject(projectId: string) {
+  selectProject(projectId: string, expectedSessionId?: string) {
     const epochId = this.connection?.epochId ?? this.record?.epochId;
     const project = this.projects.find((p) => p.projectId === projectId);
     if (!project || !epochId || this.registering || (this.connection && !this.connected))
       throw new Error("cannot_select");
+    if (expectedSessionId) {
+      const record = this.record;
+      const stored =
+        record &&
+        [record, ...(record.inactive ?? [])].find(
+          (item) =>
+            item.project.projectId === projectId && item.project.rootPath === project.rootPath,
+        );
+      if (
+        !stored ||
+        stored.epochId !== epochId ||
+        stored.session?.sessionId !== expectedSessionId ||
+        stored.session.projectId !== projectId ||
+        stored.session.machineId !== project.machineId
+      )
+        throw new Error("session_not_synced");
+    }
     if (
       this.record?.project.projectId === projectId &&
       this.record.project.rootPath === project.rootPath

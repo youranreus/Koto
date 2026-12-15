@@ -1,5 +1,5 @@
 import { Button, DesignProvider, Icon, type PaneState, Popover, SplitPane } from "@koto/design";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { DesktopBridge, View } from "./access.ts";
 import { defaultLayout, type WorkspaceLayout } from "./layout.ts";
 import styles from "./shell.module.css";
@@ -94,6 +94,21 @@ export function Shell({
 }) {
   const { layout, change, failed } = useLayout(view, bridge);
   const { sidebar, right } = layout;
+  const reveal = useEffectEvent(() => {
+    const route = commands.linkedSession;
+    if (!route) return;
+    const match =
+      route.machineId === view.machineId &&
+      route.projectId === view.projectId &&
+      route.sessionId === view.sessionId;
+    if (match && right.mode === "maximized")
+      change({ ...layout, right: { ...right, mode: "split" } });
+    commands.finishLink();
+  });
+  const waitingForLayout = !view.workbench && view.connected && view.detail === "loading";
+  useEffect(() => {
+    if (commands.linkedSession && !waitingForLayout) reveal();
+  }, [commands.linkedSession, waitingForLayout]);
   const project = view.projects.find((item) => item.id === view.projectId);
   const show = Boolean(view.workbench);
   const collapsed = !show || right.mode === "collapsed";

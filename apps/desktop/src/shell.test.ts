@@ -158,3 +158,23 @@ it("only dispatches mounted commands, suppresses composition and native panels, 
   );
   expect(system.at(-1)).toMatchObject({ activeSession: false, enabled: ["refresh"] });
 });
+
+it("synchronizes renamed and cleared assistant labels independently of menu enablement", async () => {
+  for (const [i, name] of ["小满", "小雨", undefined].entries()) {
+    await act(async () => emit({ ...view, revision: i + 2, assistantName: name }));
+    const menu = system.at(-1);
+    if (menu?.kind !== "menu") throw Error();
+    expect(menu.assistantName).toBe(name);
+  }
+});
+
+it("opens a linked session even when the workbench is maximized", async () => {
+  await click("展开工作台");
+  await click("最大化工作台");
+  expect(document.querySelector("textarea")?.closest("[hidden]")).toBeTruthy();
+  await act(async () =>
+    dispatch({ kind: "session", machineId: "m", projectId: "p", sessionId: "s" }),
+  );
+  expect(document.querySelector("textarea")?.closest("[hidden]")).toBeNull();
+  expect(calls.at(-1)).toMatchObject({ kind: "layout", layout: { right: { mode: "split" } } });
+});

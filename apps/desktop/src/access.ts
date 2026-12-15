@@ -27,6 +27,7 @@ export type Intent = { targetKey?: string } & (
   | { kind: "layout"; scope: string; layout: WorkspaceLayout }
   | { kind: "mode"; mode: Mode }
   | { kind: "switch"; machineId: string }
+  | { kind: "openProject"; machineId: string; projectId: string; sessionId?: string }
   | { kind: "pair" | "reconnectHub" | "takeover" }
   | ComposerAction
   | ({ kind: "prompt" } & Followup)
@@ -45,6 +46,7 @@ export type View = LocalView & {
   mode?: Mode | undefined;
   machines?: readonly Device[] | undefined;
   hubStatus?: HubStatus | undefined;
+  assistantName?: string | undefined;
   takeoverAvailable?: boolean | undefined;
   error?: string | undefined;
 };
@@ -119,6 +121,7 @@ export function parseIntent(request: unknown): Intent {
         "refreshWorkspace",
         "mode",
         "switch",
+        "openProject",
         "pair",
         "takeover",
         "reconnectHub",
@@ -177,6 +180,13 @@ function parsePayload(request: Record<string, unknown>): Intent {
         return { kind, mode };
       break;
     }
+    case "openProject":
+      if (nonempty(request.machineId) && nonempty(projectId)) {
+        if (keys.length === 3) return { kind, machineId: request.machineId, projectId };
+        if (keys.length === 4 && nonempty(sessionId))
+          return { kind, machineId: request.machineId, projectId, sessionId };
+      }
+      break;
     case "switch":
       if (keys.length === 2 && nonempty(request.machineId))
         return { kind, machineId: request.machineId };

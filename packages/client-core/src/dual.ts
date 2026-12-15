@@ -22,6 +22,7 @@ export class DualClient {
   private hubId: string | undefined;
   private waiting: OpenHub | undefined;
   private hub: HubClient | undefined;
+  private assistantName: string | undefined;
   private generation = 0;
   private closed = false;
   private readonly names = new Map<string, string>();
@@ -73,6 +74,7 @@ export class DualClient {
       localId: this.localId,
       hubId: this.hubId,
       hubConnected: !!this.hub,
+      assistantName: this.assistantName,
       machines,
     };
   }
@@ -125,6 +127,11 @@ export class DualClient {
       if (this.hub === hub) this.receive(directory);
     });
     this.receive(hub.directory());
+    hub.onAssistantName?.((name) => {
+      if (this.hub !== hub || this.assistantName === name) return;
+      this.assistantName = name;
+      this.publish();
+    });
   }
   private receive(directory: HubDirectorySnapshot) {
     if (directory.hub.hubId !== this.hubId) {
@@ -214,6 +221,7 @@ export class DualClient {
     this.waiting = undefined;
     const previous = this.hub;
     this.hub = undefined;
+    this.assistantName = undefined;
     this.opening.clear();
     this.online.clear();
     for (const client of this.clients.values()) client.disconnect();
