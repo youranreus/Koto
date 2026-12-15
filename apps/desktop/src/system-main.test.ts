@@ -1,0 +1,118 @@
+import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test, vi } from "vitest";
+import { page } from "./access.ts";
+import { systemChannel, systemEvent } from "./system-access.ts";
+
+test("cold launch, menu actions, IME priority, window close, warm activation and cancelled quit", async ({
+  onTestFinished,
+}) => {
+  const root = mkdtempSync(join(tmpdir(), "koto-system-"));
+  onTestFinished(() => {
+    vi.doUnmock("electron");
+    rmSync(root, { recursive: true, force: true });
+  });
+  const lock = vi.fn(() => true);
+  let ready = false;
+  const app = Object.assign(new EventEmitter(), {
+    isReady: () => ready,
+    getPath: () => root,
+    setPath: vi.fn(),
+    enableSandbox: vi.fn(),
+    requestSingleInstanceLock: lock,
+    whenReady: () => Promise.resolve(),
+  });
+  const content = Object.assign(new EventEmitter(), {
+    mainFrame: { url: page },
+    getURL: () => page,
+    isDestroyed: () => false,
+    isCrashed: () => false,
+    setWindowOpenHandler: vi.fn(),
+    setIgnoreMenuShortcuts: vi.fn(),
+    send: vi.fn(),
+  });
+  const windows: Window[] = [];
+  class Window extends EventEmitter {
+    webContents = content;
+    constructor() {
+      super();
+      windows.push(this);
+    }
+    loadURL = async () => {};
+    isMinimized = () => false;
+    focus = vi.fn();
+    show = vi.fn();
+  }
+  const ipc = new Map<string, (event: unknown, ...args: unknown[]) => Promise<unknown>>();
+  const items = new Map<string, Electron.MenuItemConstructorOptions>();
+  const menu = {
+    buildFromTemplate: (template: Electron.MenuItemConstructorOptions[]) => {
+      for (const group of template)
+        if (Array.isArray(group.submenu))
+          for (const item of group.submenu) if (item.id) items.set(item.id, item);
+    },
+    setApplicationMenu: vi.fn(),
+    getApplicationMenu: () => ({ getMenuItemById: (id: string) => items.get(id) }),
+  };
+  const confirm = vi.fn(() => 0);
+  vi.doMock("electron", () => ({
+    app,
+    BrowserWindow: Window,
+    Menu: menu,
+    dialog: { showMessageBoxSync: confirm },
+    session: {
+      defaultSession: {
+        on: vi.fn(),
+        setPermissionRequestHandler: vi.fn(),
+        setPermissionCheckHandler: vi.fn(),
+        webRequest: { onBeforeRequest: vi.fn() },
+        protocol: { handle: vi.fn() },
+      },
+    },
+    screen: { getPrimaryDisplay: () => ({ workArea: {} }), getAllDisplays: () => [] },
+    ipcMain: { handle: (name: string, handler: () => Promise<unknown>) => ipc.set(name, handler) },
+    protocol: { registerSchemesAsPrivileged: vi.fn() },
+  }));
+  await import("./main.ts");
+  expect(lock).toHaveBeenCalledOnce();
+  const preventDefault = vi.fn();
+  app.emit("open-url", { preventDefault }, "koto://machine/mac");
+  ready = true;
+  app.emit("activate");
+  const sync = ipc.get(systemChannel);
+  const event = { sender: content, senderFrame: content.mainFrame };
+  const state = { kind: "menu", enabled: ["refresh", "info"], modal: false, activeSession: false };
+  await sync?.(event, state);
+  expect(content.send).toHaveBeenCalledWith(systemEvent, { kind: "machine", machineId: "mac" });
+  expect(items.get("info")?.enabled).toBe(false);
+  expect(items.get("refresh")?.accelerator).toBe("Command+R");
+  expect(items.get("terminal")?.enabled).toBe(false);
+  const refresh = items.get("refresh")?.click as () => void;
+  refresh();
+  expect(content.send).toHaveBeenLastCalledWith(systemEvent, {
+    kind: "command",
+    command: "refresh",
+  });
+  await sync?.(event, { ...state, modal: true });
+  expect(items.get("refresh")?.enabled).toBe(false);
+  content.emit("before-input-event", {}, { isComposing: true });
+  expect(content.setIgnoreMenuShortcuts).toHaveBeenCalledWith(true);
+  app.emit("second-instance", {}, ["Koto", "koto://kanban/t"]);
+  expect(windows).toHaveLength(1);
+  expect(windows[0]?.focus).toHaveBeenCalledOnce();
+  expect(content.send).not.toHaveBeenCalledWith(systemEvent, { kind: "kanban", taskId: "t" });
+  await sync?.(event, state);
+  expect(content.send).toHaveBeenLastCalledWith(systemEvent, { kind: "kanban", taskId: "t" });
+  windows[0]?.emit("closed");
+  expect(items.get("refresh")?.enabled).toBe(false);
+  const cancel = vi.fn();
+  app.emit("before-quit", { preventDefault: cancel });
+  expect(cancel).toHaveBeenCalledOnce();
+  app.emit("activate");
+  expect(windows).toHaveLength(2);
+  confirm.mockReturnValueOnce(1);
+  app.emit("before-quit", { preventDefault: cancel });
+  expect(cancel).toHaveBeenCalledOnce();
+});

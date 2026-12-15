@@ -42,3 +42,23 @@ it("never resolves synthetic paths or lets the renderer poll the OS clipboard", 
     area.remove();
   }
 });
+
+it("requires a real user gesture to open other applications", async () => {
+  vi.resetModules();
+  await import("./preload.ts");
+  const bridge: DesktopBridge = electron.contextBridge.exposeInMainWorld.mock.calls[0]?.[1];
+  const open = () =>
+    bridge.system?.({ kind: "web", url: "https://example.org", targetKey: "active" });
+  await expect(open()).rejects.toThrow("拒绝访问");
+  let result: ReturnType<typeof open> | undefined;
+  window.addEventListener(
+    "click",
+    () => {
+      result = open();
+    },
+    { once: true },
+  );
+  window.dispatchEvent(new Event("click"));
+  await expect(result).rejects.toThrow("拒绝访问");
+  expect(electron.ipcRenderer.invoke).not.toHaveBeenCalled();
+});

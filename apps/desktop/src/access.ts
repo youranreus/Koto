@@ -8,6 +8,7 @@ import {
   type LocalView,
 } from "./onboarding-types.ts";
 import { maxPastes, validPastes } from "./paste.ts";
+import type { SystemBridge } from "./system-types.ts";
 
 export const page = "koto-app://desktop/index.html";
 export const sandboxFlag = "--koto-test-sandbox";
@@ -44,7 +45,7 @@ export type View = LocalView & {
   takeoverAvailable?: boolean | undefined;
   error?: string | undefined;
 };
-export interface DesktopBridge {
+export interface DesktopBridge extends Partial<SystemBridge> {
   local(intent: Intent): Promise<View>;
   listen(listener: (view: View) => void): () => void;
   readStatus(): Promise<Snapshot>;
@@ -56,7 +57,7 @@ type Sender = { mainFrame: Frame };
 export class StatusDenied extends Error {}
 
 type Request = { sender: Sender; senderFrame: Frame | null };
-function trusted(owner: Sender | undefined, event: Request) {
+export function trusted(owner: Sender | undefined, event: Request) {
   return (
     !!owner &&
     owner === event.sender &&

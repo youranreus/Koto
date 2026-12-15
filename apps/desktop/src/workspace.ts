@@ -183,6 +183,9 @@ export class DesktopWorkspace {
       error: view.error ?? this.failure,
     };
   }
+  currentView() {
+    return this.view();
+  }
   private view() {
     return this.wrap(this.active.view());
   }
@@ -348,12 +351,12 @@ export class DesktopWorkspace {
     this.profile.save({ ...this.profile.current, selected: this.machine });
     this.publish(this.view());
   }
-  private async pair() {
+  async pair(deepLink?: string) {
     if (this.pairing) throw new StatusDenied();
     this.pairing = true;
     const key = this.key;
     try {
-      const link = (await this.io.clipboard()).trim();
+      const link = (deepLink ?? (await this.io.clipboard())).trim();
       if (this.closed || this.key !== key) return this.view();
       const parsed = parseKotoUri(link);
       if (parsed.kind !== "enroll" || parsed.role !== "client") throw Error();

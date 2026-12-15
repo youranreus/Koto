@@ -9,6 +9,8 @@ import {
   updatesChannel,
   type View,
 } from "./access.ts";
+import { parseSystemIntent, systemChannel, systemEvent } from "./system-access.ts";
+import type { SystemEvent } from "./system-types.ts";
 
 function composerTarget(event: Event) {
   if (!event.isTrusted || !(event.target instanceof Element)) return;
@@ -67,6 +69,23 @@ window.addEventListener(
   true,
 );
 
+let activation: Event | undefined;
+function activate(event: Event) {
+  if (!event.isTrusted) return;
+  activation = event;
+  setTimeout(() => {
+    if (activation === event) activation = undefined;
+  }, 0);
+}
+window.addEventListener("click", activate, true);
+window.addEventListener(
+  "keydown",
+  (event) => {
+    if (!event.isComposing && !event.repeat && (event.key === "Enter" || event.key === " "))
+      activate(event);
+  },
+  true,
+);
 contextBridge.exposeInMainWorld("koto", {
   local: async (...args: unknown[]) => {
     if (args.length !== 1) throw Error("拒绝访问");
@@ -105,5 +124,22 @@ contextBridge.exposeInMainWorld("koto", {
       throw Error("拒绝访问");
     }
     return ipcRenderer.invoke(statusChannel);
+  },
+  system: async (...args: unknown[]) => {
+    if (args.length !== 1) throw Error("拒绝访问");
+    const intent = parseSystemIntent(args[0]);
+    if (intent.kind !== "menu" && intent.kind !== "browsers") {
+      const click = activation;
+      activation = undefined;
+      if (!click || click.eventPhase === Event.NONE) throw Error("拒绝访问");
+    }
+    return ipcRenderer.invoke(systemChannel, intent);
+  },
+  onSystem: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, event: SystemEvent) => listener(event);
+    ipcRenderer.on(systemEvent, handler);
+    return () => {
+      ipcRenderer.off(systemEvent, handler);
+    };
   },
 } satisfies DesktopBridge);

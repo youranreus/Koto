@@ -1,0 +1,168 @@
+import { realpathSync, statSync } from "node:fs";
+import { BlockList } from "node:net";
+import { isAbsolute, join, relative } from "node:path";
+import { PrivateJsonFile } from "@koto/client-core";
+import { terminalCommands, validBrowser } from "./system-access.ts";
+import type { SystemIntent, SystemResult } from "./system-types.ts";
+
+type Target = {
+  targetKey?: string | undefined;
+  connected: boolean;
+  remote?: boolean | undefined;
+  machineId?: string | undefined;
+  projectId?: string | undefined;
+  sessionId?: string | undefined;
+  session?: { cwd: string } | undefined;
+  detail: string;
+};
+interface SystemIO {
+  target(): Target | undefined;
+  browsers(): string[];
+  reveal(path: string): void;
+  confirm(command: string, copy: boolean): boolean;
+  automate(command: string): Promise<void>;
+  copy(command: string): void;
+  terminal(): Promise<void>;
+  open(target: string, bundle?: string): Promise<void>;
+}
+const local = new BlockList();
+local.addSubnet("127.0.0.0", 8);
+local.addAddress("0.0.0.0");
+local.addAddress("::1", "ipv6");
+local.addAddress("::", "ipv6");
+function externalUrl(raw: string, remote: boolean) {
+  if (!/^https?:\/\/[^/\\]/i.test(raw) || raw.includes("\\")) throw Error();
+  const url = new URL(raw);
+  if (url.username || url.password) throw Error();
+  const host = url.hostname.replace(/\.+$/, "");
+  if (
+    remote &&
+    (!host ||
+      /(^|\.)localhost$/.test(host) ||
+      local.check(host) ||
+      (host.startsWith("[") && local.check(host.slice(1, -1), "ipv6")))
+  )
+    throw Error();
+  return url.href;
+}
+export class ExternalTools {
+  private readonly io: SystemIO;
+  private readonly preference: PrivateJsonFile<string>;
+  constructor(root: string, io: SystemIO) {
+    this.io = io;
+    this.preference = new PrivateJsonFile(root, "browser.json", (value) =>
+      validBrowser(value) ? value : "",
+    );
+  }
+  private browsers() {
+    let browserId = "";
+    let browsers: string[] = [];
+    try {
+      browsers = this.io.browsers().filter(validBrowser);
+      browserId = this.preference.load() ?? "";
+    } catch {
+      /* Unavailable enumeration uses the system browser. */
+    }
+    return { browsers, browserId: browsers.includes(browserId) ? browserId : "" };
+  }
+  private async open(target: string, bundle: string, revalidate: () => boolean) {
+    if (bundle) {
+      try {
+        await this.io.open(target, bundle);
+        return {};
+      } catch {
+        if (!revalidate()) throw Error();
+        await this.io.open(target);
+        return { message: "所选应用不可用，已使用系统默认应用。" };
+      }
+    }
+    await this.io.open(target);
+    return {};
+  }
+  private async file(intent: Extract<SystemIntent, { kind: "file" }>) {
+    const cwd = this.io.target()?.session?.cwd;
+    if (!cwd || !isAbsolute(cwd)) throw Error();
+    const resolve = () => {
+      const current = this.io.target();
+      if (
+        current?.remote !== false ||
+        !current.connected ||
+        current.targetKey !== intent.targetKey ||
+        current.sessionId !== intent.sessionId ||
+        !current.machineId ||
+        !current.projectId ||
+        current.detail !== "ready" ||
+        current.session?.cwd !== cwd
+      )
+        throw Error();
+      const root = realpathSync(cwd);
+      const path = realpathSync(join(root, intent.path));
+      const rel = relative(root, path);
+      if (rel === ".." || rel.startsWith("../") || isAbsolute(rel)) throw Error();
+      return path;
+    };
+    const path = resolve();
+    const file = statSync(path);
+    if (!file.isFile() && !file.isDirectory()) throw Error();
+    if (intent.editor === "finder") {
+      this.io.reveal(path);
+      return {};
+    }
+    const bundle = {
+      system: "",
+      cursor: "com.todesktop.230313mzl4w4u92",
+      vscode: "com.microsoft.VSCode",
+      zed: "dev.zed.Zed",
+      xcode: "com.apple.dt.Xcode",
+    }[intent.editor];
+    return this.open(path, bundle, () => resolve() === path);
+  }
+  async run(intent: SystemIntent): Promise<SystemResult> {
+    try {
+      if (intent.kind === "privacy") {
+        await this.io.open(
+          "x-apple.systempreferences:com.apple.preference.security?" +
+            (intent.pane === "disk" ? "Privacy_AllFiles" : "Privacy_Automation"),
+        );
+        return {};
+      }
+      if (intent.kind === "terminal") {
+        const commands: Record<string, string> = terminalCommands[intent.harness];
+        const command = commands[intent.action];
+        if (!command || !this.io.confirm(command, false)) return {};
+        try {
+          await this.io.automate(command);
+        } catch {
+          if (!this.io.confirm(command, true)) return { message: "终端未能自动执行命令。" };
+          this.io.copy(command);
+          await this.io.terminal();
+          return { message: "已复制命令，请在终端中粘贴并执行。" };
+        }
+        return {};
+      }
+      if (intent.kind === "file") return await this.file(intent);
+      if (intent.kind === "browsers") return this.browsers();
+      if (intent.kind === "browser") {
+        if (intent.browserId && !this.browsers().browsers.includes(intent.browserId)) throw Error();
+        this.preference.save(intent.browserId);
+        return this.browsers();
+      }
+      if (intent.kind === "web") {
+        const target = this.io.target();
+        if (!target || intent.targetKey !== target.targetKey) throw Error();
+        const url = externalUrl(
+          intent.url,
+          target.remote !== false || !target.connected || !target.machineId,
+        );
+        return await this.open(
+          url,
+          this.browsers().browserId,
+          () => this.io.target()?.targetKey === intent.targetKey,
+        );
+      }
+      throw Error();
+    } catch {
+      return { message: "无法打开，请检查目标或权限后重试。" };
+    }
+  }
+}

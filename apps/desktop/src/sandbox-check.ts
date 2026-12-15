@@ -15,7 +15,8 @@ export async function checkSandbox(content: WebContents, rejectedByMain: () => b
       const illegal = await window.koto.readStatus({ path: "credentials" }).then(() => false, () => true);
       return [
         illegal,
-        Object.keys(window.koto).sort().join() === "listen,local,readStatus",
+        await window.koto.system({kind:"terminal",harness:"codex",action:"login"}).then(()=>false,()=>true),
+        Object.keys(window.koto).sort().join() === "listen,local,onSystem,readStatus,system",
         await window.koto.local({kind:"pick",path:"credentials"}).then(()=>false,()=>true),
         await window.koto.local({kind:"pair",targetKey:"test",token:"test"}).then(()=>false,()=>true),
         await window.koto.local({kind:"refresh"}).then(()=>false,()=>true),
@@ -27,7 +28,7 @@ export async function checkSandbox(content: WebContents, rejectedByMain: () => b
     })()`);
     if (
       !Array.isArray(result) ||
-      result.length !== 9 ||
+      result.length !== 10 ||
       !result.every((value) => value === true) ||
       !rejectedByMain()
     )

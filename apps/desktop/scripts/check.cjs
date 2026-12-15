@@ -113,7 +113,7 @@ app.once("browser-window-created", (_event, window) => {
         };
       })()`);
       assert.deepEqual(result, {
-        api: ["local", "listen", "readStatus"],
+        api: ["local", "listen", "readStatus", "system", "onSystem"],
         illegal: true,
         localDenied: true,
         keys: ["automation", "browserCount", "disk", "service"],

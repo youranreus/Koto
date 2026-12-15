@@ -1,4 +1,6 @@
-import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
 import { build } from "esbuild";
 import manifest from "../package.json" with { type: "json" };
 
@@ -13,6 +15,17 @@ await writeFile(
     main: "main.cjs",
   }),
 );
+// Rasterize shared Kubai Line paths only at build time. Tray needs native PNGs.
+const tokens = resolve("../../packages/design-tokens");
+const { Resvg } = createRequire(resolve(tokens, "package.json"))("@resvg/resvg-js");
+const { icons } = JSON.parse(
+  await readFile(resolve(tokens, "generated/kubai-line-svgs.json"), "utf8"),
+);
+for (const icon of ["sparkles", "sparkles-off"]) {
+  if (!icons[icon]) throw Error("菜单栏图标缺失");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="36" height="36">${icons[icon]}</svg>`;
+  await writeFile(`${out}/${icon}@2x.png`, new Resvg(svg).render().asPng());
+}
 await copyFile("src/index.html", `${out}/renderer/index.html`);
 await build({
   entryPoints: ["src/main.ts", "src/preload.ts"],

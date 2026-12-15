@@ -192,3 +192,7 @@ export function enableEmbedded(isPackaged: boolean, safe: () => boolean) {
     return adapter.register() ? adapter.service() : "failed";
   }, "failed");
 }
+
+export function installedBrowsers(): string[] {
+  return probe(() => load().browsers(), []);
+}

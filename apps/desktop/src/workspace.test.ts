@@ -491,3 +491,21 @@ test("a remote upload completing after switching to the same project locally can
   expect(returned.composer).toEqual(draft.composer);
   expect(returned.pending).toBe(false);
 });
+
+test("a deep link requires explicit native confirmation and never reads the clipboard", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const io = services();
+  const app = new DesktopWorkspace(dir, open(), io, vi.fn());
+  onTestFinished(() => app.close());
+  const link = "koto://enroll?hub=https%3A%2F%2Fhub.example&code=secret&role=client";
+  io.confirm.mockReturnValueOnce(false);
+  const result = await app.pair(link);
+  expect(io.clipboard).not.toHaveBeenCalled();
+  expect(io.enroll).not.toHaveBeenCalled();
+  expect(io.confirm).toHaveBeenCalledWith("https://hub.example");
+  expect(JSON.stringify(result)).not.toContain("secret");
+  await app.pair(link);
+  expect(io.enroll).toHaveBeenCalledWith(link);
+});

@@ -9,9 +9,9 @@ import {
   clipboard,
   dialog,
   ipcMain,
-  Menu,
   protocol,
   safeStorage,
+  screen,
   session,
 } from "electron";
 import {
@@ -24,6 +24,7 @@ import {
   sandboxFlag,
   statusChannel,
   updatesChannel,
+  type View,
 } from "./access.ts";
 import { allowsAsset, serveAsset } from "./assets.ts";
 import { pastedAttachment } from "./attachment-input.ts";
@@ -31,6 +32,12 @@ import { checkService } from "./managed.ts";
 import { readNativeStatus, runRegistrationProbe } from "./native.ts";
 import { DesktopProfile } from "./profile.ts";
 import { checkSandbox } from "./sandbox-check.ts";
+import { systemChannel, systemEvent, systemIntent } from "./system-access.ts";
+import { macTools } from "./system-macos.ts";
+import { desktopMenu } from "./system-menu.ts";
+import { SystemRouter } from "./system-routing.ts";
+import type { SystemEvent } from "./system-types.ts";
+import { windowState } from "./system-window.ts";
 import { DesktopWorkspace } from "./workspace.ts";
 
 const sandboxCheck = process.argv.includes(sandboxFlag);
@@ -47,27 +54,52 @@ protocol.registerSchemesAsPrivileged([
 
 let main: BrowserWindow | undefined;
 
-function installMenu() {
-  Menu.setApplicationMenu(
-    Menu.buildFromTemplate([
-      {
-        label: "Koto",
-        submenu: [{ label: "退出 Koto", role: "quit" }],
-      },
-      {
-        label: "编辑",
-        submenu: [
-          { label: "撤销", role: "undo" },
-          { label: "重做", role: "redo" },
-          { type: "separator" },
-          { label: "剪切", role: "cut" },
-          { label: "复制", role: "copy" },
-          { label: "粘贴", role: "paste" },
-          { label: "全选", role: "selectAll" },
-        ],
-      },
-    ]),
-  );
+const directory = join(app.getPath("userData"), "system");
+let workspace: DesktopWorkspace | undefined;
+function activeWorkspace() {
+  workspace ??= localWorkspace();
+  return workspace;
+}
+function sendSystem(event: SystemEvent) {
+  const content = main?.webContents;
+  if (content && !content.isDestroyed() && !content.isCrashed() && content.getURL() === page)
+    content.send(systemEvent, event);
+}
+const routes = new SystemRouter(present, sendSystem, async (link) => {
+  if (sandboxCheck) return;
+  const view = await activeWorkspace().pair(link);
+  publish(view);
+});
+const menu = desktopMenu(directory, routes, present);
+const placement = windowState(directory);
+const tools = macTools(
+  directory,
+  () => main,
+  () => workspace?.currentView(),
+);
+function publish(view: View) {
+  const content = main?.webContents;
+  if (content && !content.isDestroyed() && !content.isCrashed() && content.getURL() === page)
+    content.send(updatesChannel, view);
+  menu.service(view.machines?.some((m) => m.local && m.connected) ?? false);
+}
+
+let panels = 0;
+function panelState() {
+  const open = panels > 0;
+  routes.block(open);
+  menu.sync();
+  sendSystem({ kind: "panel", open });
+}
+async function choose(window: BrowserWindow, options: Electron.OpenDialogOptions) {
+  panels++;
+  panelState();
+  try {
+    return await dialog.showOpenDialog(window, options);
+  } finally {
+    panels--;
+    panelState();
+  }
 }
 
 function loadWorkspace(window: BrowserWindow) {
@@ -110,7 +142,8 @@ function loadWorkspace(window: BrowserWindow) {
       if (choice !== 1) return window.destroy();
     }
     recovering = true;
-    installMenu();
+    routes.reset();
+    menu.install();
     load();
   });
   load();
@@ -125,8 +158,11 @@ function present() {
     return;
   }
   const window = new BrowserWindow({
-    width: 1080,
-    height: 720,
+    ...placement.restore([
+      screen.getPrimaryDisplay().workArea,
+      ...screen.getAllDisplays().map((d) => d.workArea),
+    ]),
+    titleBarStyle: "hiddenInset",
     minWidth: 440,
     minHeight: 400,
     show: false,
@@ -142,8 +178,14 @@ function present() {
     },
   });
   main = window;
+  placement.track(window);
+  window.webContents.on("before-input-event", (_event, input) => {
+    window.webContents.setIgnoreMenuShortcuts(input.isComposing || panels > 0);
+  });
   window.once("closed", () => {
     main = undefined;
+    routes.reset();
+    menu.sync();
   });
   window.once("ready-to-show", () => window.show());
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -195,7 +237,7 @@ function localWorkspace() {
           !owner.webContents.isCrashed() &&
           owner.webContents.getOSProcessId() === processId;
         if (kind === "attachFile") {
-          const { canceled, filePaths } = await dialog.showOpenDialog(owner, {
+          const { canceled, filePaths } = await choose(owner, {
             title: "选择附件",
             properties: ["openFile", "noResolveAliases"],
           });
@@ -227,7 +269,7 @@ function localWorkspace() {
           main === owner &&
           !owner.webContents.isCrashed() &&
           owner.webContents.getOSProcessId() === renderer;
-        const { canceled, filePaths } = await dialog.showOpenDialog(owner, {
+        const { canceled, filePaths } = await choose(owner, {
           title: "选择项目文件夹",
           properties: ["openDirectory"],
         });
@@ -237,11 +279,7 @@ function localWorkspace() {
         return path;
       },
     },
-    (view) => {
-      const content = main?.webContents;
-      if (content && !content.isDestroyed() && !content.isCrashed() && content.getURL() === page)
-        content.send(updatesChannel, view);
-    },
+    publish,
   );
   if (!sandboxCheck) workspace.start();
   app.once("will-quit", () => workspace.close());
@@ -259,13 +297,23 @@ function start() {
   desktop.protocol.handle("koto-app", (request) =>
     serveAsset(request, (file) => readFile(join(__dirname, "renderer", file))),
   );
-  let workspace: DesktopWorkspace | undefined;
+  ipcMain.handle(systemChannel, async (event, ...args: unknown[]) => {
+    const intent = systemIntent(main?.webContents, event, args);
+    if (intent.kind === "menu") {
+      routes.sync(intent);
+      menu.sync();
+      return {};
+    }
+    if (sandboxCheck || !main?.isFocused() || panels) throw new StatusDenied("拒绝访问");
+    return tools.run(intent);
+  });
   ipcMain.handle(localChannel, async (event, ...args: unknown[]) => {
     const intent = localIntent(main?.webContents, event, args);
     if (sandboxCheck && intent.kind !== "read") throw new StatusDenied("拒绝访问");
     try {
-      workspace ??= localWorkspace();
-      return await workspace.run(intent);
+      const result = await activeWorkspace().run(intent);
+      menu.service(result.machines?.some((m) => m.local && m.connected) ?? false);
+      return result;
     } catch {
       throw Error("无法读取工作台");
     }
@@ -284,8 +332,7 @@ function start() {
     )
       throw new StatusDenied("拒绝访问");
     try {
-      workspace ??= localWorkspace();
-      return await workspace.run(intent, path);
+      return await activeWorkspace().run(intent, path);
     } catch {
       throw Error("无法添加附件");
     }
@@ -300,16 +347,21 @@ function start() {
       throw error;
     }
   });
-  installMenu();
+  menu.init();
   app.on("activate", present);
+  // Keep the Mac application and its connections available after closing the last window.
+  app.on("window-all-closed", () => {});
   app.on("before-quit", (event) => {
-    if (!main) return;
-    const choice = dialog.showMessageBoxSync(main, {
+    const confirm: Electron.MessageBoxSyncOptions = {
       message: "退出 Koto？",
+      detail: "退出后，已启动的本机后台服务会继续运行。",
       buttons: ["取消", "退出"],
       defaultId: 0,
       cancelId: 0,
-    });
+    };
+    const choice = main
+      ? dialog.showMessageBoxSync(main, confirm)
+      : dialog.showMessageBoxSync(confirm);
     if (choice !== 1) event.preventDefault();
   });
   if (sandboxCheck) {
@@ -323,7 +375,15 @@ function start() {
 if (sandboxCheck && process.argv.filter((arg) => arg.startsWith("--koto-test-")).length !== 1) {
   app.exit(1);
 } else if (app.requestSingleInstanceLock()) {
-  app.on("second-instance", present);
+  app.on("open-url", (event, url) => {
+    event.preventDefault();
+    if (!sandboxCheck) routes.open(url);
+  });
+  app.on("second-instance", (_event, argv) => {
+    const link = argv.find((arg) => /^koto:/i.test(arg));
+    if (link && !sandboxCheck) routes.open(link);
+    else present();
+  });
   void app.whenReady().then(start);
 } else {
   if (sandboxCheck) app.exit(1);
