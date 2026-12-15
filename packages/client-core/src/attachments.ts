@@ -17,11 +17,11 @@ import {
   ATTACHMENT_MAX_FILE_BYTES,
   ATTACHMENT_MAX_PER_MESSAGE,
   attachmentSourceSchema,
-  attachmentUploadResponseSchema,
 } from "@koto/protocol";
 import { z } from "zod";
 import { pastedTextsSchema, uploadPastes } from "./pastes.ts";
 import type { LocalConnection } from "./types.ts";
+import { uploadReceipt } from "./upload-receipt.ts";
 
 export const attachmentRefSchema = z
   .strictObject({
@@ -210,26 +210,14 @@ export class AttachmentVault {
       if (bytes.length !== ref.sizeBytes || hash(bytes) !== ref.sha256)
         throw Error("attachment_changed");
       const { filename, mimeType, source } = ref;
-      const { attachment } = attachmentUploadResponseSchema.parse(
+      const receipt = uploadReceipt(
         await connection.uploadAttachment({ filename, mimeType, source, bytes }),
+        ref,
+        ids,
       );
-      deadline = Math.min(deadline, Date.parse(attachment.expiresAt));
-      if (
-        !current() ||
-        attachment.status !== "available" ||
-        attachment.expiredAt ||
-        !/^[A-Za-z0-9_-]{1,128}$/.test(attachment.attachmentId) ||
-        attachment.source !== source ||
-        attachment.mimeType !== mimeType ||
-        (mimeType.startsWith("image/") && attachment.kind !== "image") ||
-        (mimeType.startsWith("text/") && attachment.kind !== "text") ||
-        attachment.filename !== filename ||
-        attachment.sizeBytes !== ref.sizeBytes ||
-        attachment.sha256 !== ref.sha256 ||
-        ids.includes(attachment.attachmentId)
-      )
-        throw Error("invalid_upload_response");
-      ids.push(attachment.attachmentId);
+      deadline = Math.min(deadline, receipt.expiresAt);
+      if (!current()) throw Error("invalid_upload_response");
+      ids.push(receipt.id);
     }
     if (texts.length) ids.push(...(await uploadPastes(connection, texts, current)));
     if (!current() || new Set(ids).size !== ids.length) throw Error("invalid_upload_response");

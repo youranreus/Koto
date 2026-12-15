@@ -218,8 +218,15 @@ export function transcript({
   });
 }
 
+function displayAttachments(files: LocalDraft["attachments"]) {
+  return files?.map(({ id, filename, sizeBytes }) => ({ id, filename, sizeBytes }));
+}
+
+function operationLabel(kind: unknown) {
+  return kind === "permission" ? "权限请求" : kind === "elicitation" ? "补充提问" : "此操作";
+}
 function resolvedNotice(kind: unknown, cancelled: boolean) {
-  const label = kind === "permission" ? "权限请求" : kind === "elicitation" ? "补充提问" : "请求";
+  const label = operationLabel(kind);
   return cancelled ? `${label}已取消。` : `${label}已在另一台设备处理。`;
 }
 function recordedDecision(state: LocalSnapshot, answer: Extract<Intent, { kind: "answer" }>) {
@@ -243,11 +250,20 @@ function recordedDecision(state: LocalSnapshot, answer: Extract<Intent, { kind: 
   }
 }
 
+const expiredAttachment = "附件已失效或过期，请重新添加后再发送。";
 function attachmentError(error: unknown) {
   if (!(error instanceof Error)) return;
   if ("code" in error && (error.code === "ENOSPC" || error.code === "EDQUOT"))
     return "可用空间不足，请清理空间后重试。";
   if ("code" in error && error.code === "ENOENT") return "附件副本已失效，请重新添加后再发送。";
+  const details = "details" in error ? error.details : undefined;
+  if (
+    details &&
+    typeof details === "object" &&
+    "reason" in details &&
+    (details.reason === "attachment_expired" || details.reason === "attachment_not_found")
+  )
+    return expiredAttachment;
   switch (error.message) {
     case "unresolved_failure":
       return "请先重试或删除之前发送失败的消息。";
@@ -265,7 +281,7 @@ function attachmentError(error: unknown) {
     case "missing_attachment":
     case "attachment_changed":
     case "invalid_upload_response":
-      return "附件已失效或过期，请重新添加后再发送。";
+      return expiredAttachment;
     case "wrong_draft":
     case "wrong_failed_target":
       return "当前会话或草稿已更改，请重新确认。";
@@ -407,7 +423,10 @@ export class LocalDesktop {
       manualReturnId: state.manualReturnId,
       returnableId: state.returnableId,
       composerTarget: state.composerTarget,
-      composer: state.composer,
+      composer: state.composer && {
+        ...state.composer,
+        attachments: displayAttachments(state.composer.attachments),
+      },
       requests: state.runtimeRequests.map(card),
       stopTarget:
         state.session?.activeTurnId && state.session.capabilities.cancelTurn
@@ -415,11 +434,7 @@ export class LocalDesktop {
           : undefined,
       failed: state.failed && {
         id: state.failed.clientActionId,
-        attachments: state.failed.attachments?.map(({ id, filename, sizeBytes }) => ({
-          id,
-          filename,
-          sizeBytes,
-        })),
+        attachments: displayAttachments(state.failed.attachments),
         references: state.failed.references,
         created: Boolean(state.failed.sessionId),
         unconfirmed: state.failed.unconfirmed,
@@ -519,11 +534,11 @@ export class LocalDesktop {
       const state = this.client.snapshot();
       return {
         ...this.view(state),
-        error: recordedDecision(state, intent) ?? "请求已处理或已过期，请刷新会话。",
+        error: recordedDecision(state, intent) ?? "此操作已失效，请刷新会话。",
       };
     }
     if (answering && card(answering).kind === "unsupported")
-      return { ...this.view(), error: "当前版本暂不支持这项请求。" };
+      return { ...this.view(), error: "当前版本暂不支持此操作。" };
     this.busy = intent;
     try {
       switch (intent.kind) {
@@ -615,12 +630,6 @@ export class LocalDesktop {
       }
       const view = this.view();
       if (intent.kind === "answer") {
-        const label =
-          answering?.kind === "permission"
-            ? "权限请求"
-            : answering?.kind === "elicitation"
-              ? "补充提问"
-              : "请求";
         if (cause instanceof Error && "code" in cause && cause.code === "already_resolved") {
           const details = "details" in cause ? cause.details : undefined;
           const cancelled =
@@ -636,7 +645,7 @@ export class LocalDesktop {
           };
         }
         if (cause instanceof Error && cause.message === "expired_request")
-          return { ...view, error: `${label}已处理或已过期。` };
+          return { ...view, error: `${operationLabel(answering?.kind)}已处理或已过期。` };
         return { ...view, error: "暂时无法确认处理结果，请核对会话记录。" };
       }
       if (

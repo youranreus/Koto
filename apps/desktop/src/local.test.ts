@@ -540,3 +540,36 @@ test("a delayed answer after the cancellation event still explains the correct r
   expect(answer).not.toHaveBeenCalled();
   desktop.close();
 });
+
+test("a rejected attachment explains expiry or loss without revealing private device details", async () => {
+  const client = new LocalClient({ storage: { load: () => undefined, save: () => {} } });
+  const desktop = new LocalDesktop(client, { pick: async () => undefined }, vi.fn());
+  vi.spyOn(client, "snapshot").mockReturnValue({
+    ...client.snapshot(),
+    composerTarget: { projectId: "p", sessionId: "s" },
+  });
+  const prompt = vi.spyOn(client, "promptSession");
+  for (const [code, reason] of [
+    ["invalid_request", "attachment_expired"],
+    ["not_found", "attachment_not_found"],
+  ]) {
+    prompt.mockRejectedValueOnce(Object.assign(Error("private"), { code, details: { reason } }));
+    const result = await desktop.run({ kind: "prompt", sessionId: "s", prompt: "go" });
+    expect(result.error).toBe("附件已失效或过期，请重新添加后再发送。");
+  }
+  desktop.close();
+});
+
+test("an obsolete approval without history invites a refresh without guessing its type", async () => {
+  const client = new LocalClient({ storage: { load: () => undefined, save: () => {} } });
+  const desktop = new LocalDesktop(client, { pick: async () => undefined }, vi.fn());
+  const result = await desktop.run({
+    kind: "answer",
+    decision: "accept",
+    requestId: "missing",
+    sessionId: "s",
+    turnId: "t",
+  });
+  expect(result.error).toBe("此操作已失效，请刷新会话。");
+  desktop.close();
+});

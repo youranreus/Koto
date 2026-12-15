@@ -3,11 +3,11 @@ import {
   ATTACHMENT_MAX_FILE_BYTES,
   ATTACHMENT_MAX_PER_MESSAGE,
   ATTACHMENT_PASTE_TEXT_THRESHOLD_BYTES,
-  attachmentUploadResponseSchema,
 } from "@koto/protocol";
 import { z } from "zod";
 import type { AttachmentInput } from "./attachments.ts";
 import type { LocalConnection } from "./types.ts";
+import { uploadReceipt } from "./upload-receipt.ts";
 
 export const pastedTextsSchema = z
   .array(
@@ -31,27 +31,21 @@ export async function uploadPastes(
     if (!connection.connected || !connection.uploadText || !isCurrent() || deadline <= Date.now())
       throw Error("invalid_upload_target");
     const filename = `粘贴的文本-${ids.length + 1}.txt`;
-    const { attachment } = attachmentUploadResponseSchema.parse(
+    const receipt = uploadReceipt(
       await connection.uploadText(text, filename),
+      {
+        source: "paste_text",
+        mimeType: "text/plain",
+        filename,
+        sizeBytes: Buffer.byteLength(text),
+        sha256: createHash("sha256").update(text).digest("hex"),
+      },
+      ids,
     );
-    deadline = Math.min(deadline, Date.parse(attachment.expiresAt));
-    if (
-      !connection.connected ||
-      !isCurrent() ||
-      attachment.status !== "available" ||
-      attachment.expiredAt ||
-      deadline <= Date.now() ||
-      !/^[A-Za-z0-9_-]{1,128}$/.test(attachment.attachmentId) ||
-      attachment.source !== "paste_text" ||
-      attachment.kind !== "text" ||
-      attachment.mimeType !== "text/plain" ||
-      attachment.filename !== filename ||
-      attachment.sizeBytes !== Buffer.byteLength(text) ||
-      ids.includes(attachment.attachmentId) ||
-      attachment.sha256 !== createHash("sha256").update(text).digest("hex")
-    )
+    deadline = Math.min(deadline, receipt.expiresAt);
+    if (!connection.connected || !isCurrent() || deadline <= Date.now())
       throw Error("invalid_upload_response");
-    ids.push(attachment.attachmentId);
+    ids.push(receipt.id);
   }
   return ids;
 }

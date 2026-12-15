@@ -100,7 +100,9 @@ it("validates the whole message before uploading and rechecks the selected sessi
     { attachmentId: "../bad" },
   ]) {
     uploadAttachment.mockResolvedValueOnce({ attachment: { ...attachment, ...change } });
-    await expect(vault.upload(target, [ref], () => true)).rejects.toThrow();
+    await expect(vault.upload(target, [ref], () => true)).rejects.toThrow(
+      "invalid_upload_response",
+    );
   }
   await expect(vault.upload(target, refs.slice(0, 2), () => true)).rejects.toThrow();
   await expect(vault.upload(target, [ref], () => true)).resolves.toEqual(["remote"]);

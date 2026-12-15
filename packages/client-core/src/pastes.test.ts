@@ -30,9 +30,12 @@ it("validates the whole set before uploading and never returns partial or stale 
     { sizeBytes: 1 },
     { sha256: "other" },
     { filename: "other" },
+    { expiresAt: "invalid" },
   ]) {
     uploadText.mockResolvedValueOnce({ attachment: { ...meta, ...mismatch } });
-    await expect(uploadPastes(connection, [text], () => true)).rejects.toThrow();
+    await expect(uploadPastes(connection, [text], () => true)).rejects.toThrow(
+      "invalid_upload_response",
+    );
   }
   uploadText.mockResolvedValueOnce({ attachment: meta }).mockRejectedValueOnce(Error("offline"));
   await expect(uploadPastes(connection, [text, text], () => true)).rejects.toThrow();

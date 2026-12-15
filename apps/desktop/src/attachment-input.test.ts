@@ -87,9 +87,11 @@ test("offline native selection and removal survive restart without showing sourc
   expect(view.connected).toBe(false);
   const ref = view.composer?.attachments?.[0];
   if (!ref) throw Error("missing attachment");
-  expect(ref).toMatchObject({ filename: "a.txt", sizeBytes: 3 });
+  expect(ref).toEqual({ id: expect.any(String), filename: "a.txt", sizeBytes: 3 });
   expect(JSON.stringify(view)).not.toContain(path);
-  expect(new LocalClient({ storage }).snapshot().composer).toEqual(view.composer);
+  const restored = new LocalClient({ storage }).snapshot().composer;
+  expect(restored).toMatchObject({ prompt: "keep", attachments: [ref] });
+  expect(restored?.attachments?.[0]?.sha256).toHaveLength(64);
   attachment.mockRejectedValueOnce(Object.assign(Error(path), { code: "ENOSPC" }));
   const full = await desktop.run({ kind: "pasteAttachment", projectId: "p" });
   expect(full.error).toContain("空间");
@@ -142,9 +144,9 @@ test("edits preserve trusted options, and reply only sends the selected attachme
   const sessionId = "s";
   const state = client.snapshot();
   const first = view.composer?.attachments?.[0];
-  if (!view.composer || !first) throw Error("missing attachment");
+  if (!state.composer || !first) throw Error("missing attachment");
   const composer = {
-    ...view.composer,
+    ...state.composer,
     sessionId,
     references: [{ seq: 1, sessionId, text: "trusted" }],
   };

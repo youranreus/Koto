@@ -29,7 +29,13 @@ function authorize(event: Event) {
   )
     return;
   const target = composerTarget(event);
-  if (target) gesture = { event, target };
+  if (!target) return;
+  gesture = { event, target };
+  // Native dispatch can run microtasks between capture and the editor handler.
+  // Release unconsumed clipboard events once dispatch has finished.
+  setTimeout(() => {
+    if (gesture?.event === event) gesture = undefined;
+  }, 0);
 }
 window.addEventListener("click", authorize, true);
 window.addEventListener("paste", authorize, true);

@@ -43,6 +43,8 @@ export interface Followup {
   attachmentIds?: string[];
   referenceSeqs?: number[];
 }
+type DisplayAttachments = readonly { id: string; filename: string; sizeBytes: number }[];
+
 export interface LocalView {
   targetKey?: string | undefined;
   turnActive?: boolean;
@@ -74,11 +76,13 @@ export interface LocalView {
   manualReturnId?: string | undefined;
   returnableId?: string | undefined;
   composerTarget?: { projectId: string; sessionId?: string | undefined } | undefined;
-  composer?: LocalDraft | undefined;
+  composer?:
+    | (Omit<LocalDraft, "attachments"> & { attachments?: DisplayAttachments | undefined })
+    | undefined;
   failed?:
     | {
         id?: string;
-        attachments?: readonly { id: string; filename: string; sizeBytes: number }[] | undefined;
+        attachments?: DisplayAttachments | undefined;
         references?: readonly { sessionId: string; seq: number; text: string }[] | undefined;
         prompt: string;
         harnessId?: string;
