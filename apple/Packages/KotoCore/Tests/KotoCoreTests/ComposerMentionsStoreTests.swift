@@ -465,11 +465,11 @@ struct ComposerMentionsStoreTests {
         let session = TestFixtures.makeSession(machineId: "machine-local")
         let id = session.sessionId
         store.sessionsById[id] = session
-        let old = Task { try? await store.searchWorkspace(query: "old", byName: true, sessionID: id) }
+        let old = Task { try? await store.searchWorkspace(query: "old", mode: .name, sessionID: id) }
         let pending = await waitUntilMain { recorded.hasPendingFileResponse }
         try #require(pending)
         old.cancel()
-        let current = try await store.searchWorkspace(query: "new", byName: true, sessionID: id)
+        let current = try await store.searchWorkspace(query: "new", mode: .name, sessionID: id)
         #expect(current.groups.first?.path == "new")
         let cancelled = await waitUntilMain { recorded.localCount(method: "project.search.cancel") == 1 }
         #expect(cancelled)

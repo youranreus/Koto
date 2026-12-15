@@ -13,7 +13,7 @@ struct ProjectSearchTests {
             matches: [
                 .init(path: "a b.swift", line: 7, text: "old value"),
                 .init(path: "other.swift", line: 1, text: "other"),
-                .init(path: "a b.swift", line: 9, text: "another value")
+                .init(path: "a b.swift", line: 9, lineByteOffset: 135000, text: "another value", partial: true)
             ], truncated: false, cancelled: false
         )
         let groups = KotoProjectSearchGroup.groups(response)
@@ -21,6 +21,8 @@ struct ProjectSearchTests {
         let hit = try #require(groups.first?.hits.first)
         #expect(groups.first?.hits.count == 2)
         #expect(hit.location.lines == 7...7)
+        #expect(hit.previewOffset == nil)
+        #expect(groups.first?.hits.last?.previewOffset == 135000)
         #expect(!store.quoteSearchHit(hit, sessionID: "b"))
         #expect(store.quoteSearchHit(hit, sessionID: "a"))
         #expect(store.composerDraft(for: "a").contains("old value"))

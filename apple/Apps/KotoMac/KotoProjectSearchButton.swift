@@ -26,12 +26,13 @@ struct KotoProjectSearchButton: View {
 private struct WorkspaceSearchView: View {
     private struct Input: Equatable {
         var query = ""
-        var byName = true
+        var mode: KotoProjectSearchMode = .name
     }
 
     let store: KotoStore
     let sessionID: String
     @Binding var presented: Bool
+    @FocusState private var focused: Bool
     @State private var input = Input()
     @State private var groups: [KotoProjectSearchGroup] = []
     @State private var message = ""
@@ -39,17 +40,23 @@ private struct WorkspaceSearchView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
-            KotoSegmentedControl(selection: $input.byName, options: [
-                .init(value: true, label: "文件名"), .init(value: false, label: "文件内容")
+            KotoSegmentedControl(selection: $input.mode, options: [
+                .init(value: .name, label: "文件名"), .init(value: .text, label: "文件内容")
             ])
-            KotoTextField(input.byName ? "搜索文件名或路径" : "搜索文件内容，区分大小写", text: $input.query)
+            TextField(input.mode == .name ? "搜索文件名或路径" : "搜索文件内容，区分大小写", text: $input.query)
+                .focused($focused)
+                .kotoInputFieldStyle(isFocused: focused)
+                .task {
+                    await Task.yield()
+                    focused = true
+                }
             if !message.isEmpty {
                 Text(message).foregroundStyle(KotoDesignTokens.Colors.textSecondary)
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.xs) {
                     ForEach(groups) { group in
-                        if !input.byName {
+                        if input.mode == .text {
                             Text(verbatim: group.path)
                                 .fontWeight(.semibold)
                                 .lineLimit(1).truncationMode(.middle).help(group.path)
@@ -71,7 +78,7 @@ private struct WorkspaceSearchView: View {
         HStack {
             Button {
                 presented = false
-                Task { await store.openSessionFile(hit.location, sessionID: sessionID) }
+                Task { await store.openSessionFile(hit.location, sessionID: sessionID, lineByteOffset: hit.previewOffset) }
             } label: {
                 HStack {
                     if let line = hit.location.lines?.lowerBound {
@@ -101,7 +108,7 @@ private struct WorkspaceSearchView: View {
         message = "正在搜索…"
         do {
             try await Task.sleep(for: .milliseconds(200))
-            let result = try await store.searchWorkspace(query: request.query, byName: request.byName, sessionID: sessionID)
+            let result = try await store.searchWorkspace(query: request.query, mode: request.mode, sessionID: sessionID)
             guard !Task.isCancelled, request == input else { return }
             groups = result.groups
             message = result.truncated ? "仅显示部分结果" : (groups.isEmpty ? "没有找到匹配项" : "")
