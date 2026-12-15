@@ -14,6 +14,7 @@ export const editors = {
 } as const;
 export type Editor = keyof typeof editors;
 export type SettingsRequest = { targetKey: string } & (
+  | { kind: "update"; action: "check" | "local" }
   | { kind: "service"; action: import("./service-settings.ts").ServiceAction }
   | { kind: "editor"; editor: Editor }
   | { kind: "assistant" }
@@ -25,6 +26,7 @@ export type AssistantPreferences = Awaited<
   ReturnType<typeof import("./settings-main.ts").assistantSettings>
 >;
 export type SettingsResult =
+  | { update: { ok: boolean; message: string } }
   | { editor: Editor }
   | { service: import("./service-settings.ts").ServiceReport }
   | { assistant: AssistantPreferences }
@@ -112,6 +114,9 @@ export function parseSettings(args: unknown[]): SettingsRequest {
         if (count === 3 && typeof v.editor === "string" && Object.hasOwn(editors, v.editor))
           return v;
         break;
+      case "update":
+        if (count === 3 && (v.action === "check" || v.action === "local")) return v;
+        break;
       case "service":
         if (
           count === 3 &&
@@ -143,6 +148,7 @@ export function settingsGesture(input: SettingsRequest) {
     (input.kind === "service" && input.action === "inspect")
   )
     return;
+  if (input.kind === "update") return JSON.stringify([input.targetKey, input.kind, input.action]);
   const action =
     input.kind === "service"
       ? input.action

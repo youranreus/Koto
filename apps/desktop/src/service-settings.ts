@@ -195,9 +195,30 @@ const failed = {
   ok: false,
   message: "未能确认本机后台服务已停止，请检查登录项和后台进程，确认退出后再试。",
 };
+export async function prepareForUpdate(
+  host: Host,
+  changed: boolean,
+  embedded: boolean,
+  signal?: AbortSignal,
+): Promise<ServiceReport> {
+  const ready = { ok: true, message: "" };
+  if (!changed) return ready;
+  const status = host.status();
+  if (status === "notRegistered") {
+    try {
+      checkStopped(host.home);
+      return ready;
+    } catch {
+      return failed;
+    }
+  }
+  if (status !== "enabled" || !embedded) return deferred;
+  return stop(host, "update", signal);
+}
+
 async function stop(
   host: Host,
-  action: "disable" | "reset",
+  action: "disable" | "reset" | "update",
   signal?: AbortSignal,
 ): Promise<ServiceReport> {
   try {
@@ -223,7 +244,8 @@ async function stop(
           return failed;
         const state = await preflightLocalStop(connection);
         if (!state || state.draining) return deferred;
-        if (!current() || !host.confirm(action) || !current()) return cancelled;
+        if (!current() || (action !== "update" && !host.confirm(action)) || !current())
+          return cancelled;
         const choice = machineDrainBusy(state) ? host.busy() : "defer";
         if (choice === "force" && !host.confirm("force")) return cancelled;
         if (choice === "defer" && machineDrainBusy(state))
@@ -266,7 +288,7 @@ async function stop(
     }
     if (!current()) return cancelled;
     checkStopped(host.home);
-    if (!target && (!host.confirm(action) || !current())) return cancelled;
+    if (!target && (action === "update" || !host.confirm(action) || !current())) return cancelled;
     if ((await host.installation()) !== "verified" || !current() || host.status() !== status)
       return failed;
     checkStopped(host.home);
@@ -435,80 +457,80 @@ export async function serviceAction(
   const controller = new AbortController();
   active = controller;
   try {
-    const { app, dialog }: typeof import("electron") = createRequire(process.execPath)("electron");
-    const prompt = (message: string, detail: string, buttons: string[]) =>
-      dialog.showMessageBoxSync(parent, {
-        type: "warning",
-        defaultId: 0,
-        cancelId: 0,
-        buttons,
-        message,
-        detail,
-      });
-    return await manageSettings(
-      action,
-      {
-        home: userInfo().homedir,
-        payload,
-        current: () => !parent.isDestroyed() && current(),
-        status: serviceStatus,
-        installation() {
-          if (
-            !app.isPackaged ||
-            process.execPath !== join(contents, "MacOS/KotoMac") ||
-            process.resourcesPath !== join(contents, "Resources")
-          )
-            return "wrong-install";
-          if (
-            realpathSync(process.execPath) !== process.execPath ||
-            realpathSync(process.resourcesPath) !== process.resourcesPath
-          )
-            return "wrong-install";
-          return new Promise<Installation>((resolve) => {
-            execFile(
-              "/usr/bin/codesign",
-              [
-                "--verify",
-                "--deep",
-                "--strict",
-                `-R=${signature.requirement}`,
-                "/Applications/KotoMac.app",
-              ],
-              { timeout: 30000 },
-              (error) => resolve(error ? "invalid-signature" : "verified"),
-            );
-          });
-        },
-        prepareReset,
-        owned,
-        free: freeLoginDomain,
-        unregister: unregisterEmbedded,
-        exited(pid) {
-          try {
-            process.kill(pid, 0);
-            return false;
-          } catch (error) {
-            return (error as NodeJS.ErrnoException).code === "ESRCH";
-          }
-        },
-        connect: connectLoopback,
-        confirm(intent) {
-          if (intent === "inspect" || intent === "cancelDrain") return false;
-          const [label, detail] = confirmations[intent];
-          return prompt(`${label}？`, detail, ["取消", label]) === 1;
-        },
-        busy() {
-          const result = prompt(
-            "仍有任务、审批或终端在使用",
-            "等待期间将暂停接收新任务，最多等待 60 秒。",
-            ["稍后再试", "等待结束", "强制停止…"],
-          );
-          return result === 1 ? "wait" : result === 2 ? "force" : "defer";
-        },
-      },
-      controller.signal,
-    );
+    return await manageSettings(action, {...serviceHost(parent, current), prepareReset}, controller.signal);
   } finally {
     active = undefined;
   }
+}
+
+export function serviceHost(parent: BrowserWindow, current: () => boolean): Host {
+  const { app, dialog }: typeof import("electron") = createRequire(process.execPath)("electron");
+  const prompt = (message: string, detail: string, buttons: string[]) =>
+    dialog.showMessageBoxSync(parent, {
+      type: "warning",
+      defaultId: 0,
+      cancelId: 0,
+      buttons,
+      message,
+      detail,
+    });
+  return {
+    home: userInfo().homedir,
+    payload,
+    current: () => !parent.isDestroyed() && current(),
+    status: serviceStatus,
+    installation() {
+      if (
+        !app.isPackaged ||
+        process.execPath !== join(contents, "MacOS/KotoMac") ||
+        process.resourcesPath !== join(contents, "Resources")
+      )
+        return "wrong-install";
+      if (
+        realpathSync(process.execPath) !== process.execPath ||
+        realpathSync(process.resourcesPath) !== process.resourcesPath
+      )
+        return "wrong-install";
+      return new Promise<Installation>((resolve) => {
+        execFile(
+          "/usr/bin/codesign",
+          [
+            "--verify",
+            "--deep",
+            "--strict",
+            `-R=${signature.requirement}`,
+            "/Applications/KotoMac.app",
+          ],
+          { timeout: 30000 },
+          (error) => resolve(error ? "invalid-signature" : "verified"),
+        );
+      });
+    },
+    prepareReset() { throw Error(); },
+    owned,
+    free: freeLoginDomain,
+    unregister: unregisterEmbedded,
+    exited(pid) {
+      try {
+        process.kill(pid, 0);
+        return false;
+      } catch (error) {
+        return (error as NodeJS.ErrnoException).code === "ESRCH";
+      }
+    },
+    connect: connectLoopback,
+    confirm(intent) {
+      if (intent === "inspect" || intent === "cancelDrain") return false;
+      const [label, detail] = confirmations[intent];
+      return prompt(`${label}？`, detail, ["取消", label]) === 1;
+    },
+    busy() {
+      const result = prompt(
+        "仍有任务、审批或终端在使用",
+        "等待期间将暂停接收新任务，最多等待 60 秒。",
+        ["稍后再试", "等待结束", "强制停止…"],
+      );
+      return result === 1 ? "wait" : result === 2 ? "force" : "defer";
+    },
+  };
 }

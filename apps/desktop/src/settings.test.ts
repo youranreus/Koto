@@ -66,3 +66,18 @@ test("unsupported and conflicting key targets never reach a legacy Hub", async (
     }
   }
 });
+
+test("the update control only accepts a local choice or a check with no supplied URL or path", () => {
+  for (const action of ["check", "local"]) {
+    const input = { kind: "update", targetKey: "device", action };
+    expect(parseSettings([input])).toEqual(input);
+    for (const field of [
+      { path: "file" },
+      { url: "https://example.org" },
+      { action: "install" },
+      { action: "force" },
+      { action: "rollback" },
+    ])
+      expect(() => parseSettings([{ ...input, ...field }])).toThrow();
+  }
+});

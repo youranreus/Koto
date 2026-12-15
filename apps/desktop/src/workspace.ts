@@ -729,9 +729,33 @@ export class DesktopWorkspace {
       current: () => boolean,
       prepareReset: () => void,
     ) => Promise<ServiceReport>,
+    update?: (
+      action: "check" | "local",
+      current: () => boolean,
+      embedded: boolean,
+    ) => Promise<ServiceReport>,
   ): Promise<SettingsResult> {
     const valid = () => !this.closed && input.targetKey === this.key && current();
     if (!valid()) throw new StatusDenied();
+    if (input.kind === "update") {
+      if (!update || this.stopping || this.connecting) throw new StatusDenied();
+      this.stopping = true;
+      clearTimeout(this.localTimer);
+      this.localTimer = undefined;
+      const mode = this.mode;
+      try {
+        return {
+          update: await update(
+            input.action,
+            () => valid() && this.mode === mode,
+            mode === "embedded",
+          ),
+        };
+      } finally {
+        this.stopping = false;
+        if (!this.closed) this.retry();
+      }
+    }
     if (input.kind === "editor") {
       this.profile.save({ ...this.profile.current, editor: input.editor });
       this.publish(this.view());

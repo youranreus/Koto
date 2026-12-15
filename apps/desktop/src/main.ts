@@ -54,6 +54,7 @@ import {
   terminalData,
 } from "./terminal-access.ts";
 import { TerminalOutput } from "./terminal-output.ts";
+import { manualUpdate, showUpdateReceipt } from "./update-main.ts";
 import { DesktopWorkspace } from "./workspace.ts";
 
 const sandboxCheck = process.argv.includes(sandboxFlag);
@@ -110,6 +111,8 @@ function publish(view: View) {
   menu.service(view.machines?.some((m) => m.local && m.connected) ?? false);
 }
 
+let updating: AbortController | undefined;
+let restarting = false;
 let panels = 0;
 function panelState() {
   const open = panels > 0;
@@ -422,8 +425,40 @@ function start() {
       trusted(owner.webContents, event);
     try {
       const input = parseSettings(args);
-      return await activeWorkspace().settings(input, current, (action, active, prepareReset) =>
-        serviceAction(action, owner, active, prepareReset),
+      if (updating && input.kind === "service" && input.action !== "inspect") throw Error();
+      return await activeWorkspace().settings(
+        input,
+        current,
+        (action, active, prepareReset) => serviceAction(action, owner, active, prepareReset),
+        async (action, valid, embedded) => {
+          if (updating) throw Error();
+          const controller = new AbortController();
+          updating = controller;
+          try {
+            const result = await manualUpdate(
+              action,
+              owner,
+              () => valid() && !controller.signal.aborted,
+              embedded,
+              controller.signal,
+              async () => {
+                const { canceled, filePaths } = await choose(owner, {
+                  title: "选择 Koto 更新包",
+                  properties: ["openFile", "noResolveAliases"],
+                  filters: [{ name: "Koto", extensions: ["app"] }],
+                });
+                return !canceled && filePaths.length === 1 ? filePaths[0] : undefined;
+              },
+            );
+            if (result.installed) {
+              restarting = true;
+              app.quit();
+            }
+            return result;
+          } finally {
+            updating = undefined;
+          }
+        },
       );
     } catch {
       // Never expose a Hub validation message, service details or a submitted key.
@@ -476,6 +511,22 @@ function start() {
   // Keep the Mac application and its connections available after closing the last window.
   app.on("window-all-closed", () => {});
   app.on("before-quit", (event) => {
+    if (restarting) return;
+    if (updating) {
+      event.preventDefault();
+      if (
+        !updating.signal.aborted &&
+        dialog.showMessageBoxSync({
+          message: "要取消更新吗？",
+          detail: "取消后请等待 Koto 完成检查，再退出应用。",
+          buttons: ["继续更新", "取消更新"],
+          defaultId: 0,
+          cancelId: 0,
+        }) === 1
+      )
+        updating.abort();
+      return;
+    }
     const confirm: Electron.MessageBoxSyncOptions = {
       message: "退出 Koto？",
       detail: "退出后，已启动的本机后台服务会继续运行。",
@@ -491,6 +542,7 @@ function start() {
   if (sandboxCheck) {
     setTimeout(() => app.exit(1), 20_000);
   } else {
+    showUpdateReceipt(directory);
     runRegistrationProbe();
   }
   present();

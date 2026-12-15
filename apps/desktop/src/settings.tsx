@@ -205,6 +205,44 @@ function AssistantForm({
     </fieldset>
   );
 }
+function UpdateSettings({ bridge, view }: SettingsProps) {
+  const [pending, setPending] = useState(false);
+  const [notice, setNotice] = useState("");
+  return (
+    <section>
+      <div className={styles.row}>
+        <h3>软件更新</h3>
+        {(["check", "local"] as const).map((action) => {
+          const request = { kind: "update" as const, action, targetKey: view.targetKey ?? "" };
+          return (
+            <Button
+              key={action}
+              disabled={pending}
+              data-settings-action={settingsGesture(request)}
+              onClick={async () => {
+                setPending(true);
+                setNotice("正在检查更新…");
+                try {
+                  const result = await bridge.settings?.(request);
+                  if (!result || !("update" in result)) throw Error();
+                  setNotice(result.update.message);
+                } catch {
+                  setNotice("无法检查更新，请稍后再试。");
+                } finally {
+                  setPending(false);
+                }
+              }}
+            >
+              {action === "check" ? "检查更新" : "选择更新包…"}
+            </Button>
+          );
+        })}
+      </div>
+      <p role="status">{notice || "验证更新包后，会请你确认安装和重新启动。"}</p>
+    </section>
+  );
+}
+
 function AssistantSettings({ bridge, view }: SettingsProps) {
   const [data, setData] = useState<AssistantPreferences | null>();
   const targetKey = view.targetKey ?? "";
@@ -375,6 +413,7 @@ export function Settings({
                     <EditorPreference {...props} />
                     <BrowserPreference bridge={props.bridge} />
                   </section>
+                  <UpdateSettings key={view.targetKey} {...props} />
                   <ModeChoice staged key={view.targetKey} view={view} busy={busy} onIntent={run} />
                   {!view.remote && (
                     <>

@@ -130,6 +130,11 @@ it("blocks sensitive settings writes without a trusted click on the correspondin
   vi.resetModules();
   await import("./preload.ts");
   const bridge: DesktopBridge = electron.contextBridge.exposeInMainWorld.mock.calls[0]?.[1];
+  for (const action of ["check", "local"] as const) {
+    await expect(bridge.settings?.({ kind: "update", targetKey: "mac", action })).rejects.toThrow(
+      "拒绝访问",
+    );
+  }
   await expect(
     bridge.settings?.({ kind: "service", targetKey: "mac", action: "reset" }),
   ).rejects.toThrow("拒绝访问");
