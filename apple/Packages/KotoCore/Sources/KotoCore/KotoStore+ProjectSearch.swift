@@ -69,8 +69,6 @@ extension KotoStore {
         if let lines = hit.location.lines, let text = hit.text {
             return appendFileQuote(path: path, lines: lines, snippet: hit.partial ? "…" + text + "…" : text, sessionID: sessionID)
         }
-        let quote = "@" + path
-        setComposerDraft(ComposerQuoteFormatting.appending(quote, to: composerDraft(for: sessionID)), for: sessionID)
-        return true
+        return appendWorkspaceReference(path: path, sessionID: sessionID)
     }
 }

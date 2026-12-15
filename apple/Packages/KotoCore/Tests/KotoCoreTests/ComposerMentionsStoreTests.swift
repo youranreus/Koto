@@ -149,9 +149,10 @@ struct ComposerMentionsStoreTests {
             content = recorded.getFileText(sessionID: sessionID)
         }
         let line = params.startLine ?? 1
+        let lastLine = line + content.filter { $0 == "\n" }.count
         let result = KotoProjectFileReadResult(
             projectId: params.projectId, machineId: machineID, path: params.path,
-            startLine: line, endLine: line, totalLines: line,
+            startLine: line, endLine: lastLine, totalLines: lastLine,
             revision: content == "replaced" ? "v2" : "v1", content: content,
             truncated: false, byteLength: content.utf8.count
         )
@@ -226,7 +227,18 @@ struct ComposerMentionsStoreTests {
                         )))
                         return
                     }
-                    if req.method == "session.snapshot", case .string(let sessionID) = req.params?["sessionId"],
+                    if req.method == "session.prompt",
+                       case .string(let id) = req.params?["sessionId"],
+                       case .string(let prompt) = req.params?["prompt"] {
+                        let turn = KotoSessionTurn(
+                            turnId: "t1", sessionId: id, status: .running, prompt: prompt, runtimeMode: .approvalRequired,
+                            interactionMode: .default, clientActionId: req.clientActionId, createdAt: "2026-12-15T00:00:00Z"
+                        )
+                        let result = KotoSessionPromptResult(
+                            sessionId: id, turn: turn, queued: false, epochId: "local-epoch-1", sessionSeq: 1
+                        )
+                        conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try? KotoJSONCodec.encodeToValue(result))))
+                    } else if req.method == "session.snapshot", case .string(let sessionID) = req.params?["sessionId"],
                        let session = recorded.session(sessionID) {
                         let snapshot = KotoSessionSnapshot(
                             epochId: "local-epoch-1", sessionSeq: 0, session: session,
@@ -590,6 +602,82 @@ struct ComposerMentionsStoreTests {
         #expect(store.quoteSessionFileSelection(sessionID: id))
         #expect(store.composerDraft(for: id).contains("read.log#L402"))
         #expect(store.composerDraft(for: id).contains("current"))
+    }
+
+    @Test func selectedLinesCopyTheDisplayedVersionAndLineAddress() async throws {
+        let recorded = RecordedRPCs()
+        let (store, cleanup) = try await makeDualStore(recorded: recorded)
+        defer { Task { await cleanup() } }
+        let session = TestFixtures.makeSession(machineId: "machine-local")
+        let id = session.sessionId
+        store.sessionsById[id] = session
+        recorded.setFileText("skip\n  original\nsecond\nskip", sessionID: id)
+        let location = try #require(KotoSessionFileLocation(path: "Sources/a b.swift", lines: 20...20))
+        await store.openSessionFile(location, sessionID: id)
+        store.selectSessionFileLine(22, extending: false, sessionID: id)
+        store.selectSessionFileLine(21, extending: true, sessionID: id)
+        recorded.setFileText("replaced", sessionID: id)
+        let selection = try #require(store.sessionFilePanes[id]?.selectedTab?.codeSelection)
+        #expect(selection.snippet == "  original\nsecond")
+        #expect(selection.pathWithLines == "Sources/a b.swift#L21-L22")
+        #expect(store.quoteSessionFileSelection(sessionID: id))
+        #expect(store.composerDraft(for: id).contains("a%20b.swift#L21-L22"))
+        #expect(store.composerDraft(for: id).contains("\n  original\nsecond\n"))
+    }
+
+    @Test func workspaceAndMixedSelectionsSendOnlyTheConfirmedDraft() async throws {
+        let recorded = RecordedRPCs()
+        let (store, cleanup) = try await makeDualStore(recorded: recorded)
+        defer { Task { await cleanup() } }
+        let session = TestFixtures.makeSession(machineId: "machine-local")
+        let id = session.sessionId
+        store.sessionsById[id] = session
+        store.setComposerDraft("另一会话", for: "other")
+        store.appendWorkspaceReference(path: "src/docs", sessionID: id)
+        store.appendWorkspaceReference(path: "docs/logo.png", sessionID: id)
+        #expect(store.composerDraft(for: id) == "[docs](src/docs)\n\n[logo.png](docs/logo.png)\n")
+        for (path, snippet) in [("one.swift", "a()"), ("two.swift", "b()")] {
+            recorded.setFileText(snippet, sessionID: id)
+            let location = try #require(KotoSessionFileLocation(path: path))
+            await store.openSessionFile(location, sessionID: id)
+            store.selectSessionFileLine(1, extending: false, sessionID: id)
+            #expect(store.quoteSessionFileSelection(sessionID: id))
+            store.setComposerDraft(store.composerDraft(for: id) + "检查 " + path, for: id)
+        }
+        let diff = DiffLineSelectionQuote(path: "last.md", startLine: 3, endLine: 3, side: .deletions, snippet: "```")
+        store.appendDiffSelection(diff, sessionID: id)
+        recorded.setFileText("changed", sessionID: id)
+        #expect(recorded.localCount(method: "session.prompt") == 0)
+        let draft = store.composerDraft(for: id)
+        let response = try await store.sendPrompt(sessionId: id, prompt: draft)
+        #expect(recorded.localCount(method: "session.prompt") == 1)
+        #expect(response.turn.prompt == """
+        [docs](src/docs)
+
+        [logo.png](docs/logo.png)
+
+        > [one.swift#L1](<./one.swift#L1>)
+
+        ```
+        a()
+        ```
+        检查 one.swift
+
+        > [two.swift#L1](<./two.swift#L1>)
+
+        ```
+        b()
+        ```
+        检查 two.swift
+
+        > `last.md:L3` (old)
+        ````
+        ```
+        ````
+
+        """)
+        #expect(store.composerDraft(for: id).isEmpty)
+        #expect(store.composerDraft(for: "other") == "另一会话")
     }
 
     @Test func fileBrowserReusesOnePreviewAndRetainsPinnedFiles() async throws {

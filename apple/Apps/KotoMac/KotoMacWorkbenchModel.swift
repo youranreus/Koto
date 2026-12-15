@@ -2846,8 +2846,10 @@ final class KotoMacWorkbenchModel {
     }
 
     func injectLineSelectionIntoComposer(_ explicitQuote: DiffLineSelectionQuote? = nil) {
-        guard let quote = explicitQuote ?? activeLineSelection else { return }
-        currentDraftText = quote.injectIntoDraft(currentDraftText)
+        guard let quote = explicitQuote ?? activeLineSelection,
+              let patch = activeDiffPatch, patch.sessionId == selectedSession?.sessionId,
+              quote.diffHash == patch.diffHash,
+              store.appendDiffSelection(quote, sessionID: patch.sessionId) else { return }
         activeLineSelection = nil
     }
 

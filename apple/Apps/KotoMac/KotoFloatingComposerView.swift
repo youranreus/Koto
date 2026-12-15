@@ -1919,9 +1919,11 @@ private struct KotoComposerTextView: NSViewRepresentable {
                 )
                 coordinator.lastAvailableSkillNames = availableSkillNames
                 coordinator.lastThumbnailRevision = thumbnailRevision
+                // Workbench quotes append outside NSTextView. Continue typing after the new block.
+                let length = text.utf16.count
                 coordinator.projectPlainText(
                     text,
-                    preferredPlainCaretOffset: min(currentPlainCaret, (text as NSString).length),
+                    preferredPlainCaretOffset: text.hasPrefix(currentPlain) ? length : min(currentPlainCaret, length),
                     deferSkillAtCaret: false
                 )
                 let nextHasInput = !text.isEmpty

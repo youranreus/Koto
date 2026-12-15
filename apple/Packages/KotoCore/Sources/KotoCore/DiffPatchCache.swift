@@ -110,6 +110,13 @@ enum ComposerQuoteFormatting {
         return lines.lowerBound == lines.upperBound ? first : "\(first)-L\(lines.upperBound)"
     }
 
+    static func codeBlock(_ snippet: String) -> String {
+        var fence = "```"
+        let longestRun = snippet.split(whereSeparator: { $0 != "`" }).map(\.count).max() ?? 0
+        if longestRun >= fence.count { fence = String(repeating: "`", count: longestRun + 1) }
+        return "\(fence)\n\(snippet)\n\(fence)\n"
+    }
+
     static func appending(_ quote: String, to draft: String) -> String {
         if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return quote }
         let separation = draft.hasSuffix("\n\n") ? "" : (draft.hasSuffix("\n") ? "\n" : "\n\n")
@@ -154,11 +161,7 @@ public struct DiffLineSelectionQuote: Codable, Sendable, Equatable {
     public func formattedComposerQuote() -> String {
         let sideSuffix = side == .deletions ? " (old)" : ""
         let header = "> `\(path):\(lineRangeLabel)`\(sideSuffix)"
-        let trimmedSnippet = snippet.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmedSnippet.isEmpty {
-            return "\(header)\n"
-        }
-        return "\(header)\n```\n\(snippet)\n```\n"
+        return header + "\n" + ComposerQuoteFormatting.codeBlock(snippet)
     }
 
     public func injectIntoDraft(_ existingDraft: String) -> String {

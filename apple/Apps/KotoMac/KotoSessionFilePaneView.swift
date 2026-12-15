@@ -39,6 +39,7 @@ struct KotoSessionFilePaneView: View {
                 Spacer()
                 if pane.pendingLocation == nil, pane.failure == nil, let tab = pane.selectedTab {
                     Button("引用选区") { store.quoteSessionFileSelection(sessionID: sessionID) }
+                        .buttonStyle(KotoCapsuleButtonStyle(variant: .outline, size: .compact))
                         .disabled(!tab.canQuoteSelection)
                         .kotoPointerCursor()
                 }
@@ -97,6 +98,14 @@ struct KotoSessionFilePaneView: View {
     @ViewBuilder private var fileActions: some View {
         if let session = store.sessionsById[sessionID] {
             if let path = pane.selectedPath, pane.failure == nil, pane.pendingLocation == nil {
+                if let selection = pane.selectedTab?.codeSelection {
+                    KotoMenuPopoverRow("复制选中代码", leadingIcon: .copy) { copy(selection.snippet) }
+                    KotoMenuPopoverRow("复制带行号的路径", leadingIcon: .link) { copy(selection.pathWithLines) }
+                }
+                KotoMenuPopoverRow("引用文件", leadingIcon: .messageSquarePlus) {
+                    showingActions = false
+                    store.appendWorkspaceReference(path: path, sessionID: sessionID)
+                }
                 KotoMenuPopoverRow("复制文件名", leadingIcon: .copy) { copy((path as NSString).lastPathComponent) }
                 KotoMenuPopoverRow("复制路径", leadingIcon: .copy) { copy(path) }
                 KotoMenuPopoverRow("查看变更", leadingIcon: .layers) {
@@ -265,6 +274,14 @@ private struct SessionDirectoryRows: View {
                     .buttonStyle(.plain)
                     .kotoPointerCursor()
                     .help(child)
+                    .contextMenu {
+                        Button {
+                            store.appendWorkspaceReference(path: child, sessionID: sessionID)
+                        } label: {
+                            KotoIconLabel(entry.directory ? "引用目录" : "引用文件", icon: .messageSquarePlus)
+                        }
+                        .kotoPointerCursor()
+                    }
                     if entry.directory && expanded {
                         SessionDirectoryRows(store: store, sessionID: sessionID, pane: pane, path: child, depth: depth + 1)
                     }
