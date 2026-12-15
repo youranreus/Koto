@@ -1,6 +1,6 @@
 # 桌面 CI 接入与旧目标退出条件
 
-[#100](https://github.com/youranreus/Koto/issues/100) 的准备工作。2026-12-15 在 macOS 27.2.1 arm64、Node 26.15.0、pnpm 12.29.0 上，在独立归档验证后，将组件、回放和 CI 增量合到含 #99 修复的 `2399c60` 上，以下记录合入增量后的本地复测。最终提交的干净检出、托管 runner 与 P2 放行仍需单独记录。
+[#100](https://github.com/youranreus/Koto/issues/100) 的准备工作。2026-12-15 在 macOS 27.2.1 arm64、Node 26.15.0、pnpm 12.29.0 上，在独立归档验证后，将组件、回放和 CI 增量合到含 #99 修复的 `2399c60` 上。下表记录合入增量后的本机复测，审查后的最终结果单列。
 
 ## 与工作流相同的本地检查
 
@@ -26,9 +26,13 @@ pnpm --filter @koto/desktop smoke:package
 
 基于 `2b2ddf9`，本机用同一份包复核了临时签名与六项 Fuse 设置，严格深度验签通过。状态回放用原版 Electron 加载 ASAR，两个刷新动作各消费一次样本。额外注入第三次读取时，原脚本误判通过，修复后以实际调用 3 次、预期 2 次失败。正常回放及沙盒自检均通过。
 
-[Desktop 工作流](../../.github/workflows/desktop.yml) 还在 GitHub 托管的临时 Mac 上直接启动包内的 `Contents/MacOS/KotoMac --koto-test-sandbox`。打包器翻转 Fuse 后重新做 ad hoc 签名，工作流检查签名类型、严格深度验签并回读 Fuse。要求进程 35 秒内以 0 退出且输出 `Koto sandbox passed`，该步骤限时 2 分钟。本机已验证非托管环境会拒绝此入口，未启动同身份应用。托管启动结果待工作流实测，Developer ID 安装与授权另行验收。
+## #100 最终提交 363f07c
 
-集成分支和 master 推送及 PR 均运行桌面和 [TS 与生成物](../../.github/workflows/ts-and-codegen.yml) 检查。[Apple](../../.github/workflows/apple.yml) 在上述分支和 PR 保留原路径过滤，新增桌面包、签名脚本和桌面工作流触发条件。组件回放只证明状态刷新路径，后续还需跨端同步、Storybook 与 Playwright 验收。
+2026-12-15 本机干净检出通过冻结安装、打包、ASAR 烟测、严格深度验签、全仓测试和生成物零漂移检查。结果保存在 `~/Library/Application Support/KotoMigration/P1/20261215-363f07c/`。本机验证了非托管环境会拒绝直接启动包内程序，未启动同身份应用。
+
+同日 [GitHub Desktop 运行 49533456965](https://github.com/youranreus/Koto/actions/runs/49533456965) 在托管 Mac 上全部通过。除类型、IPC、回放、打包及 ASAR 检查外，[Desktop 工作流](../../.github/workflows/desktop.yml) 验证了 ad hoc 签名、严格深度验签和 Fuse 设置，直接启动 `Contents/MacOS/KotoMac --koto-test-sandbox`，进程在 35 秒内以 0 退出且输出 `Koto sandbox passed`。该结果仅对应 `363f07c`，后续提交与 Developer ID 安装、授权仍须分别验证。
+
+工作流配置为集成分支和 master 推送及 PR 触发桌面和 [TS 与生成物](../../.github/workflows/ts-and-codegen.yml) 检查。[Apple](../../.github/workflows/apple.yml) 在上述分支和 PR 保留原路径过滤，新增桌面包、签名脚本和桌面工作流触发条件。此次推送的 Apple 和 TS 与生成物工作流处于手动禁用状态，远端仅有 Desktop 结果。组件回放只证明状态刷新路径，后续还需跨端同步、Storybook 与 Playwright 验收。
 
 ## 退出旧目标前
 
