@@ -170,6 +170,9 @@ struct KotoMacWorkbenchView: View {
             model.syncDraftHarnessDefaultsIfNeeded()
             model.evaluateAutoOnboardingIfNeeded()
         }
+        .onChange(of: model.restorableTerminalSessions, initial: true) { _, _ in
+            model.restoreTerminals()
+        }
         .onChange(of: model.store.sessionsById.filter { KotoSessionSidebarGrouper.isSettled($0.value.status) }.keys.sorted()) { _, _ in
             model.releaseSettledTerminals()
         }

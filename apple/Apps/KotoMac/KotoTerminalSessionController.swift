@@ -51,12 +51,31 @@ enum KotoTerminalStatus: Equatable, Sendable {
 @MainActor
 @Observable
 final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
-    let id = UUID()
+    let id: UUID
     let sessionId: String
     let machineId: String
     let initialDirectory: String?
-    var name: String
-    var atBottom: Bool
+    var name: String { didSet { saveIfLive() } }
+    var atBottom: Bool { didSet { saveIfLive() } }
+    private var hasInstance: Bool
+    private let recovery = KotoTerminalRecovery()
+    @ObservationIgnored private var reconnectTask: Task<Void, Never>?
+    private var retryDelay = 1
+
+    private var record: KotoTerminalRecord {
+        KotoTerminalRecord(id: id, machineID: machineId, sessionID: sessionId, name: name,
+                           cwd: initialDirectory, atBottom: atBottom)
+    }
+
+    private func saveIfLive() {
+        if hasInstance && !disposed { recovery.save(record) }
+    }
+
+    private func forgetInstance() {
+        hasInstance = false
+        recovery.remove(id)
+    }
+
     private var disposed = false
 
     @ObservationIgnored let terminalView: TerminalView
@@ -75,7 +94,9 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
     private(set) var status: KotoTerminalStatus = .idle
     private(set) var errorMessage: String?
 
-    init(sessionId: String, machineId: String, name: String, cwd: String?, atBottom: Bool) {
+    init(sessionId: String, machineId: String, name: String, cwd: String?, atBottom: Bool, restoring: UUID? = nil) {
+        self.id = restoring ?? UUID()
+        self.hasInstance = restoring != nil
         self.machineId = machineId
         self.name = name
         self.initialDirectory = cwd
@@ -111,6 +132,12 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
 
     func dispose(store: KotoStore) {
         disposed = true
+        reconnectTask?.cancel()
+        if hasInstance {
+            var pending = record
+            pending.pendingClose = true
+            recovery.save(pending)
+        }
         startID = nil
         Task { await close(store: store, clearError: true) }
     }
@@ -118,7 +145,10 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
     func restart(store: KotoStore) async {
         guard !disposed, status.canRestart else { return }
         activeStore = store
-        await close(store: store, clearError: true)
+        reconnectTask?.cancel()
+        if !hasInstance {
+            await close(store: store, clearError: true)
+        }
         terminalView.feed(text: "\r\n")
         await startPty(store: store)
     }
@@ -131,9 +161,22 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
         streamTask?.cancel()
         streamTask = nil
 
-        if let closingPtyId {
-            _ = try? await store.closePty(KotoPtyCloseParams(ptyId: closingPtyId), machineId: machineId)
-            await store.closePtyStream(ptyId: closingPtyId, machineId: machineId)
+        if hasInstance {
+            do {
+                let target: String
+                if let closingPtyId {
+                    target = closingPtyId
+                } else {
+                    target = try await store.attachPty(record).ptyId
+                }
+                _ = try await store.closePty(KotoPtyCloseParams(ptyId: target), machineId: machineId)
+                await store.closePtyStream(ptyId: target, machineId: machineId)
+                forgetInstance()
+            } catch KotoCoreError.wire(let failure) where failure.code == .notFound || failure.code == .forbidden {
+                forgetInstance()
+            } catch {
+                // A pending close is retried when this device becomes available.
+            }
         }
         status = .idle
         if clearError {
@@ -141,13 +184,30 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
         }
     }
 
+    private func reconnectLater() {
+        guard !disposed, hasInstance else { return }
+        status = .disconnected(nil)
+        errorMessage = "连接已断开，正在尝试恢复终端"
+        reconnectTask?.cancel()
+        let delay = retryDelay
+        retryDelay = min(15, delay * 2)
+        reconnectTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard let self, let store = self.activeStore, !self.disposed,
+                  case .disconnected = self.status else { return }
+            await self.startPty(store: store)
+        }
+    }
+
     private func startPty(store: KotoStore) async {
         guard !disposed, store.isSessionWritable(sessionId) else {
             status = .disconnected("设备离线")
             errorMessage = "设备离线，终端暂不可用"
+            reconnectLater()
             return
         }
 
+        let restoring = hasInstance
         let request = UUID()
         startID = request
         status = .starting
@@ -162,15 +222,23 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
         lastSentRows = rows
 
         do {
-            let spawned = try await store.spawnPty(
-                KotoPtySpawnParams(
-                    sessionId: sessionId,
-                    cwd: initialDirectory,
-                    cols: cols,
-                    rows: rows,
-                    term: "xterm-256color"
-                ), machineId: machineId
-            )
+            let spawned: KotoPtySpawnResult
+            if restoring {
+                spawned = try await store.attachPty(record)
+            } else {
+                hasInstance = true
+                saveIfLive()
+                spawned = try await store.spawnPty(
+                    KotoPtySpawnParams(
+                        instanceId: id.uuidString,
+                        sessionId: sessionId,
+                        cwd: initialDirectory,
+                        cols: cols,
+                        rows: rows,
+                        term: "xterm-256color"
+                    ), machineId: machineId
+                )
+            }
             guard startID == request else {
                 _ = try? await store.closePty(KotoPtyCloseParams(ptyId: spawned.ptyId), machineId: machineId)
                 return
@@ -179,6 +247,9 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
             self.cwd = spawned.cwd
             self.shell = spawned.shell
             self.status = .running
+            retryDelay = 1
+            lastSentCols = spawned.cols
+            lastSentRows = spawned.rows
 
             let stream = try await store.subscribePty(ptyId: spawned.ptyId, machineId: machineId)
             guard startID == request else {
@@ -214,18 +285,23 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
                 }
             }
 
-            focus()
+            if !restoring { focus() }
         } catch {
             guard startID == request else { return }
+            self.ptyId = nil
             let message: String
             switch error {
             case KotoCoreError.wire(let failure) where failure.code == .forbidden:
-                message = "没有权限在此目录打开终端"
+                message = restoring ? "此终端的访问权限已失效" : "没有权限在此目录打开终端"
             case KotoCoreError.wire(let failure) where failure.code == .notFound:
-                message = "找不到工作目录或会话"
+                message = restoring ? "原终端已失效，可重新启动" : "找不到工作目录或会话"
+            case KotoCoreError.wire(let failure) where !failure.retryable:
+                message = "无法连接终端，请检查设备设置"
             default:
-                message = "无法启动终端，请检查设备连接和工作目录"
+                reconnectLater()
+                return
             }
+            forgetInstance()
             status = .failed(message)
             errorMessage = message
         }
@@ -239,6 +315,7 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
                 terminalView.feed(byteArray: ArraySlice<UInt8>(data))
             }
         case .exited(let payload):
+            forgetInstance()
             ptyId = nil
             status = .exited(exitCode: payload.exitCode, signal: payload.signal)
             if payload.reason == .slowConsumer {
@@ -246,14 +323,12 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
             }
         case .closed(let error):
             ptyId = nil
-            if case .exited = status {
-                return
-            }
-            if let error {
-                status = .disconnected(error.message)
-                errorMessage = "终端连接已断开"
-            } else {
+            if error?.code == .slowConsumer {
+                forgetInstance()
                 status = .exited(exitCode: nil, signal: nil)
+                errorMessage = "终端输出过快，已断开此终端"
+            } else {
+                reconnectLater()
             }
         }
     }

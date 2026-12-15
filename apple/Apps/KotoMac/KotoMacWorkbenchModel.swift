@@ -1256,6 +1256,39 @@ final class KotoMacWorkbenchModel {
         terminalControllers[id] = nil
     }
 
+    var restorableTerminalSessions: [String] {
+        store.sessionsById.values.compactMap { session in
+            let id = session.sessionId
+            guard store.canUseInteractiveTerminal(forSessionId: id), store.isSessionWritable(id) else { return nil }
+            return id
+        }.sorted()
+    }
+
+    func restoreTerminals() {
+        let recovery = KotoTerminalRecovery()
+        for id in restorableTerminalSessions {
+            guard let session = store.sessionsById[id] else { continue }
+            for record in recovery.records(machineID: session.machineId, sessionID: id) {
+                guard terminal(record.id, in: id) == nil else { continue }
+                let controller = KotoTerminalSessionController(
+                    sessionId: id, machineId: session.machineId, name: record.name,
+                    cwd: record.cwd, atBottom: record.atBottom, restoring: record.id
+                )
+                if record.pendingClose {
+                    controller.dispose(store: store)
+                    continue
+                }
+                terminalControllers[id, default: []].append(controller)
+                if controller.atBottom {
+                    selectBottomTerminal(controller)
+                } else {
+                    store.showWorkbenchTab(.terminal(controller.id), sessionID: id)
+                }
+                Task { await controller.ensureStarted(store: store) }
+            }
+        }
+    }
+
     func releaseSettledTerminals() {
         for id in Array(terminalControllers.keys) {
             if let session = store.sessionsById[id], KotoSessionSidebarGrouper.isSettled(session.status) {
