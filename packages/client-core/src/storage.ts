@@ -15,13 +15,16 @@ import { isAbsolute, join } from "node:path";
 import { type LocalRecord, type LocalStorage, localRecordSchema } from "./record.ts";
 
 /** Main supplies a dedicated subdirectory of the new desktop profile. */
-export class FileLocalStorage implements LocalStorage {
+export class PrivateJsonFile<T> {
   private readonly directory: string;
   private readonly file: string;
-  constructor(directory: string) {
+  private readonly parse: (value: unknown) => T;
+  constructor(directory: string, name: string, parse: (value: unknown) => T) {
+    if (!/^[a-z0-9-]+\.json$/.test(name)) throw Error("invalid_file_name");
+    this.parse = parse;
     if (!isAbsolute(directory)) throw new Error("invalid_local_directory");
     this.directory = directory;
-    this.file = join(directory, "local.json");
+    this.file = join(directory, name);
   }
   private check() {
     mkdirSync(this.directory, { recursive: true, mode: 0o700 });
@@ -42,13 +45,13 @@ export class FileLocalStorage implements LocalStorage {
     if (!this.check()) return undefined;
     const fd = openSync(this.file, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
-      return localRecordSchema.parse(JSON.parse(readFileSync(fd, "utf8")));
+      return this.parse(JSON.parse(readFileSync(fd, "utf8")));
     } finally {
       closeSync(fd);
     }
   }
-  save(record: LocalRecord) {
-    const json = JSON.stringify(localRecordSchema.parse(record));
+  save(record: T) {
+    const json = JSON.stringify(this.parse(record));
     this.check();
     const staging = join(this.directory, `${randomUUID()}.tmp`);
     const fd = openSync(staging, "wx", 0o600);
@@ -69,5 +72,11 @@ export class FileLocalStorage implements LocalStorage {
     } finally {
       rmSync(staging, { force: true });
     }
+  }
+}
+
+export class FileLocalStorage extends PrivateJsonFile<LocalRecord> implements LocalStorage {
+  constructor(directory: string) {
+    super(directory, "local.json", (value) => localRecordSchema.parse(value));
   }
 }
