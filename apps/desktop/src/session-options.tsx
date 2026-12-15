@@ -59,6 +59,9 @@ const levelNames = new Map([
   ["adaptive", "自适应"],
   ["none", "关闭"],
 ]);
+export function thinkingLevelName(id: string, label: string) {
+  return levelNames.get(id) ?? (label.trim() && label !== id ? label : "其他档位");
+}
 export function SessionOptionsEditor({
   view,
   projectId,
@@ -107,7 +110,7 @@ export function SessionOptionsEditor({
                 ...(!strategy ? [{ id: "@default", name: "默认" }] : []),
                 ...levels.map(({ value: id, label }) => ({
                   id,
-                  name: levelNames.get(id) ?? (label.trim() && label !== id ? label : "其他档位"),
+                  name: thinkingLevelName(id, label),
                 })),
               ]}
               onChange={(thinkingLevel) =>

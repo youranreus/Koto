@@ -3,6 +3,7 @@ import type { HarnessConfigRecord, HarnessId } from "@koto/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DesktopBridge, Snapshot, View } from "./access.ts";
 import type { ServiceAction, ServiceReport } from "./service-settings.ts";
+import { thinkingLevelName } from "./session-options.tsx";
 import styles from "./settings.module.css";
 import type { SettingsProps } from "./settings.tsx";
 import { type Editor, editors, settingsGesture } from "./settings-access.ts";
@@ -310,7 +311,7 @@ function ToolForm({
       if (!next) throw Error();
       setSaved(next);
       restore(next);
-      report("已保存");
+      report(result.catalogStale ? "已保存，智能体列表刷新失败，请重新探测。" : "已保存");
     } catch {
       report("未保存，请检查路径、参数和本机连接后重试。");
     } finally {
@@ -361,7 +362,13 @@ function ToolForm({
                 <OptionList
                   label="思考深度"
                   value={draft.defaultThinkingLevel ?? ""}
-                  items={[{ value: "", label: "默认" }, ...levels]}
+                  items={[
+                    { value: "", label: "默认" },
+                    ...levels.map(({ value, label }) => ({
+                      value,
+                      label: thinkingLevelName(value, label),
+                    })),
+                  ]}
                   change={(defaultThinkingLevel) => {
                     report(undefined);
                     setDraft({ ...draft, defaultThinkingLevel });

@@ -683,6 +683,8 @@ export {
   mindContextReferenceInputSchema,
   mindContextReferenceKindSchema,
   mindEphemeralEventTypeSchema,
+  mindKeyProvider,
+  mindKeyProviders,
   mindMessageDeltaPayloadSchema,
   mindMessageRoleSchema,
   mindMessageSchema,

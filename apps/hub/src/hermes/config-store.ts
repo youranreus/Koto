@@ -17,6 +17,8 @@ import {
   type MindSettingSource,
   type MindSettings,
   type MindSettingsUpdateParams,
+  mindKeyProvider,
+  mindKeyProviders,
   mindSettingsSchema,
 } from "@koto/protocol";
 import { createKotoError, KotoTransportError } from "@koto/transport";
@@ -65,30 +67,11 @@ const MANAGED_KEY_EXACT = new Set([
   "mcp_servers.koto_hub",
 ]);
 
-const PROVIDER_TO_ENV_KEY: Readonly<Record<string, string>> = {
-  anthropic: "ANTHROPIC_API_KEY",
-  openai: "OPENAI_API_KEY",
-  openrouter: "OPENROUTER_API_KEY",
-  google: "GOOGLE_API_KEY",
-  gemini: "GOOGLE_API_KEY",
-  nous: "NOUS_API_KEY",
-  xai: "XAI_API_KEY",
-  mistral: "MISTRAL_API_KEY",
-  groq: "GROQ_API_KEY",
-  deepseek: "DEEPSEEK_API_KEY",
-};
-
-const ENV_KEY_TO_PROVIDER: Readonly<Record<string, string>> = {
-  ANTHROPIC_API_KEY: "anthropic",
-  OPENAI_API_KEY: "openai",
-  OPENROUTER_API_KEY: "openrouter",
-  GOOGLE_API_KEY: "google",
-  NOUS_API_KEY: "nous",
-  XAI_API_KEY: "xai",
-  MISTRAL_API_KEY: "mistral",
-  GROQ_API_KEY: "groq",
-  DEEPSEEK_API_KEY: "deepseek",
-};
+const ENV_KEY_TO_PROVIDER = Object.fromEntries(
+  mindKeyProviders
+    .filter((id) => mindKeyProvider(id) === id)
+    .map((id) => [envKeyForProvider(id), id]),
+);
 
 interface SeedState {
   displayName?: string;
@@ -135,14 +118,18 @@ export function maskApiKey(raw: string): string {
   return `${trimmed.slice(0, 4)}****${trimmed.slice(-4)}`;
 }
 
+function providerKey(provider: string) {
+  const id = mindKeyProvider(provider);
+  return id && `${id.toUpperCase()}_API_KEY`;
+}
+
 export function envKeyForProvider(provider: string): string {
-  const normalized = provider.trim().toLowerCase();
-  const mapped = PROVIDER_TO_ENV_KEY[normalized];
-  if (mapped !== undefined) {
-    return mapped;
-  }
-  const safe = normalized.replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
-  return safe.length > 0 ? `${safe.toUpperCase()}_API_KEY` : "OPENAI_API_KEY";
+  const key = providerKey(provider);
+  if (!key)
+    throw new KotoTransportError(
+      createKotoError("invalid_request", "无法确定密钥对应的模型服务。", false),
+    );
+  return key;
 }
 
 function fsyncDirectory(dirPath: string): void {
@@ -593,8 +580,12 @@ export class HermesConfigStore {
     const effectiveProvider = yaml.provider ?? envProvider ?? "anthropic";
     const genericApiKey = env.KOTO_MIND_API_KEY?.trim();
     if (genericApiKey !== undefined && genericApiKey.length > 0) {
-      const targetEnvKey = envKeyForProvider(effectiveProvider);
-      if (!dotEnv.has(targetEnvKey) && !userModified.has(`apiKey:${targetEnvKey}`)) {
+      const targetEnvKey = providerKey(effectiveProvider);
+      if (
+        targetEnvKey &&
+        !dotEnv.has(targetEnvKey) &&
+        !userModified.has(`apiKey:${targetEnvKey}`)
+      ) {
         dotEnv.set(targetEnvKey, genericApiKey);
         envDirty = true;
         envSeeded.add(`apiKey:${targetEnvKey}`);
@@ -665,8 +656,8 @@ export class HermesConfigStore {
 
     const provider = yaml.provider ?? this.inferProviderFromDotEnv(dotEnv) ?? "";
     const model = yaml.model ?? "";
-    const primaryEnvKey = provider.length > 0 ? envKeyForProvider(provider) : "ANTHROPIC_API_KEY";
-    const primaryRawKey = dotEnv.get(primaryEnvKey);
+    const primaryEnvKey = providerKey(provider);
+    const primaryRawKey = primaryEnvKey ? dotEnv.get(primaryEnvKey) : undefined;
 
     const resolveKeySource = (envKey: string, hasValue: boolean): MindSettingSource => {
       if (!hasValue) {
@@ -709,7 +700,7 @@ export class HermesConfigStore {
       ...(yaml.reasoningEffort !== undefined ? { reasoningEffort: yaml.reasoningEffort } : {}),
       apiKeyConfigured,
       ...(apiKeyConfigured ? { apiKeyMasked: maskApiKey(primaryRawKey) } : {}),
-      apiKeySource: resolveKeySource(primaryEnvKey, apiKeyConfigured),
+      apiKeySource: primaryEnvKey ? resolveKeySource(primaryEnvKey, apiKeyConfigured) : "unset",
       providerKeys,
       soulMarkdown,
       managedProfile: "default",
@@ -774,7 +765,15 @@ export class HermesConfigStore {
     }
 
     if (params.apiKey !== undefined) {
-      const targetProvider = params.apiKeyProvider?.trim() || yaml.provider?.trim() || "anthropic";
+      const targetProvider = params.apiKeyProvider?.trim() ?? yaml.provider?.trim() ?? "";
+      if (
+        params.provider !== undefined &&
+        params.provider.trim().toLowerCase() !== targetProvider.toLowerCase()
+      ) {
+        throw new KotoTransportError(
+          createKotoError("invalid_request", "密钥与所选模型服务不匹配。", false),
+        );
+      }
       const envKey = envKeyForProvider(targetProvider);
       const trimmedKey = params.apiKey.trim();
       if (trimmedKey.length === 0) {

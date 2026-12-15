@@ -7,14 +7,15 @@ import {
   mindSettingsUpdateResultSchema,
 } from "@koto/protocol";
 
+import { validKeyTarget } from "./settings-access.ts";
+
 export async function assistantSettings(
   hub: Pick<HubServices, "connected" | "request">,
   input?: MindSettingsUpdateParams,
 ) {
   if (!hub.connected) throw Error("offline");
   const patch = input && mindSettingsUpdateParamsSchema.strict().parse(input);
-  if (patch && (patch.apiKey !== undefined) !== (patch.apiKeyProvider !== undefined))
-    throw Error("missing_provider");
+  if (patch && !validKeyTarget(patch)) throw Error("missing_provider");
   const { settings, sidecar } = patch
     ? {
         ...mindSettingsUpdateResultSchema.parse(

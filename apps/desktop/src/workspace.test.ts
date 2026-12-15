@@ -750,6 +750,16 @@ test("settings change only local tool preferences and invalidate stale writes", 
     { harnesses: [patch] },
     expect.any(String),
   );
+  const connectedRequest = conn.request;
+  conn.request = async (method, params, id) => {
+    if (method.startsWith("harness.catalog.")) throw Error("unavailable");
+    return connectedRequest(method, params, id);
+  };
+  expect(await app.settings({ kind: "tool", targetKey, patch })).toEqual({
+    tools: [patch],
+    catalogStale: true,
+  });
+  await expect(app.settings({ kind: "probe", targetKey })).rejects.toThrow();
   const next = await app.run({ kind: "mode", targetKey, mode: "remote" });
   for (const key of [targetKey, next.targetKey ?? ""])
     await expect(app.settings({ kind: "tool", targetKey: key, patch })).rejects.toThrow();

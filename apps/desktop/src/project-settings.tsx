@@ -1,5 +1,6 @@
 import type { ProjectSettingsData } from "@koto/client-core";
 import { Button, Select, Switch, TextArea } from "@koto/design";
+import { minAuthorizationLevel, minRuntimeMode } from "@koto/protocol";
 import { useEffect, useId, useState } from "react";
 import type { DesktopBridge, Device, Intent, ProjectSettingsRequest, View } from "./access.ts";
 import styles from "./project-settings.module.css";
@@ -19,22 +20,18 @@ const levels = {
   "approve-required": "需审批",
   "auto-dispatch": "自动派发",
 };
-function clamp<T extends string>(items: Record<T, string>, ...limits: T[]): T {
-  const keys = Object.keys(items) as T[];
-  return limits.reduce((a, b) => (keys.indexOf(a) < keys.indexOf(b) ? a : b));
-}
 function Choice<T extends string>({
   label,
   value,
   items,
-  limit,
+  allowed,
   set,
   disabled = false,
 }: {
   label: string;
   value: T;
   items: Record<T, string>;
-  limit?: T;
+  allowed?: (value: T) => boolean;
   disabled?: boolean;
   set: (value: T) => void;
 }) {
@@ -49,7 +46,7 @@ function Choice<T extends string>({
         </Select.Trigger>
         <Select.Content>
           {(Object.keys(items) as T[]).map((id) => (
-            <Select.Item key={id} disabled={!!limit && clamp(items, id, limit) !== id} value={id}>
+            <Select.Item key={id} disabled={allowed && !allowed(id)} value={id}>
               {items[id]}
             </Select.Item>
           ))}
@@ -163,27 +160,24 @@ function Permissions({
   ceiling = false,
 }: Editor & { project?: Project; ceiling?: boolean }) {
   const authCap = p
-    ? clamp(levels, m.localCeiling, m.effectiveAuthorizationLevel ?? "context-only")
+    ? minAuthorizationLevel(m.localCeiling, m.effectiveAuthorizationLevel ?? "context-only")
     : m.localCeiling;
   const maxCap = p ? m.maxRuntimeMode : "full-access";
-  const mindCap = clamp(
-    runtimeNames,
+  const mindCap = minRuntimeMode(
     m.mindMaxRuntimeMode,
     m.maxRuntimeMode,
     p ? (m.effectiveMindMaxRuntimeMode ?? "approval-required") : "full-access",
   );
   const initialAuth = ceiling
     ? m.localCeiling
-    : clamp(
-        levels,
+    : minAuthorizationLevel(
         authCap,
         p ? (p.authorizationLevel ?? authCap) : (m.effectiveAuthorizationLevel ?? "context-only"),
       );
-  const initialMax = clamp(runtimeNames, maxCap, p?.maxRuntimeMode ?? m.maxRuntimeMode);
+  const initialMax = minRuntimeMode(maxCap, p?.maxRuntimeMode ?? m.maxRuntimeMode);
   const initialMind = ceiling
     ? m.mindMaxRuntimeMode
-    : clamp(
-        runtimeNames,
+    : minRuntimeMode(
         mindCap,
         initialMax,
         p
@@ -238,7 +232,7 @@ function Permissions({
         label={`${name}跨设备授权`}
         items={levels}
         value={auth}
-        limit={ceiling ? "auto-dispatch" : authCap}
+        allowed={(id) => ceiling || minAuthorizationLevel(id, authCap) === id}
         set={setAuth}
       />
       {(ceiling || p) && (
@@ -246,10 +240,10 @@ function Permissions({
           label="会话执行权限"
           items={runtimeNames}
           value={max}
-          limit={maxCap}
+          allowed={(id) => minRuntimeMode(id, maxCap) === id}
           set={(value) => {
             setMax(value);
-            if (!ceiling) setMind(clamp(runtimeNames, value, mind));
+            if (!ceiling) setMind(minRuntimeMode(value, mind));
           }}
         />
       )}
@@ -257,7 +251,7 @@ function Permissions({
         label={`${name}执行权限`}
         items={runtimeNames}
         value={mind}
-        limit={ceiling ? "full-access" : clamp(runtimeNames, mindCap, max)}
+        allowed={(id) => ceiling || minRuntimeMode(id, mindCap, max) === id}
         set={setMind}
       />
       {ceiling && (

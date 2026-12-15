@@ -50,3 +50,21 @@ test("local ceilings are hidden for remote devices and unpair can be cancelled",
   await page.getByText("确认解除").click();
   await expect(page.getByText("粘贴配对链接")).toBeVisible();
 });
+
+test("project choices respect both the machine ceiling and effective permissions", async ({
+  page,
+}) => {
+  await page.getByText("显示多机").click();
+  const project = page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: /项目授权/ }) })
+    .last();
+  await project.getByRole("combobox", { name: "小李跨设备授权" }).click();
+  await expect(page.getByRole("option", { name: "仅上下文" })).toBeEnabled();
+  await expect(page.getByRole("option", { name: "只读" })).toBeDisabled();
+  await expect(page.getByRole("option", { name: "自动派发" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await project.getByRole("combobox", { name: "会话执行权限" }).click();
+  await expect(page.getByRole("option", { name: "自动执行" })).toBeEnabled();
+  await expect(page.getByRole("option", { name: "完全访问" })).toBeDisabled();
+});

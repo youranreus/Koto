@@ -1,5 +1,5 @@
 import { Button, Dialog, Input, Tabs, TextArea } from "@koto/design";
-import type { MindSettingsUpdateParams } from "@koto/protocol";
+import { type MindSettingsUpdateParams, mindKeyProvider, mindKeyProviders } from "@koto/protocol";
 import { useCallback, useEffect, useState } from "react";
 import type { DesktopBridge, Intent, View } from "./access.ts";
 import { ModeChoice, PairingChoice } from "./devices.tsx";
@@ -42,10 +42,11 @@ function AssistantForm({
   const [draft, setDraft] = useState(initial);
   const [key, setKey] = useState<string>();
   const [state, setState] = useState<"pending" | "failed" | "saved">();
-  const provider = draft.provider.trim().toLowerCase();
+  const provider = mindKeyProvider(draft.provider);
   const configured =
-    saved.providers.find((item) => item.provider.toLowerCase() === provider)?.configured ??
-    (provider === saved.provider.toLowerCase() && saved.configured);
+    !!provider &&
+    (saved.providers.find((item) => mindKeyProvider(item.provider) === provider)?.configured ??
+      (provider === mindKeyProvider(saved.provider) && saved.configured));
   const patch: MindSettingsUpdateParams = {};
   for (const field of [
     "displayName",
@@ -57,7 +58,7 @@ function AssistantForm({
     const value = field === "soulMarkdown" ? draft[field] : draft[field].trim();
     if (saved[field] !== value) patch[field] = value;
   }
-  if (key !== undefined) {
+  if (key !== undefined && provider) {
     patch.apiKey = key;
     patch.apiKeyProvider = draft.provider.trim();
   }
@@ -101,10 +102,16 @@ function AssistantForm({
           模型服务
           <Input
             id="assistant-provider"
+            list="assistant-providers"
             value={draft.provider}
             onChange={(e) => edit({ provider: e.target.value })}
           />
         </label>
+        <datalist id="assistant-providers">
+          {mindKeyProviders.map((item) => (
+            <option key={item} value={item} />
+          ))}
+        </datalist>
         <label htmlFor="assistant-model">
           模型
           <Input
@@ -131,6 +138,7 @@ function AssistantForm({
           API Key · {key === "" ? "保存后清除" : configured ? "已配置" : "未配置"}
           <Input
             id="assistant-key"
+            disabled={!provider}
             autoComplete="new-password"
             type="password"
             placeholder="留空保持原值"
@@ -142,7 +150,9 @@ function AssistantForm({
           />
         </label>
         <div className={styles.row}>
-          <p>密钥保存到 Hub，仅用于当前模型服务</p>
+          <p>
+            {provider ? "密钥保存到 Hub，仅用于当前模型服务" : "请选择支持设置密钥的模型服务。"}
+          </p>
           <Button
             disabled={!configured}
             onClick={() => {
@@ -184,7 +194,7 @@ function AssistantForm({
             !Object.keys(patch).length ||
             patch.model === "" ||
             patch.provider === "" ||
-            patch.apiKeyProvider === ""
+            (key !== undefined && !provider)
           }
           loading={state === "pending"}
           onClick={save}

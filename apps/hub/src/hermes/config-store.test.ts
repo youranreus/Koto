@@ -144,6 +144,44 @@ describe("HermesConfigStore", () => {
     expect(maskApiKey("sk-1234567890abcd")).toBe("sk-1****abcd");
   });
 
+  it("does not guess the key target from existing credentials", () => {
+    const store = new HermesConfigStore({ hermesHome: createTempHome() });
+    store.updateSettings({ apiKeyProvider: "anthropic", apiKey: "first" });
+    store.updateSettings({ apiKeyProvider: "openai", apiKey: "second" });
+    expect(() => store.updateSettings({ apiKey: "" })).toThrow();
+    expect(store.getSettings().providerKeys.filter((p) => p.configured)).toHaveLength(2);
+  });
+
+  it("rejects ambiguous key writes and clears before changing any setting", () => {
+    const store = new HermesConfigStore({ hermesHome: createTempHome() });
+    store.updateSettings({ provider: "openai", apiKey: "initial-value" });
+    const original = readFileSync(store.dotEnvPath, "utf8");
+    for (const apiKeyProvider of ["中文", "openai!", "constructor", "unknown", "google", " "]) {
+      for (const apiKey of ["replacement", ""]) {
+        expect(() =>
+          store.updateSettings({ provider: "openai", apiKeyProvider, apiKey, model: "changed" }),
+        ).toThrow();
+        expect(readFileSync(store.dotEnvPath, "utf8")).toBe(original);
+        expect(store.getSettings().model).not.toBe("changed");
+      }
+    }
+    store.updateSettings({ provider: "中文" });
+    expect(store.getSettings().apiKeyConfigured).toBe(false);
+    expect(() => store.updateSettings({ apiKey: "" })).toThrow();
+    expect(readFileSync(store.dotEnvPath, "utf8")).toBe(original);
+  });
+
+  it("skips unrecognized seed targets and preserves legacy named keys on clear", () => {
+    const store = new HermesConfigStore({ hermesHome: createTempHome() });
+    store.applyFirstBootEnvSeed({ KOTO_MIND_PROVIDER: "中文", KOTO_MIND_API_KEY: "unused" });
+    store.updateSettings({ provider: "openai" });
+    expect(store.getSettings().apiKeyConfigured).toBe(false);
+    store.updateSettings({ apiKeyProvider: "gemini", apiKey: "fixture" });
+    expect(store.updateSettings({ provider: "google" }).settings.apiKeyConfigured).toBe(true);
+    store.updateSettings({ apiKeyProvider: "google", apiKey: "" });
+    expect(store.getSettings().apiKeyConfigured).toBe(false);
+  });
+
   it("round-trips escaped double-quoted .env values without corrupting escapes", () => {
     const home = createTempHome();
     const store = new HermesConfigStore({ hermesHome: home });

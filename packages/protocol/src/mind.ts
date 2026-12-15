@@ -472,6 +472,27 @@ export const mindSettingsGetResultSchema = z.object({
 });
 export type MindSettingsGetResult = z.infer<typeof mindSettingsGetResultSchema>;
 
+// Only these services have an unambiguous key slot on both current and legacy Hubs.
+export const mindKeyProviders = [
+  "anthropic",
+  "openai",
+  "openrouter",
+  "google",
+  "gemini",
+  "nous",
+  "xai",
+  "mistral",
+  "groq",
+  "deepseek",
+] as const;
+
+export function mindKeyProvider(provider: string) {
+  const name = provider.trim();
+  if (!/^[a-zA-Z]+$/.test(name)) return undefined;
+  const id = mindKeyProviders.find((item) => item === name.toLowerCase());
+  return id === "gemini" ? "google" : id;
+}
+
 export const mindSettingsUpdateParamsSchema = z.object({
   displayName: z.string().optional(),
   model: nonEmptyString.optional(),

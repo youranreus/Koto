@@ -50,3 +50,19 @@ test("settings IPC rejects unknown fields, unsafe values, and key updates withou
   ])
     expect(() => parseSettings([value])).toThrow();
 });
+
+test("unsupported and conflicting key targets never reach a legacy Hub", async () => {
+  const hub = { connected: true, request: vi.fn() };
+  for (const provider of ["中文", "unknown", "openai!", "constructor", "openai"]) {
+    for (const apiKey of ["fixture", ""]) {
+      const patch = {
+        provider,
+        apiKeyProvider: provider === "openai" ? "anthropic" : provider,
+        apiKey,
+      };
+      expect(() => parseSettings([{ kind: "updateAssistant", targetKey: "mac", patch }])).toThrow();
+      await expect(assistantSettings(hub, patch)).rejects.toThrow();
+      expect(hub.request).not.toHaveBeenCalled();
+    }
+  }
+});

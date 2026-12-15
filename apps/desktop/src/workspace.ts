@@ -780,7 +780,13 @@ export class DesktopWorkspace {
     const tools = await this.local.toolSettings(input.kind === "tool" ? input.patch : undefined);
     if (!valid()) throw new StatusDenied();
     if (input.kind !== "tools") {
-      await this.active.loadCatalog(input.kind === "probe");
+      try {
+        await this.active.loadCatalog(input.kind === "probe");
+      } catch (error) {
+        if (!valid()) throw new StatusDenied();
+        if (input.kind !== "tool") throw error;
+        return { tools, catalogStale: true };
+      }
       if (!valid()) throw new StatusDenied();
       this.publish(this.view());
     }

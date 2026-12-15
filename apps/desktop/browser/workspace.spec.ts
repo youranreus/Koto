@@ -1263,9 +1263,10 @@ test("setup, menu settings, protected Escape, cancel, retry and remove key", asy
           patch,
         }: {
           kind: string;
-          patch: { displayName?: string; apiKey?: string };
+          patch: { displayName?: string; apiKey?: string; apiKeyProvider?: string };
         }) => {
           if (kind === "updateAssistant") {
+            if (patch.apiKeyProvider !== "anthropic") throw Error("wrong service");
             if (fail) {
               fail = false;
               throw Error("BAD_RESPONSE");
@@ -1335,6 +1336,13 @@ test("setup, menu settings, protected Escape, cancel, retry and remove key", asy
   await send({ kind: "command", command: "settings" });
   await tab.click();
   await expect(name).toHaveValue("小助");
+  const provider = dialog.getByLabel("模型服务");
+  const key = dialog.getByLabel(/API Key/);
+  await key.fill("fixture");
+  await provider.fill("中文");
+  await expect(key).toHaveValue("");
+  await expect(key).toBeDisabled();
+  await provider.fill("anthropic");
   await name.fill("新名字");
   await click("清除密钥");
   await click("保存");
@@ -1343,6 +1351,10 @@ test("setup, menu settings, protected Escape, cancel, retry and remove key", asy
   await click("保存");
   await expect(dialog).toContainText("已保存");
   await expect(dialog).toContainText("未配置");
+  await key.fill("fixture");
+  await click("保存");
+  await expect(dialog).toContainText("已配置");
+  await expect(key).toHaveValue("");
 });
 
 test("local setup re-probes permissions and tools, saves CLI arguments discretely and cancels a drain", async ({
@@ -1390,7 +1402,7 @@ test("local setup re-probes permissions and tools, saves CLI arguments discretel
             }
             if (input.kind === "probe") changed = true;
             if (input.kind === "tool") tools = [{ ...tools[0], ...input.patch }];
-            return { tools };
+            return { tools, catalogStale: input.kind === "tool" };
           },
         },
       });
@@ -1403,7 +1415,7 @@ test("local setup re-probes permissions and tools, saves CLI arguments discretel
         {
           id: "codex",
           name: "Codex",
-          models: [{ id: "x", name: "模型一", levels: [{ value: "high", label: "高" }] }],
+          models: [{ id: "x", name: "模型一", levels: [{ value: "high", label: "High" }] }],
         },
       ],
     },
@@ -1427,7 +1439,7 @@ test("local setup re-probes permissions and tools, saves CLI arguments discretel
   await dialog.getByLabel("CLI 路径").fill("/tmp/cli");
   await dialog.getByLabel("启动参数").fill("--flag\na b");
   await click("保存");
-  await expect(dialog).toContainText("已保存");
+  await expect(dialog).toContainText("已保存，智能体列表刷新失败，请重新探测。");
   await dialog.getByRole("tab", { name: "通用" }).click();
   await click("重新打开");
   await click("下一步");

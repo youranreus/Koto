@@ -3,6 +3,7 @@ import type {
   HarnessConfigRecord,
   MindSettingsUpdateParams,
 } from "@koto/protocol";
+import { mindKeyProvider } from "@koto/protocol";
 
 export const editors = {
   system: "系统默认",
@@ -27,7 +28,7 @@ export type SettingsResult =
   | { editor: Editor }
   | { service: import("./service-settings.ts").ServiceReport }
   | { assistant: AssistantPreferences }
-  | { tools: HarnessConfigRecord[] };
+  | { tools: HarnessConfigRecord[]; catalogStale?: boolean };
 export const settingsChannel = "desktop:settings";
 function text(value: unknown, limit = 8192): value is string {
   return typeof value === "string" && value.length <= limit && !/[\p{Cc}]/u.test(value);
@@ -64,6 +65,15 @@ function tool(patch: HarnessConfigPatch) {
     )
   );
 }
+export function validKeyTarget(patch: MindSettingsUpdateParams) {
+  if (patch.apiKey === undefined) return patch.apiKeyProvider === undefined;
+  return (
+    typeof patch.apiKeyProvider === "string" &&
+    !!mindKeyProvider(patch.apiKeyProvider) &&
+    (patch.provider === undefined || patch.provider === patch.apiKeyProvider)
+  );
+}
+
 function assistant(patch: MindSettingsUpdateParams) {
   return (
     fields(patch, [
@@ -75,10 +85,7 @@ function assistant(patch: MindSettingsUpdateParams) {
       "apiKeyProvider",
       "apiKey",
     ]) &&
-    (patch.apiKey === undefined) === (patch.apiKeyProvider === undefined) &&
-    (patch.apiKeyProvider === undefined ||
-      patch.provider === undefined ||
-      patch.apiKeyProvider === patch.provider) &&
+    validKeyTarget(patch) &&
     Object.entries(patch).every(([key, v]) => {
       if (key === "soulMarkdown")
         return typeof v === "string" && v.length <= 262144 && !v.includes("\0");
