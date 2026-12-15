@@ -390,3 +390,30 @@ test("only a changed service requires a free login domain and safe drain support
   expect((await prepareForUpdate(legacy.host, true, true)).ok).toBe(false);
   expect(legacy.host.unregister).not.toHaveBeenCalled();
 });
+test.each(["commit", "unregister"])(
+  "update cancellation after %s records possible service downtime",
+  async (point) => {
+    const { prepareForUpdate } = await import("./service-settings.ts");
+    const { host, connection, db } = running();
+    const controller = new AbortController();
+    const checkpoints: string[] = [];
+    if (point === "commit") connection.close = () => controller.abort();
+    else
+      host.unregister.mockImplementation(() => {
+        host.status.mockReturnValue("notRegistered");
+        controller.abort();
+        return true;
+      });
+    const result = await prepareForUpdate(host, true, true, controller.signal, (phase) =>
+      checkpoints.push(phase),
+    );
+    expect(result.ok).toBe(false);
+    expect(checkpoints).toEqual(
+      point === "commit"
+        ? ["stopRequested", "stopCommitted"]
+        : ["stopRequested", "stopCommitted", "exited", "unregistering", "unregistered"],
+    );
+    expect(result.message).toContain("重新启用");
+    expect(readFileSync(db, "utf8")).toBe("secret");
+  },
+);

@@ -33,6 +33,10 @@ const repair = {
   ok: false,
   message: "没有可验证的旧版本。请停止更新，重新安装已签名并公证的新版 Koto。",
 };
+const uncertainExchange = {
+  ok: false,
+  message: "无法确认应用是否已替换。请停止更新，保留两个版本并核验签名后手动恢复。",
+};
 const invalid = { ok: false, message: "无法验证更新包，请重新下载后再试。" };
 export async function installUpdate(
   host: UpdateHost,
@@ -54,21 +58,30 @@ export async function installUpdate(
       !host.current()
     )
       throw Error();
-    host.swap();
+    try {
+      host.swap();
+    } catch {
+      return uncertainExchange;
+    }
     swapped = true;
     if (!same(await host.inspect("installed"), next)) throw Error();
     await host.launch();
-    if (!host.current() || !same(await host.inspect("installed"), next) || !host.current())
+    if (
+      !host.current() ||
+      !same(await host.inspect("staged"), previous) ||
+      !same(await host.inspect("installed"), next) ||
+      !host.current()
+    )
       throw Error();
     host.scheduleRestart();
-    return { ok: true, installed: true, message: "已安装更新。" };
+    return { ok: true, installed: true, message: "更新已安装，等待重新启动。" };
   } catch {
     if (swapped) {
       try {
         if (!same(await host.inspect("staged"), previous)) return repair;
         host.swap();
       } catch {
-        return repair;
+        return uncertainExchange;
       }
     }
     if (!same(await host.inspect("installed").catch(() => undefined), previous)) return repair;
@@ -77,6 +90,52 @@ export async function installUpdate(
       message: host.resume()
         ? "更新未完成，已保留原版本。"
         : "已保留原版本，请在设置中重新启用本机后台服务。",
+    };
+  }
+}
+
+interface RecoveryHost extends Pick<UpdateHost, "inspect" | "swap"> {
+  confirm(installed: Release, backup: Release): boolean | Promise<boolean>;
+  checkIdle(changed: boolean): void;
+}
+
+// Only the interactive recovery command supplies this host. No IPC, receipt or
+// launch hook can authorize a downgrade.
+export async function recoverUpdate(host: RecoveryHost): Promise<ServiceReport> {
+  const uncertain = {
+    ok: false,
+    message: "无法确认恢复结果。请保留两个应用和所有数据，停止操作并检查签名和安装位置。",
+  };
+  try {
+    const current = await host.inspect("installed");
+    const backup = await host.inspect("staged");
+    if (!current || !backup || !newer(current.version, backup.version)) return repair;
+    if (!(await host.confirm(current, backup))) return { ok: false, message: "已取消恢复。" };
+    if (
+      !same(await host.inspect("installed"), current) ||
+      !same(await host.inspect("staged"), backup)
+    )
+      return repair;
+    host.checkIdle(current.payload !== backup.payload);
+    try {
+      host.swap();
+      if (
+        !same(await host.inspect("installed"), backup) ||
+        !same(await host.inspect("staged"), current)
+      )
+        return uncertain;
+    } catch {
+      return uncertain;
+    }
+    return {
+      ok: true,
+      message: `已恢复 Koto ${backup.version}。请从应用程序文件夹打开 Koto，核对项目和会话。如原先使用应用托管且服务已停止，请在设置中点「启用服务」。`,
+    };
+  } catch {
+    return {
+      ok: false,
+      message:
+        "无法验证应用或确认退出。请关闭 Koto，检查签名、公证和后台服务，保留所有数据后再试。",
     };
   }
 }

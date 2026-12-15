@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { installUpdate } from "./update.ts";
+import { installUpdate, recoverUpdate } from "./update.ts";
 
 function fixture() {
   const versions = [
@@ -98,4 +98,75 @@ test("a different release cannot replace the approved app between the probe and 
   expect((await installUpdate(host)).ok).toBe(false);
   expect(host.scheduleRestart).not.toHaveBeenCalled();
   expect(versions[0]?.version).toBe("1.0.0");
+});
+test("an ambiguous exchange never assumes the old service may safely resume", async () => {
+  const { host } = fixture();
+  host.swap.mockImplementationOnce(() => {
+    throw Error();
+  });
+  const result = await installUpdate(host);
+  expect(result.message).toContain("无法确认");
+  expect(host.resume).not.toHaveBeenCalled();
+  expect(host.scheduleRestart).not.toHaveBeenCalled();
+});
+test.each([
+  "confirmed",
+  "cancelled",
+  "service still running",
+  "Swift or unsigned",
+  "substituted backup",
+  "reversed",
+  "post-swap damage",
+])("manual recovery outside a failed app launch: %s", async (scenario) => {
+  const { host, versions } = fixture();
+  versions.reverse();
+  const previous = versions[1];
+  if (!previous) throw Error();
+  if (scenario === "reversed") versions.reverse();
+  if (scenario === "Swift or unsigned")
+    host.inspect.mockResolvedValueOnce(versions[0]).mockRejectedValueOnce(Error());
+  const result = await recoverUpdate({
+    ...host,
+    confirm: () => {
+      if (scenario === "substituted backup") versions[1] = { ...previous, seal: "other" };
+      return scenario !== "cancelled";
+    },
+    checkIdle: () => {
+      if (scenario === "service still running") throw Error();
+    },
+    swap() {
+      host.swap();
+      if (scenario === "post-swap damage") versions[0] = { ...previous, payload: "changed" };
+    },
+  });
+  expect(result.ok).toBe(scenario === "confirmed");
+  expect(host.swap).toHaveBeenCalledTimes(
+    ["confirmed", "post-swap damage"].includes(scenario) ? 1 : 0,
+  );
+  expect(host.launch).not.toHaveBeenCalled();
+  expect(host.resume).not.toHaveBeenCalled();
+  expect(host.scheduleRestart).not.toHaveBeenCalled();
+});
+
+test("failed rollback never claims the previous version is missing when exchange is uncertain", async () => {
+  const { host, versions } = fixture();
+  host.launch.mockRejectedValueOnce(Error());
+  host.swap
+    .mockImplementationOnce(() => {
+      versions.reverse();
+    })
+    .mockImplementationOnce(() => {
+      throw Error();
+    });
+  expect((await installUpdate(host)).message).toContain("无法确认");
+  expect(host.resume).not.toHaveBeenCalled();
+});
+test("relaunch is blocked when the rollback copy vanished during a successful probe", async () => {
+  const { host, versions } = fixture();
+  host.launch.mockImplementationOnce(async () => {
+    versions.pop();
+  });
+  expect((await installUpdate(host)).ok).toBe(false);
+  expect(host.scheduleRestart).not.toHaveBeenCalled();
+  expect(host.resume).not.toHaveBeenCalled();
 });

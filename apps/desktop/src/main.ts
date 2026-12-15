@@ -225,7 +225,10 @@ function present() {
     routes.reset();
     menu.sync();
   });
-  window.once("ready-to-show", () => window.show());
+  window.once("ready-to-show", () => {
+    window.show();
+    if (!sandboxCheck && !updating && !restarting) showUpdateReceipt(directory);
+  });
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-frame-navigate", (event) => event.preventDefault());
   window.webContents.on("will-attach-webview", (event) => event.preventDefault());
@@ -542,7 +545,6 @@ function start() {
   if (sandboxCheck) {
     setTimeout(() => app.exit(1), 20_000);
   } else {
-    showUpdateReceipt(directory);
     runRegistrationProbe();
   }
   present();

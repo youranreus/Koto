@@ -195,11 +195,15 @@ const failed = {
   ok: false,
   message: "未能确认本机后台服务已停止，请检查登录项和后台进程，确认退出后再试。",
 };
+type StopPhase = "stopRequested" | "stopCommitted" | "exited" | "unregistering" | "unregistered";
+export const serviceRecovery =
+  "如原先使用应用托管且服务未运行，请先检查系统登录项和后台进程，确认服务已退出后，在设置中点「启用服务」重新启用。若仍有注册，请先点「关闭服务」。";
 export async function prepareForUpdate(
   host: Host,
   changed: boolean,
   embedded: boolean,
   signal?: AbortSignal,
+  checkpoint?: (phase: StopPhase) => void,
 ): Promise<ServiceReport> {
   const ready = { ok: true, message: "" };
   if (!changed) return ready;
@@ -213,13 +217,21 @@ export async function prepareForUpdate(
     }
   }
   if (status !== "enabled" || !embedded) return deferred;
-  return stop(host, "update", signal);
+  let stopping = false;
+  const result = await stop(host, "update", signal, (phase) => {
+    checkpoint?.(phase);
+    stopping = true;
+  });
+  if (stopping && !result.ok)
+    return { ok: false, message: `更新中断，本机后台服务可能已停止。${serviceRecovery}` };
+  return result;
 }
 
 async function stop(
   host: Host,
   action: "disable" | "reset" | "update",
   signal?: AbortSignal,
+  checkpoint?: (phase: StopPhase) => void,
 ): Promise<ServiceReport> {
   try {
     const current = () => host.current() && !signal?.aborted;
@@ -269,8 +281,10 @@ async function stop(
         connection.requestDrain = async (params) => {
           if ((params.action === "begin" || params.action === "commit") && !(await same()))
             throw Error();
-          if (params.action === "commit")
+          if (params.action === "commit") {
+            checkpoint?.("stopRequested");
             pendingExit(join(host.home, ".koto/userdata"), target.pid, host.exited);
+          }
           return send(params);
         };
         const result = await requestLocalStop(connection, {
@@ -281,12 +295,14 @@ async function stop(
         if (result === "unsupported") return deferred;
         if (result !== "accepted")
           return { ok: false, message: "仍有任务、审批或终端在使用，已取消停止。" };
+        checkpoint?.("stopCommitted");
       } finally {
         connection.close();
       }
       const deadline = Date.now() + 10000;
       while (Date.now() < deadline && current() && !host.exited(target.pid)) await delay(100);
       if (!current() || !host.exited(target.pid)) return failed;
+      checkpoint?.("exited");
     }
     if (!current()) return cancelled;
     checkStopped(host.home, undefined, host.exited);
@@ -294,7 +310,12 @@ async function stop(
     if ((await host.installation()) !== "verified" || !current() || host.status() !== status)
       return failed;
     checkStopped(host.home, undefined, host.exited);
-    if (status === "enabled" && (!host.owned() || !host.unregister())) return failed;
+    if (status === "enabled") {
+      if (!host.owned()) return failed;
+      checkpoint?.("unregistering");
+      if (!host.unregister()) return failed;
+      checkpoint?.("unregistered");
+    }
     if (host.status() !== "notRegistered" || !host.free() || !current()) return failed;
     checkStopped(host.home, undefined, host.exited);
     if (action === "reset") return resetData(host, current);

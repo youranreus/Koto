@@ -238,7 +238,7 @@ function UpdateSettings({ bridge, view }: SettingsProps) {
           );
         })}
       </div>
-      <p role="status">{notice || "验证更新包后，会请你确认安装和重新启动。"}</p>
+      <p role="status">{notice || "验证更新包后，会请你确认安装和重新启动"}</p>
     </section>
   );
 }

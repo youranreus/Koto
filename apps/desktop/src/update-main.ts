@@ -5,12 +5,18 @@ import { app, type BrowserWindow, dialog } from "electron";
 import { sandboxFlag } from "./access.ts";
 import { checkStopped } from "./managed.ts";
 import { enableEmbedded } from "./native.ts";
-import { prepareForUpdate, type ServiceReport, serviceHost } from "./service-settings.ts";
+import {
+  prepareForUpdate,
+  type ServiceReport,
+  serviceHost,
+  serviceRecovery,
+} from "./service-settings.ts";
 import { installUpdate } from "./update.ts";
 import {
   bundleInspector,
   exchangeBundles,
   systemTool,
+  type UpdatePhase,
   updateReceipt,
   verifyImage,
 } from "./update-macos.ts";
@@ -77,8 +83,31 @@ export async function manualUpdate(
   let mounted = false;
   let exchanged = false;
   const receipt = updateReceipt(join(app.getPath("userData"), "system"));
-  let marked = false;
+  let targetVersion = "";
+  let phase: UpdatePhase | undefined;
+  function checkpoint(next: UpdatePhase) {
+    if (!directory) throw Error();
+    receipt.save({ backup: basename(directory), version: targetVersion, phase: next });
+    phase = next;
+  }
+  function recoveryNeeded() {
+    return phase && phase !== "approved";
+  }
+  function warn(message: string) {
+    dialog.showErrorBox(
+      "请检查更新状态",
+      [
+        message,
+        message.includes(serviceRecovery) ? "" : serviceRecovery,
+        directory && exchanged && phase !== "rolledBack" ? recoverySteps(directory) : "",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    );
+  }
   try {
+    if (receipt.load())
+      return { ok: false, message: "请重新打开 Koto，核对上次更新并确认恢复正常后再试。" };
     const selected = action === "local" ? await pick() : undefined;
     if (!current() || (action === "local" && !selected)) return cancel;
     directory = await mkdtemp("/Applications/.koto-update-");
@@ -128,28 +157,29 @@ export async function manualUpdate(
         const confirmed = prompt(
           `安装 Koto ${version} 并重新启动？`,
           (changes
-            ? "如已启用应用托管，将先安全停止本机后台服务，再重新启用。"
+            ? "如已启用应用托管，会先安全停止本机后台服务。重启后请在设置中重新启用。"
             : "本机后台服务会继续运行。") +
-            `项目和会话会保留。若无法启动，可从以下文件夹恢复旧版本。\n${directory}`,
+            `项目和会话会保留。请记下恢复方法。\n${recoverySteps(dirname(staged))}`,
           "安装并重启",
         );
         if (confirmed) {
-          receipt.save({ backup: basename(dirname(staged)), version });
-          marked = true;
+          targetVersion = version;
+          checkpoint("approved");
         }
         return confirmed;
       },
       async prepare(changes) {
-        const result = await prepareForUpdate(host, changes, embedded, signal);
+        const result = await prepareForUpdate(host, changes, embedded, signal, checkpoint);
         restore = result.ok && result.login === false;
         return result;
       },
       swap() {
-        if (changed && !swapped) {
+        if (changed) {
           if (host.status() !== "notRegistered" || !host.free()) throw Error();
           checkStopped(host.home);
         }
         const previous = swapped ? staged : installed;
+        checkpoint(swapped ? "rollingBack" : "exchanging");
         exchanged = true;
         exchangeBundles(
           join(previous, "Contents/Resources/koto-machine/bin/node"),
@@ -157,32 +187,46 @@ export async function manualUpdate(
           staged,
         );
         swapped = !swapped;
+        if (swapped) checkpoint("exchanged");
       },
-      resume,
+      resume() {
+        // installUpdate re-inspects the original seal and payload before this callback.
+        if (phase === "rollingBack") checkpoint("rolledBack");
+        return resume();
+      },
       async launch() {
         const { stdout } = await systemTool(executable, [sandboxFlag]);
         if (!stdout.includes("Koto sandbox passed")) throw Error();
       },
       scheduleRestart() {
+        checkpoint("restarting");
         app.relaunch({ execPath: executable, args: [] });
       },
     });
-    if (result.installed) {
-      if (!resume())
-        dialog.showErrorBox(
-          "请重新启用本机后台服务",
-          "重新启动后，请在设置中检查登录项和后台服务。",
-        );
-    } else if (marked && !swapped) receipt.save(null);
+    // Until the real workspace opens, keep a changed service stopped so a
+    // failed startup cannot leave a replacement running against old data.
+    if (!result.installed) {
+      if (recoveryNeeded()) warn(result.message);
+      else if (phase) receipt.save(null);
+    }
     return result;
   } catch {
+    if (recoveryNeeded()) {
+      const message = "更新中断，请保留现有文件，核对应用版本和签名。";
+      warn(message);
+      return { ok: false, message };
+    }
     if (signal.aborted) return cancel;
     return { ok: false, message: "更新未完成，请检查网络、更新包和应用程序文件夹的写入权限。" };
   } finally {
     // Never recurse through a possibly mounted volume, or remove a retained previous release.
-    if (directory && !exchanged && !mounted)
+    if (directory && !exchanged && !mounted && !recoveryNeeded())
       await rm(directory, { recursive: true, force: true }).catch(() => {});
   }
+}
+
+function recoverySteps(directory: string) {
+  return `若无法启动，请退出 Koto，保留项目和会话数据。在已安装依赖的可信 Koto 源码目录中使用 Node.js 26 运行以下命令，核验两个版本后手动恢复。\nnode apps/desktop/scripts/recover-update.ts ${basename(directory)}`;
 }
 
 export function showUpdateReceipt(directory: string) {
@@ -191,17 +235,34 @@ export function showUpdateReceipt(directory: string) {
     const file = updateReceipt(directory);
     const marker = file.load();
     if (!marker) return;
-    const updated = app.getVersion() === marker.version;
-    dialog.showMessageBoxSync({
-      message: updated ? "Koto 已更新" : "上次更新中断，已保留当前版本",
-      detail: `${
-        updated
-          ? `旧版本保存在 /Applications/${marker.backup}。如需恢复，请退出 Koto 后核对版本和签名。`
-          : "请手动重新检查更新。"
-      }如本机后台服务未运行，请在设置中检查登录项并重新启用。`,
-      buttons: ["知道了"],
-    });
-    file.save(null);
+    const beforeSwap =
+      marker.phase &&
+      [
+        "approved",
+        "stopRequested",
+        "stopCommitted",
+        "exited",
+        "unregistering",
+        "unregistered",
+      ].includes(marker.phase);
+    let message = "无法确认上次更新是否已替换应用";
+    if (beforeSwap) message = "上次更新在替换应用前中断";
+    if (marker.phase === "rolledBack") message = "请确认原版本运行正常";
+    if (marker.phase === "restarting") message = "请确认更新后的工作台和会话是否正常";
+    const detail =
+      beforeSwap || marker.phase === "rolledBack"
+        ? serviceRecovery
+        : `${serviceRecovery}\n${recoverySteps(marker.backup)}`;
+    if (
+      dialog.showMessageBoxSync({
+        message,
+        detail,
+        buttons: ["稍后提醒", "确认正常"],
+        defaultId: 0,
+        cancelId: 0,
+      }) === 1
+    )
+      file.save(null);
   } catch {
     /* An unreadable receipt cannot authorize a retry or block startup. */
   }
