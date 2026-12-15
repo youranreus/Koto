@@ -40,7 +40,15 @@ struct KotoDiffSidebarView: View {
                             lineSelectionBanner(selection)
                         }
 
-                        diffWebContent
+                        if let target = model.currentPane?.workbench.diff, !target.hasChanges(in: summary) {
+                            emptyState(
+                                icon: .circleCheck,
+                                title: target.path == nil ? "当前范围没有变更" : "此文件在当前范围没有变更",
+                                subtitle: target.path ?? "可切换范围查看其他变更"
+                            )
+                        } else {
+                            diffWebContent
+                        }
                     }
                 } else if let indexed = model.activeRemoteIndexedDiffSummary {
                     offlineCompactDiffSummaryView(indexed)
@@ -450,12 +458,15 @@ struct KotoDiffSidebarView: View {
                     readOnly: model.isActiveTargetReadOnly,
                     hasActiveSelection: model.activeLineSelection != nil,
                     onLineSelectionChanged: { selection in
+                        guard model.currentPane?.workbench.diff.id == target.id else { return }
                         model.activeLineSelection = selection
                     },
                     onQuoteSelection: { selection in
+                        guard model.currentPane?.workbench.diff.id == target.id else { return }
                         model.injectLineSelectionIntoComposer(selection)
                     },
                     onRenderError: { message in
+                        guard model.currentPane?.workbench.diff.id == target.id else { return }
                         model.diffErrorMessage = message
                     }
                 )

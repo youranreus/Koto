@@ -193,17 +193,13 @@ final class KotoMacWorkbenchModel {
     }
     var diffViewMode: KotoDiffViewMode = .split
     var diffScope: KotoGitFileScope { currentPane?.workbench.diff.scope ?? .all }
-    var selectedDiffFilePath: String? {
-        get { currentPane?.workbench.diff.path }
-        set {
-            guard let id = selectedSession?.sessionId else { return }
-            store.selectWorkbenchDiff(path: newValue, scope: diffScope, sessionID: id)
-        }
-    }
+    var selectedDiffFilePath: String? { currentPane?.workbench.diff.path }
+    private var summaryRequest: UUID?
+    private var patchRequest: UUID?
     var activeDiffPatch: KotoSessionDiffPatchResult?
     var activeLineSelection: DiffLineSelectionQuote?
-    var isLoadingDiffSummary: Bool = false
-    var isLoadingDiffPatch: Bool = false
+    var isLoadingDiffSummary: Bool { summaryRequest != nil }
+    var isLoadingDiffPatch: Bool { patchRequest != nil }
     var inFlightGitFilePaths: Set<String> = []
     var pendingDiscardFilePath: String?
     var diffErrorMessage: String?
@@ -1081,9 +1077,7 @@ final class KotoMacWorkbenchModel {
         isComposingNewSession = false
         pendingNewSessionLaunch = nil
         inlineErrorMessage = nil
-        activeDiffPatch = nil
-        activeLineSelection = nil
-        diffErrorMessage = nil
+        resetDiffRequests()
         commitStatusMessage = nil
         commitErrorMessage = nil
         branchSwitchErrorMessage = nil
@@ -1143,6 +1137,7 @@ final class KotoMacWorkbenchModel {
 
     func closeWorkbenchTab(_ tab: KotoWorkbenchTab) {
         guard let id = selectedSession?.sessionId else { return }
+        if tab == .diff { resetDiffRequests() }
         store.closeWorkbenchTab(tab, sessionID: id)
         if tab == .terminal, let controller = terminalControllersBySessionId.removeValue(forKey: id) {
             Task { await controller.close(store: store, clearError: true) }
@@ -2764,89 +2759,95 @@ final class KotoMacWorkbenchModel {
         diffViewMode = mode
     }
 
-    func setDiffScope(_ scope: KotoGitFileScope) {
-        guard diffScope != scope else { return }
-        guard let id = selectedSession?.sessionId else { return }
-        store.selectWorkbenchDiff(path: selectedDiffFilePath, scope: scope, sessionID: id)
+    private func resetDiffRequests() {
+        summaryRequest = nil
+        patchRequest = nil
         activeDiffPatch = nil
         activeLineSelection = nil
-        Task {
-            await loadActiveDiffPatch()
-        }
+        diffErrorMessage = nil
     }
 
-    func selectDiffFile(_ path: String?) {
-        selectedDiffFilePath = path
-        activeDiffPatch = nil
-        activeLineSelection = nil
+    func setDiffScope(_ scope: KotoGitFileScope) {
+        guard diffScope != scope else { return }
+        selectDiffFile(selectedDiffFilePath, scope: scope)
+    }
+
+    func selectDiffFile(_ path: String?, scope: KotoGitFileScope? = nil) {
+        guard let id = selectedSession?.sessionId else { return }
+        let needsRefresh = isLoadingDiffSummary || activeDiffSummary == nil
+        resetDiffRequests()
+        store.selectWorkbenchDiff(path: path, scope: scope ?? diffScope, sessionID: id)
+        let target = currentPane?.workbench.diff.id
         Task {
-            await loadActiveDiffPatch()
+            guard selectedSession?.sessionId == id, currentPane?.workbench.diff.id == target else { return }
+            if needsRefresh { await refreshDiffSummary() } else { await loadActiveDiffPatch() }
         }
     }
 
     func refreshDiffSummary() async {
         guard let session = selectedSession else { return }
+        let request = UUID()
+        let target = currentPane?.workbench.diff.id
+        summaryRequest = request
+        patchRequest = nil
+        diffErrorMessage = nil
+        defer { if summaryRequest == request { summaryRequest = nil } }
         if !store.isSessionWritable(session.sessionId) {
             if !store.isLocalMachine(session.machineId) && store.isHubConnected {
-                isLoadingDiffSummary = true
-                diffErrorMessage = nil
-                defer { isLoadingDiffSummary = false }
                 _ = try? await store.fetchRemoteSessionDiffSummary(
-                    sessionId: session.sessionId,
-                    machineId: session.machineId
+                    sessionId: session.sessionId, machineId: session.machineId
                 )
             }
             return
         }
-        isLoadingDiffSummary = true
-        diffErrorMessage = nil
-        defer { isLoadingDiffSummary = false }
-
         do {
-            let summary = try await store.refreshSessionDiffSummary(sessionId: session.sessionId)
-            if let currentPath = selectedDiffFilePath,
-               !summary.files.contains(where: { $0.path == currentPath }) {
-                selectedDiffFilePath = summary.files.first?.path
-            } else if selectedDiffFilePath == nil, summary.files.count == 1 {
-                selectedDiffFilePath = summary.files.first?.path
-            }
+            _ = try await store.refreshSessionDiffSummary(sessionId: session.sessionId)
+            guard summaryRequest == request, selectedSession?.sessionId == session.sessionId,
+                  currentPane?.workbench.diff.id == target else { return }
+            summaryRequest = nil
             await loadActiveDiffPatch()
         } catch {
-            diffErrorMessage = "加载变更清单失败：\(error.localizedDescription)"
+            guard !(error is CancellationError), summaryRequest == request,
+                  selectedSession?.sessionId == session.sessionId, currentPane?.workbench.diff.id == target else { return }
+            diffErrorMessage = "读取变更清单失败，请重试"
         }
     }
 
     func loadActiveDiffPatch() async {
-        guard let session = selectedSession, store.isSessionWritable(session.sessionId) else { return }
-        let summary = store.diffSummariesBySessionId[session.sessionId]
-        let targetPath = selectedDiffFilePath
-
-        // Use exact per-file diffHash for `.all` (matching server-side pre-populated cache)
-        // and session summary `diffHash` for `.staged`/`.unstaged` (which updates on any content or
-        // stage/unstage change) so `DiffPatchCache` hits across scope switches without stale reads.
+        guard let session = selectedSession, store.isSessionWritable(session.sessionId),
+              let target = currentPane?.workbench.diff, currentPane?.workbench.order.contains(.diff) == true else { return }
+        patchRequest = nil
+        guard let summary = activeDiffSummary, target.hasChanges(in: summary) else {
+            activeDiffPatch = nil
+            activeLineSelection = nil
+            return
+        }
         let targetDiffHash: String?
-        if diffScope == .all, let targetPath {
-            targetDiffHash = summary?.files.first(where: { $0.path == targetPath })?.diffHash
+        if target.scope == .all, let path = target.path {
+            targetDiffHash = summary.files.first(where: { $0.path == path })?.diffHash
         } else {
-            targetDiffHash = summary?.diffHash
+            targetDiffHash = summary.diffHash
         }
 
-        isLoadingDiffPatch = true
+        let request = UUID()
+        patchRequest = request
         diffErrorMessage = nil
-        defer { isLoadingDiffPatch = false }
+        defer { if patchRequest == request { patchRequest = nil } }
+        func isCurrent() -> Bool {
+            patchRequest == request && selectedSession?.sessionId == session.sessionId
+                && currentPane?.workbench.diff.id == target.id && activeDiffSummary?.diffHash == summary.diffHash
+        }
 
         do {
-            let patchResult = try await store.fetchSessionDiffPatch(
-                sessionId: session.sessionId,
-                diffHash: targetDiffHash,
-                path: targetPath,
-                scope: diffScope
+            let patch = try await store.fetchSessionDiffPatch(
+                sessionId: session.sessionId, diffHash: targetDiffHash, path: target.path, scope: target.scope
             )
-            // Guard against stale async completion after switching sessions
-            guard selectedSession?.sessionId == session.sessionId else { return }
-            activeDiffPatch = patchResult
+            guard isCurrent() else { return }
+            if activeDiffPatch?.diffHash != patch.diffHash { activeLineSelection = nil }
+            activeDiffPatch = patch
         } catch {
-            diffErrorMessage = "加载补丁失败：\(error.localizedDescription)"
+            guard isCurrent() else { return }
+            diffErrorMessage = "读取变更内容失败，请重试"
         }
     }
 
@@ -2873,19 +2874,17 @@ final class KotoMacWorkbenchModel {
         Task {
             defer { inFlightGitFilePaths.remove(path) }
             do {
-                let result = try await store.performGitFileAction(
+                _ = try await store.performGitFileAction(
                     sessionId: session.sessionId,
                     path: path,
                     action: action,
                     confirmDiscard: confirmedDiscard
                 )
-                if let currentPath = selectedDiffFilePath,
-                   !result.summary.files.contains(where: { $0.path == currentPath }) {
-                    selectedDiffFilePath = result.summary.files.first?.path
-                }
+                guard selectedSession?.sessionId == session.sessionId else { return }
                 await loadActiveDiffPatch()
             } catch {
-                diffErrorMessage = "Git 操作失败：\(error.localizedDescription)"
+                guard selectedSession?.sessionId == session.sessionId else { return }
+                diffErrorMessage = "Git 操作失败，请重试"
             }
         }
     }
@@ -3076,8 +3075,7 @@ final class KotoMacWorkbenchModel {
                 } else {
                     commitStatusMessage = "已本地提交 \(shortSha)"
                 }
-                if isDiffSidebarOpen {
-                    selectedDiffFilePath = result.summary.files.first?.path
+                if isDiffSidebarOpen, selectedSession?.sessionId == session.sessionId {
                     await loadActiveDiffPatch()
                 }
             } catch {

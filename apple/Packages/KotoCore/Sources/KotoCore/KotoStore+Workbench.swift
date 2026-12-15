@@ -12,6 +12,17 @@ public struct KotoWorkbenchDiff: Equatable, Sendable {
     public let path: String?
     public let scope: KotoGitFileScope
     public fileprivate(set) var scrollY = 0
+
+    public func hasChanges(in summary: KotoSessionDiffSummaryResult) -> Bool {
+        summary.files.contains { file in
+            guard path == nil || file.path == path else { return false }
+            switch scope {
+            case .staged: return file.staged
+            case .unstaged: return file.unstaged || file.untracked
+            default: return true
+            }
+        }
+    }
 }
 
 public struct KotoWorkbenchTabs: Equatable, Sendable {
@@ -19,7 +30,7 @@ public struct KotoWorkbenchTabs: Equatable, Sendable {
     public private(set) var selected: KotoWorkbenchTab?
     public internal(set) var scrollPositions: [KotoWorkbenchTab: Int] = [:]
     public fileprivate(set) var diff = KotoWorkbenchDiff(path: nil, scope: .all)
-    public fileprivate(set) var pinned: Set<KotoWorkbenchTab> = []
+    public private(set) var pinned: Set<KotoWorkbenchTab> = []
 
     mutating func show(_ tab: KotoWorkbenchTab) {
         if !order.contains(tab) { order.append(tab) }
@@ -50,6 +61,17 @@ public struct KotoWorkbenchTabs: Equatable, Sendable {
         show(tab)
         if pin { pinned.insert(tab) }
         return replaced
+    }
+
+    mutating func togglePin(_ tab: KotoWorkbenchTab) {
+        guard order.contains(tab), !pinned.insert(tab).inserted else { return }
+        // Only one file may be replaced by the next preview.
+        if case .file(.some) = tab {
+            for other in order {
+                if case .file(.some) = other { pinned.insert(other) }
+            }
+        }
+        pinned.remove(tab)
     }
 
     mutating func move(_ tab: KotoWorkbenchTab, to target: KotoWorkbenchTab) {
@@ -87,16 +109,7 @@ extension KotoStore {
     }
 
     public func toggleWorkbenchPin(_ tab: KotoWorkbenchTab, sessionID: String) {
-        guard var pane = sessionFilePanes[sessionID], pane.workbench.order.contains(tab) else { return }
-        if !pane.workbench.pinned.insert(tab).inserted {
-            if case .file(.some) = tab {
-                for other in pane.workbench.order {
-                    if case .file(.some) = other { pane.workbench.pinned.insert(other) }
-                }
-            }
-            pane.workbench.pinned.remove(tab)
-        }
-        sessionFilePanes[sessionID] = pane
+        sessionFilePanes[sessionID]?.workbench.togglePin(tab)
     }
 
     public func saveWorkbenchScroll(_ line: Int, tab: KotoWorkbenchTab, sessionID: String) {

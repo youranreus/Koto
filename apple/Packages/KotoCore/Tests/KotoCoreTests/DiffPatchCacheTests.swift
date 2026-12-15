@@ -123,6 +123,7 @@ struct DiffPatchCacheTests {
     @MainActor
     func storeCachesPatchesByDiffHash() async throws {
         let patchRequestCount = AtomicCounter()
+        let summaryRequests = AtomicCounter()
         let discovery = TestFixtures.makeDiscovery(epochId: "epoch-diff")
         let reader = try MutableDiscoveryReader(discovery: discovery)
 
@@ -162,6 +163,22 @@ struct DiffPatchCacheTests {
                         )
                         if let encoded = try? KotoJSONCodec.encodeToValue(cfg) {
                             conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: encoded)))
+                        }
+                    } else if req.method == "session.diff.summary" {
+                        guard summaryRequests.increment() == 2 else { return }
+                        let ids = conn.sentFrames.compactMap { frame -> String? in
+                            guard case .req(let request) = frame, request.method == "session.diff.summary" else { return nil }
+                            return request.id
+                        }
+                        for (id, hash) in zip(ids.reversed(), ["new", "old"]) {
+                            let summary = KotoSessionDiffSummaryResult(
+                                sessionId: "sess-1", cwd: "/repo", isGitRepository: true, diffHash: hash,
+                                files: [], totalAdditions: 0, totalDeletions: 0, stagedCount: 0,
+                                unstagedCount: 0, generatedAt: "2026-12-10T10:01:00.000Z"
+                            )
+                            if let value = try? KotoJSONCodec.encodeToValue(summary) {
+                                conn.pushServerFrame(.res(KotoResFrame(id: id, ok: true, result: value)))
+                            }
                         }
                     } else if req.method == "session.diff.patch" {
                         let count = patchRequestCount.increment()
@@ -257,6 +274,19 @@ struct DiffPatchCacheTests {
         let connected = await waitUntilMain { store.connectionState.isConnected }
         #expect(connected)
 
+        let older = Task { try await store.refreshSessionDiffSummary(sessionId: "sess-1") }
+        try #require(await waitUntilMain { summaryRequests.value == 1 })
+        let newer = try await store.refreshSessionDiffSummary(sessionId: "sess-1")
+        _ = try? await older.value
+        #expect(newer.diffHash == "new")
+        #expect(store.diffSummariesBySessionId["sess-1"]?.diffHash == "new")
+
+        store.showWorkbenchTab(.diff, sessionID: "sess-1")
+        store.selectWorkbenchDiff(path: "unchanged.swift", scope: .all, sessionID: "sess-1")
+        let selection = try #require(store.sessionFilePanes["sess-1"]?.workbench.diff)
+        #expect(!selection.hasChanges(in: newer))
+        #expect(selection.path == "unchanged.swift")
+
         // First fetch -> miss -> 1 RPC
         let first = try await store.fetchSessionDiffPatch(
             sessionId: "sess-1",
@@ -326,6 +356,12 @@ struct DiffPatchCacheTests {
             action: .stage
         )
         #expect(actionResult.summary.stagedCount == 1)
+        #expect(!selection.hasChanges(in: actionResult.summary))
+        #expect(store.sessionFilePanes["sess-1"]?.workbench.diff.path == "unchanged.swift")
+        await #expect(throws: KotoCoreError.self) {
+            _ = try await store.fetchSessionDiffPatch(sessionId: "sess-1", path: "unchanged.swift")
+        }
+        #expect(store.cachedDiffPatch(sessionId: "sess-1", diffHash: "hash-auto", path: "src/main.swift") == nil)
         #expect(store.diffSummariesBySessionId["sess-1"]?.diffHash == "hash-after-stage")
 
         await store.stop()

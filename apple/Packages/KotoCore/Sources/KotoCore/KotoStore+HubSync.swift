@@ -197,12 +197,15 @@ extension KotoStore {
         machineId: String? = nil
     ) async throws -> KotoHubSessionDiffSummaryResult {
         let hub = try requireConnectedHubRouter()
+        let request = UUID()
+        indexedDiffRequests[sessionId] = request
         let result = try await hub.fetchSessionDiffSummary(
             KotoHubSessionDiffSummaryParams(
                 sessionId: sessionId,
                 machineId: machineId ?? sessionsById[sessionId]?.machineId
             )
         )
+        guard indexedDiffRequests[sessionId] == request else { throw CancellationError() }
         if let summary = result.summary {
             remoteIndexedDiffSummariesBySessionId[sessionId] = summary
         }

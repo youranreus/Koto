@@ -26,6 +26,8 @@ public final class KotoStore {
     public internal(set) var sessionsById: [String: KotoCodingSession] = [:]
     public internal(set) var worktreesById: [String: KotoManagedWorktree] = [:]
     public internal(set) var sessionDetailsById: [String: SessionDetailState] = [:]
+    @ObservationIgnored private var diffSummaryRequests: [String: UUID] = [:]
+    @ObservationIgnored internal var indexedDiffRequests: [String: UUID] = [:]
     public internal(set) var diffSummariesBySessionId: [String: KotoSessionDiffSummaryResult] = [:]
     public internal(set) var remoteIndexedDiffSummariesBySessionId: [String: KotoHubSessionDiffSummaryRecord] = [:]
     public internal(set) var pendingRuntimeRequestsById: [String: KotoRuntimeRequest] = [:]
@@ -890,11 +892,15 @@ public final class KotoStore {
 
     @discardableResult
     public func refreshSessionDiffSummary(sessionId: String) async throws -> KotoSessionDiffSummaryResult {
+        let request = UUID()
+        diffSummaryRequests[sessionId] = request
         let summary: KotoSessionDiffSummaryResult = try await sendRoutedMachineRequest(
             targetMachineId: sessionsById[sessionId]?.machineId,
             method: "session.diff.summary",
             params: KotoSessionDiffSummaryParams(sessionId: sessionId)
         )
+        guard diffSummaryRequests[sessionId] == request else { throw CancellationError() }
+        guard summary.sessionId == sessionId else { throw KotoCoreError.decodingFailed("变更清单与会话不符") }
         diffSummariesBySessionId[sessionId] = summary
         return summary
     }
@@ -928,6 +934,9 @@ public final class KotoStore {
             )
         )
 
+        guard result.sessionId == sessionId, result.path == path, result.scope == scope else {
+            throw KotoCoreError.decodingFailed("变更内容与所选文件或范围不符")
+        }
         let canonicalKey = DiffPatchCacheKey(
             sessionId: sessionId,
             diffHash: result.diffHash,
@@ -966,6 +975,7 @@ public final class KotoStore {
             ),
             clientActionId: clientActionId
         )
+        diffSummaryRequests[sessionId] = nil
         diffSummariesBySessionId[sessionId] = result.summary
         return result
     }
@@ -1528,6 +1538,7 @@ public final class KotoStore {
             clientActionId: clientActionId,
             timeout: .seconds(60)
         )
+        diffSummaryRequests[sessionId] = nil
         diffSummariesBySessionId[sessionId] = result.summary
         return result
     }
@@ -1548,6 +1559,7 @@ public final class KotoStore {
             ),
             clientActionId: clientActionId
         )
+        diffSummaryRequests[sessionId] = nil
         diffSummariesBySessionId[sessionId] = result.summary
         return result
     }
@@ -3136,6 +3148,8 @@ public final class KotoStore {
         hydratedOverviewSeqBySessionId.removeValue(forKey: sessionId)
         sessionsById.removeValue(forKey: sessionId)
         sessionDetailsById.removeValue(forKey: sessionId)
+        indexedDiffRequests[sessionId] = nil
+        diffSummaryRequests[sessionId] = nil
         diffSummariesBySessionId.removeValue(forKey: sessionId)
         composerDrafts.removeValue(forKey: sessionId)
         sessionFilePanes.removeValue(forKey: sessionId)
