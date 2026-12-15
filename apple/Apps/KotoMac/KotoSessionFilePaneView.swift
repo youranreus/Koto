@@ -76,7 +76,9 @@ struct KotoSessionFilePaneView: View {
                 HStack {
                     Text(verbatim: preview.name).lineLimit(1)
                     Spacer()
-                    Button("关闭") { standalone = nil }.keyboardShortcut(.cancelAction)
+                    Button("关闭") { standalone = nil }
+                        .keyboardShortcut(.cancelAction)
+                        .kotoPointerCursor()
                 }
                 ScrollView {
                     Text(verbatim: preview.text).font(KotoDesignTokens.Typography.codeBlock)

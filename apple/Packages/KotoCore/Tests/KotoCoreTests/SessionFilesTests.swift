@@ -25,6 +25,13 @@ struct SessionFilesTests {
             KotoSessionFileLocation.requestedPreview(prompt: prompt, reply: reply, cwd: "/work")?.path
         }
         #expect(preview("请预览报告", "[报告](reports/today.md)") == "reports/today.md")
+        #expect(preview("预览功能怎么用", "[功能怎么用](help.md)") == nil)
+        #expect(preview("请预览 B", "[A](a.md) [B](b.md)") == "b.md")
+        #expect(preview("请预览 B", "[A](a.md)") == nil)
+        #expect(preview("请预览 B", "[B](one.md) [B](two.md)") == nil)
+        #expect(preview("请预览 main.swift", "[一](src/main.swift) [二](lib/main.swift)") == nil)
+        #expect(preview("请预览 src/main.swift", "[一](src/main.swift) [二](lib/main.swift)") == "src/main.swift")
+        #expect(preview("请预览", "[A](a.md)") == nil)
         #expect(preview("总结一下", "[报告](reports/today.md)") == nil)
         #expect(preview("请不要预览报告", "[报告](reports/today.md)") == nil)
         #expect(preview("请预览报告", "[报告](../private.md)") == nil)

@@ -2,16 +2,31 @@ import Foundation
 import KotoProtocol
 
 extension KotoSessionFileLocation {
-    /// Only a direct preview request can turn a reply's first workspace link into navigation.
+    /// Navigate only when a direct preview command identifies one workspace destination.
     public static func requestedPreview(prompt: String, reply: String, cwd: String) -> Self? {
-        let request = prompt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard request.range(of: #"^(请|请帮我|帮我)?(打开预览|预览|在工作台打开)|^(please )?preview\b"#,
-                            options: .regularExpression) != nil,
-              let markdown = try? AttributedString(markdown: reply),
-              let url = markdown.runs.compactMap({ $0.link }).first,
-              let location = Self(url: url, cwd: cwd),
-              !location.path.split(separator: "/").contains("..") else { return nil }
-        return location
+        let request = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let command = request.range(
+            of: #"^(?:(?:请帮我|请|帮我)?(?:打开预览|预览|在工作台打开)|(?:please )?preview\b)"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) else { return nil }
+        let target = request[command.upperBound...]
+            .trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "`「」“”！!。")))
+        guard !target.isEmpty, !target.contains(where: \.isNewline),
+              target.range(of: #"[?？]|怎么|如何|为什么|吗$|呢$"#, options: .regularExpression) == nil,
+              let markdown = try? AttributedString(markdown: reply) else { return nil }
+
+        var match: Self?
+        for (url, range) in markdown.runs[\.link] {
+            guard let url, let location = Self(url: url, cwd: cwd),
+                  !location.path.split(separator: "/").contains("..") else { continue }
+            let label = String(markdown[range].characters)
+            let name = (location.path as NSString).lastPathComponent
+            let matchesLabel = !target.contains("/") && !target.contains(".") && target == label
+            guard target == location.path || target == name || matchesLabel else { continue }
+            if let match, match != location { return nil }
+            match = location
+        }
+        return match
     }
 }
 
