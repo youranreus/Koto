@@ -1,10 +1,20 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { LocalDesktop } from "../apps/desktop/src/local.ts";
 import { DesktopProfile } from "../apps/desktop/src/profile.ts";
+import { terminalAction } from "../apps/desktop/src/terminal-actions.ts";
 import { DesktopWorkspace } from "../apps/desktop/src/workspace.ts";
 import { HubDaemon } from "../apps/hub/src/daemon.ts";
 import { HubStore } from "../apps/hub/src/store.ts";
@@ -1311,3 +1321,67 @@ it("attaches only to the original session and never replays an expired run", asy
   await next.terminals.close(sessionId, run);
   await vi.waitFor(() => expect(machine.machine.getPtyManager().getActivePtyCount()).toBe(0));
 });
+
+it("runs desktop actions only in authorized worktree subdirectories", async () => {
+  const { server, dir } = await setup();
+  const target = await attach(server, dir, "cwd", codingHarness());
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: target.project, stdio: "pipe" });
+  git("init", "-b", "main");
+  git(
+    "-c",
+    "user.name=Koto",
+    "-c",
+    "user.email=test@example.invalid",
+    "commit",
+    "--no-gpg-sign",
+    "--allow-empty",
+    "-m",
+    "seed",
+  );
+  const other = join(dir, "other");
+  git("worktree", "add", "--detach", other);
+  symlinkSync(other, join(target.project, "escape"));
+  const storage = new FileLocalStorage(join(dir, "profile"));
+  const client = new LocalClient({ storage });
+  cleanup.push(() => client.disconnect());
+  await client.connect(target.local);
+  client.startSession(client.snapshot().projects[0]?.projectId ?? "");
+  const { sessionId } = await client.createSession({ harnessId: "codex", prompt: "ready" });
+  await vi.waitFor(() => expect(client.snapshot().session?.status).toBe("idle"));
+  const run = (directory: string) =>
+    terminalAction(
+      client,
+      dir,
+      undefined,
+      {
+        targetKey: target.machineId,
+        sessionId,
+        scope: "a".repeat(64),
+        kind: "custom",
+        action: { name: "test", command: "pwd -P > marker; exec /bin/sh -i", directory },
+      },
+      () => true,
+    );
+  await expect(run("escape")).rejects.toMatchObject({ code: "forbidden" });
+  expect(existsSync(join(other, "marker"))).toBe(false);
+  expect(client.terminals.list(sessionId).items).toHaveLength(0);
+  const nested = join(target.project, "app's");
+  mkdirSync(nested);
+  symlinkSync(nested, join(target.project, "inside"));
+  await run("./inside");
+  await vi.waitFor(() => expect(readFileSync(join(nested, "marker"), "utf8")).toBe(`${nested}\n`));
+  expect(storage.terminals.load()?.panels[0]?.items[0]?.cwd).toBe(nested);
+  rmSync(join(target.project, "inside"));
+  symlinkSync(other, join(target.project, "inside"));
+  const pid = client.terminals.list(sessionId).items[0]?.pid;
+  client.disconnect();
+  const restored = new LocalClient({ storage });
+  cleanup.push(() => restored.disconnect());
+  await restored.connect(await connectLoopback(target.discovery));
+  await vi.waitFor(() =>
+    expect(restored.terminals.list(sessionId).items).toMatchObject([{ pid, status: "live" }]),
+  );
+  const item = restored.terminals.list(sessionId).items[0];
+  if (item) await restored.terminals.close(sessionId, item.id);
+}, 20000);

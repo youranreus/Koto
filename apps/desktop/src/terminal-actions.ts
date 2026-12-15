@@ -25,11 +25,11 @@ export function manifestActions(text: string): RunAction[] {
     )
     .map((name) => ({ name, command: `${tool} run ${name}`, directory: "" }));
 }
-export function runCommand(action: RunAction) {
+export function runOptions(action: RunAction) {
   const dir = action.directory.replace(/^\.\//, "");
-  if (!dir || dir === ".") return action.command;
+  if (!dir || dir === ".") return { runCommand: action.command };
   if (!workspacePath(dir)) throw Error("invalid_directory");
-  return `cd -- './${dir.replaceAll("'", "'\\''")}' || exit 1\n${action.command}`;
+  return { cwd: dir, runCommand: action.command };
 }
 export async function terminalAction(
   client: LocalClient,
@@ -83,7 +83,7 @@ export async function terminalAction(
       await term.input(sid, r.id, Buffer.from(r.data, r.binary ? "latin1" : "utf8"));
       return;
     case "custom":
-      await term.open(sid, { ...size, runCommand: runCommand(r.action) });
+      await term.open(sid, { ...size, ...runOptions(r.action) });
       return;
   }
   const { project, machineId } = client.snapshot();
@@ -99,7 +99,7 @@ export async function terminalAction(
   let saved = file.load() ?? [];
   const key = (item: RunAction) => digest("saved", item);
   if (r.kind === "save") {
-    runCommand(r.action);
+    runOptions(r.action);
     saved = [...saved.filter((action) => action.name !== r.action.name), r.action];
     file.save(saved);
   } else if (r.kind === "remove") {
@@ -124,7 +124,7 @@ export async function terminalAction(
   if (r.kind === "run") {
     const script = scripts.find((item) => item.id === r.id);
     if (!script) throw Error("obsolete");
-    await term.open(sid, { ...size, runCommand: runCommand(script) });
+    await term.open(sid, { ...size, ...runOptions(script) });
     return;
   }
   return scripts;

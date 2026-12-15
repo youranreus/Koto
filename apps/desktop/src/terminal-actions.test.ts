@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
 import { parseTerminal } from "./terminal-access.ts";
-import { manifestActions, runCommand } from "./terminal-actions.ts";
+import { manifestActions, runOptions } from "./terminal-actions.ts";
 
-it("uses only safe script names from the selected worktree and quotes directories", () => {
+it("uses only safe script names from the selected worktree and keeps directories out of shell commands", () => {
   expect(
     manifestActions(
       JSON.stringify({
@@ -11,10 +11,11 @@ it("uses only safe script names from the selected worktree and quotes directorie
       }),
     ),
   ).toEqual([{ name: "build", command: "pnpm run build", directory: "" }]);
-  expect(runCommand({ name: "build", directory: "app's", command: "echo ok" })).toEqual(
-    "cd -- './app'\\''s' || exit 1\necho ok",
-  );
-  expect(() => runCommand({ name: "build", directory: "../other", command: "echo ok" })).toThrow();
+  expect(runOptions({ name: "build", directory: "app's", command: "echo ok" })).toEqual({
+    cwd: "app's",
+    runCommand: "echo ok",
+  });
+  expect(() => runOptions({ name: "build", directory: "../other", command: "echo ok" })).toThrow();
 });
 it("rejects unknown arguments, raw command injection and invalid sizes", () => {
   const target = { targetKey: "m", sessionId: "s", scope: "e".repeat(64) };

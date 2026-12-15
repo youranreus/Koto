@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { posix } from "node:path";
 import {
   type CodingSession,
   ptyCloseResultSchema,
@@ -28,6 +29,7 @@ const savedEntry = z.strictObject({
   instanceId: z.uuid(),
   projectId: z.string().min(1),
   cwd: z.string().min(1),
+  pendingSubdirectory: z.literal(true).optional(),
   cols: z.int().positive(),
   rows: z.int().positive(),
 });
@@ -161,7 +163,9 @@ export class Terminals {
     const panel = this.panels.get(sessionId) ?? empty();
     return {
       ...panel,
-      items: panel.items.map(({ instanceId, stream, cwd, projectId, ...item }) => item),
+      items: panel.items.map(
+        ({ instanceId, stream, cwd, pendingSubdirectory, projectId, ...item }) => item,
+      ),
     };
   }
   private require(sessionId: string, id: string) {
@@ -181,14 +185,15 @@ export class Terminals {
     this.save();
     this.notify(sessionId);
   }
-  async open(sessionId: string, options: Size & { runCommand?: string }) {
+  async open(sessionId: string, options: Size & { runCommand?: string; cwd?: string }) {
     const session = this.selected(sessionId);
     const connection = this.connection;
     if (!connection?.connected || !connection.openPty) throw Error("offline");
-    const { cols, rows, runCommand } = options;
+    const { cols, rows, runCommand, cwd } = options;
     const item: Entry = {
       projectId: session.projectId,
       cwd: session.cwd,
+      ...(cwd === undefined ? {} : { pendingSubdirectory: true as const }),
       id: randomUUID(),
       instanceId: randomUUID(),
       status: "connecting",
@@ -201,6 +206,7 @@ export class Terminals {
       instanceId: item.instanceId,
       cols,
       rows,
+      ...(cwd === undefined ? {} : { cwd }),
       ...(runCommand === undefined ? {} : { runCommand }),
     });
     const panel = this.panels.get(sessionId) ?? empty();
@@ -233,7 +239,10 @@ export class Terminals {
       result.channel !== ptyChannel(result.ptyId) ||
       result.sessionId !== sessionId ||
       result.projectId !== item.projectId ||
-      result.cwd !== item.cwd ||
+      (item.pendingSubdirectory
+        ? posix.normalize(result.cwd) !== result.cwd ||
+          !result.cwd.startsWith(posix.join(item.cwd, "/"))
+        : result.cwd !== item.cwd) ||
       (run && !result.runStarted)
     )
       throw Error("wrong_terminal");
@@ -244,6 +253,13 @@ export class Terminals {
       !this.panels.get(sessionId)?.items.includes(item)
     )
       throw Error("offline");
+    // Machine resolves symlinks. Bind every future attachment to the exact
+    // canonical directory, even if the original link is later retargeted.
+    if (item.pendingSubdirectory) {
+      item.cwd = result.cwd;
+      delete item.pendingSubdirectory;
+      this.save();
+    }
     const stream = connection.openPty(result.ptyId);
     Object.assign(item, {
       stream,
