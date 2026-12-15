@@ -223,3 +223,38 @@ test("reload during scrolling restores the latest viewport before scrollend", as
   await page.reload();
   await expect.poll(top, { timeout: 3000 }).toBeCloseTo(expected, 0);
 });
+
+test("an unavailable file version cannot restore or record review progress", async ({ page }) => {
+  await page.goto("https://review.invalid/#unknown");
+  await page.evaluate(() =>
+    sessionStorage.setItem(
+      "review",
+      JSON.stringify({
+        scope: "all",
+        split: false,
+        pendingOnly: false,
+        reviewed: [],
+        path: "src/a.txt",
+        version: "unavailable",
+        y: 2400,
+      }),
+    ),
+  );
+  await page.reload();
+  const section = page.locator('section[data-path="src/a.txt"]');
+  await expect(section.getByRole("button", { name: "展开上下文" })).toBeVisible();
+  await expect(section.getByRole("button", { name: "标记已审阅" })).toBeDisabled();
+  await expect(section.getByText("000001 ", { exact: false })).toBeInViewport();
+  await page.getByRole("navigation", { name: "变更树" }).getByText("a.txt").click();
+  await expect(section.getByText("000001 ", { exact: false })).toBeInViewport();
+  await section.hover({ position: { x: 40, y: 200 } });
+  await page.mouse.wheel(0, 2400);
+  await expect
+    .poll(() => section.evaluate((el) => el.getBoundingClientRect().top))
+    .toBeLessThan(-2000);
+  await page.reload();
+  await expect(section.getByText("000001 ", { exact: false })).toBeInViewport({ timeout: 2000 });
+  expect(
+    await page.evaluate(() => JSON.parse(sessionStorage.getItem("review") ?? "{}")),
+  ).not.toHaveProperty("version");
+});

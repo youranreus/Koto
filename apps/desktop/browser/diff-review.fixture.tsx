@@ -33,7 +33,7 @@ function App() {
     isGitRepository: true,
     branch: "main",
     workspaceVersion: `git-review-v2:${"a".repeat(64)}`,
-    diffHash: String(revision),
+    diffHash: location.hash === "#unknown" ? "unavailable" : String(revision),
     totalAdditions: 2,
     totalDeletions: 1,
     stagedCount: 1,
@@ -53,7 +53,7 @@ function App() {
       previousPath: "src/old.txt",
       staged: n === 0,
       untracked: false,
-      diffHash: String(revision),
+      diffHash: location.hash === "#unknown" ? "unavailable" : String(revision),
       stagedHash: "S",
       unstagedHash: "U",
     })),
@@ -95,7 +95,9 @@ function App() {
             const name = path + scope + context;
             sessionStorage.setItem(name, String(Number(sessionStorage.getItem(name)) + 1));
             const current =
-              location.hash === "#large" || (location.hash === "#scroll" && path === "src/a.txt")
+              location.hash === "#large" ||
+              location.hash === "#unknown" ||
+              (location.hash === "#scroll" && path === "src/a.txt")
                 ? longPatch()
                 : path === "src/b.txt"
                   ? patch.replace("after", "b-only").replace("next", "b-only again")

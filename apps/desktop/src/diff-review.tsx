@@ -46,6 +46,11 @@ function fileHash(file: GitDiffFileSummary, scope: GitFileScope) {
   return scope === "all" ? file.diffHash : scope === "staged" ? file.stagedHash : file.unstagedHash;
 }
 
+function reviewVersion(file: GitDiffFileSummary | undefined, scope: GitFileScope) {
+  const hash = file && fileHash(file, scope);
+  return hash && hash !== "unavailable" ? hash : undefined;
+}
+
 function Stats({ additions, deletions }: { additions: number; deletions: number }) {
   return (
     <span className={styles.stats}>
@@ -436,7 +441,7 @@ function Change({
     const frame = requestAnimationFrame(() => restorePosition(path));
     return () => cancelAnimationFrame(frame);
   }, [ready, path]);
-  const valid = hash && hash !== "unavailable";
+  const valid = reviewVersion(file, scope);
   return (
     <section ref={section} data-path={path}>
       <header className={styles.header}>
@@ -632,7 +637,7 @@ export function DiffReview(props: DiffReviewProps) {
   }, [searchScope]);
   const markers = state.reviewed.filter((m) => {
     const f = versions.get(m.path);
-    return f && m.version !== "unavailable" && fileHash(f, m.scope) === m.version;
+    return reviewVersion(f, m.scope) === m.version;
   });
   const reviewed = new Set(markers.filter((m) => m.scope === scope).map((m) => m.path));
   const visible = files.filter((file) => !state.pendingOnly || !reviewed.has(file.path));
@@ -690,44 +695,55 @@ export function DiffReview(props: DiffReviewProps) {
     }
     notify(incomplete ? "部分文件未能加载，其余文件中未找到。" : "未找到");
   }
+  function validPosition(saved: ReviewState) {
+    return (
+      !!saved.path &&
+      !!saved.version &&
+      saved.version === reviewVersion(versions.get(saved.path), saved.scope)
+    );
+  }
   function readyForScroll(path: string) {
     const saved = restore.current;
     if (!saved || path !== saved.path) return;
     restore.current = undefined;
-    const f = versions.get(path);
     const element = section(path);
-    if (!f || !element || !saved.version || saved.version !== fileHash(f, scope)) return;
+    if (!element || saved.scope !== scope || !validPosition(saved)) return;
     element.scrollIntoView({ block: "start" });
     root.current
       ?.querySelector(`.${styles.scroller}`)
       ?.scrollBy(0, Math.min(saved.y ?? 0, element.clientHeight));
   }
   const locateSavedFile = useEffectEvent(() => {
-    const path = restore.current?.path;
-    const file = path && versions.get(path);
-    if (file && restore.current?.version === fileHash(file, scope))
-      section(file.path)?.scrollIntoView({ block: "start" });
+    const saved = restore.current;
+    if (saved?.path && saved.scope === scope && validPosition(saved))
+      section(saved.path)?.scrollIntoView({ block: "start" });
   });
   useLayoutEffect(() => {
     locateSavedFile();
   }, []);
   function change(patch: Partial<ReviewState>, scrolling = false) {
     const next = { ...state, scope, reviewed: markers, ...patch };
+    if (!validPosition(next)) {
+      delete next.version;
+      delete next.y;
+    }
     setState(next);
     props.onState(next, scrolling);
   }
   const clearStale = useEffectEvent(() => {
     change({ reviewed: markers });
   });
+  const stalePosition =
+    (state.version !== undefined || state.y !== undefined) && !validPosition(state);
   useEffect(() => {
-    if (markers.length !== state.reviewed.length) clearStale();
-  }, [markers.length, state.reviewed.length]);
+    if (stalePosition || markers.length !== state.reviewed.length) clearStale();
+  }, [markers.length, state.reviewed.length, stalePosition]);
   function jump(path: string) {
     restore.current = undefined;
     section(path)?.scrollIntoView({ block: "start" });
     const file = versions.get(path);
-    const version = file && fileHash(file, scope);
-    change({ path, y: 0, ...(version ? { version } : {}) });
+    const version = reviewVersion(file, scope);
+    change({ path, ...(version ? { version, y: 0 } : {}) });
   }
   function next() {
     const pending = files.filter((f) => !reviewed.has(f.path));
@@ -757,7 +773,7 @@ export function DiffReview(props: DiffReviewProps) {
     }
     const file = visible[low];
     const rect = file && section(file.path)?.getBoundingClientRect();
-    const version = file && fileHash(file, scope);
+    const version = reviewVersion(file, scope);
     if (!file || !rect || !version) return;
     const y = Math.max(0, Math.round(top - rect.top));
     if (state.path !== file.path || state.version !== version || state.y !== y)
@@ -881,7 +897,7 @@ export function DiffReview(props: DiffReviewProps) {
                 split={state.split}
                 reviewed={reviewed.has(file.path)}
                 toggle={() => {
-                  const version = fileHash(file, scope);
+                  const version = reviewVersion(file, scope);
                   if (!version) return;
                   change({
                     reviewed: reviewed.has(file.path)
