@@ -33,7 +33,7 @@
 
 ## 本轮核验范围
 
-在构建机 `~/Library/Application Support/KotoMigration/` 下对 P0–P5 归档至 `P5/20261216-cdb75b5` 的 `P*/2026*/SHA256SUMS`，以及 `P6/20261216-3bc2f97`、`P6/20261216-3b6be1f`、`P6/20261216-30c137d` 三次签名演练与 `P6/20261216-3b6be1f-regression`、`P6/20261216-6d180d0-regression` 两次隔离回归的同名清单，在各自目录执行 `shasum -a 256 -c SHA256SUMS`。共 49 份清单，1,547 条均匹配。按清单数／条目数分别为 P0 1／16、P1 3／65、P3 4／72、P4 6／158、P5 30／1,058、P6 5／178。含早期失败记录和重复产物，校验只证明文件与清单一致。未见独立 P2 清单。
+在构建机 `~/Library/Application Support/KotoMigration/` 下对 P0–P5 归档至 `P5/20261216-cdb75b5` 的 `P*/2026*/SHA256SUMS`，以及 `P6/20261216-3bc2f97`、`P6/20261216-3b6be1f`、`P6/20261216-30c137d` 三次签名演练与 `P6/20261216-3b6be1f-regression`、`P6/20261216-6d180d0-regression` 两次隔离回归的同名清单，在各自目录执行 `shasum -a 256 -c SHA256SUMS`。共 49 份清单，1,549 条均匹配。按清单数／条目数分别为 P0 1／16、P1 3／65、P3 4／72、P4 6／158、P5 30／1,058、P6 5／180。含早期失败记录和重复产物，校验只证明文件与清单一致。未见独立 P2 清单。
 
 [隔离回归](p6-regression.md)中，`3b6be1f` 的 21 步和 `6d180d0` 的 25 步均通过。后者全仓 Vitest 通过 1,024 项，跳过 1 项真实 agy 用例。桌面与设计包的浏览器测试各跑两轮，分别通过 138、42 项。协议、令牌与离线差异页面重建无漂移。`git diff --exit-code 87d3685 6d180d0 -- apple packages/protocol packages/design-tokens packages/diff-web` 无差异。复核了 [#114 的 Apple 记录](p5-settings.md) 29 份和 8 份生成及离线资源，未重跑 Swift 测试或归档。
 
