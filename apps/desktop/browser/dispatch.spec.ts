@@ -41,3 +41,21 @@ test("shows Git warnings before handoff and lets the user cancel", async ({ page
   await dialog.getByRole("button", { name: "取消" }).click();
   await expect(page.locator("output")).not.toContainText('"kind":"handoff"');
 });
+test("does not convert a pending stop confirmation into an unlock if another device locks first", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: "紧急停止", exact: true }).click();
+  await page.getByRole("button", { name: "全局紧急停止" }).click();
+  await page
+    .locator("main button")
+    .first()
+    .evaluate((button) => (button as HTMLButtonElement).click());
+  await expect(page.getByRole("button", { name: "确认停止" })).toBeDisabled({ timeout: 1000 });
+  await expect(page.getByRole("button", { name: "确认解除" })).toHaveCount(0);
+});
+test("disables both decisions on expiry", async ({ page }) => {
+  await page.clock.install();
+  await page.clock.fastForward(65000);
+  await expect(page.getByRole("button", { name: "批准", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "拒绝", exact: true })).toBeDisabled();
+});

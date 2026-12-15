@@ -157,7 +157,8 @@ function Request({
   );
 }
 function Emergency({ view, run }: Pick<Props, "view" | "run">) {
-  const [selected, choose] = useState<Panic["target"]>();
+  const [choice, choose] = useState<Pick<Panic, "target" | "lock">>();
+  const selected = choice?.target;
   const [open, setOpen] = useState(false);
   const { execute, error } = useRun(run);
   const machine =
@@ -192,16 +193,23 @@ function Emergency({ view, run }: Pick<Props, "view" | "run">) {
           停止所选范围的派发，取消待审批请求并中断相关任务。解除锁定不会自动重启任务。
         </Dialog.Description>
         <div className={styles.stack}>
-          {!selected ? (
+          {!choice ? (
             <>
-              <Button onClick={() => choose({ scope: "global" })}>
+              <Button
+                onClick={() => choose({ target: { scope: "global" }, lock: !view.globalLocked })}
+              >
                 {view.globalLocked ? "解除全局锁定" : "全局紧急停止"}
               </Button>
               {!view.globalLocked &&
                 view.machines.map((m) => (
                   <Button
                     key={m.machineId}
-                    onClick={() => choose({ scope: "machine", machineId: m.machineId })}
+                    onClick={() =>
+                      choose({
+                        target: { scope: "machine", machineId: m.machineId },
+                        lock: !m.locked,
+                      })
+                    }
                   >
                     {m.locked ? "解除锁定" : "停止"}
                     {m.name}
@@ -211,16 +219,21 @@ function Emergency({ view, run }: Pick<Props, "view" | "run">) {
             </>
           ) : (
             <>
+              {(locked !== !choice.lock || (!all && view.globalLocked)) && (
+                <span role="alert">锁定状态已变化，请取消后重新选择。</span>
+              )}
               <strong>所选范围为{all ? "全部设备" : (machine?.name ?? "已失效的设备")}</strong>
               <Button
-                disabled={busy || !view.connected || locked === undefined}
+                disabled={
+                  busy || !view.connected || locked !== !choice.lock || (!all && view.globalLocked)
+                }
                 variant="primary"
                 onClick={async () => {
                   if (
                     await execute({
                       kind: "panic",
-                      target: selected,
-                      lock: !locked,
+                      target: choice.target,
+                      lock: choice.lock,
                       confirmed: true,
                       token: view.token,
                     })
@@ -228,7 +241,7 @@ function Emergency({ view, run }: Pick<Props, "view" | "run">) {
                     close();
                 }}
               >
-                {locked ? "确认解除" : "确认停止"}
+                {choice.lock ? "确认停止" : "确认解除"}
               </Button>
             </>
           )}
