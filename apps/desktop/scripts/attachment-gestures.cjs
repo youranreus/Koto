@@ -141,6 +141,69 @@ async function check({ app, BrowserWindow, ipcMain }) {
     { ...target, kind: "attachFile", path: sample },
     { ...target, kind: "attachFile", path: "" },
   ]);
+  // Native clicks grant only the action displayed at capture, once and on the current route.
+  const stop = {
+    kind: "panic",
+    token: "scope",
+    target: { scope: "machine", machineId: "A" },
+    lock: true,
+    confirmed: true,
+  };
+  const retry = { kind: "retry", id: "old", confirmUnknown: true };
+  async function clickAction(kind, offered, requested, expected, targetKey = "m") {
+    const before = requests.length;
+    const pos = await evaluate(`(()=>{
+      const button = document.createElement("button");
+      button.style.cssText = "position:fixed;left:10px;top:100px;width:100px;height:40px;z-index:99999";
+      button.dataset.collaborationTarget = "m";
+      const key = "${kind}Action";
+      if (${!!offered}) button.dataset[key] = JSON.stringify(${JSON.stringify(offered)});
+      document.body.appendChild(button);
+      window.outcome = undefined;
+      button.onclick = () => {
+        const intent = ${JSON.stringify({ kind, targetKey, action: requested })};
+        button.dataset[key] = JSON.stringify(intent.action);
+        const invoke = () => window.koto.local(intent).then(()=>true,()=>false);
+        Promise.all([invoke(),invoke()]).then(result => {window.outcome=result; button.remove()});
+      };
+      const rect=button.getBoundingClientRect();
+      return {x:Math.round(rect.x+rect.width/2), y:Math.round(rect.y+rect.height/2)};
+    })()`);
+    for (const type of ["mousePressed", "mouseReleased"])
+      await driver.sendCommand("Input.dispatchMouseEvent", {
+        type,
+        ...pos,
+        button: "left",
+        clickCount: 1,
+      });
+    await until(() => evaluate("!!window.outcome"));
+    assert.deepEqual(await evaluate("window.outcome"), [expected, false]);
+    assert.equal(requests.length, before + Number(expected));
+  }
+  await clickAction("dispatch", undefined, stop, false);
+  await clickAction("dispatch", stop, { ...stop, lock: false }, false);
+  await clickAction("dispatch", stop, { ...stop, target: { scope: "global" } }, false);
+  await clickAction(
+    "dispatch",
+    stop,
+    { ...stop, target: { scope: "machine", machineId: "B" } },
+    false,
+  );
+  await clickAction("dispatch", stop, stop, false, "other");
+  await clickAction("dispatch", stop, stop, true);
+  const approve = {
+    kind: "approve",
+    token: "scope",
+    proposalId: "p",
+    prompt: "A",
+    runtimeMode: "auto",
+  };
+  await clickAction("dispatch", approve, { ...approve, prompt: "B" }, false);
+  await clickAction("dispatch", approve, { ...approve, proposalId: "q" }, false);
+  await clickAction("dispatch", approve, approve, true);
+  await clickAction("assistant", retry, { ...retry, id: "other" }, false);
+  await clickAction("assistant", retry, { ...retry, kind: "discard" }, false);
+  await clickAction("assistant", retry, retry, true);
   console.log("Koto attachment gestures passed", process.versions.electron);
 }
 if (process.versions.electron) {

@@ -411,6 +411,17 @@ test("one assistant surface handles shell commands, native task links, streaming
   await expect(button("确认重发")).toBeVisible();
   await button("确认重发").click();
   await expect(page.getByLabel("发送给小满")).toHaveValue("更新的草稿");
+  const paste = (suffix: string) =>
+    page.getByLabel("发送给小满").evaluate((editor, extra) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", "x".repeat(32 * 1024) + extra);
+      return editor.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+      );
+    }, suffix);
+  expect(await paste("")).toBe(true);
+  expect(await paste("好")).toBe(false);
+  await expect(page.getByLabel("发送给小满")).toHaveValue("更新的草稿");
   await button("任务抽屉").click();
   await expect(page.getByText("跟踪发布")).toBeVisible();
   await invoke({ kind: "kanban", taskId: "t" });
@@ -420,6 +431,7 @@ test("one assistant surface handles shell commands, native task links, streaming
   expect(await page.evaluate(() => (window as unknown as { actions: string[] }).actions)).toEqual([
     "interrupt",
     "retry",
+    "pasteText",
     "attach",
   ]);
 });

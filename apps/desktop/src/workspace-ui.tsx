@@ -119,6 +119,7 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
   }
   const commands = useWorkspaceCommands(bridge, view, busy, run);
   const dispatch = view.assistant && {
+    targetKey,
     view: view.assistant.dispatch,
     run: (action: import("@koto/client-core").DispatchAction) =>
       collaborate({ kind: "dispatch", action }),

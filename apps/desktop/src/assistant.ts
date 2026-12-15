@@ -1,6 +1,7 @@
 import { DispatchClient, type HubServices, MindClient, TaskClient } from "@koto/client-core";
 import type { CollaborationIntent } from "./assistant-actions.ts";
 import type { AttachmentServices } from "./attachment-input.ts";
+import { maxPastes } from "./paste.ts";
 
 type Snapshot = ReturnType<MindClient["snapshot"]>;
 function draft(input: Snapshot["draft"]) {
@@ -70,6 +71,7 @@ export class AssistantDesktop {
       busy,
       checked,
       status: session?.status,
+      ...(session && { sessionId: session.sessionId }),
       draft: draft(input),
       pending: operation(pending),
       failed: operation(failed),
@@ -140,9 +142,20 @@ export class AssistantDesktop {
         return mind.removeReference(a.uri);
       case "removeAttachment":
         return mind.removeAttachment(a.id);
+      case "pasteText":
+        if (mind.snapshot().draft.attachments.length >= maxPastes)
+          throw Error("too_many_attachments");
+        mind.importBytes({
+          filename: "粘贴的文本.txt",
+          mimeType: "text/plain",
+          source: "paste_text",
+          bytes: Buffer.from(a.text),
+        });
+        return;
       case "attachFile":
       case "pasteAttachment": {
-        if (mind.snapshot().draft.attachments.length >= 5) throw Error("too_many_attachments");
+        if (mind.snapshot().draft.attachments.length >= maxPastes)
+          throw Error("too_many_attachments");
         const file =
           dropped === undefined ? await io.attachment?.(a.kind, current) : { path: dropped };
         if (!file || !current()) return;

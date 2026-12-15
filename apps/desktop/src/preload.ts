@@ -75,12 +75,22 @@ window.addEventListener(
   true,
 );
 
-let activation: Event | undefined;
+function captureActivation(event: Event) {
+  // Snapshot the visible control before a renderer handler can relabel it.
+  const button = event.target instanceof Element ? event.target.closest("button") : null;
+  return {
+    event,
+    targetKey: button?.dataset.collaborationTarget,
+    dispatch: button?.dataset.dispatchAction,
+    assistant: button?.dataset.assistantAction,
+  };
+}
+let activation: ReturnType<typeof captureActivation> | undefined;
 function activate(event: Event) {
   if (!event.isTrusted) return;
-  activation = event;
+  activation = captureActivation(event);
   setTimeout(() => {
-    if (activation === event) activation = undefined;
+    if (activation?.event === event) activation = undefined;
   }, 0);
 }
 window.addEventListener("click", activate, true);
@@ -98,7 +108,7 @@ contextBridge.exposeInMainWorld("koto", {
     const intent = parseIntent(args[0]);
     if (intent.kind !== "read" && !intent.targetKey) throw Error("拒绝访问");
     if (intent.kind === "deleteSession") {
-      const current = activation;
+      const current = activation?.event;
       activation = undefined;
       const button =
         current?.target instanceof Element
@@ -116,22 +126,23 @@ contextBridge.exposeInMainWorld("koto", {
         throw Error("拒绝访问");
     }
     if (
-      (intent.kind === "dispatch" && intent.action.kind !== "refresh") ||
+      (intent.kind === "dispatch" &&
+        !["refresh", "prepare", "options"].includes(intent.action.kind)) ||
       (intent.kind === "assistant" &&
         ["resolveUnknown", "discard", "retry"].includes(intent.action.kind))
     ) {
       const current = activation;
       activation = undefined;
       if (
-        current?.type !== "click" ||
-        current.eventPhase === Event.NONE ||
-        !(current.target instanceof Element) ||
-        !current.target.closest("button")
+        current?.event.type !== "click" ||
+        current.event.eventPhase === Event.NONE ||
+        current.targetKey !== intent.targetKey ||
+        current[intent.kind] !== JSON.stringify(intent.action)
       )
         throw Error("拒绝访问");
     }
     if (intent.kind === "task" && intent.action.kind === "delete") {
-      const current = activation;
+      const current = activation?.event;
       activation = undefined;
       const el =
         current?.target instanceof Element
@@ -148,7 +159,8 @@ contextBridge.exposeInMainWorld("koto", {
     }
     if (
       intent.kind === "pasteAttachment" ||
-      (intent.kind === "assistant" && intent.action.kind === "pasteAttachment")
+      (intent.kind === "assistant" &&
+        (intent.action.kind === "pasteAttachment" || intent.action.kind === "pasteText"))
     ) {
       const current = gesture;
       gesture = undefined;
@@ -156,6 +168,10 @@ contextBridge.exposeInMainWorld("koto", {
         !current ||
         current.event.eventPhase === Event.NONE ||
         current.target.targetKey !== intent.targetKey ||
+        (intent.kind === "assistant" &&
+          intent.action.kind === "pasteText" &&
+          (!(current.event instanceof ClipboardEvent) ||
+            current.event.clipboardData?.getData("text/plain") !== intent.action.text)) ||
         (intent.kind === "assistant"
           ? !("assistant" in current.target)
           : !("projectId" in current.target) ||
@@ -190,7 +206,7 @@ contextBridge.exposeInMainWorld("koto", {
     if (args.length !== 1) throw Error("拒绝访问");
     const intent = parseSystemIntent(args[0]);
     if (intent.kind !== "menu" && intent.kind !== "browsers") {
-      const click = activation;
+      const click = activation?.event;
       activation = undefined;
       if (!click || click.eventPhase === Event.NONE) throw Error("拒绝访问");
     }

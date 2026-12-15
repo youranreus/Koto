@@ -1,8 +1,10 @@
 import type { TaskAction } from "@koto/client-core";
+import { validPastes } from "./paste.ts";
 
 export type AssistantAction =
   | { kind: "refresh" | "reconcile" | "interrupt" | "attachFile" | "pasteAttachment" }
   | { kind: "draft"; text: string }
+  | { kind: "pasteText"; text: string }
   | { kind: "send"; text: string; attachmentIds: string[]; references: string[] }
   | { kind: "removeAttachment"; id: string }
   | { kind: "addReference" | "removeReference" | "pin" | "unpin"; uri: string }
@@ -45,6 +47,10 @@ export function assistantAction(input: Record<string, unknown>): AssistantAction
     }
     case "draft":
       return count === 2 && typeof text === "string" && text.length <= 1024 * 1024
+        ? { kind, text }
+        : undefined;
+    case "pasteText":
+      return count === 2 && typeof text === "string" && validPastes([text])
         ? { kind, text }
         : undefined;
     case "removeAttachment":

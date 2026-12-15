@@ -85,6 +85,13 @@ it("does not grant assistant paste and destructive task access to scripts", asyn
   ).rejects.toThrow();
   await expect(
     bridge.local({
+      kind: "assistant",
+      targetKey: "m",
+      action: { kind: "pasteText", text: "x".repeat(32769) },
+    }),
+  ).rejects.toThrow("拒绝访问");
+  await expect(
+    bridge.local({
       kind: "task",
       targetKey: "m",
       action: { kind: "delete", taskId: "x", scope: "s", updatedAt: "old", confirmed: true },

@@ -3,6 +3,7 @@ import { type ReactNode, useState } from "react";
 import type { View } from "./access.ts";
 import styles from "./assistant.module.css";
 import type { AssistantAction, CollaborationIntent } from "./assistant-actions.ts";
+import { maxPastes, pasteLimit, pasteSize, pasteThreshold } from "./paste.ts";
 import { TaskBoard } from "./task-board.tsx";
 import type { useWorkspaceCommands } from "./workspace-commands.ts";
 
@@ -132,10 +133,12 @@ function Messages({
 }
 function Retry({
   data,
+  targetKey,
   act,
   reference,
 }: {
   data: Assistant;
+  targetKey: string | undefined;
   act: (action: AssistantAction) => void;
   reference: (uri: string) => ReactNode;
 }) {
@@ -144,6 +147,8 @@ function Retry({
   if (!op) return null;
   const id = op.clientActionId;
   const unknown = !!data.pending;
+  const retry = { kind: "retry", id, confirmUnknown: unknown } as const;
+  const discard = { kind: "discard", id, confirmUnknown: unknown } as const;
   return (
     <section role="status" className={styles.warning}>
       <strong>
@@ -168,13 +173,17 @@ function Retry({
               )}
               <Button
                 size="sm"
+                data-collaboration-target={targetKey}
+                data-assistant-action={
+                  !unknown || confirmation === id ? JSON.stringify(retry) : undefined
+                }
                 disabled={!data.connected}
                 onClick={() => {
                   if (unknown && confirmation !== id) {
                     setConfirmation(id);
                     return;
                   }
-                  act({ kind: "retry", id, confirmUnknown: unknown });
+                  act(retry);
                 }}
               >
                 {unknown ? (confirmation === id ? "确认重发" : "重新发送") : "重试"}
@@ -182,7 +191,9 @@ function Retry({
               <Button
                 variant="quiet"
                 size="sm"
-                onClick={() => act({ kind: "discard", id, confirmUnknown: unknown })}
+                data-collaboration-target={targetKey}
+                data-assistant-action={JSON.stringify(discard)}
+                onClick={() => act(discard)}
               >
                 丢弃此消息
               </Button>
@@ -248,6 +259,7 @@ export function AssistantSurface({ view, assistant: data, commands, run, childre
   const running = data.status === "running" || !!data.stream;
   const disabled = !data.connected || data.busy;
   const unknown = data.unknown;
+  const resolveAction = unknown && { kind: "resolveUnknown" as const, ...unknown };
   const sendable =
     !disabled &&
     !running &&
@@ -305,9 +317,13 @@ export function AssistantSurface({ view, assistant: data, commands, run, childre
           <Button
             size="sm"
             disabled={disabled}
+            data-collaboration-target={view.targetKey}
+            data-assistant-action={
+              resolve === unknown.admissionId ? JSON.stringify(resolveAction) : undefined
+            }
             onClick={() =>
-              resolve === unknown.admissionId
-                ? act({ kind: "resolveUnknown", ...unknown })
+              resolveAction && resolve === unknown.admissionId
+                ? act(resolveAction)
                 : setResolve(unknown.admissionId)
             }
           >
@@ -315,7 +331,7 @@ export function AssistantSurface({ view, assistant: data, commands, run, childre
           </Button>
         </div>
       )}
-      <Retry data={data} act={act} reference={reference} />
+      <Retry data={data} targetKey={view.targetKey} act={act} reference={reference} />
       <section
         data-composer=""
         data-assistant=""
@@ -361,17 +377,24 @@ export function AssistantSurface({ view, assistant: data, commands, run, childre
             );
           }}
           onPaste={(event) => {
+            const data = event.clipboardData;
+            const text = data.getData("text/plain");
             if (
-              event.clipboardData.files.length ||
-              event.clipboardData.types.some(
-                (t) =>
-                  t === "image/png" ||
-                  (t === "text/uri-list" && !event.clipboardData.getData("text/plain")),
-              )
+              data.files.length ||
+              data.types.includes("image/png") ||
+              data.getData("text/uri-list").startsWith("file:")
             ) {
               event.preventDefault();
               act({ kind: "pasteAttachment" });
+              return;
             }
+            const size = pasteSize(text);
+            if (size <= pasteThreshold) return;
+            event.preventDefault();
+            if (size > pasteLimit) setProblem("粘贴的文本超过 10 MiB，请缩短后再试。");
+            else if (attachments.length >= maxPastes)
+              setProblem("每条消息最多添加 5 个附件，请先移除部分附件。");
+            else act({ kind: "pasteText", text });
           }}
           onKeyDown={(event) => {
             if (

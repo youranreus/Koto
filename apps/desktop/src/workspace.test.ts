@@ -634,6 +634,10 @@ test("offline assistant drafts and native copies survive restart but stale or pa
   const save = { kind: "assistant", targetKey, action: { kind: "draft", text: "草稿" } };
   await app.run(parseIntent(save));
   await app.run(parseIntent({ kind: "assistant", targetKey, action: { kind: "attachFile" } }));
+  const paste = (text: string) =>
+    parseIntent({ kind: "assistant", targetKey, action: { kind: "pasteText", text } });
+  expect(() => paste("x".repeat(32768))).toThrow();
+  await app.run(paste(`${"x".repeat(32768)}好`));
   expect(() =>
     parseIntent({ kind: "assistant", targetKey, action: { kind: "attachFile", path: "/tmp/foo" } }),
   ).toThrow();
@@ -642,7 +646,7 @@ test("offline assistant drafts and native copies survive restart but stale or pa
   onTestFinished(() => next.close());
   expect(next.currentView().assistant?.draft).toMatchObject({
     text: "草稿",
-    attachments: [{ filename: "test.txt" }],
+    attachments: [{ filename: "test.txt" }, { filename: "粘贴的文本.txt", sizeBytes: 32771 }],
   });
   expect(JSON.stringify(next.currentView().assistant)).not.toContain("sha256");
   const stale = await next.run(
@@ -653,7 +657,7 @@ test("offline assistant drafts and native copies survive restart but stale or pa
     }),
   );
   expect(stale.assistantError).toContain("草稿已经变化");
-  expect(stale.assistant?.draft.attachments).toHaveLength(1);
+  expect(stale.assistant?.draft.attachments).toHaveLength(2);
   await expect(next.run(parseIntent(save))).rejects.toThrow();
   expect(io.open).not.toHaveBeenCalled();
 });
