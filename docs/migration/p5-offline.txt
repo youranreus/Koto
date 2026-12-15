@@ -110,3 +110,41 @@ V57 ✓ tests/client-attachments.test.ts > preserves the previous copy and clean
 
 历史执行 · 502703b · restore2.log
 Y1 ✓ tests/client-hub.integration.test.ts > restores pinned worktree files and review across a desktop restart without killing the PTY 850ms
+
+2026-12-16 · 基线 20a194a 集成 #115 六笔至 ca0ea71。沿用上述工具版本和临时 HOME、TMPDIR。
+K · ca0ea71 · unit-joined · 348/348，按下列摘录编号。仅使用替身管理服务。
+node_modules/.bin/vitest run --maxWorkers=1 --reporter=verbose apps/desktop/src packages/client-core/src
+K1 ✓ apps/desktop/src/managed.test.ts > CLI takeover rechecks work after consent and cannot interrupt a new task 4ms
+K2 ✓ apps/desktop/src/managed.test.ts > a confirmed idle takeover sends a non-forced commit and verifies process exit before registration 5ms
+K3 ✓ apps/desktop/src/managed.test.ts > declining a CLI takeover only probes, and a changed owner before commit releases the lease 7ms
+K4 ✓ apps/desktop/src/service-settings.test.ts > a failed desktop identity save leaves the original service data in place 11ms
+K5 ✓ apps/desktop/src/workspace.test.ts > confirmed service reset detaches only the old local cache and accepts a new local identity 36ms
+I · bc1454f · integration9 · 12/12，另 39 项未选，按成功行编号。临时回环使用模拟工具、假凭据、私有目录和真实 PTY。
+node_modules/.bin/vitest run --maxWorkers=1 --reporter=verbose tests/client-mind.integration.test.ts tests/client-hub.integration.test.ts apps/hub/src/hermes/config-store.test.ts -t 'restores pinned worktree|runs desktop actions|reads complete matching|never reassigns|attaches only to the original|keeps multibyte paste|routes desktop pairing|owns independent binary|checks a lost acknowledgement|does not post a late upload|retains offline private copies'
+I1 ✓ tests/client-hub.integration.test.ts > routes desktop pairing, first sends and follow-ups, retaining offline history after credential rejection 460ms
+I2 ✓ tests/client-hub.integration.test.ts > reads complete matching revisions from the selected local and remote workspaces 523ms
+I3 ✓ tests/client-hub.integration.test.ts > owns independent binary terminal streams on loopback 369ms
+I4 ✓ tests/client-hub.integration.test.ts > owns independent binary terminal streams on hub 485ms
+I5 ✓ tests/client-hub.integration.test.ts > attaches only to the original session and never replays an expired run 354ms
+I6 ✓ tests/client-hub.integration.test.ts > runs desktop actions only in authorized worktree subdirectories 440ms
+I7 ✓ tests/client-hub.integration.test.ts > keeps multibyte paste and following input ordered across the PTY byte budget 349ms
+I8 ✓ tests/client-hub.integration.test.ts > restores pinned worktree files and review across a desktop restart without killing either PTY 1059ms
+I9 ✓ tests/client-mind.integration.test.ts > retains offline private copies and distinct references until an explicit retry succeeds 382ms
+I10 ✓ tests/client-mind.integration.test.ts > checks a lost acknowledgement under its device only and never resubmits on cold start 324ms
+I11 ✓ tests/client-mind.integration.test.ts > does not post a late upload after invalidation or reuse another pairing 372ms
+I12 ✓ apps/hub/src/hermes/config-store.test.ts > HermesConfigStore > never reassigns the original generic seed after switching services or clearing keys 91ms
+J · e923533 · browser6 · 62/62，沿用上述 build 与 Playwright 命令及原始序号。
+初测修正了单栏属性、终端标记所在行和短补丁允许两标题共存的断言。双终端联验先选中实例再发送，后台实例拒绝输入。
+J10 ✓  10 browser/diff-review.spec.ts:170:1 › a truncated patch stays isolated while a sibling switches back to unified lines (413ms)
+J11 ✓  11 browser/diff-review.spec.ts:187:1 › one scroll viewport crosses files and pins the active file header (644ms)
+J19 ✓  19 browser/dispatch.spec.ts:101:1 › recent dispatch opens the created session on its own device and project (386ms)
+J48 ✓  48 browser/workspace.spec.ts:300:1 › one assistant surface handles shell commands, native task links, streaming, source safety and explicit retry (789ms)
+J49 ✓  49 browser/workspace.spec.ts:510:3 › Lexical accepts current file and skill candidates and defers to system panels and Chinese composition • Enter (924ms)
+J50 ✓  50 browser/workspace.spec.ts:510:3 › Lexical accepts current file and skill candidates and defers to system panels and Chinese composition • Meta+Enter (915ms)
+J53 ✓  53 browser/workspace.spec.ts:706:1 › routes files through the session, keeps independent tab history and restores only pinned locations (2.2s)
+J57 ✓  57 browser/workspace.spec.ts:1006:1 › session diff uses the pinned workspace, restores progress and confirms exact Git writes (1.7s)
+J58 ✓  58 browser/workspace.spec.ts:1175:1 › first click after running a command restarts only the expired terminal (654ms)
+J59 ✓  59 browser/workspace.spec.ts:1236:1 › terminal drawer moves and collapses without replacing either shell (950ms)
+J60 ✓  60 browser/workspace.spec.ts:1370:1 › setup, menu settings, protected Escape, cancel, retry and remove key (1.1s)
+J61 ✓  61 browser/workspace.spec.ts:1499:1 › local setup re-probes permissions and tools, saves CLI arguments discretely and cancels a drain (893ms)
+J62 ✓  62 browser/workspace.spec.ts:1599:1 › remote setup can switch to local and continue without tools or disk access (463ms)
