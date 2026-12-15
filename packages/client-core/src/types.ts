@@ -5,6 +5,7 @@ export interface LocalConnection {
   readonly machineId: string;
   readonly epochId: string;
   readonly connected: boolean;
+  uploadText?(text: string, filename: string): Promise<unknown>;
   request(
     method: string,
     params: Record<string, unknown>,

@@ -19,6 +19,7 @@ import {
   type LocalConnection,
   type LocalRecord,
 } from "../packages/client-core/src/index.ts";
+import { uploadPastes } from "../packages/client-core/src/pastes.ts";
 
 async function startMachine(adapter?: HarnessAdapter) {
   const baseDir = realpathSync(mkdtempSync(join(tmpdir(), "koto-test-client-")));
@@ -225,5 +226,25 @@ it("runs one first turn through Machine, records a real edit and reopens without
     proceed.resolve();
     finish.resolve();
     client.disconnect();
+  }
+});
+
+it("uploads a large UTF-8 paste to the authenticated Machine and rejects an obsolete reply", async () => {
+  const { discovery } = await startMachine();
+  const connection = await connectLoopback(discovery);
+  const paste = "文".repeat(10923);
+  try {
+    const [id] = await uploadPastes(connection, [paste], () => true);
+    const response = await fetch(`http://127.0.0.1:${discovery.port}/api/v1/attachments/${id}`, {
+      headers: { Authorization: `Bearer ${discovery.loopbackToken}` },
+    });
+    expect(response.headers.get("content-type")).toBe("text/plain");
+    expect(await response.text()).toBe(paste);
+    let current = true;
+    const uploading = uploadPastes(connection, [paste], () => current);
+    current = false;
+    await expect(uploading).rejects.toThrow();
+  } finally {
+    connection.close();
   }
 });

@@ -1,5 +1,6 @@
 import { codingSessionSchema, projectSchema, sessionCreateParamsSchema } from "@koto/protocol";
 import { z } from "zod";
+import { pastedTextsSchema } from "./pastes.ts";
 
 export const localCreateSchema = sessionCreateParamsSchema
   .pick({
@@ -13,14 +14,17 @@ export const localCreateSchema = sessionCreateParamsSchema
     createWorktree: true,
     attachmentIds: true,
   })
-  .extend({ prompt: z.string().refine((text) => text.trim().length > 0) })
-  .strict();
+  .extend({ prompt: z.string() })
+  .strict()
+  .refine(({ prompt, attachmentIds }) => !!prompt.trim() || !!attachmentIds?.length);
 export type LocalCreate = z.infer<typeof localCreateSchema>;
 
 const pendingCreateSchema = z.strictObject({
   clientActionId: z.string().min(1),
   createdAt: z.iso.datetime(),
   input: localCreateSchema,
+  pastedTexts: pastedTextsSchema.optional(),
+  sessionId: z.string().min(1).optional(),
 });
 export type PendingCreate = z.infer<typeof pendingCreateSchema>;
 export const localRecordSchema = z
@@ -30,11 +34,12 @@ export const localRecordSchema = z
     project: projectSchema,
     session: codingSessionSchema.optional(),
     pending: pendingCreateSchema.optional(),
+    failed: pendingCreateSchema.optional(),
   })
   .refine(
     ({ project, session, pending }) =>
       !session ||
-      (!pending &&
+      ((!pending || pending.sessionId === session.sessionId) &&
         session.projectId === project.projectId &&
         session.machineId === project.machineId),
   );

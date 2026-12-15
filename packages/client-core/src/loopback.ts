@@ -16,6 +16,7 @@ import {
   type StreamMux,
   sessionChannel,
 } from "@koto/transport";
+import { postText } from "./pastes.ts";
 import type { LocalConnection } from "./types.ts";
 
 function invalidTarget() {
@@ -62,6 +63,7 @@ export async function connectLoopback(input: DaemonDiscoveryInfo): Promise<Local
       get connected() {
         return connection.channel.state === "open" && mux.state === "open";
       },
+      uploadText: (text, filename) => postText(port, loopbackToken, text, filename),
       async request(method, params, clientActionId) {
         return mux.request(
           method,
