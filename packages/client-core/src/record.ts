@@ -1,5 +1,6 @@
 import {
   codingSessionSchema,
+  type EventFrame,
   eventFrameSchema,
   projectSchema,
   sessionCreateParamsSchema,
@@ -43,12 +44,29 @@ const pendingCreateSchema = z.strictObject({
   unconfirmed: z.literal(true).optional(),
 });
 export type PendingCreate = z.infer<typeof pendingCreateSchema>;
+const projectStateSchema = z
+  .strictObject({
+    project: projectSchema,
+    epochId: z.string().min(1),
+    session: codingSessionSchema.optional(),
+    pending: pendingCreateSchema.optional(),
+    failed: pendingCreateSchema.optional(),
+  })
+  .refine(
+    ({ session, project, pending }) =>
+      !session ||
+      ((!pending || pending.sessionId === session.sessionId) &&
+        session.projectId === project.projectId &&
+        session.machineId === project.machineId),
+  );
 export const localRecordSchema = z
   .strictObject({
     version: z.literal(1),
     epochId: z.string().min(1),
     project: projectSchema,
     session: codingSessionSchema.optional(),
+    directory: z.array(projectSchema).optional(),
+    inactive: z.array(projectStateSchema).optional(),
     drafts: z
       .array(z.strictObject({ rootPath: z.string().min(1), value: localDraftSchema }))
       .optional(),
@@ -65,11 +83,13 @@ export const localRecordSchema = z
     failed: pendingCreateSchema.optional(),
   })
   .refine(
-    ({ project, session, pending }) =>
-      !session ||
-      ((!pending || pending.sessionId === session.sessionId) &&
-        session.projectId === project.projectId &&
-        session.machineId === project.machineId),
+    ({ project, session, pending, directory, inactive }) =>
+      (!session ||
+        ((!pending || pending.sessionId === session.sessionId) &&
+          session.projectId === project.projectId &&
+          session.machineId === project.machineId)) &&
+      !directory?.some((p) => p.machineId !== project.machineId) &&
+      !inactive?.some((state) => state.project.machineId !== project.machineId),
   );
 export type LocalRecord = z.infer<typeof localRecordSchema>;
 
@@ -79,7 +99,7 @@ export const historySchema = z
   .strictObject({
     epochId: z.string().min(1),
     session: codingSessionSchema,
-    events: z.array(eventFrameSchema).max(200),
+    events: z.array(eventFrameSchema),
   })
   .refine(({ session, epochId, events }) =>
     events.every(
@@ -93,7 +113,42 @@ export const historySchema = z
   );
 export type History = z.infer<typeof historySchema>;
 export interface LocalStorage {
-  readonly history?: { load(): History | undefined; save(history: History): void };
+  readonly history?: { load(sessionId: string): History | undefined; save(history: History): void };
   load(): LocalRecord | undefined;
   save(record: LocalRecord): void;
+}
+
+// Event payloads are open records. Cache only the transcript projection,
+// never provider metadata, tool inputs, runtime answers or attachment URLs.
+export function transcriptEvent(frame: EventFrame): EventFrame {
+  const { sessionId, turnId, text, attachments, request, toolCall } = frame.payload;
+  const payload: EventFrame["payload"] = {};
+  if (typeof sessionId === "string") payload.sessionId = sessionId;
+  if (typeof turnId === "string") payload.turnId = turnId;
+  if (
+    ["session.user_message", "session.assistant_message", "session.thinking"].includes(
+      frame.event,
+    ) &&
+    typeof text === "string"
+  )
+    payload.text = text;
+  if (frame.event === "session.user_message" && Array.isArray(attachments) && attachments.length)
+    payload.attachments = [{}];
+  if (request && typeof request === "object" && !Array.isArray(request)) {
+    const summary: EventFrame["payload"] = {};
+    for (const key of ["kind", "status", "decision"]) {
+      const value = request[key];
+      if (typeof value === "string") summary[key] = value;
+    }
+    payload.request = summary;
+  }
+  if (toolCall && typeof toolCall === "object" && !Array.isArray(toolCall)) {
+    const summary: EventFrame["payload"] = {};
+    for (const key of ["toolCallId", "title", "status"]) {
+      const value = toolCall[key];
+      if (typeof value === "string") summary[key] = value;
+    }
+    payload.toolCall = summary;
+  }
+  return { ...frame, payload };
 }

@@ -236,7 +236,20 @@ it("runs one first turn through Machine, records a real edit and reopens without
     client.disconnect();
     const reopened = new LocalClient({ storage });
     try {
-      await reopened.connect(await connectLoopback(discovery));
+      const fresh = await connectLoopback(discovery);
+      await reopened.connect({
+        ...fresh,
+        subscribe: (id, frame, base, after) =>
+          fresh.subscribe(
+            id,
+            frame,
+            (snapshot) => base({ ...snapshot, recentEvents: snapshot.recentEvents.slice(-1) }),
+            after,
+          ),
+      });
+      expect(reopened.snapshot().historyTruncated).toBe(true);
+      await reopened.refreshSession(true);
+      expect(reopened.snapshot().historyTruncated).toBe(false);
       expect(reopened.snapshot().detail).toBe("ready");
       expect(reopened.snapshot().session?.sessionId).toBe(session.sessionId);
       expect(
@@ -356,5 +369,40 @@ it("reconciles a lost creation reply including a paste on a fresh client using o
     expect(executions).toBe(1);
   } finally {
     reader.disconnect();
+  }
+});
+
+it("restores project drafts offline and accepts a newer authenticated epoch on a private Machine", async () => {
+  const { project, discovery } = await startMachine();
+  const dir = join(project, "..", "desktop");
+  const storage = new FileLocalStorage(dir);
+  const client = new LocalClient({ storage });
+  await client.connect(await connectLoopback(discovery));
+  try {
+    const p = await client.registerProject(project);
+    client.saveDraft({ projectId: p.projectId, prompt: "unsent" });
+    const second = join(project, "..", "second");
+    mkdirSync(second);
+    await client.registerProject(second);
+    client.disconnect();
+    const cold = new LocalClient({ storage: new FileLocalStorage(dir) });
+    cold.selectProject(p.projectId);
+    expect(cold.snapshot().composer?.prompt).toBe("unsent");
+    const cached = storage.load();
+    if (!cached) throw Error("missing_record");
+    storage.save({ ...cached, epochId: "old-epoch" });
+    const restored = new LocalClient({ storage });
+    try {
+      await restored.connect(await connectLoopback(discovery));
+      expect(restored.snapshot()).toMatchObject({
+        connected: true,
+        composer: { prompt: "unsent" },
+      });
+      expect(storage.load()?.epochId).toBe(discovery.epochId);
+    } finally {
+      restored.disconnect();
+    }
+  } finally {
+    client.disconnect();
   }
 });

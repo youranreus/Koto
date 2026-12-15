@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createKotoError, KotoTransportError } from "@koto/transport";
 import { expect, test } from "vitest";
-import { LocalClient, type LocalConnection, type LocalRecord } from "./index.ts";
+import { FileLocalStorage, LocalClient, type LocalConnection, type LocalRecord } from "./index.ts";
 
 const timestamp = "2026-12-15T00:00:00.000Z";
 const project = {
@@ -1040,4 +1043,230 @@ test("a follow-up is pinned to the active session and persists before send; offl
   expect(restarted.snapshot().composer).toBeUndefined();
   expect(restarted.snapshot().pending).toBeUndefined();
   expect(commands).toEqual(["session.create", "session.prompt"]);
+});
+
+test("an authenticated Machine may reset its epoch without inheriting a live cursor or losing a draft", async () => {
+  const storage = memory();
+  storage.save({ version: 1, project, epochId: "epoch", session });
+  const client = new LocalClient({ storage });
+  let stale!: Parameters<LocalConnection["subscribe"]>[1];
+  await client.connect(
+    connection({
+      subscribe: async (_, frame, base) => {
+        stale = frame;
+        base(snapshot);
+        return () => {};
+      },
+    }),
+  );
+  client.saveDraft({ projectId: "p", sessionId: "s", prompt: "preserve" });
+  const cursors: (number | undefined)[] = [];
+  await client.connect(
+    connection({
+      epochId: "fresh",
+      request: async () => ({ ...directory, epochId: "fresh" }),
+      subscribe: async (_, __, base, after) => {
+        cursors.push(after);
+        base({
+          ...snapshot,
+          epochId: "fresh",
+          sessionSeq: 1,
+          session: { ...session, sessionSeq: 1 },
+          recentEvents: [
+            {
+              ...accepted,
+              seq: 1,
+              epochId: "fresh",
+              payload: { ...accepted.payload, text: "fresh" },
+            },
+          ],
+        });
+        return () => {};
+      },
+    }),
+  );
+  stale({ ...accepted, seq: 3 });
+  expect(cursors).toEqual([undefined]);
+  expect(client.snapshot()).toMatchObject({
+    connected: true,
+    detail: "ready",
+    composer: { prompt: "preserve" },
+    events: [{ payload: { text: "fresh" } }],
+  });
+  expect(storage.load()?.epochId).toBe("fresh");
+});
+
+test("cold offline selection restores each project's session, draft and pending independently", async () => {
+  const storage = memory();
+  const client = new LocalClient({ storage });
+  const second = { ...project, projectId: "p2", rootPath: "/two" };
+  await client.connect(
+    connection({
+      request: async (method) => {
+        if (method === "project.list") return { ...directory, projects: [project, second] };
+        if (method === "session.create") return created;
+        throw Error("lost");
+      },
+      subscribe: async (_, __, base) => {
+        base(snapshot);
+        return () => {};
+      },
+    }),
+  );
+  client.selectProject("p");
+  await client.createSession({ prompt: "go" });
+  await expect(client.promptSession({ sessionId: "s", prompt: "uncertain" })).rejects.toThrow(
+    "lost",
+  );
+  const offline = new LocalClient({ storage });
+  expect(offline.snapshot().projects.map((p) => p.projectId)).toEqual(["p", "p2"]);
+  offline.saveDraft({ projectId: "p", sessionId: "s", prompt: "next" });
+  offline.selectProject("p2");
+  expect(offline.snapshot().pending).toBeUndefined();
+  offline.saveDraft({ projectId: "p2", prompt: "other" });
+  const restored = new LocalClient({ storage });
+  restored.selectProject("p");
+  expect(restored.snapshot()).toMatchObject({
+    session: { sessionId: "s" },
+    pending: { input: { prompt: "uncertain" } },
+    composer: { prompt: "next" },
+  });
+  restored.selectProject("p2");
+  expect(restored.snapshot()).toMatchObject({ composer: { prompt: "other" }, connected: false });
+});
+
+test("a matching pending action in a new epoch is never inferred or resent", async () => {
+  const storage = waiting();
+  const client = new LocalClient({ storage });
+  const calls: string[] = [];
+  await client.connect(
+    connection({
+      epochId: "fresh",
+      request: async (method) => {
+        calls.push(method);
+        return { ...directory, epochId: "fresh" };
+      },
+    }),
+  );
+  expect(calls).toEqual(["project.list"]);
+  expect(client.snapshot().pending?.clientActionId).toBe("action");
+  expect(client.snapshot().returnableId).toBeUndefined();
+  expect(client.snapshot().connected).toBe(true);
+});
+
+test("cold selection preserves older observed text across project switches and a short fresh snapshot", async ({
+  onTestFinished,
+}) => {
+  const dir = mkdtempSync(join(tmpdir(), "koto-text-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const storage = new FileLocalStorage(dir);
+  const projects = [project, { ...project, projectId: "p2", rootPath: "/two" }];
+  let client = new LocalClient({ storage });
+  let tail = false;
+  const link = connection({
+    request: async (method) => (method === "project.list" ? { ...directory, projects } : created),
+    subscribe: async (_, __, base) => {
+      const all = Array.from({ length: 201 }, (_, i) => ({
+        ...accepted,
+        seq: i + 1,
+        payload: {
+          ...accepted.payload,
+          text: String(i),
+          secret: { loopbackToken: "do-not-cache" },
+        },
+      }));
+      base({
+        ...snapshot,
+        session: { ...session, sessionSeq: 201 },
+        sessionSeq: 201,
+        recentEvents: tail ? all.slice(-200) : all,
+      });
+      return () => {};
+    },
+  });
+  await client.connect(link);
+  client.selectProject("p");
+  await client.createSession({ prompt: "go" });
+  client.disconnect();
+  tail = true;
+  client = new LocalClient({ storage: new FileLocalStorage(dir) });
+  expect(client.snapshot().events).toHaveLength(201);
+  expect(JSON.stringify(client.snapshot().events)).not.toContain("do-not-cache");
+  await client.connect(link);
+  expect(client.snapshot().events[0]?.payload.text).toBe("0");
+  client.selectProject("p2");
+  client.disconnect();
+  const offline = new LocalClient({ storage: new FileLocalStorage(dir) });
+  offline.selectProject("p");
+  expect(offline.snapshot().events).toHaveLength(201);
+  expect(offline.snapshot().historyTruncated).toBe(false);
+});
+
+test("returning a pending action never discards a new draft", async () => {
+  const client = new LocalClient({ storage: waiting() });
+  await client.connect(history(async () => ({ ...snapshot, recentEvents: [] })));
+  client.saveDraft({ projectId: "p", prompt: "next" });
+  await client.returnToDraft("p", "action");
+  expect(client.snapshot()).toMatchObject({
+    composer: { prompt: "next" },
+    failed: { unconfirmed: true, input: { prompt: "go" } },
+  });
+});
+test("a short server window is marked incomplete until a longer snapshot arrives", async () => {
+  const client = new LocalClient({ storage: memory() });
+  let full = false;
+  await client.connect(
+    connection({
+      request: async (method) => (method === "project.list" ? directory : created),
+      subscribe: async (_, __, base, cursor) => {
+        expect(cursor).toBe(full ? 0 : undefined);
+        base({
+          ...snapshot,
+          session: { ...session, sessionSeq: 2 },
+          sessionSeq: 2,
+          recentEvents: [...(full ? [{ ...accepted, seq: 1 }] : []), { ...accepted, seq: 2 }],
+        });
+        return () => {};
+      },
+    }),
+  );
+  client.selectProject("p");
+  await client.createSession({ prompt: "go" });
+  expect(client.snapshot().historyTruncated).toBe(true);
+  full = true;
+  await client.refreshSession(true);
+  expect(client.snapshot().historyTruncated).toBe(false);
+});
+
+test("cursor zero replays a missing prefix without reapplying old events to live state", async () => {
+  const client = new LocalClient({ storage: memory() });
+  await client.connect(
+    connection({
+      request: async (method) => (method === "project.list" ? directory : created),
+      subscribe: async (_, frame, base, cursor) => {
+        if (cursor === 0) {
+          frame({
+            ...accepted,
+            seq: 1,
+            event: "session.turn.started",
+            payload: { sessionId: "s", turnId: "obsolete" },
+          });
+          frame(accepted);
+        } else
+          base({
+            ...snapshot,
+            session: { ...session, sessionSeq: 2 },
+            sessionSeq: 2,
+            recentEvents: [accepted],
+          });
+        return () => {};
+      },
+    }),
+  );
+  client.selectProject("p");
+  await client.createSession({ prompt: "go" });
+  await client.refreshSession(true);
+  expect(client.snapshot().historyTruncated).toBe(false);
+  expect(client.snapshot().session?.activeTurnId).not.toBe("obsolete");
+  expect(client.snapshot().events.map((e) => e.seq)).toEqual([1, 2]);
 });

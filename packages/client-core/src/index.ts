@@ -20,6 +20,7 @@ import {
   localCreateSchema,
   localDraftSchema,
   localRecordSchema,
+  transcriptEvent,
 } from "./record.ts";
 import {
   answerSchema,
@@ -92,10 +93,14 @@ export class LocalClient {
     this.newId = options.newId ?? randomUUID;
     const record = this.storage.load();
     this.record = record === undefined ? undefined : localRecordSchema.parse(record);
+    this.projects = this.record?.directory ?? (this.record ? [this.record.project] : []);
+    this.restoreHistory();
+  }
+  private restoreHistory() {
     const target = this.record?.session;
     if (target) {
       try {
-        const history = this.storage.history?.load();
+        const history = this.storage.history?.load(target.sessionId);
         if (
           history &&
           history.epochId === this.record?.epochId &&
@@ -126,13 +131,14 @@ export class LocalClient {
     const { session, events } = feed;
     if (
       this.savedHistory?.session.sessionId === session.sessionId &&
-      this.savedHistory.session.sessionSeq === session.sessionSeq
+      this.savedHistory.session.sessionSeq === session.sessionSeq &&
+      this.savedHistory.events.length === events.length
     )
       return;
     const history = {
       epochId: this.record.epochId,
       session: { ...session },
-      events: events.slice(-200),
+      events: events.map(transcriptEvent),
     };
     try {
       this.storage.history.save(history);
@@ -146,16 +152,18 @@ export class LocalClient {
     for (const listener of this.listeners) listener(this.snapshot());
   }
   private save(record: LocalRecord) {
-    const checked = localRecordSchema.parse(record);
+    const checked = localRecordSchema.parse({ ...record, directory: this.projects });
     this.storage.save(checked);
+    this.checkedPending = record.pending === this.checkedPending ? checked.pending : undefined;
     this.record = checked;
-    this.checkedPending = undefined;
     this.publish();
   }
   get connected() {
     return this.ready && this.connection?.connected === true;
   }
   snapshot() {
+    const events = this.feed?.events ?? this.savedHistory?.events ?? [];
+    const session = this.feed?.session ?? this.savedHistory?.session ?? this.record?.session;
     return structuredClone({
       machineId: this.connection?.machineId ?? this.record?.project.machineId,
       connected: this.connected,
@@ -168,7 +176,7 @@ export class LocalClient {
           value.sessionId === this.record.session?.sessionId,
       )?.value,
       project: this.record?.project,
-      session: this.feed?.session ?? this.savedHistory?.session ?? this.record?.session,
+      session,
       pending: this.record?.pending,
       returnableId:
         this.ready && this.connection?.connected && this.record?.pending === this.checkedPending
@@ -176,7 +184,8 @@ export class LocalClient {
           : undefined,
       failed: this.record?.failed,
       runtimeRequests: [...(this.feed?.runtime.values() ?? [])],
-      events: this.feed?.events ?? this.savedHistory?.events ?? [],
+      events,
+      historyTruncated: events.length < (session?.sessionSeq ?? 0),
       order: this.feed?.order ?? [],
       draft: this.feed?.draft,
       detail: this.detail,
@@ -193,9 +202,7 @@ export class LocalClient {
         !connection.connected ||
         !connection.machineId ||
         !connection.epochId ||
-        (this.record &&
-          (this.record.project.machineId !== connection.machineId ||
-            this.record.epochId !== connection.epochId))
+        (this.record && this.record.project.machineId !== connection.machineId)
       )
         throw new Error("local_identity_mismatch");
       const result = projectListResultSchema.parse(await connection.request("project.list", {}));
@@ -207,6 +214,24 @@ export class LocalClient {
       )
         throw new Error("local_directory_mismatch");
       this.projects = result.projects;
+      const selected = this.record;
+      if (selected && selected.epochId !== connection.epochId) {
+        if (this.feed)
+          this.savedHistory = {
+            session: this.feed.session,
+            events: this.feed.events,
+            epochId: selected.epochId,
+          };
+        this.feed = undefined;
+        this.detail = "idle";
+        if (
+          !selected.pending &&
+          !selected.session &&
+          !selected.failed?.sessionId &&
+          this.listed(selected)
+        )
+          this.save({ ...selected, epochId: connection.epochId });
+      }
       if (this.record?.pending) await this.reconcile(connection);
       if (this.connection !== connection || !connection.connected) throw new Error("disconnected");
       this.ready = true;
@@ -228,6 +253,11 @@ export class LocalClient {
     this.stopClose = undefined;
     previous?.close();
     if (previous) this.publish();
+  }
+  private listed(record: LocalRecord) {
+    return this.projects.some(
+      (p) => p.projectId === record.project.projectId && p.rootPath === record.project.rootPath,
+    );
   }
   private online() {
     if (!this.ready || !this.connection?.connected) throw new Error("offline");
@@ -268,32 +298,49 @@ export class LocalClient {
     }
   }
   selectProject(projectId: string) {
-    const connection = this.online();
+    const epochId = this.connection?.epochId ?? this.record?.epochId;
     const project = this.projects.find((p) => p.projectId === projectId);
-    if (!project || this.record?.pending || this.registering) throw new Error("cannot_select");
-    this.activateProject(project, connection.epochId);
+    if (!project || !epochId || this.registering || (this.connection && !this.connected))
+      throw new Error("cannot_select");
+    if (
+      this.record?.project.projectId === projectId &&
+      this.record.project.rootPath === project.rootPath
+    )
+      return;
+    this.activateProject(project, epochId);
   }
   private activateProject(project: Project, epochId: string) {
     const previous = this.record;
-    const failures = [...(previous?.otherFailures ?? [])];
-    if (previous?.failed) {
-      const { projectId, rootPath } = previous.project;
-      failures.push({ projectId, rootPath, failed: previous.failed });
+    const inactive = [...(previous?.inactive ?? [])];
+    if (previous) {
+      const { project: old, session, pending, failed, epochId: oldEpoch } = previous;
+      inactive.push({ project: old, session, pending, failed, epochId: oldEpoch });
     }
-    const selected = failures.findIndex(
-      (item) => item.projectId === project.projectId && item.rootPath === project.rootPath,
-    );
-    const failed = selected < 0 ? undefined : failures.splice(selected, 1)[0]?.failed;
+    const matches = (p: Pick<Project, "projectId" | "rootPath">) =>
+      p.projectId === project.projectId && p.rootPath === project.rootPath;
+    const selected = inactive.findIndex((item) => matches(item.project));
+    const stored = selected < 0 ? undefined : inactive.splice(selected, 1)[0];
+    const legacy = previous?.otherFailures?.find(matches)?.failed;
+    const otherFailures = previous?.otherFailures?.filter((item) => !matches(item));
     this.clearFeed();
     this.save({
       version: 1,
-      epochId,
+      epochId:
+        stored && (stored.pending || stored.session || stored.failed?.sessionId)
+          ? stored.epochId
+          : epochId,
       project,
+      session: stored?.session,
+      pending: stored?.pending,
+      failed: stored?.failed ?? legacy,
       drafts: previous?.drafts,
-      ...(failed ? { failed } : {}),
-      ...(failures.length ? { otherFailures: failures } : {}),
+      inactive,
+      otherFailures,
     });
-    if (failed?.sessionId) void this.refreshSession();
+    this.restoreHistory();
+    this.publish();
+    if (this.connected && (stored?.pending || stored?.session || this.record?.failed?.sessionId))
+      void this.refreshSession().catch(() => {});
   }
   saveDraft(input: LocalDraft) {
     const record = this.record;
@@ -301,7 +348,6 @@ export class LocalClient {
     if (
       !record ||
       record.project.projectId !== value.projectId ||
-      record.pending ||
       record.session?.sessionId !== value.sessionId
     )
       throw Error("wrong_draft_target");
@@ -346,6 +392,7 @@ export class LocalClient {
     if (
       !record ||
       record.pending ||
+      record.epochId !== connection.epochId ||
       (record.session && !retry) ||
       (!followUp &&
         retry &&
@@ -354,9 +401,7 @@ export class LocalClient {
           input.harnessId !== record.failed?.input.harnessId ||
           input.model !== record.failed?.input.model)) ||
       this.registering ||
-      !this.projects.some(
-        (p) => p.projectId === record.project.projectId && p.rootPath === record.project.rootPath,
-      )
+      !this.listed(record)
     )
       throw new Error("cannot_create");
     if (pastedTexts?.length) {
@@ -404,7 +449,12 @@ export class LocalClient {
           result.turn.sessionId !== retry
         )
           throw new Error("wrong_session");
-        this.save({ ...submitted, session, failed: undefined });
+        this.save({
+          ...(this.record ?? submitted),
+          pending: undefined,
+          session,
+          failed: undefined,
+        });
         await this.refreshSession();
         return session;
       }
@@ -432,10 +482,14 @@ export class LocalClient {
           sessionId &&
           (rejected || error.code === "internal_error")
         ) {
-          this.save({ ...submitted, failed: { ...pending, sessionId } });
+          this.save({
+            ...(this.record ?? submitted),
+            pending: undefined,
+            failed: { ...pending, sessionId },
+          });
           await this.refreshSession();
         } else if (rejected) {
-          this.save({ ...submitted, failed: pending });
+          this.save({ ...(this.record ?? submitted), pending: undefined, failed: pending });
         }
       }
       throw error;
@@ -448,9 +502,24 @@ export class LocalClient {
       !matchesCreation(session, record.project, pending.input)
     )
       throw new Error("wrong_session");
-    this.save({ ...submitted, failed: undefined, session });
+    this.save(this.confirmed(this.record ?? submitted, session));
     await this.refreshSession();
     return session;
+  }
+  private confirmed(
+    record: LocalRecord,
+    session: NonNullable<LocalRecord["session"]>,
+  ): LocalRecord {
+    // Text composed while awaiting the first receipt follows the newly confirmed session.
+    const drafts = record.drafts?.map((draft) =>
+      draft.value.projectId === record.project.projectId &&
+      draft.rootPath === record.project.rootPath &&
+      !draft.value.sessionId &&
+      !record.session
+        ? { ...draft, value: { ...draft.value, sessionId: session.sessionId } }
+        : draft,
+    );
+    return { ...record, session, drafts, pending: undefined, failed: undefined };
   }
   private readonly stopping = new Set<string>();
   async stopTurn(input: TurnTarget) {
@@ -525,12 +594,7 @@ export class LocalClient {
     this.checkedPending = undefined;
     const record = this.record;
     const pending = record?.pending;
-    if (
-      !pending ||
-      !this.projects.some(
-        (p) => p.projectId === record.project.projectId && p.rootPath === record.project.rootPath,
-      )
-    )
+    if (!pending || record.epochId !== connection.epochId || !this.listed(record))
       return "incomplete";
     const generation = this.generation;
     const current = () =>
@@ -538,23 +602,19 @@ export class LocalClient {
       this.generation === generation &&
       this.connection === connection &&
       connection.connected &&
-      this.record === record;
+      this.record?.pending?.clientActionId === pending.clientActionId;
     // A failed read cannot authorize a retry or discard an unknown operation.
     const result = await findReceipt(connection, record.project, pending, current).catch(
       () => ({ status: "incomplete" }) as const,
     );
     if (!current()) return "incomplete";
     if (result.status !== "confirmed") {
-      if (result.status === "missing") this.checkedPending = pending;
+      if (result.status === "missing") this.checkedPending = this.record?.pending;
       this.publish();
       return result.status;
     }
     const receipt = result.feed;
-    const next = localRecordSchema.parse({
-      ...record,
-      session: receipt.session,
-      pending: undefined,
-    });
+    const next = localRecordSchema.parse(this.confirmed(this.record ?? record, receipt.session));
     this.storage.save(next);
     this.record = next;
     this.checkedPending = undefined;
@@ -587,43 +647,60 @@ export class LocalClient {
 
     const { prompt, harnessId, model } = pending.input;
     const drafts = otherDrafts(record);
-    drafts.push({
-      rootPath: record.project.rootPath,
-      value: {
-        projectId,
-        prompt,
-        harnessId,
-        model,
-        pastedTexts: pending.pastedTexts,
-        ...(record.session ? { sessionId: record.session.sessionId } : {}),
-      },
-    });
+    const keepDraft = drafts.length !== (record.drafts?.length ?? 0);
+    if (!keepDraft)
+      drafts.push({
+        rootPath: record.project.rootPath,
+        value: {
+          projectId,
+          prompt,
+          harnessId,
+          model,
+          pastedTexts: pending.pastedTexts,
+          ...(record.session ? { sessionId: record.session.sessionId } : {}),
+        },
+      });
     // An uncertain prompt already bound to a session can only be retried there.
     this.save({
       ...record,
-      drafts,
+      drafts: keepDraft ? record.drafts : drafts,
       pending: undefined,
-      failed: pending.sessionId ? { ...pending, unconfirmed: true } : undefined,
+      failed: pending.sessionId || keepDraft ? { ...pending, unconfirmed: true } : undefined,
     });
     if (pending.sessionId) await this.refreshSession();
   }
-  async refreshSession() {
+  async refreshSession(fullHistory = false) {
     if (this.record?.pending) {
       const outcome = await this.reconcile(this.online());
       if (outcome === "incomplete") throw Error("receipt_unavailable");
       if (outcome === "missing") return;
     }
-    await this.subscribeSession(false);
+    await this.subscribeSession(fullHistory, fullHistory);
   }
-  private async subscribeSession(forceSnapshot: boolean) {
+  private async subscribeSession(forceSnapshot: boolean, requestHistory = false) {
     const connection = this.online();
     const record = this.record;
     const session = this.feed?.session ?? this.savedHistory?.session ?? record?.session;
     const sessionId = session?.sessionId ?? record?.failed?.sessionId;
     if (!record || !sessionId) throw new Error("missing_session");
+    if (!this.listed(record)) {
+      this.detail = "failed";
+      this.publish();
+      return;
+    }
+    const reset = record.epochId !== connection.epochId;
     this.endSubscription();
     const generation = this.generation;
-    const afterSeq = forceSnapshot ? undefined : this.feed?.session.sessionSeq;
+    // Local subscriptions can replay a retained prefix. Hub or pruned logs
+    // may return a shorter snapshot, which remains visibly incomplete.
+    const replay =
+      requestHistory &&
+      this.feed &&
+      this.feed.events.length < this.feed.session.sessionSeq &&
+      !reset;
+    const afterSeq = replay ? 0 : forceSnapshot ? undefined : this.feed?.session.sessionSeq;
+    const prefix: History["events"] = [];
+    const first = this.feed?.events[0]?.seq ?? (session?.sessionSeq ?? 0) + 1;
     let snapshotReceived = false;
     const current = () =>
       this.generation === generation && this.connection === connection && connection.connected;
@@ -651,6 +728,17 @@ export class LocalClient {
         (frame) => {
           if (!current()) return;
           try {
+            if (replay && !snapshotReceived && frame.type === "event" && frame.seq < first) {
+              if (
+                frame.seq !== prefix.length + 1 ||
+                frame.channel !== `session:${sessionId}` ||
+                frame.epochId !== connection.epochId ||
+                (frame.payload.sessionId !== undefined && frame.payload.sessionId !== sessionId)
+              )
+                throw Error("wrong_history");
+              prefix.push(frame);
+              return;
+            }
             if (this.feed?.receive(frame)) this.publish();
           } catch {
             failed(
@@ -671,11 +759,41 @@ export class LocalClient {
             )
               throw new Error("wrong_session");
           }
+          // Retain contiguous, previously observed history if the live window is
+          // shorter. Never bridge an unobserved gap or cross an epoch boundary.
+          const previous = this.feed?.events ?? this.savedHistory?.events;
+          const first = snapshot.recentEvents[0]?.seq;
+          const boundary =
+            !reset && first && first > 1
+              ? previous?.findIndex((e) => e.seq === first - 1)
+              : undefined;
           const next = new SessionFeed(
-            this.feed?.session ?? session ?? snapshot.session,
+            this.feed?.session ??
+              (session && reset ? { ...session, sessionSeq: 0 } : session) ??
+              snapshot.session,
             connection.epochId,
             snapshot,
           );
+          // Offline transcript projections must never be applied as live runtime state.
+          if (previous && boundary !== undefined && boundary >= 0) {
+            const tail = next.events.slice();
+            next.events.length = 0;
+            for (let i = 0; i <= boundary; i++) {
+              const event = previous[i];
+              if (event) next.events.push(event);
+            }
+            for (const event of tail) next.events.push(event);
+          }
+          if (this.record && this.record.epochId !== connection.epochId) {
+            const updated = {
+              ...this.record,
+              epochId: connection.epochId,
+              ...(this.record.session ? { session: next.session } : {}),
+            };
+            this.storage.save(updated);
+            this.record = updated;
+            this.savedHistory = undefined;
+          }
           // A resync can race ephemeral delivery without advancing the durable cursor.
           // Retain the segmented draft and its high-water mark for this same turn.
           if (
@@ -684,6 +802,10 @@ export class LocalClient {
             this.feed.draft.turnId === next.session.activeTurnId
           ) {
             if (next.draft) this.feed.mergeDraft(next.draft);
+            if (next.events.length > this.feed.events.length) {
+              this.feed.events.length = 0;
+              for (const event of next.events) this.feed.events.push(event);
+            }
           } else {
             this.feed = next;
           }
@@ -692,6 +814,8 @@ export class LocalClient {
         afterSeq,
       );
       if (current() && this.feed && (snapshotReceived || afterSeq !== undefined)) {
+        if (replay && !snapshotReceived && prefix.length === first - 1)
+          this.feed.events.unshift(...prefix);
         this.unsubscribe = stop;
         this.detail = "ready";
         this.publish();

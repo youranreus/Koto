@@ -175,3 +175,19 @@ test("a delayed remote open cannot replace a newer connection after a presence g
   expect(active.connected).toBe(true);
   routes.disconnect();
 });
+
+test("a failed local directory cannot block Hub after loopback authentication", async () => {
+  const routes = new DualClient({ mode: "dual", local: client(), remote: client });
+  const broker = hub(["a", "b"]);
+  await routes.connectHub("h", broker.connect);
+  const direct = connection("a");
+  direct.request = async () => {
+    throw Error("directory_unavailable");
+  };
+  await expect(routes.connectLocal(direct)).rejects.toThrow("directory_unavailable");
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(routes.snapshot()).toMatchObject({ identified: true, hubConnected: true });
+  expect((await routes.open("b")).connected).toBe(true);
+  expect(broker.exclusions).toEqual([["a"]]);
+  routes.disconnect();
+});

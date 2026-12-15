@@ -69,6 +69,7 @@ export class DualClient {
       });
     return {
       mode: this.options.mode,
+      identified: this.identified,
       localId: this.localId,
       hubId: this.hubId,
       hubConnected: !!this.hub,
@@ -84,8 +85,12 @@ export class DualClient {
       connection.close();
       throw Error("wrong_local_target");
     }
-    await this.options.local.connect(connection);
-    if (this.closed || !connection.connected) throw Error("offline");
+    // Loopback authentication precedes project discovery. Exclude the verified
+    // identity even if the local project index is slow or unavailable.
+    if (!connection.connected || !connection.machineId || !connection.epochId) {
+      connection.close();
+      throw Error("offline");
+    }
     this.localId = connection.machineId;
     this.identified = true;
     this.clients.get(this.localId)?.disconnect();
@@ -95,6 +100,8 @@ export class DualClient {
     // An unavailable Hub must not delay local readiness.
     if (this.waiting && this.hubId)
       void this.connectHub(this.hubId, this.waiting).catch(() => this.publish());
+    await this.options.local.connect(connection);
+    if (this.closed || !connection.connected) throw Error("offline");
   }
   async connectHub(hubId: string, open: OpenHub) {
     if (this.closed || !hubId || (this.hubId && this.hubId !== hubId)) throw Error("wrong_hub");

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   constants,
@@ -82,11 +82,18 @@ export class PrivateJsonFile<T> {
 }
 
 export class FileLocalStorage extends PrivateJsonFile<LocalRecord> implements LocalStorage {
-  readonly history: PrivateJsonFile<History>;
+  readonly history: NonNullable<LocalStorage["history"]>;
   constructor(directory: string) {
     super(directory, "local.json", (value) => localRecordSchema.parse(value));
-    this.history = new PrivateJsonFile(directory, "history.json", (value) =>
-      historySchema.parse(value),
-    );
+    const parse = (value: unknown) => historySchema.parse(value);
+    const legacy = new PrivateJsonFile(directory, "history.json", parse);
+    const file = (sessionId: string) => {
+      const id = createHash("sha256").update(sessionId).digest("hex");
+      return new PrivateJsonFile(directory, `history-${id}.json`, parse);
+    };
+    this.history = {
+      load: (sessionId) => file(sessionId).load() ?? legacy.load(),
+      save: (history: History) => file(history.session.sessionId).save(history),
+    };
   }
 }
