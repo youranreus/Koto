@@ -11,6 +11,14 @@ interface Queue {
   next?: Batch;
 }
 
+// A level belongs to the model selected at the time of the edit. Let the
+// Machine choose a default unless the new model has its own explicit level.
+function mergePatch(previous: Patch, next: Patch): Patch {
+  const merged = { ...previous, ...next };
+  if (next.model !== undefined && next.thinkingLevel === undefined) delete merged.thinkingLevel;
+  return merged;
+}
+
 /** One in-flight RPC per session. Optimistic values never enter the durable cache. */
 export class SessionStrategies {
   private readonly queues = new Map<string, Queue>();
@@ -18,7 +26,9 @@ export class SessionStrategies {
   visible(session: CodingSession) {
     const queue = this.queues.get(session.sessionId);
     if (!queue) return session;
-    const patch = { ...queue.current.patch, ...queue.next?.patch };
+    const patch = queue.next
+      ? mergePatch(queue.current.patch, queue.next.patch)
+      : queue.current.patch;
     if (patch.model && patch.model !== session.model)
       return { ...session, availableThinkingLevels: undefined, thinkingLevel: undefined, ...patch };
     return { ...session, ...patch };
@@ -47,7 +57,7 @@ export class SessionStrategies {
     if (queue) {
       queue.next ??= { patch: {}, callers: [] };
       const next = queue.next;
-      Object.assign(next.patch, patch);
+      next.patch = mergePatch(next.patch, patch);
       next.callers.push(caller);
     } else {
       const pending: Queue = { current: { patch, callers: [caller] } };

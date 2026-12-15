@@ -884,3 +884,41 @@ test("a failed strategy names the original session after switching away", async 
   desktop.close();
   client.disconnect();
 });
+
+test.each(["none", "queued", "inflight"])(
+  "a model switch discards only levels selected before it (new level: %s)",
+  async (scenario) => {
+    const { desktop, client, gate, writes, target } = await sessionDesktop(true);
+    const base = { kind: "strategy", ...target } as const;
+    const old = { ...base, thinkingLevel: "low" };
+    const permission = { ...base, runtimeMode: "auto" } as const;
+    const requests = [
+      desktop.run(scenario === "inflight" ? old : permission),
+      desktop.run(scenario === "inflight" ? permission : old),
+      desktop.run({ ...base, model: "one" }),
+    ];
+    const switched = desktop.view().strategy;
+    if (scenario !== "none") requests.push(desktop.run({ ...base, thinkingLevel: "high" }));
+    const selected = desktop.view().strategy;
+    gate.resolve();
+    const results = await Promise.all(requests);
+    expect(results.every((r) => !r.error)).toBe(true);
+    expect(switched?.thinkingLevel).toBeUndefined();
+    expect(switched?.levels.map((l) => l.value)).toEqual(["high"]);
+    expect(selected?.thinkingLevel).toBe(scenario === "none" ? undefined : "high");
+    expect(writes).toEqual([
+      {
+        sessionId: "s",
+        ...(scenario === "inflight" ? { thinkingLevel: "low" } : { runtimeMode: "auto" }),
+      },
+      {
+        sessionId: "s",
+        model: "one",
+        ...(scenario === "inflight" ? { runtimeMode: "auto" } : {}),
+        ...(scenario !== "none" ? { thinkingLevel: "high" } : {}),
+      },
+    ]);
+    desktop.close();
+    client.disconnect();
+  },
+);
