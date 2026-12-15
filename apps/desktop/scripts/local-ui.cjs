@@ -68,6 +68,22 @@ async function check(content) {
       'document.querySelector("[data-kind=assistant]")?.textContent==="writing" && document.querySelector("[data-kind=step]")?.textContent.includes("write file")',
     );
     fs.writeFileSync(join(home, "streamed"), "");
+    await waitFor(
+      "reply after tool",
+      'document.querySelectorAll("[data-kind=assistant]").length===2',
+    );
+    assert.deepEqual(
+      await js(
+        'Array.from(document.querySelectorAll("[data-kind]"),p=>[p.dataset.kind,p.textContent])',
+      ),
+      [
+        ["user", "edit this project"],
+        ["assistant", "writing"],
+        ["step", "已完成 · write file"],
+        ["assistant", " done"],
+      ],
+    );
+    fs.writeFileSync(join(home, "segmented"), "");
   } else {
     await click("重新连接");
   }

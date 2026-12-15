@@ -19,9 +19,30 @@ export class SessionFeed {
   private readonly channel: string;
   private readonly cursor: CursorTracker;
   private readonly durableSteps = new Set<string>();
-  private readonly positions = new Set<string>();
+  // Only the active stream needs arrival order. Durable history has its own sequence.
+  private readonly positions = new Map<string, { id: string; text?: string }>();
+  private lastReply: { id: string; text: string } | undefined;
   get order() {
-    return [...this.positions];
+    return [...this.positions.values()];
+  }
+  private noteStep(id: string) {
+    if (this.positions.has(id)) return;
+    this.positions.set(id, { id });
+    this.lastReply = undefined;
+  }
+  private appendText(turnId: string, delta: string) {
+    if (!delta) return;
+    if (!this.lastReply) {
+      const id = `${turnId}:reply:${this.positions.size}`;
+      this.lastReply = { id, text: "" };
+      this.positions.set(id, this.lastReply);
+    }
+    this.lastReply.text += delta;
+  }
+  private clearDraft() {
+    this.positions.clear();
+    this.lastReply = undefined;
+    this.draft = undefined;
   }
   private finalized = false;
   private thinkingFinal = false;
@@ -61,32 +82,30 @@ export class SessionFeed {
     this.session = { ...session };
     this.draft = structuredClone(draftSnapshot);
     for (const event of recentEvents) {
-      this.notePosition(event);
-      if (event.payload.turnId === session.activeTurnId) this.applyFinal(event);
+      if (session.activeTurnId && event.payload.turnId === session.activeTurnId) {
+        this.applyFinal(event);
+        this.notePosition(event);
+      }
     }
     if (this.draft) this.noteDraft(this.draft);
   }
 
   private noteDraft(draft: TurnDraftSnapshotPayload) {
-    if (draft.thinking) this.positions.add(`${draft.turnId}:thinking`);
-    for (const call of draft.toolCalls)
-      this.positions.add(`${draft.turnId}:tool:${call.toolCallId}`);
-    if (draft.text) this.positions.add(`${draft.turnId}:reply`);
+    if (draft.thinking) this.noteStep(`${draft.turnId}:thinking`);
+    for (const call of draft.toolCalls) this.noteStep(`${draft.turnId}:tool:${call.toolCallId}`);
+    this.appendText(draft.turnId, draft.text);
   }
 
   private notePosition(frame: EventFrame) {
     const turn = frame.payload.turnId;
-    if (typeof turn !== "string") return;
+    if (!turn || turn !== this.session.activeTurnId || this.finalized) return;
     switch (frame.event) {
       case "session.thinking":
-        this.positions.add(`${turn}:thinking`);
-        break;
-      case "session.assistant_message":
-        this.positions.add(`${turn}:reply`);
+        this.noteStep(`${turn}:thinking`);
         break;
       case "session.tool_call":
       case "session.tool_call.updated":
-        this.positions.add(
+        this.noteStep(
           `${turn}:tool:${sessionToolCallPayloadSchema.parse(frame.payload).toolCall.toolCallId}`,
         );
         break;
@@ -105,7 +124,7 @@ export class SessionFeed {
       if (frame.event === "session.turn.started") {
         this.session.activeTurnId = sessionTurnStartedPayloadSchema.parse(frame.payload).turnId;
         this.session.status = "running";
-        this.draft = undefined;
+        this.clearDraft();
         this.durableSteps.clear();
         this.finalized = false;
         this.thinkingFinal = false;
@@ -139,7 +158,7 @@ export class SessionFeed {
         break;
       }
       case "session.assistant_message":
-        this.draft = undefined;
+        this.clearDraft();
         this.finalized = true;
         break;
       case "session.turn.completed":
@@ -149,10 +168,28 @@ export class SessionFeed {
         const { status } = sessionTurnEndedPayloadSchema.parse(frame.payload);
         this.session.status = status === "failed" || status === "interrupted" ? status : "idle";
         delete this.session.activeTurnId;
-        this.draft = undefined;
+        this.clearDraft();
         this.finalized = true;
       }
     }
+  }
+
+  mergeDraft(next: TurnDraftSnapshotPayload) {
+    if (next.chunkIndex <= (this.draft?.chunkIndex ?? -1)) return false;
+    const previousText = this.draft?.text ?? "";
+    this.draft = next;
+    if (this.thinkingFinal) this.draft.thinking = "";
+    this.draft.toolCalls = this.draft.toolCalls.filter(
+      (tool) => !this.durableSteps.has(tool.toolCallId),
+    );
+    if (next.text.startsWith(previousText)) {
+      this.noteDraft({ ...next, text: next.text.slice(previousText.length) });
+    } else {
+      this.positions.clear();
+      this.lastReply = undefined;
+      this.noteDraft(next);
+    }
+    return true;
   }
 
   private receiveChunk(frame: EphemeralFrame) {
@@ -172,13 +209,7 @@ export class SessionFeed {
     )
       return false;
     if (frame.event === "turn_draft_snapshot") {
-      this.draft = turnDraftSnapshotPayloadSchema.parse(frame.payload);
-      if (this.thinkingFinal) this.draft.thinking = "";
-      this.draft.toolCalls = this.draft.toolCalls.filter(
-        (tool) => !this.durableSteps.has(tool.toolCallId),
-      );
-      this.noteDraft(this.draft);
-      return true;
+      return this.mergeDraft(turnDraftSnapshotPayloadSchema.parse(frame.payload));
     }
     const updatedAt = frame.timestamp ?? this.session.updatedAt;
     const draft = this.draft ?? {
@@ -196,16 +227,17 @@ export class SessionFeed {
         const index = draft.toolCalls.findIndex((step) => step.toolCallId === toolCall.toolCallId);
         if (index < 0) draft.toolCalls.push(toolCall);
         else draft.toolCalls[index] = toolCall;
-        this.positions.add(`${activeTurnId}:tool:${toolCall.toolCallId}`);
+        this.noteStep(`${activeTurnId}:tool:${toolCall.toolCallId}`);
       }
     } else if (frame.event === "turn.text_delta" || frame.event === "turn.thinking_delta") {
       const { delta } = turnStreamDeltaPayloadSchema.parse(frame.payload);
-      if (delta)
-        this.positions.add(
-          activeTurnId + (frame.event === "turn.text_delta" ? ":reply" : ":thinking"),
-        );
-      if (frame.event === "turn.text_delta") draft.text += delta;
-      else if (!this.thinkingFinal) draft.thinking += delta;
+      if (frame.event === "turn.text_delta") {
+        this.appendText(activeTurnId, delta);
+        draft.text += delta;
+      } else if (!this.thinkingFinal && delta) {
+        this.noteStep(`${activeTurnId}:thinking`);
+        draft.thinking += delta;
+      }
     } else return false;
     draft.chunkIndex = index;
     draft.updatedAt = updatedAt;

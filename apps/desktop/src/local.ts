@@ -36,7 +36,7 @@ export function transcript({
   pending,
   order = [],
 }: Pick<LocalSnapshot, "events" | "draft" | "pending"> & {
-  order?: readonly string[];
+  order?: LocalSnapshot["order"];
 }): LocalView["rows"] {
   const rows = new Map<string, LocalView["rows"][number]>();
   function add(id: string, kind: "step" | "assistant" | "user", text: unknown) {
@@ -95,12 +95,13 @@ export function transcript({
   if (draft) {
     add(`${draft.turnId}:thinking`, "step", draft.thinking);
     for (const call of draft.toolCalls) step(draft.turnId, call);
-    add(`${draft.turnId}:reply`, "assistant", draft.text);
+    for (const part of order) add(part.id, "assistant", part.text);
   }
   if (pending) add("pending", "user", pending.input.prompt || "粘贴的文本.txt");
-  // Durable replies are emitted after tools. Replace only the corresponding
-  // slots so that older turns and user messages retain their positions.
-  const streamed = new Set(order.filter((id) => rows.has(id)));
+  // Only rearrange slots in the active draft. A formal reply follows the
+  // durable event sequence, including after reopening the same session.
+  if (!draft) return [...rows.values()];
+  const streamed = new Set(order.map(({ id }) => id).filter((id) => rows.has(id)));
   const ids = streamed.values();
   return [...rows.values()].map((row) => {
     if (!streamed.has(row.id)) return row;

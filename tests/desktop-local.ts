@@ -72,6 +72,7 @@ const adapter: HarnessAdapter = {
     writeFileSync(join(repo, "result.txt"), input.prompt, { flag: "wx" });
     await gate("streamed");
     callbacks.onTextDelta(" done");
+    await gate("segmented");
     return { stopReason: "end_turn" };
   },
   async cancel() {

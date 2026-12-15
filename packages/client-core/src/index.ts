@@ -344,11 +344,22 @@ export class LocalClient {
             )
               throw new Error("wrong_session");
           }
-          this.feed = new SessionFeed(
+          const next = new SessionFeed(
             this.feed?.session ?? session ?? snapshot.session,
             connection.epochId,
             snapshot,
           );
+          // A resync can race ephemeral delivery without advancing the durable cursor.
+          // Retain the segmented draft and its high-water mark for this same turn.
+          if (
+            this.feed?.draft &&
+            this.feed.session.sessionSeq === next.session.sessionSeq &&
+            this.feed.draft.turnId === next.session.activeTurnId
+          ) {
+            if (next.draft) this.feed.mergeDraft(next.draft);
+          } else {
+            this.feed = next;
+          }
         },
         afterSeq,
       );

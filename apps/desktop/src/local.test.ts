@@ -247,12 +247,16 @@ test("local connection stops and directs the user to upgrade on incompatible pro
   }
 });
 
-test("a streamed reply retains its position across tool updates and the authoritative reply", () => {
+test("streaming preserves text around tools until the durable reply takes sequence order", () => {
   const timestamp = "2026-12-15T00:00:00.000Z";
   const base = { type: "event", epochId: "epoch", channel: "session:s", timestamp } as const;
   const toolCall = { toolCallId: "id", title: "读取文件", status: "in_progress" };
   const state = {
-    order: ["t:reply", "t:tool:id"],
+    order: [
+      { id: "t:reply:0", text: "开始" },
+      { id: "t:tool:id" },
+      { id: "t:reply:2", text: "结束" },
+    ],
     pending: undefined,
     events: [
       { ...base, seq: 1, event: "session.user_message", payload: { turnId: "t", text: "go" } },
@@ -261,7 +265,7 @@ test("a streamed reply retains its position across tool updates and the authorit
     draft: {
       sessionId: "s",
       turnId: "t",
-      text: "开始",
+      text: "开始结束",
       thinking: "",
       toolCalls: [],
       chunkIndex: 1,
@@ -269,7 +273,7 @@ test("a streamed reply retains its position across tool updates and the authorit
     },
   };
   const streaming = transcript(state);
-  expect(streaming.map((row) => row.text)).toEqual(["go", "开始", "执行中 · 读取文件"]);
+  expect(streaming.map((row) => row.text)).toEqual(["go", "开始", "执行中 · 读取文件", "结束"]);
   const settled = transcript({
     ...state,
     draft: undefined,
@@ -289,6 +293,6 @@ test("a streamed reply retains its position across tool updates and the authorit
       },
     ],
   });
-  expect(settled.map((row) => row.text)).toEqual(["go", "完成", "已完成 · 读取文件"]);
-  expect(settled.map((row) => row.id)).toEqual(streaming.map((row) => row.id));
+  expect(settled.map((row) => row.text)).toEqual(["go", "已完成 · 读取文件", "完成"]);
+  expect(settled[1]?.id).toBe(streaming[2]?.id);
 });

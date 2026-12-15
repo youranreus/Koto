@@ -436,6 +436,11 @@ test("stream retains the first positions of text and tools when later updates ar
     });
   }
   expect(client.snapshot().draft?.toolCalls.map((c) => c.toolCallId)).toEqual(["a", "b"]);
+  expect(client.snapshot().order).toEqual([
+    { id: "t:reply:0", text: "before" },
+    { id: "t:tool:a" },
+    { id: "t:tool:b" },
+  ]);
   emit({
     type: "event",
     channel: "session:s",
@@ -454,7 +459,7 @@ test("stream retains the first positions of text and tools when later updates ar
     timestamp,
     payload: { ...meta, text: "final" },
   });
-  expect(client.snapshot().order).toEqual(["t:reply", "t:tool:a", "t:tool:b"]);
+  expect(client.snapshot().order).toEqual([]);
 });
 
 test("a rejected first prompt with a created session restores editing and only retries in that session", async () => {
@@ -546,4 +551,48 @@ test("a transport timeout naming a target is not proof of rejection", async () =
   await expect(client.createSession({ prompt: "go" })).rejects.toThrow("timeout");
   expect(client.snapshot().pending?.input.prompt).toBe("go");
   expect(client.snapshot().failed).toBeUndefined();
+});
+
+test("same-sequence resync cannot roll back stream chunks or erase their deduplication cursor", async () => {
+  const client = new LocalClient({ storage: memory() });
+  let emit!: Parameters<LocalConnection["subscribe"]>[1];
+  let chunkIndex = 1;
+  const meta = { sessionId: "s", turnId: "t" };
+  await client.connect(
+    createConnection(async (_, onFrame, onSnapshot) => {
+      emit = onFrame;
+      onSnapshot({
+        ...snapshot,
+        draftSnapshot: {
+          ...meta,
+          chunkIndex,
+          text: "a",
+          thinking: "",
+          toolCalls: [],
+          updatedAt: timestamp,
+        },
+      });
+      return () => {};
+    }),
+  );
+  client.selectProject("p");
+  await client.createSession({ prompt: "go" });
+  const chunk = {
+    type: "ephemeral",
+    channel: "session:s",
+    event: "turn.text_delta",
+    payload: { ...meta, chunkIndex: 2, delta: "b" },
+  } as const;
+  emit(chunk);
+  await client.refreshSession();
+  expect(client.snapshot()).toMatchObject({
+    detail: "ready",
+    draft: { chunkIndex: 2, text: "ab" },
+  });
+  emit(chunk);
+  emit({ ...chunk, payload: { ...meta, chunkIndex: 3, delta: "c" } });
+  expect(client.snapshot().draft?.text).toBe("abc");
+  chunkIndex = 3;
+  await client.refreshSession();
+  expect(client.snapshot().draft?.text).toBe("abc");
 });
