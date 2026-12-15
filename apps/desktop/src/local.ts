@@ -2,13 +2,16 @@ import {
   harnessCatalogGetResultSchema,
   type LocalClient,
   type LocalConnection,
+  type LocalDraft,
   type LocalSnapshot,
   permissionDecisions,
   type RuntimeRequest,
   runtimeQuestions,
 } from "@koto/client-core";
 import type { Intent, View } from "./access.ts";
+import type { AttachmentServices } from "./attachment-input.ts";
 import {
+  type ComposerAction,
   decisionLabels,
   type FirstMessage,
   isDecision,
@@ -16,7 +19,7 @@ import {
   type RequestCard,
 } from "./onboarding-types.ts";
 
-interface Services {
+interface Services extends AttachmentServices {
   connect?(): Promise<LocalConnection>;
   enable?(): string;
   pick(): Promise<string | undefined>;
@@ -103,8 +106,8 @@ export function transcript({
   order?: LocalSnapshot["order"];
 }): LocalView["rows"] {
   const rows = new Map<string, LocalView["rows"][number]>();
-  function add(id: string, kind: "step" | "assistant" | "user", text: unknown) {
-    if (typeof text === "string" && text) rows.set(id, { id, kind, text });
+  function add(id: string, kind: "step" | "assistant" | "user", text: unknown, seq?: number) {
+    if (typeof text === "string" && text) rows.set(id, { id, kind, text, ...(seq ? { seq } : {}) });
   }
   function step(turn: unknown, value: unknown) {
     if (!value || typeof value !== "object" || typeof turn !== "string") return;
@@ -122,18 +125,34 @@ export function transcript({
   for (const frame of events) {
     const { turnId, text, toolCall } = frame.payload;
     switch (frame.event) {
-      case "session.user_message":
+      case "session.user_message": {
+        const files = frame.payload.attachments;
+        const labels = Array.isArray(files)
+          ? files.map((file) => {
+              if (!file || typeof file !== "object" || Array.isArray(file)) return "附件";
+              const name =
+                typeof file.filename === "string" && !/[/\\\r\n]/.test(file.filename)
+                  ? file.filename
+                  : "附件";
+              return file.status === "expired" ? `${name}（已过期）` : name;
+            })
+          : [];
+        const body = typeof text === "string" ? text : "";
         add(
           String(frame.seq),
           "user",
-          text ||
-            (Array.isArray(frame.payload.attachments) && frame.payload.attachments.length
-              ? "粘贴的文本.txt"
-              : ""),
+          [body, ...labels].filter(Boolean).join("\n"),
+          body.trim() ? frame.seq : undefined,
         );
         break;
+      }
       case "session.assistant_message":
-        add(`${turnId}:reply`, "assistant", text);
+        add(
+          `${turnId}:reply`,
+          "assistant",
+          text,
+          typeof text === "string" && text.trim() ? frame.seq : undefined,
+        );
         break;
       case "session.thinking":
         add(`${turnId}:thinking`, "step", text);
@@ -177,7 +196,16 @@ export function transcript({
     for (const call of draft.toolCalls) step(draft.turnId, call);
     for (const part of order) add(part.id, "assistant", part.text);
   }
-  if (pending) add("pending", "user", pending.input.prompt || "粘贴的文本.txt");
+  if (pending) {
+    const labels = pending.attachments?.map((file) => file.filename) ?? [];
+    if (pending.pastedTexts?.length) labels.push("粘贴的文本.txt");
+    const quotes = pending.references?.map((r) => r.text.replace(/^/gm, "> ")) ?? [];
+    add(
+      "pending",
+      "user",
+      [...quotes, pending.input.prompt, ...labels].filter(Boolean).join("\n") || "附件",
+    );
+  }
   // Only rearrange slots in the active draft. A formal reply follows the
   // durable event sequence, including after reopening the same session.
   if (!draft) return [...rows.values()];
@@ -190,7 +218,131 @@ export function transcript({
   });
 }
 
+function resolvedNotice(kind: unknown, cancelled: boolean) {
+  const label = kind === "permission" ? "权限请求" : kind === "elicitation" ? "补充提问" : "请求";
+  return cancelled ? `${label}已取消。` : `${label}已在另一台设备处理。`;
+}
+function recordedDecision(state: LocalSnapshot, answer: Extract<Intent, { kind: "answer" }>) {
+  for (const frame of state.events) {
+    if (
+      frame.event !== "session.runtime_request.resolved" ||
+      frame.channel !== `session:${answer.sessionId}`
+    )
+      continue;
+    const request = frame.payload.request;
+    if (
+      request &&
+      typeof request === "object" &&
+      !Array.isArray(request) &&
+      request.sessionId === answer.sessionId &&
+      request.turnId === answer.turnId &&
+      request.requestId === answer.requestId &&
+      (request.status === "cancelled" || request.status === "resolved")
+    )
+      return resolvedNotice(request.kind, request.status === "cancelled");
+  }
+}
+
+function attachmentError(error: unknown) {
+  if (!(error instanceof Error)) return;
+  if ("code" in error && (error.code === "ENOSPC" || error.code === "EDQUOT"))
+    return "可用空间不足，请清理空间后重试。";
+  if ("code" in error && error.code === "ENOENT") return "附件副本已失效，请重新添加后再发送。";
+  switch (error.message) {
+    case "unresolved_failure":
+      return "请先重试或删除之前发送失败的消息。";
+    case "wrong_draft_target":
+    case "selection_changed":
+      return "草稿已更改，请检查附件和引用后再发送。";
+    case "invalid_attachment_size":
+      return "请添加非空文件，每个附件不能超过 10 MiB。";
+    case "too_many_attachments":
+      return "每条消息最多添加 5 个附件。";
+    case "single_attachment":
+      return "一次只能添加一个文件。";
+    case "invalid_reference":
+      return "无法引用这条消息，请重新选择。";
+    case "missing_attachment":
+    case "attachment_changed":
+    case "invalid_upload_response":
+      return "附件已失效或过期，请重新添加后再发送。";
+    case "wrong_draft":
+    case "wrong_failed_target":
+      return "当前会话或草稿已更改，请重新确认。";
+  }
+}
+
+function options(draft?: LocalDraft) {
+  return {
+    ...(draft?.runtimeMode ? { runtimeMode: draft.runtimeMode } : {}),
+    ...(draft?.thinkingLevel ? { thinkingLevel: draft.thinkingLevel } : {}),
+    ...(draft?.interactionMode ? { interactionMode: draft.interactionMode } : {}),
+  };
+}
+function creationOptions(draft?: LocalDraft) {
+  return {
+    ...options(draft),
+    ...(draft?.title ? { title: draft.title } : {}),
+    ...(draft?.worktreeId ? { worktreeId: draft.worktreeId } : {}),
+    ...(draft?.createWorktree ? { createWorktree: draft.createWorktree } : {}),
+  };
+}
+function matches<T>(expected: readonly T[] = [], actual: readonly T[] = []) {
+  return expected.length === actual.length && expected.every((value, i) => value === actual[i]);
+}
+function checkedSelection(
+  state: LocalSnapshot,
+  input: FirstMessage | Extract<Intent, { kind: "prompt" }>,
+) {
+  const draft = state.composer;
+  if (
+    !state.composerTarget ||
+    ("sessionId" in input
+      ? input.sessionId !== state.composerTarget.sessionId
+      : input.projectId !== state.composerTarget.projectId || !!state.composerTarget.sessionId) ||
+    !matches(
+      input.attachmentIds,
+      draft?.attachments?.map((a) => a.id),
+    ) ||
+    !matches(
+      "referenceSeqs" in input ? input.referenceSeqs : undefined,
+      draft?.references?.map((r) => r.seq),
+    ) ||
+    (draft?.pastedTexts?.length && !matches(input.pastedTexts, draft.pastedTexts))
+  )
+    throw Error("selection_changed");
+  return draft;
+}
+
+function targetStamp(state: LocalSnapshot) {
+  return JSON.stringify([
+    state.machineId,
+    state.connected,
+    state.project?.rootPath,
+    state.composerTarget,
+    state.session?.sessionId,
+  ]);
+}
+
+function composerTarget(state: LocalSnapshot, intent: ComposerAction) {
+  const target = state.composerTarget;
+  if (
+    !target ||
+    target.projectId !== intent.projectId ||
+    target.sessionId !== intent.sessionId ||
+    !state.projects.some(
+      (p) =>
+        p.projectId === target.projectId &&
+        p.rootPath === state.project?.rootPath &&
+        p.machineId === state.machineId,
+    )
+  )
+    throw Error("wrong_draft");
+  return target;
+}
+
 export class LocalDesktop {
+  private generation = 0;
   private revision = 0;
   private catalog: Catalog = [];
   private busy: Intent | undefined;
@@ -204,7 +356,13 @@ export class LocalDesktop {
     this.services = services;
     this.publish = publish;
     let lastSeq: number | undefined;
+    let target = targetStamp(client.snapshot());
     this.unsubscribe = client.subscribe((snapshot) => {
+      const next = targetStamp(snapshot);
+      if (next !== target) {
+        target = next;
+        this.generation++;
+      }
       const seq = snapshot.events.at(-1)?.seq;
       if (snapshot.connected && snapshot.detail === "ready" && snapshot.draft && seq === lastSeq) {
         this.timer ??= setTimeout(() => {
@@ -220,6 +378,7 @@ export class LocalDesktop {
     });
   }
   close() {
+    this.generation++;
     this.client.invalidateUploads();
     this.unsubscribe();
     clearTimeout(this.timer);
@@ -247,6 +406,7 @@ export class LocalDesktop {
       historyTruncated: state.historyTruncated,
       manualReturnId: state.manualReturnId,
       returnableId: state.returnableId,
+      composerTarget: state.composerTarget,
       composer: state.composer,
       requests: state.runtimeRequests.map(card),
       stopTarget:
@@ -254,6 +414,13 @@ export class LocalDesktop {
           ? { sessionId: state.session.sessionId, turnId: state.session.activeTurnId }
           : undefined,
       failed: state.failed && {
+        id: state.failed.clientActionId,
+        attachments: state.failed.attachments?.map(({ id, filename, sizeBytes }) => ({
+          id,
+          filename,
+          sizeBytes,
+        })),
+        references: state.failed.references,
         created: Boolean(state.failed.sessionId),
         unconfirmed: state.failed.unconfirmed,
         prompt: state.failed.input.prompt,
@@ -279,6 +446,7 @@ export class LocalDesktop {
     }
   }
   private async send(input: FirstMessage) {
+    const draft = checkedSelection(this.client.snapshot(), input);
     const tool = this.catalog.find((entry) => entry.harnessId === input.harnessId);
     if (
       !tool?.enabled ||
@@ -292,13 +460,44 @@ export class LocalDesktop {
         prompt: input.prompt,
         harnessId: tool.harnessId,
         runtimeMode: "approval-required",
+        ...creationOptions(draft),
         ...(input.model ? { model: input.model } : {}),
       },
       input.pastedTexts,
     );
   }
-  async run(intent: Intent): Promise<View> {
+  private async attach(
+    intent: ComposerAction & { kind: "attachFile" | "pasteAttachment" },
+    dropped?: string,
+  ): Promise<View> {
+    const generation = this.generation;
+    const current = () => generation === this.generation;
+    try {
+      composerTarget(this.client.snapshot(), intent);
+      if (dropped === "") throw Error("single_attachment");
+      const attachment =
+        dropped !== undefined
+          ? { path: dropped }
+          : await this.services.attachment?.(intent.kind, current);
+      if (!attachment || !current()) return this.view();
+      const target = composerTarget(this.client.snapshot(), intent);
+      if ("path" in attachment) this.client.attachFile(target, attachment.path);
+      else this.client.attachBytes(target, attachment);
+      return this.view();
+    } catch (error) {
+      if (!current()) return this.view();
+      const fallback =
+        intent.kind === "pasteAttachment"
+          ? "无法粘贴，请复制一张图片或一个文件后重试。"
+          : "无法添加附件，请检查文件和访问权限后重试。";
+      return { ...this.view(), error: attachmentError(error) ?? fallback };
+    }
+  }
+  async run(intent: Intent, dropped?: string): Promise<View> {
     if (intent.kind === "read") return this.view();
+    if (intent.kind !== "draft") this.generation++;
+    if (intent.kind === "attachFile" || intent.kind === "pasteAttachment")
+      return this.attach(intent, dropped);
     let previous = this.busy;
     if (
       previous &&
@@ -316,6 +515,13 @@ export class LocalDesktop {
                 r.sessionId === intent.sessionId,
             )
         : undefined;
+    if (intent.kind === "answer" && !answering) {
+      const state = this.client.snapshot();
+      return {
+        ...this.view(state),
+        error: recordedDecision(state, intent) ?? "请求已处理或已过期，请刷新会话。",
+      };
+    }
     if (answering && card(answering).kind === "unsupported")
       return { ...this.view(), error: "当前版本暂不支持这项请求。" };
     this.busy = intent;
@@ -350,7 +556,26 @@ export class LocalDesktop {
           break;
         case "draft": {
           const { kind: _, ...draft } = intent;
-          this.client.saveDraft(draft);
+          this.client.saveDraft({ ...creationOptions(this.client.snapshot().composer), ...draft });
+          break;
+        }
+        case "removeAttachment":
+          this.client.removeAttachment(
+            composerTarget(this.client.snapshot(), intent),
+            intent.attachmentId,
+          );
+          break;
+        case "quoteMessage":
+        case "removeReference":
+          this.client[intent.kind](composerTarget(this.client.snapshot(), intent), intent.seq);
+          break;
+        case "retryFailed":
+        case "discardFailed": {
+          const state = this.client.snapshot();
+          composerTarget(state, intent);
+          if (state.failed?.clientActionId !== intent.failedId) throw Error("wrong_failed_target");
+          if (intent.kind === "retryFailed") await this.client.retryFailed(intent.failedId);
+          else this.client.discardFailed(intent.failedId);
           break;
         }
         case "stop":
@@ -361,12 +586,19 @@ export class LocalDesktop {
           await this.client.respondRuntime(answer);
           break;
         }
-        case "prompt":
+        case "prompt": {
+          const draft = checkedSelection(this.client.snapshot(), intent);
           await this.client.promptSession(
-            { sessionId: intent.sessionId, prompt: intent.prompt },
+            {
+              sessionId: intent.sessionId,
+              prompt: intent.prompt,
+              ...options(draft),
+              ...(draft?.model ? { model: draft.model } : {}),
+            },
             intent.pastedTexts,
           );
           break;
+        }
         case "send":
           await this.send(intent);
           break;
@@ -382,21 +614,46 @@ export class LocalDesktop {
         return { ...this.view(), error: "Koto 与设备上的后台服务版本不兼容，请升级后重新连接" };
       }
       const view = this.view();
+      if (intent.kind === "answer") {
+        const label =
+          answering?.kind === "permission"
+            ? "权限请求"
+            : answering?.kind === "elicitation"
+              ? "补充提问"
+              : "请求";
+        if (cause instanceof Error && "code" in cause && cause.code === "already_resolved") {
+          const details = "details" in cause ? cause.details : undefined;
+          const cancelled =
+            details &&
+            typeof details === "object" &&
+            "status" in details &&
+            details.status === "cancelled";
+          return {
+            ...view,
+            error:
+              recordedDecision(this.client.snapshot(), intent) ??
+              resolvedNotice(answering?.kind, Boolean(cancelled)),
+          };
+        }
+        if (cause instanceof Error && cause.message === "expired_request")
+          return { ...view, error: `${label}已处理或已过期。` };
+        return { ...view, error: "暂时无法确认处理结果，请核对会话记录。" };
+      }
       if (
-        intent.kind === "answer" &&
-        cause instanceof Error &&
-        (("code" in cause && cause.code === "already_resolved") ||
-          cause.message === "expired_request")
-      )
-        return {
-          ...view,
-          error:
-            answering?.kind === "permission"
-              ? "权限请求已处理或已过期。"
-              : answering?.kind === "elicitation"
-                ? "补充提问已处理或已过期。"
-                : "已处理或已过期，请刷新会话。",
-        };
+        [
+          "draft",
+          "send",
+          "prompt",
+          "removeAttachment",
+          "removeReference",
+          "quoteMessage",
+          "retryFailed",
+          "discardFailed",
+        ].includes(intent.kind)
+      ) {
+        const problem = attachmentError(cause);
+        if (problem) return { ...view, error: problem };
+      }
       if (cause instanceof Error && cause.message === "receipt_unavailable")
         return { ...view, error: "暂时无法核对发送结果。消息已保留，请稍后再核对。" };
       if (intent.kind === "stop" && cause instanceof Error && cause.message === "expired_turn")
@@ -411,7 +668,10 @@ export class LocalDesktop {
           : intent.kind === "send"
             ? "无法发送，请检查项目和智能体后重试"
             : "操作未完成，请检查设备连接后重试";
-      return view.pending && intent.kind === "send" ? view : { ...view, error };
+      return view.pending &&
+        (intent.kind === "send" || intent.kind === "prompt" || intent.kind === "retryFailed")
+        ? view
+        : { ...view, error };
     } finally {
       if (this.busy === intent) this.busy = previous;
     }

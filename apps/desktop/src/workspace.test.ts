@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HubClient, HubCredentials, LocalConnection } from "@koto/client-core";
@@ -325,4 +325,50 @@ test("authenticated local identity unlocks Hub even while project discovery retr
   expect(io.connect).toHaveBeenCalledTimes(2);
   expect(io.open).toHaveBeenCalledOnce();
   expect((await app.run({ kind: "read" })).machineId).toBe("other");
+});
+
+test("remote draft accepts a verified drop but refuses delayed native input across device changes", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.pair(auth);
+  const selection = Promise.withResolvers<{ path: string }>();
+  const attachment = vi.fn(() => selection.promise);
+  const app = new DesktopWorkspace(
+    dir,
+    p,
+    {
+      ...services(),
+      attachment,
+      connect: async () => machine("mac"),
+      open: async () => hub(),
+    },
+    vi.fn(),
+  );
+  onTestFinished(() => app.close());
+  const first = await app.run({ kind: "read" });
+  const key = first.targetKey ?? "";
+  await app.run({ kind: "connect", targetKey: key });
+  const remote = await app.run({ kind: "switch", machineId: "other", targetKey: key });
+  const targetKey = remote.targetKey ?? "";
+  await app.run({ kind: "select", targetKey, projectId: "p" });
+  const path = join(dir, "input.txt");
+  writeFileSync(path, "ok");
+  const intent = { kind: "attachFile", projectId: "p", targetKey } as const;
+  expect((await app.run(intent, "")).error).toContain("一个文件");
+  const dropped = await app.run(intent, path);
+  expect(dropped.composer?.attachments).toHaveLength(1);
+  expect(attachment).not.toHaveBeenCalled();
+  const delayed = app.run({ ...intent, kind: "pasteAttachment" });
+  expect(attachment).toHaveBeenCalledOnce();
+  const local = await app.run({ kind: "switch", machineId: "mac", targetKey });
+  selection.resolve({ path });
+  expect((await delayed).machineId).toBe("mac");
+  const returned = await app.run({
+    kind: "switch",
+    machineId: "other",
+    targetKey: local.targetKey ?? "",
+  });
+  expect(returned.composer).toEqual(dropped.composer);
 });

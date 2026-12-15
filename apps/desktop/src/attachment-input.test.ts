@@ -1,0 +1,221 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { FileLocalStorage, LocalClient } from "@koto/client-core";
+import { expect, test, vi } from "vitest";
+import { pastedAttachment } from "./attachment-input.ts";
+import { LocalDesktop } from "./local.ts";
+
+test("only native file URLs confirmed by the user or actual clipboard images may be pasted", async () => {
+  const path = "/Users/example/My file.png";
+  const confirm = vi.fn(() => false);
+  const png = Buffer.from([1, 2]);
+  const format = 'electron application/osclipboard;format="public.file-url"';
+  const entry = {
+    types: [format, "image/png"],
+    getType: vi.fn(async (_type: string) => new Blob([pathToFileURL(path).href])),
+  };
+  const paste = () => pastedAttachment([entry], confirm);
+  expect(await paste()).toBeUndefined();
+  expect(entry.getType).toHaveBeenCalledWith(format);
+  expect(confirm).toHaveBeenCalledWith(path);
+  expect(entry.getType).toHaveBeenCalledTimes(1);
+  confirm.mockReturnValue(true);
+  expect(await paste()).toEqual({ path });
+  for (const value of [
+    path,
+    "https://site",
+    "file://remote/tmp/a",
+    "file:///tmp/a%00",
+    "file:///tmp/a%0Ab",
+    "file:///tmp/a?query",
+  ]) {
+    entry.getType.mockResolvedValue(new Blob([value]));
+    await expect(paste()).rejects.toThrow();
+  }
+  expect(confirm).toHaveBeenCalledTimes(2);
+  entry.types = ["image/png"];
+  entry.getType.mockResolvedValue(new Blob([png]));
+  expect(await paste()).toMatchObject({
+    source: "paste_image",
+    mimeType: "image/png",
+    bytes: new Uint8Array(png),
+  });
+  entry.types = ["text/plain"];
+  await expect(paste()).rejects.toThrow();
+});
+
+function fixture(after: (fn: () => void) => void) {
+  const dir = mkdtempSync(join(tmpdir(), "koto-local-attachments-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  const storage = new FileLocalStorage(join(dir, "profile"));
+  const date = "2026-12-15T00:00:00.000Z";
+  const project = {
+    machineId: "m",
+    projectId: "p",
+    name: "Project",
+    rootPath: "/repo",
+    createdAt: date,
+    updatedAt: date,
+  };
+  storage.save({
+    version: 1,
+    project,
+    epochId: "e",
+    directory: [project, { ...project, projectId: "q", rootPath: "/other" }],
+  });
+  const path = join(dir, "a.txt");
+  writeFileSync(path, "abc");
+  const client = new LocalClient({ storage });
+  const attachment = vi.fn(async (): Promise<{ path: string } | undefined> => ({ path }));
+  const desktop = new LocalDesktop(client, { pick: async () => undefined, attachment }, vi.fn());
+  after(() => desktop.close());
+  return { client, storage, path, attachment, desktop };
+}
+const attach = { kind: "attachFile", projectId: "p" } as const;
+test("offline native selection and removal survive restart without showing source paths", async ({
+  onTestFinished,
+}) => {
+  const { desktop, storage, path, attachment } = fixture(onTestFinished);
+  await desktop.run({ kind: "draft", projectId: "p", prompt: "keep" });
+  for (const stale of [{ projectId: "q" }, { sessionId: "other" }]) {
+    expect((await desktop.run({ ...attach, ...stale })).error).toBeTruthy();
+  }
+  expect(attachment).not.toHaveBeenCalled();
+  const view = await desktop.run(attach);
+  expect(view.connected).toBe(false);
+  const ref = view.composer?.attachments?.[0];
+  if (!ref) throw Error("missing attachment");
+  expect(ref).toMatchObject({ filename: "a.txt", sizeBytes: 3 });
+  expect(JSON.stringify(view)).not.toContain(path);
+  expect(new LocalClient({ storage }).snapshot().composer).toEqual(view.composer);
+  attachment.mockRejectedValueOnce(Object.assign(Error(path), { code: "ENOSPC" }));
+  const full = await desktop.run({ kind: "pasteAttachment", projectId: "p" });
+  expect(full.error).toContain("空间");
+  expect(full.composer).toEqual(view.composer);
+  expect(JSON.stringify(full)).not.toContain(path);
+  const removed = await desktop.run({
+    kind: "removeAttachment",
+    projectId: "p",
+    attachmentId: ref.id,
+  });
+  expect(removed.composer?.attachments ?? []).toEqual([]);
+  expect(removed.composer?.prompt).toBe("keep");
+});
+test("a picker cannot commit after a second cancelled picker, target switch and return, or window close", async ({
+  onTestFinished,
+}) => {
+  const { desktop, attachment, path, storage } = fixture(onTestFinished);
+  for (const action of ["cancel", "switch", "close"]) {
+    const late = Promise.withResolvers<{ path: string }>();
+    attachment.mockReturnValueOnce(late.promise);
+    const picking = desktop.run(attach);
+    if (action === "cancel") {
+      attachment.mockResolvedValueOnce(undefined);
+      expect((await desktop.run(attach)).error).toBeUndefined();
+    } else if (action === "switch") {
+      expect((await desktop.run({ kind: "select", projectId: "q" })).projectId).toBe("q");
+      await desktop.run({ kind: "select", projectId: "p" });
+    } else desktop.close();
+    late.resolve({ path });
+    await picking;
+    expect(new LocalClient({ storage }).snapshot().composer?.attachments).toBeUndefined();
+  }
+  expect(attachment).toHaveBeenCalledTimes(4);
+});
+
+test("edits preserve trusted options, and reply only sends the selected attachments and references", async ({
+  onTestFinished,
+}) => {
+  const { desktop, client } = fixture(onTestFinished);
+  const options = {
+    runtimeMode: "approval-required" as const,
+    interactionMode: "plan" as const,
+    thinkingLevel: "high",
+    worktreeId: "w",
+  };
+  client.saveDraft({ projectId: "p", prompt: "before", ...options });
+  const edited = await desktop.run({ kind: "draft", projectId: "p", prompt: "after" });
+  expect(edited.composer).toMatchObject({ ...options, prompt: "after" });
+  const view = await desktop.run(attach);
+  const sessionId = "s";
+  const state = client.snapshot();
+  const first = view.composer?.attachments?.[0];
+  if (!view.composer || !first) throw Error("missing attachment");
+  const composer = {
+    ...view.composer,
+    sessionId,
+    references: [{ seq: 1, sessionId, text: "trusted" }],
+  };
+  vi.spyOn(client, "snapshot").mockReturnValue({
+    ...state,
+    composerTarget: { projectId: "p", sessionId },
+    composer,
+  });
+  const reply = vi.spyOn(client, "promptSession").mockRejectedValueOnce(Error("offline"));
+  const intent = {
+    kind: "prompt",
+    prompt: "",
+    sessionId,
+    attachmentIds: [first.id],
+    referenceSeqs: [1],
+  } as const;
+  for (const change of [
+    { attachmentIds: [] },
+    { attachmentIds: ["forged"] },
+    { referenceSeqs: [2] },
+    { sessionId: "t" },
+  ]) {
+    expect(
+      (
+        await desktop.run({
+          ...intent,
+          attachmentIds: [...intent.attachmentIds],
+          referenceSeqs: [1],
+          ...change,
+        })
+      ).error,
+    ).toBeTruthy();
+  }
+  expect(reply).not.toHaveBeenCalled();
+  await desktop.run({ ...intent, attachmentIds: [...intent.attachmentIds], referenceSeqs: [1] });
+  expect(reply).toHaveBeenCalledWith(
+    {
+      sessionId,
+      prompt: "",
+      runtimeMode: options.runtimeMode,
+      interactionMode: options.interactionMode,
+      thinkingLevel: options.thinkingLevel,
+    },
+    undefined,
+  );
+});
+test("failed IDs stay bound to the original target and never substitute new text", async ({
+  onTestFinished,
+}) => {
+  const { desktop, client } = fixture(onTestFinished);
+  client.saveDraft({ projectId: "p", prompt: "new" });
+  const state = client.snapshot();
+  vi.spyOn(client, "snapshot").mockReturnValue({
+    ...state,
+    failed: {
+      clientActionId: "failed",
+      input: { harnessId: "codex", prompt: "old" },
+      createdAt: "2026-12-15T00:00:00.000Z",
+    },
+  });
+  const retry = vi
+    .spyOn(client, "retryFailed")
+    .mockRejectedValue(Object.assign(Error("private path"), { code: "ENOENT" }));
+  expect(desktop.view().failed).toMatchObject({ id: "failed", prompt: "old" });
+  const intent = { kind: "retryFailed", projectId: "p", failedId: "failed" } as const;
+  for (const change of [{ failedId: "stale" }, { projectId: "q" }, { sessionId: "s" }]) {
+    expect((await desktop.run({ ...intent, ...change })).error).toBeTruthy();
+  }
+  expect(retry).not.toHaveBeenCalled();
+  const result = await desktop.run(intent);
+  expect(result.error).toContain("失效");
+  expect(result.composer?.prompt).toBe("new");
+  expect(retry).toHaveBeenCalledWith("failed");
+});

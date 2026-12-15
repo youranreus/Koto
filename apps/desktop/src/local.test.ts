@@ -436,3 +436,107 @@ test("unrecognized approvals offer no action and cannot be answered via IPC", as
     expect(answer).not.toHaveBeenCalled();
   }
 });
+
+test("only durable message text can be quoted, and expired attachments are visibly retained", () => {
+  const base = {
+    type: "event",
+    epochId: "e",
+    channel: "session:s",
+    timestamp: "2026-12-15T00:00:00.000Z",
+  } as const;
+  const rows = transcript({
+    draft: undefined,
+    pending: undefined,
+    events: [
+      {
+        ...base,
+        seq: 1,
+        event: "session.user_message",
+        payload: { text: "", attachments: [{ filename: "log.txt", status: "expired" }] },
+      },
+      { ...base, seq: 2, event: "session.user_message", payload: { text: "question" } },
+      { ...base, seq: 3, event: "session.assistant_message", payload: { text: "reply" } },
+      {
+        ...base,
+        seq: 4,
+        event: "session.runtime_request.resolved",
+        payload: { request: { kind: "permission", status: "cancelled" } },
+      },
+    ],
+  });
+  expect(rows.map((row) => row.seq)).toEqual([undefined, 2, 3, undefined]);
+  expect(rows[0]?.text).toContain("log.txt");
+  expect(rows[0]?.text).toContain("过期");
+  expect(rows[3]?.text).toBe("权限请求已取消");
+});
+
+test("a competing decision, cancellation, or lost receipt gets a distinct notice without replay", async () => {
+  const client = new LocalClient({ storage: { load: () => undefined, save: () => {} } });
+  const desktop = new LocalDesktop(client, { pick: async () => undefined }, vi.fn());
+  const target = { requestId: "r", sessionId: "s", turnId: "t" };
+  const intent = { kind: "answer", decision: "accept", ...target } as const;
+  const state = client.snapshot();
+  const snapshot = vi.spyOn(client, "snapshot");
+  const answer = vi.spyOn(client, "respondRuntime");
+  for (const [status, message] of [
+    ["resolved", "权限请求已在另一台设备处理。"],
+    ["cancelled", "权限请求已取消。"],
+    ["lost", "暂时无法确认处理结果，请核对会话记录。"],
+  ] as const) {
+    snapshot.mockReturnValue({
+      ...state,
+      connected: true,
+      detail: "ready",
+      runtimeRequests: [
+        {
+          ...target,
+          title: "申请权限",
+          status: "pending",
+          kind: "permission",
+          createdAt: "2026-12-15T00:00:00.000Z",
+          options: [{ optionId: "allow", kind: "allow_once", name: "允许" }],
+        },
+      ],
+    });
+    answer.mockImplementationOnce(async () => {
+      snapshot.mockReturnValue(state);
+      throw Object.assign(Error("private"), {
+        code: status === "lost" ? "timeout" : "already_resolved",
+        details: { status },
+      });
+    });
+    const result = await desktop.run(intent);
+    expect(result.error).toBe(message);
+    expect(result.requests).toEqual([]);
+    await desktop.run({ kind: "read" });
+    expect(answer).toHaveBeenCalledTimes(1);
+    answer.mockClear();
+  }
+  desktop.close();
+});
+
+test("a delayed answer after the cancellation event still explains the correct resolution", async () => {
+  const client = new LocalClient({ storage: { load: () => undefined, save: () => {} } });
+  const desktop = new LocalDesktop(client, { pick: async () => undefined }, vi.fn());
+  const target = { requestId: "r", sessionId: "s", turnId: "t" };
+  vi.spyOn(client, "snapshot").mockReturnValue({
+    ...client.snapshot(),
+    events: [
+      {
+        type: "event",
+        epochId: "e",
+        channel: "session:s",
+        timestamp: "2026-12-15T00:00:00.000Z",
+        seq: 1,
+        event: "session.runtime_request.resolved",
+        payload: { request: { ...target, kind: "permission", status: "cancelled" } },
+      },
+    ],
+  });
+  const answer = vi.spyOn(client, "respondRuntime");
+  expect((await desktop.run({ kind: "answer", decision: "accept", ...target })).error).toBe(
+    "权限请求已取消。",
+  );
+  expect(answer).not.toHaveBeenCalled();
+  desktop.close();
+});

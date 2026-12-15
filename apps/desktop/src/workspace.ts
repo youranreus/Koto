@@ -10,10 +10,11 @@ import {
   parseKotoUri,
 } from "@koto/client-core";
 import { type HubStatus, type Intent, type Mode, StatusDenied, type View } from "./access.ts";
+import type { AttachmentServices } from "./attachment-input.ts";
 import { LocalDesktop } from "./local.ts";
 import type { DesktopProfile } from "./profile.ts";
 
-interface Operations {
+interface Operations extends AttachmentServices {
   connect(
     mode: Exclude<Mode, "remote">,
     action: "connect" | "enable" | "takeover",
@@ -143,6 +144,12 @@ export class DesktopWorkspace {
     this.active = new LocalDesktop(
       client,
       {
+        attachment: async (kind, current) => {
+          const active = () => !this.closed && this.key === key && current();
+          if (!active()) return;
+          const result = await this.io.attachment?.(kind, active);
+          return active() ? result : undefined;
+        },
         pick: async () => {
           if (this.remote || key !== this.key) throw new StatusDenied();
           const path = await this.io.pick();
@@ -376,8 +383,9 @@ export class DesktopWorkspace {
       this.pairing = false;
     }
   }
-  async run(intent: Intent): Promise<View> {
-    if (this.closed) throw new StatusDenied();
+  async run(intent: Intent, dropped?: string): Promise<View> {
+    if (this.closed || (dropped !== undefined && intent.kind !== "attachFile"))
+      throw new StatusDenied();
     if (intent.kind === "read") return this.view();
     const { targetKey, ...action } = intent;
     if (targetKey !== this.key) throw new StatusDenied();
@@ -418,7 +426,7 @@ export class DesktopWorkspace {
         break;
     }
     if (this.remote && !this.machine) throw new StatusDenied();
-    const result = await this.active.run(action);
+    const result = await this.active.run(action, dropped);
     return targetKey === this.key
       ? this.wrap({ ...this.active.view(), error: result.error })
       : this.view();

@@ -15,6 +15,7 @@ import {
   session,
 } from "electron";
 import {
+  dropChannel,
   localChannel,
   localIntent,
   page,
@@ -25,6 +26,7 @@ import {
   updatesChannel,
 } from "./access.ts";
 import { allowsAsset, serveAsset } from "./assets.ts";
+import { pastedAttachment } from "./attachment-input.ts";
 import { checkService } from "./managed.ts";
 import { readNativeStatus, runRegistrationProbe } from "./native.ts";
 import { DesktopProfile } from "./profile.ts";
@@ -51,6 +53,18 @@ function installMenu() {
       {
         label: "Koto",
         submenu: [{ label: "退出 Koto", role: "quit" }],
+      },
+      {
+        label: "编辑",
+        submenu: [
+          { label: "撤销", role: "undo" },
+          { label: "重做", role: "redo" },
+          { type: "separator" },
+          { label: "剪切", role: "cut" },
+          { label: "复制", role: "copy" },
+          { label: "粘贴", role: "paste" },
+          { label: "全选", role: "selectAll" },
+        ],
       },
     ]),
   );
@@ -170,6 +184,41 @@ function localWorkspace() {
           message: "与此 Hub 配对？",
           detail: `确认这是你的 Hub 后再继续。\n${origin}`,
         }) === 1,
+      attachment: async (kind, current) => {
+        const owner = main;
+        if (!owner || owner.isDestroyed() || !owner.isFocused()) return;
+        const processId = owner.webContents.getOSProcessId();
+        const active = () =>
+          current() &&
+          main === owner &&
+          !owner.isDestroyed() &&
+          !owner.webContents.isCrashed() &&
+          owner.webContents.getOSProcessId() === processId;
+        if (kind === "attachFile") {
+          const { canceled, filePaths } = await dialog.showOpenDialog(owner, {
+            title: "选择附件",
+            properties: ["openFile", "noResolveAliases"],
+          });
+          return active() && !canceled && filePaths.length === 1 && filePaths[0]
+            ? { path: filePaths[0] }
+            : undefined;
+        }
+        const items = await clipboard.read();
+        if (!active()) return;
+        const input = await pastedAttachment(
+          items,
+          (path) =>
+            active() &&
+            dialog.showMessageBoxSync(owner, {
+              message: "将这个文件添加为附件？",
+              detail: path,
+              buttons: ["取消", "添加"],
+              defaultId: 0,
+              cancelId: 0,
+            }) === 1,
+        );
+        return active() ? input : undefined;
+      },
       pick: async () => {
         const owner = main;
         if (!owner) return;
@@ -219,6 +268,26 @@ function start() {
       return await workspace.run(intent);
     } catch {
       throw Error("无法读取工作台");
+    }
+  });
+  // Isolated preload supplies the OS path of a real File from a trusted drop.
+  // The public local channel never accepts a path.
+  ipcMain.handle(dropChannel, async (event, ...args: unknown[]) => {
+    const [payload, path] = args;
+    const intent = localIntent(main?.webContents, event, [payload]);
+    if (
+      sandboxCheck ||
+      args.length !== 2 ||
+      intent.kind !== "attachFile" ||
+      typeof path !== "string" ||
+      !main?.isFocused()
+    )
+      throw new StatusDenied("拒绝访问");
+    try {
+      workspace ??= localWorkspace();
+      return await workspace.run(intent, path);
+    } catch {
+      throw Error("无法添加附件");
     }
   });
   ipcMain.handle(statusChannel, async (event, ...args: unknown[]) => {
