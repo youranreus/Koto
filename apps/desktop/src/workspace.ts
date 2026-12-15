@@ -236,7 +236,14 @@ export class DesktopWorkspace {
     clearTimeout(this.localTimer);
     this.localTimer = undefined;
     this.localWanted = true;
-    const isCurrent = () => dual === this.dual && !this.closed && mode === this.mode;
+    const key = this.key;
+    // Passive reconnects follow the local route. An explicit management action
+    // also needs the initiating target to remain selected through confirmation.
+    const isCurrent = () =>
+      dual === this.dual &&
+      !this.closed &&
+      mode === this.mode &&
+      (action === "connect" || key === this.key);
     const task = async () => {
       const connection = await this.io.connect(
         mode,
@@ -246,7 +253,7 @@ export class DesktopWorkspace {
         },
         isCurrent,
       );
-      if (dual !== this.dual || this.closed) {
+      if (!isCurrent()) {
         connection.close();
         return;
       }
@@ -260,7 +267,7 @@ export class DesktopWorkspace {
     };
     this.connecting = task()
       .catch((error) => {
-        if (dual !== this.dual || this.closed) return;
+        if (!isCurrent()) return;
         const incompatible = error?.code === "protocol_incompatible";
         if (incompatible) this.localWanted = false;
         if (!this.remote)

@@ -252,3 +252,40 @@ test("pairing needs confirmation, preserves cached machines if keychain decrypti
   expect(io.connect).not.toHaveBeenCalled();
   expect(open().credentials).toEqual(auth);
 });
+
+test("an in-flight service takeover cannot continue once a remote target is selected", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.pair(auth);
+  const gate = Promise.withResolvers<void>();
+  let canRegister = false;
+  const app = new DesktopWorkspace(
+    dir,
+    p,
+    {
+      ...services(),
+      open: async () => hub(),
+      connect: async (_mode, action, offer, current) => {
+        offer(true);
+        if (action === "takeover") {
+          await gate.promise;
+          canRegister = current();
+        }
+        return machine("mac");
+      },
+    },
+    vi.fn(),
+  );
+  onTestFinished(() => app.close());
+  const first = await app.run({ kind: "read" });
+  const local = await app.run({ kind: "connect", targetKey: first.targetKey ?? "" });
+  expect(local.takeoverAvailable).toBe(true);
+  const key = local.targetKey ?? "";
+  const pending = app.run({ kind: "takeover", targetKey: key });
+  const remote = await app.run({ kind: "switch", machineId: "other", targetKey: key });
+  gate.resolve();
+  expect((await pending).targetKey).toBe(remote.targetKey);
+  expect(canRegister).toBe(false);
+});
