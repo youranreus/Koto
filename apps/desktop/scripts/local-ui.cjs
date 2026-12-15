@@ -4,7 +4,9 @@ const fs = require("node:fs");
 const os = require("node:os");
 const { join, basename } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
-const { app, BrowserWindow, dialog, Menu } = require("electron");
+const { app, BrowserWindow, clipboard, dialog, Menu, safeStorage } = require("electron");
+
+const checkSetup = require("../../../tests/fixtures/setup-ui.cjs");
 
 async function crashRenderer(content, response = "auto") {
   const owner = BrowserWindow.fromWebContents(content);
@@ -43,6 +45,7 @@ async function crashRenderer(content, response = "auto") {
       return;
     }
     assert.equal(result, "loaded");
+    await checkSetup(content, false);
     assert.notEqual(content.getOSProcessId(), oldProcess);
     assert.equal(BrowserWindow.getAllWindows().length, 1);
     const menu = Menu.getApplicationMenu();
@@ -68,7 +71,28 @@ os.userInfo = () => ({ ...user, homedir: home });
 assert.equal(require("node:os").userInfo().homedir, home);
 app.setPath("appData", home);
 app.setPath("sessionData", home);
+app.commandLine.appendSwitch("use-mock-keychain");
 app.dock?.hide();
+function unexpectedClipboard() {
+  throw Error("unexpected clipboard access");
+}
+Object.assign(clipboard, {
+  read: unexpectedClipboard,
+  readText: unexpectedClipboard,
+  writeText: unexpectedClipboard,
+});
+safeStorage.isEncryptionAvailable = () => false;
+safeStorage.encryptString = safeStorage.decryptString = () => {
+  throw Error("unexpected keychain access");
+};
+
+// Keep the lost receipt pending through cold start. The saved mode now reconnects
+// automatically, so withhold only the temporary Machine's discovery data.
+const descriptor = join(home, ".koto/userdata/daemon.json");
+if (loseReceipt && mode === "reopen") {
+  fs.renameSync(descriptor, `${descriptor}.offline`);
+  fs.writeFileSync(descriptor, "{}", { flag: "wx", mode: 0o600 });
+}
 
 async function waitForMarker(name) {
   const until = Date.now() + 6000;
@@ -81,12 +105,12 @@ async function waitForMarker(name) {
 async function check(content) {
   assert.equal(app.getPath("userData"), join(home, "Koto Desktop"));
   const js = (source) => content.executeJavaScript(source);
-  async function waitFor(name, condition) {
+  async function waitFor(name, condition, expectedAlert) {
     const deadline = Date.now() + 6000;
     do {
       if (await js(condition)) return;
       const error = await js('document.querySelector("[role=alert]")?.textContent');
-      if (error) throw Error(`${name}: ${error}`);
+      if (error && error !== expectedAlert) throw Error(`${name}: ${error}`);
       await delay(25);
     } while (Date.now() < deadline);
     throw Error(`Timed out: ${name}`);
@@ -102,6 +126,7 @@ async function check(content) {
   })()`,
     );
   }
+  await checkSetup(content, mode === "first");
   if (mode === "first") {
     await click("稍后设置");
     await click("继续设置");
@@ -192,11 +217,19 @@ async function check(content) {
     );
     fs.writeFileSync(join(home, "segmented"), "");
   } else {
+    let discoveryError;
     if (loseReceipt) {
       const offline = await js('window.koto.local({kind:"read"})');
       assert.ok(!offline.connected && offline.pending);
+      discoveryError = offline.error;
+      assert.match(discoveryError, /后台服务归属/);
+      fs.renameSync(`${descriptor}.offline`, descriptor);
     }
-    await click("重新连接");
+    await waitFor(
+      "automatic reconnect on reopen",
+      'window.koto.local({kind:"read"}).then(v=>v.connected && v.detail==="ready")',
+      discoveryError,
+    );
   }
   await waitFor(
     "reply",

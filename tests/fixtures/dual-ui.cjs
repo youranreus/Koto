@@ -6,6 +6,7 @@ const os = require("node:os");
 const { basename, join } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { app, clipboard, dialog, safeStorage } = require("electron");
+const checkSetup = require("./setup-ui.cjs");
 const [, , home, phase] = process.argv;
 assert.match(basename(home), /^koto-dual-[a-zA-Z0-9]{6}$/);
 assert.equal(fs.realpathSync(home), home);
@@ -37,7 +38,7 @@ Object.assign(safeStorage, {
     return Buffer.concat([cipher.update(value.subarray(12, -16)), cipher.final()]).toString();
   },
 });
-clipboard.read = () => {
+clipboard.writeText = clipboard.read = () => {
   throw Error("unexpected clipboard access");
 };
 dialog.showOpenDialog = async (_owner, options) => {
@@ -364,6 +365,7 @@ async function check(content) {
       );
     });
   }
+  await checkSetup(content, phase === "pair");
   if (phase === "pair") {
     assert.equal((await read()).mode, "embedded");
     await click("仅远程");
