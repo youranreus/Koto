@@ -1,0 +1,366 @@
+import { createKotoError, KotoTransportError } from "@koto/transport";
+import { expect, test } from "vitest";
+import { LocalClient, type LocalConnection, type LocalRecord } from "./index.ts";
+
+const timestamp = "2026-12-15T00:00:00.000Z";
+const project = {
+  machineId: "local",
+  projectId: "p",
+  rootPath: "/repo",
+  name: "repo",
+  createdAt: timestamp,
+  updatedAt: timestamp,
+};
+const directory = { epochId: "epoch", machineSeq: 1, projects: [project] };
+function connection(options: Partial<LocalConnection> = {}): LocalConnection {
+  return {
+    machineId: "local",
+    epochId: "epoch",
+    connected: true,
+    request: async (method) => {
+      if (method === "project.list") return directory;
+      throw new Error("unexpected request");
+    },
+    subscribe: async () => {
+      throw new Error("unexpected subscription");
+    },
+    onClose: () => () => {},
+    close: () => {},
+    ...options,
+  };
+}
+function memory() {
+  let record: LocalRecord | undefined;
+  return {
+    load: () => record,
+    save: (next: LocalRecord) => {
+      record = structuredClone(next);
+    },
+  };
+}
+
+test("a loopback directory containing a different machine cannot unlock writes", async () => {
+  const storage = memory();
+  const client = new LocalClient({ storage });
+  const requests: string[] = [];
+  await expect(
+    client.connect(
+      connection({
+        request: async (method) => {
+          requests.push(method);
+          return { ...directory, projects: [{ ...project, machineId: "different" }] };
+        },
+      }),
+    ),
+  ).rejects.toThrow();
+  await expect(client.registerProject("/repo")).rejects.toThrow();
+  expect(requests).toEqual(["project.list"]);
+  expect(client.snapshot().connected).toBe(false);
+  expect(storage.load()).toBeUndefined();
+});
+
+test("a selected local project restores offline but cannot authorize a different target", async () => {
+  const storage = memory();
+  const client = new LocalClient({ storage });
+  await client.connect(
+    connection({
+      request: async (method) =>
+        method === "project.list" ? { ...directory, projects: [] } : { ...directory, project },
+    }),
+  );
+  await client.registerProject("/repo");
+  const restarted = new LocalClient({ storage });
+  expect(restarted.snapshot()).toMatchObject({ connected: false, project });
+  await expect(restarted.connect(connection({ epochId: "changed" }))).rejects.toThrow();
+  expect(restarted.snapshot().project).toEqual(project);
+});
+
+test("records action and full draft before sending, never retries an unknown creation", async () => {
+  const storage = memory();
+  const client = new LocalClient({
+    storage,
+    now: () => Date.parse(timestamp),
+    newId: () => "action",
+  });
+  const writes: unknown[] = [];
+  const input = { prompt: "write a file", harnessId: "codex" as const };
+  await client.connect(
+    connection({
+      request: async (method, params, id) => {
+        if (method === "project.list") return directory;
+        writes.push({ method, params, id, pending: storage.load()?.pending });
+        throw new Error("no ack");
+      },
+    }),
+  );
+  client.selectProject("p");
+  await expect(client.createSession(input)).rejects.toThrow("no ack");
+  const restored = new LocalClient({ storage });
+  await restored.connect(connection());
+  await expect(restored.createSession(input)).rejects.toThrow();
+  expect(restored.snapshot().pending?.input).toEqual(input);
+  expect(writes).toEqual([
+    {
+      method: "session.create",
+      params: { ...input, projectId: "p" },
+      id: "action",
+      pending: { clientActionId: "action", createdAt: timestamp, input },
+    },
+  ]);
+});
+
+const session = {
+  sessionId: "s",
+  projectId: "p",
+  machineId: "local",
+  harnessId: "codex",
+  title: "code",
+  cwd: "/repo",
+  status: "running",
+  runtimeMode: "approval-required",
+  interactionMode: "default",
+  origin: "user",
+  capabilities: {
+    resumeSession: true,
+    loadSession: true,
+    listSessions: true,
+    cancelTurn: true,
+    steerTurn: false,
+    requestPermission: true,
+    thinkingStream: false,
+    planStream: false,
+    diffStream: false,
+    imageInput: false,
+    embeddedContext: false,
+    rewindCheckpoint: false,
+  },
+  sessionSeq: 2,
+  activeTurnId: "t",
+  queuedTurnCount: 0,
+  pendingRuntimeRequestCount: 0,
+  harnessLoaded: true,
+  createdAt: timestamp,
+  updatedAt: timestamp,
+  lastActivityAt: timestamp,
+} as const;
+const turn = {
+  turnId: "t",
+  sessionId: "s",
+  status: "running",
+  prompt: "go",
+  runtimeMode: "approval-required",
+  interactionMode: "default",
+  createdAt: timestamp,
+} as const;
+const created = { session, turn, sessionSeq: 2, machineSeq: 5, epochId: "epoch" };
+const snapshot = {
+  ...created,
+  activeTurn: turn,
+  queuedTurns: [],
+  pendingRuntimeRequests: [],
+  recentEvents: [],
+  generatedAt: timestamp,
+};
+function createConnection(subscribe: LocalConnection["subscribe"], writes: string[] = []) {
+  return connection({
+    subscribe,
+    request: async (method) => {
+      if (method === "project.list") return directory;
+      writes.push(method);
+      return created;
+    },
+  });
+}
+
+test("successful creation survives failed subscription, retry and restart without another write", async () => {
+  const writes: string[] = [];
+  const storage = memory();
+  let attempts = 0;
+  const client = new LocalClient({ storage });
+  await client.connect(
+    createConnection(async (_, __, receive) => {
+      if (++attempts === 1) throw new Error("temporary");
+      receive(snapshot);
+      return () => {};
+    }, writes),
+  );
+  client.selectProject("p");
+  expect(await client.createSession({ prompt: "go" })).toEqual(session);
+  expect(client.snapshot()).toMatchObject({ session, detail: "failed" });
+  await expect(client.createSession({ prompt: "go" })).rejects.toThrow();
+  await client.refreshSession();
+  expect(client.snapshot().detail).toBe("ready");
+  const reboot = new LocalClient({ storage });
+  await reboot.connect(
+    createConnection(async (_, __, receive) => {
+      receive(snapshot);
+      return () => {};
+    }, writes),
+  );
+  expect(reboot.snapshot()).toMatchObject({ session, detail: "ready" });
+  expect(writes).toEqual(["session.create"]);
+});
+
+test("one draft per active turn, ordered steps and authoritative text replace duplicate chunks", async () => {
+  const client = new LocalClient({ storage: memory() });
+  let emit!: Parameters<LocalConnection["subscribe"]>[1];
+  await client.connect(
+    createConnection(async (_, onFrame, receive) => {
+      emit = onFrame;
+      receive(snapshot);
+      return () => {};
+    }),
+  );
+  client.selectProject("p");
+  await client.createSession({ prompt: "go" });
+  const metadata = { sessionId: "s", turnId: "t" };
+  const chunk = {
+    type: "ephemeral",
+    event: "turn.text_delta",
+    timestamp,
+    channel: "session:s",
+    payload: { ...metadata, chunkIndex: 1, delta: "a" },
+  } as const;
+  emit(chunk);
+  emit(chunk);
+  emit({ ...chunk, payload: { ...metadata, turnId: "late", chunkIndex: 2, delta: "!" } });
+  expect(client.snapshot().draft?.text).toBe("a");
+  expect(client.snapshot().session?.sessionSeq).toBe(2);
+  const step = {
+    type: "event",
+    event: "session.tool_call",
+    seq: 3,
+    epochId: "epoch",
+    channel: "session:s",
+    timestamp,
+    payload: { ...metadata, toolCall: { toolCallId: "c", title: "Read", status: "completed" } },
+  } as const;
+  emit(step);
+  emit(step);
+  emit({ ...chunk, payload: { ...metadata, chunkIndex: 2, delta: "b" } });
+  expect(client.snapshot().draft?.text).toBe("ab");
+  emit({
+    ...step,
+    seq: 4,
+    event: "session.assistant_message",
+    payload: { ...metadata, text: "final" },
+  });
+  emit({ ...chunk, payload: { ...metadata, chunkIndex: 3, delta: "!" } });
+  expect(client.snapshot().draft).toBeUndefined();
+  expect(client.snapshot().events.map((e) => e.event)).toEqual([
+    "session.tool_call",
+    "session.assistant_message",
+  ]);
+  emit({
+    ...step,
+    seq: 5,
+    event: "session.turn.completed",
+    payload: { ...metadata, status: "completed", completedAt: timestamp },
+  });
+  expect(client.snapshot().session?.status).toBe("idle");
+  emit({ ...step, seq: 7 });
+  expect(client.snapshot().detail).toBe("failed");
+  expect(client.snapshot().events).toHaveLength(3);
+});
+
+test("a transient tool call cannot duplicate a durable step or roll its status back", async () => {
+  const client = new LocalClient({ storage: memory() });
+  let emit!: Parameters<LocalConnection["subscribe"]>[1];
+  await client.connect(
+    createConnection(async (_, onFrame, receive) => {
+      emit = onFrame;
+      receive(snapshot);
+      return () => {};
+    }),
+  );
+  client.selectProject("p");
+  await client.createSession({ prompt: "go" });
+  const toolCall = { toolCallId: "c", title: "Read", status: "completed" };
+  const payload = { sessionId: "s", turnId: "t", toolCall };
+  emit({
+    type: "event",
+    channel: "session:s",
+    event: "session.tool_call",
+    seq: 3,
+    epochId: "epoch",
+    timestamp,
+    payload,
+  });
+  emit({
+    type: "ephemeral",
+    channel: "session:s",
+    event: "turn.tool_call_delta",
+    payload: { ...payload, chunkIndex: 1, toolCall: { ...toolCall, status: "in_progress" } },
+  });
+  expect(client.snapshot().draft?.toolCalls ?? []).toEqual([]);
+});
+
+test("a definite refusal unlocks editing, but disk errors prevent sending", async () => {
+  const storage = memory();
+  let writes = 0;
+  const client = new LocalClient({ storage });
+  await client.connect(
+    connection({
+      request: async (method) => {
+        if (method === "project.list") return directory;
+        writes++;
+        throw new KotoTransportError(createKotoError("forbidden", "blocked", false));
+      },
+    }),
+  );
+  client.selectProject("p");
+  await expect(client.createSession({ prompt: "go" })).rejects.toThrow("blocked");
+  expect(client.snapshot().pending).toBeUndefined();
+  storage.save = () => {
+    throw new Error("disk full");
+  };
+  await expect(client.createSession({ prompt: "changed" })).rejects.toThrow("disk full");
+  expect(writes).toBe(1);
+});
+
+test("late creation receipts from a closed connection cannot bind a replacement", async () => {
+  const storage = memory();
+  const client = new LocalClient({ storage });
+  const receipt = Promise.withResolvers<unknown>();
+  await client.connect(
+    connection({
+      request: async (method) => (method === "project.list" ? directory : receipt.promise),
+    }),
+  );
+  client.selectProject("p");
+  const sending = client.createSession({ prompt: "go" });
+  await client.connect(connection());
+  receipt.resolve(created);
+  await expect(sending).rejects.toThrow();
+  expect(client.snapshot().pending?.input.prompt).toBe("go");
+  expect(client.snapshot().session).toBeUndefined();
+});
+
+test("a snapshot from another working directory never replaces retained history", async () => {
+  const client = new LocalClient({ storage: memory() });
+  let calls = 0;
+  let stale!: Parameters<LocalConnection["subscribe"]>[1];
+  await client.connect(
+    createConnection(async (_, onFrame, receive) => {
+      if (++calls === 1) {
+        stale = onFrame;
+        receive(snapshot);
+      } else receive({ ...snapshot, session: { ...session, cwd: "/wrong" } });
+      return () => {};
+    }),
+  );
+  client.selectProject("p");
+  await client.createSession({ prompt: "go" });
+  await client.refreshSession();
+  stale({
+    type: "ephemeral",
+    channel: "session:s",
+    event: "turn.text_delta",
+    payload: { sessionId: "s", turnId: "t", chunkIndex: 1, delta: "late" },
+  });
+  expect(client.snapshot()).toMatchObject({
+    session: { cwd: "/repo" },
+    detail: "failed",
+    draft: undefined,
+  });
+});
