@@ -33,19 +33,20 @@ interface SourcePage {
   selected?: number[];
 }
 
+function contains(range: number[] | undefined, line: number): boolean {
+  return !!range && line >= Number(range[0]) && line <= Number(range[1]);
+}
+
 export async function showSource(page: SourcePage) {
   const root = document.getElementById("koto-diff-root");
   if (!root) return;
   const html = await renderSource(page.path, page.content, page.startLine);
   root.className = "koto-source";
   root.innerHTML = html;
-  document.documentElement.dataset.theme = page.theme;
+  updateSource(page.theme, page.selected);
   for (const row of root.querySelectorAll<HTMLElement>("[data-line], [data-column-number]")) {
     const number = Number(row.dataset.line ?? row.dataset.columnNumber);
-    const contains = (range?: number[]) =>
-      range && number >= Number(range[0]) && number <= Number(range[1]);
-    row.classList.toggle("target", !!contains(page.target));
-    row.classList.toggle("selected", !!contains(page.selected));
+    row.classList.toggle("target", contains(page.target, number));
     row.onclick = (event) =>
       window.webkit?.messageHandlers?.kotoSource?.postMessage({
         number,
@@ -74,9 +75,6 @@ export function updateSource(theme: string, selected?: number[]) {
     ".koto-source [data-line], .koto-source [data-column-number]",
   )) {
     const number = Number(row.dataset.line ?? row.dataset.columnNumber);
-    row.classList.toggle(
-      "selected",
-      !!selected && number >= Number(selected[0]) && number <= Number(selected[1]),
-    );
+    row.classList.toggle("selected", contains(selected, number));
   }
 }
