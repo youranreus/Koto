@@ -34,3 +34,22 @@
 Apple 对照沿用 [#114](p5-settings.md) 的 `87d3685`。原始记录中 Swift 四包共 344 项通过，模拟器通用构建包含 x86_64 与 arm64，TestFlight 归档演练通过。本轮比对 apple、packages/protocol、packages/design-tokens、packages/diff-web 四棵 Git 树均一致。重新校验 29 份记录、Swift 生成代码、schema、黄金向量和五件离线资源，见 apple-trees、apple-verify 和 apple-resources。本轮没有重新运行 Swift 测试或归档。
 
 21 步退出码均为零，副本工作树干净，53 份本机证据校验通过。执行脚本和记录见 start.sh、verify.sh、status、tracked.log、worktree.log 和 SHA256SUMS。临时副本已清理。
+
+## #117 集成回归
+
+2026-12-16 在同一台 Mac 的独立干净副本检出 [6d180d0](https://github.com/youranreus/Koto/tree/6d180d01dcfbb15d6f75f9384d8c4ea9a04821da)。该提交包含 `30c137d`，两者 apps/desktop/src/ 无差异。证据目录为 `~/Library/Application Support/KotoMigration/P6/20261216-6d180d0-regression/`。环境、检出及步骤见 env.log、head、revision.log、start.sh 和 verify.sh。沿用上节隔离方式，未触发网络更新或发布。
+
+恢复提示在本轮聚焦测试 17 个文件、182 项中复验。用 Electron 对话框、应用路径和签名检查替身模拟 1.0.1 到 1.0.2 失败。在回退抛错、备份丢失、交换前原应用丢失、停服取消后找不到原应用四种情况下，当场提示和重读记录后的提示都要求核验，不建议启用服务。仅在确认换回旧版或停服取消后核验原版成功时提示可启用。交换中、已交换、回退中和无阶段信息的中断记录均提示结果不明，见 focus.log 中 update-main.test.ts 的 11 项。上述验证未执行真实安装或服务注册。
+
+| 范围 | 实测 | 日志 |
+| --- | --- | --- |
+| 锁定安装、类型检查、lint 和两个 worker 的全仓 Vitest | 155 文件、1024 项通过，1 项真实 agy 用例跳过。jsdom 的画布提示仍在 | install、setup、typecheck、lint、test |
+| 共享协议、设计令牌和离线差异页面 | 重建无漂移。与 `87d3685` 对照四棵 Git 树相同，已复核 Apple 29 份记录以及当前副本 8 份生成和离线资源哈希，未重跑 Swift 测试或归档 | protocol、tokens、diff-web、drift、apple-trees、apple-verify、apple-resources |
+| 桌面两轮浏览器回归与打包冒烟 | 138 项通过，8 张浅深色截图均与 #115 索引原图两次匹配。macOS arm64 打包和普通 Electron 加载检查通过，含沙箱、凭据、文件、网络与附件手势 | shell、screenshots、visual-compare、package、smoke、gestures |
+| 临时双路与本机启动 | 双路收发各 2 条和 3 条，双终端保留 PID 后关闭。本机常规与渲染进程崩溃场景两次启动只写一次，多问题场景无意外写入 | dual、local、crash、multi |
+| Storybook 与设计包 | 构建通过，浏览器两轮共 42 项通过 | storybook、design |
+| 测量 CLI 和开发启动 | 4 项聚焦测试通过。普通 Electron 加载临时 ASAR，空配置与重开各采一次，按成员重算 RSS 一致，详见[测量记录](p6-measurements.md) | metrics、measure、measure-verify |
+| `--outage` | 保持窗口打开，停掉临时 Machine 时回复仍可读。以相同设备和代次启动后点击重新连接，用户消息仍只有一条，退出重开后结果一致 | outage |
+| `--lose-receipt` | 在 session.create 返回前关闭客户端，后台完成任务。重开时暂时隐藏发现记录，仍保留待确认状态。恢复连接后显示唯一回复并解除待确认状态 | lose-receipt |
+
+常规 21 步与新增 4 步退出码均为零。测量、断连和丢回执分别独立运行，每次两次启动只创建一次会话、零次追加、一次文件写入。副本工作树干净，采样 PID、验收进程组和副本根目录均未发现遗留进程。65 份证据校验通过，见 status、tracked.log、worktree.log、finish.sh、remaining-group.log、remaining-root.log 和 SHA256SUMS。签名与公证、用户同机亲验及[发布判定](p6-release.md)单独核对。
