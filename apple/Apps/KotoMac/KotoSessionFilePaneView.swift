@@ -243,13 +243,20 @@ private struct SessionDirectoryRows: View {
                         } else {
                             // Resolve the click count before opening the preview shrinks the full-width tree.
                             row.gesture(
-                                TapGesture(count: 2).exclusively(before: TapGesture()).onEnded { click in
-                                    switch click {
-                                    case .first: open(child, pinned: true)
-                                    case .second: open(child, pinned: NSEvent.modifierFlags.contains(.command))
+                                TapGesture().modifiers(.command)
+                                    .exclusively(before: TapGesture(count: 2).exclusively(before: TapGesture()))
+                                    .onEnded { click in
+                                        switch click {
+                                        case .first, .second(.first): open(child, pinned: true)
+                                        case .second(.second): open(child, pinned: false)
+                                        }
                                     }
-                                }
                             )
+                            .focusable(interactions: .activate)
+                            .onKeyPress(keys: [.space, .return], phases: .down) { press in
+                                open(child, pinned: press.modifiers.contains(.command))
+                                return .handled
+                            }
                             .accessibilityAddTraits(.isButton)
                             .accessibilityAction { open(child, pinned: false) }
                         }
