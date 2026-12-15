@@ -8073,6 +8073,57 @@ public struct KotoProjectBranchesListResult: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoProjectDirectoryEntry: Codable, Sendable, Equatable {
+    public let name: String
+    public let directory: Bool
+
+    public init(
+        name: String,
+        directory: Bool
+    ) {
+        self.name = name
+        self.directory = directory
+    }
+}
+
+public struct KotoProjectDirectoryListParams: Codable, Sendable, Equatable {
+    public let projectId: String
+    public let sessionId: String
+    public let path: String
+
+    public init(
+        projectId: String,
+        sessionId: String,
+        path: String
+    ) {
+        self.projectId = projectId
+        self.sessionId = sessionId
+        self.path = path
+    }
+}
+
+public struct KotoProjectDirectoryListResult: Codable, Sendable, Equatable {
+    public let projectId: String
+    public let machineId: String
+    public let sessionId: String
+    public let path: String
+    public let entries: [KotoProjectDirectoryEntry]
+
+    public init(
+        projectId: String,
+        machineId: String,
+        sessionId: String,
+        path: String,
+        entries: [KotoProjectDirectoryEntry]
+    ) {
+        self.projectId = projectId
+        self.machineId = machineId
+        self.sessionId = sessionId
+        self.path = path
+        self.entries = entries
+    }
+}
+
 public struct KotoProjectFileReadParams: Codable, Sendable, Equatable {
     public let projectId: String
     public let path: String

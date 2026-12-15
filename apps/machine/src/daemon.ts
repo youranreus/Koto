@@ -45,6 +45,7 @@ import {
   panicTriggerParamsSchema,
   panicTriggerResultSchema,
   projectBranchesListParamsSchema,
+  projectDirectoryListParamsSchema,
   projectFileReadParamsSchema,
   projectFilesSearchParamsSchema,
   projectGitStatusParamsSchema,
@@ -2207,6 +2208,32 @@ export class MachineDaemon {
           return (await this.worktrees.listProjectBranches(
             parsed.data.projectId,
           )) as unknown as JsonObject;
+        }
+
+        case "project.directory.list": {
+          if (!this.projectReader) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Project read manager is not initialized", true),
+            );
+          }
+          const rawParams = (req.params ?? {}) as Record<string, unknown>;
+          const parsed = projectDirectoryListParamsSchema.safeParse(rawParams);
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          const guard = this.getDispatchGuard();
+          const audit = {
+            method: "project.directory.list" as const,
+            ...parsed.data,
+            rawParams,
+            isLocal: connection.isLocal,
+          };
+          guard.assertOnlineSourceReadAllowed(audit);
+          const result = this.projectReader.listDirectory(parsed.data);
+          guard.recordOnlineSourceReadAllowed(audit);
+          return result;
         }
 
         case "project.file.read": {

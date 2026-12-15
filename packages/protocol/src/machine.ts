@@ -372,6 +372,26 @@ export const machineMetricsUnsubscribeResultSchema = z.object({
 });
 export type MachineMetricsUnsubscribeResult = z.infer<typeof machineMetricsUnsubscribeResultSchema>;
 
+export const projectDirectoryListParamsSchema = z.object({
+  projectId: nonEmptyString,
+  sessionId: nonEmptyString,
+  path: nonEmptyString,
+});
+export type ProjectDirectoryListParams = z.infer<typeof projectDirectoryListParamsSchema>;
+
+export const projectDirectoryEntrySchema = z.object({
+  name: nonEmptyString,
+  directory: z.boolean(),
+});
+export const projectDirectoryListResultSchema = z.object({
+  projectId: nonEmptyString,
+  machineId: nonEmptyString,
+  sessionId: nonEmptyString,
+  path: nonEmptyString,
+  entries: z.array(projectDirectoryEntrySchema),
+});
+export type ProjectDirectoryListResult = z.infer<typeof projectDirectoryListResultSchema>;
+
 export const projectFileReadParamsSchema = z.object({
   projectId: nonEmptyString,
   path: nonEmptyString,

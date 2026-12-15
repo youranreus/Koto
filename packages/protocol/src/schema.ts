@@ -220,6 +220,9 @@ import {
   machineStatusSchema,
   machineSubscribeAckResultSchema,
   machineSubscribeModeSchema,
+  projectDirectoryEntrySchema,
+  projectDirectoryListParamsSchema,
+  projectDirectoryListResultSchema,
   projectFileReadParamsSchema,
   projectFileReadResultSchema,
   projectFileSearchEntrySchema,
@@ -478,6 +481,9 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(machineMetricsSubscribeParamsSchema, { id: "MachineMetricsSubscribeParams" });
   registry.add(machineMetricsSubscribeResultSchema, { id: "MachineMetricsSubscribeResult" });
   registry.add(machineMetricsUnsubscribeResultSchema, { id: "MachineMetricsUnsubscribeResult" });
+  registry.add(projectDirectoryEntrySchema, { id: "ProjectDirectoryEntry" });
+  registry.add(projectDirectoryListParamsSchema, { id: "ProjectDirectoryListParams" });
+  registry.add(projectDirectoryListResultSchema, { id: "ProjectDirectoryListResult" });
   registry.add(projectFileReadParamsSchema, { id: "ProjectFileReadParams" });
   registry.add(projectFileReadResultSchema, { id: "ProjectFileReadResult" });
   registry.add(projectFileSearchEntrySchema, { id: "ProjectFileSearchEntry" });

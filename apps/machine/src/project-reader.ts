@@ -1,10 +1,12 @@
 import { execFile } from "node:child_process";
-import { closeSync, openSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
   PROJECT_FILE_READ_MAX_BYTES,
   PROJECT_FILE_READ_MAX_LINES,
+  type ProjectDirectoryListParams,
+  type ProjectDirectoryListResult,
   type ProjectFileReadParams,
   type ProjectFileReadResult,
   type ProjectGitStatusEntry,
@@ -193,6 +195,32 @@ export class ProjectReadManager {
       machineId: project.machineId,
       cwd: withSourceFileErrors(() => realpathSync(cwd)),
     };
+  }
+
+  listDirectory(params: ProjectDirectoryListParams): ProjectDirectoryListResult {
+    const { cwd, machineId } = this.resolveTargetDirectory(params.projectId, params.sessionId);
+    const path = params.path;
+    if (
+      isAbsolute(path) ||
+      path.includes("\0") ||
+      path.includes("\\") ||
+      path.split("/").includes("..")
+    ) {
+      throw new KotoTransportError(
+        createKotoError("forbidden", "Invalid workspace directory", false),
+      );
+    }
+    const directory = withSourceFileErrors(() => realpathSync(resolve(cwd, path)));
+    if (directory !== cwd && isOutsideRoot(cwd, directory)) {
+      throw new KotoTransportError(
+        createKotoError("forbidden", "Directory outside workspace", false),
+      );
+    }
+    const entries = withSourceFileErrors(() => readdirSync(directory, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory() || entry.isFile() || entry.isSymbolicLink())
+      .map((entry) => ({ name: entry.name, directory: entry.isDirectory() }))
+      .sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name));
+    return { ...params, machineId, entries };
   }
 
   readProjectFile(params: ProjectFileReadParams): ProjectFileReadResult {

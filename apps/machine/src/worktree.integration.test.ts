@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -317,6 +325,25 @@ describe("MachineDaemon Worktree RPC & CodingSession isolation integration", () 
         join(createdWt2.worktree.path, "README.md"),
         readFileSync(join(repoDir, "README.md")),
       );
+
+      const list = (path: string, sessionId = createdSess1.session.sessionId) =>
+        client.mux.request("project.directory.list", { projectId, sessionId, path });
+      mkdirSync(join(expectedWorktreePath, "sources"));
+      writeFileSync(join(expectedWorktreePath, "sources", "demo.swift"), "example");
+      symlinkSync(repoDir, join(expectedWorktreePath, "escape"));
+      expect(await list(".")).toMatchObject({
+        path: ".",
+        entries: expect.arrayContaining([{ name: "sources", directory: true }]),
+      });
+      expect(await list("sources")).toMatchObject({
+        entries: [{ name: "demo.swift", directory: false }],
+      });
+      await expect(list("sources", createdSess3.session.sessionId)).rejects.toMatchObject({
+        kotoError: { code: "not_found" },
+      });
+      for (const path of ["..", "escape"]) {
+        await expect(list(path)).rejects.toMatchObject({ kotoError: { code: "forbidden" } });
+      }
 
       // 7. Dirty the first worktree and verify worktree.remove rejects without force
       writeFileSync(join(expectedWorktreePath, "uncommitted.ts"), "export const x = 1;\n", "utf8");

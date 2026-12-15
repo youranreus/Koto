@@ -7539,6 +7539,84 @@
       ],
       "type": "object"
     },
+    "ProjectDirectoryEntry": {
+      "$id": "#/$defs/ProjectDirectoryEntry",
+      "additionalProperties": false,
+      "properties": {
+        "directory": {
+          "type": "boolean"
+        },
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "directory"
+      ],
+      "type": "object"
+    },
+    "ProjectDirectoryListParams": {
+      "$id": "#/$defs/ProjectDirectoryListParams",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "sessionId",
+        "path"
+      ],
+      "type": "object"
+    },
+    "ProjectDirectoryListResult": {
+      "$id": "#/$defs/ProjectDirectoryListResult",
+      "additionalProperties": false,
+      "properties": {
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/ProjectDirectoryEntry"
+          },
+          "type": "array"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "machineId",
+        "sessionId",
+        "path",
+        "entries"
+      ],
+      "type": "object"
+    },
     "ProjectFileReadParams": {
       "$id": "#/$defs/ProjectFileReadParams",
       "additionalProperties": false,
