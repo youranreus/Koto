@@ -939,6 +939,7 @@ export class SessionManager {
         clientActionId,
         "session.create",
       ).catch((error: unknown) => {
+        this.scheduleIdleUnload(session.sessionId);
         if (!(error instanceof KotoTransportError)) throw error;
         throw new KotoTransportError(
           {

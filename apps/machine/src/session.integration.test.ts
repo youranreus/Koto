@@ -359,6 +359,63 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
     await client.conn.close();
   });
 
+  it("unloads after a rejected first attachment and keeps a resumed retry alive", async () => {
+    const { projectDir, discovery } = await startFakeAcpDaemon({ sessionIdleUnloadMs: 120 });
+    const client = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+    const { project } = (await client.mux.request("project.register", {
+      rootPath: projectDir,
+    })) as { project: { projectId: string } };
+    const error = await client.mux
+      .request(
+        "session.create",
+        { projectId: project.projectId, prompt: "do not run", attachmentIds: ["missing"] },
+        { clientActionId: "failed-create" },
+      )
+      .catch((err: unknown) => err);
+    if (!isKotoTransportError(error)) throw Error("Expected attachment failure");
+    expect(error.kotoError.code).toBe("not_found");
+    const sessionId = error.details?.sessionId;
+    if (typeof sessionId !== "string") throw Error("Expected a created session");
+
+    const events: EventFrame[] = [];
+    client.mux.onEvent((event) => {
+      if (event.channel === sessionChannel(sessionId)) events.push(event);
+    });
+    await subscribeSession(client.mux, {
+      id: "sub-rejected",
+      channel: sessionChannel(sessionId),
+      epochId: discovery.epochId,
+      afterSeq: 0,
+    });
+    const unloads = () => events.filter((e) => e.event === "session.harness.unloaded");
+    await waitFor(() => unloads().length === 1, 2000);
+    expect(unloads()[0]?.payload.reason).toBe("idle_timeout");
+
+    // The fake ACP stream takes longer than the idle timeout.
+    const { turn } = (await client.mux.request(
+      "session.prompt",
+      { sessionId, prompt: "SLOW_STREAM" },
+      { clientActionId: "resume-retry" },
+    )) as SessionPromptResult;
+    await waitFor(() => unloads().length === 2);
+    expect(
+      events
+        .filter(
+          (event) =>
+            event.event === "session.harness.unloaded" ||
+            event.event === "session.harness.resumed" ||
+            (event.event === "session.turn.completed" && event.payload.turnId === turn.turnId),
+        )
+        .map((event) => event.event),
+    ).toEqual([
+      "session.harness.unloaded",
+      "session.harness.resumed",
+      "session.turn.completed",
+      "session.harness.unloaded",
+    ]);
+    await client.conn.close();
+  });
+
   it("queues concurrent prompts when steerTurn is absent, supports cancellation, and enforces 24h clientActionId idempotency", async () => {
     const { projectDir, discovery } = await startFakeAcpDaemon();
     const client = await connectClient(discovery.wsUrl, discovery.loopbackToken);
