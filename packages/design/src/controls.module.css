@@ -78,6 +78,7 @@
   background: var(--koto-accent-tint);
   border-color: var(--koto-accent-fill);
 }
+.input,
 .textArea {
   font: var(--koto-font-size-lg) / var(--koto-line-height-lg) var(--koto-font-sans);
   background: var(--koto-bg-pane);
@@ -90,6 +91,7 @@
   width: 100%;
 }
 .option:focus-visible,
+.input:focus-visible,
 .textArea:focus-visible {
   outline: 2px solid var(--koto-border-focus);
   outline-offset: 2px;

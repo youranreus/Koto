@@ -1,0 +1,93 @@
+.icon {
+  flex: none;
+  vertical-align: middle;
+}
+.icon [stroke-width] {
+  stroke-width: var(--koto-icon-stroke);
+}
+.keycap {
+  border: 1px solid var(--koto-border-secondary);
+  border-radius: var(--koto-radius-sm);
+  background: var(--koto-bg-pane);
+  color: var(--koto-text-secondary);
+  padding: 0 var(--koto-spacing-xxs);
+  font: var(--koto-font-size-xs) / var(--koto-line-height-xs) var(--koto-font-sans);
+  font-variant-numeric: tabular-nums;
+}
+.toolbar,
+.tabList,
+.select {
+  display: flex;
+  align-items: center;
+  gap: var(--koto-spacing-xs);
+}
+.toolbar {
+  min-height: var(--koto-workbench-toolbar-height);
+  background: var(--koto-bg-workbench);
+  padding: 0 var(--koto-spacing-sm);
+}
+.toolbar [role="separator"] {
+  height: var(--koto-icon-size-base);
+  width: 1px;
+  background: var(--koto-border-secondary);
+}
+.toolbar[data-orientation="vertical"],
+.tabList[data-orientation="vertical"] {
+  flex-direction: column;
+}
+.tabList {
+  min-height: var(--koto-workbench-tab-bar-height);
+}
+.select,
+.tab {
+  color: var(--koto-text-secondary);
+  background: transparent;
+  font: inherit;
+  border: 0;
+  cursor: pointer;
+  border-radius: var(--koto-radius-base);
+  padding: var(--koto-spacing-xxs) var(--koto-spacing-sm);
+  min-height: var(--koto-workbench-tab-height);
+}
+.select {
+  border: 1px solid var(--koto-border-secondary);
+  border-radius: var(--koto-radius-pill);
+}
+.select:enabled:hover,
+.tab:enabled:hover {
+  background: var(--koto-fill-hover);
+}
+.tab[data-state="active"] {
+  color: var(--koto-text-primary);
+  background: var(--koto-bg-workbench-selected);
+}
+.switchTrack {
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  border-radius: var(--koto-radius-full);
+  width: 38px;
+  height: 22px;
+  padding: 2px;
+  cursor: pointer;
+  background: var(--koto-text-tertiary);
+}
+.thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--koto-text-on-primary);
+  box-shadow: 0 1px 3px var(--koto-elevation-control-shadow);
+}
+.switchTrack[data-state="checked"] {
+  background: var(--koto-accent-fill);
+  justify-content: flex-end;
+}
+:is(.tab, .switchTrack, .select):disabled {
+  cursor: default;
+  opacity: 0.54;
+}
+:is(.tab, .switchTrack, .select):focus-visible {
+  outline: 2px solid var(--koto-border-focus);
+  outline-offset: 2px;
+}

@@ -40,3 +40,17 @@ export const ChoiceGroup = { Root, Item };
 export function TextArea({ className = "", ...props }: ComponentProps<"textarea">) {
   return <textarea {...props} className={`${styles.textArea} ${className}`} />;
 }
+export {
+  AlertDialog,
+  ContextMenu,
+  DesignProvider,
+  Dialog,
+  DropdownMenu,
+  Popover,
+  Tooltip,
+} from "./layers.tsx";
+export { type PaneState, SplitPane } from "./split-pane.tsx";
+export function Input({ className = "", ...props }: ComponentProps<"input">) {
+  return <input {...props} className={`${styles.input} ${className}`} />;
+}
+export { Icon, type IconName, Keycap, Select, Switch, Tabs, Toolbar } from "./widgets.tsx";

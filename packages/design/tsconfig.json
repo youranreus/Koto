@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": { "noEmit": true, "lib": ["ES2024", "DOM"], "jsx": "react-jsx" },
-  "include": ["src"]
+  "include": ["src", "stories", "browser", ".storybook", "playwright.config.ts"]
 }

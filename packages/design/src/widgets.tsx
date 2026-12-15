@@ -1,0 +1,114 @@
+import * as Options from "@radix-ui/react-select";
+import * as Toggle from "@radix-ui/react-switch";
+import * as Group from "@radix-ui/react-tabs";
+import * as Bar from "@radix-ui/react-toolbar";
+import { motion } from "motion/react";
+import { type ComponentProps, useId } from "react";
+import artwork from "../../design-tokens/generated/kubai-line-svgs.json" with { type: "json" };
+import layers from "./layers.module.css";
+import { useLayer } from "./layers.tsx";
+import styles from "./widgets.module.css";
+
+export type IconName = keyof typeof artwork.icons;
+export function Icon({
+  name,
+  size = "base",
+  label,
+}: {
+  name: IconName;
+  size?: "xs" | "sm" | "base" | "lg" | "xl" | "hero";
+  label?: string;
+}) {
+  const prefix = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const dimension = `var(--koto-icon-size-${size})`;
+  return (
+    <svg
+      width={dimension}
+      height={dimension}
+      viewBox="0 0 24 24"
+      fill="none"
+      className={styles.icon}
+      aria-hidden={!label}
+      aria-label={label}
+      role={label ? "img" : undefined}
+      // biome-ignore lint/security/noDangerouslySetInnerHtml: Only generated Kubai fragments from the checked-in manifest are allowed.
+      dangerouslySetInnerHTML={{ __html: artwork.icons[name].replaceAll("__K__", prefix) }}
+    />
+  );
+}
+
+export function Keycap({ className = "", ...props }: ComponentProps<"kbd">) {
+  return <kbd {...props} className={`${styles.keycap} ${className}`} />;
+}
+
+export const Toolbar = {
+  Root({ className = "", ...props }: ComponentProps<typeof Bar.Root>) {
+    return <Bar.Root {...props} className={`${styles.toolbar} ${className}`} />;
+  },
+  Button: Bar.Button,
+  Separator: Bar.Separator,
+};
+
+export const Tabs = {
+  Root: Group.Root,
+  List({ className = "", ...props }: ComponentProps<typeof Group.List>) {
+    return <Group.List {...props} className={`${styles.tabList} ${className}`} />;
+  },
+  Trigger({ className = "", ...props }: ComponentProps<typeof Group.Trigger>) {
+    return <Group.Trigger {...props} className={`${styles.tab} ${className}`} />;
+  },
+  Content: Group.Content,
+};
+
+export function Switch({
+  className = "",
+  ...props
+}: Omit<ComponentProps<typeof Toggle.Root>, "asChild" | "children">) {
+  return (
+    <Toggle.Root {...props} className={`${styles.switchTrack} ${className}`}>
+      <Toggle.Thumb asChild>
+        <motion.span layout="position" className={styles.thumb} />
+      </Toggle.Thumb>
+    </Toggle.Root>
+  );
+}
+
+export const Select = {
+  Root: Options.Root,
+  Value: Options.Value,
+  Icon: Options.Icon,
+  Trigger({ className = "", ...props }: ComponentProps<typeof Options.Trigger>) {
+    return <Options.Trigger {...props} className={`${styles.select} ${className}`} />;
+  },
+  Content({
+    className = "",
+    children,
+    ...props
+  }: Omit<ComponentProps<typeof Options.Content>, "asChild">) {
+    const layer = useLayer(props.onEscapeKeyDown);
+    return (
+      <Options.Portal>
+        <Options.Content
+          position="popper"
+          sideOffset={6}
+          collisionPadding={8}
+          {...props}
+          {...layer}
+          className={`${layers.menu} ${className}`}
+        >
+          <Options.Viewport>{children}</Options.Viewport>
+        </Options.Content>
+      </Options.Portal>
+    );
+  },
+  Item({ children, ...props }: Omit<ComponentProps<typeof Options.Item>, "asChild">) {
+    return (
+      <Options.Item {...props}>
+        <Options.ItemText>{children}</Options.ItemText>
+        <Options.ItemIndicator>
+          <Icon name="check" size="sm" />
+        </Options.ItemIndicator>
+      </Options.Item>
+    );
+  },
+};

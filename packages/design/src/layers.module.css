@@ -1,0 +1,112 @@
+.modal,
+.menu,
+.floating,
+.tip,
+.overlay {
+  z-index: 100;
+}
+.modal,
+.menu,
+.floating,
+.tip {
+  color: var(--koto-text-primary);
+  font: var(--koto-font-size-base) / var(--koto-line-height-base) var(--koto-font-sans);
+  background: var(--koto-bg-elevated);
+  border: var(--koto-hairline-width) solid var(--koto-border-secondary);
+  border-radius: var(--koto-radius-xxl);
+  box-shadow:
+    0 0 0 1px var(--koto-elevation-ring),
+    0 2px 8px var(--koto-elevation-popover-ambient),
+    0 10px 30px var(--koto-elevation-popover-key);
+  padding: var(--koto-spacing-md);
+  max-width: calc(100vw - 16px);
+  max-height: var(--radix-popper-available-height, calc(100vh - 16px));
+  overflow: auto;
+  box-sizing: border-box;
+}
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: var(--koto-bg-scrim);
+}
+.modal {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: var(--koto-radius-modal);
+  padding: var(--koto-spacing-xl);
+  box-shadow:
+    0 0 0 1px var(--koto-elevation-ring),
+    0 4px 16px var(--koto-elevation-modal-ambient),
+    0 18px 44px var(--koto-elevation-modal-key);
+  background: var(--koto-bg-canvas);
+  width: 420px;
+}
+.modal h2 {
+  margin: 0;
+  font-size: var(--koto-font-size-xl);
+}
+.modal p {
+  color: var(--koto-text-secondary);
+}
+.tip {
+  padding: var(--koto-spacing-xxs) var(--koto-spacing-sm);
+  border-radius: var(--koto-radius-base);
+  font-size: var(--koto-font-size-xs);
+}
+.menu {
+  padding: var(--koto-spacing-xs);
+  min-width: min(160px, 100vw - 16px);
+}
+.menu :is([role="menuitem"], [role="option"]) {
+  display: flex;
+  align-items: center;
+  gap: var(--koto-spacing-sm);
+  min-height: var(--koto-workbench-menu-row-height);
+  padding: 0 var(--koto-spacing-sm);
+  border-radius: var(--koto-radius-menu-row);
+  cursor: pointer;
+  outline: none;
+}
+.menu [data-highlighted] {
+  background: var(--koto-fill-hover);
+}
+.menu [data-disabled] {
+  opacity: 0.5;
+  cursor: default;
+}
+.menu [role="separator"] {
+  height: 1px;
+  margin: var(--koto-spacing-xs);
+  background: var(--koto-border-tertiary);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .modal,
+  .menu,
+  .floating,
+  .tip,
+  .overlay {
+    animation: appear 140ms ease-out;
+  }
+  :is(.modal, .menu, .floating, .tip, .overlay)[data-state="closed"] {
+    animation: disappear 120ms ease-out;
+    pointer-events: none;
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes disappear {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
