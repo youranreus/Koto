@@ -594,6 +594,23 @@ it("keeps failed messages apart from the new draft and requires explicit decisio
   expect(document.querySelector("textarea")?.value).toBe("新稿");
   render({ pending: false, failed: { ...failed, unconfirmed: true } });
   expect(document.body.textContent).not.toContain("重试发送");
+  click("重新发送");
+  expect(document.body.textContent).toContain("可能会重复执行");
+  expect(props.onComposerAction).toHaveBeenCalledTimes(1);
+  click("取消");
+  click("重新发送");
+  render({ turnActive: true });
+  click("确认重发");
+  expect(props.onComposerAction).toHaveBeenCalledTimes(1);
+  render({ turnActive: false });
+  click("确认重发");
+  expect(props.onComposerAction).toHaveBeenCalledTimes(2);
+  expect(props.onComposerAction).toHaveBeenLastCalledWith({
+    kind: "retryFailed",
+    projectId: "one",
+    failedId: "old",
+  });
+  expect(document.querySelector("textarea")?.value).toBe("新稿");
   click("丢弃消息");
   click("确认丢弃");
   expect(props.onComposerAction).toHaveBeenLastCalledWith({

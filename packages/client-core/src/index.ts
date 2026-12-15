@@ -509,7 +509,6 @@ export class LocalClient {
     const failed = record?.failed;
     if (
       !failed ||
-      failed.unconfirmed ||
       failed.clientActionId !== clientActionId ||
       (record.session && failed.sessionId !== record.session.sessionId)
     )

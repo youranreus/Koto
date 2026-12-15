@@ -220,11 +220,18 @@ function Failure({
   failed: NonNullable<LocalView["failed"]>;
   projectId: string;
 }) {
-  const [confirm, setConfirm] = useState(false);
+  const [confirm, setConfirm] = useState<"retry" | "discard">();
   const sessionId = editorSession(view);
   const target = { projectId, ...(sessionId ? { sessionId } : {}) };
   const failedId = failed.id;
   const waiting = failed.created && view.detail !== "ready";
+  const retryDisabled =
+    busy ||
+    waiting ||
+    !view.connected ||
+    !!view.turnActive ||
+    !!view.stopTarget ||
+    !!view.requests?.length;
   return (
     <section className={styles.request} aria-label="上次发送">
       <p role="status">
@@ -245,33 +252,41 @@ function Failure({
           <div className={styles.actions}>
             {confirm ? (
               <>
-                <span>丢弃这条消息及其附件？新草稿会保留。</span>
-                <Button onClick={() => setConfirm(false)}>取消</Button>
+                <span>
+                  {confirm === "retry"
+                    ? "上次发送可能已成功。仍要重发这条消息和附件吗？新草稿会保留。"
+                    : "丢弃这条消息及其附件？新草稿会保留。"}
+                </span>
+                <Button onClick={() => setConfirm(undefined)}>取消</Button>
                 <Button
-                  disabled={busy}
-                  onClick={() => onComposerAction({ ...target, kind: "discardFailed", failedId })}
+                  disabled={confirm === "retry" ? retryDisabled : busy || (!sessionId && waiting)}
+                  onClick={() => {
+                    setConfirm(undefined);
+                    onComposerAction({
+                      ...target,
+                      kind: confirm === "retry" ? "retryFailed" : "discardFailed",
+                      failedId,
+                    });
+                  }}
                 >
-                  确认丢弃
+                  {confirm === "retry" ? "确认重发" : "确认丢弃"}
                 </Button>
               </>
             ) : (
               <>
-                {!failed.unconfirmed && (
-                  <Button
-                    disabled={
-                      busy ||
-                      waiting ||
-                      !view.connected ||
-                      !!view.turnActive ||
-                      !!view.stopTarget ||
-                      !!view.requests?.length
-                    }
-                    onClick={() => onComposerAction({ ...target, kind: "retryFailed", failedId })}
-                  >
-                    重试发送
-                  </Button>
-                )}
-                <Button disabled={busy || (!sessionId && waiting)} onClick={() => setConfirm(true)}>
+                <Button
+                  disabled={retryDisabled}
+                  onClick={() => {
+                    if (failed.unconfirmed) setConfirm("retry");
+                    else onComposerAction({ ...target, kind: "retryFailed", failedId });
+                  }}
+                >
+                  {failed.unconfirmed ? "重新发送" : "重试发送"}
+                </Button>
+                <Button
+                  disabled={busy || (!sessionId && waiting)}
+                  onClick={() => setConfirm("discard")}
+                >
                   丢弃消息
                 </Button>
               </>
@@ -666,7 +681,7 @@ function Transcript({
       {view.requests?.map((request) =>
         request.kind === "unsupported" ? (
           <p key={request.requestId} role="status">
-            当前版本暂不支持这项请求。
+            当前版本暂不支持此操作。
           </p>
         ) : (
           <Request

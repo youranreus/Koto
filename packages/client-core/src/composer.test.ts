@@ -236,3 +236,42 @@ test("restoring a missing receipt recovers creation settings and keeps every loc
   });
   expect(files()).toHaveLength(1);
 });
+
+test("an explicit resend after receipt review preserves a newer draft and both sets of files", async () => {
+  const { storage, client, files } = fixture();
+  const link = channel();
+  const request = link.request;
+  const sends: unknown[] = [];
+  link.request = async (method, params, id) => {
+    if (method === "session.create") {
+      sends.push({ params, id });
+      throw Error("lost");
+    }
+    if (method === "session.list") return { epochId: "epoch", machineSeq: 1, sessions: [] };
+    return request(method, params, id);
+  };
+  await client.connect(link);
+  client.attachBytes(target, paste);
+  const original = { prompt: "old", harnessId: "codex" as const };
+  await expect(client.createSession(original)).rejects.toThrow("lost");
+  const first = client.snapshot().pending;
+  if (!first) throw Error("missing send");
+  client.saveDraft({ ...target, prompt: "new" });
+  client.attachBytes(target, paste);
+  const next = client.snapshot().composer;
+  client.disconnect();
+  const restored = new LocalClient({ storage });
+  await restored.connect(link);
+  await expect(restored.retryFailed(first.clientActionId)).rejects.toThrow("wrong_failed_target");
+  await restored.returnToDraft("p", first.clientActionId);
+  expect(restored.snapshot().failed?.unconfirmed).toBe(true);
+  expect(sends).toHaveLength(1);
+  await expect(restored.retryFailed(first.clientActionId)).rejects.toThrow("lost");
+  const second = restored.snapshot().pending;
+  expect(second?.clientActionId).not.toBe(first.clientActionId);
+  expect(second?.attachments).toEqual(first.attachments);
+  expect(second?.input).toEqual({ ...original, attachmentIds: ["a2"] });
+  expect(sends).toHaveLength(2);
+  expect(restored.snapshot().composer).toEqual(next);
+  expect(files()).toHaveLength(2);
+});
