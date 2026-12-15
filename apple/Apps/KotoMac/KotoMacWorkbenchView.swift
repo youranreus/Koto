@@ -727,6 +727,11 @@ private struct KotoWorkbenchPanel: View {
             .buttonStyle(.plain)
             .kotoPointerCursor()
             .help(label)
+            .simultaneousGesture(TapGesture(count: 2).onEnded {
+                if case .file(.some) = tab, !pinned {
+                    model.store.toggleWorkbenchPin(tab, sessionID: session.sessionId)
+                }
+            })
             if pinned || selected {
                 KotoIconButton(.pin, size: .xs, accessibilityLabel: pinned ? "取消固定" : "固定页签") {
                     model.store.toggleWorkbenchPin(tab, sessionID: session.sessionId)

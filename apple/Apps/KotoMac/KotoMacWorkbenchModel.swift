@@ -2936,6 +2936,22 @@ final class KotoMacWorkbenchModel {
         }
     }
 
+    func openWorkspaceFile(_ path: String, session: KotoCodingSession, reveal: Bool) {
+        guard selectedSession?.sessionId == session.sessionId, store.isLocalMachine(session.machineId) else { return }
+        let root = URL(fileURLWithPath: session.cwd, isDirectory: true).resolvingSymlinksInPath()
+        let file = root.appending(path: path).resolvingSymlinksInPath()
+        guard file.path.hasPrefix(root.path + "/"),
+              (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { return }
+        if reveal {
+            NSWorkspace.shared.activateFileViewerSelecting([file])
+        } else if let editor = externalEditorCatalog.applicationURL(for: defaultExternalEditor),
+                  defaultExternalEditor != .finder {
+            NSWorkspace.shared.open([file], withApplicationAt: editor, configuration: NSWorkspace.OpenConfiguration())
+        } else if let textEdit = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit") {
+            NSWorkspace.shared.open([file], withApplicationAt: textEdit, configuration: NSWorkspace.OpenConfiguration())
+        }
+    }
+
     func openInFinder() {
         openInExternalEditor(.finder)
     }

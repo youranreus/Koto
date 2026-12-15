@@ -773,10 +773,24 @@ struct KotoSessionCanvasView: View {
                 .padding(.top, 64)
                 .frame(maxWidth: .infinity)
             }
+            .onChange(of: model.activeSessionDetail?.activeTurn) { previous, current in
+                guard let previous, previous.sessionId == session.sessionId,
+                      current?.turnId != previous.turnId, model.selectedSession?.sessionId == session.sessionId else { return }
+                let entries = timeline.entries.filter { $0.turnId == previous.turnId }
+                guard !entries.contains(where: { if case .turnStatus = $0.kind { true } else { false } }) else { return }
+                guard let user = entries.last(where: { if case .userMessage = $0.kind { true } else { false } }),
+                      case .userMessage(let prompt, _, _, .confirmed) = user.kind,
+                      let answer = entries.last(where: { if case .assistantMessage = $0.kind { true } else { false } }),
+                      case .assistantMessage(let reply) = answer.kind,
+                      let location = KotoSessionFileLocation.requestedPreview(prompt: prompt, reply: reply, cwd: session.cwd)
+                else { return }
+                Task { await model.store.openSessionFile(location, sessionID: session.sessionId) }
+            }
             .environment(\.openURL, OpenURLAction { url in
                 if let location = KotoSessionFileLocation(url: url, cwd: session.cwd) {
                     guard model.selectedSession?.sessionId == session.sessionId else { return .discarded }
-                    Task { await model.store.openSessionFile(location, sessionID: session.sessionId) }
+                    let pinned = NSEvent.modifierFlags.contains(.command)
+                    Task { await model.store.openSessionFile(location, sessionID: session.sessionId, pinned: pinned) }
                     return .handled
                 }
                 return url.scheme == nil || url.isFileURL || url.scheme == KotoSessionFileLocation.previewURLScheme ? .discarded : .systemAction
