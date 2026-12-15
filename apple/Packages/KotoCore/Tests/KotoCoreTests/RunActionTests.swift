@@ -12,7 +12,7 @@ struct RunActionTests {
         let reply = "请执行\n```bash\necho hello\necho bye\n```\n"
         let commands = KotoTerminalCommands.suggestions(in: reply)
         #expect(commands == ["echo hello\necho bye"])
-        first.draft = try #require(commands.first)
+        first.stage(try #require(commands.first))
         #expect(second.draft == nil)
         #expect(sent.isEmpty)
         await second.confirm { sent.append($0) }
@@ -46,5 +46,17 @@ struct RunActionTests {
         #expect(location("/work/shared.ts:3")?.path == "shared.ts")
         #expect(location("/work2/secret.ts:3") == nil)
         #expect(location("../../secret.ts:3") == nil)
+    }
+
+    @Test func diagnosticHitTestingPreservesQuotedPathsAndRejectsAmbiguousSuffixes() {
+        func hit(_ text: String, _ offset: Int) -> KotoSessionFileLocation? {
+            KotoSessionFileLocation(terminalLine: text, offset: offset, directory: "/work", workspace: "/work")
+        }
+        #expect(hit(#"error: "packages/new ui/src/app.ts":7:2"#, 26)?.path == "packages/new ui/src/app.ts")
+        #expect(hit(#"'dir with spaces/x.swift:2' error"#, 7)?.path == "dir with spaces/x.swift")
+        #expect(hit("packages/new ui/src/app.ts:7:2", 17) == nil)
+        #expect(hit("at f (packages/ui/src/app.ts:7:2)", 10)?.path == "packages/ui/src/app.ts")
+        #expect(hit("error: src/app.ts:3:2", 1) == nil)
+        #expect(hit("error: src/app.ts:3:2", 10)?.lines == 3...3)
     }
 }

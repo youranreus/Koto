@@ -1190,8 +1190,7 @@ final class KotoMacWorkbenchModel {
         }
         guard let target else { return }
         if target.atBottom { selectBottomTerminal(target) } else { showWorkbenchTab(.terminal(target.id)) }
-        let previous = target.commands.draft ?? ""
-        target.commands.draft = previous.isEmpty ? command : previous + "\n" + command
+        target.commands.stage(command)
     }
 
     @discardableResult

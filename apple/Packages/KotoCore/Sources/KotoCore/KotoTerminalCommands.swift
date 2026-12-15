@@ -9,6 +9,11 @@ public final class KotoTerminalCommands {
 
     public init() {}
 
+    public func stage(_ command: String) {
+        let previous = draft ?? ""
+        draft = previous.isEmpty ? command : previous + "\n" + command
+    }
+
     public func confirm(send: (Data) async throws -> Void) async rethrows {
         guard let command = draft, !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         draft = nil
@@ -56,10 +61,29 @@ extension KotoStore {
 }
 
 extension KotoSessionFileLocation {
+    /// Match the clicked token in a complete logical line. A suffix after an
+    /// ambiguous space must not open a different file in the same worktree.
+    public init?(terminalLine text: String, offset: Int, directory: String, workspace: String) {
+        guard offset >= 0, offset < text.count else { return nil }
+        let click = text.index(text.startIndex, offsetBy: offset)
+        let tokens = text.matches(of: #/"[^"]+"(?::\d+(?::\d+)?)?|'[^']+'(?::\d+(?::\d+)?)?|[^\s"'()<>]+/#)
+        guard let token = tokens.first(where: { $0.range.contains(click) }) else { return nil }
+        let prefix = text[..<token.range.lowerBound].trimmingCharacters(in: .whitespaces)
+        let quoted = token.0.first == "\"" || token.0.first == "'"
+        guard quoted || prefix.isEmpty || prefix.hasSuffix("(") || prefix.hasSuffix(":")
+            || prefix == "at" || prefix.hasSuffix(" at") || prefix == "-->" else { return nil }
+        self.init(terminalToken: String(token.0), directory: directory, workspace: workspace)
+    }
+
     /// Resolve a diagnostic lexically. A remote cwd must never be resolved on the local filesystem.
     public init?(terminalToken: String, directory: String, workspace: String) {
-        let token = terminalToken.trimmingCharacters(in: CharacterSet(charactersIn: "()[]<>\",;:"))
-        guard let match = token.wholeMatch(of: #/([^:\s]+):(\d+)(?::\d+)?/#),
+        var token = terminalToken.trimmingCharacters(in: CharacterSet(charactersIn: "()[]<>,;:"))
+        if let quote = token.first, quote == "\"" || quote == "'" {
+            guard let close = token.dropFirst().firstIndex(of: quote) else { return nil }
+            token.remove(at: close)
+            token.removeFirst()
+        } else if token.contains(where: \.isWhitespace) { return nil }
+        guard let match = token.wholeMatch(of: #/([^:]+):(\d+)(?::\d+)?/#),
               let line = Int(match.2), (1...Int(Int32.max)).contains(line) else { return nil }
         let path = String(match.1)
         let cwd = directory.hasPrefix("file:") ? URL(string: directory)?.path(percentEncoded: false) : directory

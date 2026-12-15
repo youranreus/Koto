@@ -75,20 +75,22 @@ private struct RunActionPicker: View {
                 }
                 KotoMenuPopoverDivider()
                 Text("自定义命令").font(KotoDesignTokens.Typography.body)
-                TextField("名称", text: $name)
+                KotoTextField("名称", text: $name)
                 TextField("命令", text: $command, axis: .vertical)
                     .lineLimit(1...4)
-                    .font(KotoDesignTokens.Typography.monoCaption)
-                TextField("工作目录（默认使用会话目录）", text: $directory)
+                    .kotoInputFieldStyle(monospaced: true)
+                KotoTextField("工作目录（默认使用会话目录）", text: $directory, monospaced: true)
                 HStack {
-                    Button("保存到本机") {
+                    Button("保存操作") {
                         guard let action else { return }
                         custom.removeAll { $0.name == action.name }
                         custom.append(action)
                         save()
                     }
+                    .help("将自定义命令保存到本机，同名操作会被替换")
                     Spacer()
-                    Button("新终端运行") { if let action { run(action) } }
+                    Button("运行") { if let action { run(action) } }
+                        .help("在当前会话的新终端中运行")
                 }
                 .buttonStyle(KotoCapsuleButtonStyle(variant: .outline, size: .compact))
                 .kotoPointerCursor()

@@ -295,14 +295,28 @@ private extension KotoTerminalDrawerView {
         let scale = view.window?.backingScaleFactor ?? 1
         let rowIndex = Int(point.y * scale / CGFloat(size.height))
         let column = Int(point.x * scale / CGFloat(size.width))
-        guard column >= 0, column < terminal.cols, let row = terminal.getLine(row: rowIndex) else { return }
-        let left = row.translateToString(endCol: column, skipNullCellsFollowingWide: true)
-        let right = row.translateToString(trimRight: true, startCol: column, skipNullCellsFollowingWide: true)
-        let token = String(left.reversed().prefix(while: { !$0.isWhitespace }).reversed())
-            + String(right.prefix(while: { !$0.isWhitespace }))
-        guard let location = KotoSessionFileLocation(terminalToken: token, directory: controller.cwd ?? session.cwd,
-                                                     workspace: session.cwd) else { return }
+        guard let location = terminal.diagnosticLocation(
+            row: rowIndex, column: column, directory: controller.cwd ?? session.cwd, workspace: session.cwd
+        ) else { return }
         Task { await model.store.openSessionFile(location, sessionID: session.sessionId) }
+    }
+}
+
+extension SwiftTerm.Terminal {
+    /// SwiftTerm's selection API joins soft wraps but preserves hard line breaks.
+    /// Bound each click to a small window of scrollback and reject a clipped prefix.
+    func diagnosticLocation(row: Int, column: Int, directory: String, workspace: String) -> KotoSessionFileLocation? {
+        guard column >= 0, column < cols, let line = getLine(row: row), column < line.getTrimmedLength() else { return nil }
+        let absoluteRow = getTopVisibleRow() + row
+        let start = max(0, absoluteRow - 16)
+        let hit = Position(col: column, row: absoluteRow)
+        let before = getText(start: Position(col: 0, row: start), end: hit)
+        guard start == 0 || before.contains("\n") else { return nil }
+        let after = getText(start: hit, end: Position(col: cols, row: absoluteRow + 16))
+        let prefix = before.suffix(from: before.lastIndex(of: "\n").map { before.index(after: $0) } ?? before.startIndex)
+        let suffix = after.prefix { $0 != "\n" }
+        return KotoSessionFileLocation(terminalLine: String(prefix) + suffix, offset: prefix.count,
+                                       directory: directory, workspace: workspace)
     }
 }
 
@@ -315,7 +329,7 @@ private struct KotoTerminalCommandField: View {
         HStack(spacing: KotoDesignTokens.Spacing.sm) {
             TextField("待执行命令", text: Binding(get: { commands.draft ?? "" }, set: { commands.draft = $0 }), axis: .vertical)
                 .lineLimit(1...4)
-                .font(KotoDesignTokens.Typography.monoCaption)
+                .kotoInputFieldStyle(monospaced: true)
             KotoIconButton(.x, size: .xs, accessibilityLabel: "取消填入") { commands.draft = nil }
             Button("执行") {
                 guard let pty = controller.ptyId else { return }
