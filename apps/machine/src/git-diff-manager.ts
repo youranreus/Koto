@@ -32,7 +32,7 @@ import {
   sessionGitFileActionResultSchema,
 } from "@koto/protocol";
 import { createKotoError, KotoTransportError } from "@koto/transport";
-import { withCommitGuard } from "./git-commit-guard.ts";
+import { supportsCommitGuard, withCommitGuard } from "./git-commit-guard.ts";
 import { PatchSpool } from "./patch-spool.ts";
 import { resolveTargetDirectory, workspaceGitEnv } from "./project-reader.ts";
 import type { MachineStore } from "./store.ts";
@@ -666,6 +666,8 @@ export class GitDiffManager {
     const options = [
       "--no-textconv",
       "--full-index",
+      "--src-prefix=a/",
+      "--dst-prefix=b/",
       // Keep the patch bound to the gitlink, even with diff.submodule=diff.
       ...(!entry.untracked ? ["--submodule=short"] : []),
       ...(fullContext ? ["--unified=2147483647"] : []),
@@ -1011,7 +1013,7 @@ export class GitDiffManager {
       diffHash: summaryDiffHash,
       ...(!comparison
         ? {
-            workspaceVersion: sha256Hex(
+            workspaceVersion: `git-review-v2:${sha256Hex(
               JSON.stringify([
                 sessionId,
                 repo.repoRoot,
@@ -1019,7 +1021,7 @@ export class GitDiffManager {
                 repo.head,
                 files.map((file) => [file.path, file.actionVersion]),
               ]),
-            ),
+            )}`,
           }
         : {}),
       ...(stagedCount ? { stagedHash: sha256Hex(stagedParts.join("\n")) } : {}),
@@ -1301,6 +1303,16 @@ export class GitDiffManager {
       }
       return entry;
     };
+    const checkOriginal = async (original: string) => {
+      // A replacement (even an ignored file or broken symlink) is a separate change.
+      const occupied = await lstat(resolve(repo.repoRoot, original)).catch(
+        (error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT") throw error;
+        },
+      );
+      if (occupied || (await this.runGit(repo.repoRoot, ["ls-files", "--", original])).stdout)
+        throw staleDiff();
+    };
     switch (params.action) {
       case "stage": {
         if (params.expectedVersion) await verify();
@@ -1310,10 +1322,19 @@ export class GitDiffManager {
       }
 
       case "unstage": {
-        if (params.expectedVersion) await verify();
+        const entry = params.expectedVersion
+          ? await verify()
+          : (await this.workspaceEntries(repo.repoRoot)).find((e) => e.path === filePath);
+        if (entry?.previousPath) await checkOriginal(entry.previousPath);
         this.resolveSessionWorkingDirectory(params.sessionId);
         // The implicit HEAD resets to the empty tree on an unborn branch.
-        await this.runGit(repo.repoRoot, ["reset", "-q", "--", filePath]);
+        await this.runGit(repo.repoRoot, [
+          "reset",
+          "-q",
+          "--",
+          filePath,
+          ...(entry?.previousPath ? [entry.previousPath] : []),
+        ]);
         break;
       }
 
@@ -1328,16 +1349,8 @@ export class GitDiffManager {
         // HEAD can still contain a path deleted in the index, including when
         // an untracked replacement now occupies that same path.
         if (entry.previousPath) {
-          // Restore the original and remove the destination in one Git operation.
-          // A replacement (even an ignored file or broken symlink) is a separate change.
           const original = entry.previousPath;
-          const occupied = await lstat(resolve(repo.repoRoot, original)).catch(
-            (error: NodeJS.ErrnoException) => {
-              if (error.code !== "ENOENT") throw error;
-            },
-          );
-          if (occupied || (await this.runGit(repo.repoRoot, ["ls-files", "--", original])).stdout)
-            throw staleDiff();
+          await checkOriginal(original);
           this.resolveSessionWorkingDirectory(params.sessionId);
           await this.runGit(repo.repoRoot, [
             "restore",
@@ -1512,6 +1525,17 @@ export class GitDiffManager {
     let reviewedTree: string | undefined;
     if (params.expectedWorkspaceVersion) {
       if (params.branch || params.remote || currentBranch !== repo.branch) throw staleDiff();
+      const supported = await supportsCommitGuard((dir, args) =>
+        this.runGit(dir, args, { allowExitCodes: [1, 128] }),
+      );
+      if (!supported)
+        throw new KotoTransportError(
+          createKotoError(
+            "conflict",
+            "当前 Git 环境无法安全提交，请检查 Git 版本和临时目录的执行权限。",
+            false,
+          ),
+        );
       await this.verifyReview(params.sessionId, params.expectedWorkspaceVersion, true);
       reviewedTree = await this.reviewedTree(repo.repoRoot, stageAll);
       await this.verifyReview(params.sessionId, params.expectedWorkspaceVersion, true);

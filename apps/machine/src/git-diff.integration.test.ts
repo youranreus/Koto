@@ -857,45 +857,132 @@ ${hook === "reject" ? 'test "$1" != prepared' : "exit 0"}
     }
   });
 
-  it("discards both halves of a reviewed rename without overwriting a replacement", async () => {
-    const root = mkdtempSync(join(tmpdir(), "koto-rename-"));
+  it.each(["discard", "unstage"] as const)(
+    "%s handles both halves of a reviewed rename without overwriting a replacement",
+    async (action) => {
+      const root = mkdtempSync(join(tmpdir(), "koto-rename-"));
+      tempDirs.push(root);
+      const repo = createTempGitRepo(root);
+      const { mux, close } = await startDaemonAndConnect(join(root, "home"));
+      try {
+        const sessionId = await createReviewSession(mux, repo);
+        const path = "new.md";
+        const original = join(repo, "README.md");
+        runGit(repo, ["mv", "README.md", path]);
+        writeFileSync(join(repo, path), "unstaged");
+        const apply = async () => {
+          const summary = sessionDiffSummaryResultSchema.parse(
+            await mux.request("session.diff.summary", { sessionId }),
+          );
+          return mux.request(
+            "session.git.file_action",
+            {
+              sessionId,
+              path,
+              action,
+              confirmDiscard: action === "discard",
+              expectedVersion:
+                summary.files.find((file) => file.path === path)?.actionVersion ?? "missing",
+              expectedWorkspaceVersion: summary.workspaceVersion ?? "missing",
+            },
+            { clientActionId: randomUUID() },
+          );
+        };
+        writeFileSync(original, "replacement");
+        await expect(apply()).rejects.toThrow();
+        expect(readFileSync(original, "utf8")).toBe("replacement");
+        expect(readFileSync(join(repo, path), "utf8")).toBe("unstaged");
+        rmSync(original);
+        await apply();
+        expect(runGit(repo, ["diff", "--cached", "--name-only"])).toBe("");
+        if (action === "unstage") {
+          expect(readFileSync(join(repo, path), "utf8")).toBe("unstaged");
+          expect(existsSync(original)).toBe(false);
+          return;
+        }
+        expect(runGit(repo, ["status", "--porcelain"])).toBe("");
+        expect(readFileSync(original, "utf8")).toBe("# Koto Repo\nline 2\n");
+        expect(existsSync(join(repo, path))).toBe(false);
+      } finally {
+        await close();
+      }
+    },
+  );
+
+  it.each(["diff.mnemonicPrefix", "diff.noPrefix"])("pins patch paths despite %s", async (key) => {
+    const root = mkdtempSync(join(tmpdir(), "koto-prefix-"));
     tempDirs.push(root);
     const repo = createTempGitRepo(root);
     const { mux, close } = await startDaemonAndConnect(join(root, "home"));
     try {
       const sessionId = await createReviewSession(mux, repo);
-      const path = "new.md";
-      const original = join(repo, "README.md");
-      runGit(repo, ["mv", "README.md", path]);
-      writeFileSync(join(repo, path), "unstaged");
-      const discard = async () => {
-        const summary = sessionDiffSummaryResultSchema.parse(
-          await mux.request("session.diff.summary", { sessionId }),
+      runGit(repo, ["config", key, "true"]);
+      writeFileSync(join(repo, "README.md"), "new");
+      writeFileSync(join(repo, "new.md"), "untracked");
+      for (const path of ["README.md", "new.md"]) {
+        const patch = sessionDiffPatchResultSchema.parse(
+          await mux.request("session.diff.patch", { sessionId, path, scope: "unstaged" }),
         );
-        return mux.request(
-          "session.git.file_action",
+        if (path === "README.md") expect(patch.patch).toContain("--- a/README.md");
+        expect(patch.patch).toContain(`+++ b/${path}`);
+      }
+      const summary = sessionDiffSummaryResultSchema.parse(
+        await mux.request("session.diff.summary", { sessionId }),
+      );
+      expect(summary.workspaceVersion).toMatch(/^git-review-v2:[a-f0-9]{64}$/);
+    } finally {
+      await close();
+    }
+  });
+
+  it("refuses a Git installation that ignores transaction hooks before changing the index or branch", async () => {
+    const root = mkdtempSync(join(tmpdir(), "koto-unsupported-"));
+    tempDirs.push(root);
+    const repo = createTempGitRepo(root);
+    runGit(repo, ["config", "user.name", "Koto"]);
+    runGit(repo, ["config", "user.email", "test@koto.local"]);
+    const { mux, close } = await startDaemonAndConnect(join(root, "home"));
+    try {
+      const sessionId = await createReviewSession(mux, repo);
+      writeFileSync(join(repo, "README.md"), "staged");
+      runGit(repo, ["add", "README.md"]);
+      writeFileSync(join(repo, "README.md"), "working");
+      const before = runGit(repo, ["rev-parse", "HEAD"]);
+      const review = sessionDiffSummaryResultSchema.parse(
+        await mux.request("session.diff.summary", { sessionId }),
+      );
+      // Emulate Git without reference-transaction support for this process only.
+      writeFileSync(
+        join(root, "git"),
+        `#!/bin/sh
+export PATH="$ORIGINAL_PATH"
+if [ "$1" = -c ]; then
+  case "$2" in core.hooksPath=*) shift 2 ;; esac
+fi
+exec git -c core.hooksPath=/dev/null "$@"
+`,
+        { mode: 0o755 },
+      );
+      vi.stubEnv("ORIGINAL_PATH", process.env.PATH);
+      vi.stubEnv("PATH", `${root}:${process.env.PATH}`);
+      await expect(
+        mux.request(
+          "session.git.commit_push",
           {
             sessionId,
-            path,
-            action: "discard",
-            confirmDiscard: true,
-            expectedVersion:
-              summary.files.find((file) => file.path === path)?.actionVersion ?? "missing",
-            expectedWorkspaceVersion: summary.workspaceVersion ?? "missing",
+            message: "review",
+            stageAll: true,
+            push: false,
+            expectedWorkspaceVersion: review.workspaceVersion ?? "missing",
           },
           { clientActionId: randomUUID() },
-        );
-      };
-      writeFileSync(original, "replacement");
-      await expect(discard()).rejects.toThrow();
-      expect(readFileSync(original, "utf8")).toBe("replacement");
-      expect(readFileSync(join(repo, path), "utf8")).toBe("unstaged");
-      rmSync(original);
-      await discard();
-      expect(runGit(repo, ["status", "--porcelain"])).toBe("");
-      expect(readFileSync(original, "utf8")).toBe("# Koto Repo\nline 2\n");
-      expect(existsSync(join(repo, path))).toBe(false);
+        ),
+      ).rejects.toThrow(/Git 环境/);
+      expect(runGit(repo, ["rev-parse", "HEAD"])).toBe(before);
+      expect(runGit(repo, ["show", ":README.md"])).toBe("staged");
+      expect(readFileSync(join(repo, "README.md"), "utf8")).toBe("working");
     } finally {
+      vi.unstubAllEnvs();
       await close();
     }
   });

@@ -40,6 +40,43 @@ $updates
 UPDATES
 `;
 
+// Verify that this Git and temporary filesystem can actually veto a ref
+// update. A version check alone misses disabled hooks and noexec mounts.
+export async function supportsCommitGuard(
+  git: (cwd: string, args: string[]) => Promise<{ stdout: string; exitCode: number }>,
+) {
+  const dir = await mkdtemp(resolve(tmpdir(), "koto-probe-"));
+  try {
+    const hook = resolve(dir, "reference-transaction");
+    await writeFile(
+      hook,
+      `#!/bin/sh
+if [ "$1" = prepared ]; then
+  echo prepared > "$0.seen"
+  exit 1
+fi
+`,
+      { mode: 0o700 },
+    );
+    if ((await git(dir, ["init", "-q", "--bare", "--template=", "."])).exitCode !== 0) return false;
+    const blob = await git(dir, ["hash-object", "-w", "reference-transaction"]);
+    if (blob.exitCode !== 0) return false;
+    const result = await git(dir, [
+      "-c",
+      `core.hooksPath=${dir}`,
+      "update-ref",
+      "refs/koto/probe",
+      blob.stdout.trim(),
+    ]);
+    return (
+      result.exitCode !== 0 &&
+      (await readFile(`${hook}.seen`, "utf8").catch(() => "")) === "prepared\n"
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 export async function withCommitGuard<T>(
   original: string,
   branch: string,
