@@ -215,7 +215,9 @@ test.each(["approval", "remote", "unknown", "different binary", "external", "sta
     if (reason === "external") target.managedBy = "cli";
     if (reason === "stale") host.status.mockReturnValue("notRegistered");
     writeFileSync(descriptor, JSON.stringify(target));
-    expect((await manageSettings("reset", host)).ok).toBe(false);
+    const report = await manageSettings("reset", host);
+    expect(report.ok).toBe(false);
+    if (reason === "external") expect(report.message).not.toContain("退出");
     expect(host.connect).not.toHaveBeenCalled();
     expect(host.unregister).not.toHaveBeenCalled();
     expect(readFileSync(db, "utf8")).toBe("secret");

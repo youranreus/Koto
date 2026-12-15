@@ -2,6 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { connectLoopback, type LocalConnection } from "@koto/client-core";
 import { afterEach, expect, test, vi } from "vitest";
 import { manageService } from "./managed.ts";
 import type { NativeStatus } from "./native.ts";
@@ -18,6 +19,7 @@ function host(status: NativeStatus["service"] = "notRegistered") {
     status: vi.fn(() => status),
     confirm: vi.fn(() => true),
     current: () => true,
+    free: () => true,
     register: vi.fn(() => "requiresApproval" as const),
   };
 }
@@ -87,4 +89,126 @@ test("no implicit start while waiting for CLI or reconnecting", async () => {
   await expect(manageService("embedded", "connect", io)).rejects.toThrow();
   expect(io.confirm).not.toHaveBeenCalled();
   expect(io.register).not.toHaveBeenCalled();
+});
+
+vi.mock("@koto/client-core", { spy: true });
+
+function external() {
+  const io = host();
+  const data = join(io.home, ".koto/userdata");
+  mkdirSync(data, { recursive: true, mode: 0o700 });
+  const descriptor = join(data, "daemon.json");
+  writeFileSync(
+    descriptor,
+    JSON.stringify({
+      ownerId: "owner",
+      machineId: "local",
+      pid: process.pid,
+      host: "127.0.0.1",
+      port: 6000,
+      wsUrl: "ws://127.0.0.1:6000",
+      loopbackToken: "secret",
+      epochId: "epoch",
+      protocolVersion: 1,
+      startedAt: "2026-12-15T00:00:00.000Z",
+      managedBy: "cli",
+    }),
+    { mode: 0o600 },
+  );
+  const state = {
+    activeTurns: 0,
+    pendingApprovals: 0,
+    activeTerminals: 0,
+    inFlight: 0,
+    draining: false,
+  };
+  const requestDrain = vi.fn<NonNullable<LocalConnection["requestDrain"]>>(async ({ action }) => {
+    if (action === "preflight") return state;
+    if (action === "begin") return "started";
+    return "accepted";
+  });
+  const probe: LocalConnection = {
+    machineId: "local",
+    epochId: "epoch",
+    connected: true,
+    requestDrain,
+    close: vi.fn(),
+    request: vi.fn(),
+    subscribe: vi.fn(),
+    onClose: vi.fn(),
+  };
+  vi.mocked(connectLoopback).mockResolvedValue(probe);
+  return { io, state, requestDrain, descriptor };
+}
+
+test.each(["activeTurns", "pendingApprovals", "activeTerminals", "inFlight", "old"] as const)(
+  "CLI takeover defers before confirmation for %s",
+  async (reason) => {
+    const { io, state, requestDrain } = external();
+    if (reason === "old") requestDrain.mockRejectedValue(Error("unsupported"));
+    else state[reason] = 1;
+    await expect(manageService("embedded", "takeover", io)).rejects.toThrow("推迟");
+    expect(requestDrain.mock.calls).toEqual([[{ action: "preflight" }]]);
+    expect(io.confirm).not.toHaveBeenCalled();
+    expect(io.register).not.toHaveBeenCalled();
+  },
+);
+
+test("CLI takeover rechecks work after consent and cannot interrupt a new task", async () => {
+  const { io, state, requestDrain } = external();
+  io.confirm.mockImplementation(() => {
+    state.activeTurns = 1;
+    return true;
+  });
+  await expect(manageService("embedded", "takeover", io)).rejects.toThrow("推迟");
+  expect(requestDrain.mock.calls.map(([p]) => p.action)).toEqual(["preflight", "preflight"]);
+  expect(io.register).not.toHaveBeenCalled();
+});
+
+test("declining a CLI takeover only probes, and a changed owner before commit releases the lease", async () => {
+  const { io, requestDrain, descriptor } = external();
+  io.confirm.mockReturnValueOnce(false);
+  await expect(manageService("embedded", "takeover", io)).rejects.toThrow("取消");
+  expect(requestDrain.mock.calls.map(([p]) => p.action)).toEqual(["preflight"]);
+  requestDrain.mockClear();
+  const send = requestDrain.getMockImplementation();
+  if (!send) throw Error();
+  requestDrain.mockImplementation((params) => {
+    if (params.action === "begin") rmSync(descriptor);
+    return send(params);
+  });
+  await expect(manageService("embedded", "takeover", io)).rejects.toThrow("推迟");
+  expect(requestDrain.mock.calls.map(([p]) => p.action)).toEqual([
+    "preflight",
+    "preflight",
+    "begin",
+    "cancel",
+  ]);
+  expect(io.register).not.toHaveBeenCalled();
+});
+
+test("a confirmed idle takeover sends a non-forced commit and verifies process exit before registration", async ({
+  onTestFinished,
+}) => {
+  const { io, requestDrain, descriptor } = external();
+  const kill = vi.spyOn(process, "kill").mockImplementation(() => {
+    throw Object.assign(Error(), { code: "ESRCH" });
+  });
+  onTestFinished(() => {
+    kill.mockRestore();
+  });
+  const send = requestDrain.getMockImplementation();
+  if (!send) throw Error();
+  requestDrain.mockImplementation((params) => {
+    if (params.action === "commit") rmSync(descriptor);
+    return send(params);
+  });
+  await expect(manageService("embedded", "takeover", io)).rejects.toThrow("批准");
+  expect(io.confirm).toHaveBeenCalledWith(true);
+  expect(requestDrain.mock.calls.at(-1)?.[0]).toEqual({
+    action: "commit",
+    lease: expect.any(String),
+  });
+  expect(kill).toHaveBeenCalledWith(process.pid, 0);
+  expect(kill).toHaveBeenCalledBefore(io.register);
 });

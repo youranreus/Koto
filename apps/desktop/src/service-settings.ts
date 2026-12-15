@@ -207,7 +207,7 @@ async function stop(
     if (status === "requiresApproval")
       return { ok: false, message: "请在系统设置的登录项中批准 Koto 后台运行。" };
     if (target?.managedBy === "cli")
-      return { ok: false, message: "正在使用外部 CLI，请先按原方式退出并关闭其登录启动。" };
+      return { ok: false, message: "正在使用外部 CLI，无法关闭应用托管或重置本机数据。" };
     if (!current()) return cancelled;
     if (target) {
       if (

@@ -6,11 +6,18 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { connectLoopback } from "@koto/client-core";
+import {
+  connectLoopback,
+  type LocalConnection,
+  preflightLocalStop,
+  requestLocalStop,
+} from "@koto/client-core";
+import { machineDrainBusy } from "@koto/protocol";
 import type { BrowserWindow } from "electron";
 import { readDiscovery } from "./discovery.ts";
 import {
   enableEmbedded,
+  freeLoginDomain,
   type NativeStatus,
   serviceStatus,
   verifiedInstallation,
@@ -26,6 +33,7 @@ interface Host {
   confirm(takeover: boolean): boolean;
   register(safe: () => boolean): ReturnType<typeof enableEmbedded>;
   current(): boolean;
+  free(): boolean;
 }
 
 export class ManagedError extends Error {
@@ -41,7 +49,11 @@ export async function discover(home: string) {
   }
 }
 
-async function healthy(home: string, target: Discovery) {
+async function healthy(
+  home: string,
+  target: Discovery,
+  takeover?: (probe: LocalConnection) => Promise<void>,
+) {
   if (!target.managedBy || target.pid > 2147483647)
     throw new ManagedError("无法确认本机后台服务归属。");
   const { stdout } = await promisify(execFile)(
@@ -69,9 +81,12 @@ async function healthy(home: string, target: Discovery) {
       next?.ownerId !== target.ownerId ||
       next.pid !== target.pid ||
       next.managedBy !== target.managedBy ||
+      probe.machineId !== target.machineId ||
+      probe.epochId !== target.epochId ||
       !probe.connected
     )
       throw new ManagedError("本机后台服务已变化，请重新连接。");
+    await takeover?.(probe);
     return target;
   } finally {
     probe.close();
@@ -94,14 +109,7 @@ function checkRegistration(status: NativeStatus["service"]) {
 // An absent descriptor alone cannot prove shutdown. Verify both launch agents
 // and the read-only single-instance database before asking macOS to register.
 export function checkStopped(home: string, oldPid?: number) {
-  if (oldPid !== undefined) {
-    try {
-      process.kill(oldPid, 0);
-      throw new ManagedError(notExited);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw new ManagedError(notExited);
-    }
-  }
+  if (oldPid !== undefined && !exited(oldPid)) throw new ManagedError(notExited);
   const exists = (file: string) => lstatSync(file, { throwIfNoEntry: false });
   if (exists(join(home, "Library/LaunchAgents/dev.koto.machine.service.plist")))
     throw new ManagedError("请先关闭外部 CLI 的登录启动，再启用应用托管。");
@@ -135,6 +143,52 @@ export function checkStopped(home: string, oldPid?: number) {
   }
 }
 
+function exited(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ESRCH";
+  }
+}
+
+async function stopExternal(host: Host, target: Discovery, probe: LocalConnection) {
+  const state = await preflightLocalStop(probe);
+  if (!state) throw new ManagedError("外部 CLI 不支持安全停止，已推迟接管。");
+  if (state.draining || machineDrainBusy(state))
+    throw new ManagedError("外部 CLI 仍在使用或正在停止，已推迟接管。");
+  const verify = async () => {
+    const next = await discover(host.home);
+    checkRegistration(host.status());
+    if (
+      !host.current() ||
+      next?.managedBy !== "cli" ||
+      next.ownerId !== target.ownerId ||
+      next.epochId !== target.epochId ||
+      next.pid !== target.pid ||
+      next.machineId !== target.machineId
+    )
+      throw new ManagedError("本机后台服务已变化，已推迟接管。");
+    if (
+      !host.free() ||
+      lstatSync(join(host.home, "Library/LaunchAgents/dev.koto.machine.service.plist"), {
+        throwIfNoEntry: false,
+      })
+    )
+      throw new ManagedError("无法确认登录启动状态，已推迟接管。");
+  };
+  await verify();
+  if (!host.confirm(true)) throw new ManagedError("已取消接管。");
+  const send = probe.requestDrain?.bind(probe);
+  if (!send) throw new ManagedError("外部 CLI 不支持安全停止，已推迟接管。");
+  probe.requestDrain = async (params) => {
+    if (params.action === "begin" || params.action === "commit") await verify();
+    return send(params);
+  };
+  if ((await requestLocalStop(probe, { mode: "defer" })) !== "accepted")
+    throw new ManagedError("无法安全停止外部 CLI，已推迟接管。");
+}
+
 export async function manageService(
   mode: Mode,
   action: Action,
@@ -147,20 +201,32 @@ export async function manageService(
   if (mode === "cli" && action !== "connect") throw new ManagedError("请切换到应用托管。");
   const target = await discover(host.home);
   if (target) {
-    const instance = await healthy(host.home, target);
+    const external = mode === "embedded" && target.managedBy === "cli";
+    if (action === "takeover" && !external) throw new ManagedError("本机后台服务已由 Koto 管理。");
+    const instance = await healthy(
+      host.home,
+      target,
+      action === "takeover"
+        ? (probe) => {
+            offer?.(true);
+            return stopExternal(host, target, probe);
+          }
+        : undefined,
+    );
     if (!host.current()) throw new ManagedError("运行方式已切换。");
-    const external = mode === "embedded" && instance.managedBy === "cli";
-    offer?.(external);
-    if (action !== "takeover") return instance;
-    if (!external) throw new ManagedError("本机后台服务已由 Koto 管理。");
+    if (action !== "takeover") {
+      offer?.(external);
+      return instance;
+    }
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline && host.current() && !exited(target.pid)) await delay(100);
   } else {
     if (mode === "cli") throw new ManagedError("请先启动外部 CLI，再重新连接。");
+    checkRegistration(host.status());
+    if (action !== "enable") throw new ManagedError("本机后台服务尚未启动。");
+    checkStopped(host.home);
+    if (!host.current() || !host.confirm(false)) throw new ManagedError("已取消启用应用托管。");
   }
-  checkRegistration(host.status());
-  if (action === "connect") throw new ManagedError("本机后台服务尚未启动。");
-  if (!target) checkStopped(host.home);
-  const takeover = action === "takeover";
-  if (!host.current() || !host.confirm(takeover)) throw new ManagedError("已取消启用应用托管。");
   const safe = () => {
     if (!host.current()) return false;
     checkStopped(host.home, target?.pid);
@@ -201,6 +267,7 @@ export async function checkService(
       home: userInfo().homedir,
       current: () => !parent.isDestroyed() && current(),
       status: serviceStatus,
+      free: freeLoginDomain,
       confirm: (takeover) => {
         if (!verifiedInstallation(app.isPackaged)) throw new ManagedError(wrongInstall);
         return (
@@ -208,10 +275,10 @@ export async function checkService(
             type: "warning",
             defaultId: 0,
             cancelId: 0,
-            buttons: ["取消", takeover ? "已退出，接管" : "启用"],
+            buttons: ["取消", takeover ? "停止并接管" : "启用"],
             message: takeover ? "由 Koto 接管本机后台服务？" : "启用应用托管？",
             detail: takeover
-              ? "请先确认任务、审批和终端已结束，在原终端退出外部 CLI 并关闭其登录启动。Koto 将保留项目和会话，登录时启动后台服务。"
+              ? "Koto 将安全停止外部 CLI，保留项目和会话，并在登录时启动后台服务。如有新任务、审批或终端，将推迟接管。"
               : "登录时自动启动本机后台服务，退出 Koto 后仍会运行。现有项目和会话会保留。",
           }) === 1
         );
