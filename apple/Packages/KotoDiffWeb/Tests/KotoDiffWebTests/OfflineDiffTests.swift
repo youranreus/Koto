@@ -52,4 +52,86 @@ import WebKit
         #expect(result as? Int == (mode == "split" ? 2 : 1), "Unexpected \(mode) result: \(String(describing: result))")
     }
 }
+
+@MainActor
+@Test func continuousReviewJumpsLoadsExpandsAndRejectsOldResponses() async throws {
+    _ = NSApplication.shared
+    let page = WebPage()
+    let url = try #require(KotoDiffWebBundle.indexHTMLURL)
+    for try await _ in page.load(url) {}
+    let result = try await page.callJavaScript(#"""
+        const review = window.KotoReview;
+        if (!review) return "missing review";
+        const files = Array.from({ length: 100 }, (_,i) => ({path: i+".ts", version:"v"+i, additions:1, deletions:1}));
+        const loaded = [];
+        window.addEventListener("koto:diff:message", ({detail}) => {
+            if (detail.type === "load") loaded.push(detail.payload.path);
+        });
+        const options = {id:"now", files, theme:"dark", viewMode:"unified"};
+        review.show(options);
+        review.jump("98.ts");
+        const wait = () => new Promise(resolve=>setTimeout(resolve,100));
+        await wait();
+        if (!loaded.includes("98.ts") || loaded.length>=100) return "loads "+loaded;
+        const header = "diff --git a/98.ts b/98.ts\n--- a/98.ts\n+++ b/98.ts\n";
+        const patch = header+"@@ -12 +12 @@\n-old\n+new\n";
+        const contextPatch = header+"@@ -1,12 +1,12 @@\n"+Array.from({length:11}, (_,i)=>" hidden"+i+"\n").join("")+"-old\n+new\n";
+        const response = {id:"now",path:"98.ts",version:"v98",patch,contextPatch};
+        review.receive({...response,id:"old"});
+        if (document.querySelector("diffs-container")) return "accepted stale";
+        review.receive(response);
+        await wait();
+        const gap = [...document.querySelectorAll("button")].find(b=>b.textContent.includes("11 行未修改"));
+        if (!gap) return document.body.innerText.slice(-350);
+        gap.click();
+        await wait();
+        const code = document.querySelector("diffs-container")?.shadowRoot?.textContent;
+        if (!code?.includes("hidden0")) return "missing context";
+        review.fold(true);
+        if (document.querySelector("diffs-container")?.getClientRects().length) return "still visible";
+        return "ok";
+        """#)
+    #expect(result as? String == "ok", "\(String(describing: result))")
+}
+
+@MainActor
+@Test func continuousReviewKeepsOtherFilesReadableAndQuotesSelectedCode() async throws {
+    _ = NSApplication.shared
+    let page = WebPage()
+    let url = try #require(KotoDiffWebBundle.indexHTMLURL)
+    for try await _ in page.load(url) {}
+    let result = try await page.callJavaScript(#"""
+        const review = window.KotoReview;
+        const files = [{path:"broken",version:"one"}, {path:"ok.ts",version:"two"}];
+        const wait = () => new Promise(resolve=>setTimeout(resolve,100));
+        let quote;
+        window.addEventListener("koto:diff:message", ({detail}) => {
+            if (detail.type === "quote") quote=detail.payload.selection;
+        });
+        review.show({id:"now",files,theme:"light",viewMode:"split"});
+        review.receive({id:"now",...files[0],error:"读取失败"});
+        review.jump("ok.ts");
+        review.receive({id:"now",...files[1],patch:"diff --git a/ok.ts b/ok.ts\n--- a/ok.ts\n+++ b/ok.ts\n@@ -1 +1 @@\n-old\n+new\n"});
+        await wait();
+        if (!document.body.textContent.includes("读取失败")) return "lost error";
+        if (document.querySelector('[aria-label="丢弃更改"]')) return "write in comparison";
+        const root=document.querySelector("diffs-container")?.shadowRoot;
+        const line=root?.querySelector("code[data-additions] [data-line]");
+        if (!line) return "no code";
+        line.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,composed:true,clientX:8}));
+        const selection=window.getSelection();
+        const range=document.createRange();
+        range.selectNodeContents(line);
+        selection.removeAllRanges();
+        selection.addRange(range);
+        line.dispatchEvent(new PointerEvent("pointerup",{bubbles:true,composed:true,clientX:40}));
+        await wait();
+        const button=document.querySelector('[aria-label="引用追问"]');
+        if (!button) return "no quote "+selection.toString();
+        button.click();
+        if (document.querySelector('[aria-label="引用追问"]')) return "still showing";
+        return [quote?.path,quote?.startLine,quote?.endLine,quote?.snippet,quote?.diffHash].join("/");
+        """#)
+    #expect(result as? String == "ok.ts/1/1/new/two", "\(String(describing: result))")
+}
 #endif

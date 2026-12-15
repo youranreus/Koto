@@ -15,208 +15,200 @@ private final class DiffMessages: NSObject, WKScriptMessageHandler {
     }
 }
 
-/// Bridge controller owning a macOS 26 `WebPage` instance that hosts the offline `@koto/diff-web`
-/// (`@pierre/diffs`) review island and forwards line-selection quotes back to SwiftUI.
+/// Each document owns one immutable scope and an independent set of verified files.
 @MainActor
-final class KotoDiffWebBridgeHost: NSObject {
+final class KotoDiffWebBridgeHost {
     let page: WebPage
+    private weak var model: KotoMacWorkbenchModel?
+    private var ready = false
+    private var generation = UUID()
+    private var targetID: UUID?
+    private var summary: KotoSessionDiffSummaryResult?
+    private var files: [String: KotoGitDiffFileSummary] = [:]
+    private var verified: Set<String> = []
+    private var pending: [String: Any]?
+    private var requests: [String: Task<Void, Never>] = [:]
 
-    private var isBridgeReady = false
-    private var pendingRenderPayload: [String: Any]?
-    private var lastRenderedSignature: String?
-
-    var onLineSelectionChanged: ((DiffLineSelectionQuote?) -> Void)?
-    var onQuoteSelection: ((DiffLineSelectionQuote) -> Void)?
-    var onScroll: ((Int) -> Void)?
-    var onRenderError: ((String) -> Void)?
-
-    override init() {
+    init() {
         var config = WebPage.Configuration()
-        let contentController = WKUserContentController()
-        config.userContentController = contentController
-        self.page = WebPage(configuration: config)
-        super.init()
+        let controller = WKUserContentController()
+        config.userContentController = controller
+        page = WebPage(configuration: config)
         let messages = DiffMessages()
         messages.host = self
-        contentController.add(messages, name: "kotoDiff")
-        loadOfflineBundle()
+        controller.add(messages, name: "kotoDiff")
+        if let url = KotoDiffWebBundle.indexHTMLURL { page.load(url) }
     }
 
-    private func loadOfflineBundle() {
-        guard let indexURL = KotoDiffWebBundle.indexHTMLURL else {
-            onRenderError?("找不到离线变更审阅资源包")
-            return
-        }
-        page.load(indexURL)
+    func stop() {
+        generation = UUID()
+        for task in requests.values { task.cancel() }
+        requests.removeAll()
+        verified.removeAll()
+        pending = nil
     }
 
-    func render(
-        patch: String,
-        scrollY: Int,
-        path: String?,
-        diffHash: String?,
-        viewMode: KotoDiffViewMode,
-        isDark: Bool,
-        readOnly: Bool
-    ) {
-        let modeString: String = switch viewMode {
-        case .split: "split"
-        case .unified: "unified"
-        case .unknown(let raw): raw
+    func show(_ model: KotoMacWorkbenchModel, split: Bool, dark: Bool) {
+        guard let target = model.currentPane?.workbench.diff, let summary = model.activeDiffSummary,
+              let progress = model.reviewProgress else { return }
+        stop()
+        self.model = model
+        self.summary = summary
+        targetID = target.id
+        let entries = model.onlyUnreviewed ? progress.remaining : progress.files
+        files = Dictionary(entries.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+        let writable = !model.comparingBranches && !model.isActiveTargetReadOnly
+        let rows: [[String: Any]] = entries.map { file in
+            var row: [String: Any] = [
+                "icon": KotoFileIcon.token(path: file.path),
+                "path": file.path, "version": file.version(for: target.scope) ?? "",
+                "staged": file.staged, "unstaged": file.unstaged || file.untracked,
+                "reviewed": progress.reviewed.contains(file.path), "writable": writable,
+            ]
+            row["previousPath"] = file.previousPath
+            if target.scope == .all {
+                row["additions"] = file.additions
+                row["deletions"] = file.deletions
+            }
+            return row
         }
-        let themeString = isDark ? "dark" : "light"
-        let signature = "\(diffHash ?? "")|\(path ?? "")|\(modeString)|\(themeString)|\(readOnly)|\(patch.count)"
-        if signature == lastRenderedSignature && isBridgeReady {
-            return
-        }
-        lastRenderedSignature = signature
-
-        var payload: [String: Any] = [
-            "patch": patch,
-            "scrollY": scrollY,
-            "viewMode": modeString,
-            "theme": themeString,
-            "readOnly": readOnly,
+        pending = [
+            "id": generation.uuidString, "files": rows, "theme": dark ? "dark" : "light",
+            "viewMode": split ? "split" : "unified", "path": target.path ?? "",
+            "y": target.path.flatMap { files[$0] } == nil ? 0 : target.scrollY,
         ]
-        if let path {
-            payload["path"] = path
-        }
-        if let diffHash {
-            payload["diffHash"] = diffHash
-        }
-
-        pendingRenderPayload = payload
-        if isBridgeReady {
-            flushPendingRender()
-        }
+        flush()
     }
 
-    func clearSelection() {
-        guard isBridgeReady else { return }
-        Task {
-            _ = try? await page.callJavaScript("window.KotoDiffBridge?.clearSelection(false);")
-        }
+    private func flush() {
+        guard ready, let pending else { return }
+        self.pending = nil
+        send("window.KotoReview.show(value)", pending)
     }
 
-    private func flushPendingRender() {
-        guard let payload = pendingRenderPayload else { return }
+    func send(_ script: String, _ value: Any) {
+        guard ready else { return }
+        let id = generation
         Task {
+            guard generation == id else { return }
             do {
-                _ = try await page.callJavaScript(
-                    "window.KotoDiffBridge?.render(payload);",
-                    arguments: ["payload": payload]
-                )
+                _ = try await page.callJavaScript(script, arguments: ["value": value])
             } catch {
-                onRenderError?(error.localizedDescription)
+                if generation == id, current { model?.diffErrorMessage = "无法显示变更，请刷新后重试" }
             }
         }
+    }
+
+    private var current: Bool {
+        guard let model, let summary else { return false }
+        return model.isDiffSidebarOpen && model.selectedSession?.sessionId == summary.sessionId
+            && model.currentPane?.workbench.diff.id == targetID && model.activeDiffSummary == summary
     }
 
     fileprivate func receive(_ message: WKScriptMessage) {
-        guard message.name == "kotoDiff",
-              let dict = message.body as? [String: Any],
-              let type = dict["type"] as? String else {
+        guard message.name == "kotoDiff", message.frameInfo.isMainFrame,
+              let dict = message.body as? [String: Any], let type = dict["type"] as? String else { return }
+        if type == "ready" {
+            ready = true
+            flush()
             return
         }
-
-        let rawPayload = dict["payload"]
-        let payloadJSONData: Data? = {
-            guard let rawPayload, !(rawPayload is NSNull),
-                  JSONSerialization.isValidJSONObject(rawPayload) else {
-                return nil
+        guard let data = dict["payload"] as? [String: Any], data["id"] as? String == generation.uuidString,
+              current, let model, let summary, let target = model.currentPane?.workbench.diff,
+              let path = data["path"] as? String, let file = files[path],
+              data["version"] as? String == (file.version(for: target.scope) ?? "") else { return }
+        switch type {
+        case "position":
+            if let y = data["y"] as? Int {
+                model.store.saveDiffPosition(path: path, y: y, targetID: target.id, sessionID: summary.sessionId)
             }
-            return try? JSONSerialization.data(withJSONObject: rawPayload)
-        }()
-
-        Task { @MainActor [weak self] in
-            guard let self else { return }
+        case "load":
+            guard requests[path] == nil else { return }
+            let id = generation
+            requests[path] = Task { [weak self] in
+                let version = file.version(for: target.scope)
+                var result: [String: Any] = ["id": id.uuidString, "path": path, "version": version ?? ""]
+                do {
+                    let patch = try await model.store.fetchSessionDiffPatch(
+                        sessionId: summary.sessionId, diffHash: version, path: path,
+                        scope: target.scope, baseRef: summary.baseRef, includeContext: true
+                    )
+                    result["patch"] = patch.reviewPatch
+                    result["contextPatch"] = patch.contextPatch
+                    result["binary"] = patch.isBinary
+                    result["truncated"] = patch.truncated
+                } catch {
+                    result["error"] = "读取失败，请刷新或重试"
+                }
+                guard let self, generation == id, current, !Task.isCancelled else { return }
+                requests[path] = nil
+                if result["error"] == nil, version != nil { verified.insert(path) }
+                send("window.KotoReview.receive(value)", result)
+            }
+        case "open":
+            guard let location = KotoSessionFileLocation(path: path) else { return }
+            Task { await model.store.openSessionFile(location, sessionID: summary.sessionId, pinned: false) }
+        case "review" where verified.contains(path):
+            model.toggleReview(file, summary: summary, targetID: target.id)
+        case "quote" where verified.contains(path):
+            guard let selection = data["selection"] as? [String: Any],
+                  let json = try? JSONSerialization.data(withJSONObject: selection),
+                  let quote = try? JSONDecoder().decode(DiffLineSelectionQuote.self, from: json),
+                  quote.diffHash == file.version(for: target.scope), quote.startLine > 0, quote.endLine >= quote.startLine,
+                  quote.path == path || (quote.side == .deletions && quote.path == file.previousPath) else { return }
+            _ = model.store.appendDiffSelection(quote, sessionID: summary.sessionId)
+        default:
+            guard verified.contains(path), !model.comparingBranches, !model.isActiveTargetReadOnly else { return }
             switch type {
-            case "ready":
-                self.isBridgeReady = true
-                self.flushPendingRender()
-
-            case "scroll":
-                if let payloadJSONData,
-                   let values = try? JSONDecoder().decode([String: Int].self, from: payloadJSONData),
-                   let y = values["y"] { self.onScroll?(y) }
-
-            case "line_selection":
-                if let payloadJSONData,
-                   let selection = try? JSONDecoder().decode(DiffLineSelectionQuote.self, from: payloadJSONData) {
-                    self.onLineSelectionChanged?(selection)
-                } else {
-                    self.onLineSelectionChanged?(nil)
-                }
-
-            case "quote_selection":
-                if let payloadJSONData,
-                   let selection = try? JSONDecoder().decode(DiffLineSelectionQuote.self, from: payloadJSONData) {
-                    self.onQuoteSelection?(selection)
-                }
-
-            case "render_error":
-                if let payloadJSONData,
-                   let obj = try? JSONSerialization.jsonObject(with: payloadJSONData) as? [String: Any],
-                   let msg = obj["message"] as? String {
-                    self.onRenderError?(msg)
-                }
-
-            default:
-                break
+            case "stage" where file.unstaged || file.untracked: model.performGitAction(.stage, path: path)
+            case "unstage" where file.staged: model.performGitAction(.unstage, path: path)
+            case "discard": model.performGitAction(.discard, path: path)
+            default: break
             }
         }
     }
 }
 
-/// Native SwiftUI `WebView` wrapper hosting the offline `@pierre/diffs` island on a solid surface.
 struct KotoDiffWebIslandView: View {
-    let patch: String
-    let scrollY: Int
-    let onScroll: (Int) -> Void
-    let path: String?
-    let diffHash: String?
-    let viewMode: KotoDiffViewMode
-    let readOnly: Bool
-    let hasActiveSelection: Bool
-    let onLineSelectionChanged: (DiffLineSelectionQuote?) -> Void
-    let onQuoteSelection: (DiffLineSelectionQuote) -> Void
-    let onRenderError: (String) -> Void
-
+    let model: KotoMacWorkbenchModel
+    let split: Bool
+    let fold: DiffFoldCommand
     @Environment(\.colorScheme) private var colorScheme
     @State private var host = KotoDiffWebBridgeHost()
 
-    var body: some View {
-        WebView(host.page)
-            .background(KotoDesignTokens.Colors.canvasBackground)
-            .onAppear {
-                host.onScroll = onScroll
-                host.onLineSelectionChanged = onLineSelectionChanged
-                host.onQuoteSelection = onQuoteSelection
-                host.onRenderError = onRenderError
-                syncToWeb()
-            }
-            .onChange(of: patch) { _, _ in syncToWeb() }
-            .onChange(of: path) { _, _ in syncToWeb() }
-            .onChange(of: diffHash) { _, _ in syncToWeb() }
-            .onChange(of: viewMode) { _, _ in syncToWeb() }
-            .onChange(of: colorScheme) { _, _ in syncToWeb() }
-            .onChange(of: readOnly) { _, _ in syncToWeb() }
-            .onChange(of: hasActiveSelection) { wasActive, isActive in
-                if wasActive && !isActive {
-                    host.clearSelection()
-                }
-            }
+    private struct Document: Equatable {
+        let target: UUID?
+        let summary: KotoSessionDiffSummaryResult?
+        let filter: Set<String>?
+        let split: Bool
+        let dark: Bool
+        let readOnly: Bool
     }
 
-    private func syncToWeb() {
-        host.render(
-            patch: patch,
-            scrollY: scrollY,
-            path: path,
-            diffHash: diffHash,
-            viewMode: viewMode,
-            isDark: colorScheme == .dark,
-            readOnly: readOnly
+    var body: some View {
+        let reviewed = model.reviewProgress?.reviewed ?? []
+        let document = Document(
+            target: model.currentPane?.workbench.diff.id, summary: model.activeDiffSummary,
+            filter: model.onlyUnreviewed ? reviewed : nil, split: split, dark: colorScheme == .dark,
+            readOnly: model.isActiveTargetReadOnly
         )
+        WebView(host.page)
+            .onAppear { host.show(model, split: split, dark: document.dark) }
+            .onDisappear { host.stop() }
+            .onChange(of: document) { _, next in host.show(model, split: split, dark: next.dark) }
+            .onChange(of: reviewed) { old, new in
+                for path in old.symmetricDifference(new) {
+                    host.send("window.KotoReview.mark(value.path,value.reviewed)", ["path": path, "reviewed": new.contains(path)])
+                }
+            }
+            .onChange(of: model.diffJump) { _, _ in
+                if let path = model.selectedDiffFilePath { host.send("window.KotoReview.jump(value)", path) }
+            }
+            .onChange(of: fold) { _, command in host.send("window.KotoReview.fold(value)", command.collapsed) }
     }
+}
+
+struct DiffFoldCommand: Equatable {
+    let id = UUID()
+    let collapsed: Bool
 }

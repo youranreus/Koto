@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, type Plugin } from "esbuild";
@@ -71,7 +71,31 @@ const pruneUnusedShikiPlugin: Plugin = {
   },
 };
 
+const { icons } = JSON.parse(
+  readFileSync(resolve(repoRoot, "packages/design-tokens/generated/kubai-line-svgs.json"), "utf8"),
+);
+const names = [
+  "arrow-up",
+  "arrow-down",
+  "arrow-up-right",
+  "circle-plus",
+  "circle-minus",
+  "undo-2",
+  "circle-check",
+  "circle",
+  "file",
+  "chevron-down",
+  "chevron-right",
+];
 const result = await build({
+  define: {
+    reviewFileImages: JSON.stringify(
+      JSON.parse(
+        readFileSync(new URL(import.meta.resolve("@koto/design-tokens/file-icons.json")), "utf8"),
+      ).images,
+    ),
+    reviewIcons: JSON.stringify(Object.fromEntries(names.map((name) => [name, icons[name]]))),
+  },
   entryPoints: [resolve(packageDir, "src/app.ts")],
   bundle: true,
   format: "iife",
@@ -98,3 +122,8 @@ for (const [filename, content] of Object.entries(assets)) {
   writeFileSync(targetPath, content, "utf8");
   console.log(`Built ${targetPath} (${Buffer.byteLength(content, "utf8")} bytes)`);
 }
+
+writeFileSync(
+  resolve(appleResourcesDir, "LICENSE-file-icons.txt"),
+  readFileSync(resolve(repoRoot, "packages/design-tokens/generated/LICENSE-file-icons.txt")),
+);

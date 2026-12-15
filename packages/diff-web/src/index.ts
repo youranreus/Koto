@@ -161,6 +161,30 @@ body {
   color: var(--koto-text-secondary);
 }
 
+#koto-diff-root.review { display:block; padding:0 0 calc(100vh - 36px); overflow-anchor:none; font-size:12px; font-variant-numeric:tabular-nums; }
+.review header, .review .gap { display:flex; align-items:center; gap:4px; background:var(--koto-bg); color:var(--koto-text-secondary); }
+.review header {position:sticky;top:0;z-index:5;height:36px;border-bottom:1px solid var(--koto-border-secondary);padding:0 6px;user-select:none;}
+.review .path {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex:1;cursor:pointer;color:var(--koto-text-primary);}
+.review .added {color:var(--koto-status-online-text);}
+.review .deleted {color:var(--koto-status-danger-text);}
+.review svg {width:16px;height:16px;flex:none;}
+.review button {display:inline-flex;align-items:center;justify-content:center;height:24px;min-width:22px;padding:0 3px;cursor:pointer;border:none;background:transparent;border-radius:var(--koto-radius-md);font:inherit;color:inherit;}
+.review button:hover {background:var(--koto-fill-hover);color:var(--koto-text-primary);}
+.review button:disabled {opacity:.4;cursor:default;}
+.review .waiting {height:140px;padding:16px;}
+.review section>div {color:var(--koto-text-secondary);line-height:28px;}
+.review .gap {background:var(--koto-bg-pane);height:26px;justify-content:center;user-select:none;}
+.review .koto-selection-bar {position:fixed;top:auto;bottom:14px;left:12px;right:12px;}
+.review diffs-container {
+  --diffs-font-size:var(--koto-font-size-code-block);
+  --diffs-line-height:var(--koto-line-height-code-block);
+  --diffs-bg-override:var(--koto-bg);
+  --diffs-bg-addition-override:var(--koto-status-online-tint);
+  --diffs-bg-deletion-override:var(--koto-status-danger-tint);
+  --diffs-bg-addition-emphasis-override:color-mix(in srgb,var(--koto-status-online) 28%,transparent);
+  --diffs-bg-deletion-emphasis-override:color-mix(in srgb,var(--koto-status-danger) 28%,transparent);
+}
+
 #koto-diff-root.koto-source {
   padding: 0;
   background: var(--koto-bg-pane);

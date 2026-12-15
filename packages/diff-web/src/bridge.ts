@@ -59,17 +59,22 @@ export function extractLineSelectionFromFileDiff(
   const removed = side === "deletions";
   const sourceLines = removed ? fileDiff.deletionLines : fileDiff.additionLines;
   const collected: string[] = [];
-  for (const hunk of fileDiff.hunks) {
-    const first = removed ? hunk.deletionStart : hunk.additionStart;
-    const index = removed ? hunk.deletionLineIndex : hunk.additionLineIndex;
-    const count = removed ? hunk.deletionCount : hunk.additionCount;
-    for (let line = Math.max(first, startLine); line <= endLine && line < first + count; line++) {
-      // A collapsed gap or a truncated patch cannot supply a contiguous snapshot.
-      const content = sourceLines[index + line - first];
-      if (line !== startLine + collected.length || content === undefined) return null;
-      collected.push(content.replace(/\r?\n$/, ""));
+  if (!fileDiff.isPartial) {
+    if (startLine < 1 || endLine > sourceLines.length) return null;
+    for (let line = startLine; line <= endLine; line++)
+      collected.push((sourceLines[line - 1] ?? "").replace(/\r?\n$/, ""));
+  } else
+    for (const hunk of fileDiff.hunks) {
+      const first = removed ? hunk.deletionStart : hunk.additionStart;
+      const index = removed ? hunk.deletionLineIndex : hunk.additionLineIndex;
+      const count = removed ? hunk.deletionCount : hunk.additionCount;
+      for (let line = Math.max(first, startLine); line <= endLine && line < first + count; line++) {
+        // A collapsed gap or a truncated patch cannot supply a contiguous snapshot.
+        const content = sourceLines[index + line - first];
+        if (line !== startLine + collected.length || content === undefined) return null;
+        collected.push(content.replace(/\r?\n$/, ""));
+      }
     }
-  }
   if (collected.length !== endLine - startLine + 1) return null;
 
   return {
