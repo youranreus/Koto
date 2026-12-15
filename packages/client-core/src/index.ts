@@ -73,6 +73,32 @@ export type {
 export type { LocalConnection } from "./types.ts";
 
 type DraftTarget = Pick<LocalDraft, "projectId" | "sessionId">;
+function worktreeCreationFailed(
+  error: KotoTransportError,
+  projectId: string,
+  requestedBranch?: string,
+) {
+  const { details, code } = error;
+  if (!details) return false;
+  if (typeof details.setupCommand === "string") {
+    return (
+      (code === "internal_error" && typeof details.exitCode === "number") ||
+      (code === "timeout" && typeof details.timeoutMs === "number")
+    );
+  }
+  return (
+    code === "internal_error" &&
+    !error.retryable &&
+    details.projectId === projectId &&
+    typeof details.branch === "string" &&
+    !!details.branch.trim() &&
+    (!requestedBranch?.trim() || requestedBranch.trim() === details.branch) &&
+    typeof details.path === "string" &&
+    !!details.path &&
+    typeof details.stderr === "string"
+  );
+}
+
 function otherDrafts({ drafts, project, session }: LocalRecord) {
   return (
     drafts?.filter(
@@ -1135,11 +1161,9 @@ export class LocalClient {
         } else if (
           rejected ||
           (!retry &&
-            !sessionId &&
+            sessionId === undefined &&
             input.createWorktree &&
-            typeof error.details?.setupCommand === "string" &&
-            ((error.code === "internal_error" && typeof error.details.exitCode === "number") ||
-              (error.code === "timeout" && typeof error.details.timeoutMs === "number")))
+            worktreeCreationFailed(error, record.project.projectId, input.createWorktree.branch))
         ) {
           await settle({ failed: pending });
         }
@@ -1163,11 +1187,19 @@ export class LocalClient {
     record: LocalRecord,
     session: NonNullable<LocalRecord["session"]>,
   ): LocalRecord {
-    // Text composed while awaiting the first receipt follows the newly confirmed session.
+    // A directory refresh can expose the session before its create receipt.
+    // If it already owns a draft, leave the project draft at its original target.
+    const hasSessionDraft = record.drafts?.some(
+      ({ rootPath, value }) =>
+        rootPath === record.project.rootPath &&
+        value.projectId === record.project.projectId &&
+        value.sessionId === session.sessionId,
+    );
     const drafts = record.drafts?.map((draft) =>
       draft.value.projectId === record.project.projectId &&
       draft.rootPath === record.project.rootPath &&
       !draft.value.sessionId &&
+      !hasSessionDraft &&
       !record.session
         ? { ...draft, value: { ...draft.value, sessionId: session.sessionId } }
         : draft,

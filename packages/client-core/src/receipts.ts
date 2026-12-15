@@ -38,6 +38,7 @@ export async function findReceipt(
   );
   if (listed.epochId !== connection.epochId) return { status: "incomplete" };
   let match: SessionFeed | undefined;
+  let truncated = false;
   for (const candidate of listed.sessions) {
     if (!current()) return { status: "incomplete" };
     if (candidate.machineId !== connection.machineId || candidate.projectId !== project.projectId)
@@ -53,6 +54,7 @@ export async function findReceipt(
     if (!current() || !matchesCreation(snapshot.session, project, pending.input))
       return { status: "incomplete" };
     const feed = new SessionFeed(candidate, connection.epochId, snapshot);
+    truncated ||= feed.events.length < snapshot.sessionSeq;
     for (const event of feed.events) {
       if (event.event !== "session.user_message") continue;
       const message = sessionUserMessagePayloadSchema.parse(event.payload);
@@ -77,5 +79,6 @@ export async function findReceipt(
       match = feed;
     }
   }
-  return match ? { status: "confirmed", feed: match } : { status: "missing" };
+  if (match) return { status: "confirmed", feed: match };
+  return truncated ? { status: "incomplete" } : { status: "missing" };
 }

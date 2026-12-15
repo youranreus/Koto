@@ -645,6 +645,23 @@ const accepted = {
   clientActionId: "action",
   payload: { sessionId: "s", turnId: "t", clientActionId: "action", text: "go" },
 } as const;
+function unrelatedEvent(seq: number) {
+  return {
+    ...accepted,
+    seq,
+    event: "session.updated",
+    clientActionId: undefined,
+    payload: { sessionId: "s" },
+  };
+}
+const beforeAcceptance = {
+  ...snapshot,
+  recentEvents: [unrelatedEvent(1), unrelatedEvent(2)],
+};
+const afterAcceptance = {
+  ...snapshot,
+  recentEvents: [unrelatedEvent(1), accepted],
+};
 function waiting() {
   const storage = memory();
   storage.save({
@@ -817,7 +834,7 @@ test("returning an unknown send to editing requires a current checked target and
   const client = new LocalClient({ storage });
   const reads: string[] = [];
   await expect(client.returnToDraft("p", "action")).rejects.toThrow();
-  await client.connect(history(async () => ({ ...snapshot, recentEvents: [] }), reads));
+  await client.connect(history(async () => beforeAcceptance, reads));
   await expect(client.returnToDraft("p2", "action")).rejects.toThrow();
   await expect(client.returnToDraft("p", "stale")).rejects.toThrow();
   expect(client.snapshot().pending).toEqual(rejected);
@@ -844,9 +861,7 @@ test("a late authoritative receipt wins over a request to return an unknown send
   const storage = waiting();
   const client = new LocalClient({ storage });
   let confirmed = false;
-  await client.connect(
-    history(async () => ({ ...snapshot, recentEvents: confirmed ? [accepted] : [] })),
-  );
+  await client.connect(history(async () => (confirmed ? afterAcceptance : beforeAcceptance)));
   confirmed = true;
   await client.returnToDraft("p", "action");
   expect(client.snapshot().session?.sessionId).toBe("s");
@@ -858,7 +873,7 @@ test("a stale receipt cannot confirm a new explicit send after returning to edit
   const storage = waiting();
   const client = new LocalClient({ storage, newId: () => "second-action" });
   let confirmed = false;
-  const reader = history(async () => ({ ...snapshot, recentEvents: confirmed ? [accepted] : [] }));
+  const reader = history(async () => (confirmed ? afterAcceptance : beforeAcceptance));
   const keys: string[] = [];
   await client.connect({
     ...reader,
@@ -924,7 +939,7 @@ test.each(["timeout", "invalid", "ambiguous"])(
     const reads: string[] = [];
     await client.connect(
       history(async () => {
-        if (initial) return snapshot;
+        if (initial) return beforeAcceptance;
         if (failure === "timeout") throw Error("timeout");
         if (failure === "invalid") return { ...snapshot, session: null };
         return { ...snapshot, recentEvents: [{ ...accepted, seq: 1 }, accepted] };
@@ -981,7 +996,7 @@ test("a late empty scan cannot override a newer failed check", async () => {
   let calls = 0;
   await client.connect(
     history(async () => {
-      if (++calls === 1) return snapshot;
+      if (++calls === 1) return beforeAcceptance;
       if (calls === 2) {
         started.resolve();
         return late.promise;
@@ -1213,7 +1228,7 @@ test("cold selection preserves older observed text across project switches and a
 
 test("returning a pending action never discards a new draft", async () => {
   const client = new LocalClient({ storage: waiting() });
-  await client.connect(history(async () => ({ ...snapshot, recentEvents: [] })));
+  await client.connect(history(async () => beforeAcceptance));
   client.saveDraft({ projectId: "p", prompt: "next" });
   await client.returnToDraft("p", "action");
   expect(client.snapshot()).toMatchObject({
@@ -1287,7 +1302,7 @@ test.each([false, true])(
     const client = new LocalClient({ storage, newId: () => "action" });
     const late = Promise.withResolvers<unknown>();
     const projects = [project, { ...project, projectId: "p2", rootPath: "/two" }];
-    const reader = history(async () => snapshot);
+    const reader = history(async () => beforeAcceptance);
     await client.connect({
       ...reader,
       request: async (method, params, id) => {
@@ -1417,7 +1432,7 @@ test.each([true, false])(
     const input = { prompt: "old", harnessId: "codex" as const };
     const target = { projectId: "p" };
     const writes: string[] = [];
-    const reader = history(async () => snapshot);
+    const reader = history(async () => beforeAcceptance);
     try {
       await client.connect({
         ...reader,
@@ -1490,7 +1505,7 @@ test("manual resend preserves quoted text and file order while retaining the nex
   const dir = mkdtempSync(join(tmpdir(), "koto-resend-"));
   const client = new LocalClient({ storage: new FileLocalStorage(dir) });
   const target = { projectId: "p", sessionId: "s" };
-  const base = { ...snapshot, recentEvents: [accepted] };
+  const base = afterAcceptance;
   const reader = history(async () => base);
   const writes: unknown[] = [];
   const uploads: string[] = [];
@@ -1949,3 +1964,103 @@ test("an authoritative directory refresh invalidates removed session links and l
   await expect(client.promptSession({ sessionId: "s", prompt: "offline" })).rejects.toThrow();
   expect(client.snapshot().composer?.prompt).toBe("offline");
 });
+
+test("truncated 200-event history cannot authorize a second creation after a lost receipt", async () => {
+  const client = new LocalClient({ storage: waiting() });
+  const methods: string[] = [];
+  const sessionSeq = 202;
+  await client.connect(
+    history(
+      async () => ({
+        ...snapshot,
+        sessionSeq,
+        session: { ...session, sessionSeq },
+        recentEvents: Array.from({ length: 200 }, (_, i) => unrelatedEvent(i + 3)),
+      }),
+      methods,
+    ),
+  );
+  expect(client.snapshot().returnableId).toBeUndefined();
+  await expect(client.returnToDraft("p", "action")).rejects.toThrow();
+  await expect(client.createSession({ prompt: "go" })).rejects.toThrow();
+  expect(client.snapshot().pending?.clientActionId).toBe("action");
+  expect(methods).not.toContain("session.create");
+});
+
+test("a late creation receipt preserves both the new-project draft and the discovered session draft", async () => {
+  const storage = waiting();
+  const client = new LocalClient({ storage });
+  let delivered = false;
+  await client.connect({
+    ...history(async () => (delivered ? afterAcceptance : beforeAcceptance)),
+    subscribe: async (_id, _onFrame, receive) => {
+      receive(afterAcceptance);
+      return () => {};
+    },
+  });
+  const upcoming = {
+    projectId: "p",
+    prompt: "B",
+    createWorktree: { branch: "next", createBranch: true },
+  };
+  client.saveDraft(upcoming);
+  await client.requestSessions();
+  await client.selectSession("s");
+  const sessionDraft = { projectId: "p", sessionId: "s", prompt: "C" };
+  client.saveDraft(sessionDraft);
+  delivered = true;
+  client.startSession("p");
+  await client.refreshSession();
+  expect(client.snapshot().pending).toBeUndefined();
+  expect(client.snapshot().composer).toEqual(sessionDraft);
+  client.saveDraft({ ...sessionDraft, prompt: "C2" });
+  client.disconnect();
+  const restored = new LocalClient({ storage });
+  restored.startSession("p");
+  expect(restored.snapshot().composer).toEqual(upcoming);
+  await restored.selectSession("s");
+  expect(restored.snapshot().composer).toEqual({ ...sessionDraft, prompt: "C2" });
+});
+
+test.each([
+  [
+    "Git add failed",
+    { projectId: "p", branch: "feature", path: "/worktree", stderr: "access denied" },
+    true,
+  ],
+  [
+    "different project",
+    { projectId: "other", branch: "feature", path: "/worktree", stderr: "access denied" },
+    false,
+  ],
+  ["generic Git failure", { projectId: "p", branch: "feature", stderr: "unknown" }, false],
+] as const)(
+  "only a definite worktree failure unlocks editing (%s)",
+  async (_, details, rejected) => {
+    const storage = memory();
+    const client = new LocalClient({ storage, newId: () => "action" });
+    await client.connect(
+      connection({
+        request: async (method) => {
+          if (method === "project.list") return directory;
+          throw new KotoTransportError(createKotoError("internal_error", "failed", false, details));
+        },
+      }),
+    );
+    client.startSession("p");
+    const input = {
+      prompt: "first",
+      createWorktree: { branch: "feature", createBranch: true, baseBranch: "main" },
+    };
+    client.saveDraft({ projectId: "p", ...input });
+    await expect(client.createSession(input)).rejects.toThrow("failed");
+    const restored = new LocalClient({ storage });
+    if (rejected) {
+      restored.editFailed("action");
+      expect(restored.snapshot().composer).toEqual({ projectId: "p", ...input });
+    } else {
+      expect(restored.snapshot().pending?.clientActionId).toBe("action");
+      expect(() => restored.editFailed("action")).toThrow();
+    }
+  },
+);
