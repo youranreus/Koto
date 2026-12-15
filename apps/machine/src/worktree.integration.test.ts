@@ -345,6 +345,39 @@ describe("MachineDaemon Worktree RPC & CodingSession isolation integration", () 
         await expect(list(path)).rejects.toMatchObject({ kotoError: { code: "forbidden" } });
       }
 
+      const search = {
+        projectId,
+        sessionId: createdSess1.session.sessionId,
+        searchId: "local-search",
+        query: "example",
+        mode: "text",
+      };
+      writeFileSync(join(repoDir, "outside.txt"), "example");
+      expect(await client.mux.request("project.search", search)).toMatchObject({
+        matches: [{ path: "sources/demo.swift", line: 1, text: "example" }],
+        cancelled: false,
+      });
+      expect(
+        await client.mux.request("project.search", {
+          ...search,
+          mode: "name",
+          query: "Demo.Swift",
+        }),
+      ).toMatchObject({ matches: [{ path: "sources/demo.swift" }] });
+      expect(
+        await client.mux.request("project.search", { ...search, query: "never-present" }),
+      ).toMatchObject({ matches: [] });
+      await expect(
+        client.mux.request("project.search", { ...search, path: "../" }),
+      ).rejects.toMatchObject({ kotoError: { code: "invalid_request" } });
+      const pendingSearch = client.mux.request("project.search", search);
+      await client.mux.request("project.search.cancel", {
+        projectId,
+        sessionId: search.sessionId,
+        searchId: search.searchId,
+      });
+      expect(await pendingSearch).toMatchObject({ cancelled: true, matches: [] });
+
       // 7. Dirty the first worktree and verify worktree.remove rejects without force
       writeFileSync(join(expectedWorktreePath, "uncommitted.ts"), "export const x = 1;\n", "utf8");
 

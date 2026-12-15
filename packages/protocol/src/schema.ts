@@ -246,6 +246,10 @@ import {
   projectScriptRunResultSchema,
   projectScriptsUpdateParamsSchema,
   projectScriptsUpdateResultSchema,
+  projectSearchCancelParamsSchema,
+  projectSearchMatchSchema,
+  projectSearchParamsSchema,
+  projectSearchResultSchema,
   projectUpdatedPayloadSchema,
   projectUpdateParamsSchema,
   projectUpdateResultSchema,
@@ -482,6 +486,10 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(machineMetricsSubscribeResultSchema, { id: "MachineMetricsSubscribeResult" });
   registry.add(machineMetricsUnsubscribeResultSchema, { id: "MachineMetricsUnsubscribeResult" });
   registry.add(projectDirectoryEntrySchema, { id: "ProjectDirectoryEntry" });
+  registry.add(projectSearchCancelParamsSchema, { id: "ProjectSearchCancelParams" });
+  registry.add(projectSearchParamsSchema, { id: "ProjectSearchParams" });
+  registry.add(projectSearchMatchSchema, { id: "ProjectSearchMatch" });
+  registry.add(projectSearchResultSchema, { id: "ProjectSearchResult" });
   registry.add(projectDirectoryListParamsSchema, { id: "ProjectDirectoryListParams" });
   registry.add(projectDirectoryListResultSchema, { id: "ProjectDirectoryListResult" });
   registry.add(projectFileReadParamsSchema, { id: "ProjectFileReadParams" });

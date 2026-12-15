@@ -372,6 +372,31 @@ export const machineMetricsUnsubscribeResultSchema = z.object({
 });
 export type MachineMetricsUnsubscribeResult = z.infer<typeof machineMetricsUnsubscribeResultSchema>;
 
+export const projectSearchCancelParamsSchema = z.object({
+  projectId: nonEmptyString,
+  sessionId: nonEmptyString,
+  searchId: nonEmptyString,
+});
+export type ProjectSearchCancelParams = z.infer<typeof projectSearchCancelParamsSchema>;
+export const projectSearchParamsSchema = projectSearchCancelParamsSchema.extend({
+  query: z.string().min(1).max(512),
+  mode: z.enum(["name", "text"]),
+});
+export type ProjectSearchParams = z.infer<typeof projectSearchParamsSchema>;
+export const projectSearchMatchSchema = z.object({
+  path: nonEmptyString,
+  line: positiveInt.optional(),
+  text: z.string().optional(),
+  partial: z.boolean().optional(),
+});
+export const projectSearchResultSchema = projectSearchCancelParamsSchema.extend({
+  machineId: nonEmptyString,
+  matches: z.array(projectSearchMatchSchema),
+  truncated: z.boolean(),
+  cancelled: z.boolean(),
+});
+export type ProjectSearchResult = z.infer<typeof projectSearchResultSchema>;
+
 export const projectDirectoryListParamsSchema = z.object({
   projectId: nonEmptyString,
   sessionId: nonEmptyString,

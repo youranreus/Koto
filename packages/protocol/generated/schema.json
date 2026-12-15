@@ -8473,6 +8473,137 @@
       ],
       "type": "object"
     },
+    "ProjectSearchCancelParams": {
+      "$id": "#/$defs/ProjectSearchCancelParams",
+      "additionalProperties": false,
+      "properties": {
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "searchId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "sessionId",
+        "searchId"
+      ],
+      "type": "object"
+    },
+    "ProjectSearchMatch": {
+      "$id": "#/$defs/ProjectSearchMatch",
+      "additionalProperties": false,
+      "properties": {
+        "line": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "partial": {
+          "type": "boolean"
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "ProjectSearchParams": {
+      "$id": "#/$defs/ProjectSearchParams",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "enum": [
+            "name",
+            "text"
+          ],
+          "type": "string"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "query": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        "searchId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "sessionId",
+        "searchId",
+        "query",
+        "mode"
+      ],
+      "type": "object"
+    },
+    "ProjectSearchResult": {
+      "$id": "#/$defs/ProjectSearchResult",
+      "additionalProperties": false,
+      "properties": {
+        "cancelled": {
+          "type": "boolean"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "matches": {
+          "items": {
+            "$ref": "#/$defs/ProjectSearchMatch"
+          },
+          "type": "array"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "searchId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "projectId",
+        "sessionId",
+        "searchId",
+        "machineId",
+        "matches",
+        "truncated",
+        "cancelled"
+      ],
+      "type": "object"
+    },
     "ProjectUpdateParams": {
       "$id": "#/$defs/ProjectUpdateParams",
       "additionalProperties": false,

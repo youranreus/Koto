@@ -11,12 +11,14 @@ import {
   type ProjectGitStatusEntry,
   type ProjectGitStatusParams,
   type ProjectGitStatusResult,
+  type ProjectSearchParams,
   projectFileReadResultSchema,
   projectGitStatusResultSchema,
 } from "@koto/protocol";
 import { createKotoError, KotoTransportError } from "@koto/transport";
 import { readSourcePage } from "./source-page.ts";
 import type { MachineStore } from "./store.ts";
+import { WorkspaceSearches } from "./workspace-search.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -173,6 +175,15 @@ export class ProjectReadManager {
       machineId: project.machineId,
       cwd: withSourceFileErrors(() => realpathSync(cwd)),
     };
+  }
+
+  readonly searches = new WorkspaceSearches();
+
+  searchProject(params: ProjectSearchParams) {
+    return this.searches.run(
+      this.resolveTargetDirectory(params.projectId, params.sessionId),
+      params,
+    );
   }
 
   listDirectory(params: ProjectDirectoryListParams): ProjectDirectoryListResult {

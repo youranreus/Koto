@@ -8700,6 +8700,91 @@ public struct KotoProjectScriptsUpdateResult: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoProjectSearchCancelParams: Codable, Sendable, Equatable {
+    public let projectId: String
+    public let sessionId: String
+    public let searchId: String
+
+    public init(
+        projectId: String,
+        sessionId: String,
+        searchId: String
+    ) {
+        self.projectId = projectId
+        self.sessionId = sessionId
+        self.searchId = searchId
+    }
+}
+
+public struct KotoProjectSearchMatch: Codable, Sendable, Equatable {
+    public let path: String
+    public let line: Int?
+    public let text: String?
+    public let partial: Bool?
+
+    public init(
+        path: String,
+        line: Int? = nil,
+        text: String? = nil,
+        partial: Bool? = nil
+    ) {
+        self.path = path
+        self.line = line
+        self.text = text
+        self.partial = partial
+    }
+}
+
+public struct KotoProjectSearchParams: Codable, Sendable, Equatable {
+    public let projectId: String
+    public let sessionId: String
+    public let searchId: String
+    public let query: String
+    public let mode: String
+
+    public init(
+        projectId: String,
+        sessionId: String,
+        searchId: String,
+        query: String,
+        mode: String
+    ) {
+        self.projectId = projectId
+        self.sessionId = sessionId
+        self.searchId = searchId
+        self.query = query
+        self.mode = mode
+    }
+}
+
+public struct KotoProjectSearchResult: Codable, Sendable, Equatable {
+    public let projectId: String
+    public let sessionId: String
+    public let searchId: String
+    public let machineId: String
+    public let matches: [KotoProjectSearchMatch]
+    public let truncated: Bool
+    public let cancelled: Bool
+
+    public init(
+        projectId: String,
+        sessionId: String,
+        searchId: String,
+        machineId: String,
+        matches: [KotoProjectSearchMatch],
+        truncated: Bool,
+        cancelled: Bool
+    ) {
+        self.projectId = projectId
+        self.sessionId = sessionId
+        self.searchId = searchId
+        self.machineId = machineId
+        self.matches = matches
+        self.truncated = truncated
+        self.cancelled = cancelled
+    }
+}
+
 public struct KotoProjectUpdateParams: Codable, Sendable, Equatable {
     public let projectId: String
     public let name: String?

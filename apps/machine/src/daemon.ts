@@ -61,6 +61,8 @@ import {
   projectScriptRunResultSchema,
   projectScriptsUpdateParamsSchema,
   projectScriptsUpdateResultSchema,
+  projectSearchCancelParamsSchema,
+  projectSearchParamsSchema,
   projectUpdateParamsSchema,
   projectUpdateResultSchema,
   ptyCloseParamsSchema,
@@ -1382,6 +1384,7 @@ export class MachineDaemon {
       this.scriptRunner = null;
     }
 
+    this.projectReader?.searches.stop();
     this.projectReader = null;
 
     if (this.hubAttachmentBridge !== null) {
@@ -2208,6 +2211,41 @@ export class MachineDaemon {
           return (await this.worktrees.listProjectBranches(
             parsed.data.projectId,
           )) as unknown as JsonObject;
+        }
+
+        case "project.search.cancel":
+        case "project.search": {
+          if (!this.projectReader) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Project reader unavailable", true),
+            );
+          }
+          const rawParams = req.params ?? {};
+          if (req.method === "project.search.cancel") {
+            const parsed = projectSearchCancelParamsSchema.safeParse(rawParams);
+            if (!parsed.success)
+              throw new KotoTransportError(
+                createKotoError("invalid_request", parsed.error.message, false),
+              );
+            return { cancelled: this.projectReader.searches.cancel(parsed.data) };
+          }
+          const parsed = projectSearchParamsSchema.safeParse(rawParams);
+          if (!parsed.success || "path" in rawParams || "cwd" in rawParams) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", "Invalid workspace search", false),
+            );
+          }
+          const guard = this.getDispatchGuard();
+          const audit = {
+            method: "project.search" as const,
+            ...parsed.data,
+            rawParams,
+            isLocal: connection.isLocal,
+          };
+          guard.assertOnlineSourceReadAllowed(audit);
+          const result = await this.projectReader.searchProject(parsed.data);
+          guard.recordOnlineSourceReadAllowed(audit);
+          return result as unknown as JsonObject;
         }
 
         case "project.directory.list": {

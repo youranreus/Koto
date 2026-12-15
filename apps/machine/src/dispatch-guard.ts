@@ -901,7 +901,11 @@ export class MachineDispatchGuard {
   }
 
   assertOnlineSourceReadAllowed(input: {
-    readonly method: "project.directory.list" | "project.file.read" | "project.git.status";
+    readonly method:
+      | "project.search"
+      | "project.directory.list"
+      | "project.file.read"
+      | "project.git.status";
     readonly projectId: string;
     readonly sessionId?: string;
     readonly path?: string;
@@ -966,7 +970,11 @@ export class MachineDispatchGuard {
   }
 
   recordOnlineSourceReadAllowed(input: {
-    readonly method: "project.directory.list" | "project.file.read" | "project.git.status";
+    readonly method:
+      | "project.search"
+      | "project.directory.list"
+      | "project.file.read"
+      | "project.git.status";
     readonly projectId: string;
     readonly sessionId?: string;
     readonly path?: string;

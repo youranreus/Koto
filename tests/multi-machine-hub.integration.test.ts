@@ -473,6 +473,36 @@ describe("Dual-Machine + Hub end-to-end integration (#44)", () => {
     expect(fileSnippet.content).toContain("hello from remote machine");
     expect(fileSnippet.machineId).toBe(enrolledB.machineId);
 
+    const remoteSearch = {
+      projectId: regProjB.project.projectId,
+      sessionId: sessionIdB,
+      searchId: "remote",
+      mode: "text",
+      query: "hello from remote machine",
+    };
+    expect(await clientAllMux.request("project.search", remoteSearch)).toMatchObject({
+      machineId: enrolledB.machineId,
+      matches: expect.arrayContaining([
+        expect.objectContaining({ path: "src/synced-feature.ts", line: 1 }),
+      ]),
+    });
+    expect(
+      await clientAllMux.request("project.search", {
+        ...remoteSearch,
+        query: "no-such-content-000",
+      }),
+    ).toMatchObject({ matches: [] });
+    await expect(
+      clientAllMux.request("project.search", { ...remoteSearch, cwd: ".." }),
+    ).rejects.toMatchObject({ kotoError: { code: "invalid_request" } });
+    const pendingSearch = clientAllMux.request("project.search", remoteSearch);
+    await clientAllMux.request("project.search.cancel", {
+      projectId: remoteSearch.projectId,
+      sessionId: sessionIdB,
+      searchId: "remote",
+    });
+    expect(await pendingSearch).toMatchObject({ cancelled: true, matches: [] });
+
     const remoteFile = { projectId: regProjB.project.projectId, path: "large.log" };
     const log = join(repoB, remoteFile.path);
     writeFileSync(log, `${"x".repeat(2097151)}中\n你好 world`);
