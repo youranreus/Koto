@@ -76,6 +76,7 @@ import { SessionFeed } from "./session.ts";
 import { SessionStrategies } from "./strategy.ts";
 import type { LocalConnection } from "./types.ts";
 
+export { preflightLocalStop, requestLocalStop } from "./local-stop.ts";
 export { connectLoopback } from "./loopback.ts";
 export type {
   LocalCreate,

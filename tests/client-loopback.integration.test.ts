@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { MachineDaemon } from "../apps/machine/src/daemon.ts";
 import type { HarnessAdapter } from "../apps/machine/src/harness/adapter.ts";
 import { createDefaultCodexCapabilities } from "../apps/machine/src/harness/codex-adapter.ts";
@@ -20,6 +20,8 @@ import {
   LocalClient,
   type LocalConnection,
   type LocalRecord,
+  preflightLocalStop,
+  requestLocalStop,
 } from "../packages/client-core/src/index.ts";
 import { uploadPastes } from "../packages/client-core/src/pastes.ts";
 import { createKotoError, KotoTransportError } from "../packages/transport/src/index.ts";
@@ -42,6 +44,7 @@ async function startMachine(adapter?: HarnessAdapter) {
     rmSync(baseDir, { recursive: true, force: true });
   });
   return {
+    daemon,
     project,
     stateFile: join(baseDir, "desktop-state.json"),
     discovery: await daemon.start(),
@@ -626,5 +629,33 @@ it("reopens a private attachment, sends it alone and recovers a lost quote-only 
     await expect.poll(() => prompts).toEqual(["", "> line A\n> line B"]);
   } finally {
     client.disconnect();
+  }
+});
+
+it("cancels an in-progress drain and stops only after a second wait completes", async () => {
+  const { daemon, discovery } = await startMachine();
+  const connection = await connectLoopback(discovery);
+  const turn = Promise.withResolvers<void>();
+  void daemon.trackActiveTurn("user-turn", turn.promise);
+  const draining = async () =>
+    vi.waitFor(async () =>
+      expect(await preflightLocalStop(connection)).toMatchObject({ draining: true }),
+    );
+  try {
+    expect(await requestLocalStop(connection)).toBe("busy");
+    const controller = new AbortController();
+    const first = requestLocalStop(connection, { mode: "wait", signal: controller.signal });
+    await draining();
+    controller.abort();
+    expect(await first).toBe("cancelled");
+    expect(await preflightLocalStop(connection)).toMatchObject({ draining: false, activeTurns: 1 });
+    const second = requestLocalStop(connection, { mode: "wait" });
+    await draining();
+    turn.resolve();
+    expect(await second).toBe("accepted");
+    await vi.waitFor(() => expect(connection.connected).toBe(false));
+  } finally {
+    turn.resolve();
+    connection.close();
   }
 });

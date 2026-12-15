@@ -17,6 +17,7 @@ import {
   hubPtySpawnParamsSchema,
   type JsonObject,
   type JsonValue,
+  MACHINE_DRAIN_TIMEOUT_MS,
   type MachineDirectorySnapshot,
   type MachineMetricsSnapshot,
   type MachineState,
@@ -24,6 +25,9 @@ import {
   machineConfigGetResultSchema,
   machineConfigUpdateResultSchema,
   machineDirectorySnapshotSchema,
+  machineDrainBusy,
+  machineDrainParamsSchema,
+  machineDrainPreflightSchema,
   machineEnrollParamsSchema,
   machineEnrollResultSchema,
   machineMetricsSubscribeParamsSchema,
@@ -326,6 +330,14 @@ export class MachineDaemon {
     Map<TransportConnection, SessionSubscriber>
   >();
   private readonly activeTurns = new Map<string, Promise<unknown>>();
+  private inFlight = 0;
+  private stopCommitted = false;
+  private drainLease?: {
+    owner: TransportConnection;
+    lease: string;
+    deadline: number;
+    timer: NodeJS.Timeout;
+  };
   private shutdownPromise: Promise<ShutdownResult> | null = null;
 
   constructor(options: MachineDaemonOptions = {}) {
@@ -1300,6 +1312,7 @@ export class MachineDaemon {
       this.config?.drainTimeoutMs ??
       DEFAULT_DRAIN_TIMEOUT_MS;
 
+    this.releaseDrain();
     this.shutdownPromise = (async (): Promise<ShutdownResult> => {
       let drained = true;
       let timedOutTurnIds: string[] = [];
@@ -1495,7 +1508,18 @@ export class MachineDaemon {
   attachConnection(connection: TransportConnection): StreamMux {
     const mux = connection.createStreamMux();
 
-    mux.onRequest((req) => this.handleRpcRequest(req, connection, mux));
+    mux.onRequest(async (req) => {
+      if (req.method === "machine.drain" || req.method === "machine.status") {
+        return this.handleRpcRequest(req, connection, mux);
+      }
+      // Include work accepted before the lease, even before its first turn is registered.
+      this.inFlight++;
+      try {
+        return await this.handleRpcRequest(req, connection, mux);
+      } finally {
+        this.inFlight--;
+      }
+    });
     mux.onSubscribe((sub) => {
       void this.handleSubscribe(connection, mux, sub);
     });
@@ -1523,6 +1547,7 @@ export class MachineDaemon {
       }
     });
     connection.onClose(() => {
+      if (this.drainLease?.owner === connection) this.releaseDrain();
       this.eventSubscribers.delete(connection);
       this.removeConnectionFromSessionSubscribers(connection);
       this.metricsMonitor?.removeConnection(connection);
@@ -1590,6 +1615,50 @@ export class MachineDaemon {
           }) as unknown as JsonObject;
         }
 
+        case "machine.drain": {
+          if (!connection.isLocal || connection.adapterId !== "local-loopback") {
+            throw new KotoTransportError(
+              createKotoError("forbidden", "仅允许在本机管理后台服务", false),
+            );
+          }
+          const parsed = machineDrainParamsSchema.safeParse(req.params);
+          if (!parsed.success)
+            throw new KotoTransportError(createKotoError("invalid_request", "停服请求无效", false));
+          const params = parsed.data;
+          const state = machineDrainPreflightSchema.parse({
+            activeTurns: this.activeTurns.size,
+            pendingApprovals: this.store.listRuntimeRequests({ status: "pending" }).length,
+            activeTerminals: this.ptyManager?.getActivePtyCount() ?? 0,
+            inFlight: this.inFlight,
+            draining: this.status !== "online" || this.stopCommitted || this.drainActive(),
+          });
+          if (params.action === "preflight") return state;
+          if (params.action === "begin") {
+            if (state.draining || (!params.wait && machineDrainBusy(state))) return "busy";
+            const timer = setTimeout(() => this.releaseDrain(), MACHINE_DRAIN_TIMEOUT_MS);
+            timer.unref();
+            this.drainLease = {
+              owner: connection,
+              lease: params.lease,
+              deadline: Date.now() + MACHINE_DRAIN_TIMEOUT_MS,
+              timer,
+            };
+            return "started";
+          }
+          if (this.drainLease?.owner !== connection || this.drainLease.lease !== params.lease)
+            return "expired";
+          if (params.action === "cancel") {
+            this.releaseDrain();
+            return "cancelled";
+          }
+          if (machineDrainBusy(state) && !params.confirmInterrupt) return "busy";
+          // Seal admission before acknowledging the irreversible step. Only now may
+          // the daemon stop, even if the owning connection closes before teardown.
+          this.releaseDrain();
+          this.scheduleStop("local_drain", params.confirmInterrupt ? 0 : undefined);
+          return "accepted";
+        }
+
         case "machine.shutdown": {
           if (!connection.isLocal) {
             throw new KotoTransportError(
@@ -1600,19 +1669,11 @@ export class MachineDaemon {
               ),
             );
           }
+          this.assertAcceptingMutations();
           const params = machineShutdownParamsSchema.parse(req.params ?? {});
           const activeTurnCount = this.activeTurns.size;
           const reason = params.reason ?? "rpc_shutdown";
-          const timer = setTimeout(() => {
-            this.options.onShutdownRequested?.(reason);
-            void this.shutdown({
-              reason,
-              ...(params.drainTimeoutMs !== undefined
-                ? { drainTimeoutMs: params.drainTimeoutMs }
-                : {}),
-            });
-          }, 10);
-          timer.unref();
+          this.scheduleStop(reason, params.drainTimeoutMs);
           return machineShutdownResultSchema.parse({
             accepted: true,
             activeTurnCount,
@@ -3336,8 +3397,29 @@ export class MachineDaemon {
     return (await handler(this.sessions, parsed.data, clientActionId)) as unknown as JsonObject;
   }
 
+  private scheduleStop(reason: string, drainTimeoutMs?: number) {
+    this.stopCommitted = true;
+    const timer = setTimeout(() => {
+      // The CLI callback also calls shutdown. Install the correct timeout first.
+      void this.shutdown({ reason, ...(drainTimeoutMs !== undefined ? { drainTimeoutMs } : {}) });
+      this.options.onShutdownRequested?.(reason);
+    }, 10);
+    timer.unref();
+  }
+
+  private releaseDrain() {
+    clearTimeout(this.drainLease?.timer);
+    delete this.drainLease;
+  }
+
+  private drainActive() {
+    // Also enforce the deadline before each operation when timers are delayed by sleep.
+    if (this.drainLease && Date.now() >= this.drainLease.deadline) this.releaseDrain();
+    return this.drainLease !== undefined;
+  }
+
   private assertAcceptingMutations(): void {
-    if (this.status === "draining") {
+    if (this.status === "draining" || this.stopCommitted || this.drainActive()) {
       throw new KotoTransportError(
         createKotoError("conflict", "Machine daemon is draining and not accepting mutations", true),
       );

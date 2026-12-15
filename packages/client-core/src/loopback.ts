@@ -76,6 +76,7 @@ export async function connectLoopback(input: DaemonDiscoveryInfo): Promise<Local
       openPty: (id) => mux.claimPty(id),
       uploadAttachment,
       uploadText: (text, filename) => uploadAttachment(textInput(text, filename)),
+      requestDrain: (params) => mux.request("machine.drain", jsonObjectSchema.parse(params)),
       async request(method, params, clientActionId) {
         return mux.request(method, jsonObjectSchema.parse(params), {
           ...(clientActionId ? { clientActionId } : {}),

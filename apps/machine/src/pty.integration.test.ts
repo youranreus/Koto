@@ -233,6 +233,13 @@ describe("koto-machine local loopback PTY integration", () => {
     expect(spawned.channel).toBe(`pty:${spawned.ptyId}`);
     expect(daemon.getPtyManager().getActivePtyCount()).toBe(1);
 
+    expect(await clientMux.request("machine.drain", { action: "preflight" })).toMatchObject({
+      activeTerminals: 1,
+    });
+    expect(
+      await clientMux.request("machine.drain", { action: "begin", lease: crypto.randomUUID() }),
+    ).toBe("busy");
+
     const stream = clientMux.openPty(spawned.ptyId);
     let output = "";
     stream.onData((chunk) => {
@@ -342,6 +349,12 @@ describe("koto-machine local loopback PTY integration", () => {
       machine: { allowRemoteTerminal: boolean };
     };
     expect(status.machine.allowRemoteTerminal).toBe(false);
+
+    for (const action of ["preflight", "begin", "cancel", "commit"]) {
+      await expect(remoteClientMux.request("machine.drain", { action })).rejects.toMatchObject({
+        code: "forbidden",
+      });
+    }
 
     // pty.spawn MUST be hard-rejected with forbidden
     await expect(

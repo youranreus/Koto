@@ -1,4 +1,9 @@
-import type { EphemeralFrame, EventFrame, SessionSnapshot } from "@koto/protocol";
+import type {
+  EphemeralFrame,
+  EventFrame,
+  MachineDrainParams,
+  SessionSnapshot,
+} from "@koto/protocol";
 
 import type { PtyStream } from "@koto/transport";
 import type { AttachmentInput } from "./attachments.ts";
@@ -12,6 +17,8 @@ export interface LocalConnection {
   openPty?(id: string): PtyStream;
   uploadAttachment?(input: AttachmentInput): Promise<unknown>;
   uploadText?(text: string, filename: string): Promise<unknown>;
+  /** Available only on authenticated direct loopback, never on Hub proxies. */
+  requestDrain?(params: MachineDrainParams): Promise<unknown>;
   request(
     method: string,
     params: Record<string, unknown>,

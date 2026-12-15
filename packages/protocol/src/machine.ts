@@ -590,3 +590,30 @@ export const machineShutdownResultSchema = z.object({
   activeTurnCount: nonNegativeInt,
 });
 export type MachineShutdownResult = z.infer<typeof machineShutdownResultSchema>;
+
+// Additive, authenticated loopback only. A valid preflight is the capability probe.
+export const machineDrainPreflightSchema = z.object({
+  activeTurns: nonNegativeInt,
+  pendingApprovals: nonNegativeInt,
+  activeTerminals: nonNegativeInt,
+  inFlight: nonNegativeInt,
+  draining: z.boolean(),
+});
+export type MachineDrainPreflight = z.infer<typeof machineDrainPreflightSchema>;
+
+export const MACHINE_DRAIN_TIMEOUT_MS = 60_000;
+export const machineDrainParamsSchema = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("preflight") }),
+  z.strictObject({ action: z.literal("begin"), lease: z.uuid(), wait: z.boolean().optional() }),
+  z.strictObject({ action: z.literal("cancel"), lease: z.uuid() }),
+  z.strictObject({
+    action: z.literal("commit"),
+    lease: z.uuid(),
+    confirmInterrupt: z.literal(true).optional(),
+  }),
+]);
+export type MachineDrainParams = z.infer<typeof machineDrainParamsSchema>;
+
+export function machineDrainBusy(state: MachineDrainPreflight) {
+  return state.activeTurns + state.pendingApprovals + state.activeTerminals + state.inFlight > 0;
+}

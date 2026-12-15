@@ -288,6 +288,13 @@ describe("Coding Session lifecycle: Settled, Reopen, Delete, Rename & Auto-Title
     );
     expect(daemon.getStore().getSession(sessionId)?.status).toBe("awaiting_approval");
 
+    expect(await client.mux.request("machine.drain", { action: "preflight" })).toMatchObject({
+      pendingApprovals: 1,
+    });
+    expect(
+      await client.mux.request("machine.drain", { action: "begin", lease: crypto.randomUUID() }),
+    ).toBe("busy");
+
     // Settle MUST be rejected while awaiting Runtime Request / running
     await expect(
       client.mux.request(

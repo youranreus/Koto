@@ -2175,3 +2175,61 @@ test("composer completion derives the directory from the active project and with
     client.complete({ ...target, projectId: "wrong", kind: "file", query: "src" }),
   ).rejects.toThrow();
 });
+
+test("local stop never falls back to a Hub route or an old destructive RPC", async () => {
+  const { requestLocalStop, preflightLocalStop } = await import("./index.ts");
+  const calls: string[] = [];
+  const proxy = connection({ request: async (method) => calls.push(method) });
+  expect(await requestLocalStop(proxy, { mode: "confirmed-force" })).toBe("unsupported");
+  expect(calls).toEqual([]);
+  const old = connection({
+    requestDrain: async (params) => {
+      calls.push(params.action);
+      throw new Error("not_found");
+    },
+  });
+  expect(await preflightLocalStop(old)).toBeUndefined();
+  expect(await requestLocalStop(old)).toBe("unsupported");
+  expect(calls).toEqual(["preflight", "preflight"]);
+});
+
+test("waiting is cancellable and only explicit confirmation can interrupt active work", async () => {
+  const { requestLocalStop } = await import("./index.ts");
+  const calls: unknown[] = [];
+  let activeTurns = 1;
+  const controller = new AbortController();
+  const local = connection({
+    requestDrain: async (params) => {
+      calls.push(params);
+      if (params.action === "preflight")
+        return {
+          activeTurns,
+          pendingApprovals: 0,
+          activeTerminals: 0,
+          inFlight: 0,
+          draining: false,
+        };
+      if (params.action === "begin") {
+        if (params.wait) controller.abort();
+        return "started";
+      }
+      if (params.action === "cancel") return "cancelled";
+      return "accepted";
+    },
+  });
+  expect(await requestLocalStop(local)).toBe("busy");
+  expect(calls).toEqual([{ action: "preflight" }]);
+  expect(await requestLocalStop(local, { mode: "wait", signal: controller.signal })).toBe(
+    "cancelled",
+  );
+  expect(calls.at(-1)).toEqual({ action: "cancel", lease: expect.any(String) });
+  expect(await requestLocalStop(local, { mode: "confirmed-force" })).toBe("accepted");
+  expect(calls.at(-1)).toEqual({
+    action: "commit",
+    lease: expect.any(String),
+    confirmInterrupt: true,
+  });
+  activeTurns = 0;
+  expect(await requestLocalStop(local)).toBe("accepted");
+  expect(calls.at(-1)).toEqual({ action: "commit", lease: expect.any(String) });
+});
