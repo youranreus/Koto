@@ -22,6 +22,7 @@ import {
   type LocalRecord,
 } from "../packages/client-core/src/index.ts";
 import { uploadPastes } from "../packages/client-core/src/pastes.ts";
+import { createKotoError, KotoTransportError } from "../packages/transport/src/index.ts";
 
 async function startMachine(adapter?: HarnessAdapter) {
   const baseDir = realpathSync(mkdtempSync(join(tmpdir(), "koto-test-client-")));
@@ -534,5 +535,96 @@ it("round-trips binary copies alongside a large paste on the authenticated Machi
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
   } finally {
     connection.close();
+  }
+});
+
+it("reopens a private attachment, sends it alone and recovers a lost quote-only reply without replay", async () => {
+  const prompts: string[] = [];
+  const { project, discovery, stateFile } = await startMachine({
+    harnessId: "codex",
+    getDefaultCapabilities: createDefaultCodexCapabilities,
+    async createSession() {
+      return {
+        harnessId: "codex",
+        harnessSessionId: "composer",
+        capabilities: createDefaultCodexCapabilities(),
+      };
+    },
+    async resumeSession() {
+      throw Error("unexpected resume");
+    },
+    async prompt(input, callbacks) {
+      prompts.push(input.prompt);
+      callbacks.onTextDelta("line A\nline B");
+      return { stopReason: "end_turn" };
+    },
+    async cancel() {},
+    async unloadSession() {},
+    isSessionLoaded() {
+      return true;
+    },
+    async dispose() {},
+  });
+  const reopen = () => new LocalClient({ storage: new FileLocalStorage(stateFile) });
+  let client = reopen();
+  try {
+    await client.connect(await connectLoopback(discovery));
+    const { projectId } = await client.registerProject(project);
+    client.disconnect();
+    const path = join(project, "sample.txt");
+    writeFileSync(path, "private content");
+    client.attachFile({ projectId }, path);
+    rmSync(path);
+    client = reopen();
+    const attachment = client.snapshot().composer?.attachments?.[0];
+    if (!attachment) throw Error("missing copy");
+    const copy = join(stateFile, "attachments", attachment.id);
+    expect(readFileSync(copy, "utf8")).toBe("private content");
+    await client.connect(await connectLoopback(discovery));
+    const { sessionId } = await client.createSession({ harnessId: "codex", prompt: "" });
+    expect(existsSync(copy)).toBe(false);
+    await expect.poll(() => client.snapshot().events.at(-1)?.event).toBe("session.turn.completed");
+    client.disconnect();
+    client = reopen();
+    const target = { projectId, sessionId };
+    const event = client.snapshot().events.find((e) => e.event === "session.assistant_message");
+    if (!event) throw Error("missing transcript");
+    expect(() => client.quoteMessage(target, event.seq + 100)).toThrow();
+    client.quoteMessage(target, event.seq);
+    client.removeReference(target, event.seq);
+    client.quoteMessage(target, event.seq);
+    client.quoteMessage(target, event.seq);
+    client = reopen();
+    expect(client.snapshot().composer?.references).toEqual([
+      { sessionId, seq: event.seq, text: "line A\nline B" },
+    ]);
+    let reject = true;
+    const link = await connectLoopback(discovery);
+    await client.connect({
+      ...link,
+      async request(method, params, action) {
+        if (reject && method === "session.prompt") {
+          reject = false;
+          throw new KotoTransportError(createKotoError("forbidden", "blocked", false));
+        }
+        const response = await link.request(method, params, action);
+        if (method === "session.prompt") throw Error("lost reply");
+        return response;
+      },
+    });
+    await expect(client.promptSession({ sessionId, prompt: "" })).rejects.toThrow("blocked");
+    const failed = client.snapshot().failed;
+    if (!failed) throw Error("missing failure");
+    client.saveDraft({ ...target, prompt: "next" });
+    await expect(client.retryFailed(failed.clientActionId)).rejects.toThrow("lost reply");
+    expect(client.snapshot().pending?.input.prompt).toBe("");
+    client.disconnect();
+    client = reopen();
+    await client.connect(await connectLoopback(discovery));
+    expect(client.snapshot().pending).toBeUndefined();
+    expect(client.snapshot().composer?.prompt).toBe("next");
+    await expect.poll(() => prompts).toEqual(["", "> line A\n> line B"]);
+  } finally {
+    client.disconnect();
   }
 });

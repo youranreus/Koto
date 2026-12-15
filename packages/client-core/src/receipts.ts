@@ -5,7 +5,7 @@ import {
   sessionSnapshotSchema,
   sessionUserMessagePayloadSchema,
 } from "@koto/protocol";
-import type { LocalCreate, PendingCreate } from "./record.ts";
+import { type LocalCreate, type PendingCreate, wirePrompt } from "./record.ts";
 import { SessionFeed } from "./session.ts";
 import type { LocalConnection } from "./types.ts";
 
@@ -68,7 +68,7 @@ export async function findReceipt(
         event.clientActionId !== pending.clientActionId ||
         message.clientActionId !== pending.clientActionId ||
         message.sessionId !== candidate.sessionId ||
-        message.text !== pending.input.prompt ||
+        message.text !== wirePrompt(pending) ||
         message.steered ||
         attachments.length !== expected.length ||
         attachments.some((item, i) => item.attachmentId !== expected[i])

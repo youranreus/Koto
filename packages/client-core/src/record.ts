@@ -6,9 +6,10 @@ import {
   sessionCreateParamsSchema,
 } from "@koto/protocol";
 import { z } from "zod";
+import { type AttachmentVault, attachmentRefsSchema } from "./attachments.ts";
 import { pastedTextsSchema } from "./pastes.ts";
 
-export const localCreateSchema = sessionCreateParamsSchema
+export const createFields = sessionCreateParamsSchema
   .pick({
     harnessId: true,
     title: true,
@@ -21,11 +22,25 @@ export const localCreateSchema = sessionCreateParamsSchema
     attachmentIds: true,
   })
   .extend({ prompt: z.string() })
-  .strict()
-  .refine(({ prompt, attachmentIds }) => !!prompt.trim() || !!attachmentIds?.length);
+  .strict();
+export const localCreateSchema = createFields.refine(
+  ({ prompt, attachmentIds }) => !!prompt.trim() || !!attachmentIds?.length,
+);
 export type LocalCreate = z.infer<typeof localCreateSchema>;
 
-export const localDraftSchema = z.strictObject({
+const selection = {
+  attachments: attachmentRefsSchema.optional(),
+  references: z
+    .array(
+      z.strictObject({
+        sessionId: z.string().min(1),
+        seq: z.number().int().positive(),
+        text: z.string().min(1),
+      }),
+    )
+    .optional(),
+};
+export const editableDraftSchema = createFields.omit({ attachmentIds: true }).extend({
   sessionId: z.string().min(1).optional(),
   projectId: z.string().min(1),
   prompt: z.string(),
@@ -33,17 +48,29 @@ export const localDraftSchema = z.strictObject({
   model: z.string().min(1).optional(),
   pastedTexts: pastedTextsSchema.optional(),
 });
+export const localDraftSchema = editableDraftSchema.extend(selection);
 export type LocalDraft = z.infer<typeof localDraftSchema>;
 
-const pendingCreateSchema = z.strictObject({
-  clientActionId: z.string().min(1),
-  createdAt: z.iso.datetime(),
-  input: localCreateSchema,
-  pastedTexts: pastedTextsSchema.optional(),
-  sessionId: z.string().min(1).optional(),
-  unconfirmed: z.literal(true).optional(),
-});
+const pendingCreateSchema = z
+  .strictObject({
+    clientActionId: z.string().min(1),
+    createdAt: z.iso.datetime(),
+    input: createFields,
+    ...selection,
+    pastedTexts: pastedTextsSchema.optional(),
+    sessionId: z.string().min(1).optional(),
+    unconfirmed: z.literal(true).optional(),
+  })
+  .refine(
+    ({ input, references }) => !!references?.length || localCreateSchema.safeParse(input).success,
+  );
 export type PendingCreate = z.infer<typeof pendingCreateSchema>;
+export function wirePrompt({ input, references }: Pick<PendingCreate, "input" | "references">) {
+  if (!references?.length) return input.prompt;
+  const quotes = references.map((r) => r.text.replace(/^/gm, "> "));
+  if (input.prompt) quotes.push(input.prompt);
+  return quotes.join("\n\n");
+}
 const projectStateSchema = z
   .strictObject({
     project: projectSchema,
@@ -112,7 +139,19 @@ export const historySchema = z
     ),
   );
 export type History = z.infer<typeof historySchema>;
+export function allAttachments(record?: LocalRecord) {
+  if (!record) return [];
+  return [
+    ...(record.drafts ?? []).flatMap((d) => d.value.attachments ?? []),
+    ...[record, ...(record.inactive ?? [])].flatMap((item) => [
+      ...(item.pending?.attachments ?? []),
+      ...(item.failed?.attachments ?? []),
+    ]),
+    ...(record.otherFailures ?? []).flatMap((item) => item.failed.attachments ?? []),
+  ];
+}
 export interface LocalStorage {
+  readonly attachments?: AttachmentVault;
   readonly history?: { load(sessionId: string): History | undefined; save(history: History): void };
   load(): LocalRecord | undefined;
   save(record: LocalRecord): void;

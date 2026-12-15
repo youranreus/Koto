@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { AttachmentVault } from "./attachments.ts";
 import {
   type History,
   historySchema,
@@ -82,9 +83,11 @@ export class PrivateJsonFile<T> {
 }
 
 export class FileLocalStorage extends PrivateJsonFile<LocalRecord> implements LocalStorage {
+  readonly attachments: AttachmentVault;
   readonly history: NonNullable<LocalStorage["history"]>;
   constructor(directory: string) {
     super(directory, "local.json", (value) => localRecordSchema.parse(value));
+    this.attachments = new AttachmentVault(directory);
     const parse = (value: unknown) => historySchema.parse(value);
     const legacy = new PrivateJsonFile(directory, "history.json", parse);
     const file = (sessionId: string) => {

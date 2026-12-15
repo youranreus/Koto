@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  ATTACHMENT_MAX_PER_MESSAGE,
   harnessCatalogGetResultSchema,
   type Project,
   projectListResultSchema,
@@ -9,18 +10,26 @@ import {
   sessionPromptResultSchema,
 } from "@koto/protocol";
 import { KotoTransportError } from "@koto/transport";
+import type { AttachmentInput, AttachmentRef, AttachmentVault } from "./attachments.ts";
+
+export * from "./attachments.ts";
+
 import { uploadPastes } from "./pastes.ts";
 import { findReceipt, matchesCreation } from "./receipts.ts";
 import {
+  allAttachments,
+  createFields,
+  editableDraftSchema,
   type History,
   type LocalCreate,
   type LocalDraft,
   type LocalRecord,
   type LocalStorage,
-  localCreateSchema,
   localDraftSchema,
   localRecordSchema,
+  type PendingCreate,
   transcriptEvent,
+  wirePrompt,
 } from "./record.ts";
 import {
   answerSchema,
@@ -53,6 +62,7 @@ export type {
 } from "./record.ts";
 export type { LocalConnection } from "./types.ts";
 
+type DraftTarget = Pick<LocalDraft, "projectId" | "sessionId">;
 function otherDrafts({ drafts, project, session }: LocalRecord) {
   return (
     drafts?.filter(
@@ -152,9 +162,17 @@ export class LocalClient {
     this.cacheFeed();
     for (const listener of this.listeners) listener(this.snapshot());
   }
+  private commit(next: LocalRecord) {
+    this.storage.save(next);
+    try {
+      this.storage.attachments?.releaseUnused(allAttachments(this.record), allAttachments(next));
+    } catch {
+      // Cleanup cannot undo a committed write or invalidate a confirmed receipt.
+    }
+  }
   private save(record: LocalRecord) {
     const checked = localRecordSchema.parse({ ...record, directory: this.projects });
-    this.storage.save(checked);
+    this.commit(checked);
     this.checkedPending = record.pending === this.checkedPending ? checked.pending : undefined;
     this.record = checked;
     this.publish();
@@ -185,6 +203,9 @@ export class LocalClient {
       connected: this.connected,
       projects:
         this.projects.length || !this.record || this.ready ? this.projects : [this.record.project],
+      composerTarget: this.record
+        ? { projectId: this.record.project.projectId, sessionId: this.record.session?.sessionId }
+        : undefined,
       composer: this.record?.drafts?.find(
         ({ rootPath, value }) =>
           rootPath === this.record?.project.rootPath &&
@@ -359,21 +380,101 @@ export class LocalClient {
     if (this.connected && (stored?.pending || stored?.session || this.record?.failed?.sessionId))
       void this.refreshSession().catch(() => {});
   }
-  saveDraft(input: LocalDraft) {
+  private draft(target: DraftTarget): LocalDraft {
     const record = this.record;
-    const value = localDraftSchema.parse(input);
     if (
       !record ||
-      record.project.projectId !== value.projectId ||
-      record.session?.sessionId !== value.sessionId
+      record.project.projectId !== target.projectId ||
+      record.session?.sessionId !== target.sessionId
     )
       throw Error("wrong_draft_target");
-    const drafts = otherDrafts(record);
-    drafts.push({ rootPath: record.project.rootPath, value });
-    this.save({ ...record, drafts });
+    return (
+      record.drafts?.find(
+        ({ rootPath, value }) =>
+          rootPath === record.project.rootPath &&
+          value.projectId === target.projectId &&
+          value.sessionId === target.sessionId,
+      )?.value ?? { projectId: target.projectId, sessionId: target.sessionId, prompt: "" }
+    );
+  }
+  private replaceDraft(input: LocalDraft) {
+    const record = this.record;
+    if (!record) throw Error("wrong_draft_target");
+    const value = localDraftSchema.parse(input);
+    if (
+      (value.attachments?.length ?? 0) + (value.pastedTexts?.length ?? 0) >
+      ATTACHMENT_MAX_PER_MESSAGE
+    )
+      throw Error("too_many_attachments");
+    this.save({
+      ...record,
+      drafts: [...otherDrafts(record), { rootPath: record.project.rootPath, value }],
+    });
+  }
+  saveDraft(input: LocalDraft) {
+    const value = editableDraftSchema.parse(input);
+    const { attachments, references } = this.draft(value);
+    this.replaceDraft({ ...value, attachments, references });
+  }
+  private vault() {
+    if (!this.storage.attachments) throw Error("attachment_storage_unavailable");
+    return this.storage.attachments;
+  }
+  private attach(target: DraftTarget, select: (vault: AttachmentVault) => AttachmentRef) {
+    const draft = this.draft(target);
+    const vault = this.vault();
+    const ref = select(vault);
+    try {
+      this.replaceDraft({ ...draft, attachments: [...(draft.attachments ?? []), ref] });
+    } catch (error) {
+      // A directory fsync may have failed after rename. Check durable state before deletion.
+      try {
+        vault.releaseUnused([ref], allAttachments(this.storage.load()));
+      } catch {}
+      throw error;
+    }
+  }
+  attachFile(target: DraftTarget, absolutePath: string, mimeType?: string) {
+    this.attach(target, (vault) => vault.importFile(absolutePath, mimeType));
+  }
+  attachBytes(target: DraftTarget, input: AttachmentInput) {
+    this.attach(target, (vault) => vault.importBytes(input));
+  }
+  removeAttachment(target: DraftTarget, id: string) {
+    const draft = this.draft(target);
+    if (!draft.attachments?.some((a) => a.id === id)) throw Error("missing_attachment");
+    this.replaceDraft({ ...draft, attachments: draft.attachments.filter((a) => a.id !== id) });
+  }
+  quoteMessage(target: DraftTarget, seq: number) {
+    const draft = this.draft(target);
+    const sessionId = target.sessionId;
+    const event = (this.feed?.events ?? this.savedHistory?.events)?.find((e) => e.seq === seq);
+    if (
+      !sessionId ||
+      !event ||
+      event.epochId !== this.record?.epochId ||
+      event.channel !== `session:${sessionId}` ||
+      !["session.user_message", "session.assistant_message"].includes(event.event) ||
+      typeof event.payload.text !== "string" ||
+      !event.payload.text.trim()
+    )
+      throw Error("invalid_reference");
+    if (draft.references?.some((r) => r.seq === seq)) return;
+    this.replaceDraft({
+      ...draft,
+      references: [...(draft.references ?? []), { seq, sessionId, text: event.payload.text }],
+    });
+  }
+  removeReference(target: DraftTarget, seq: number) {
+    const draft = this.draft(target);
+    if (!draft.references?.some((r) => r.seq === seq)) throw Error("invalid_reference");
+    this.replaceDraft({ ...draft, references: draft.references.filter((r) => r.seq !== seq) });
   }
   async promptSession(
-    input: { sessionId: string; prompt: string },
+    input: Pick<
+      LocalCreate,
+      "prompt" | "runtimeMode" | "interactionMode" | "model" | "thinkingLevel"
+    > & { sessionId: string },
     pastedTexts?: readonly string[],
   ) {
     const session = this.record?.session;
@@ -387,6 +488,10 @@ export class LocalClient {
     return this.submit(
       {
         prompt: input.prompt,
+        ...(input.runtimeMode ? { runtimeMode: input.runtimeMode } : {}),
+        ...(input.interactionMode ? { interactionMode: input.interactionMode } : {}),
+        ...(input.model ? { model: input.model } : {}),
+        ...(input.thinkingLevel ? { thinkingLevel: input.thinkingLevel } : {}),
         harnessId: session.harnessId,
         ...(session.worktreeId ? { worktreeId: session.worktreeId } : {}),
       },
@@ -398,11 +503,50 @@ export class LocalClient {
     if (this.record?.session) throw Error("cannot_create");
     return this.submit(input, pastedTexts);
   }
+  async retryFailed(clientActionId: string) {
+    const record = this.record;
+    const failed = record?.failed;
+    if (
+      !failed ||
+      failed.unconfirmed ||
+      failed.clientActionId !== clientActionId ||
+      (record.session && failed.sessionId !== record.session.sessionId)
+    )
+      throw Error("wrong_failed_target");
+    const { attachmentIds, ...input } = failed.input;
+    if (
+      attachmentIds?.length &&
+      attachmentIds.length !== (failed.attachments?.length ?? 0) + (failed.pastedTexts?.length ?? 0)
+    )
+      throw Error("missing_attachment");
+    if (
+      record.session &&
+      (this.detail !== "ready" || this.feed?.session.sessionId !== record.session.sessionId)
+    )
+      throw Error("wrong_session");
+    return this.submit(input, failed.pastedTexts, record.session?.sessionId, failed);
+  }
+  discardFailed(clientActionId: string) {
+    const record = this.record;
+    if (!record?.failed || record.failed.clientActionId !== clientActionId)
+      throw Error("wrong_failed_target");
+    if (record.failed.sessionId && !record.session) {
+      const session = this.feed?.session;
+      if (!session || session.sessionId !== record.failed.sessionId || this.detail !== "ready")
+        throw Error("wrong_session");
+      this.save(this.confirmed(record, session));
+    } else this.save({ ...record, failed: undefined });
+  }
   private uploadGeneration = 0;
   invalidateUploads() {
     this.uploadGeneration++;
   }
-  private async submit(input: LocalCreate, pastedTexts?: readonly string[], followUp?: string) {
+  private async submit(
+    input: LocalCreate,
+    pastedTexts?: readonly string[],
+    followUp?: string,
+    failed?: PendingCreate,
+  ) {
     const connection = this.online();
     const record = this.record;
     const retry = followUp ?? record?.failed?.sessionId;
@@ -421,7 +565,19 @@ export class LocalClient {
       !this.listed(record)
     )
       throw new Error("cannot_create");
-    if (pastedTexts?.length) {
+    if (
+      !failed &&
+      (record.failed?.attachments?.length || record.failed?.references?.length) &&
+      !(record.failed.unconfirmed && record.failed.sessionId && !record.session)
+    )
+      throw Error("unresolved_failure");
+    const selection =
+      failed ??
+      this.draft({ projectId: record.project.projectId, sessionId: record.session?.sessionId });
+    const { attachments, references } = selection;
+    if (references?.some((r) => r.sessionId !== retry)) throw Error("invalid_reference");
+    pastedTexts ??= selection.pastedTexts;
+    if (attachments?.length || pastedTexts?.length) {
       if (input.attachmentIds?.length) throw new Error("mixed_attachments");
       const generation = this.uploadGeneration;
       const current = () =>
@@ -429,7 +585,9 @@ export class LocalClient {
         this.online() === connection &&
         this.record === record &&
         !this.registering;
-      const attachmentIds = await uploadPastes(connection, pastedTexts, current);
+      const attachmentIds = attachments?.length
+        ? await this.vault().upload(connection, attachments, current, pastedTexts)
+        : await uploadPastes(connection, pastedTexts ?? [], current);
       if (!current()) throw new Error("invalid_upload_target");
       input = { ...input, attachmentIds };
     }
@@ -438,12 +596,15 @@ export class LocalClient {
       ...(pastedTexts?.length ? { pastedTexts: [...pastedTexts] } : {}),
       clientActionId: this.newId(),
       createdAt: new Date(this.now()).toISOString(),
-      input: localCreateSchema.parse(input),
+      input: createFields.parse(input),
+      ...(attachments?.length ? { attachments } : {}),
+      ...(references?.length ? { references } : {}),
     };
     const submitted = {
       ...record,
-      drafts: otherDrafts(record),
+      drafts: failed ? record.drafts : otherDrafts(record),
     };
+    const wire = { ...pending.input, prompt: wirePrompt(pending) };
     this.save({ ...submitted, failed: undefined, pending });
     // The user can switch projects while the request is in flight. Apply its
     // result only to the original operation, even if it is no longer selected.
@@ -492,7 +653,7 @@ export class LocalClient {
       if (retry) {
         if (!this.feed || this.feed.session.sessionId !== retry) throw new Error("wrong_session");
         const session = this.feed.session;
-        const params = sessionPromptParamsSchema.parse({ ...pending.input, sessionId: retry });
+        const params = sessionPromptParamsSchema.parse({ ...wire, sessionId: retry });
         const result = sessionPromptResultSchema.parse(
           await connection.request("session.prompt", params, pending.clientActionId),
         );
@@ -508,7 +669,7 @@ export class LocalClient {
       response = sessionCreateResultSchema.parse(
         await connection.request(
           "session.create",
-          { ...pending.input, projectId: record.project.projectId },
+          { ...wire, projectId: record.project.projectId },
           pending.clientActionId,
         ),
       );
@@ -659,7 +820,7 @@ export class LocalClient {
     }
     const receipt = result.feed;
     const next = localRecordSchema.parse(this.confirmed(this.record ?? record, receipt.session));
-    this.storage.save(next);
+    this.commit(next);
     this.record = next;
     this.checkedPending = undefined;
     this.feed = receipt;
@@ -688,7 +849,7 @@ export class LocalClient {
         throw Error("receipt_unavailable");
     }
 
-    const { prompt, harnessId, model } = pending.input;
+    const { attachmentIds: _attachmentIds, ...options } = pending.input;
     const drafts = otherDrafts(record);
     const keepDraft = drafts.length !== (record.drafts?.length ?? 0);
     if (!keepDraft)
@@ -696,9 +857,9 @@ export class LocalClient {
         rootPath: record.project.rootPath,
         value: {
           projectId,
-          prompt,
-          harnessId,
-          model,
+          ...options,
+          attachments: pending.attachments,
+          references: pending.references,
           pastedTexts: pending.pastedTexts,
           ...(record.session ? { sessionId: record.session.sessionId } : {}),
         },
@@ -709,7 +870,10 @@ export class LocalClient {
       epochId: pending.sessionId ? record.epochId : connection.epochId,
       drafts: keepDraft ? record.drafts : drafts,
       pending: undefined,
-      failed: pending.sessionId || keepDraft ? { ...pending, unconfirmed: true } : undefined,
+      failed:
+        (pending.sessionId && !record.session) || keepDraft
+          ? { ...pending, unconfirmed: true }
+          : undefined,
     });
     if (pending.sessionId) await this.refreshSession();
   }
