@@ -274,13 +274,10 @@ export function transcript({
   if (!draft) return [...rows.values()];
   const streamed = new Set(order.map(({ id }) => id).filter((id) => rows.has(id)));
   const ids = streamed.values();
-  // The live tail becomes the durable reply. Earlier fragments stay distinct around tools.
-  const tail = order.findLast((part) => part.text)?.id;
   return [...rows.values()].map((row) => {
     if (!streamed.has(row.id)) return row;
     const slot = ids.next();
-    const part = slot.done ? row : (rows.get(slot.value) ?? row);
-    return part.id === tail ? { ...part, id: `${draft.turnId}:reply` } : part;
+    return slot.done ? row : (rows.get(slot.value) ?? row);
   });
 }
 

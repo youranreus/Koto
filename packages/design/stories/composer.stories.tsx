@@ -38,7 +38,7 @@ export function Both() {
 
 export function Restored() {
   const [names, load] = useState<string[]>([]);
-  const [value, set] = useState("$PATH $review [file.md](src/file.md)");
+  const [value, set] = useState("$PATH $ns:review [file.md](src/file.md)");
   return (
     <DesignProvider>
       <ComposerEditor
@@ -49,7 +49,7 @@ export function Restored() {
         onChange={set}
         onSubmit={() => {}}
       />
-      <button type="button" onClick={() => load(["review"])}>
+      <button type="button" onClick={() => load(["ns:review", "lint"])}>
         加载技能
       </button>
     </DesignProvider>

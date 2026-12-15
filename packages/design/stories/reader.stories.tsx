@@ -149,6 +149,8 @@ export function Sources() {
         skillNames={["lint"]}
         onLink={setUrl}
         rows={[
+          { id: "entity", kind: "user", text: "A &amp; B" },
+          { id: "escaped", kind: "assistant", text: "C \\* D" },
           { id: "src", kind: "user", text: "请参考 **示例** [app.ts](src/app.ts) $lint $PATH" },
           { id: "dst", kind: "assistant", text: "还有 [文档](https://example.org/doc) 和注释" },
           {

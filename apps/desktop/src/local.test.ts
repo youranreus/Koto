@@ -299,7 +299,13 @@ test("streaming preserves text around tools until the durable reply takes sequen
       updatedAt: timestamp,
     },
   };
+  const start = transcript({
+    ...state,
+    events: state.events.slice(0, 1),
+    order: state.order.slice(0, 1),
+  });
   const streaming = transcript(state);
+  expect(streaming[1]?.id).toBe(start[1]?.id);
   expect(streaming.map((row) => row.text)).toEqual(["go", "开始", "执行中 · 读取文件", "结束"]);
   const settled = transcript({
     ...state,
@@ -321,7 +327,7 @@ test("streaming preserves text around tools until the durable reply takes sequen
     ],
   });
   expect(settled.map((row) => row.text)).toEqual(["go", "已完成 · 读取文件", "完成"]);
-  expect(settled[2]?.id).toBe(streaming[3]?.id);
+  expect(settled[2]?.id).not.toBe(streaming[3]?.id);
   expect(settled[1]?.id).toBe(streaming[2]?.id);
   expect(streaming.map((row) => row.status)).toEqual([undefined, "running", "running", "running"]);
   expect(settled[1]?.status).toBe("success");

@@ -9,11 +9,14 @@ import {
   $createTextNode,
   $getRoot,
   $getSelection,
+  $hasUpdateTag,
   $isRangeSelection,
   $isTextNode,
   CLEAR_HISTORY_COMMAND,
   HISTORY_PUSH_TAG,
+  PASTE_TAG,
   SKIP_DOM_SELECTION_TAG,
+  TextNode,
 } from "lexical";
 import {
   type ClipboardEventHandler,
@@ -43,21 +46,47 @@ type Props = {
   skillNames?: readonly string[] | undefined;
 };
 const noSkills: readonly string[] = [];
-function $load(text: string, names: readonly string[] = noSkills) {
-  const line = $createParagraphNode();
+function mentions(text: string, names: readonly string[]) {
   const ranges = skillMentions(text, names);
   for (const match of text.matchAll(/\[(?:\\.|[^\]\\\r\n])+\]\(([^)\r\n]+)\)/gu)) {
     if (workspacePath(match[1] ?? ""))
       ranges.push({ start: match.index, end: match.index + match[0].length });
   }
+  const result: typeof ranges = [];
   let offset = 0;
-  for (const { start, end } of ranges.sort((a, b) => a.start - b.start)) {
-    if (start < offset) continue;
-    if (start > offset) line.append($createTextNode(text.slice(offset, start)));
-    line.append($createTextNode(text.slice(start, end)).setMode("token"));
-    offset = end;
+  for (const range of ranges.sort((a, b) => a.start - b.start)) {
+    if (range.start < offset) continue;
+    result.push(range);
+    offset = range.end;
   }
-  if (offset < text.length) line.append($createTextNode(text.slice(offset)));
+  return result;
+}
+
+function $projectMentions(node: TextNode, names: readonly string[]) {
+  if (node.isComposing()) return;
+  const text = node.getTextContent();
+  if (node.isToken()) {
+    if (text.startsWith("$") && !names.includes(text.slice(1))) node.setMode("normal");
+    return;
+  }
+  const matches = mentions(text, names);
+  if (!matches.length) return;
+  const parts = node.splitText(...matches.flatMap(({ start, end }) => [start, end]));
+  const starts = new Set(matches.map((m) => m.start));
+  let offset = 0;
+  for (const part of parts) {
+    if (starts.has(offset)) part.setMode("token");
+    offset += part.getTextContentSize();
+  }
+}
+
+function $load(text: string, names: readonly string[] = noSkills) {
+  const line = $createParagraphNode();
+  if (text) {
+    const node = $createTextNode(text);
+    line.append(node);
+    $projectMentions(node, names);
+  }
   $getRoot().clear().append(line);
 }
 function $trigger() {
@@ -126,28 +155,20 @@ function Editor({
     editor.update(() => $load(value, skillNames), { tag: SKIP_DOM_SELECTION_TAG, discrete: true });
     editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
   }, [editor, value, skillNames]);
+  // Only transform pasted text during its own history entry. Normal typing
+  // must leave an unfinished skill name editable until the user confirms it.
+  useLayoutEffect(
+    () =>
+      editor.registerNodeTransform(TextNode, (node) => {
+        if ($hasUpdateTag(PASTE_TAG) && !node.isToken()) $projectMentions(node, skillNames);
+      }),
+    [editor, skillNames],
+  );
   // A catalog may arrive after the draft. Do not reload text or invalidate edits.
   useLayoutEffect(() => {
     editor.update(
       () => {
-        for (const node of $getRoot().getAllTextNodes()) {
-          if (node.isComposing()) continue;
-          const text = node.getTextContent();
-          if (!text.includes("$")) continue;
-          if (node.isToken()) {
-            if (text.startsWith("$") && !skillNames.includes(text.slice(1))) node.setMode("normal");
-            continue;
-          }
-          const matches = skillMentions(text, skillNames);
-          if (!matches.length) continue;
-          const parts = node.splitText(...matches.flatMap(({ start, end }) => [start, end]));
-          let offset = 0;
-          const starts = new Set(matches.map((m) => m.start));
-          for (const part of parts) {
-            if (starts.has(offset)) part.setMode("token");
-            offset += part.getTextContentSize();
-          }
-        }
+        for (const node of $getRoot().getAllTextNodes()) $projectMentions(node, skillNames);
       },
       { tag: SKIP_DOM_SELECTION_TAG },
     );

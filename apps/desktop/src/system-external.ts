@@ -43,8 +43,17 @@ function localSource(target: Target, url: URL) {
   )
     return false;
   return target.rows.some(({ text }) => {
-    for (const [link] of text.matchAll(/https?:\/\/[^\s<>"'()]+/gi)) {
-      if (URL.parse(link)?.href === url.href) return true;
+    for (const [raw] of text.matchAll(/https?:\/\/[^\s<>"']+/gi)) {
+      let depth = 0;
+      let end = raw.length;
+      for (let i = 0; i < raw.length; i++) {
+        if (raw[i] === "(") depth++;
+        if (raw[i] === ")" && --depth < 0) {
+          end = i;
+          break;
+        }
+      }
+      if (URL.parse(raw.slice(0, end))?.href === url.href) return true;
     }
     return false;
   });

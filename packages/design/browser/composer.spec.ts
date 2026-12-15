@@ -33,11 +33,33 @@ test("恢复的相对路径与已发现技能仍是原子节点，普通变量�
   await input.click();
   await input.press("End");
   await input.press("Backspace");
-  await expect(input).toHaveText("$PATH $review ");
+  await expect(input).toHaveText("$PATH $ns:review ");
   await input.press("Backspace");
   await input.press("Backspace");
   await expect(input).toHaveText("$PATH ");
   await input.press("Backspace");
   await input.press("Backspace");
   await expect(input).toHaveText("$PAT");
+});
+
+test("目录就绪后粘贴 Markdown 文件和技能，不用重开就能整体删除", async ({ page }) => {
+  await page.goto("/iframe.html?id=composer--restored&viewMode=story");
+  await page.getByRole("button", { name: "加载技能" }).click();
+  const input = page.getByRole("textbox", { name: "恢复消息" });
+  await input.click();
+  await input.press("ControlOrMeta+a");
+  await input.evaluate((node) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "请看 [a.ts](src/a.ts) $lint");
+    node.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData, cancelable: true, bubbles: true }),
+    );
+  });
+  await expect(input).toHaveText("请看 [a.ts](src/a.ts) $lint");
+  await input.press("End");
+  await input.press("Backspace");
+  await expect(input).toHaveText("请看 [a.ts](src/a.ts) ");
+  await input.press("Backspace");
+  await input.press("Backspace");
+  await expect(input).toHaveText("请看 ");
 });

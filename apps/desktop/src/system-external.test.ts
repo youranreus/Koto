@@ -155,3 +155,15 @@ test("terminal automation is confirmed, with an explicit copy fallback on denial
     "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",
   );
 });
+
+test("local Markdown links with parenthesized paths authorize only the complete destination", async ({
+  onTestFinished,
+}) => {
+  const { tools, view, io } = fixture(onTestFinished);
+  view.remote = false;
+  view.rows = [{ text: "[站点](http://localhost:3000/a(b))" }];
+  const visit = (url: string) => tools.run({ kind: "web", targetKey: "k", url });
+  expect((await visit("http://localhost:3000/a")).message).toBeTruthy();
+  await visit("http://localhost:3000/a(b)");
+  expect(io.open.mock.calls).toEqual([["http://localhost:3000/a(b)"]]);
+});

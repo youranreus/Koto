@@ -199,3 +199,27 @@ test("选中文件名的一部分不夹带残缺标记", async ({ page }) => {
   });
   expect(copy).toEqual(["app", ".ts", "[app.ts](src/app.ts)"]);
 });
+
+test("跨消息选区根据解码后的字符定位实体和转义", async ({ page }) => {
+  await page.goto("/iframe.html?id=reader--sources&viewMode=story");
+  const view = page.getByRole("region", { name: "消息记录" });
+  await expect(view.getByText("A & B")).toBeVisible();
+  const parts = await view.evaluate((node) => {
+    const a = node.querySelector('[data-message-id="entity"] p > span')?.firstChild;
+    const b = node.querySelector('[data-message-id="escaped"] p > span')?.firstChild;
+    if (!a || !b) throw Error("未显示正文");
+    return [
+      [4, 5],
+      [2, 3],
+      [1, 4],
+    ].map(([start, end]) => {
+      document.getSelection()?.setBaseAndExtent(a, start ?? 0, b, end ?? 0);
+      const clipboardData = new DataTransfer();
+      node.dispatchEvent(
+        new ClipboardEvent("copy", { clipboardData, cancelable: true, bubbles: true }),
+      );
+      return clipboardData.getData("text/plain");
+    });
+  });
+  expect(parts).toEqual(["B\nC \\* D", "&amp; B\nC \\*", " &amp; B\nC \\* "]);
+});
