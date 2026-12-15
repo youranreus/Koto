@@ -107,6 +107,9 @@ async function check(content) {
     await click("继续设置");
     await click("连接本机");
     await click("project");
+    const view = await js('window.koto.local({kind:"read"})');
+    assert.equal(view.mode, "embedded");
+    assert.ok(view.connected && !view.remote && !view.takeoverAvailable);
     await click("Codex");
     await click("Test model");
     await js(`(()=>{

@@ -37,6 +37,14 @@ Object.assign(safeStorage, {
     return Buffer.concat([cipher.update(value.subarray(12, -16)), cipher.final()]).toString();
   },
 });
+clipboard.read = () => {
+  throw Error("unexpected clipboard access");
+};
+dialog.showOpenDialog = async (_owner, options) => {
+  assert.equal(phase, "locked");
+  assert.equal(options.title, "选择附件");
+  return { canceled: false, filePaths: [join(home, "offline.txt")] };
+};
 clipboard.readText = () => {
   assert.equal(phase, "pair");
   return link;
@@ -71,7 +79,7 @@ async function check(content) {
     })()`),
     );
   }
-  async function switchTo(machineId) {
+  async function switchTo(machineId, connected = true) {
     const view = await read();
     if (view.machineId !== machineId) {
       await until("switch", () =>
@@ -84,7 +92,7 @@ async function check(content) {
     }
     await until("target", async () => {
       const view = await read();
-      return view.machineId === machineId && view.connected;
+      return view.machineId === machineId && view.connected === connected;
     });
   }
   async function edit(text) {
@@ -110,6 +118,20 @@ async function check(content) {
       await edit(text);
     }
     await click("发送");
+    if (text === "three") {
+      await until("remote permission", () =>
+        js(`!!document.querySelector('section[aria-label="权限请求"] button:enabled')`),
+      );
+      await signal("approve");
+      await until("peer resolution", async () => {
+        const view = await read();
+        return (
+          !view.requests.length &&
+          view.rows.filter((row) => row.kind === "step" && row.text === "权限请求 · 允许本次")
+            .length === 1
+        );
+      });
+    }
     await until("reply", () =>
       js(
         `[...document.querySelectorAll("[data-kind=assistant]")].some(b=>b.textContent===${JSON.stringify(`done ${label} ${text}`)})`,
@@ -131,6 +153,14 @@ async function check(content) {
     await until("history", () => js('document.body.innerText.includes("done other one")'));
     assert.equal((await read()).machineId, other);
     assert.ok(!(await js('document.body.innerText.includes("done direct")')));
+  }
+  async function checkAttachment() {
+    await until(
+      "attachment reconciled",
+      async () =>
+        (await read()).rows.filter((row) => row.kind === "user" && row.text === "two\noffline.txt")
+          .length === 1,
+    );
   }
   if (phase === "pair") {
     assert.equal((await read()).mode, "embedded");
@@ -166,8 +196,11 @@ async function check(content) {
     assert.equal((await read()).hubStatus, "reconnect");
     await until("repair", () => js('document.body.innerText.includes("重新配对")'));
     await edit("locked draft");
+    await click("选择文件");
+    await until("attached", async () => (await read()).composer?.attachments?.length === 1);
   } else if (phase === "cold") {
     await restored("locked draft");
+    assert.equal((await read()).composer.attachments[0].filename, "offline.txt");
     const view = await read();
     assert.equal(view.mode, "remote");
     assert.equal(view.connected, false);
@@ -182,9 +215,11 @@ async function check(content) {
     await until("remote reconnect", async () => (await read()).connected);
     await restored("two");
     await send("other", "two");
+    await checkAttachment();
   } else if (phase === "dual") {
     await restored("");
     await switchTo(other);
+    await checkAttachment();
     await click("外部 CLI");
     await until("dual", async () => {
       const view = await read();
@@ -207,9 +242,43 @@ async function check(content) {
     await edit("beta");
     await send("direct", "beta");
   } else if (phase === "independent") {
+    await until(
+      "waiting for verified identity",
+      async () => (await read()).hubStatus === "waiting",
+    );
+    await until("cached CLI session", () =>
+      js('document.body.innerText.includes("done direct beta")'),
+    );
+    for (const id of [direct, other]) {
+      await switchTo(id, false);
+      await edit("must not send");
+      const frozen = await read();
+      assert.equal(frozen.mode, "cli");
+      assert.equal(frozen.hubStatus, "waiting");
+      assert.equal(frozen.connected, false);
+      assert.ok(frozen.sessionId && frozen.machines.every((m) => !m.connected));
+      assert.ok(
+        await js(
+          '[...document.querySelectorAll("button:disabled")].some(b=>b.textContent.trim()==="发送")',
+        ),
+      );
+      const blocked = await js(
+        `window.koto.local(${JSON.stringify({
+          kind: "prompt",
+          targetKey: frozen.targetKey,
+          sessionId: frozen.sessionId,
+          prompt: "must not send",
+        })})`,
+      );
+      assert.ok(blocked.error && !blocked.pending);
+    }
+    await switchTo(direct, false);
+    await signal("identify");
     await until("online", async () => (await read()).hubStatus === "connected");
+    await switchTo(direct);
+    assert.equal((await read()).composer.prompt, "must not send");
     await switchTo(other);
-    await restored("");
+    await restored("must not send");
     await signal("stopLocal");
     await until("local disconnect", async () =>
       (await read()).machines.some((m) => m.local && !m.connected),
@@ -222,6 +291,8 @@ async function check(content) {
   fs.writeFileSync(join(home, `${phase}-passed`), "");
 }
 app.once("browser-window-created", (_event, window) => {
+  // Stub focus and the picker together so this test never needs the foreground.
+  window.isFocused = () => true;
   window.webContents.once("did-finish-load", () =>
     check(window.webContents).then(
       () => app.exit(0),
@@ -232,4 +303,9 @@ app.once("browser-window-created", (_event, window) => {
     ),
   );
 });
-require(join(home, "apps/desktop/dist/app/main.cjs"));
+require(
+  join(
+    home,
+    process.argv.includes("--signed") ? "app.asar/main.cjs" : "apps/desktop/dist/app/main.cjs",
+  ),
+);

@@ -17,31 +17,20 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import type { HarnessAdapter } from "../apps/machine/src/harness/adapter.ts";
 import { connectLoopback } from "../packages/client-core/src/index.ts";
 import { sessionSnapshotSchema } from "../packages/protocol/src/index.ts";
 import type { TransportConnection } from "../packages/transport/src/index.ts";
+import {
+  copyArchive,
+  createDefaultCodexCapabilities,
+  desktop,
+  MachineDaemon,
+  signed,
+} from "./desktop-machine.ts";
 import { runtimeMode, runtimeScenario } from "./fixtures/runtime-ui.ts";
 
-const desktop = fileURLToPath(new URL("../apps/desktop/", import.meta.url));
 const electron: string = createRequire(join(desktop, "package.json"))("electron");
-const signed = process.argv[2] === "--signed";
-const resources = join(desktop, "dist/KotoMac.app/Contents/Resources");
-const embedded = join(resources, "koto-machine");
-if (signed) assert.equal(process.execPath, realpathSync(join(embedded, "bin/node")));
-// The signed check must still work when dist/app has been removed.
-const source = signed
-  ? join(embedded, "app/apps/machine/src")
-  : fileURLToPath(new URL("../apps/machine/src/", import.meta.url));
-const { MachineDaemon }: typeof import("../apps/machine/src/daemon.ts") = await import(
-  pathToFileURL(join(source, "daemon.ts")).href
-);
-const {
-  createDefaultCodexCapabilities,
-}: typeof import("../apps/machine/src/harness/codex-adapter.ts") = await import(
-  join(source, "harness/codex-adapter.ts")
-);
 const scenario = runtimeMode(process.argv.slice(signed ? 3 : 2));
 const home = realpathSync(mkdtempSync(join(tmpdir(), "koto-local-ui-")));
 const repo = join(home, "project");
@@ -136,6 +125,7 @@ class ObservedMachine extends MachineDaemon {
 const newMachine = () =>
   new ObservedMachine({
     baseDir: machineRoot,
+    managedBy: "app",
     port: 0,
     shellCapturer: async () => ({}),
     autoProbeHarnessesOnStart: false,
@@ -227,9 +217,10 @@ async function launch(mode: "first" | "reopen", discovery: Discovery) {
 
 try {
   mkdirSync(repo);
-  if (signed) cpSync(join(resources, "app.asar"), join(home, "app.asar"));
+  if (signed) copyArchive(home);
   else cpSync(join(desktop, "dist/app"), join(home, "app"), { recursive: true });
   const discovery = await machine.start();
+  assert.equal(discovery.managedBy, "app");
   const local = await connectLoopback(discovery);
   try {
     await local.request("project.register", { rootPath: repo }, randomUUID());

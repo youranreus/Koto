@@ -8,8 +8,10 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -23,16 +25,23 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createServer, setDefaultCACertificates } from "node:tls";
 import { fileURLToPath } from "node:url";
 import { HubDaemon } from "../apps/hub/src/daemon.ts";
-import { MachineDaemon } from "../apps/machine/src/daemon.ts";
 import type { HarnessAdapter } from "../apps/machine/src/harness/adapter.ts";
-import { createDefaultCodexCapabilities } from "../apps/machine/src/harness/codex-adapter.ts";
-import { enrollMachineWithHub } from "../apps/machine/src/hub-credentials.ts";
 import { connectLoopback } from "../packages/client-core/src/index.ts";
+import { attachmentMetadataSchema, sessionSnapshotSchema } from "../packages/protocol/src/index.ts";
 import type { TransportConnection } from "../packages/transport/src/index.ts";
+import {
+  buildStandardApprovalOptions,
+  copyArchive,
+  createDefaultCodexCapabilities,
+  desktop,
+  enrollMachineWithHub,
+  MachineDaemon,
+  signed,
+} from "./desktop-machine.ts";
 import { runIsolatedDriver } from "./desktop-process.ts";
 
-const desktop = fileURLToPath(new URL("../apps/desktop/", import.meta.url));
 const stock: string = createRequire(join(desktop, "package.json"))("electron");
+const sample = "跨重启附件\n";
 const host = "127.0.0.1";
 const stop: (() => unknown)[] = [];
 
@@ -141,6 +150,8 @@ async function setupMachine(home: string, hub: HubDaemon, label: "direct" | "oth
   });
   const commands: string[] = [];
   let loaded = false;
+  let sessionId: string | undefined;
+  let attachmentId: string | undefined;
   const adapter: HarnessAdapter = {
     harnessId: "codex",
     getDefaultCapabilities: createDefaultCodexCapabilities,
@@ -158,7 +169,27 @@ async function setupMachine(home: string, hub: HubDaemon, label: "direct" | "oth
     },
     async prompt(input, callbacks) {
       assert.ok(loaded);
+      sessionId ??= input.sessionId;
+      assert.equal(input.sessionId, sessionId);
       commands.push(input.prompt);
+      if (label === "other" && input.prompt === "two") {
+        assert.equal(input.attachments?.length, 1);
+        const file = input.attachments[0];
+        assert.ok(file);
+        assert.equal(file.filename, "offline.txt");
+        assert.equal(readFileSync(file.filePath, "utf8"), sample);
+        attachmentId = file.attachmentId;
+      } else assert.equal(input.attachments?.length ?? 0, 0);
+      if (label === "other" && input.prompt === "three") {
+        assert.ok(callbacks.onPermissionRequest);
+        const result = await callbacks.onPermissionRequest({
+          kind: "permission",
+          harnessSessionId: input.harnessSessionId,
+          title: "Write result.txt",
+          options: buildStandardApprovalOptions(),
+        });
+        assert.deepEqual(result, { outcome: "selected", decision: "accept", optionId: "accept" });
+      }
       writeFileSync(join(repo, "result.txt"), `${input.prompt}\n`, { flag: "a" });
       callbacks.onTextDelta(`done ${label} ${input.prompt}`);
       return { stopReason: "end_turn" };
@@ -179,10 +210,13 @@ async function setupMachine(home: string, hub: HubDaemon, label: "direct" | "oth
   class ObservedMachine extends MachineDaemon {
     loopbacks = 0;
     writes: string[] = [];
+    approvals: string[] = [];
     override attachConnection(connection: TransportConnection) {
       const mux = super.attachConnection(connection);
       if (connection.isLocal) this.loopbacks++;
       mux.onControlFrame((frame) => {
+        if (frame.type === "req" && frame.method === "session.runtime_request.respond")
+          this.approvals.push(connection.isLocal ? "local" : "hub");
         if (
           frame.type === "req" &&
           (frame.method === "session.create" || frame.method === "session.prompt")
@@ -201,6 +235,7 @@ async function setupMachine(home: string, hub: HubDaemon, label: "direct" | "oth
     harnessAdapters: new Map([["codex", adapter]]),
   });
   const discovery = await machine.start();
+  assert.equal(discovery.managedBy, "cli");
   let stopped = false;
   async function close() {
     if (!stopped) await machine.shutdown({ drainTimeoutMs: 500 });
@@ -219,6 +254,68 @@ async function setupMachine(home: string, hub: HubDaemon, label: "direct" | "oth
     machineId,
     close,
     machine,
+    async approve() {
+      assert.ok(sessionId);
+      const peer = await connectLoopback(discovery);
+      try {
+        const { pendingRuntimeRequests } = sessionSnapshotSchema.parse(
+          await peer.request("session.snapshot", { sessionId }),
+        );
+        assert.equal(pendingRuntimeRequests.length, 1);
+        const requestId = pendingRuntimeRequests[0]?.requestId;
+        assert.ok(requestId);
+        await peer.request(
+          "session.runtime_request.respond",
+          { sessionId, requestId, decision: "accept" },
+          randomUUID(),
+        );
+      } finally {
+        peer.close();
+      }
+    },
+    async verifyHistory() {
+      assert.ok(sessionId);
+      const observer = await connectLoopback(discovery);
+      try {
+        const snapshot = sessionSnapshotSchema.parse(
+          await observer.request("session.snapshot", { sessionId }),
+        );
+        assert.equal(snapshot.pendingRuntimeRequests.length, 0);
+        assert.equal(snapshot.session.activeTurnId, undefined);
+        assert.deepEqual(machine.approvals, label === "other" ? ["local"] : []);
+        assert.equal(
+          snapshot.recentEvents.filter((e) => e.event === "session.runtime_request.resolved")
+            .length,
+          machine.approvals.length,
+        );
+        const users = snapshot.recentEvents.filter((e) => e.event === "session.user_message");
+        const replies = snapshot.recentEvents.filter(
+          (e) => e.event === "session.assistant_message",
+        );
+        assert.deepEqual(
+          users.map((e) => e.payload.text),
+          commands,
+        );
+        assert.deepEqual(
+          replies.map((e) => e.payload.text),
+          commands.map((text) => `done ${label} ${text}`),
+        );
+        assert.ok(
+          users.every((e) => e.clientActionId && e.clientActionId === e.payload.clientActionId),
+        );
+        assert.equal(new Set(users.map((e) => e.clientActionId)).size, commands.length);
+        if (label === "other") {
+          assert.ok(attachmentId);
+          const files = users[1]?.payload.attachments;
+          assert.ok(Array.isArray(files));
+          assert.equal(files.length, 1);
+          assert.equal(attachmentMetadataSchema.parse(files[0]).attachmentId, attachmentId);
+        }
+        console.log(label, "confirmed sends and replies", users.length, replies.length);
+      } finally {
+        observer.close();
+      }
+    },
     verify(expected: string[]) {
       const route = label === "direct" ? "local" : "hub";
       assert.deepEqual(
@@ -240,7 +337,12 @@ async function setupMachine(home: string, hub: HubDaemon, label: "direct" | "oth
 async function launch(home: string, phase: string, signals: Record<string, () => unknown> = {}) {
   const child = spawn(
     stock,
-    [fileURLToPath(new URL("./fixtures/dual-ui.cjs", import.meta.url)), home, phase],
+    [
+      fileURLToPath(new URL("./fixtures/dual-ui.cjs", import.meta.url)),
+      home,
+      phase,
+      ...(signed ? ["--signed"] : []),
+    ],
     {
       cwd: home,
       env: { ...process.env, NODE_EXTRA_CA_CERTS: join(home, "gateway.pem") },
@@ -272,7 +374,8 @@ async function scenario(home: string) {
   assert.equal(home, realpathSync(process.env.HOME ?? ""));
   assert.equal(home, process.cwd());
   assert.equal(statSync(home).mode & 0o077, 0);
-  build(home);
+  if (signed) copyArchive(home);
+  else build(home);
   const gatewayServer = await gateway(home);
   const { hub } = gatewayServer;
   const direct = await setupMachine(home, hub, "direct");
@@ -291,7 +394,19 @@ async function scenario(home: string) {
   await launch(home, "pair");
   direct.verify([]);
   other.verify(["one"]);
+  const original = join(home, "offline.txt");
+  writeFileSync(original, sample);
   await launch(home, "locked");
+  rmSync(original);
+  const profile = join(home, "Koto Desktop");
+  const copies = readdirSync(profile, { recursive: true, encoding: "utf8" }).filter((path) =>
+    path.includes("/attachments/"),
+  );
+  assert.equal(copies.length, 1);
+  assert.ok(copies[0]);
+  const copy = join(profile, copies[0]);
+  assert.equal(statSync(copy).mode & 0o077, 0);
+  assert.equal(readFileSync(copy, "utf8"), sample);
   gatewayServer.pause();
   async function resume() {
     gatewayServer.resume();
@@ -309,22 +424,40 @@ async function scenario(home: string) {
   });
   direct.verify([]);
   other.verify(["one", "two"]);
+  assert.equal(existsSync(copy), false);
   assert.equal(direct.machine.loopbacks, loopbacks);
   await launch(home, "dual", { offline: gatewayServer.pause });
   assert.ok(direct.machine.loopbacks > loopbacks);
   direct.verify(["alpha", "beta"]);
   other.verify(["one", "two"]);
   await resume();
-  await launch(home, "independent", { stopLocal: direct.close });
+  // A cached local ID is insufficient for a fresh launch. Keep both machines
+  // online while hiding only the CLI discovery descriptor.
+  const descriptor = join(home, ".koto/userdata/daemon.json");
+  renameSync(descriptor, `${descriptor}.hidden`);
+  await launch(home, "independent", {
+    identify() {
+      direct.verify(["alpha", "beta"]);
+      other.verify(["one", "two"]);
+      renameSync(`${descriptor}.hidden`, descriptor);
+    },
+    async stopLocal() {
+      await direct.verifyHistory();
+      await direct.close();
+    },
+    approve: other.approve,
+  });
   direct.verify(["alpha", "beta"]);
   other.verify(["one", "two", "three"]);
+  await other.verifyHistory();
   console.log(
-    "HTTPS pairing, offline cold start, drafts, CLI/Hub isolation and exact writes passed",
+    "HTTPS pairing, offline attachment, identity gate, CLI/Hub isolation, peer approval and exact writes passed",
   );
 }
-if (process.argv[2] === "--child") {
+if (signed || process.argv[2] === "--child") {
   try {
     await scenario(process.cwd());
+    if (signed) console.log("Signed dual routes passed");
   } finally {
     for (const cleanup of stop.reverse()) await cleanup();
   }

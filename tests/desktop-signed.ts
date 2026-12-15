@@ -58,6 +58,11 @@ try {
     console.log(output.trim());
     assert.match(output, /Signed Node and Machine with packaged ASAR passed/);
   }
+  const dual = fileURLToPath(new URL("./desktop-dual.ts", import.meta.url));
+  const profile = realpathSync(mkdtempSync(join(home, "koto-dual-")));
+  const result = await runIsolatedDriver(node, [dual, "--signed"], profile, 120000);
+  console.log(result.trim());
+  assert.match(result, /Signed dual routes passed/);
 } finally {
   rmSync(home, { recursive: true, force: true });
   verify();
