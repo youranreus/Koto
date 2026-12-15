@@ -364,3 +364,186 @@ test("a snapshot from another working directory never replaces retained history"
     draft: undefined,
   });
 });
+
+test("refresh cannot roll back the last delivered sequence or display another session's payload", async () => {
+  const client = new LocalClient({ storage: memory() });
+  let receive = snapshot as import("@koto/protocol").SessionSnapshot;
+  let emit!: Parameters<LocalConnection["subscribe"]>[1];
+  await client.connect(
+    createConnection(async (_, onFrame, onSnapshot) => {
+      emit = onFrame;
+      onSnapshot(receive);
+      return () => {};
+    }),
+  );
+  client.selectProject("p");
+  await client.createSession({ prompt: "go" });
+  const message = {
+    type: "event",
+    channel: "session:s",
+    epochId: "epoch",
+    seq: 3,
+    event: "session.assistant_message",
+    timestamp,
+    payload: { sessionId: "s", turnId: "t", text: "kept" },
+  } as const;
+  emit(message);
+  await client.refreshSession();
+  expect(client.snapshot()).toMatchObject({ detail: "failed", events: [message] });
+  receive = {
+    ...snapshot,
+    session: { ...session, sessionSeq: 3 },
+    sessionSeq: 3,
+    recentEvents: [{ ...message, payload: { ...message.payload, sessionId: "another" } }],
+  };
+  await client.refreshSession();
+  expect(client.snapshot()).toMatchObject({ detail: "failed", events: [message] });
+});
+
+test("stream retains the first positions of text and tools when later updates arrive", async () => {
+  const client = new LocalClient({ storage: memory() });
+  let emit!: Parameters<LocalConnection["subscribe"]>[1];
+  await client.connect(
+    createConnection(async (_, onFrame, onSnapshot) => {
+      emit = onFrame;
+      onSnapshot(snapshot);
+      return () => {};
+    }),
+  );
+  client.selectProject("p");
+  await client.createSession({ prompt: "go" });
+  const meta = { sessionId: "s", turnId: "t" };
+  emit({
+    type: "ephemeral",
+    channel: "session:s",
+    event: "turn.text_delta",
+    payload: { ...meta, chunkIndex: 1, delta: "before" },
+  });
+  for (const [chunkIndex, toolCallId] of [
+    [2, "a"],
+    [3, "b"],
+    [4, "a"],
+  ] as const) {
+    emit({
+      type: "ephemeral",
+      channel: "session:s",
+      event: "turn.tool_call_delta",
+      payload: {
+        ...meta,
+        chunkIndex,
+        toolCall: { toolCallId, title: "Read", status: "in_progress" },
+      },
+    });
+  }
+  expect(client.snapshot().draft?.toolCalls.map((c) => c.toolCallId)).toEqual(["a", "b"]);
+  emit({
+    type: "event",
+    channel: "session:s",
+    event: "session.tool_call",
+    epochId: "epoch",
+    seq: 3,
+    timestamp,
+    payload: { ...meta, toolCall: { toolCallId: "a", title: "Read", status: "completed" } },
+  });
+  emit({
+    type: "event",
+    channel: "session:s",
+    event: "session.assistant_message",
+    epochId: "epoch",
+    seq: 4,
+    timestamp,
+    payload: { ...meta, text: "final" },
+  });
+  expect(client.snapshot().order).toEqual(["t:reply", "t:tool:a", "t:tool:b"]);
+});
+
+test("a rejected first prompt with a created session restores editing and only retries in that session", async () => {
+  const storage = memory();
+  const client = new LocalClient({ storage });
+  const calls: string[] = [];
+  const input = { prompt: "go", model: "small", harnessId: "codex" as const };
+  const transport = () =>
+    connection({
+      async request(method, params) {
+        if (method === "project.list") return directory;
+        calls.push(method);
+        if (method === "session.create")
+          throw new KotoTransportError(
+            createKotoError("internal_error", "launch failed", true, { sessionId: "s" }),
+          );
+        expect(params).toMatchObject({ sessionId: "s", prompt: "edited" });
+        return {
+          sessionId: "s",
+          turn: { ...turn, prompt: "edited" },
+          epochId: "epoch",
+          sessionSeq: 2,
+          queued: false,
+        };
+      },
+      async subscribe(id, _onFrame, onSnapshot) {
+        expect(id).toBe("s");
+        onSnapshot(snapshot);
+        return () => {};
+      },
+    });
+  await client.connect(transport());
+  client.selectProject("p");
+  await expect(client.createSession(input)).rejects.toThrow("launch failed");
+  expect(client.snapshot()).toMatchObject({
+    pending: undefined,
+    failed: { sessionId: "s", input },
+  });
+  const restarted = new LocalClient({ storage });
+  await restarted.connect(transport());
+  expect(restarted.snapshot()).toMatchObject({ failed: { sessionId: "s", input }, session });
+  expect(calls).toEqual(["session.create"]);
+  await restarted.createSession({ ...input, prompt: "edited" });
+  expect(calls).toEqual(["session.create", "session.prompt"]);
+  expect(restarted.snapshot().failed).toBeUndefined();
+});
+
+test("a sequence gap requests contiguous events and falls back to a fresh snapshot if replay fails", async () => {
+  const client = new LocalClient({ storage: memory() });
+  const cursors: (number | undefined)[] = [];
+  let emit!: Parameters<LocalConnection["subscribe"]>[1];
+  await client.connect(
+    createConnection(async (_, onFrame, onSnapshot, cursor) => {
+      cursors.push(cursor);
+      emit = onFrame;
+      if (cursors.length === 2) throw Error("replay unavailable");
+      onSnapshot(snapshot);
+      return () => {};
+    }),
+  );
+  client.selectProject("p");
+  await client.createSession({ prompt: "go" });
+  emit({
+    type: "event",
+    channel: "session:s",
+    epochId: "epoch",
+    seq: 4,
+    event: "session.thinking",
+    timestamp,
+    payload: { sessionId: "s", turnId: "t", text: "missed" },
+  });
+  await expect.poll(() => cursors, { timeout: 300 }).toEqual([undefined, 2, undefined]);
+  expect(client.snapshot()).toMatchObject({ detail: "ready", events: [] });
+});
+
+test("a transport timeout naming a target is not proof of rejection", async () => {
+  const client = new LocalClient({ storage: memory() });
+  await client.connect(
+    connection({
+      async request(method) {
+        if (method === "project.list") return directory;
+        throw new KotoTransportError(
+          createKotoError("timeout", "timeout", true, { sessionId: "s" }),
+        );
+      },
+    }),
+  );
+  client.selectProject("p");
+  await expect(client.createSession({ prompt: "go" })).rejects.toThrow("timeout");
+  expect(client.snapshot().pending?.input.prompt).toBe("go");
+  expect(client.snapshot().failed).toBeUndefined();
+});

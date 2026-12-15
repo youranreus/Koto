@@ -5,6 +5,7 @@ import {
   machineStatusResultSchema,
   PROTOCOL_VERSION,
   sessionResyncRequiredPayloadSchema,
+  sessionSubscribeAckResultSchema,
 } from "@koto/protocol";
 import {
   createKotoError,
@@ -89,7 +90,7 @@ function subscriptions(
   epochId: string,
 ): LocalConnection["subscribe"] {
   const active = new Map<string, () => void>();
-  return async (sessionId, onFrame, onSnapshot) => {
+  return async (sessionId, onFrame, onSnapshot, afterSeq) => {
     const channel = sessionChannel(sessionId);
     active.get(channel)?.();
     const id = crypto.randomUUID();
@@ -110,31 +111,71 @@ function subscriptions(
       const offAck = mux.onControlFrame((frame) => {
         if (frame.type !== "res" || frame.id !== id) return;
         try {
-          if (frame.error?.code !== "resync_required") {
-            throw frame.error ? new KotoTransportError(frame.error) : invalidTarget();
-          }
-          const payload = sessionResyncRequiredPayloadSchema.parse(frame.error.details);
-          const { snapshot } = payload;
-          if (
-            payload.expectedEpochId !== epochId ||
-            payload.sessionId !== sessionId ||
-            snapshot.session.machineId !== machineId ||
-            snapshot.session.sessionId !== sessionId ||
-            snapshot.epochId !== epochId ||
-            payload.latestSessionSeq !== snapshot.sessionSeq
-          )
-            throw invalidTarget();
-          clearTimeout(timer);
+          let replayThrough: number | undefined;
+          let expected = afterSeq;
+          let waitingDraft = false;
+          if (frame.ok && afterSeq !== undefined) {
+            const ack = sessionSubscribeAckResultSchema.parse(frame.result);
+            const count = ack.sessionSeq - afterSeq;
+            if (
+              ack.epochId !== epochId ||
+              ack.sessionId !== sessionId ||
+              count < 0 ||
+              count > 500 ||
+              count !== (ack.replayCount ?? 0) ||
+              (count === 0) !== (ack.mode === "up_to_date")
+            )
+              throw invalidTarget();
+            if (count > 0) replayThrough = ack.sessionSeq;
+            waitingDraft = ack.hasActiveTurn;
+          } else if (frame.error?.code === "resync_required") {
+            const payload = sessionResyncRequiredPayloadSchema.parse(frame.error.details);
+            const { snapshot } = payload;
+            if (
+              payload.expectedEpochId !== epochId ||
+              payload.sessionId !== sessionId ||
+              snapshot.session.machineId !== machineId ||
+              snapshot.session.sessionId !== sessionId ||
+              snapshot.epochId !== epochId ||
+              payload.latestSessionSeq !== snapshot.sessionSeq ||
+              (afterSeq !== undefined && snapshot.sessionSeq < afterSeq)
+            )
+              throw invalidTarget();
+            onSnapshot(snapshot);
+          } else throw frame.error ? new KotoTransportError(frame.error) : invalidTarget();
           offAck();
+          const complete = () => {
+            if (replayThrough !== undefined || waitingDraft) return;
+            clearTimeout(timer);
+            active.set(channel, stop);
+            resolve(stop);
+          };
           offEvents = mux.onEvent((event) => {
-            if (event.channel === channel && event.epochId === epochId) onFrame(event);
+            if (event.channel !== channel || event.epochId !== epochId) return;
+            if (replayThrough !== undefined) {
+              if (expected === undefined || event.seq !== expected + 1)
+                return fail(invalidTarget());
+              expected = event.seq;
+              if (event.seq === replayThrough) replayThrough = undefined;
+              onFrame(event);
+              complete();
+            } else onFrame(event);
           });
           offChunks = mux.onEphemeral((chunk) => {
-            if (chunk.channel === channel) onFrame(chunk);
+            if (chunk.channel !== channel) return;
+            if (waitingDraft) {
+              if (
+                replayThrough !== undefined ||
+                chunk.event !== "turn_draft_snapshot" ||
+                chunk.payload.sessionId !== sessionId
+              )
+                return fail(invalidTarget());
+              waitingDraft = false;
+              onFrame(chunk);
+              complete();
+            } else onFrame(chunk);
           });
-          active.set(channel, stop);
-          onSnapshot(snapshot);
-          resolve(stop);
+          complete();
         } catch (error) {
           fail(error);
         }
@@ -155,7 +196,9 @@ function subscriptions(
         reject(error);
       }
       active.set(channel, () => fail(new Error("Session subscription superseded")));
-      void mux.subscribe({ id, channel }).catch(fail);
+      void mux
+        .subscribe({ id, channel, ...(afterSeq === undefined ? {} : { epochId, afterSeq }) })
+        .catch(fail);
     });
   };
 }

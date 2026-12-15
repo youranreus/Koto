@@ -200,7 +200,30 @@ it("runs one first turn through Machine, records a real edit and reopens without
       .poll(() => client.snapshot().events.some((e) => e.event === "session.tool_call"))
       .toBe(true);
     expect(readFileSync(join(project, "result.txt"), "utf8")).toBe("edit only here");
+    const baseline = client.snapshot().session?.sessionSeq;
+    expect(baseline).toBeDefined();
+    client.disconnect();
     finish.resolve();
+    const replay = await connectLoopback(discovery);
+    const cursors: (number | undefined)[] = [];
+    let snapshots = 0;
+    await client.connect({
+      ...replay,
+      subscribe: async (id, frame, snapshot, afterSeq) => {
+        cursors.push(afterSeq);
+        return replay.subscribe(
+          id,
+          frame,
+          (value) => {
+            snapshots++;
+            snapshot(value);
+          },
+          afterSeq,
+        );
+      },
+    });
+    expect(cursors).toEqual([baseline]);
+    expect(snapshots).toBe(0);
     await expect.poll(() => client.snapshot().events.at(-1)?.event).toBe("session.turn.completed");
     expect(client.snapshot().draft).toBeUndefined();
     expect(

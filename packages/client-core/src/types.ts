@@ -15,6 +15,7 @@ export interface LocalConnection {
     sessionId: string,
     onFrame: (frame: EventFrame | EphemeralFrame) => void,
     onSnapshot: (snapshot: SessionSnapshot) => void,
+    afterSeq?: number,
   ): Promise<() => void>;
   onClose(listener: () => void): () => void;
   close(): void;
