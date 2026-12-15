@@ -17,8 +17,8 @@ import {
 } from "./onboarding-types.ts";
 
 interface Services {
-  connect(): Promise<LocalConnection>;
-  enable(): string;
+  connect?(): Promise<LocalConnection>;
+  enable?(): string;
   pick(): Promise<string | undefined>;
 }
 
@@ -180,6 +180,7 @@ export class LocalDesktop {
   private catalog: Catalog = [];
   private busy = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private readonly unsubscribe: () => void;
   private readonly client: LocalClient;
   private readonly services: Services;
   private readonly publish: (view: View) => void;
@@ -188,7 +189,7 @@ export class LocalDesktop {
     this.services = services;
     this.publish = publish;
     let lastSeq: number | undefined;
-    client.subscribe((snapshot) => {
+    this.unsubscribe = client.subscribe((snapshot) => {
       const seq = snapshot.events.at(-1)?.seq;
       if (snapshot.connected && snapshot.detail === "ready" && snapshot.draft && seq === lastSeq) {
         this.timer ??= setTimeout(() => {
@@ -203,7 +204,16 @@ export class LocalDesktop {
       lastSeq = seq;
     });
   }
-  private view(state = this.client.snapshot()): View {
+  close() {
+    this.client.invalidateUploads();
+    this.unsubscribe();
+    clearTimeout(this.timer);
+  }
+  async loadCatalog() {
+    this.catalog = await this.client.requestCatalog();
+    this.publish(this.view());
+  }
+  view(state = this.client.snapshot()): View {
     return {
       revision: ++this.revision,
       machineId: state.machineId,
@@ -213,6 +223,8 @@ export class LocalDesktop {
         (p) => p.projectId === state.project?.projectId && p.rootPath === state.project.rootPath,
       )?.projectId,
       harnesses: tools(this.catalog),
+      sessionId: state.session?.sessionId,
+      turnActive: !!state.session?.activeTurnId,
       session: state.session ? { title: state.session.title, cwd: state.session.cwd } : undefined,
       rows: transcript(state),
       detail: state.detail,
@@ -235,6 +247,7 @@ export class LocalDesktop {
     };
   }
   private async connect() {
+    if (!this.services.connect) throw Error();
     const connection = await this.services.connect();
     try {
       const { catalog, epochId } = harnessCatalogGetResultSchema.parse(
@@ -285,7 +298,7 @@ export class LocalDesktop {
     try {
       switch (intent.kind) {
         case "enable": {
-          const result = this.services.enable();
+          const result = this.services.enable?.();
           if (result === "cancelled") return this.view();
           if (result === "requiresApproval")
             return { ...this.view(), error: "请在系统设置中允许 Koto 在后台运行，再连接本机" };
@@ -322,6 +335,12 @@ export class LocalDesktop {
           await this.client.respondRuntime(answer);
           break;
         }
+        case "prompt":
+          await this.client.promptSession(
+            { sessionId: intent.sessionId, prompt: intent.prompt },
+            intent.pastedTexts,
+          );
+          break;
         case "send":
           await this.send(intent);
           break;
@@ -333,7 +352,7 @@ export class LocalDesktop {
     } catch (cause) {
       if (cause instanceof Error && "code" in cause && cause.code === "protocol_incompatible") {
         this.client.disconnect();
-        return { ...this.view(), error: "Koto 与本机后台服务版本不兼容，请升级后重新连接" };
+        return { ...this.view(), error: "Koto 与设备上的后台服务版本不兼容，请升级后重新连接" };
       }
       const view = this.view();
       if (
@@ -357,14 +376,14 @@ export class LocalDesktop {
         return { ...view, error: "本次执行已结束或无法停止。" };
       if (intent.kind === "draft") return { ...view, error: "草稿未保存，请检查可用空间后重试。" };
       if (intent.kind === "send" && intent.pastedTexts?.length && !view.pending && !view.failed) {
-        return { ...view, error: "未能发送，请检查本机连接和附件后重试。" };
+        return { ...view, error: "未能发送，请检查设备连接和附件后重试。" };
       }
       const error =
         intent.kind === "connect" || intent.kind === "enable"
           ? "无法连接本机，请确认本机后台服务已启动后重试"
           : intent.kind === "send"
             ? "无法发送，请检查项目和智能体后重试"
-            : "操作未完成，请检查本机连接后重试";
+            : "操作未完成，请检查设备连接后重试";
       return view.pending && intent.kind === "send" ? view : { ...view, error };
     } finally {
       this.busy = false;

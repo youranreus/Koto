@@ -1,8 +1,19 @@
+import { mkdtempSync, rmSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
-import { userInfo } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
-import { connectLoopback, FileLocalStorage, LocalClient } from "@koto/client-core";
-import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session } from "electron";
+import { connectHub, connectLoopback, enrollHub } from "@koto/client-core";
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  dialog,
+  ipcMain,
+  Menu,
+  protocol,
+  safeStorage,
+  session,
+} from "electron";
 import {
   localChannel,
   localIntent,
@@ -14,16 +25,19 @@ import {
   updatesChannel,
 } from "./access.ts";
 import { allowsAsset, serveAsset } from "./assets.ts";
-import { readDiscovery } from "./discovery.ts";
-import { LocalDesktop } from "./local.ts";
-import { enableEmbedded, readNativeStatus, runRegistrationProbe } from "./native.ts";
+import { checkService } from "./managed.ts";
+import { readNativeStatus, runRegistrationProbe } from "./native.ts";
+import { DesktopProfile } from "./profile.ts";
 import { checkSandbox } from "./sandbox-check.ts";
+import { DesktopWorkspace } from "./workspace.ts";
 
 const sandboxCheck = process.argv.includes(sandboxFlag);
 let rejectedByMain = false;
 
 // The old Swift app and Electron must never share profile directories.
-app.setPath("userData", join(app.getPath("appData"), "Koto Desktop"));
+const sandboxRoot = sandboxCheck ? mkdtempSync(join(tmpdir(), "koto-sandbox-")) : undefined;
+if (sandboxRoot) process.once("exit", () => rmSync(sandboxRoot, { recursive: true, force: true }));
+app.setPath("userData", sandboxRoot ?? join(app.getPath("appData"), "Koto Desktop"));
 app.enableSandbox();
 protocol.registerSchemesAsPrivileged([
   { scheme: "koto-app", privileges: { standard: true, secure: true } },
@@ -130,27 +144,32 @@ function present() {
 }
 
 function localWorkspace() {
-  const client = new LocalClient({
-    storage: new FileLocalStorage(join(app.getPath("userData"), "local")),
-  });
-  return new LocalDesktop(
-    client,
+  const root = app.getPath("userData");
+  const profile = new DesktopProfile(join(root, "connections"), safeStorage);
+  const workspace = new DesktopWorkspace(
+    root,
+    profile,
     {
-      connect: async () => connectLoopback(await readDiscovery(userInfo().homedir)),
-      enable: () =>
-        enableEmbedded(
-          app.isPackaged,
-          () =>
-            !!main &&
-            dialog.showMessageBoxSync(main, {
-              type: "question",
-              buttons: ["取消", "启用"],
-              defaultId: 0,
-              cancelId: 0,
-              message: "启用本机后台服务？",
-              detail: "服务将在登录时自动启动，退出 Koto 后仍会运行。",
-            }) === 1,
-        ),
+      async connect(mode, action, offer, isCurrent) {
+        const owner = main;
+        if (!owner || owner.isDestroyed()) throw Error();
+        const discovery = await checkService(mode, action, owner, offer, isCurrent);
+        if (!isCurrent()) throw new StatusDenied();
+        return connectLoopback(discovery);
+      },
+      open: (auth, excludeMachineIds) => connectHub(auth, { excludeMachineIds }),
+      enroll: (link) => enrollHub(link, hostname()),
+      clipboard: () => clipboard.readText(),
+      confirm: (origin) =>
+        !!main &&
+        dialog.showMessageBoxSync(main, {
+          type: "question",
+          buttons: ["取消", "配对"],
+          cancelId: 0,
+          defaultId: 0,
+          message: "与此 Hub 配对？",
+          detail: `确认这是你的 Hub 后再继续。\n${origin}`,
+        }) === 1,
       pick: async () => {
         const owner = main;
         if (!owner) return;
@@ -175,6 +194,9 @@ function localWorkspace() {
         content.send(updatesChannel, view);
     },
   );
+  if (!sandboxCheck) workspace.start();
+  app.once("will-quit", () => workspace.close());
+  return workspace;
 }
 
 function start() {
@@ -188,7 +210,7 @@ function start() {
   desktop.protocol.handle("koto-app", (request) =>
     serveAsset(request, (file) => readFile(join(__dirname, "renderer", file))),
   );
-  let workspace: LocalDesktop | undefined;
+  let workspace: DesktopWorkspace | undefined;
   ipcMain.handle(localChannel, async (event, ...args: unknown[]) => {
     const intent = localIntent(main?.webContents, event, args);
     if (sandboxCheck && intent.kind !== "read") throw new StatusDenied("拒绝访问");
@@ -196,7 +218,7 @@ function start() {
       workspace ??= localWorkspace();
       return await workspace.run(intent);
     } catch {
-      throw Error("无法读取本机会话");
+      throw Error("无法读取工作台");
     }
   });
   ipcMain.handle(statusChannel, async (event, ...args: unknown[]) => {

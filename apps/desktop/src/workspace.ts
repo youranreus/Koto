@@ -1,0 +1,415 @@
+import { createHash, randomUUID } from "node:crypto";
+import { join } from "node:path";
+import {
+  DualClient,
+  FileLocalStorage,
+  type HubClient,
+  type HubCredentials,
+  LocalClient,
+  type LocalConnection,
+  parseKotoUri,
+} from "@koto/client-core";
+import { type HubStatus, type Intent, type Mode, StatusDenied, type View } from "./access.ts";
+import { LocalDesktop } from "./local.ts";
+import type { DesktopProfile } from "./profile.ts";
+
+interface Operations {
+  connect(
+    mode: Exclude<Mode, "remote">,
+    action: "connect" | "enable" | "takeover",
+    offer: (value: boolean) => void,
+    isCurrent: () => boolean,
+  ): Promise<LocalConnection>;
+  open(credentials: HubCredentials, excluding: readonly string[]): Promise<HubClient>;
+  enroll(uri: string): Promise<HubCredentials>;
+  pick(): Promise<string | undefined>;
+  confirm(origin: string): boolean;
+  clipboard(): string | Promise<string>;
+}
+
+function emptyClient() {
+  return new LocalClient({
+    storage: {
+      load: () => undefined,
+      save() {
+        throw Error("missing_target");
+      },
+    },
+  });
+}
+
+export class DesktopWorkspace {
+  private readonly root: string;
+  private readonly profile: DesktopProfile;
+  private readonly io: Operations;
+  private readonly publish: (view: View) => void;
+  private revision = 0;
+  private key = randomUUID();
+  private local!: LocalClient;
+  private dual!: DualClient;
+  private active!: LocalDesktop;
+  private machine: string | undefined;
+  private identified = false;
+  private repair = false;
+  private incompatibleHub = false;
+  private takeover = false;
+  private closed = false;
+  private pairing = false;
+  private connecting: Promise<void> | undefined;
+  private linking: Promise<void> | undefined;
+  private localTimer: ReturnType<typeof setTimeout> | undefined;
+  private hubTimer: ReturnType<typeof setTimeout> | undefined;
+  private localDelay = 1000;
+  private hubDelay = 1000;
+  private localWanted = false;
+  private lastTopology = "";
+  private failure: string | undefined;
+
+  constructor(
+    root: string,
+    profile: DesktopProfile,
+    io: Operations,
+    publish: (view: View) => void,
+  ) {
+    this.root = root;
+    this.profile = profile;
+    this.io = io;
+    this.publish = publish;
+    this.reset();
+  }
+  private get mode() {
+    return this.profile.current.mode ?? "embedded";
+  }
+  private get remote() {
+    return this.mode === "remote" || !!this.machine;
+  }
+  private reset() {
+    this.close();
+    this.closed = false;
+    this.identified = false;
+    this.takeover = false;
+    this.failure = undefined;
+    this.connecting = undefined;
+    this.linking = undefined;
+    this.localDelay = this.hubDelay = 1000;
+    this.lastTopology = "";
+    const { pairing, machines, mode, localId, selected } = this.profile.current;
+    this.incompatibleHub = false;
+    this.repair = !!pairing && !this.profile.credentials;
+    this.localWanted = this.mode !== "remote" && !!(mode || pairing);
+    this.local =
+      this.mode === "remote"
+        ? emptyClient()
+        : new LocalClient({ storage: new FileLocalStorage(join(this.root, "local")) });
+    this.dual = new DualClient({
+      mode: this.mode === "remote" ? "remote" : "dual",
+      local: this.local,
+      localId,
+      hubId: pairing?.hubId,
+      knownRemotes: machines,
+      remote: (hubId, id) => {
+        if (!pairing || hubId !== pairing.hubId) throw new StatusDenied();
+        const cache = createHash("sha256")
+          .update(JSON.stringify([pairing.scope, id]))
+          .digest("hex");
+        return new LocalClient({
+          storage: new FileLocalStorage(join(this.root, `remote-${cache}`)),
+        });
+      },
+    });
+    this.bind(
+      machines.some((m) => m.machineId === selected) && selected !== this.dual.snapshot().localId
+        ? selected
+        : undefined,
+    );
+    this.dual.subscribe(() => this.changed());
+  }
+  start() {
+    if (this.localWanted) void this.direct("connect");
+    if (this.mode === "remote") void this.link();
+  }
+  close() {
+    this.closed = true;
+    clearTimeout(this.localTimer);
+    clearTimeout(this.hubTimer);
+    this.localTimer = this.hubTimer = undefined;
+    this.active?.close();
+    this.dual?.disconnect();
+  }
+  private bind(id?: string) {
+    const client = id ? this.dual.select(id) : this.local;
+    this.active?.close();
+    this.key = randomUUID();
+    const key = this.key;
+    this.machine = id;
+    this.active = new LocalDesktop(
+      client,
+      {
+        pick: async () => {
+          if (this.remote || key !== this.key) throw new StatusDenied();
+          const path = await this.io.pick();
+          if (key !== this.key || this.closed) throw new StatusDenied();
+          return path;
+        },
+      },
+      (view) => {
+        if (key === this.key && !this.closed) this.publish(this.wrap(view));
+      },
+    );
+  }
+  private hubStatus(): HubStatus {
+    if (this.repair) return "reconnect";
+    if (!this.profile.credentials) return "unpaired";
+    if (this.mode !== "remote" && !this.identified) return "waiting";
+    return this.dual.snapshot().hubConnected ? "connected" : "offline";
+  }
+  private wrap(view: View): View {
+    const { machines } = this.dual.snapshot();
+    return {
+      ...view,
+      revision: ++this.revision,
+      mode: this.mode,
+      targetKey: this.key,
+      remote: this.remote,
+      hubStatus: this.hubStatus(),
+      machines,
+      machineId: this.machine ?? view.machineId,
+      takeoverAvailable: this.takeover && !this.remote,
+      error: view.error ?? this.failure,
+    };
+  }
+  private view() {
+    return this.wrap(this.active.view());
+  }
+  private changed() {
+    if (this.closed) return;
+    const next = this.dual.snapshot();
+    const stamp = JSON.stringify(next);
+    if (stamp === this.lastTopology) return;
+    this.lastTopology = stamp;
+    if (this.machine === next.localId && this.machine) this.bind();
+    const machines = next.machines
+      .filter((m) => !m.local)
+      .map(({ machineId, name }) => ({ machineId, name }));
+    try {
+      this.profile.save({
+        ...this.profile.current,
+        localId: next.localId ?? this.profile.current.localId,
+        machines,
+        selected: this.machine,
+      });
+    } catch {
+      this.failure = "无法保存设备列表，请检查可用空间。";
+    }
+    this.publish(this.view());
+    this.retry();
+  }
+  private retry() {
+    if (this.closed) return;
+    if (this.localWanted && !this.local.connected && !this.localTimer && !this.connecting) {
+      this.localTimer = setTimeout(() => {
+        this.localTimer = undefined;
+        void this.direct("connect");
+      }, this.localDelay);
+      this.localDelay = Math.min(30000, this.localDelay * 2);
+    }
+    const network = this.hubStatus();
+    if (
+      (network === "offline" ||
+        (network === "connected" && this.machine && !this.dual.select(this.machine).connected)) &&
+      !this.incompatibleHub &&
+      !this.hubTimer &&
+      !this.linking
+    ) {
+      this.hubTimer = setTimeout(() => {
+        this.hubTimer = undefined;
+        void this.link();
+      }, this.hubDelay);
+      this.hubDelay = Math.min(30000, this.hubDelay * 2);
+    }
+  }
+  private direct(action: "connect" | "enable" | "takeover") {
+    if (this.connecting) return this.connecting;
+    const dual = this.dual;
+    const mode = this.mode;
+    if (mode === "remote" || this.closed) throw new StatusDenied();
+    clearTimeout(this.localTimer);
+    this.localTimer = undefined;
+    this.localWanted = true;
+    const isCurrent = () => dual === this.dual && !this.closed && mode === this.mode;
+    const task = async () => {
+      const connection = await this.io.connect(
+        mode,
+        action,
+        (available) => {
+          if (isCurrent()) this.takeover = available;
+        },
+        isCurrent,
+      );
+      if (dual !== this.dual || this.closed) {
+        connection.close();
+        return;
+      }
+      await dual.connectLocal(connection);
+      if (dual !== this.dual || this.closed) return;
+      this.identified = true;
+      if (!this.remote) this.failure = undefined;
+      this.localDelay = 1000;
+      if (this.profile.credentials) void this.link();
+      if (!this.remote) await this.active.loadCatalog();
+    };
+    this.connecting = task()
+      .catch((error) => {
+        if (dual !== this.dual || this.closed) return;
+        const incompatible = error?.code === "protocol_incompatible";
+        if (incompatible) this.localWanted = false;
+        if (!this.remote)
+          this.failure = incompatible
+            ? "Koto 与本机后台服务版本不兼容，请升级后重新连接"
+            : error?.name === "ManagedError"
+              ? error.message
+              : "无法连接本机，请确认本机后台服务已启动后重试";
+      })
+      .finally(() => {
+        if (dual !== this.dual || this.closed) return;
+        this.connecting = undefined;
+        this.publish(this.view());
+        this.retry();
+      });
+    return this.connecting;
+  }
+  private link() {
+    if (this.linking) return this.linking;
+    const auth = this.profile.credentials;
+    const dual = this.dual;
+    if (!auth || this.repair || this.closed || (this.mode !== "remote" && !this.identified)) return;
+    clearTimeout(this.hubTimer);
+    this.hubTimer = undefined;
+    this.incompatibleHub = false;
+    const task = async () => {
+      if (!dual.snapshot().hubConnected)
+        await dual.connectHub(auth.hubId, (exclude) => this.io.open(auth, exclude));
+      if (dual !== this.dual || this.closed) return;
+      if (this.mode === "remote" && !this.machine) {
+        const first = dual.snapshot().machines[0];
+        if (first) this.select(first.machineId);
+      }
+      if (this.machine) await this.openRemote(this.machine);
+      this.hubDelay = 1000;
+    };
+    this.linking = task()
+      .catch((error) => {
+        if (dual !== this.dual || this.closed) return;
+        if (
+          !dual.snapshot().hubConnected &&
+          (error?.code === "unauthorized" || error?.code === "forbidden")
+        )
+          this.repair = true;
+        if (error?.code === "protocol_incompatible") {
+          this.failure = "Hub 与 Koto 版本不兼容，请升级后重新连接";
+          this.incompatibleHub = true;
+        }
+      })
+      .finally(() => {
+        if (dual !== this.dual || this.closed) return;
+        this.linking = undefined;
+        this.publish(this.view());
+        this.retry();
+      });
+    return this.linking;
+  }
+  private async openRemote(id: string) {
+    const key = this.key;
+    await this.dual.open(id);
+    if (this.key === key && !this.closed) await this.active.loadCatalog();
+  }
+  private select(id: string) {
+    const device = this.dual.snapshot().machines.find((m) => m.machineId === id);
+    if (!device) throw new StatusDenied();
+    this.bind(device.local ? undefined : id);
+    this.profile.save({ ...this.profile.current, selected: this.machine });
+    this.publish(this.view());
+  }
+  private async pair() {
+    if (this.pairing) throw new StatusDenied();
+    this.pairing = true;
+    const key = this.key;
+    try {
+      const link = (await this.io.clipboard()).trim();
+      if (this.closed || this.key !== key) return this.view();
+      const parsed = parseKotoUri(link);
+      if (parsed.kind !== "enroll" || parsed.role !== "client") throw Error();
+      const url = new URL(parsed.hub);
+      if (
+        url.protocol !== "https:" ||
+        url.username ||
+        url.password ||
+        url.pathname !== "/" ||
+        url.search ||
+        url.hash
+      )
+        throw Error();
+      if (!this.profile.available())
+        return { ...this.view(), error: "无法使用系统钥匙串，请解锁后重试" };
+      if (!this.io.confirm(url.origin)) return this.view();
+      const auth = await this.io.enroll(link);
+      if (this.key !== key || this.closed) return this.view();
+      this.profile.pair(auth);
+      this.reset();
+      this.start();
+      await this.linking;
+      return this.view();
+    } catch {
+      return { ...this.view(), error: "配对失败，请复制有效的客户端配对链接后重试" };
+    } finally {
+      this.pairing = false;
+    }
+  }
+  async run(intent: Intent): Promise<View> {
+    if (this.closed) throw new StatusDenied();
+    if (intent.kind === "read") return this.view();
+    const { targetKey, ...action } = intent;
+    if (targetKey !== this.key) throw new StatusDenied();
+    this.failure = undefined;
+    switch (action.kind) {
+      case "mode":
+        this.profile.save({ ...this.profile.current, mode: action.mode, selected: undefined });
+        this.reset();
+        this.start();
+        return this.view();
+      case "pair":
+        return this.pair();
+      case "reconnectHub":
+        await this.link();
+        return this.view();
+      case "switch": {
+        this.select(action.machineId);
+        if (this.machine) await this.openRemote(this.machine).catch(() => this.retry());
+        else if (this.local.snapshot().connected) await this.active.loadCatalog().catch(() => {});
+        return this.view();
+      }
+      case "connect":
+      case "takeover":
+      case "enable":
+        if (
+          action.kind !== "connect" &&
+          (this.mode !== "embedded" ||
+            this.remote ||
+            (action.kind === "takeover" && !this.takeover))
+        )
+          throw new StatusDenied();
+        if (this.remote) {
+          await this.link();
+        } else await this.direct(action.kind);
+        return this.view();
+      case "pick":
+        if (this.remote) throw new StatusDenied();
+        break;
+    }
+    if (this.remote && !this.machine) throw new StatusDenied();
+    const result = await this.active.run(action);
+    return targetKey === this.key
+      ? this.wrap({ ...this.active.view(), error: result.error })
+      : this.view();
+  }
+}

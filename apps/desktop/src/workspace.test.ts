@@ -1,0 +1,254 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { HubClient, HubCredentials, LocalConnection } from "@koto/client-core";
+import { expect, test, vi } from "vitest";
+import { DesktopProfile } from "./profile.ts";
+import { DesktopWorkspace } from "./workspace.ts";
+
+const auth: HubCredentials = {
+  deviceId: "client",
+  role: "client",
+  credential: "secret-hub-token",
+  hubId: "h",
+  epochId: "e",
+  hubUrl: "https://hub.example",
+  wsUrl: "wss://hub.example/ws",
+  enrolledAt: "2026-12-15T00:00:00.000Z",
+};
+function profile(after: (fn: () => void) => void) {
+  const dir = mkdtempSync(join(tmpdir(), "koto-desktop-mode-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  const cipher = {
+    isEncryptionAvailable: () => true,
+    encryptString: (s: string) => Buffer.from(s),
+    decryptString: (b: Buffer) => b.toString(),
+  };
+  return { dir, open: () => new DesktopProfile(dir, cipher) };
+}
+function services() {
+  return {
+    connect: vi.fn(async (): Promise<LocalConnection> => {
+      throw Error("no service");
+    }),
+    open: vi.fn(async (_auth: HubCredentials, _exclude: readonly string[]): Promise<HubClient> => {
+      throw Error("offline");
+    }),
+    enroll: vi.fn(async () => auth),
+    pick: vi.fn(async () => undefined),
+    confirm: vi.fn(() => true),
+    clipboard: vi.fn(
+      () => "koto://enroll?hub=https%3A%2F%2Fhub.example&code=OTC-987654&role=client",
+    ),
+  };
+}
+test("remote-only mode cannot activate the local service or let stale targets issue writes", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const io = services();
+  const app = new DesktopWorkspace(dir, open(), io, vi.fn());
+  onTestFinished(() => app.close());
+  const first = await app.run({ kind: "read" });
+  expect(io.connect).not.toHaveBeenCalled();
+  const mode = await app.run({ kind: "mode", mode: "remote", targetKey: first.targetKey ?? "" });
+  expect(mode.mode).toBe("remote");
+  expect(mode.targetKey).not.toBe(first.targetKey);
+  await expect(app.run({ kind: "enable", targetKey: first.targetKey ?? "" })).rejects.toThrow();
+  for (const kind of ["enable", "takeover", "pick"] as const) {
+    await expect(app.run({ kind, targetKey: mode.targetKey ?? "" })).rejects.toThrow();
+  }
+  const paired = await app.run({ kind: "pair", targetKey: mode.targetKey ?? "" });
+  expect(io.confirm).toHaveBeenCalledWith("https://hub.example");
+  expect(io.enroll).toHaveBeenCalledOnce();
+  expect(io.open).toHaveBeenCalledWith(auth, []);
+  expect(paired.hubStatus).toBe("offline");
+  expect(JSON.stringify(paired)).not.toContain("secret-hub-token");
+  expect(io.connect).not.toHaveBeenCalled();
+  expect(open().current.mode).toBe("remote");
+});
+
+function machine(machineId: string): LocalConnection {
+  const listeners = new Set<() => void>();
+  let connected = true;
+  const date = auth.enrolledAt;
+  return {
+    machineId,
+    epochId: "e",
+    get connected() {
+      return connected;
+    },
+    close() {
+      if (!connected) return;
+      connected = false;
+      for (const fn of listeners) fn();
+    },
+    onClose(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    request: async (method) => {
+      const common = { epochId: "e", machineSeq: 1 };
+      if (method === "project.list")
+        return {
+          ...common,
+          projects: [
+            {
+              machineId,
+              projectId: "p",
+              name: machineId,
+              rootPath: "/repo",
+              createdAt: date,
+              updatedAt: date,
+            },
+          ],
+        };
+      if (method === "harness.catalog.get")
+        return { ...common, catalog: { updatedAt: date, harnesses: [] } };
+      throw Error("unexpected_request");
+    },
+    subscribe: async () => {
+      throw Error("unexpected_subscription");
+    },
+  };
+}
+
+function hub(): HubClient {
+  const listeners = new Set<() => void>();
+  return {
+    directory: () =>
+      ({
+        hub: { hubId: "h" },
+        machines: ["mac", "other"].map((machineId) => ({
+          machineId,
+          name: machineId,
+          status: "online",
+          epochId: "e",
+        })),
+      }) as ReturnType<HubClient["directory"]>,
+    onDirectory: () => () => {},
+    onClose(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    openMachine: async (id) => machine(id),
+    close() {
+      for (const fn of listeners) fn();
+    },
+  };
+}
+
+test("authenticate local before excluding it, retry independently and keep an offline remote draft across restarts", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "cli", localId: "mac" });
+  p.pair(auth);
+  const io = services();
+  const service = hub();
+  const local = machine("mac");
+  io.open.mockResolvedValueOnce(service).mockImplementation(async () => hub());
+  const app = new DesktopWorkspace(dir, p, io, vi.fn());
+  onTestFinished(() => app.close());
+  app.start();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(io.open).not.toHaveBeenCalled();
+  const initial = await app.run({ kind: "read" });
+  expect(initial.hubStatus).toBe("waiting");
+  io.connect.mockResolvedValueOnce(local).mockImplementation(async () => machine("mac"));
+  const ready = await app.run({ kind: "connect", targetKey: initial.targetKey ?? "" });
+  expect(io.open).toHaveBeenCalledWith(auth, ["mac"]);
+  expect(ready.machines?.map((m) => m.machineId)).toEqual(["mac", "other"]);
+  await vi.advanceTimersByTimeAsync(1100);
+  expect(io.connect).toHaveBeenCalledTimes(2);
+  expect(ready.error).toBeUndefined();
+  service.close();
+  expect((await app.run({ kind: "read" })).connected).toBe(true);
+  await vi.advanceTimersByTimeAsync(1100);
+  expect(io.open).toHaveBeenCalledTimes(2);
+  const remote = await app.run({
+    kind: "switch",
+    machineId: "other",
+    targetKey: initial.targetKey ?? "",
+  });
+  expect(remote.connected).toBe(true);
+  expect(remote.projects[0]?.name).toBe("other");
+  await expect(
+    app.run({ kind: "select", projectId: "p", targetKey: initial.targetKey ?? "" }),
+  ).rejects.toThrow();
+  await app.run({ kind: "select", projectId: "p", targetKey: remote.targetKey ?? "" });
+  await app.run({
+    kind: "draft",
+    projectId: "p",
+    prompt: "remote only",
+    targetKey: remote.targetKey ?? "",
+  });
+  local.close();
+  expect((await app.run({ kind: "read" })).connected).toBe(true);
+  await vi.advanceTimersByTimeAsync(1100);
+  expect(io.connect).toHaveBeenCalledTimes(3);
+  expect(io.open).toHaveBeenCalledTimes(2);
+  app.close();
+  const offline = new DesktopWorkspace(dir, open(), services(), vi.fn());
+  onTestFinished(() => offline.close());
+  offline.start();
+  const cached = await offline.run({ kind: "read" });
+  expect(cached.machineId).toBe("other");
+  expect(cached.connected).toBe(false);
+  expect(cached.composer?.prompt).toBe("remote only");
+  const edited = await offline.run({
+    kind: "draft",
+    projectId: "p",
+    prompt: "offline",
+    targetKey: cached.targetKey ?? "",
+  });
+  expect(edited.composer?.prompt).toBe("offline");
+  const back = await offline.run({
+    kind: "switch",
+    machineId: "mac",
+    targetKey: edited.targetKey ?? "",
+  });
+  expect(back.composer).toBeUndefined();
+  expect(back.revision).toBeGreaterThan(edited.revision);
+});
+test("pairing needs confirmation, preserves cached machines if keychain decryption fails", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.pair(auth);
+  p.save({
+    ...p.current,
+    mode: "remote",
+    machines: [{ name: "Other", machineId: "other" }],
+    selected: "other",
+  });
+  const io = services();
+  const locked = new DesktopProfile(dir, {
+    isEncryptionAvailable: () => true,
+    encryptString: () => {
+      throw Error();
+    },
+    decryptString: () => {
+      throw Error();
+    },
+  });
+  const app = new DesktopWorkspace(dir, locked, io, vi.fn());
+  onTestFinished(() => app.close());
+  app.start();
+  const initial = await app.run({ kind: "read" });
+  expect(initial.hubStatus).toBe("reconnect");
+  expect(initial.machineId).toBe("other");
+  io.confirm.mockReturnValue(false);
+  const result = await app.run({ kind: "pair", targetKey: initial.targetKey ?? "" });
+  expect(result.hubStatus).toBe("reconnect");
+  expect(io.enroll).not.toHaveBeenCalled();
+  expect(io.open).not.toHaveBeenCalled();
+  expect(io.connect).not.toHaveBeenCalled();
+  expect(open().credentials).toEqual(auth);
+});
