@@ -355,3 +355,38 @@ test("an unchanged background service stays running, a changed one honours timeo
   expect(drain.mock.calls.at(-1)?.[0]).toMatchObject({ action: "commit", confirmInterrupt: true });
   expect(readFileSync(db, "utf8")).toBe("secret");
 });
+
+test("a changed release waits across retries for the old PID after discovery disappears", async () => {
+  const { prepareForUpdate } = await import("./service-settings.ts");
+  const { host, descriptor, db } = running();
+  host.exited.mockReturnValue(false);
+  vi.useFakeTimers();
+  try {
+    const pending = prepareForUpdate(host, true, true);
+    await vi.waitFor(() => expect(host.exited).toHaveBeenCalledWith(420));
+    expect(existsSync(descriptor)).toBe(false);
+    await vi.advanceTimersByTimeAsync(12000);
+    expect((await pending).ok).toBe(false);
+    expect(host.unregister).not.toHaveBeenCalled();
+    host.status.mockReturnValue("notRegistered");
+    expect((await prepareForUpdate(host, true, true)).ok).toBe(false);
+    host.exited.mockReturnValue(true);
+    expect((await prepareForUpdate(host, true, true)).ok).toBe(true);
+    expect(readFileSync(db, "utf8")).toBe("secret");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("only a changed service requires a free login domain and safe drain support", async () => {
+  const { prepareForUpdate } = await import("./service-settings.ts");
+  const { host } = fixture();
+  host.free.mockReturnValue(false);
+  expect((await prepareForUpdate(host, false, false)).ok).toBe(true);
+  expect(host.status).not.toHaveBeenCalled();
+  expect((await prepareForUpdate(host, true, false)).ok).toBe(false);
+  const legacy = running();
+  delete legacy.connection.requestDrain;
+  expect((await prepareForUpdate(legacy.host, true, true)).ok).toBe(false);
+  expect(legacy.host.unregister).not.toHaveBeenCalled();
+});

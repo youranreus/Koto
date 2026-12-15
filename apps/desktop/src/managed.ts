@@ -109,7 +109,7 @@ function checkRegistration(status: NativeStatus["service"]) {
 
 // The daemon can remove discovery and release the lock before its process
 // exits. Persist the PID before commit, including when its reply may be lost.
-function pendingExit(data: string, committingPid?: number) {
+export function pendingExit(data: string, committingPid?: number, hasExited = exited) {
   const name = "desktop-pending-exit.json";
   const kind = "koto-cli-exit-v1";
   try {
@@ -131,7 +131,7 @@ function pendingExit(data: string, committingPid?: number) {
     });
     const previous = record.load();
     if (previous && previous.pid !== committingPid) {
-      if (!exited(previous.pid)) throw new ManagedError(notExited);
+      if (!hasExited(previous.pid)) throw new ManagedError(notExited);
       unlinkSync(join(data, name));
     }
     if (committingPid !== undefined) record.save({ kind, pid: committingPid });
@@ -142,8 +142,8 @@ function pendingExit(data: string, committingPid?: number) {
 
 // An absent descriptor alone cannot prove shutdown. Verify both launch agents
 // and the read-only single-instance database before asking macOS to register.
-export function checkStopped(home: string, oldPid?: number) {
-  if (oldPid !== undefined && !exited(oldPid)) throw new ManagedError(notExited);
+export function checkStopped(home: string, oldPid?: number, hasExited = exited) {
+  if (oldPid !== undefined && !hasExited(oldPid)) throw new ManagedError(notExited);
   const exists = (file: string) => lstatSync(file, { throwIfNoEntry: false });
   if (exists(join(home, "Library/LaunchAgents/dev.koto.machine.service.plist")))
     throw new ManagedError("请先关闭外部 CLI 的登录启动，再启用应用托管。");
@@ -159,7 +159,7 @@ export function checkStopped(home: string, oldPid?: number) {
     )
       throw new ManagedError(notExited);
   }
-  pendingExit(data);
+  pendingExit(data, undefined, hasExited);
   if (exists(join(data, "daemon.json"))) throw new ManagedError(notExited);
   const file = join(data, "daemon-owner.sqlite");
   const lock = exists(file);

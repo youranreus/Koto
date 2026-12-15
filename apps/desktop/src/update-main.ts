@@ -140,14 +140,13 @@ export async function manualUpdate(
         return confirmed;
       },
       async prepare(changes) {
-        const enabled = changes && host.status() === "enabled";
         const result = await prepareForUpdate(host, changes, embedded, signal);
-        restore = enabled && result.ok;
+        restore = result.ok && result.login === false;
         return result;
       },
       swap() {
         if (changed && !swapped) {
-          if (host.status() !== "notRegistered") throw Error();
+          if (host.status() !== "notRegistered" || !host.free()) throw Error();
           checkStopped(host.home);
         }
         const previous = swapped ? staged : installed;

@@ -26,7 +26,7 @@ import {
 import { type DaemonDiscoveryInfo, machineDrainBusy } from "@koto/protocol";
 import type { BrowserWindow } from "electron";
 import signature from "../native/signature.json" with { type: "json" };
-import { checkStopped, discover } from "./managed.ts";
+import { checkStopped, discover, pendingExit } from "./managed.ts";
 import { freeLoginDomain, type NativeStatus, serviceStatus, unregisterEmbedded } from "./native.ts";
 
 type Registration = NativeStatus["service"];
@@ -206,8 +206,8 @@ export async function prepareForUpdate(
   const status = host.status();
   if (status === "notRegistered") {
     try {
-      checkStopped(host.home);
-      return ready;
+      checkStopped(host.home, undefined, host.exited);
+      return host.free() ? ready : failed;
     } catch {
       return failed;
     }
@@ -269,6 +269,8 @@ async function stop(
         connection.requestDrain = async (params) => {
           if ((params.action === "begin" || params.action === "commit") && !(await same()))
             throw Error();
+          if (params.action === "commit")
+            pendingExit(join(host.home, ".koto/userdata"), target.pid, host.exited);
           return send(params);
         };
         const result = await requestLocalStop(connection, {
@@ -287,14 +289,14 @@ async function stop(
       if (!current() || !host.exited(target.pid)) return failed;
     }
     if (!current()) return cancelled;
-    checkStopped(host.home);
+    checkStopped(host.home, undefined, host.exited);
     if (!target && (action === "update" || !host.confirm(action) || !current())) return cancelled;
     if ((await host.installation()) !== "verified" || !current() || host.status() !== status)
       return failed;
-    checkStopped(host.home);
+    checkStopped(host.home, undefined, host.exited);
     if (status === "enabled" && (!host.owned() || !host.unregister())) return failed;
     if (host.status() !== "notRegistered" || !host.free() || !current()) return failed;
-    checkStopped(host.home);
+    checkStopped(host.home, undefined, host.exited);
     if (action === "reset") return resetData(host, current);
     return {
       ok: true,
@@ -457,13 +459,23 @@ export async function serviceAction(
   const controller = new AbortController();
   active = controller;
   try {
-    return await manageSettings(action, {...serviceHost(parent, current), prepareReset}, controller.signal);
+    return await manageSettings(
+      action,
+      serviceHost(parent, current, prepareReset),
+      controller.signal,
+    );
   } finally {
     active = undefined;
   }
 }
 
-export function serviceHost(parent: BrowserWindow, current: () => boolean): Host {
+export function serviceHost(
+  parent: BrowserWindow,
+  current: () => boolean,
+  prepareReset: () => void = () => {
+    throw Error();
+  },
+): Host {
   const { app, dialog }: typeof import("electron") = createRequire(process.execPath)("electron");
   const prompt = (message: string, detail: string, buttons: string[]) =>
     dialog.showMessageBoxSync(parent, {
@@ -506,7 +518,7 @@ export function serviceHost(parent: BrowserWindow, current: () => boolean): Host
         );
       });
     },
-    prepareReset() { throw Error(); },
+    prepareReset,
     owned,
     free: freeLoginDomain,
     unregister: unregisterEmbedded,
