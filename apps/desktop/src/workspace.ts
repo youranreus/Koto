@@ -157,6 +157,7 @@ export class DesktopWorkspace {
     this.closed = true;
     this.displayedFile = undefined;
     this.readController?.abort();
+    this.previews.clear();
     this.searchController?.abort();
     this.assistant?.close();
     this.assistant = undefined;
@@ -482,20 +483,17 @@ export class DesktopWorkspace {
       this.readController?.abort();
       const job = new AbortController();
       this.readController = job;
-      const doc = await client.read(input.path, {
-        signal: job.signal,
-        ...(input.revision ? { revision: input.revision } : {}),
-      });
+      const doc = await this.previews.read(
+        client,
+        input.path,
+        {
+          signal: job.signal,
+          ...(input.revision ? { revision: input.revision } : {}),
+        },
+        () => current() && !job.signal.aborted,
+      );
       if (!current() || job.signal.aborted) throw new StatusDenied();
-      const result: FileResult = {
-        kind: "read",
-        document:
-          doc.kind !== "text"
-            ? this.previews.publish(doc, current)
-            : doc.byteLength > 256 * 1024
-              ? this.previews.publishText(doc, current)
-              : doc,
-      };
+      const result: FileResult = { kind: "read", document: doc };
       if (!this.remote)
         this.displayedFile = { scope: input.scope, path: doc.path, revision: doc.revision };
       return result;

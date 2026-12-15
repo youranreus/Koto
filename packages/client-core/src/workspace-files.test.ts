@@ -104,3 +104,26 @@ test("external opens recheck permission and the displayed revision with one boun
     }).verify("src/file.ts", "a"),
   ).rejects.toThrow("denied");
 });
+
+test("streams only checked chunks and validates split UTF-8 without allocating the declared size", async () => {
+  const data = Buffer.from(`${"a".repeat(PROJECT_FILE_CHUNK_BYTES - 1)}界`);
+  const sizes: number[] = [];
+  const doc = await files(data).readInto("file.md", {}, async (bytes) => {
+    sizes.push(bytes.length);
+  });
+  expect(sizes).toEqual([PROJECT_FILE_CHUNK_BYTES, 2]);
+  expect(doc).toEqual({ kind: "text", path: "file.md", revision: "a", byteLength: data.length });
+  await expect(files(data.subarray(0, -1)).readInto("file.md", {}, async () => {})).rejects.toThrow(
+    "unsupported_file",
+  );
+  const abort = new AbortController();
+  await expect(
+    files(data, () => ({ size: Number.MAX_SAFE_INTEGER })).readInto(
+      "file.md",
+      { signal: abort.signal },
+      async () => {
+        abort.abort();
+      },
+    ),
+  ).rejects.toThrow();
+});

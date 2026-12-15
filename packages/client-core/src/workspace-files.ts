@@ -1,4 +1,3 @@
-import { isUtf8 } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import { extname } from "node:path";
 import {
@@ -44,27 +43,15 @@ const previews = new Map<string, [string, RegExp | ((header: string) => boolean)
   [".pdf", ["application/pdf", /^%PDF-\d\.\d/]],
 ]);
 
-function document(path: string, revision: string, bytes: Buffer): WorkspaceDocument {
-  const preview = previews.get(extname(path).toLowerCase());
-  if (preview) {
-    const [mime, signature] = preview;
-    const header = bytes.toString("latin1", 0, 12);
-    if (!(typeof signature === "function" ? signature(header) : signature.test(header)))
-      throw Error("invalid_preview");
-    return {
-      path,
-      revision,
-      byteLength: bytes.length,
-      kind: mime === "application/pdf" ? "pdf" : "image",
-      mime,
-      base64: bytes.toString("base64"),
-    };
-  }
-  if (!isUtf8(bytes) || bytes.includes(0)) throw Error("unsupported_file");
-  return { path, revision, byteLength: bytes.length, kind: "text", text: bytes.toString("utf8") };
-}
+type ReadOptions = { revision?: string; signal?: AbortSignal };
+type DocumentInfo = { path: string; revision: string; byteLength: number } & (
+  | { kind: "text" }
+  | { kind: "image" | "pdf"; mime: string }
+);
+type ChunkSink = (bytes: Buffer<ArrayBuffer>, total: number) => Promise<void>;
 
 export interface WorkspaceFiles {
+  readInto(path: string, options: ReadOptions, write: ChunkSink): Promise<DocumentInfo>;
   verify(path: string, revision: string): Promise<void>;
   list(path?: string): Promise<ProjectDirectoryListResult>;
   search(query: string, mode: "name" | "text", signal?: AbortSignal): Promise<ProjectSearchResult>;
@@ -109,6 +96,56 @@ export function workspaceFiles(
     )
       throw Error("wrong_file_version");
     return result;
+  }
+  async function readInto(
+    path: string,
+    options: ReadOptions,
+    write: ChunkSink,
+  ): Promise<DocumentInfo> {
+    if (!validPath(path)) throw Error("invalid_path");
+    const preview = previews.get(extname(path).toLowerCase());
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let revision = options.revision;
+    let offset = 0;
+    let size: number | undefined;
+    do {
+      options.signal?.throwIfAborted();
+      const result = await chunk(path, offset, revision);
+      options.signal?.throwIfAborted();
+      size ??= result.size;
+      revision ??= result.revision;
+      if (result.size !== size) throw Error("wrong_file_version");
+      const bytes = Buffer.from(result.data, "base64");
+      if (
+        bytes.length !== Math.min(PROJECT_FILE_CHUNK_BYTES, size - offset) ||
+        bytes.toString("base64") !== result.data
+      )
+        throw Error("invalid_range");
+      if (preview) {
+        const signature = preview[1];
+        const header = bytes.toString("latin1", 0, 12);
+        if (
+          !offset &&
+          !(typeof signature === "function" ? signature(header) : signature.test(header))
+        )
+          throw Error("invalid_preview");
+      } else {
+        if (bytes.includes(0)) throw Error("unsupported_file");
+        try {
+          decoder.decode(bytes, { stream: offset + bytes.length < size });
+        } catch {
+          throw Error("unsupported_file");
+        }
+      }
+      await write(bytes, size);
+      options.signal?.throwIfAborted();
+      assertCurrent();
+      offset += bytes.length;
+    } while (offset < size);
+    const info = { path, revision, byteLength: size };
+    return preview
+      ? { ...info, kind: preview[0] === "application/pdf" ? "pdf" : "image", mime: preview[0] }
+      : { ...info, kind: "text" };
   }
   return {
     async verify(path, revision) {
@@ -160,29 +197,17 @@ export function workspaceFiles(
         signal?.removeEventListener("abort", cancel);
       }
     },
+    readInto,
     async read(path, options = {}) {
-      if (!validPath(path)) throw Error("invalid_path");
       const blocks: Buffer[] = [];
-      let revision = options.revision;
-      let offset = 0;
-      let size: number | undefined;
-      do {
-        options.signal?.throwIfAborted();
-        const result = await chunk(path, offset, revision);
-        options.signal?.throwIfAborted();
-        size ??= result.size;
-        revision ??= result.revision;
-        if (result.size !== size) throw Error("wrong_file_version");
-        const bytes = Buffer.from(result.data, "base64");
-        if (
-          bytes.length !== Math.min(PROJECT_FILE_CHUNK_BYTES, size - offset) ||
-          bytes.toString("base64") !== result.data
-        )
-          throw Error("invalid_range");
+      const info = await readInto(path, options, async (bytes) => {
         blocks.push(bytes);
-        offset += bytes.length;
-      } while (offset < size);
-      return document(path, revision, Buffer.concat(blocks, size));
+      });
+      const data =
+        blocks.length === 1 && blocks[0] ? blocks[0] : Buffer.concat(blocks, info.byteLength);
+      return info.kind === "text"
+        ? { ...info, text: data.toString("utf8") }
+        : { ...info, base64: data.toString("base64") };
     },
   };
 }
