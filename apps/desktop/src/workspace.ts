@@ -7,13 +7,13 @@ import {
   type HubCredentials,
   LocalClient,
   type LocalConnection,
-  parseKotoUri,
 } from "@koto/client-core";
 import { type HubStatus, type Intent, type Mode, StatusDenied, type View } from "./access.ts";
 import type { AttachmentServices } from "./attachment-input.ts";
 import { LayoutStore } from "./layout-store.ts";
 import { LocalDesktop } from "./local.ts";
 import type { DesktopProfile } from "./profile.ts";
+import { parseDesktopLink } from "./system-routing.ts";
 
 interface Operations extends AttachmentServices {
   connect(
@@ -371,21 +371,11 @@ export class DesktopWorkspace {
     try {
       const link = (deepLink ?? (await this.io.clipboard())).trim();
       if (this.closed || this.key !== key) return this.view();
-      const parsed = parseKotoUri(link);
-      if (parsed.kind !== "enroll" || parsed.role !== "client") throw Error();
-      const url = new URL(parsed.hub);
-      if (
-        url.protocol !== "https:" ||
-        url.username ||
-        url.password ||
-        url.pathname !== "/" ||
-        url.search ||
-        url.hash
-      )
-        throw Error();
+      const parsed = parseDesktopLink(link);
+      if (parsed.kind !== "enroll") throw Error();
       if (!this.profile.available())
         return { ...this.view(), error: "无法使用系统钥匙串，请解锁后重试" };
-      if (!this.io.confirm(url.origin)) return this.view();
+      if (!this.io.confirm(parsed.origin)) return this.view();
       const auth = await this.io.enroll(link);
       if (this.key !== key || this.closed) return this.view();
       this.profile.pair(auth);

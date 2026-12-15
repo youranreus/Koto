@@ -148,17 +148,16 @@ export class ExternalTools {
         return this.browsers();
       }
       if (intent.kind === "web") {
-        const target = this.io.target();
-        if (!target || intent.targetKey !== target.targetKey) throw Error();
-        const url = externalUrl(
-          intent.url,
-          target.remote !== false || !target.connected || !target.machineId,
-        );
-        return await this.open(
-          url,
-          this.browsers().browserId,
-          () => this.io.target()?.targetKey === intent.targetKey,
-        );
+        const resolve = () => {
+          const target = this.io.target();
+          if (!target || intent.targetKey !== target.targetKey) throw Error();
+          return externalUrl(
+            intent.url,
+            target.remote !== false || !target.connected || !target.machineId,
+          );
+        };
+        const url = resolve();
+        return await this.open(url, this.browsers().browserId, () => resolve() === url);
       }
       throw Error();
     } catch {

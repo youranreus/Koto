@@ -86,6 +86,20 @@ test("browser preferences survive restart and fall back when uninstalled or deni
     (await next.run({ kind: "browser", browserId: "com.apple.Terminal" })).message,
   ).toBeTruthy();
 });
+test("a failed browser launch cannot reopen loopback after a disconnect", async ({
+  onTestFinished,
+}) => {
+  const { tools, view, io } = fixture(onTestFinished);
+  view.remote = false;
+  await tools.run({ kind: "browser", browserId: "com.browser.test" });
+  io.open.mockImplementationOnce(async () => {
+    view.connected = false;
+    throw Error();
+  });
+  const url = "http://localhost:3000/";
+  await tools.run({ kind: "web", targetKey: "k", url });
+  expect(io.open.mock.calls).toEqual([[url, "com.browser.test"]]);
+});
 test("editors open only verified local session files, with a safe fallback", async ({
   onTestFinished,
 }) => {

@@ -1,6 +1,25 @@
 import { parseKotoUri } from "@koto/client-core";
 import type { DesktopCommand, MenuState, SystemEvent } from "./system-types.ts";
 
+export function parseDesktopLink(link: string) {
+  if (link.length > 8192) throw Error();
+  const route = parseKotoUri(link);
+  if (route.kind !== "enroll") return route;
+  const hub = new URL(route.hub);
+  if (
+    route.role !== "client" ||
+    hub.protocol !== "https:" ||
+    hub.username ||
+    hub.password ||
+    hub.pathname !== "/" ||
+    hub.search ||
+    hub.hash ||
+    !route.code.trim()
+  )
+    throw Error();
+  return { kind: "enroll", origin: hub.origin } as const;
+}
+
 export class SystemRouter {
   private readonly focus: () => void;
   private readonly emit: (event: SystemEvent) => void;
@@ -58,21 +77,8 @@ export class SystemRouter {
   private dispatch(link: string) {
     const invalid = () => this.emit({ kind: "message", message: "无法打开此链接，请检查地址。" });
     try {
-      if (link.length > 8192) return invalid();
-      const route = parseKotoUri(link);
+      const route = parseDesktopLink(link);
       if (route.kind !== "enroll") return this.emit(route);
-      const hub = new URL(route.hub);
-      if (
-        route.role !== "client" ||
-        hub.protocol !== "https:" ||
-        hub.username ||
-        hub.password ||
-        hub.pathname !== "/" ||
-        hub.search ||
-        hub.hash ||
-        !route.code.trim()
-      )
-        return invalid();
       void this.pair(link).catch(() =>
         this.emit({ kind: "message", message: "配对失败，请稍后重试。" }),
       );

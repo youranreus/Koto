@@ -492,6 +492,21 @@ test("a remote upload completing after switching to the same project locally can
   expect(returned.pending).toBe(false);
 });
 
+test("a blank pairing code never reaches confirmation from either entry point", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const io = services();
+  const app = new DesktopWorkspace(dir, open(), io, vi.fn());
+  onTestFinished(() => app.close());
+  const link = "koto://enroll?hub=https%3A%2F%2Fhub.example&code=%20&role=client";
+  io.clipboard.mockReturnValueOnce(link);
+  expect((await app.pair()).error).toBeTruthy();
+  expect((await app.pair(link)).error).toBeTruthy();
+  expect(io.confirm).not.toHaveBeenCalled();
+  expect(io.enroll).not.toHaveBeenCalled();
+});
+
 test("a deep link requires explicit native confirmation and never reads the clipboard", async ({
   onTestFinished,
 }) => {
