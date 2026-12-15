@@ -29,6 +29,7 @@ export interface WorkspaceDiff {
     summary: Summary,
     options: { message: string; stageAll: boolean; push: boolean },
   ): Promise<SessionGitCommitPushResult>;
+  validate(review: Summary, path: string, scope: GitFileScope): Promise<void>;
   patch(
     summary: Summary,
     path: string,
@@ -75,7 +76,31 @@ export function workspaceDiff(
       throw Error("wrong_comparison");
     return result;
   }
+  function version(snapshot: Summary, path: string, scope: GitFileScope) {
+    const file = snapshot.files.find((f) => f.path === path);
+    return scope === "all"
+      ? file?.diffHash
+      : scope === "staged"
+        ? file?.stagedHash
+        : file?.unstagedHash;
+  }
+
+  async function validate(review: Summary, path: string, scope: GitFileScope) {
+    const { cwd, baseRef } = verify(review);
+    const hash = version(review, path, scope);
+    if (!hash || hash === "unavailable" || (baseRef && scope !== "all"))
+      throw Error("missing_version");
+    const current = await summary(baseRef ? { compare: true, baseRef } : {});
+    if (
+      !current.isGitRepository ||
+      current.cwd !== cwd ||
+      current.branch !== review.branch ||
+      version(current, path, scope) !== hash
+    )
+      throw Error("stale_patch");
+  }
   return {
+    validate,
     async fileAction(review, path, action, options = {}) {
       const expectedWorkspaceVersion = writable(review);
       const file = review.files.find((f) => f.path === path);
@@ -132,37 +157,30 @@ export function workspaceDiff(
     summary,
     async patch(review, path, scope, options = {}) {
       const { cwd, baseRef } = verify(review);
-      function version(snapshot: Summary) {
-        const file = snapshot.files.find((f) => f.path === path);
-        return scope === "all"
-          ? file?.diffHash
-          : scope === "staged"
-            ? file?.stagedHash
-            : file?.unstagedHash;
-      }
-      const diffHash = version(review);
+      const diffHash = version(review, path, scope);
       if (!diffHash || diffHash === "unavailable" || (baseRef && scope !== "all"))
         throw Error("missing_version");
-      const selected = { sessionId, cwd, path, scope, diffHash, ...(baseRef ? { baseRef } : {}) };
+      const selected = {
+        sessionId,
+        cwd,
+        path,
+        scope,
+        diffHash,
+        expectedBranch: review.branch ?? "",
+        ...(baseRef ? { baseRef } : {}),
+      };
       // A cached patch is a snapshot, not evidence of continued access. Both
       // variants in this request share one fresh, route-checked summary.
       let checked = false;
       async function read(fullContext: boolean) {
         assertCurrent();
         options.signal?.throwIfAborted();
-        const key = JSON.stringify([selected, review.branch, fullContext]);
+        const key = JSON.stringify([selected, fullContext]);
         const hit = cache.get(key);
         if (hit) {
           if (!checked) {
-            const current = await summary(baseRef ? { compare: true, baseRef } : {});
+            await validate(review, path, scope);
             options.signal?.throwIfAborted();
-            if (
-              !current.isGitRepository ||
-              current.cwd !== cwd ||
-              current.branch !== review.branch ||
-              version(current) !== diffHash
-            )
-              throw Error("stale_patch");
             checked = true;
           }
           return hit;
@@ -206,6 +224,8 @@ export function workspaceDiff(
             chunk.scope !== scope ||
             chunk.path !== path ||
             chunk.baseRef !== baseRef ||
+            (chunk.expectedBranch !== undefined &&
+              chunk.expectedBranch !== selected.expectedBranch) ||
             chunk.diffHash !== diffHash ||
             chunk.transferId !== transferId ||
             chunk.fullContext !== fullContext ||
@@ -221,13 +241,17 @@ export function workspaceDiff(
             throw Error("invalid_chunk");
           bytes.push(block);
           offset += block.length;
-          if (offset === size)
+          if (offset === size) {
+            // Older Machines strip the optional branch assertion. Confirm the
+            // review before publishing or caching a transfer from those peers.
+            if (chunk.expectedBranch === undefined) await validate(review, path, scope);
             return {
               patch: Buffer.concat(bytes, size).toString("utf8"),
               byteLength: size,
               isBinary: chunk.isBinary,
               generatedAt: chunk.generatedAt,
             };
+          }
         }
       }
       const result = await read(false);

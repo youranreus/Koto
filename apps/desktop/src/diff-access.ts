@@ -20,12 +20,14 @@ export type DiffIntent =
   | { kind: "inline"; path: string; diffHash: string }
   | { kind: "summary"; baseRef?: string }
   | { kind: "close"; reviewId: string }
+  | { kind: "validate"; reviewId: string; path: string; range: ChangeScope }
   | { kind: "patch"; reviewId: string; path: string; range: ChangeScope; context: boolean }
   | WriteChange;
 export type DiffRequest = FileTarget & DiffIntent;
 export type DiffResult =
   | { kind: "summary"; summary: ReviewSummary; reviewId: string; notice?: string }
   | { kind: "patch"; patch: ReviewPatch }
+  | { kind: "validated" }
   | { kind: "closed" }
   | { kind: "error"; message: string };
 export type DiffBridge = (input: DiffRequest) => Promise<DiffResult>;
@@ -58,6 +60,14 @@ export function parseDiffRequest(args: unknown[]): DiffRequest {
       switch (r.kind) {
         case "close":
           if (count === 5) return r;
+          break;
+        case "validate":
+          if (
+            count === 7 &&
+            workspacePath(r.path) &&
+            ["staged", "unstaged", "all"].includes(r.range)
+          )
+            return r;
           break;
         case "patch":
           if (

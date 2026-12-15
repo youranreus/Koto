@@ -786,6 +786,7 @@ export class GitDiffManager {
     if (
       !repo.isGitRepository ||
       repo.repoRoot !== params.cwd ||
+      (params.expectedBranch !== undefined && (repo.branch ?? "") !== params.expectedBranch) ||
       normalizeRelativeRepoPath(path, repo.repoRoot) !== path ||
       (baseRef && scope !== "all")
     ) {

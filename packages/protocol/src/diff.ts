@@ -168,6 +168,8 @@ export const sessionDiffChunkParamsSchema = z.object({
   diffHash: nonEmptyString,
   scope: gitFileScopeSchema,
   baseRef: nonEmptyString.optional(),
+  // An empty string denotes detached HEAD, omission preserves older desktop clients.
+  expectedBranch: z.string().optional(),
   fullContext: z.boolean(),
   offset: nonNegativeInt,
   transferId: nonEmptyString.optional(),

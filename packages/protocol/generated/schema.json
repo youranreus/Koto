@@ -9857,6 +9857,9 @@
           "minLength": 1,
           "type": "string"
         },
+        "expectedBranch": {
+          "type": "string"
+        },
         "fullContext": {
           "type": "boolean"
         },
@@ -9914,6 +9917,9 @@
         },
         "diffHash": {
           "minLength": 1,
+          "type": "string"
+        },
+        "expectedBranch": {
           "type": "string"
         },
         "fullContext": {

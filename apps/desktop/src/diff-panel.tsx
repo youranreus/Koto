@@ -187,6 +187,10 @@ export function DiffPanel({
               onState={(state) => save({ baseRef, branch, state })}
               onQuote={(path, first, last, text) => append(codeQuote(path, first, last, text))}
               onOpen={open}
+              validate={async (path, range) => {
+                const result = await bridge({ ...target, kind: "validate", reviewId, path, range });
+                if (result.kind !== "validated") throw Error();
+              }}
               load={async (path, range, context) => {
                 const result = await bridge({
                   ...target,

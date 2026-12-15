@@ -79,6 +79,9 @@ function App() {
           state={state}
           onState={save}
           onQuote={(p, s, e, t) => setQuote(JSON.stringify([p, s, e, t]))}
+          validate={async () => {
+            if (sessionStorage.getItem("revoked")) throw Error("revoked");
+          }}
           load={async (path, scope, context) => {
             if (path === "bad") throw Error("offline");
             const name = path + scope + context;

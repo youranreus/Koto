@@ -2,7 +2,14 @@ import { expect, test } from "vitest";
 import { workspaceDiff } from "./workspace-diff.ts";
 
 function fixture(cwd = "/repo", reported = cwd) {
-  const source = { cwd: reported, branch: "main", hash: "a", denied: false, summaries: 0 };
+  const source = {
+    cwd: reported,
+    branch: "main",
+    hash: "a",
+    denied: false,
+    summaries: 0,
+    legacy: false,
+  };
   const calls: Record<string, unknown>[] = [];
   const generatedAt = "2026-12-15T12:00:00Z";
   const session = { sessionId: "s", cwd };
@@ -43,6 +50,7 @@ function fixture(cwd = "/repo", reported = cwd) {
         calls.push(params);
         return {
           ...params,
+          expectedBranch: source.legacy ? undefined : source.branch,
           transferId: "t",
           byteLength: 1,
           data: params.fullContext ? "Yg==" : "YQ==",
@@ -57,7 +65,7 @@ function fixture(cwd = "/repo", reported = cwd) {
   return { client, calls, source };
 }
 test("expansion downloads just context and reuses only complete patches in the same review", async () => {
-  const { client, calls } = fixture();
+  const { client, calls, source } = fixture();
   const review = await client.summary();
   await client.patch(review, "file", "all");
   const expanded = await client.patch(review, "file", "all", { includeContext: true });
@@ -65,7 +73,9 @@ test("expansion downloads just context and reuses only complete patches in the s
   await client.patch(review, "file", "all", { includeContext: true });
   expect(calls.map((c) => c.fullContext)).toEqual([false, true]);
   await client.patch(review, "file", "staged");
+  source.branch = "other";
   await client.patch({ ...review, branch: "other" }, "file", "all");
+  source.branch = "main";
   await client.patch(
     { ...review, files: review.files.map((f) => ({ ...f, diffHash: "changed" })) },
     "file",
@@ -127,3 +137,16 @@ test("cached context and patch require one live check of the selected version, r
   await expect(read()).rejects.toThrow("denied");
   expect(calls.map((c) => c.fullContext)).toEqual([false, true]);
 });
+test.each([false, true])(
+  "first read rejects identical content on another branch (legacy=%s)",
+  async (legacy) => {
+    const { client, source } = fixture();
+    source.legacy = legacy;
+    const review = await client.summary();
+    source.branch = "other";
+    await expect(client.patch(review, "file", "all")).rejects.toThrow();
+    source.branch = "main";
+    await client.patch(review, "file", "all");
+    if (!legacy) expect(source.summaries).toBe(1);
+  },
+);

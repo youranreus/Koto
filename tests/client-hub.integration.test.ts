@@ -1076,6 +1076,9 @@ it.each(["loopback", "hub"])(
     const text = `first\n${"🧪界".repeat(1_250_000)}\nlast\n`;
     writeFileSync(join(target.project, path), "context\n".repeat(100) + text);
     const review = await diff.summary();
+    git("switch", "-c", "same-content");
+    await expect(diff.patch(review, path, "all")).rejects.toThrow();
+    git("switch", "main");
     const result = await diff.patch(review, path, "all", { includeContext: true });
     expect(result.truncated).toBe(false);
     expect(result.patch.endsWith(`+first\n+${text.slice(6, -5)}+last\n`)).toBe(true);

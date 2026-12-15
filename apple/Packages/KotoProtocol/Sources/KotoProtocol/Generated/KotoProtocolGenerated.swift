@@ -9598,6 +9598,7 @@ public struct KotoSessionDiffChunkParams: Codable, Sendable, Equatable {
     public let diffHash: String
     public let scope: KotoGitFileScope
     public let baseRef: String?
+    public let expectedBranch: String?
     public let fullContext: Bool
     public let offset: Int
     public let transferId: String?
@@ -9609,6 +9610,7 @@ public struct KotoSessionDiffChunkParams: Codable, Sendable, Equatable {
         diffHash: String,
         scope: KotoGitFileScope,
         baseRef: String? = nil,
+        expectedBranch: String? = nil,
         fullContext: Bool,
         offset: Int,
         transferId: String? = nil
@@ -9619,6 +9621,7 @@ public struct KotoSessionDiffChunkParams: Codable, Sendable, Equatable {
         self.diffHash = diffHash
         self.scope = scope
         self.baseRef = baseRef
+        self.expectedBranch = expectedBranch
         self.fullContext = fullContext
         self.offset = offset
         self.transferId = transferId
@@ -9632,6 +9635,7 @@ public struct KotoSessionDiffChunkResult: Codable, Sendable, Equatable {
     public let diffHash: String
     public let scope: KotoGitFileScope
     public let baseRef: String?
+    public let expectedBranch: String?
     public let fullContext: Bool
     public let offset: Int
     public let transferId: String
@@ -9647,6 +9651,7 @@ public struct KotoSessionDiffChunkResult: Codable, Sendable, Equatable {
         diffHash: String,
         scope: KotoGitFileScope,
         baseRef: String? = nil,
+        expectedBranch: String? = nil,
         fullContext: Bool,
         offset: Int,
         transferId: String,
@@ -9661,6 +9666,7 @@ public struct KotoSessionDiffChunkResult: Codable, Sendable, Equatable {
         self.diffHash = diffHash
         self.scope = scope
         self.baseRef = baseRef
+        self.expectedBranch = expectedBranch
         self.fullContext = fullContext
         self.offset = offset
         self.transferId = transferId

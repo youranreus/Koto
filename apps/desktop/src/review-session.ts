@@ -58,6 +58,11 @@ export class ReviewSession {
       return { kind: "closed" };
     }
     const { summary, client } = active;
+    if (input.kind === "validate") {
+      await client.validate(summary, input.path, input.range);
+      if (!current() || active !== this.active) throw Error("会话已变更");
+      return { kind: "validated" };
+    }
     if (input.kind === "patch") {
       const signal = this.pending?.signal;
       const patch = await client.patch(summary, input.path, input.range, {

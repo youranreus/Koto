@@ -188,3 +188,28 @@ test("a confirmed whole-file discard also covers staged-only changes", async () 
     confirmDiscard: true,
   });
 });
+test("a cached render can only revalidate the live review and cannot supply its own hash", async () => {
+  const review = new ReviewSession();
+  const client = {
+    summary: async () => ({ files: [] }),
+    validate: vi.fn(),
+  } as unknown as WorkspaceDiff;
+  const open = () => client;
+  const current = () => true;
+  const snapshot = await review.request({ ...target, kind: "summary" }, open, current);
+  if (snapshot.kind !== "summary") throw Error();
+  const request = {
+    ...target,
+    kind: "validate",
+    reviewId: snapshot.reviewId,
+    path: "main.ts",
+    range: "all",
+  };
+  expect(() => parseDiffRequest([{ ...request, diffHash: "forged" }])).toThrow();
+  const validate = () => review.request(parseDiffRequest([request]), open, current);
+  expect(await validate()).toEqual({ kind: "validated" });
+  expect(client.validate).toHaveBeenCalledWith(snapshot.summary, "main.ts", "all");
+  review.close();
+  await expect(validate()).rejects.toThrow();
+  expect(client.validate).toHaveBeenCalledOnce();
+});

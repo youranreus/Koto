@@ -147,3 +147,22 @@ test("context toggles reuse the current version only", async ({ page }) => {
   await section.getByRole("button", { name: "展开上下文" }).click();
   await expect.poll(count).toEqual("2");
 });
+test("revoked cached context and folded patches stay hidden until validated", async ({ page }) => {
+  const section = page.locator('section[data-path="src/a.txt"]');
+  const button = (name: string) => section.getByRole("button", { name });
+  await button("展开上下文").click();
+  await button("收起上下文").click();
+  await button("展开上下文").waitFor();
+  await page.evaluate(() => sessionStorage.setItem("revoked", "true"));
+  await button("展开上下文").click();
+  await expect(section.getByRole("alert")).toBeVisible({ timeout: 1500 });
+  await expect(section.getByText("context", { exact: true })).toHaveCount(0);
+  await page.evaluate(() => sessionStorage.removeItem("revoked"));
+  await button("重试").click();
+  await expect(section.getByText("context", { exact: true })).toBeVisible();
+  await button("src/a.txt").click();
+  await page.evaluate(() => sessionStorage.setItem("revoked", "true"));
+  await button("src/a.txt").click();
+  await expect(section.getByRole("alert")).toBeVisible({ timeout: 1500 });
+  await expect(section.getByText("context", { exact: true })).toHaveCount(0);
+});

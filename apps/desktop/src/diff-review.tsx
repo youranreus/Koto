@@ -29,6 +29,7 @@ type Quote = (path: string, first: number, last: number, text: string) => void;
 export type { ReviewState } from "./layout.ts";
 export interface DiffReviewProps {
   summary: SessionDiffSummaryResult;
+  validate: (path: string, scope: GitFileScope) => Promise<void>;
   load: (
     path: string,
     scope: GitFileScope,
@@ -337,8 +338,8 @@ function Change({
   const [folded, fold] = useState(false);
   const [context, expand] = useState(false);
   const [match, focus] = useState<Match>();
-  const [cache, setCache] = useState(new Map<boolean, Loaded | "error">());
-  const loaded = cache.get(context);
+  const cache = useRef(new Map<boolean, Loaded>());
+  const [loaded, show] = useState<Loaded | "error">();
   const section = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const element = section.current;
@@ -378,10 +379,15 @@ function Change({
       context,
       async read() {
         if (loaded === "error") throw Error();
-        return loaded ?? readPatch();
+        if (loaded) return loaded;
+        const cached = cache.current.get(context);
+        if (!cached) return readPatch();
+        await review.validate(path, scope);
+        return cached;
       },
       reveal(hit, data) {
-        setCache((previous) => new Map(previous).set(context, data));
+        cache.current.set(context, data);
+        show(data);
         fold(false);
         focus(hit);
         element.scrollIntoView({ block: "start" });
@@ -391,7 +397,7 @@ function Change({
     return () => {
       entries.delete(path);
     };
-  }, [entries, review.load, context, loaded, path, hash, scope, session]);
+  }, [entries, review.validate, review.load, context, loaded, path, hash, scope, session]);
   useEffect(() => {
     if (!section.current || folded || loaded) return;
     let active = true;
@@ -404,10 +410,13 @@ function Change({
           ?.read()
           .then(
             (data) => {
-              if (active) setCache((previous) => new Map(previous).set(context, data));
+              if (active) {
+                cache.current.set(context, data);
+                show(data);
+              }
             },
             () => {
-              if (active) setCache((previous) => new Map(previous).set(context, "error"));
+              if (active) show("error");
             },
           );
       },
@@ -432,7 +441,11 @@ function Change({
           className={styles.path}
           title={path}
           aria-expanded={!folded}
-          onClick={() => fold(!folded)}
+          onClick={() => {
+            show(undefined);
+            focus(undefined);
+            fold(!folded);
+          }}
         >
           <Icon name={folded ? "chevron-right" : "chevron-down"} size="sm" />
           <FileIcon path={path} />
@@ -450,6 +463,7 @@ function Change({
             aria-pressed={context}
             onClick={() => {
               focus(undefined);
+              show(undefined);
               expand(!context);
             }}
           >
@@ -485,9 +499,7 @@ function Change({
             <Button
               size="sm"
               onClick={() => {
-                const next = new Map(cache);
-                next.delete(context);
-                setCache(next);
+                show(undefined);
               }}
             >
               重试
