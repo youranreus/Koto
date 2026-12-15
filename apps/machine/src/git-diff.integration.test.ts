@@ -136,6 +136,72 @@ describe("koto-machine git diff & file-level actions integration", () => {
     };
   }
 
+  it("compares committed changes with the remote default or a selected baseline without touching the index", async () => {
+    const root = mkdtempSync(join(tmpdir(), "koto-branch-review-"));
+    tempDirs.push(root);
+    const repo = createTempGitRepo(root);
+    runGit(repo, ["update-ref", "refs/remotes/origin/trunk", "HEAD"]);
+    runGit(repo, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"]);
+    runGit(repo, ["checkout", "-qb", "topic"]);
+    writeFileSync(join(repo, "README.md"), "committed\n");
+    runGit(repo, ["commit", "-am", "topic"]);
+    runGit(repo, ["branch", "other"]);
+    writeFileSync(join(repo, "README.md"), "staged\n");
+    runGit(repo, ["add", "."]);
+    writeFileSync(join(repo, "README.md"), "local\n");
+    const { mux, close } = await startDaemonAndConnect(join(root, "home"));
+    try {
+      const { project } = (await mux.request(
+        "project.register",
+        { rootPath: repo, name: "review" },
+        { clientActionId: randomUUID() },
+      )) as { project: { projectId: string } };
+      const { session } = (await mux.request(
+        "session.create",
+        { projectId: project.projectId, harnessId: "antigravity", title: "Review" },
+        { clientActionId: randomUUID() },
+      )) as { session: { sessionId: string } };
+      const sessionId = session.sessionId;
+      const summary = async (compare = false, baseRef?: string) =>
+        sessionDiffSummaryResultSchema.parse(
+          await mux.request("session.diff.summary", {
+            sessionId,
+            compare,
+            ...(baseRef ? { baseRef } : {}),
+          }),
+        );
+      const review = await summary(true);
+      expect(review.baseRef).toBe("refs/remotes/origin/trunk");
+      expect(review.branchRefs).toContain("refs/heads/other");
+      expect(review.files.map((f) => f.path)).toEqual(["README.md"]);
+      const patch = sessionDiffPatchResultSchema.parse(
+        await mux.request("session.diff.patch", {
+          sessionId,
+          baseRef: "refs/remotes/origin/trunk",
+          path: "README.md",
+        }),
+      );
+      expect(patch.patch).toContain("+committed");
+      expect(patch.patch).not.toContain("local");
+      expect(patch.diffHash).toBe(review.files[0]?.diffHash);
+      expect((await summary(true, "refs/heads/other")).files).toEqual([]);
+      await expect(summary(true, "HEAD~1")).rejects.toThrow();
+      const original = (await summary()).files[0];
+      expect(original).toMatchObject({ staged: true, unstaged: true });
+      expect(original?.stagedHash).toBeTruthy();
+      expect(original?.unstagedHash).toBeTruthy();
+      writeFileSync(join(repo, "README.md"), "changed again\n");
+      const changed = (await summary()).files[0];
+      expect(changed?.stagedHash).toBe(original?.stagedHash);
+      expect(changed?.unstagedHash).not.toBe(original?.unstagedHash);
+      writeFileSync(join(repo, "README.md"), "local\n");
+      expect(runGit(repo, ["show", ":README.md"])).toBe("staged\n");
+      expect(readFileSync(join(repo, "README.md"), "utf8")).toBe("local\n");
+    } finally {
+      await close();
+    }
+  });
+
   it("computes diff summary, serves on-demand patch by diffHash, and executes stage/unstage/discard on a real Git repo", async () => {
     const root = mkdtempSync(join(tmpdir(), "koto-git-diff-test-"));
     tempDirs.push(root);

@@ -12,6 +12,7 @@ import {
   type SessionDiffFileSummary,
   type SessionDiffPatchParams,
   type SessionDiffPatchResult,
+  type SessionDiffSummaryParams,
   type SessionDiffSummaryResult,
   type SessionGitCheckoutParams,
   type SessionGitCheckoutResult,
@@ -54,8 +55,6 @@ interface GitExecResult {
 interface ParsedStatusEntry {
   readonly path: string;
   readonly previousPath?: string;
-  readonly x: string;
-  readonly y: string;
   readonly staged: boolean;
   readonly unstaged: boolean;
   readonly untracked: boolean;
@@ -181,8 +180,6 @@ function parsePorcelainStatusZ(stdout: string): ParsedStatusEntry[] {
     entries.push({
       path,
       ...(previousPath !== undefined ? { previousPath } : {}),
-      x,
-      y,
       staged,
       unstaged,
       untracked,
@@ -403,15 +400,108 @@ export class GitDiffManager {
     };
   }
 
+  // Resolve both ends once. A branch moving while we read files must not produce
+  // a summary assembled from multiple commits. Never evaluate a user revision.
+  private async compareBranches(sessionId: string, root: string, requested?: string) {
+    const refs = await this.runGit(root, [
+      "for-each-ref",
+      "--format=%(refname)%09%(objectname)%09%(symref)",
+      "refs/heads",
+      "refs/remotes",
+    ]);
+    const commits = new Map<string, string>();
+    let primary: string | undefined;
+    for (const line of refs.stdout.split("\n")) {
+      const [name, sha, target] = line.split("\t");
+      if (!name || !sha) continue;
+      if (!target) commits.set(name, sha);
+      else if (name.endsWith("/HEAD") && (!primary || name === "refs/remotes/origin/HEAD"))
+        primary = target;
+    }
+    const session = this.store.getSession(sessionId);
+    const registered = session && this.store.getProject(session.projectId)?.defaultBranch;
+    const configured = await this.runGit(root, ["config", "--get", "init.defaultBranch"], {
+      allowExitCodes: [1],
+    });
+    const candidates = [
+      primary,
+      `refs/heads/${configured.stdout.trim()}`,
+      "refs/heads/main",
+      "refs/heads/master",
+      `refs/heads/${registered}`,
+    ];
+    const baseRef =
+      requested ??
+      candidates.find((name) => name && commits.has(name)) ??
+      commits.keys().next().value;
+    const commit = baseRef && commits.get(baseRef);
+    if (!baseRef || !commit) {
+      throw new KotoTransportError(
+        createKotoError("invalid_request", "Unknown comparison branch", false),
+      );
+    }
+    const head = (await this.runGit(root, ["rev-parse", "--verify", "HEAD"])).stdout.trim();
+    const ancestor = (
+      await this.runGit(root, ["merge-base", commit, head], { allowExitCodes: [1] })
+    ).stdout.trim();
+    const revisions = [ancestor || commit, head];
+    const names = await this.runGit(root, [
+      "diff",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--no-renames",
+      "--name-status",
+      "-z",
+      ...revisions,
+      "--",
+    ]);
+    const tokens = names.stdout.split("\0");
+    const entries: ParsedStatusEntry[] = [];
+    for (let i = 0; i < tokens.length - 1; i += 2) {
+      const status = tokens[i];
+      const path = tokens[i + 1];
+      if (!path) continue;
+      entries.push({
+        path,
+        staged: false,
+        unstaged: false,
+        untracked: false,
+        status: status === "A" ? "added" : status === "D" ? "deleted" : "modified",
+      });
+    }
+    return { baseRef, branchRefs: [...commits.keys()], entries, revisions };
+  }
+
+  private async workspaceEntries(root: string) {
+    const status = await this.runGit(root, ["status", "--porcelain=v1", "-z", "-uall"]);
+    return parsePorcelainStatusZ(status.stdout);
+  }
+
   private async computeFilePatch(
     repoRoot: string,
     hasHead: boolean,
     entry: ParsedStatusEntry,
     scope: GitFileScope,
+    revisions?: readonly string[],
   ): Promise<ComputedPatch> {
     let rawPatch = "";
 
-    if (entry.untracked) {
+    if (revisions) {
+      rawPatch = (
+        await this.runGit(repoRoot, [
+          "--literal-pathspecs",
+          "diff",
+          "--no-renames",
+          "--no-ext-diff",
+          "--no-textconv",
+          "--no-color",
+          "--full-index",
+          ...revisions,
+          "--",
+          entry.path,
+        ])
+      ).stdout;
+    } else if (entry.untracked) {
       if (scope !== "staged") {
         // `git diff --no-index` exits 1 when differences exist, 0 when identical
         const diffRes = await this.runGit(
@@ -474,7 +564,10 @@ export class GitDiffManager {
     };
   }
 
-  async getSessionDiffSummary(sessionId: string): Promise<SessionDiffSummaryResult> {
+  async getSessionDiffSummary(
+    sessionId: string,
+    options?: SessionDiffSummaryParams,
+  ): Promise<SessionDiffSummaryResult> {
     const { cwd } = this.resolveSessionWorkingDirectory(sessionId);
     const repo = await this.inspectRepo(cwd);
     const generatedAt = new Date().toISOString();
@@ -494,8 +587,11 @@ export class GitDiffManager {
       });
     }
 
-    const statusRes = await this.runGit(repo.repoRoot, ["status", "--porcelain=v1", "-z", "-uall"]);
-    const entries = parsePorcelainStatusZ(statusRes.stdout);
+    const comparison =
+      options?.compare || options?.baseRef
+        ? await this.compareBranches(sessionId, repo.repoRoot, options.baseRef)
+        : undefined;
+    const entries = comparison?.entries ?? (await this.workspaceEntries(repo.repoRoot));
 
     const files: GitDiffFileSummary[] = [];
     const allPatches = new PatchPreview(this.maxPatchBytes);
@@ -506,7 +602,13 @@ export class GitDiffManager {
     let unstagedCount = 0;
 
     for (const entry of entries) {
-      const computed = await this.computeFilePatch(repo.repoRoot, repo.hasHead, entry, "all");
+      const computed = await this.computeFilePatch(
+        repo.repoRoot,
+        repo.hasHead,
+        entry,
+        "all",
+        comparison?.revisions,
+      );
       if (entry.staged) {
         stagedCount += 1;
       }
@@ -516,7 +618,18 @@ export class GitDiffManager {
       totalAdditions += computed.additions;
       totalDeletions += computed.deletions;
 
+      // For partially staged files the combined patch alone cannot identify
+      // either side of the index. Avoid extra Git calls for ordinary files.
+      const partial = entry.staged && entry.unstaged;
+      const staged = partial
+        ? await this.computeFilePatch(repo.repoRoot, repo.hasHead, entry, "staged")
+        : computed;
+      const unstaged = partial
+        ? await this.computeFilePatch(repo.repoRoot, repo.hasHead, entry, "unstaged")
+        : computed;
       const fileSummary: GitDiffFileSummary = {
+        ...(entry.staged ? { stagedHash: staged.diffHash } : {}),
+        ...(entry.unstaged ? { unstagedHash: unstaged.diffHash } : {}),
         path: entry.path,
         ...(entry.previousPath !== undefined ? { previousPath: entry.previousPath } : {}),
         status: entry.status,
@@ -571,6 +684,7 @@ export class GitDiffManager {
       cwd: repo.repoRoot,
       ...(repo.branch !== undefined ? { branch: repo.branch } : {}),
       isGitRepository: true,
+      ...(comparison ? { baseRef: comparison.baseRef, branchRefs: comparison.branchRefs } : {}),
       diffHash: summaryDiffHash,
       files,
       totalAdditions,
@@ -583,6 +697,11 @@ export class GitDiffManager {
 
   async getSessionDiffPatch(params: SessionDiffPatchParams): Promise<SessionDiffPatchResult> {
     const scope: GitFileScope = params.scope ?? "all";
+    if (params.baseRef && scope !== "all") {
+      throw new KotoTransportError(
+        createKotoError("invalid_request", "Invalid branch comparison scope", false),
+      );
+    }
     const { cwd } = this.resolveSessionWorkingDirectory(params.sessionId);
 
     const repo = await this.inspectRepo(cwd);
@@ -611,8 +730,10 @@ export class GitDiffManager {
       });
     }
 
-    const statusRes = await this.runGit(repo.repoRoot, ["status", "--porcelain=v1", "-z", "-uall"]);
-    const entries = parsePorcelainStatusZ(statusRes.stdout);
+    const comparison = params.baseRef
+      ? await this.compareBranches(params.sessionId, repo.repoRoot, params.baseRef)
+      : undefined;
+    const entries = comparison?.entries ?? (await this.workspaceEntries(repo.repoRoot));
 
     if (normalizedPath !== undefined) {
       const entry = entries.find((e) => e.path === normalizedPath);
@@ -632,7 +753,13 @@ export class GitDiffManager {
         return emptyResult;
       }
 
-      const computed = await this.computeFilePatch(repo.repoRoot, repo.hasHead, entry, scope);
+      const computed = await this.computeFilePatch(
+        repo.repoRoot,
+        repo.hasHead,
+        entry,
+        scope,
+        comparison?.revisions,
+      );
       const result = sessionDiffPatchResultSchema.parse({
         sessionId: params.sessionId,
         diffHash: computed.diffHash,
@@ -653,7 +780,13 @@ export class GitDiffManager {
     const hashParts: string[] = [];
     let anyBinary = false;
     for (const entry of entries) {
-      const computed = await this.computeFilePatch(repo.repoRoot, repo.hasHead, entry, scope);
+      const computed = await this.computeFilePatch(
+        repo.repoRoot,
+        repo.hasHead,
+        entry,
+        scope,
+        comparison?.revisions,
+      );
       if (computed.isBinary) {
         anyBinary = true;
       }

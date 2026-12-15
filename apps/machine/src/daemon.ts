@@ -2942,6 +2942,7 @@ export class MachineDaemon {
           }
           return (await this.gitDiff.getSessionDiffSummary(
             parsed.data.sessionId,
+            parsed.data,
           )) as unknown as JsonObject;
         }
 

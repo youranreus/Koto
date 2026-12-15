@@ -4405,6 +4405,8 @@ public struct KotoGitDiffFileSummary: Codable, Sendable, Equatable {
     public let additions: Int
     public let deletions: Int
     public let diffHash: String
+    public let stagedHash: String?
+    public let unstagedHash: String?
 
     public init(
         path: String,
@@ -4416,7 +4418,9 @@ public struct KotoGitDiffFileSummary: Codable, Sendable, Equatable {
         binary: Bool? = nil,
         additions: Int,
         deletions: Int,
-        diffHash: String
+        diffHash: String,
+        stagedHash: String? = nil,
+        unstagedHash: String? = nil
     ) {
         self.path = path
         self.previousPath = previousPath
@@ -4428,6 +4432,8 @@ public struct KotoGitDiffFileSummary: Codable, Sendable, Equatable {
         self.additions = additions
         self.deletions = deletions
         self.diffHash = diffHash
+        self.stagedHash = stagedHash
+        self.unstagedHash = unstagedHash
     }
 }
 
@@ -9472,17 +9478,20 @@ public struct KotoSessionDiffFileSummary: Codable, Sendable, Equatable {
 }
 
 public struct KotoSessionDiffPatchParams: Codable, Sendable, Equatable {
+    public let baseRef: String?
     public let sessionId: String
     public let diffHash: String?
     public let path: String?
     public let scope: KotoGitFileScope?
 
     public init(
+        baseRef: String? = nil,
         sessionId: String,
         diffHash: String? = nil,
         path: String? = nil,
         scope: KotoGitFileScope? = nil
     ) {
+        self.baseRef = baseRef
         self.sessionId = sessionId
         self.diffHash = diffHash
         self.path = path
@@ -9525,16 +9534,24 @@ public struct KotoSessionDiffPatchResult: Codable, Sendable, Equatable {
 }
 
 public struct KotoSessionDiffSummaryParams: Codable, Sendable, Equatable {
+    public let compare: Bool?
+    public let baseRef: String?
     public let sessionId: String
 
     public init(
+        compare: Bool? = nil,
+        baseRef: String? = nil,
         sessionId: String
     ) {
+        self.compare = compare
+        self.baseRef = baseRef
         self.sessionId = sessionId
     }
 }
 
 public struct KotoSessionDiffSummaryResult: Codable, Sendable, Equatable {
+    public let baseRef: String?
+    public let branchRefs: [String]?
     public let sessionId: String
     public let cwd: String
     public let branch: String?
@@ -9548,6 +9565,8 @@ public struct KotoSessionDiffSummaryResult: Codable, Sendable, Equatable {
     public let generatedAt: String
 
     public init(
+        baseRef: String? = nil,
+        branchRefs: [String]? = nil,
         sessionId: String,
         cwd: String,
         branch: String? = nil,
@@ -9560,6 +9579,8 @@ public struct KotoSessionDiffSummaryResult: Codable, Sendable, Equatable {
         unstagedCount: Int,
         generatedAt: String
     ) {
+        self.baseRef = baseRef
+        self.branchRefs = branchRefs
         self.sessionId = sessionId
         self.cwd = cwd
         self.branch = branch

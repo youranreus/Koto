@@ -28,15 +28,21 @@ export const gitDiffFileSummarySchema = z.object({
   additions: nonNegativeInt,
   deletions: nonNegativeInt,
   diffHash: nonEmptyString,
+  stagedHash: nonEmptyString.optional(),
+  unstagedHash: nonEmptyString.optional(),
 });
 export type GitDiffFileSummary = z.infer<typeof gitDiffFileSummarySchema>;
 
 export const sessionDiffSummaryParamsSchema = z.object({
+  compare: z.boolean().optional(),
+  baseRef: nonEmptyString.optional(),
   sessionId: nonEmptyString,
 });
 export type SessionDiffSummaryParams = z.infer<typeof sessionDiffSummaryParamsSchema>;
 
 export const sessionDiffSummaryResultSchema = z.object({
+  baseRef: nonEmptyString.optional(),
+  branchRefs: z.array(nonEmptyString).optional(),
   sessionId: nonEmptyString,
   cwd: nonEmptyString,
   branch: nonEmptyString.optional(),
@@ -52,6 +58,7 @@ export const sessionDiffSummaryResultSchema = z.object({
 export type SessionDiffSummaryResult = z.infer<typeof sessionDiffSummaryResultSchema>;
 
 export const sessionDiffPatchParamsSchema = z.object({
+  baseRef: nonEmptyString.optional(),
   sessionId: nonEmptyString,
   diffHash: nonEmptyString.optional(),
   path: nonEmptyString.optional(),

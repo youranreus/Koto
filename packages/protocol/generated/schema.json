@@ -1685,11 +1685,19 @@
         "staged": {
           "type": "boolean"
         },
+        "stagedHash": {
+          "minLength": 1,
+          "type": "string"
+        },
         "status": {
           "$ref": "#/$defs/DiffFileStatus"
         },
         "unstaged": {
           "type": "boolean"
+        },
+        "unstagedHash": {
+          "minLength": 1,
+          "type": "string"
         },
         "untracked": {
           "type": "boolean"
@@ -9677,6 +9685,10 @@
       "$id": "#/$defs/SessionDiffPatchParams",
       "additionalProperties": false,
       "properties": {
+        "baseRef": {
+          "minLength": 1,
+          "type": "string"
+        },
         "diffHash": {
           "minLength": 1,
           "type": "string"
@@ -9753,6 +9765,13 @@
       "$id": "#/$defs/SessionDiffSummaryParams",
       "additionalProperties": false,
       "properties": {
+        "baseRef": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "compare": {
+          "type": "boolean"
+        },
         "sessionId": {
           "minLength": 1,
           "type": "string"
@@ -9767,9 +9786,20 @@
       "$id": "#/$defs/SessionDiffSummaryResult",
       "additionalProperties": false,
       "properties": {
+        "baseRef": {
+          "minLength": 1,
+          "type": "string"
+        },
         "branch": {
           "minLength": 1,
           "type": "string"
+        },
+        "branchRefs": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
         },
         "cwd": {
           "minLength": 1,
