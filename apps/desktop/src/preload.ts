@@ -1,6 +1,7 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import {
   type DesktopBridge,
+  dropChannel,
   localChannel,
   parseIntent,
   sandboxFlag,
@@ -9,17 +10,82 @@ import {
   type View,
 } from "./access.ts";
 
+function composerTarget(event: Event) {
+  if (!event.isTrusted || !(event.target instanceof Element)) return;
+  const area = event.target.closest<HTMLElement>("[data-composer]");
+  if (!area) return;
+  const { targetKey, projectId, sessionId } = area.dataset;
+  if (targetKey && projectId) return { targetKey, projectId, ...(sessionId ? { sessionId } : {}) };
+}
+
+// A click/paste grants one synchronous clipboard action in that editor only.
+let gesture: { event: Event; target: NonNullable<ReturnType<typeof composerTarget>> } | undefined;
+function authorize(event: Event) {
+  if (
+    !(event.target instanceof Element) ||
+    !(event.type === "paste"
+      ? event.target.matches("textarea")
+      : event.target.closest("[data-paste-attachment]"))
+  )
+    return;
+  const target = composerTarget(event);
+  if (target) gesture = { event, target };
+}
+window.addEventListener("click", authorize, true);
+window.addEventListener("paste", authorize, true);
+const listeners = new Set<(view: View) => void>();
+window.addEventListener(
+  "dragover",
+  (event) => {
+    if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+  },
+  true,
+);
+window.addEventListener(
+  "drop",
+  (event) => {
+    if (!event.dataTransfer?.files.length) return;
+    event.preventDefault();
+    const target = composerTarget(event);
+    if (!target) return;
+    const files = event.dataTransfer.files;
+    // Never expose the native path or import a subset of a multi-file drop.
+    const path = files.length === 1 && files[0] ? webUtils.getPathForFile(files[0]) : "";
+    void ipcRenderer.invoke(dropChannel, { kind: "attachFile", ...target }, path).then(
+      (view: View) => {
+        for (const listener of listeners) listener(view);
+      },
+      () => {}, // A closed window or obsolete target cannot receive updates.
+    );
+  },
+  true,
+);
+
 contextBridge.exposeInMainWorld("koto", {
   local: async (...args: unknown[]) => {
     if (args.length !== 1) throw Error("拒绝访问");
     const intent = parseIntent(args[0]);
     if (intent.kind !== "read" && !intent.targetKey) throw Error("拒绝访问");
+    if (intent.kind === "pasteAttachment") {
+      const current = gesture;
+      gesture = undefined;
+      if (
+        !current ||
+        current.event.eventPhase === Event.NONE ||
+        current.target.targetKey !== intent.targetKey ||
+        current.target.projectId !== intent.projectId ||
+        current.target.sessionId !== intent.sessionId
+      )
+        throw Error("拒绝访问");
+    }
     return ipcRenderer.invoke(localChannel, intent);
   },
   listen: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, view: View) => listener(view);
+    listeners.add(listener);
     ipcRenderer.on(updatesChannel, handler);
     return () => {
+      listeners.delete(listener);
       ipcRenderer.off(updatesChannel, handler);
     };
   },

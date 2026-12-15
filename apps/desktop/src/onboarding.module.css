@@ -79,7 +79,7 @@
   margin: 0;
   user-select: text;
 }
-.transcript [data-kind="user"] {
+.transcript [data-row="user"] {
   align-self: flex-end;
   max-width: 85%;
   border-radius: var(--koto-radius-bubble);
@@ -128,4 +128,22 @@
 .request p {
   white-space: pre-wrap;
   user-select: text;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-self: stretch;
+  gap: var(--koto-spacing-sm);
+}
+.controls > :last-child {
+  margin-inline-start: auto;
+}
+.quote {
+  white-space: pre-wrap;
+  max-height: 6em;
+  overflow: auto;
+  color: var(--koto-text-secondary);
+  border-inline-start: 2px solid var(--koto-border-secondary);
+  padding-inline-start: var(--koto-spacing-sm);
 }

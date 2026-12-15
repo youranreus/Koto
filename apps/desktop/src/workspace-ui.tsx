@@ -124,6 +124,7 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
       onReturnToDraft={(projectId, pendingId) =>
         void run({ kind: "returnToDraft", projectId, pendingId })
       }
+      onComposerAction={run}
       onDraft={(draft) => void run({ kind: "draft", ...draft })}
       onSend={(input) => void run({ kind: "send", ...input })}
       onPrompt={(input) => void run({ kind: "prompt", ...input })}

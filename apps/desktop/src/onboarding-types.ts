@@ -30,7 +30,21 @@ export function isDecision(value: unknown): value is RuntimeAnswer["decision"] {
   return typeof value === "string" && Object.hasOwn(decisionLabels, value);
 }
 
+export type ComposerAction = { projectId: string; sessionId?: string } & (
+  | { kind: "attachFile" | "pasteAttachment" }
+  | { kind: "removeAttachment"; attachmentId: string }
+  | { kind: "quoteMessage" | "removeReference"; sessionId: string; seq: number }
+  | { kind: "retryFailed" | "discardFailed"; failedId: string }
+);
+export interface Followup {
+  sessionId: string;
+  prompt: string;
+  pastedTexts?: string[];
+  attachmentIds?: string[];
+  referenceSeqs?: number[];
+}
 export interface LocalView {
+  targetKey?: string | undefined;
   turnActive?: boolean;
   machineId?: string | undefined;
   sessionId?: string | undefined;
@@ -51,6 +65,7 @@ export interface LocalView {
     id: string;
     kind: "user" | "step" | "assistant";
     text: string;
+    seq?: number;
     rawStatus?: string;
   }[];
   detail: "idle" | "loading" | "ready" | "failed";
@@ -58,9 +73,13 @@ export interface LocalView {
   historyTruncated?: boolean;
   manualReturnId?: string | undefined;
   returnableId?: string | undefined;
+  composerTarget?: { projectId: string; sessionId?: string | undefined } | undefined;
   composer?: LocalDraft | undefined;
   failed?:
     | {
+        id?: string;
+        attachments?: readonly { id: string; filename: string; sizeBytes: number }[] | undefined;
+        references?: readonly { sessionId: string; seq: number; text: string }[] | undefined;
         prompt: string;
         harnessId?: string;
         model?: string;
@@ -71,6 +90,7 @@ export interface LocalView {
     | undefined;
 }
 export interface FirstMessage {
+  attachmentIds?: string[];
   projectId: string;
   pastedTexts?: string[] | undefined;
   harnessId: string;
@@ -90,7 +110,8 @@ export interface OnboardingProps {
   onAnswer?: (answer: RuntimeAnswer) => void;
   onReturnToDraft?: (projectId: string, pendingId: string) => void;
   onDraft?: (draft: LocalDraft) => void;
-  onPrompt?: (message: { sessionId: string; prompt: string; pastedTexts?: string[] }) => void;
+  onComposerAction?: (action: ComposerAction) => void;
+  onPrompt?: (message: Followup) => void;
   onSend: (message: FirstMessage) => void;
   onRefresh: () => void;
 }

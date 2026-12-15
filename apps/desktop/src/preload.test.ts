@@ -1,0 +1,44 @@
+// @vitest-environment jsdom
+import { expect, it, vi } from "vitest";
+import type { DesktopBridge } from "./access.ts";
+
+const electron = vi.hoisted(() => ({
+  contextBridge: { exposeInMainWorld: vi.fn() },
+  ipcRenderer: { invoke: vi.fn() },
+  webUtils: { getPathForFile: vi.fn() },
+}));
+vi.mock("electron", () => electron);
+
+it("never resolves synthetic paths or lets the renderer poll the OS clipboard", async () => {
+  await import("./preload.ts");
+  const bridge: DesktopBridge = electron.contextBridge.exposeInMainWorld.mock.calls[0]?.[1];
+  const target = { projectId: "p", targetKey: "device" };
+  const area = document.createElement("div");
+  Object.assign(area.dataset, { ...target, composer: "" });
+  const input = area.appendChild(document.createElement("textarea"));
+  const button = area.appendChild(document.createElement("button"));
+  button.dataset.pasteAttachment = "";
+  document.body.appendChild(area);
+  try {
+    const paste = () => bridge.local({ ...target, kind: "pasteAttachment" });
+    await expect(paste()).rejects.toThrow("拒绝访问");
+    for (const [element, type] of [
+      [input, "paste"],
+      [button, "click"],
+    ] as const) {
+      let result: Promise<unknown> | undefined;
+      element.addEventListener(type, () => {
+        result = paste();
+      });
+      element.dispatchEvent(new Event(type, { bubbles: true }));
+      await expect(result).rejects.toThrow("拒绝访问");
+    }
+    const event = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", { value: { files: [new File([""], "p")] } });
+    input.dispatchEvent(event);
+    expect(electron.webUtils.getPathForFile).not.toHaveBeenCalled();
+    expect(electron.ipcRenderer.invoke).not.toHaveBeenCalled();
+  } finally {
+    area.remove();
+  }
+});

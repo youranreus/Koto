@@ -7,6 +7,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build": "node scripts/build.ts",
     "package:mac": "pnpm build && node scripts/package.ts",
+    "smoke:attachments": "node scripts/attachment-gestures.cjs",
     "smoke:package": "node scripts/smoke.ts --packaged",
     "smoke": "pnpm build && node scripts/smoke.ts"
   },

@@ -469,3 +469,152 @@ it("labels incomplete history offline and offers replay only once connected", ()
   render({ historyTruncated: false });
   expect(document.body.textContent).not.toContain("仅显示最近的会话记录");
 });
+
+const fileCopy = {
+  id: "a",
+  filename: "计划.png",
+  sizeBytes: 2050,
+  mimeType: "image/png",
+  sha256: "a".repeat(64),
+  source: "upload" as const,
+};
+const initialDraft = { projectId: "one", harnessId: "codex", prompt: "", attachments: [fileCopy] };
+it("picks, pastes and removes local copies offline, sends just IDs even after editing", () => {
+  props.onComposerAction = vi.fn();
+  props.onDraft = vi.fn();
+  render({ ...connected, projectId: "one", connected: false, composer: initialDraft });
+  expect(document.body.textContent).toContain(fileCopy.filename);
+  click("选择文件");
+  click("粘贴附件");
+  const event = new Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "clipboardData", { value: { files: [new File(["x"], "s.png")] } });
+  act(() => {
+    document.querySelector("textarea")?.dispatchEvent(event);
+  });
+  expect(event.defaultPrevented).toBe(true);
+  click("移除");
+  expect(vi.mocked(props.onComposerAction).mock.calls.map(([action]) => action)).toEqual([
+    { kind: "attachFile", projectId: "one" },
+    { kind: "pasteAttachment", projectId: "one" },
+    { kind: "pasteAttachment", projectId: "one" },
+    { kind: "removeAttachment", projectId: "one", attachmentId: "a" },
+  ]);
+  typeDraft("临时");
+  typeDraft("");
+  expect(props.onDraft).toHaveBeenLastCalledWith({
+    projectId: "one",
+    harnessId: "codex",
+    prompt: "",
+  });
+  render({ connected: true });
+  click("发送");
+  expect(props.onSend).toHaveBeenCalledWith({
+    projectId: "one",
+    harnessId: "codex",
+    prompt: "",
+    attachmentIds: ["a"],
+  });
+  render({ composer: { ...initialDraft, attachments: [] } });
+  click("发送");
+  expect(props.onSend).toHaveBeenCalledOnce();
+});
+it("counts both file copies and pasted text against the limit", () => {
+  props.onComposerAction = vi.fn();
+  render({
+    ...connected,
+    projectId: "one",
+    composer: {
+      ...initialDraft,
+      attachments: Array.from({ length: 5 }, (_, i) => ({ ...fileCopy, id: String(i) })),
+    },
+  });
+  expect(paste("文".repeat(10923))).toBe(true);
+  expect(document.querySelector("[role=alert]")?.textContent).toContain("5 个附件");
+  expect(document.querySelectorAll("li")).toHaveLength(5);
+});
+it("quotes only authoritative messages and sends a quote without typed text", () => {
+  props.onComposerAction = vi.fn();
+  props.onPrompt = vi.fn();
+  const target = { projectId: "one", sessionId: "s" };
+  render({
+    ...active,
+    ...target,
+    stopTarget: undefined,
+    rows: [
+      { kind: "step", id: "1", text: "工具", seq: 1 },
+      { kind: "assistant", id: "2", text: "回答", seq: 2 },
+      { kind: "user", id: "3", text: "未确认" },
+    ],
+  });
+  expect(document.querySelector("[data-kind=assistant]")?.textContent).toBe("回答");
+  click("引用");
+  expect(props.onComposerAction).toHaveBeenCalledWith({ ...target, kind: "quoteMessage", seq: 2 });
+  render({
+    composer: { ...target, prompt: "", references: [{ sessionId: "s", seq: 2, text: "回答" }] },
+  });
+  click("发送");
+  expect(props.onPrompt).toHaveBeenCalledWith({ sessionId: "s", prompt: "", referenceSeqs: [2] });
+  click("移除");
+  expect(props.onComposerAction).toHaveBeenLastCalledWith({
+    ...target,
+    kind: "removeReference",
+    seq: 2,
+  });
+  render({
+    composer: {
+      ...target,
+      prompt: "",
+      references: [{ sessionId: "other", seq: 2, text: "其他会话" }],
+    },
+  });
+  click("发送");
+  expect(document.body.textContent).not.toContain("其他会话");
+  expect(props.onPrompt).toHaveBeenCalledOnce();
+});
+it("keeps failed messages apart from the new draft and requires explicit decisions", () => {
+  props.onComposerAction = vi.fn();
+  const failed = { id: "old", created: false, prompt: "原文", attachments: [fileCopy] };
+  render({
+    ...connected,
+    projectId: "one",
+    failed,
+    composer: { ...initialDraft, attachments: [], prompt: "新稿" },
+  });
+  expect(document.body.textContent).toContain("原文");
+  expect(document.body.textContent).toContain(fileCopy.filename);
+  expect(document.querySelector("textarea")?.value).toBe("新稿");
+  expect(props.onComposerAction).not.toHaveBeenCalled();
+  click("重试发送");
+  expect(props.onComposerAction).toHaveBeenCalledWith({
+    kind: "retryFailed",
+    projectId: "one",
+    failedId: "old",
+  });
+  render({ failed: undefined, pending: true });
+  expect(document.querySelector("textarea")?.value).toBe("新稿");
+  render({ pending: false, failed: { ...failed, unconfirmed: true } });
+  expect(document.body.textContent).not.toContain("重试发送");
+  click("丢弃消息");
+  click("确认丢弃");
+  expect(props.onComposerAction).toHaveBeenLastCalledWith({
+    kind: "discardFailed",
+    projectId: "one",
+    failedId: "old",
+  });
+  expect(document.querySelector("textarea")?.value).toBe("新稿");
+});
+
+it("drops echoed edits when a fast receipt skips the intermediate pending render", () => {
+  props.onPrompt = vi.fn();
+  props.onDraft = vi.fn();
+  const target = { projectId: "one", sessionId: "s" };
+  render({ ...active, ...target, stopTarget: undefined, composerTarget: target });
+  typeDraft("原消息");
+  render({ composer: { ...target, prompt: "原消息" } });
+  click("发送");
+  render({ composer: undefined, failed: { created: true, id: "failed", prompt: "原消息" } });
+  expect(document.querySelector("textarea")?.value).toBe("");
+  typeDraft("新稿");
+  render({ composer: { ...target, prompt: "旧回包" } });
+  expect(document.querySelector("textarea")?.value).toBe("新稿");
+});

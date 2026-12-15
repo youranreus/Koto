@@ -115,3 +115,66 @@ describe("multi-machine intents", () => {
       expect(() => parseIntent({ ...request, targetKey })).toThrow();
   });
 });
+
+describe("composer intents", () => {
+  const target = { targetKey: "device-1", projectId: "p" };
+  const followup = { ...target, sessionId: "s" };
+  it("accepts only target-bound operations and never lets the page supply bytes, paths or quoted content", () => {
+    for (const request of [
+      { ...target, kind: "attachFile" },
+      { ...followup, kind: "pasteAttachment" },
+      { ...target, kind: "removeAttachment", attachmentId: "copy" },
+      { ...followup, kind: "quoteMessage", seq: 2 },
+      { ...followup, kind: "removeReference", seq: 2 },
+      { ...target, kind: "retryFailed", failedId: "f" },
+      { ...followup, kind: "discardFailed", failedId: "f" },
+    ]) {
+      expect(parseIntent(request)).toEqual(request);
+      const { targetKey: _, ...unbound } = request;
+      expect(() => parseIntent(unbound)).toThrow();
+      for (const extra of [
+        { path: "/tmp" },
+        { bytes: [0] },
+        { text: "fake" },
+        { sessionId: "" },
+        { projectId: "" },
+      ])
+        expect(() => parseIntent({ ...request, ...extra })).toThrow();
+    }
+    for (const invalid of [
+      { ...target, kind: "quoteMessage", seq: 2 },
+      { ...followup, kind: "quoteMessage", seq: -1 },
+      { ...followup, kind: "removeReference", seq: 1.5 },
+      { ...target, kind: "removeAttachment", attachmentId: "" },
+      { ...target, kind: "retryFailed", failedId: "" },
+    ])
+      expect(() => parseIntent(invalid)).toThrow();
+  });
+});
+
+it("binds file-only and quote-only submissions to exact nonempty lists, never raw metadata", () => {
+  const first = { targetKey: "m", kind: "send", projectId: "p", harnessId: "h", prompt: "" };
+  const reply = { targetKey: "m", kind: "prompt", sessionId: "s", prompt: "" };
+  for (const item of [
+    { ...first, attachmentIds: ["1"] },
+    { ...reply, referenceSeqs: [2] },
+    { ...reply, attachmentIds: ["1", "2"], referenceSeqs: [2, 3] },
+  ])
+    expect(parseIntent(item)).toEqual(item);
+  for (const item of [
+    { ...first, attachmentIds: [] },
+    { ...first, attachmentIds: ["1", "1"] },
+    { ...first, attachmentIds: ["1", "2", "3", "4", "5", "6"] },
+    { ...first, attachmentIds: ["1", "2", "3", "4", "5"], pastedTexts: ["x".repeat(32769)] },
+    { ...first, referenceSeqs: [1] },
+    { ...first, kind: "draft", attachmentIds: ["1"] },
+    { ...first, attachments: [{ path: "/tmp" }] },
+    { ...reply, references: [{ seq: 2, text: "fake" }] },
+    { ...reply, referenceSeqs: [2, 2] },
+    { ...reply, referenceSeqs: [1.5] },
+    { ...reply, referenceSeqs: [0] },
+    { ...reply, referenceSeqs: [2], attachmentIds: [""] },
+    { kind: "send", projectId: "p", harnessId: "h", prompt: "", attachmentIds: ["1"] },
+  ])
+    expect(() => parseIntent(item)).toThrow();
+});

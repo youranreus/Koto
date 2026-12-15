@@ -1,7 +1,12 @@
 import { Button, ChoiceGroup, TextArea } from "@koto/design";
 import { useEffect, useState } from "react";
 import styles from "./onboarding.module.css";
-import { decisionLabels, type OnboardingProps, type RequestCard } from "./onboarding-types.ts";
+import {
+  decisionLabels,
+  type LocalView,
+  type OnboardingProps,
+  type RequestCard,
+} from "./onboarding-types.ts";
 import { maxPastes, pasteLimit, pasteSize, pasteThreshold } from "./paste.ts";
 
 interface Draft {
@@ -11,16 +16,29 @@ interface Draft {
   model?: string | undefined;
 }
 
+function editorSession(view: LocalView) {
+  return view.composerTarget ? view.composerTarget.sessionId : view.session && view.sessionId;
+}
+function currentDraft(view: LocalView) {
+  const draft = view.composer;
+  return draft && draft.projectId === view.projectId && draft.sessionId === editorSession(view)
+    ? draft
+    : undefined;
+}
+
 export function Onboarding(props: OnboardingProps) {
   const { view, busy } = props;
   const [later, setLater] = useState(false);
   const [drafts, setDrafts] = useState(new Map<string, Draft>());
   const project = view.projects.find((item) => item.id === view.projectId);
   const hasDetails = !!view.session;
-  const sessionId = view.session && view.sessionId;
+  const sessionId = editorSession(view);
   const projectTarget = project && JSON.stringify([project.id, project.path]);
   const target = sessionId ? JSON.stringify([projectTarget, sessionId]) : projectTarget;
-  const draft = target ? (drafts.get(target) ?? view.composer ?? view.failed) : undefined;
+  const saved = currentDraft(view);
+  const draft = target
+    ? (drafts.get(target) ?? saved ?? (view.failed?.id ? undefined : view.failed))
+    : undefined;
   useEffect(() => {
     if (!projectTarget || !target || (!hasDetails && !view.pending)) return;
     setDrafts((current) => {
@@ -31,6 +49,26 @@ export function Onboarding(props: OnboardingProps) {
       return next;
     });
   }, [target, projectTarget, hasDetails, view.pending]);
+  // Optimistic input only bridges the round trip. React may batch pending and
+  // receipt updates, so a pending render alone cannot invalidate the cache.
+  useEffect(() => {
+    if (!target || !saved) return;
+    setDrafts((current) => {
+      const edit = current.get(target);
+      if (
+        !edit ||
+        edit.prompt !== saved.prompt ||
+        edit.harnessId !== saved.harnessId ||
+        edit.model !== saved.model ||
+        (edit.pastedTexts?.length ?? 0) !== (saved.pastedTexts?.length ?? 0) ||
+        edit.pastedTexts?.some((text, i) => text !== saved.pastedTexts?.[i])
+      )
+        return current;
+      const next = new Map(current);
+      next.delete(target);
+      return next;
+    });
+  }, [target, saved]);
   const update = (next: Draft) => {
     if (!project || !target) return;
     setDrafts((current) => new Map(current).set(target, next));
@@ -67,13 +105,18 @@ export function Onboarding(props: OnboardingProps) {
     </ChoiceGroup.Root>
   );
   const editor = project && (
-    <Composer
-      key={target}
-      {...props}
-      draft={draft ?? { prompt: "" }}
-      projectId={project.id}
-      update={update}
-    />
+    <>
+      {view.failed && !view.pending && (
+        <Failure key={view.failed.id} {...props} failed={view.failed} projectId={project.id} />
+      )}
+      <Composer
+        key={target}
+        {...props}
+        draft={draft ?? { prompt: "" }}
+        projectId={project.id}
+        update={update}
+      />
+    </>
   );
   return (
     <section className={styles.layout}>
@@ -128,17 +171,7 @@ export function Onboarding(props: OnboardingProps) {
         {hasSession ? (
           <>
             <Transcript {...props} />
-            {(view.pending || (sessionId && !view.failed && props.onPrompt)) && editor}
-            {view.failed && !view.pending && (
-              <>
-                <p role="status">
-                  {view.failed.unconfirmed
-                    ? "上次发送结果未知，再次发送可能会重复执行。"
-                    : "消息未发送，草稿已保留。"}
-                </p>
-                {editor}
-              </>
-            )}
+            {(view.pending || view.failed || (sessionId && props.onPrompt)) && editor}
           </>
         ) : !view.connected && project ? (
           <>
@@ -177,6 +210,79 @@ export function Onboarding(props: OnboardingProps) {
   );
 }
 
+function Failure({
+  view,
+  failed,
+  projectId,
+  busy,
+  onComposerAction,
+}: OnboardingProps & {
+  failed: NonNullable<LocalView["failed"]>;
+  projectId: string;
+}) {
+  const [confirm, setConfirm] = useState(false);
+  const sessionId = editorSession(view);
+  const target = { projectId, ...(sessionId ? { sessionId } : {}) };
+  const failedId = failed.id;
+  const waiting = failed.created && view.detail !== "ready";
+  return (
+    <section className={styles.request} aria-label="上次发送">
+      <p role="status">
+        {failed.unconfirmed
+          ? "上次发送结果未知，再次发送可能会重复执行。"
+          : "消息未发送，草稿已保留。"}
+      </p>
+      {failedId && onComposerAction && (
+        <>
+          {failed.prompt && <p>{failed.prompt}</p>}
+          {failed.references?.map((ref) => (
+            <blockquote key={ref.seq}>{ref.text}</blockquote>
+          ))}
+          {failed.attachments?.map((file) => (
+            <p key={file.id}>{file.filename}</p>
+          ))}
+          {failed.pastedTexts?.length ? <p>已粘贴 {failed.pastedTexts.length} 个文本附件</p> : null}
+          <div className={styles.actions}>
+            {confirm ? (
+              <>
+                <span>丢弃这条消息及其附件？新草稿会保留。</span>
+                <Button onClick={() => setConfirm(false)}>取消</Button>
+                <Button
+                  disabled={busy}
+                  onClick={() => onComposerAction({ ...target, kind: "discardFailed", failedId })}
+                >
+                  确认丢弃
+                </Button>
+              </>
+            ) : (
+              <>
+                {!failed.unconfirmed && (
+                  <Button
+                    disabled={
+                      busy ||
+                      waiting ||
+                      !view.connected ||
+                      !!view.turnActive ||
+                      !!view.stopTarget ||
+                      !!view.requests?.length
+                    }
+                    onClick={() => onComposerAction({ ...target, kind: "retryFailed", failedId })}
+                  >
+                    重试发送
+                  </Button>
+                )}
+                <Button disabled={busy || (!sessionId && waiting)} onClick={() => setConfirm(true)}>
+                  丢弃消息
+                </Button>
+              </>
+            )}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 function Composer({
   view,
   draft,
@@ -185,6 +291,7 @@ function Composer({
   busy,
   onSend,
   onPrompt,
+  onComposerAction,
 }: OnboardingProps & {
   draft: Draft;
   projectId: string;
@@ -194,13 +301,23 @@ function Composer({
   const model = draft.model;
   const [pasteError, setPasteError] = useState("");
   const pastedTexts = draft.pastedTexts ?? [];
-  const sessionId = view.session && view.sessionId;
+  const sessionId = editorSession(view);
+  const target = { projectId, ...(sessionId ? { sessionId } : {}) };
+  const stored = currentDraft(view);
+  const files = stored?.attachments ?? [];
+  const references = stored?.references ?? [];
+  const invalidReference = references.some((ref) => ref.sessionId !== sessionId);
+  const count = files.length + pastedTexts.length;
+  const blocked =
+    !!view.failed?.id && !(view.failed.unconfirmed && view.failed.created && !sessionId);
   const editingDisabled = busy && !view.pending;
   const ready =
     view.connected &&
     !view.pending &&
     !busy &&
-    (draft.prompt.trim() || pastedTexts.length > 0) &&
+    !blocked &&
+    !invalidReference &&
+    (draft.prompt.trim() || count > 0 || references.length > 0) &&
     (sessionId
       ? onPrompt &&
         view.detail === "ready" &&
@@ -212,11 +329,16 @@ function Composer({
         (!model || harness.models.some((item) => item.id === model)));
   function submit() {
     if (!ready) return;
+    const selected = {
+      ...(pastedTexts.length ? { pastedTexts } : {}),
+      ...(files.length ? { attachmentIds: files.map((file) => file.id) } : {}),
+    };
     if (sessionId) {
       onPrompt?.({
+        ...selected,
+        ...(references.length ? { referenceSeqs: references.map((ref) => ref.seq) } : {}),
         sessionId,
         prompt: draft.prompt,
-        ...(pastedTexts.length ? { pastedTexts } : {}),
       });
       return;
     }
@@ -226,7 +348,7 @@ function Composer({
         harnessId: harness.id,
         ...(model ? { model } : {}),
         prompt: draft.prompt,
-        ...(pastedTexts.length ? { pastedTexts } : {}),
+        ...selected,
       });
   }
   return (
@@ -275,9 +397,68 @@ function Composer({
           )}
         </>
       )}
-      <div className={styles.composer}>
-        {pastedTexts.length > 0 && (
+      <div
+        className={styles.composer}
+        data-composer=""
+        data-target-key={view.targetKey}
+        data-project-id={projectId}
+        data-session-id={sessionId}
+      >
+        {invalidReference ? (
+          <p role="alert">引用与当前会话不匹配，请重新打开会话。</p>
+        ) : (
+          sessionId &&
+          references.length > 0 && (
+            <ul className={styles.pastes} aria-label="引用">
+              {references.map((ref) => (
+                <li key={ref.seq}>
+                  <span className={styles.quote}>{ref.text}</span>
+                  <Button
+                    variant="quiet"
+                    size="sm"
+                    disabled={busy}
+                    aria-label="移除引用"
+                    onClick={() =>
+                      onComposerAction?.({
+                        kind: "removeReference",
+                        projectId,
+                        sessionId,
+                        seq: ref.seq,
+                      })
+                    }
+                  >
+                    移除
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )
+        )}
+        {count > 0 && (
           <ul className={styles.pastes} aria-label="附件">
+            {files.map((file) => (
+              <li key={file.id}>
+                <span>
+                  <bdi>{file.filename}</bdi> · {Math.ceil(file.sizeBytes / 1024)} KiB
+                </span>
+                <Button
+                  variant="quiet"
+                  size="sm"
+                  disabled={busy}
+                  aria-label={`移除${file.filename}`}
+                  onClick={() => {
+                    setPasteError("");
+                    onComposerAction?.({
+                      kind: "removeAttachment",
+                      ...target,
+                      attachmentId: file.id,
+                    });
+                  }}
+                >
+                  移除
+                </Button>
+              </li>
+            ))}
             {pastedTexts.map((text, index) => {
               const filename = `粘贴的文本-${index + 1}.txt`;
               return (
@@ -315,13 +496,25 @@ function Composer({
           value={draft.prompt}
           onChange={(event) => update({ ...draft, prompt: event.target.value })}
           onPaste={(event) => {
-            const text = event.clipboardData.getData("text/plain");
+            const data = event.clipboardData;
+            if (data.files?.length || data.getData("text/uri-list")?.startsWith("file:")) {
+              event.preventDefault();
+              if (data.files?.length > 1) setPasteError("请每次粘贴一个文件。");
+              else if (count >= maxPastes)
+                setPasteError("每条消息最多添加 5 个附件，请先移除部分附件。");
+              else if (!busy) {
+                setPasteError("");
+                onComposerAction?.({ kind: "pasteAttachment", ...target });
+              }
+              return;
+            }
+            const text = data.getData("text/plain");
             const size = pasteSize(text);
             setPasteError("");
             if (size <= pasteThreshold) return;
             event.preventDefault();
             if (size > pasteLimit) setPasteError("粘贴的文本超过 10 MiB，请缩短后再试。");
-            else if (pastedTexts.length >= maxPastes)
+            else if (count >= maxPastes)
               setPasteError("每条消息最多添加 5 个附件，请先移除部分附件。");
             else update({ ...draft, pastedTexts: [...pastedTexts, text] });
           }}
@@ -339,9 +532,31 @@ function Composer({
             }
           }}
         />
-        <Button variant="primary" disabled={!ready} onClick={submit}>
-          发送
-        </Button>
+        {blocked && <p role="status">请先处理上次发送的消息，再发送新草稿。</p>}
+        <div className={styles.controls}>
+          {onComposerAction && (
+            <>
+              <Button
+                variant="quiet"
+                disabled={busy || count >= maxPastes}
+                onClick={() => onComposerAction({ kind: "attachFile", ...target })}
+              >
+                选择文件
+              </Button>
+              <Button
+                variant="quiet"
+                data-paste-attachment=""
+                disabled={busy || count >= maxPastes}
+                onClick={() => onComposerAction({ kind: "pasteAttachment", ...target })}
+              >
+                粘贴附件
+              </Button>
+            </>
+          )}
+          <Button variant="primary" disabled={!ready} onClick={submit}>
+            发送
+          </Button>
+        </div>
       </div>
     </>
   );
@@ -384,7 +599,9 @@ function Transcript({
   onAnswer,
   onStop,
   onReturnToDraft,
+  onComposerAction,
 }: OnboardingProps) {
+  const sessionId = editorSession(view);
   const { projectId, manualReturnId } = view;
   const returnableId = manualReturnId ?? view.returnableId;
   return (
@@ -416,9 +633,34 @@ function Transcript({
       )}
       <article aria-label="会话消息" className={styles.transcript}>
         {view.rows.map((row) => (
-          <p data-kind={row.kind} key={row.id}>
-            {row.text}
-          </p>
+          <div data-row={row.kind} key={row.id}>
+            <p data-kind={row.kind}>{row.text}</p>
+            {onComposerAction &&
+              sessionId &&
+              sessionId === view.sessionId &&
+              projectId &&
+              row.seq !== undefined &&
+              row.kind !== "step" && (
+                <Button
+                  size="sm"
+                  variant="quiet"
+                  disabled={
+                    busy || currentDraft(view)?.references?.some((ref) => ref.seq === row.seq)
+                  }
+                  onClick={() => {
+                    if (row.seq !== undefined)
+                      onComposerAction({
+                        kind: "quoteMessage",
+                        projectId,
+                        sessionId,
+                        seq: row.seq,
+                      });
+                  }}
+                >
+                  引用
+                </Button>
+              )}
+          </div>
         ))}
       </article>
       {view.requests?.map((request) =>

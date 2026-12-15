@@ -1,7 +1,13 @@
 import type { LocalDraft, RuntimeAnswer, TurnTarget } from "@koto/client-core";
 import type { NativeStatus } from "./native.ts";
-import { type FirstMessage, isDecision, type LocalView } from "./onboarding-types.ts";
-import { validPastes } from "./paste.ts";
+import {
+  type ComposerAction,
+  type FirstMessage,
+  type Followup,
+  isDecision,
+  type LocalView,
+} from "./onboarding-types.ts";
+import { maxPastes, validPastes } from "./paste.ts";
 
 export const page = "koto-app://desktop/index.html";
 export const sandboxFlag = "--koto-test-sandbox";
@@ -9,6 +15,7 @@ export const statusChannel = "desktop:status";
 export type Snapshot = Pick<NativeStatus, "service" | "automation" | "disk"> & {
   browserCount: number;
 };
+export const dropChannel = "koto:drop";
 export const localChannel = "desktop:local";
 export const updatesChannel = "desktop:local-changed";
 export type Mode = "embedded" | "cli" | "remote";
@@ -18,7 +25,8 @@ export type Intent = { targetKey?: string } & (
   | { kind: "mode"; mode: Mode }
   | { kind: "switch"; machineId: string }
   | { kind: "pair" | "reconnectHub" | "takeover" }
-  | { kind: "prompt"; sessionId: string; prompt: string; pastedTexts?: string[] }
+  | ComposerAction
+  | ({ kind: "prompt" } & Followup)
   | { kind: "read" | "enable" | "connect" | "pick" | "refresh" }
   | { kind: "select"; projectId: string }
   | { kind: "returnToDraft"; projectId: string; pendingId: string }
@@ -60,6 +68,14 @@ function trusted(owner: Sender | undefined, event: Request) {
 function nonempty(value: unknown): value is string {
   return typeof value === "string" && !!value.trim();
 }
+function validSeq(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+function uniqueList<T>(value: unknown, valid: (entry: unknown) => entry is T): value is T[] {
+  if (!Array.isArray(value) || !value.length) return false;
+  for (const entry of value) if (!valid(entry)) return false;
+  return new Set(value).size === value.length;
+}
 function validAnswers(value: unknown): value is NonNullable<RuntimeAnswer["answers"]> {
   return (
     Array.isArray(value) &&
@@ -94,8 +110,23 @@ export function parseIntent(request: unknown): Intent {
   const intent = parsePayload(payload);
   if (!Object.hasOwn(request, "targetKey")) {
     if (
-      ["mode", "switch", "pair", "takeover", "reconnectHub", "prompt"].includes(intent.kind) ||
-      (intent.kind === "draft" && intent.sessionId !== undefined)
+      [
+        "mode",
+        "switch",
+        "pair",
+        "takeover",
+        "reconnectHub",
+        "prompt",
+        "attachFile",
+        "pasteAttachment",
+        "removeAttachment",
+        "quoteMessage",
+        "removeReference",
+        "retryFailed",
+        "discardFailed",
+      ].includes(intent.kind) ||
+      (intent.kind === "draft" && intent.sessionId !== undefined) ||
+      (intent.kind === "send" && intent.attachmentIds)
     )
       throw new StatusDenied("拒绝访问");
     return intent;
@@ -111,6 +142,15 @@ function parsePayload(request: Record<string, unknown>): Intent {
   >;
   const { sessionId, turnId, requestId, decision, selectedOptionId, text, answers } =
     request as Record<string, unknown>;
+  const { attachmentIds, referenceSeqs } = request;
+  if (
+    attachmentIds !== undefined &&
+    (!uniqueList(attachmentIds, nonempty) ||
+      attachmentIds.length + (Array.isArray(pastedTexts) ? pastedTexts.length : 0) > maxPastes)
+  )
+    throw new StatusDenied("拒绝访问");
+  if (referenceSeqs !== undefined && !uniqueList(referenceSeqs, validSeq))
+    throw new StatusDenied("拒绝访问");
   switch (kind) {
     case "mode": {
       const mode = request.mode;
@@ -122,15 +162,54 @@ function parsePayload(request: Record<string, unknown>): Intent {
       if (keys.length === 2 && nonempty(request.machineId))
         return { kind, machineId: request.machineId };
       break;
+    case "attachFile":
+    case "pasteAttachment":
+    case "removeAttachment":
+    case "quoteMessage":
+    case "removeReference":
+    case "retryFailed":
+    case "discardFailed": {
+      if (!nonempty(projectId) || (Object.hasOwn(request, "sessionId") && !nonempty(sessionId)))
+        break;
+      const target = { projectId, ...(nonempty(sessionId) ? { sessionId } : {}) };
+      const { attachmentId, failedId, seq } = request;
+      if (kind === "attachFile" || kind === "pasteAttachment") {
+        if (keys.length === 1 + Object.keys(target).length) return { kind, ...target };
+        break;
+      }
+      if (keys.length !== 2 + Object.keys(target).length) break;
+      if (kind === "removeAttachment" && nonempty(attachmentId))
+        return { kind, ...target, attachmentId };
+      if ((kind === "retryFailed" || kind === "discardFailed") && nonempty(failedId))
+        return { kind, ...target, failedId };
+      if (
+        (kind === "quoteMessage" || kind === "removeReference") &&
+        nonempty(sessionId) &&
+        validSeq(seq)
+      )
+        return { kind, projectId, sessionId, seq };
+      break;
+    }
     case "prompt":
       if (
-        keys.every((key) => ["kind", "sessionId", "prompt", "pastedTexts"].includes(key)) &&
+        keys.every((key) =>
+          ["kind", "sessionId", "prompt", "pastedTexts", "attachmentIds", "referenceSeqs"].includes(
+            key,
+          ),
+        ) &&
         nonempty(sessionId) &&
         typeof prompt === "string" &&
         (pastedTexts === undefined || validPastes(pastedTexts)) &&
-        (nonempty(prompt) || pastedTexts)
+        (nonempty(prompt) || pastedTexts || attachmentIds || referenceSeqs)
       )
-        return { kind, sessionId, prompt, ...(pastedTexts ? { pastedTexts } : {}) };
+        return {
+          kind,
+          sessionId,
+          prompt,
+          ...(attachmentIds ? { attachmentIds } : {}),
+          ...(referenceSeqs ? { referenceSeqs } : {}),
+          ...(pastedTexts ? { pastedTexts } : {}),
+        };
       break;
     case "stop":
       if (keys.length === 3 && nonempty(sessionId) && nonempty(turnId))
@@ -198,6 +277,7 @@ function parsePayload(request: Record<string, unknown>): Intent {
       if (
         keys.every(
           (key) =>
+            (key === "attachmentIds" && kind === "send") ||
             (key === "sessionId" && kind === "draft" && nonempty(sessionId)) ||
             ["kind", "projectId", "harnessId", "prompt", "model", "pastedTexts"].includes(key),
         ) &&
@@ -206,7 +286,7 @@ function parsePayload(request: Record<string, unknown>): Intent {
           (kind === "draft" && harnessId === undefined && model === undefined)) &&
         typeof prompt === "string" &&
         (pastedTexts === undefined || validPastes(pastedTexts)) &&
-        (kind === "draft" || nonempty(prompt) || pastedTexts !== undefined) &&
+        (kind === "draft" || nonempty(prompt) || pastedTexts !== undefined || attachmentIds) &&
         (model === undefined || nonempty(model))
       ) {
         const message = {
@@ -222,7 +302,8 @@ function parsePayload(request: Record<string, unknown>): Intent {
             ...(nonempty(sessionId) ? { sessionId } : {}),
             ...(harnessId ? { harnessId } : {}),
           };
-        if (harnessId) return { kind, ...message, harnessId };
+        if (harnessId)
+          return { kind, ...message, harnessId, ...(attachmentIds ? { attachmentIds } : {}) };
       }
   }
   throw new StatusDenied("拒绝访问");
