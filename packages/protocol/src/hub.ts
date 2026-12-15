@@ -432,12 +432,19 @@ export const hubMachineProxyParamsSchema = z.object({
 export type HubMachineProxyParams = z.infer<typeof hubMachineProxyParamsSchema>;
 
 export const hubSessionHandoffPreviewParamsSchema = z.object({
+  targetMachineId: nonEmptyString.optional(),
+  targetProjectId: nonEmptyString.optional(),
+  targetHarnessId: harnessIdSchema.optional(),
+  createWorktree: sessionCreateWorktreeSpecSchema.optional(),
+  useMainWorkspace: z.boolean().optional(),
+  note: z.string().optional(),
   sourceSessionId: nonEmptyString,
   sourceMachineId: nonEmptyString.optional(),
 });
 export type HubSessionHandoffPreviewParams = z.infer<typeof hubSessionHandoffPreviewParamsSchema>;
 
 export const hubSessionHandoffPreviewResultSchema = z.object({
+  renderedPrompt: nonEmptyString.optional(),
   sourceSession: codingSessionSchema,
   sourceMachine: machineStateSchema,
   sourceProject: projectSchema.optional(),
@@ -453,6 +460,7 @@ export const hubSessionHandoffPreviewResultSchema = z.object({
 export type HubSessionHandoffPreviewResult = z.infer<typeof hubSessionHandoffPreviewResultSchema>;
 
 export const hubSessionHandoffParamsSchema = z.object({
+  expectedPrompt: nonEmptyString.optional(),
   sourceSessionId: nonEmptyString,
   sourceMachineId: nonEmptyString.optional(),
   targetMachineId: nonEmptyString,

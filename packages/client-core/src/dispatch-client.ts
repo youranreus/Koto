@@ -59,6 +59,7 @@ export function parseDispatchAction(raw: unknown): DispatchAction {
 }
 function card({
   proposalId,
+  sourceMindSessionId,
   status,
   action,
   prompt,
@@ -78,6 +79,7 @@ function card({
 }: DispatchProposal) {
   return {
     proposalId,
+    sourceMindSessionId,
     status,
     action,
     prompt: editedPrompt ?? prompt,
@@ -412,7 +414,15 @@ export class DispatchClient {
                 ? "已批准并派发。"
                 : "已批准，请核对执行结果。",
         });
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "already_resolved") {
+        if (this.hub === hub)
+          this.update({
+            notice: "已在另一台设备处理。",
+            proposals: this.view.proposals.filter((p) => p.proposalId !== a.proposalId),
+          });
+        throw Error("已在另一台设备处理。");
+      }
       if (this.hub === hub) this.update({ notice: "请核对派发结果，其他设备可能已经处理。" });
       throw Error("未收到有效回执，请核对派发结果。");
     }

@@ -178,6 +178,9 @@ it("arbitrates competing decisions at Hub and only runs the winning edited promp
       runtimeMode: "approval-required",
     });
   const results = await Promise.allSettled([decide(a, "edit-A"), decide(b, "edit-B")]);
+  for (const client of [a, b])
+    expect(client.snapshot().proposals[0]?.sourceMindSessionId).toBe("assistant");
+  expect([a.snapshot().notice, b.snapshot().notice]).toContain("已在另一台设备处理。");
   expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
   await expect
     .poll(() => prompts)
@@ -277,6 +280,27 @@ it("previews unsaved files, checks the exact trusted target, and opens one linke
   };
   await expect(client.run({ ...handoff, targetProjectId: one.projectId })).rejects.toThrow();
   expect(client.snapshot().preview?.sessionId).toBe(sessionId);
+  const selected = {
+    sourceSessionId: sessionId,
+    sourceMachineId: one.machineId,
+    targetProjectId: two.projectId,
+    targetMachineId: two.machineId,
+    targetHarnessId: "codex",
+    useMainWorkspace: true,
+    note: "Check this",
+  };
+  const { renderedPrompt } = (await services.request("hub.session.handoff.preview", selected)) as {
+    renderedPrompt: string;
+  };
+  expect(renderedPrompt).toContain("retain the earlier discussion");
+  expect(renderedPrompt).toContain("Check this");
+  await expect(
+    services.request(
+      "hub.session.handoff",
+      { ...selected, expectedPrompt: "modified" },
+      crypto.randomUUID(),
+    ),
+  ).rejects.toThrow();
   await client.run(handoff);
   const child = client.snapshot().links.find((item) => item.parent.sessionId === sessionId)?.child;
   expect(child).toMatchObject({ machineId: two.machineId, projectId: two.projectId });

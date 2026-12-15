@@ -440,7 +440,28 @@ export class CrossMachineHandoffOrchestrator {
       workspace: inspection.workspace,
     });
 
+    let renderedPrompt: string | undefined;
+    if (params.targetMachineId && params.targetProjectId && params.targetHarnessId) {
+      const targetMachine = this.requireMachine(params.targetMachineId, "Target");
+      const project = recommendedTargetProjects.find(
+        (p) => p.machineId === targetMachine.machineId && p.projectId === params.targetProjectId,
+      );
+      if (!project)
+        throw new KotoTransportError(
+          createKotoError("invalid_request", "Invalid target project", false),
+        );
+      const brief = await this.generateBrief(
+        { ...params, targetHarnessId: params.targetHarnessId },
+        sourceSession,
+        sourceMachine,
+        targetMachine,
+        project,
+        inspection,
+      );
+      renderedPrompt = brief.renderedPrompt;
+    }
     return hubSessionHandoffPreviewResultSchema.parse({
+      ...(renderedPrompt ? { renderedPrompt } : {}),
       sourceSession,
       sourceMachine,
       ...(sourceProject !== undefined ? { sourceProject } : {}),
@@ -453,6 +474,68 @@ export class CrossMachineHandoffOrchestrator {
       recommendedTargetProjects,
       generatedAt: new Date(this.now()).toISOString(),
     });
+  }
+
+  private async generateBrief(
+    params: HubSessionHandoffPreviewParams & { targetHarnessId: HarnessId },
+    sourceSession: CodingSession,
+    sourceMachine: MachineState,
+    targetMachine: MachineState,
+    targetProject: Project,
+    inspection: { workspace: HandoffWorkspaceSummary; sourceMachineOnline: boolean },
+  ) {
+    // 2. Gather recent normalized transcript from Hub persisted index (with online snapshot fallback if Hub index is empty)
+    const indexedTranscript = this.store.getSessionTranscript(
+      {
+        sessionId: sourceSession.sessionId,
+        machineId: sourceMachine.machineId,
+        limit: 200,
+      },
+      { nowMs: this.now() },
+    );
+    let extracted = extractTranscriptFromHubEntries(indexedTranscript.entries);
+
+    if (extracted.entries.length === 0 && inspection.sourceMachineOnline) {
+      try {
+        const rawSnapshot = await this.proxyRouter.forwardRpc({
+          store: this.store,
+          machineId: sourceMachine.machineId,
+          method: "session.snapshot",
+          params: { sessionId: sourceSession.sessionId },
+        });
+        const snapshot = sessionSnapshotSchema.parse(rawSnapshot);
+        extracted = extractTranscriptFromEventFrames(snapshot.recentEvents);
+      } catch {
+        // Non-fatal: continue with persisted transcript if source disconnected mid-flight
+      }
+    }
+
+    const mergedWorkspace: HandoffWorkspaceSummary = {
+      ...inspection.workspace,
+      ...(inspection.workspace.diffFiles === undefined && extracted.latestDiffFiles !== undefined
+        ? { diffFiles: extracted.latestDiffFiles }
+        : {}),
+    };
+
+    const generatedAt = new Date(this.now()).toISOString();
+    const targetBranchHint =
+      params.createWorktree?.branch ??
+      (params.useMainWorkspace === true ? targetProject.defaultBranch : undefined);
+
+    const brief = buildCrossMachineHandoffBrief({
+      sourceSession,
+      sourceMachine,
+      targetMachine,
+      targetProject,
+      targetHarnessId: params.targetHarnessId,
+      ...(targetBranchHint !== undefined ? { targetBranch: targetBranchHint } : {}),
+      workspace: mergedWorkspace,
+      recentTranscript: extracted.entries,
+      ...(params.note !== undefined ? { note: params.note } : {}),
+      generatedAt,
+    });
+
+    return brief;
   }
 
   async execute(
@@ -515,7 +598,11 @@ export class CrossMachineHandoffOrchestrator {
         : randomUUID();
 
     // Same-machine path via hub.session.handoff: delegate cleanly to target Machine's native session.handoff
-    if (sourceMachine.machineId === targetMachine.machineId) {
+    // Confirmed previews use the same brief renderer even when changing tools locally.
+    if (
+      sourceMachine.machineId === targetMachine.machineId &&
+      params.expectedPrompt === undefined
+    ) {
       const sameMachineParams: JsonObject = {
         sourceSessionId: sourceSession.sessionId,
         targetHarnessId: params.targetHarnessId,
@@ -594,56 +681,19 @@ export class CrossMachineHandoffOrchestrator {
         : undefined,
     );
 
-    // 2. Gather recent normalized transcript from Hub persisted index (with online snapshot fallback if Hub index is empty)
-    const indexedTranscript = this.store.getSessionTranscript(
-      {
-        sessionId: sourceSession.sessionId,
-        machineId: sourceMachine.machineId,
-        limit: 200,
-      },
-      { nowMs: this.now() },
-    );
-    let extracted = extractTranscriptFromHubEntries(indexedTranscript.entries);
-
-    if (extracted.entries.length === 0 && inspection.sourceMachineOnline) {
-      try {
-        const rawSnapshot = await this.proxyRouter.forwardRpc({
-          store: this.store,
-          machineId: sourceMachine.machineId,
-          method: "session.snapshot",
-          params: { sessionId: sourceSession.sessionId },
-        });
-        const snapshot = sessionSnapshotSchema.parse(rawSnapshot);
-        extracted = extractTranscriptFromEventFrames(snapshot.recentEvents);
-      } catch {
-        // Non-fatal: continue with persisted transcript if source disconnected mid-flight
-      }
-    }
-
-    const mergedWorkspace: HandoffWorkspaceSummary = {
-      ...inspection.workspace,
-      ...(inspection.workspace.diffFiles === undefined && extracted.latestDiffFiles !== undefined
-        ? { diffFiles: extracted.latestDiffFiles }
-        : {}),
-    };
-
-    const generatedAt = new Date(this.now()).toISOString();
-    const targetBranchHint =
-      params.createWorktree?.branch ??
-      (params.useMainWorkspace === true ? targetProject.defaultBranch : undefined);
-
-    const brief = buildCrossMachineHandoffBrief({
+    const brief = await this.generateBrief(
+      params,
       sourceSession,
       sourceMachine,
       targetMachine,
       targetProject,
-      targetHarnessId: params.targetHarnessId,
-      ...(targetBranchHint !== undefined ? { targetBranch: targetBranchHint } : {}),
-      workspace: mergedWorkspace,
-      recentTranscript: extracted.entries,
-      ...(params.note !== undefined ? { note: params.note } : {}),
-      generatedAt,
-    });
+      inspection,
+    );
+    if (params.expectedPrompt !== undefined && params.expectedPrompt !== brief.renderedPrompt)
+      throw new KotoTransportError(
+        createKotoError("invalid_request", "Handoff preview has changed", false),
+      );
+    const mergedWorkspace = brief.workspace;
 
     const handoffSource: HandoffSourceSummary = {
       sessionId: sourceSession.sessionId,

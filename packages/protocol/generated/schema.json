@@ -3645,6 +3645,10 @@
         "createWorktree": {
           "$ref": "#/$defs/SessionCreateWorktreeSpec"
         },
+        "expectedPrompt": {
+          "minLength": 1,
+          "type": "string"
+        },
         "interactionMode": {
           "$ref": "#/$defs/InteractionMode"
         },
@@ -3719,6 +3723,12 @@
       "$id": "#/$defs/HubSessionHandoffPreviewParams",
       "additionalProperties": false,
       "properties": {
+        "createWorktree": {
+          "$ref": "#/$defs/SessionCreateWorktreeSpec"
+        },
+        "note": {
+          "type": "string"
+        },
         "sourceMachineId": {
           "minLength": 1,
           "type": "string"
@@ -3726,6 +3736,20 @@
         "sourceSessionId": {
           "minLength": 1,
           "type": "string"
+        },
+        "targetHarnessId": {
+          "$ref": "#/$defs/HarnessId"
+        },
+        "targetMachineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "targetProjectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "useMainWorkspace": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -3753,6 +3777,10 @@
             "$ref": "#/$defs/Project"
           },
           "type": "array"
+        },
+        "renderedPrompt": {
+          "minLength": 1,
+          "type": "string"
         },
         "sourceMachine": {
           "$ref": "#/$defs/MachineState"
