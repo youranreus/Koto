@@ -1,0 +1,38 @@
+import { useState } from "react";
+import { createRoot } from "react-dom/client";
+import "../src/app.css";
+import { FileReaderPane, type FileReaderProps } from "../src/file-reader.tsx";
+
+function ReaderFixture() {
+  const [line, setLine] = useState(390);
+  const [quote, setQuote] = useState("");
+  const [doc] = useState<FileReaderProps["document"]>(() => {
+    const sample = location.hash.slice(1);
+    if (sample === "large") {
+      const text = `${"a".repeat(70000)}前端\n${"1234567890  ".repeat(210000)}\n尾部内容`;
+      return { kind: "text", path: "example.txt", revision: "2", byteLength: text.length, text };
+    }
+    if (sample === "markdown") {
+      const text =
+        "# 说明\n\n[外链](https://example.invalid) ![禁止访问](https://example.invalid/img) <iframe src='https://example.invalid'></iframe>\n\n**结束**";
+      return { kind: "text", path: "readme.md", revision: "3", byteLength: text.length, text };
+    }
+    const text = Array.from({ length: 926 }, (_, i) => `const value = ${i + 1}`).join("\r\n");
+    return { kind: "text", path: "example.ts", revision: "1", byteLength: text.length, text };
+  });
+  return (
+    <>
+      <section style={{ height: "600px" }}>
+        <FileReaderPane
+          document={doc}
+          line={line}
+          onLine={setLine}
+          onQuote={(start, end, text) => setQuote(JSON.stringify({ start, end, text }))}
+        />
+      </section>
+      <output>{quote}</output>
+    </>
+  );
+}
+const main = document.querySelector("main");
+if (main) createRoot(main).render(<ReaderFixture />);

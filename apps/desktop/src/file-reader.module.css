@@ -1,0 +1,43 @@
+.pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+}
+.tools {
+  display: flex;
+  align-items: center;
+  gap: var(--koto-spacing-xs);
+  padding: var(--koto-spacing-xs);
+  border-bottom: 1px solid var(--koto-border-tertiary);
+  overflow: auto;
+  flex: none;
+  white-space: nowrap;
+}
+.tools input[type="number"] {
+  width: 7em;
+  font-variant-numeric: tabular-nums;
+}
+.host {
+  min-height: 0;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+.tools {
+  flex-wrap: wrap;
+  color: var(--koto-text-secondary);
+  font-size: var(--koto-font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+.tools input[type="search"] {
+  flex: 1;
+  min-width: 9em;
+}
+.preview {
+  overflow: auto;
+  min-height: 0;
+  padding: var(--koto-spacing-md);
+  flex: 1;
+}
