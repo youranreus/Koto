@@ -13,3 +13,9 @@ it.each([
   expect(html).toContain(">403</span>");
   expect(html).not.toContain("<script>");
 });
+
+it("preserves the last byte of a 64 KiB page without inert line expansion controls", async () => {
+  const html = await renderSource("x.swift", `${"a".repeat(65530)}TARGET`, 410);
+  expect(html.includes("TARGET")).toBe(true);
+  expect(html).not.toContain("Show full line");
+});
