@@ -151,6 +151,7 @@ export class ProjectReadManager {
     }
 
     let cwd = project.rootPath;
+    let worktreeId: string | undefined;
     if (sessionId !== undefined) {
       const session = this.store.getSession(sessionId);
       if (session === undefined) {
@@ -171,6 +172,24 @@ export class ProjectReadManager {
         );
       }
       cwd = session.cwd;
+      worktreeId = session.worktreeId;
+      if (expectedCwd !== undefined) {
+        const tree = worktreeId ? this.store.getWorktree(worktreeId) : undefined;
+        if (
+          project.machineId !== this.store.machineId ||
+          session.machineId !== project.machineId ||
+          (worktreeId
+            ? !tree ||
+              tree.machineId !== project.machineId ||
+              tree.projectId !== projectId ||
+              tree.status !== "active" ||
+              tree.path !== cwd
+            : project.rootPath !== cwd)
+        )
+          throw new KotoTransportError(
+            createKotoError("conflict", "Workspace registration changed", false),
+          );
+      }
     }
 
     const actualCwd = withSourceFileErrors(() => realpathSync(cwd));
@@ -179,7 +198,14 @@ export class ProjectReadManager {
       process.platform === "darwin"
         ? resolve(cwd).replace(/^\/(tmp|var|etc)(?=\/|$)/, "/private/$1")
         : resolve(cwd);
-    if (expectedCwd !== undefined && (expectedCwd !== cwd || registered !== actualCwd)) {
+    if (
+      expectedCwd !== undefined &&
+      (expectedCwd !== cwd ||
+        registered !== actualCwd ||
+        !withSourceFileErrors(() =>
+          this.store.verifyOrBindDirectory(projectId, worktreeId, actualCwd),
+        ))
+    ) {
       throw new KotoTransportError(createKotoError("conflict", "Workspace changed", false));
     }
     return {
@@ -191,11 +217,12 @@ export class ProjectReadManager {
 
   readonly searches = new WorkspaceSearches();
 
-  searchProject(params: ProjectSearchParams) {
-    return this.searches.run(
-      this.resolveTargetDirectory(params.projectId, params.sessionId, params.expectedCwd),
-      params,
-    );
+  async searchProject(params: ProjectSearchParams) {
+    const resolveTarget = () =>
+      this.resolveTargetDirectory(params.projectId, params.sessionId, params.expectedCwd);
+    const result = await this.searches.run(resolveTarget(), params);
+    if (params.expectedCwd) resolveTarget();
+    return result;
   }
 
   listDirectory(params: ProjectDirectoryListParams): ProjectDirectoryListResult {
@@ -328,6 +355,8 @@ export class ProjectReadManager {
       }
       const path = relative(target.cwd, realFilePath).replaceAll("\\", "/");
       const result = await read(file, path, target.machineId);
+      if (params.expectedCwd)
+        this.resolveTargetDirectory(params.projectId, params.sessionId, params.expectedCwd);
       if (
         params.expectedCwd &&
         withSourceFileErrors(() => {

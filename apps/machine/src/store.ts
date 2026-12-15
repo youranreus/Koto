@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { copyFileSync, existsSync } from "node:fs";
+import { copyFileSync, existsSync, statSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -465,6 +465,11 @@ export interface RemoveProjectOutcome {
   readonly machineSeq: number;
   readonly event?: EventFrame;
   readonly deduplicated: boolean;
+}
+
+function directoryIdentity(path: string) {
+  const stat = statSync(path, { bigint: true, throwIfNoEntry: false });
+  return stat?.isDirectory() ? `${stat.dev}:${stat.ino}` : undefined;
 }
 
 export class MachineStore {
@@ -1179,6 +1184,28 @@ export class MachineStore {
     return row !== undefined ? this.rowToProject(row) : undefined;
   }
 
+  private registerDirectoryInTx(key: string, path: string) {
+    // Keep offline registrations possible, but never silently rebind a known directory.
+    const identity = directoryIdentity(path);
+    if (identity)
+      this.db.prepare("INSERT INTO machine_meta (key,value) VALUES (?,?)").run(key, identity);
+  }
+
+  verifyOrBindDirectory(projectId: string, worktreeId: string | undefined, path: string) {
+    this.assertOpen();
+    const identity = directoryIdentity(path);
+    if (!identity) return false;
+    const key = worktreeId ? `worktree-dir:${worktreeId}` : `project-dir:${projectId}`;
+    const stored = this.db.prepare("SELECT value FROM machine_meta WHERE key = ?").get(key);
+    if (stored) return stored.value === identity;
+    // Legacy registrations have no inode history. Bind at first scoped access only.
+    return (
+      this.db
+        .prepare("INSERT OR IGNORE INTO machine_meta (key,value) VALUES (?,?)")
+        .run(key, identity).changes === 1
+    );
+  }
+
   registerProject(input: RegisterProjectInput, nowMs: number = Date.now()): RegisterProjectOutcome {
     this.assertOpen();
 
@@ -1272,6 +1299,7 @@ export class MachineStore {
           project.updatedAt,
         );
 
+      this.registerDirectoryInTx(`project-dir:${project.projectId}`, project.rootPath);
       const inserted = this.insertEventInTx(
         "project.registered",
         { project: project as unknown as JsonObject },
@@ -1460,6 +1488,14 @@ export class MachineStore {
 
     const event = this.withTransaction(() => {
       this.db.prepare("DELETE FROM projects WHERE project_id = ?").run(input.projectId);
+      this.db
+        .prepare("DELETE FROM machine_meta WHERE key = ?")
+        .run(`project-dir:${input.projectId}`);
+      this.db
+        .prepare(
+          "DELETE FROM machine_meta WHERE key IN (SELECT 'worktree-dir:' || worktree_id FROM managed_worktrees WHERE project_id = ?)",
+        )
+        .run(input.projectId);
 
       const inserted = this.insertEventInTx(
         "project.removed",
@@ -3508,6 +3544,7 @@ export class MachineStore {
           worktree.updatedAt,
         );
 
+      this.registerDirectoryInTx(`worktree-dir:${worktree.worktreeId}`, worktree.path);
       const inserted = this.insertEventInTx(
         "worktree.created",
         { worktree: worktree as unknown as JsonObject },
@@ -3572,6 +3609,9 @@ export class MachineStore {
 
     const event = this.withTransaction(() => {
       this.db.prepare("DELETE FROM managed_worktrees WHERE worktree_id = ?").run(input.worktreeId);
+      this.db
+        .prepare("DELETE FROM machine_meta WHERE key = ?")
+        .run(`worktree-dir:${input.worktreeId}`);
 
       const inserted = this.insertEventInTx(
         "worktree.removed",

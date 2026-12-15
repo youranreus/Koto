@@ -30,6 +30,119 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
     }
   });
 
+  function createSession(store: MachineStore, projectId: string, cwd: string, worktreeId?: string) {
+    const { session } = store.createSession({
+      projectId,
+      ...(worktreeId ? { worktreeId, worktreePath: cwd } : {}),
+      cwd,
+      harnessId: "codex",
+      title: "Code",
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      origin: "user",
+      capabilities: {
+        resumeSession: true,
+        loadSession: true,
+        listSessions: true,
+        cancelTurn: true,
+        steerTurn: false,
+        requestPermission: true,
+        thinkingStream: true,
+        planStream: true,
+        diffStream: true,
+        imageInput: true,
+        embeddedContext: true,
+        rewindCheckpoint: false,
+      },
+    });
+    return session;
+  }
+
+  it.each(["project", "worktree"])(
+    "rejects a different directory replacing the %s before first access, even after restart",
+    async (kind) => {
+      const root = makeTempDir("koto-replaced-");
+      const options = { dbPath: join(root, "store.db"), machineId: "m" };
+      let store = new MachineStore(options);
+      try {
+        const main = join(root, "main");
+        mkdirSync(main);
+        const {
+          project: { projectId },
+        } = store.registerProject({ rootPath: main, name: "Main" });
+        const cwd = kind === "worktree" ? join(root, "checkout") : main;
+        if (kind === "worktree") mkdirSync(cwd);
+        const worktreeId =
+          kind === "worktree"
+            ? store.createWorktreeRecord({
+                projectId,
+                slug: "checkout",
+                path: cwd,
+                branch: "feature",
+              }).worktree.worktreeId
+            : undefined;
+        const { sessionId } = createSession(store, projectId, cwd, worktreeId);
+        const target = { projectId, sessionId, expectedCwd: cwd };
+        const chunk = { ...target, path: "same.txt", offset: 0 };
+        writeFileSync(join(cwd, chunk.path), "original");
+        store.close();
+        const old = join(root, "old");
+        renameSync(cwd, old);
+        mkdirSync(cwd);
+        writeFileSync(join(cwd, chunk.path), "replacement");
+        store = new MachineStore(options);
+        const reader = new ProjectReadManager({ store, getEnv: () => process.env });
+        await expect(reader.readFileChunk(chunk)).rejects.toMatchObject({ code: "conflict" });
+        expect(() => reader.listDirectory({ ...target, path: "." })).toThrow();
+        await expect(
+          reader.searchProject({ ...target, searchId: "find", query: "replacement", mode: "text" }),
+        ).rejects.toMatchObject({ code: "conflict" });
+        renameSync(cwd, join(root, "other"));
+        renameSync(old, cwd);
+        expect(Buffer.from((await reader.readFileChunk(chunk)).data, "base64").toString()).toBe(
+          "original",
+        );
+      } finally {
+        store.close();
+      }
+    },
+  );
+
+  it("pins an unrecorded directory at first scoped access and allows explicit re-registration", async () => {
+    const root = makeTempDir("koto-legacy-");
+    const options = { dbPath: join(root, "store.db"), machineId: "m" };
+    let store = new MachineStore(options);
+    try {
+      const cwd = join(root, "project");
+      const register = () => {
+        const {
+          project: { projectId },
+        } = store.registerProject({ rootPath: cwd, name: "Project" });
+        const { sessionId } = createSession(store, projectId, cwd);
+        return { projectId, sessionId, expectedCwd: cwd, path: "file.ts", offset: 0 };
+      };
+      const request = register();
+      mkdirSync(cwd);
+      writeFileSync(join(cwd, "file.ts"), "initial");
+      const reader = () => new ProjectReadManager({ store, getEnv: () => process.env });
+      await reader().readFileChunk(request);
+      store.close();
+      renameSync(cwd, join(root, "old"));
+      mkdirSync(cwd);
+      writeFileSync(join(cwd, "file.ts"), "new");
+      store = new MachineStore(options);
+      await expect(reader().readFileChunk(request)).rejects.toMatchObject({ code: "conflict" });
+      store.removeProject({ projectId: request.projectId });
+      const next = register();
+      await expect(reader().readFileChunk(request)).rejects.toMatchObject({ code: "not_found" });
+      expect(Buffer.from((await reader().readFileChunk(next)).data, "base64").toString()).toBe(
+        "new",
+      );
+    } finally {
+      store.close();
+    }
+  });
+
   it("refuses a substituted ancestor when a checkout has an identically named file", async () => {
     const root = makeTempDir("koto-scope-");
     const store = new MachineStore({ dbPath: join(root, "store.db"), machineId: "m" });
@@ -41,29 +154,7 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
         writeFileSync(join(dir, "file.ts"), name);
       }
       const { project } = store.registerProject({ rootPath: cwd, name: "Branch" });
-      const { session } = store.createSession({
-        projectId: project.projectId,
-        cwd,
-        harnessId: "codex",
-        title: "Code",
-        runtimeMode: "approval-required",
-        interactionMode: "default",
-        origin: "user",
-        capabilities: {
-          resumeSession: true,
-          loadSession: true,
-          listSessions: true,
-          cancelTurn: true,
-          steerTurn: false,
-          requestPermission: true,
-          thinkingStream: true,
-          planStream: true,
-          diffStream: true,
-          imageInput: true,
-          embeddedContext: true,
-          rewindCheckpoint: false,
-        },
-      });
+      const session = createSession(store, project.projectId, cwd);
       const manager = new ProjectReadManager({ store, getEnv: () => process.env });
       const request = {
         projectId: project.projectId,
