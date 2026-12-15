@@ -166,3 +166,43 @@ test("revoked cached context and folded patches stay hidden until validated", as
   await expect(section.getByRole("alert")).toBeVisible({ timeout: 1500 });
   await expect(section.getByText("context", { exact: true })).toHaveCount(0);
 });
+
+test("a truncated patch stays isolated while a sibling switches back to unified lines", async ({
+  page,
+}) => {
+  await page.goto("https://review.invalid/#truncated");
+  await page.reload();
+  const section = page.locator('section[data-path="src/a.txt"]');
+  const failed = page.locator('section[data-path="bad"]');
+  await expect(failed.getByRole("alert")).toBeVisible();
+  await expect(failed.locator("diffs-container")).toHaveCount(0);
+  await page.getByRole("button", { name: "双栏" }).click();
+  await expect(section.locator("[data-diff-type=split]")).toBeVisible();
+  await page.getByRole("button", { name: "单栏" }).click();
+  await expect(section.locator("[data-diff-type=single]")).toBeVisible();
+  await expect(section.getByText("after", { exact: true })).toBeVisible();
+  await expect(section.locator('[data-column-number="2"]')).toBeVisible();
+});
+
+test("one scroll viewport crosses files and pins the active file header", async ({ page }) => {
+  await page.goto("https://review.invalid/#scroll");
+  await page.reload();
+  const first = page.locator('section[data-path="src/a.txt"]');
+  const last = page.locator('section[data-path="src/b.txt"]');
+  await expect(first.getByText("000001 ", { exact: false })).toBeVisible();
+  const header = first.locator("header");
+  const top = await header.evaluate((el) => el.getBoundingClientRect().top);
+  await first.hover({ position: { x: 40, y: 200 } });
+  await page.mouse.wheel(0, 800);
+  await expect.poll(() => first.evaluate((el) => el.getBoundingClientRect().top)).toBeLessThan(0);
+  await expect(header).toBeInViewport({ ratio: 1 });
+  expect(await header.evaluate((el) => el.getBoundingClientRect().top)).toBeCloseTo(top, 0);
+  await page.mouse.wheel(0, 1000000);
+  await expect(last.getByText("b-only", { exact: true })).toBeInViewport();
+  await expect(last.locator("header")).toBeInViewport({ ratio: 1 });
+  // Both headers can fit when the second patch is short.
+  const secondTop = await last.locator("header").evaluate((el) => el.getBoundingClientRect().top);
+  expect(await header.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(
+    secondTop,
+  );
+});

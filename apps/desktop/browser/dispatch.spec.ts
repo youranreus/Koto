@@ -91,9 +91,17 @@ test("shows the existing child and requires acknowledgement after an unverified 
   await expect(dialog.getByRole("button", { name: "确认交接", exact: true })).toHaveCount(0);
   await expect(dialog.getByText("重新读取")).toHaveCount(0);
   await dialog.getByRole("button", { name: /已建会话/ }).click();
-  await expect(page.locator("output")).toHaveText("child");
+  await expect(page.locator("output")).toHaveText("m/repo/child");
   await page.getByRole("button", { name: "交接会话" }).click();
-  await expect(page.locator("output")).toHaveText("child");
+  await expect(page.locator("output")).toHaveText("m/repo/child");
   await dialog.getByRole("button", { name: "已核对，重新预览" }).click();
   await expect(page.locator("output")).toContainText('"reviewedId":"attempt"');
+});
+
+test("recent dispatch opens the created session on its own device and project", async ({
+  page,
+}) => {
+  await page.getByText("近期派发").click();
+  await page.getByRole("button", { name: "打开会话", exact: true }).click();
+  await expect(page.locator("output")).toHaveText("m/repo/target");
 });

@@ -1043,6 +1043,7 @@ it("reads complete matching revisions from the selected local and remote workspa
     const text = lines.join("\r\n");
     writeFileSync(join(machine.project, path), text);
     expect((await files.list("Folder")).entries).toEqual([{ name: "notes.md", directory: false }]);
+    expect((await files.search("notes.md", "name")).matches).toEqual([{ path }]);
     expect((await files.search("folder/not", "name")).matches).toEqual([{ path }]);
     expect((await files.search("casesensitive", "text")).matches).toEqual([]);
     expect((await files.search("CaseSensitive", "text")).matches).toMatchObject([
@@ -1482,18 +1483,26 @@ it("restores pinned worktree files and review across a desktop restart without k
     throw Error("unexpected local access");
   };
   const chunks: Buffer[] = [];
-  function launch() {
+  function launch(failure?: "offline" | "rejected") {
     const app = new DesktopWorkspace(
       root,
       new DesktopProfile(root, cipher),
       {
-        terminalData: ({ data }) => chunks.push(Buffer.from(data)),
+        terminalData: ({ data }) => {
+          chunks.push(Buffer.from(data));
+        },
         connect: unavailable,
         pick: unavailable,
         clipboard: unavailable,
         confirm: unavailable,
         enroll: unavailable,
-        open: (auth, excludeMachineIds) => connectHub(auth, { ...options, excludeMachineIds }),
+        open: async (auth, excludeMachineIds) => {
+          if (failure === "offline") throw Error("offline");
+          return connectHub(
+            failure === "rejected" ? { ...auth, credential: crypto.randomUUID() } : auth,
+            { ...options, excludeMachineIds },
+          );
+        },
       },
       () => {},
     );
@@ -1554,6 +1563,25 @@ it("restores pinned worktree files and review across a desktop restart without k
   const shellPid = output().match(/before-(\d+)/)?.[1];
   first.close();
 
+  for (const failure of ["offline", "rejected"] as const) {
+    const disconnected = launch(failure);
+    await vi.waitFor(() =>
+      expect(disconnected.currentView().hubStatus).toBe(
+        failure === "offline" ? "offline" : "reconnect",
+      ),
+    );
+    const cached = disconnected.currentView();
+    expect(cached.connected).toBe(false);
+    expect(cached.workbench).toBeUndefined();
+    const stale = { scope, sessionId, targetKey: cached.targetKey ?? "" };
+    await expect(disconnected.files({ ...stale, ...read })).rejects.toThrow();
+    await expect(disconnected.files({ ...stale, kind: "list", path: "." })).rejects.toThrow();
+    await expect(
+      disconnected.files({ ...stale, kind: "search", query: path, mode: "name" }),
+    ).rejects.toThrow();
+    disconnected.close();
+  }
+
   const next = launch();
   await vi.waitFor(() => expect(next.currentView().workbench).toEqual({ scope, layout }), {
     timeout: 5000,
@@ -1570,6 +1598,16 @@ it("restores pinned worktree files and review across a desktop restart without k
       { id: item.id, pid: item.pid, status: "live" },
     ]),
   );
+  const config = await machine.local.request("machine.config.get", {});
+  expect(config).toMatchObject({ config: { allowRemoteTerminal: true } });
+  for (const dock of ["bottom", "right"] as const) {
+    await next.terminal({ ...restored, kind: "dock", dock });
+    expect(next.currentView().terminals).toMatchObject({
+      dock,
+      items: [{ id: item.id, pid: item.pid }],
+    });
+    expect(await machine.local.request("machine.config.get", {})).toEqual(config);
+  }
   await next.run({ kind: "layout", targetKey, scope, layout: closedFiles(layout) });
   expect(next.currentView().workbench?.layout.pinned).toEqual(["diff", "project"]);
   await next.terminal({ ...restored, kind: "input", id: item.id, data: "echo after-$$; pwd\r" });

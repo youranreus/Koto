@@ -62,6 +62,16 @@ function App() {
     view: {
       ...view,
       globalLocked: locked,
+      proposals: view.proposals.flatMap((proposal) => [
+        proposal,
+        {
+          ...proposal,
+          proposalId: "resolved",
+          status: "approved" as const,
+          targetSessionId: "source",
+          dispatchedSessionId: "target",
+        },
+      ]),
       ...(failed
         ? {
             preview: undefined,
@@ -101,7 +111,8 @@ function App() {
         throw Error("lost");
       }
     },
-    onSession: (_machineId: string, _projectId: string, id: string) => setResult(id),
+    onSession: (machineId: string, projectId: string, id: string) =>
+      setResult([machineId, projectId, id].join("/")),
   };
   return (
     <DesignProvider>

@@ -366,6 +366,20 @@ test("one assistant surface handles shell commands, native task links, streaming
         draft: { text: "更新的草稿", references: [], attachments: [] },
         groups: [
           {
+            role: "user",
+            messages: [
+              {
+                messageId: "older",
+                sessionId: "s",
+                role: "user",
+                text: "历史附件",
+                attachments: [{ filename: "notes.txt", mimeType: "text/plain", sizeBytes: 12 }],
+                references: [],
+                createdAt: "2026-10-01T00:00:00Z",
+              },
+            ],
+          },
+          {
             role: "assistant",
             messages: [
               {
@@ -444,6 +458,7 @@ test("one assistant surface handles shell commands, native task links, streaming
   const transcript = page.getByLabel("消息记录");
   await expect(transcript.locator("strong").filter({ hasText: "正在核对…" })).toBeVisible();
   await expect(transcript.locator("del")).toHaveText("检查");
+  await expect(transcript.getByText("notes.txt · 12 字节")).toBeVisible();
   await expect(transcript.getByRole("button", { name: "工具操作" })).toHaveAttribute(
     "aria-expanded",
     "true",
@@ -492,7 +507,7 @@ test("one assistant surface handles shell commands, native task links, streaming
 });
 
 for (const sendKey of ["Enter", "Meta+Enter"]) {
-  test(`Lexical accepts only current file candidates and defers to system panels and Chinese composition • ${sendKey}`, async ({
+  test(`Lexical accepts current file and skill candidates and defers to system panels and Chinese composition • ${sendKey}`, async ({
     page,
   }) => checkLexical(page, sendKey));
 }
@@ -516,6 +531,8 @@ async function checkLexical(page: import("@playwright/test").Page, sendKey: stri
             input.projectId !== "repo"
           )
             throw Error("wrong target");
+          if (input.kind === "skill" && input.query === "rev")
+            return [{ label: "review", token: "$review" }];
           if (input.query === "old")
             await new Promise<void>((resolve) => Object.assign(window, { first: resolve }));
           return [{ label: input.query, token: `[${input.query}](src/${input.query})` }];
@@ -537,6 +554,9 @@ async function checkLexical(page: import("@playwright/test").Page, sendKey: stri
   await page.evaluate(() => (window as unknown as { first: () => void }).first());
   await edit.press("Enter");
   await expect(edit).toHaveText("[older](src/older) ");
+  await page.keyboard.insertText("$rev");
+  await page.getByRole("option", { name: "review" }).click();
+  await expect(edit).toHaveText("[older](src/older) $review ");
   const panel = (open: boolean) =>
     page.evaluate((open) => {
       // No task boundary between the native notification and a key returning
@@ -556,7 +576,7 @@ async function checkLexical(page: import("@playwright/test").Page, sendKey: stri
   const sent = () => page.evaluate(() => (window as unknown as { sent: string[] }).sent);
   expect(await sent()).toEqual([]);
   await edit.press(sendKey);
-  await expect.poll(sent).toEqual(["[older](src/older) "]);
+  await expect.poll(sent).toEqual(["[older](src/older) $review "]);
 }
 
 test("coding transcript preserves manual steps and routes only safe links and quotes", async ({
@@ -1255,13 +1275,13 @@ test("terminal drawer moves and collapses without replacing either shell", async
             : { terminals: structuredClone(state) }),
         });
       },
-      backgroundOutput: () =>
+      terminalOutput: (text: string) =>
         data({
           targetKey: "desktop",
           sessionId: "session",
           scope: "e".repeat(64),
           id: state.activeId ?? "",
-          data: new TextEncoder().encode("hidden-output"),
+          data: new TextEncoder().encode(text),
         }),
       koto: {
         listen: (cb: typeof notify) => {
@@ -1308,6 +1328,19 @@ test("terminal drawer moves and collapses without replacing either shell", async
   await expect(page.locator(".xterm-rows:visible")).toContainText("hello-1");
   await button("新建终端").click();
   await expect(page.locator(".xterm-rows:visible")).toContainText("hello-2");
+  await page.evaluate("terminalOutput('before\\r\\n'.repeat(50) + 'command-2')");
+  await expect(page.locator(".xterm-rows:visible")).toContainText("command-2");
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() => page.evaluate("calls.filter(r=>r.kind==='input').map(r=>r.data)"))
+    .toEqual(["\r"]);
+  await page.evaluate("terminalOutput('\\r\\n' + 'row\\r\\n'.repeat(100) + 'last-row')");
+  const rows = page.locator(".xterm-rows:visible");
+  await expect(rows).toContainText("last-row");
+  await button("上一条命令").click();
+  await expect(rows).toContainText("command-2");
+  await button("下一条命令").click();
+  await expect(rows).toContainText("last-row");
   await button("移至右侧").click();
   await button("移至底部").click();
   await expect(button("移至右侧")).toBeVisible();
@@ -1318,14 +1351,14 @@ test("terminal drawer moves and collapses without replacing either shell", async
   await expect(page.locator(".xterm-rows:visible")).toContainText("hello-1");
   await page.evaluate("switchTerminalSession(true)");
   await expect(page.locator(".xterm-rows:visible")).toHaveCount(0);
-  await page.evaluate("backgroundOutput()");
+  await page.evaluate("terminalOutput('hidden-output')");
   await page.evaluate("switchTerminalSession(false)");
   await expect(page.locator(".xterm-rows:visible")).toContainText("hidden-output");
   await expect(page.locator(".xterm-rows:visible")).toContainText("hello-1");
   await page.keyboard.type("test");
   await expect
     .poll(() => page.evaluate("calls.filter(r=>r.kind==='input').map(r=>r.data).join('')"))
-    .toEqual("test");
+    .toEqual("\rtest");
   expect(await page.evaluate("calls.some(r=>r.kind==='resize')")).toEqual(true);
   await button("关闭终端").click();
   expect(await page.evaluate("calls.filter(r=>r.kind==='close').map(r=>r.id)")).toEqual([
@@ -1570,4 +1603,45 @@ test("local setup re-probes permissions and tools, saves CLI arguments discretel
       }),
     }),
   );
+});
+
+test("remote setup can switch to local and continue without tools or disk access", async ({
+  page,
+}) => {
+  await serveWorkspace(page);
+  await page.addInitScript(
+    (initial) => {
+      Object.assign(window, {
+        koto: {
+          listen: () => () => {},
+          onSystem: () => () => {},
+          system: async () => ({}),
+          local: async (input: import("../src/access.ts").Intent) => {
+            if (input.kind === "mode" && input.mode === "embedded") {
+              initial.mode = input.mode;
+              initial.remote = false;
+            }
+            return { ...initial, revision: ++initial.revision };
+          },
+          readStatus: async () => ({
+            service: "enabled",
+            disk: "denied",
+            automation: "unknown",
+            browserCount: 0,
+          }),
+          settings: async () => ({ tools: [] }),
+        },
+      });
+    },
+    { ...view, needsSetup: true },
+  );
+  await page.goto("https://desktop.invalid/index.html");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radio", { name: "应用托管" }).click();
+  await expect(dialog).toContainText("本机后台服务");
+  await dialog.getByRole("button", { name: "下一步" }).click();
+  await expect(dialog).toContainText("完全磁盘访问权限 · 未允许");
+  await expect(dialog).toContainText("尚未找到智能体");
+  await dialog.getByRole("button", { name: "下一步" }).click();
+  await expect(dialog.getByRole("button", { name: "添加项目文件夹" })).toBeVisible();
 });

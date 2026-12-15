@@ -36,9 +36,11 @@ function App() {
     stagedCount: 1,
     unstagedCount: 1,
     generatedAt: "2026-12-15T12:00:00Z",
-    files: (location.hash === "#search"
-      ? ["src/a.txt", "bad", "src/b.txt"]
-      : ["src/a.txt", "bad"]
+    files: (location.hash === "#scroll"
+      ? ["src/a.txt", "src/b.txt"]
+      : location.hash === "#search"
+        ? ["src/a.txt", "bad", "src/b.txt"]
+        : ["src/a.txt", "bad"]
     ).map((path, n) => ({
       path,
       status: "modified",
@@ -83,11 +85,11 @@ function App() {
             if (sessionStorage.getItem("revoked")) throw Error("revoked");
           }}
           load={async (path, scope, context) => {
-            if (path === "bad") throw Error("offline");
+            if (path === "bad" && location.hash !== "#truncated") throw Error("offline");
             const name = path + scope + context;
             sessionStorage.setItem(name, String(Number(sessionStorage.getItem(name)) + 1));
             const current =
-              location.hash === "#large"
+              location.hash === "#large" || (location.hash === "#scroll" && path === "src/a.txt")
                 ? longPatch()
                 : path === "src/b.txt"
                   ? patch.replace("after", "b-only").replace("next", "b-only again")
@@ -102,7 +104,7 @@ function App() {
                 : {}),
               diffHash: scope === "all" ? summary.diffHash : scope === "staged" ? "S" : "U",
               byteLength: current.length,
-              truncated: false,
+              truncated: path === "bad",
               isBinary: false,
               generatedAt: summary.generatedAt,
             };
