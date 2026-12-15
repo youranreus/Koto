@@ -419,6 +419,7 @@ export const projectDirectoryListResultSchema = z.object({
 export type ProjectDirectoryListResult = z.infer<typeof projectDirectoryListResultSchema>;
 
 export const projectFileReadParamsSchema = z.object({
+  preview: z.boolean().optional(),
   projectId: nonEmptyString,
   path: nonEmptyString,
   sessionId: nonEmptyString.optional(),
@@ -440,6 +441,7 @@ export const projectFileReadParamsSchema = z.object({
 export type ProjectFileReadParams = z.infer<typeof projectFileReadParamsSchema>;
 
 export const projectFileReadResultSchema = z.object({
+  previewBase64: z.string().optional(),
   projectId: nonEmptyString,
   machineId: nonEmptyString,
   path: nonEmptyString,

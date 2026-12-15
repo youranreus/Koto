@@ -172,6 +172,34 @@ async function precedingPage(
 export async function readSourcePage(file: FileHandle, params: ProjectFileReadParams) {
   const { size, revision } = await identity(file);
   if (params.revision && params.revision !== revision) changed();
+  if (params.preview) {
+    if (
+      !params.sessionId ||
+      !/\.(?:md|markdown|svg|png|jpe?g|gif|webp|heic|heif|tiff?|bmp|avif|pdf)$/i.test(params.path)
+    ) {
+      invalid("Preview requires a session and a supported document");
+    }
+    // Base64 expansion and the Hub envelope must fit in a single 4 MiB frame.
+    if (size > 2 * 1024 * 1024) {
+      throw new KotoTransportError(
+        createKotoError("invalid_request", "Document exceeds preview limit", false, {
+          previewTooLarge: true,
+        }),
+      );
+    }
+    const data = await readWindow(file, 0, size, revision);
+    return {
+      revision,
+      previewBase64: data.toString("base64"),
+      startLine: 1,
+      endLine: 0,
+      totalLines: 0,
+      content: "",
+      truncated: false,
+      byteLength: size,
+      encoding: "utf-8" as const,
+    };
+  }
   const { target, totalLines, previous } = await locate(file, size, params);
   const startLine = target?.line ?? params.startLine ?? 1;
   const lineByteOffset = target?.skip ?? 0;

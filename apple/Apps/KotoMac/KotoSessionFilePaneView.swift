@@ -81,9 +81,13 @@ struct KotoSessionFilePaneView: View {
                         .keyboardShortcut(.cancelAction)
                         .kotoPointerCursor()
                 }
-                ScrollView {
-                    Text(verbatim: preview.text).font(KotoDesignTokens.Typography.codeBlock)
-                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                DocumentBody(format: KotoDocumentFormat(path: preview.name), startInSource: false) {
+                    try preview.bytes.get()
+                } message: { message(for: $0) } source: {
+                    ScrollView {
+                        Text(verbatim: preview.text).font(KotoDesignTokens.Typography.codeBlock)
+                            .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
             }
             .padding(KotoDesignTokens.Spacing.lg)
@@ -149,11 +153,16 @@ struct KotoSessionFilePaneView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .help(tab.path)
-            KotoSourceReader(store: store, sessionID: sessionID, tab: tab,
-                             scrollLine: pane.workbench.scrollPositions[.file(tab.path)],
-                             failureMessage: message(for:))
-                .id(tab.path)
-                .id(sessionID)
+            DocumentBody(format: KotoDocumentFormat(path: tab.path), startInSource: tab.targetLines != nil) {
+                try await store.documentPreview(for: tab, sessionID: sessionID)
+            } message: { message(for: $0) } source: {
+                KotoSourceReader(store: store, sessionID: sessionID, tab: tab,
+                                 scrollLine: pane.workbench.scrollPositions[.file(tab.path)],
+                                 failureMessage: message(for:))
+            }
+            .id(tab.path)
+            .id(sessionID)
+            .id(tab.snapshot.revision)
         }
         .font(KotoDesignTokens.Typography.caption)
         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
@@ -175,17 +184,76 @@ struct KotoSessionFilePaneView: View {
         case .offline: "目标设备离线，无法读取文件"
         case .forbidden: "没有权限读取此文件"
         case .notFound: "找不到此文件"
-        case .unsupported: "此文件无法作为文本预览"
+        case .unsupported: "此文件不支持预览"
+        case .tooLarge: "文件超过 2 MB，无法预览"
+        case .damaged: "文件已损坏，无法预览"
         case .failed: "读取文件失败"
         }
     }
 }
 
-/// A one-time selection is a detached text snapshot. No base URL or workspace operation is available.
+private struct DocumentBody<Source: View>: View {
+    let format: KotoDocumentFormat?
+    let startInSource: Bool
+    let load: () async throws -> Data
+    let message: (KotoSessionFileFailure) -> String
+    @ViewBuilder let source: () -> Source
+    @State private var showSource = false
+    @State private var preview: KotoDocumentPreview?
+    @State private var failure: KotoSessionFileFailure?
+
+    var body: some View {
+        if let format {
+            if !format.requiresBinary {
+                KotoSegmentedControl(selection: $showSource, options: [
+                    .init(value: false, label: "预览"), .init(value: true, label: "源码")
+                ])
+                .onChange(of: startInSource, initial: true) { _, requested in
+                    if requested { showSource = true }
+                }
+            }
+            if showSource && !format.requiresBinary {
+                source()
+            } else if let preview {
+                preview
+            } else if let failure {
+                Text(message(failure))
+            } else {
+                ProgressView("正在加载预览…")
+                    .task {
+                        do {
+                            let data = try await load()
+                            guard !Task.isCancelled else { return }
+                            preview = KotoDocumentPreview(format: format, data: data)
+                        } catch {
+                            guard !Task.isCancelled else { return }
+                            failure = error as? KotoSessionFileFailure ?? .failed
+                        }
+                    }
+            }
+        } else {
+            source()
+        }
+    }
+}
+
+/// One explicitly selected file. Even the renderer only gets detached bytes.
 private struct StandalonePreview: Identifiable {
     let id = UUID()
     let name: String
-    let text: String
+    let bytes: Result<Data, KotoSessionFileFailure>
+
+    var text: String {
+        switch bytes {
+        case .success(let data):
+            guard !data.contains(0), let text = String(data: data, encoding: .utf8) else {
+                return "此文件无法作为文本预览"
+            }
+            return text
+        case .failure(.tooLarge): return "文件超过 2 MB，无法预览"
+        case .failure: return "无法读取所选文件"
+        }
+    }
 
     init(url: URL) {
         name = url.lastPathComponent
@@ -193,22 +261,16 @@ private struct StandalonePreview: Identifiable {
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         do {
             guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
-                text = "请选择单个文件"
+                bytes = .failure(.unsupported)
                 return
             }
             let handle = try FileHandle(forReadingFrom: url)
             defer { try? handle.close() }
-            let limit = 2 * 1024 * 1024
+            let limit = KotoDocumentFormat.maxBytes
             let data = try handle.read(upToCount: limit + 1) ?? Data()
-            if data.count > limit {
-                text = "此文件超过 2 MB，无法单独预览"
-            } else if !data.contains(0), let content = String(data: data, encoding: .utf8) {
-                text = content
-            } else {
-                text = "此文件无法作为文本预览"
-            }
+            bytes = data.count > limit ? .failure(.tooLarge) : .success(data)
         } catch {
-            text = "无法读取所选文件"
+            bytes = .failure(.forbidden)
         }
     }
 }

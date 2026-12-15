@@ -7652,6 +7652,9 @@
           "minLength": 1,
           "type": "string"
         },
+        "preview": {
+          "type": "boolean"
+        },
         "projectId": {
           "minLength": 1,
           "type": "string"
@@ -7718,6 +7721,9 @@
         },
         "path": {
           "minLength": 1,
+          "type": "string"
+        },
+        "previewBase64": {
           "type": "string"
         },
         "projectId": {

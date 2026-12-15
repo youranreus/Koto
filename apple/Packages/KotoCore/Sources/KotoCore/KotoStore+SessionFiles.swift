@@ -83,8 +83,8 @@ public struct KotoSessionFileLocation: Equatable, Sendable {
     }
 }
 
-public enum KotoSessionFileFailure: Equatable, Sendable {
-    case offline, forbidden, notFound, unsupported, failed
+public enum KotoSessionFileFailure: Error, Equatable, Sendable {
+    case offline, forbidden, notFound, unsupported, tooLarge, damaged, failed
 
     init(_ error: Error) {
         guard let error = error as? KotoCoreError else { self = .failed; return }
@@ -95,7 +95,8 @@ public enum KotoSessionFileFailure: Equatable, Sendable {
             case .machineDisconnected: self = .offline
             case .forbidden, .unauthorized: self = .forbidden
             case .notFound: self = .notFound
-            case .invalidRequest: self = .unsupported
+            case .invalidRequest:
+                self = error.kotoError?.details?["previewTooLarge"] == .bool(true) ? .tooLarge : .unsupported
             default: self = .failed
             }
         }
@@ -176,6 +177,7 @@ extension KotoStore {
                 targetMachineId: session.machineId,
                 method: "project.file.read",
                 params: KotoProjectFileReadParams(
+                    preview: KotoDocumentFormat(path: location.path)?.requiresBinary == true ? true : nil,
                     projectId: session.projectId, path: location.path, sessionId: sessionID,
                     startLine: location.lines?.lowerBound, lineByteOffset: lineByteOffset
                 )

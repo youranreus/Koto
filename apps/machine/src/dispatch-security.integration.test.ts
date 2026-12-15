@@ -286,6 +286,52 @@ describe("Machine independent localCeiling validator, policy tightening, red-lin
     };
   }
 
+  it("routes bounded document previews over loopback and the remote read policy", async () => {
+    const { repoDir, localMux, remoteHubMux, projectId } = await startMachineWithConfig({
+      localCeiling: "read-only",
+      maxRuntimeMode: "auto",
+      mindMaxRuntimeMode: "approval-required",
+    });
+    const { session } = sessionCreateResultSchema.parse(
+      await localMux.request(
+        "session.create",
+        { projectId, harnessId: "codex" },
+        { clientActionId: "preview-session" },
+      ),
+    );
+    const read = (mux: StreamMux, path: string, actor = "user") =>
+      mux.request("project.file.read", {
+        projectId,
+        sessionId: session.sessionId,
+        path,
+        preview: true,
+        actor,
+      });
+    for (const [path, content] of Object.entries({
+      "example.md": "# Heading",
+      "example.svg": '<svg xmlns="http://www.w3.org/2000/svg"/>',
+      "example.png": "\x89PNG\r\n\x1a\n\0",
+      "example.pdf": "%PDF-1.7\n%\x80\0",
+    })) {
+      const bytes = Buffer.from(content, "latin1");
+      writeFileSync(join(repoDir, path), bytes);
+      for (const mux of [localMux, remoteHubMux]) {
+        expect(await read(mux, path)).toMatchObject({ previewBase64: bytes.toString("base64") });
+      }
+    }
+    await remoteHubMux.request(
+      "machine.policy.update",
+      {
+        authorizationLevel: "context-only",
+        mindMaxRuntimeMode: "approval-required",
+      },
+      { clientActionId: "deny-previews" },
+    );
+    await expect(read(remoteHubMux, "example.pdf", "mind")).rejects.toMatchObject({
+      kotoError: { code: "forbidden" },
+    });
+  });
+
   it("enforces tighten-only machine.policy.update and project.policy.update strictly within localCeiling & mindMaxRuntimeMode", async () => {
     const { daemon, localMux, remoteHubMux, projectId } = await startMachineWithConfig({
       localCeiling: "approve-required",

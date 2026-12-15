@@ -151,6 +151,7 @@ struct ComposerMentionsStoreTests {
         let line = params.startLine ?? 1
         let lastLine = line + content.filter { $0 == "\n" }.count
         let result = KotoProjectFileReadResult(
+            previewBase64: params.preview == true ? Data(content.utf8).base64EncodedString() : nil,
             projectId: params.projectId, machineId: machineID, path: params.path,
             startLine: line, endLine: lastLine, totalLines: lastLine,
             revision: content == "replaced" ? "v2" : "v1", content: content,
@@ -552,6 +553,26 @@ struct ComposerMentionsStoreTests {
         await store.openSessionFile(aLocation, sessionID: a.sessionId)
         #expect(store.sessionFilePanes[a.sessionId]?.tabs.count == 1)
         #expect(store.composerDraft(for: a.sessionId) == draft)
+    }
+
+    @Test(arguments: ["machine-local", "machine-remote"])
+    func documentSnapshotsUseOnlyTheSelectedDevice(machineID: String) async throws {
+        let recorded = RecordedRPCs()
+        let (store, cleanup) = try await makeDualStore(recorded: recorded)
+        defer { Task { await cleanup() } }
+        let session = TestFixtures.makeSession(machineId: machineID)
+        let id = session.sessionId
+        store.sessionsById[id] = session
+        for path in ["report.md", "report.svg", "photo.PNG", "report.pdf"] {
+            recorded.setFileText(machineID + path, sessionID: id)
+            let location = try #require(KotoSessionFileLocation(path: path))
+            await store.openSessionFile(location, sessionID: id)
+            let tab = try #require(store.sessionFilePanes[id]?.selectedTab)
+            let bytes = try await store.documentPreview(for: tab, sessionID: id)
+            #expect(bytes == Data((machineID + path).utf8))
+        }
+        #expect(recorded.localCount(method: "project.file.read") == (machineID == "machine-local" ? 4 : 0))
+        #expect(recorded.remoteCount(method: "project.file.read") == (machineID == "machine-remote" ? 4 : 0))
     }
 
     @Test func fileReadsRouteToTheSessionMachineAndNeverFallBackWhenOffline() async throws {

@@ -351,18 +351,32 @@ struct KotoSessionPathMarkdownParser: MarkupParser {
     }
 }
 
+/// Keep formatted text and image descriptions, but never grant a document
+/// access to adjacent files, network resources, or application URL handlers.
+struct KotoPreviewMarkdownParser: MarkupParser {
+    func attributedString(for input: String) throws -> AttributedString {
+        var document = try AttributedStringMarkdownParser.markdown().attributedString(for: input)
+        document.imageURL = nil
+        document.textual.emojiURL = nil
+        document.link = nil
+        return document
+    }
+}
+
 /// Streaming Markdown rendered using the ADE document or compact bubble typography.
 public struct KotoStreamingMarkdownView: View, Equatable {
     private let markdown: String
     private let isStreaming: Bool
     private let hugging: Bool
     private let sessionCwd: String?
+    private let isolatedPreview: Bool
 
-    public init(markdown: String, isStreaming: Bool = false, hugging: Bool = false, sessionCwd: String? = nil) {
+    public init(markdown: String, isStreaming: Bool = false, hugging: Bool = false, sessionCwd: String? = nil, isolatedPreview: Bool = false) {
         self.markdown = markdown
         self.isStreaming = isStreaming
         self.hugging = hugging
         self.sessionCwd = sessionCwd
+        self.isolatedPreview = isolatedPreview
     }
 
     public var body: some View {
@@ -375,6 +389,7 @@ public struct KotoStreamingMarkdownView: View, Equatable {
     }
 
     private var documentParser: any MarkupParser {
+        if isolatedPreview { return KotoPreviewMarkdownParser() }
         if let sessionCwd { return KotoSessionPathMarkdownParser(cwd: sessionCwd) }
         return AttributedStringMarkdownParser.markdown()
     }

@@ -8125,6 +8125,7 @@ public struct KotoProjectDirectoryListResult: Codable, Sendable, Equatable {
 }
 
 public struct KotoProjectFileReadParams: Codable, Sendable, Equatable {
+    public let preview: Bool?
     public let projectId: String
     public let path: String
     public let sessionId: String?
@@ -8139,6 +8140,7 @@ public struct KotoProjectFileReadParams: Codable, Sendable, Equatable {
     public let sourceMindSessionId: String?
 
     public init(
+        preview: Bool? = nil,
         projectId: String,
         path: String,
         sessionId: String? = nil,
@@ -8152,6 +8154,7 @@ public struct KotoProjectFileReadParams: Codable, Sendable, Equatable {
         actor: KotoRpcActorKind? = nil,
         sourceMindSessionId: String? = nil
     ) {
+        self.preview = preview
         self.projectId = projectId
         self.path = path
         self.sessionId = sessionId
@@ -8168,6 +8171,7 @@ public struct KotoProjectFileReadParams: Codable, Sendable, Equatable {
 }
 
 public struct KotoProjectFileReadResult: Codable, Sendable, Equatable {
+    public let previewBase64: String?
     public let projectId: String
     public let machineId: String
     public let path: String
@@ -8184,6 +8188,7 @@ public struct KotoProjectFileReadResult: Codable, Sendable, Equatable {
     public let encoding: String
 
     public init(
+        previewBase64: String? = nil,
         projectId: String,
         machineId: String,
         path: String,
@@ -8199,6 +8204,7 @@ public struct KotoProjectFileReadResult: Codable, Sendable, Equatable {
         byteLength: Int,
         encoding: String = "utf-8"
     ) {
+        self.previewBase64 = previewBase64
         self.projectId = projectId
         self.machineId = machineId
         self.path = path
