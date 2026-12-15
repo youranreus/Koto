@@ -576,26 +576,14 @@ export class HermesConfigStore {
       appliedFields.push("reasoningEffort");
     }
 
-    // Seed generic KOTO_MIND_API_KEY into the resolved provider's env var if not already persisted.
-    const effectiveProvider = yaml.provider ?? envProvider ?? "anthropic";
-    const genericApiKey = env.KOTO_MIND_API_KEY?.trim();
-    if (genericApiKey !== undefined && genericApiKey.length > 0) {
-      const targetEnvKey = providerKey(effectiveProvider);
-      if (
-        targetEnvKey &&
-        !dotEnv.has(targetEnvKey) &&
-        !userModified.has(`apiKey:${targetEnvKey}`)
-      ) {
-        dotEnv.set(targetEnvKey, genericApiKey);
-        envDirty = true;
-        envSeeded.add(`apiKey:${targetEnvKey}`);
-        appliedFields.push(targetEnvKey);
-      }
-    }
-
-    // Seed provider-specific API keys if not already persisted in HERMES_HOME/.env.
+    // The generic secret belongs only to the first boot's explicit environment provider.
+    // Never reinterpret it using a later choice in config.yaml or a changed environment.
+    const genericTarget =
+      state.seededAt === undefined && envProvider ? providerKey(envProvider) : undefined;
     for (const envKey of Object.keys(ENV_KEY_TO_PROVIDER)) {
-      const val = env[envKey]?.trim();
+      const val =
+        env[envKey]?.trim() ||
+        (envKey === genericTarget ? env.KOTO_MIND_API_KEY?.trim() : undefined);
       if (
         val !== undefined &&
         val.length > 0 &&
@@ -632,6 +620,7 @@ export class HermesConfigStore {
 
     if (appliedFields.length > 0 || state.seededAt === undefined) {
       const nextState: SeedState = {
+        ...state,
         seededAt: state.seededAt ?? nowIso,
         envSeededKeys: [...envSeeded].sort(),
         userModifiedKeys: [...userModified].sort(),

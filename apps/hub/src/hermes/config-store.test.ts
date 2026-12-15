@@ -67,6 +67,50 @@ describe("HermesConfigStore", () => {
     expect(statSync(store.dotEnvPath).mode & 0o777).toBe(0o600);
   });
 
+  it("never reassigns the original generic seed after switching services or clearing keys", () => {
+    const hermesHome = createTempHome();
+    const boot = (extra = {}) => {
+      const store = new HermesConfigStore({ hermesHome });
+      store.applyFirstBootEnvSeed({
+        KOTO_MIND_PROVIDER: "anthropic",
+        KOTO_MIND_API_KEY: "fixture-generic",
+        ...extra,
+      });
+      return store;
+    };
+    boot().updateSettings({ provider: "openai", displayName: "小助" });
+    expect(boot().getSettings().apiKeyConfigured).toBe(false);
+    const specific = { OPENAI_API_KEY: "fixture-specific" };
+    const restarted = boot(specific);
+    expect(restarted.getSettings().apiKeyMasked).toBe(maskApiKey(specific.OPENAI_API_KEY));
+    expect(restarted.getSettings().displayName).toBe("小助");
+    restarted.updateSettings({ apiKeyProvider: "openai", apiKey: "" });
+    restarted.updateSettings({ apiKeyProvider: "anthropic", apiKey: "" });
+    expect(
+      boot(specific)
+        .getSettings()
+        .providerKeys.some((key) => key.configured),
+    ).toBe(false);
+    expect(
+      boot({ KOTO_MIND_PROVIDER: "deepseek" })
+        .getSettings()
+        .providerKeys.some((key) => key.configured),
+    ).toBe(false);
+  });
+
+  it("prefers a dedicated seed and ignores a generic key with no explicit environment service", () => {
+    const store = new HermesConfigStore({ hermesHome: createTempHome() });
+    store.applyFirstBootEnvSeed({
+      KOTO_MIND_PROVIDER: "anthropic",
+      KOTO_MIND_API_KEY: "fixture-generic",
+      ANTHROPIC_API_KEY: "fixture-specific",
+    });
+    expect(store.getSettings().apiKeyMasked).toBe(maskApiKey("fixture-specific"));
+    const unnamed = new HermesConfigStore({ hermesHome: createTempHome() });
+    unnamed.applyFirstBootEnvSeed({ KOTO_MIND_API_KEY: "fixture-generic" });
+    expect(unnamed.getSettings().providerKeys).toEqual([]);
+  });
+
   it("persists user updates and NEVER overwrites them on restart with different env seed values", () => {
     const home = createTempHome();
     const firstBoot = new HermesConfigStore({ hermesHome: home });
