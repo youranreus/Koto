@@ -174,6 +174,19 @@ struct DiffPatchCacheTests {
                             conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: encoded)))
                         }
                     } else if req.method == "session.diff.summary" {
+                        if req.params?["compare"] == .bool(true) {
+                            let base = req.params?["baseRef"] ?? .string("refs/heads/trunk")
+                            guard case .string(let name) = base else { return }
+                            let comparison = KotoSessionDiffSummaryResult(
+                                baseRef: name, sessionId: "sess-1", cwd: "/repo", isGitRepository: true,
+                                diffHash: "branches", files: [], totalAdditions: 0, totalDeletions: 0,
+                                stagedCount: 0, unstagedCount: 0, generatedAt: "2026-12-10T10:01:00.000Z"
+                            )
+                            if let value = try? KotoJSONCodec.encodeToValue(comparison) {
+                                conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: value)))
+                            }
+                            return
+                        }
                         guard summaryRequests.increment() == 2 else { return }
                         let ids = conn.sentFrames.compactMap { frame -> String? in
                             guard case .req(let request) = frame, request.method == "session.diff.summary" else { return nil }
@@ -411,6 +424,13 @@ struct DiffPatchCacheTests {
         )
         #expect(current.diffHash == "current")
         #expect(store.cachedDiffPatch(sessionId: "sess-1", diffHash: "evicted", path: "src/main.swift") == nil)
+        store.setBranchComparison(true, sessionID: "sess-1")
+        try await store.refreshBranchComparison(sessionID: "sess-1")
+        #expect(store.sessionFilePanes["sess-1"]?.workbench.comparison?.summary?.baseRef == "refs/heads/trunk")
+        store.setBranchComparison(true, baseRef: "refs/heads/release", sessionID: "sess-1")
+        try await store.refreshBranchComparison(sessionID: "sess-1")
+        #expect(store.sessionFilePanes["sess-1"]?.workbench.comparison?.summary?.baseRef == "refs/heads/release")
+        #expect(store.diffSummariesBySessionId["sess-1"]?.diffHash == "hash-after-stage")
         await store.stop()
     }
 }

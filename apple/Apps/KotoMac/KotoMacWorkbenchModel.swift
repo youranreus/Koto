@@ -461,6 +461,11 @@ final class KotoMacWorkbenchModel {
     }
 
     var activeDiffSummary: KotoSessionDiffSummaryResult? {
+        if let comparison = currentPane?.workbench.comparison { return comparison.summary }
+        return workspaceDiffSummary
+    }
+
+    var workspaceDiffSummary: KotoSessionDiffSummaryResult? {
         guard let session = selectedSession else { return nil }
         return store.diffSummariesBySessionId[session.sessionId]
     }
@@ -2901,13 +2906,80 @@ final class KotoMacWorkbenchModel {
         diffErrorMessage = nil
     }
 
+    var comparingBranches: Bool { currentPane?.workbench.comparison != nil }
+    var onlyUnreviewed: Bool { currentPane?.workbench.onlyUnreviewed == true }
+    private var reviews = KotoDiffReview()
+
+    var reviewProgress: KotoReviewProgress? {
+        guard let summary = activeDiffSummary, let target = currentPane?.workbench.diff else { return nil }
+        return reviews.progress(in: summary, target: target)
+    }
+
+    func compareBranches(_ enabled: Bool, baseRef: String? = nil) {
+        guard let id = selectedSession?.sessionId else { return }
+        resetDiffRequests()
+        store.setBranchComparison(enabled, baseRef: baseRef, sessionID: id)
+        let target = currentPane?.workbench.diff.id
+        Task {
+            guard selectedSession?.sessionId == id, currentPane?.workbench.diff.id == target else { return }
+            await refreshDiffSummary()
+        }
+    }
+
+    func toggleReview(_ file: KotoGitDiffFileSummary, summary: KotoSessionDiffSummaryResult, targetID: UUID) {
+        guard let target = currentPane?.workbench.diff, target.id == targetID,
+              summary == activeDiffSummary else { return }
+        reviews.toggle(file.path, in: summary, target: target)
+        if onlyUnreviewed, file.path == selectedDiffFilePath {
+            selectDiffFile(reviewProgress?.jump(from: file.path, backwards: false))
+        }
+    }
+
+    func toggleReviewFilter() {
+        guard let id = selectedSession?.sessionId else { return }
+        store.setOnlyUnreviewed(!onlyUnreviewed, sessionID: id)
+        if onlyUnreviewed {
+            alignReviewSelection()
+            if selectedDiffFilePath == nil {
+                activeLineSelection = nil
+                activeDiffPatch = nil
+                patchRequest = nil
+            }
+        } else if selectedDiffFilePath == nil {
+            selectDiffFile(nil)
+        }
+    }
+
+    func jumpToUnreviewed(backwards: Bool) {
+        guard let path = reviewProgress?.jump(from: selectedDiffFilePath, backwards: backwards) else { return }
+        selectDiffFile(path)
+    }
+
+    private func alignReviewSelection() {
+        guard onlyUnreviewed, let progress = reviewProgress else { return }
+        let remaining = progress.remaining
+        if !remaining.contains(where: { $0.path == selectedDiffFilePath }),
+           remaining.first?.path != selectedDiffFilePath {
+            selectDiffFile(remaining.first?.path)
+        }
+    }
+
     func setDiffScope(_ scope: KotoGitFileScope) {
         guard diffScope != scope else { return }
-        changeDiffTarget { store.setWorkbenchDiffScope(scope, sessionID: $0) }
+        changeDiffTarget {
+            store.setOnlyUnreviewed(false, sessionID: $0)
+            store.setWorkbenchDiffScope(scope, sessionID: $0)
+        }
     }
 
     func selectDiffFile(_ path: String?) {
-        changeDiffTarget { store.selectWorkbenchDiff(path: path, scope: diffScope, sessionID: $0) }
+        changeDiffTarget { id in
+            store.selectWorkbenchDiff(path: path, scope: diffScope, sessionID: id)
+            let files = onlyUnreviewed ? reviewProgress?.remaining : reviewProgress?.files
+            if let row = files?.firstIndex(where: { $0.path == path }) {
+                store.saveWorkbenchScroll(row, tab: .diff, sessionID: id)
+            }
+        }
     }
 
     private func changeDiffTarget(_ update: (String) -> Void) {
@@ -2939,10 +3011,16 @@ final class KotoMacWorkbenchModel {
             return
         }
         do {
-            _ = try await store.refreshSessionDiffSummary(sessionId: session.sessionId)
+            if comparingBranches {
+                try await store.refreshBranchComparison(sessionID: session.sessionId)
+            } else {
+                _ = try await store.refreshSessionDiffSummary(sessionId: session.sessionId)
+            }
             guard summaryRequest == request, selectedSession?.sessionId == session.sessionId,
                   currentPane?.workbench.diff.id == target else { return }
             summaryRequest = nil
+            alignReviewSelection()
+            guard currentPane?.workbench.diff.id == target else { return }
             await loadActiveDiffPatch()
         } catch {
             guard !(error is CancellationError), summaryRequest == request,
@@ -2955,7 +3033,8 @@ final class KotoMacWorkbenchModel {
         guard let session = selectedSession, store.isSessionWritable(session.sessionId),
               let target = currentPane?.workbench.diff, currentPane?.workbench.order.contains(.diff) == true else { return }
         patchRequest = nil
-        guard let summary = activeDiffSummary, target.hasChanges(in: summary) else {
+        guard let summary = activeDiffSummary, target.hasChanges(in: summary),
+              !onlyUnreviewed || target.path != nil else {
             activeDiffPatch = nil
             activeLineSelection = nil
             return
@@ -2977,7 +3056,7 @@ final class KotoMacWorkbenchModel {
         do {
             let patch = try await store.fetchSessionDiffPatch(
                 sessionId: session.sessionId, diffHash: target.cacheHash(in: summary),
-                path: target.path, scope: target.scope
+                path: target.path, scope: target.scope, baseRef: summary.baseRef
             )
             guard isCurrent() else { return }
             guard target.accepts(patch, in: summary) else {
@@ -3021,6 +3100,7 @@ final class KotoMacWorkbenchModel {
         confirmedDiscard: Bool
     ) {
         guard let session = selectedSession, store.isSessionWritable(session.sessionId) else { return }
+        guard !comparingBranches else { return }
         if action == .discard && !confirmedDiscard {
             guard let summary = activeDiffSummary, let target = currentPane?.workbench.diff else { return }
             pendingDiscard = PendingDiscard(sessionID: session.sessionId, targetID: target.id, path: path, hash: summary.diffHash)
@@ -3039,10 +3119,11 @@ final class KotoMacWorkbenchModel {
                     action: action,
                     confirmDiscard: confirmedDiscard
                 )
-                guard selectedSession?.sessionId == session.sessionId else { return }
+                guard selectedSession?.sessionId == session.sessionId, !comparingBranches else { return }
+                alignReviewSelection()
                 await loadActiveDiffPatch()
             } catch {
-                guard selectedSession?.sessionId == session.sessionId else { return }
+                guard selectedSession?.sessionId == session.sessionId, !comparingBranches else { return }
                 diffErrorMessage = "Git 操作失败，请重试"
             }
         }

@@ -14,6 +14,7 @@ struct KotoDiffSidebarView: View {
             headerTitleBar
 
             VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.md) {
+                rangeControls
                 headerControls
 
                 if let errorMessage = model.diffErrorMessage {
@@ -27,6 +28,8 @@ struct KotoDiffSidebarView: View {
                             title: "非 Git 工作区",
                             subtitle: "当前会话绑定的目录尚未初始化为 Git 仓库。"
                         )
+                    } else if summary.files.isEmpty && model.comparingBranches {
+                        emptyState(icon: .circleCheck, title: "分支没有差异", subtitle: "可切换比较基线查看其他变更")
                     } else if summary.files.isEmpty {
                         emptyState(
                             icon: .circleCheck,
@@ -34,13 +37,20 @@ struct KotoDiffSidebarView: View {
                             subtitle: summary.branch.map { "分支 \($0) 当前没有未提交改动。" } ?? "当前没有未提交改动。"
                         )
                     } else {
-                        fileListStrip(summary: summary)
+                        if let progress = model.reviewProgress {
+                            reviewControls(progress)
+                            if !model.onlyUnreviewed || !progress.remaining.isEmpty {
+                                fileListStrip(summary: summary, progress: progress)
+                            }
+                        }
 
                         if let selection = model.activeLineSelection {
                             lineSelectionBanner(selection)
                         }
 
-                        if let target = model.currentPane?.workbench.diff, !target.hasChanges(in: summary) {
+                        if model.onlyUnreviewed && model.reviewProgress?.remaining.isEmpty == true {
+                            emptyState(icon: .circleCheck, title: "已全部审阅", subtitle: "点击「显示全部」可重新检查文件")
+                        } else if let target = model.currentPane?.workbench.diff, !target.hasChanges(in: summary) {
                             emptyState(
                                 icon: .circleCheck,
                                 title: target.path == nil ? "当前范围没有变更" : "此文件在当前范围没有变更",
@@ -55,12 +65,12 @@ struct KotoDiffSidebarView: View {
                             diffWebContent
                         }
                     }
-                } else if let indexed = model.activeRemoteIndexedDiffSummary {
+                } else if !model.comparingBranches, let indexed = model.activeRemoteIndexedDiffSummary {
                     offlineCompactDiffSummaryView(indexed)
                 } else if model.isLoadingDiffSummary {
                     VStack {
                         Spacer()
-                        ProgressView("正在读取工作区变更…")
+                        ProgressView("正在读取变更…")
                             .controlSize(.small)
                             .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                         Spacer()
@@ -70,7 +80,7 @@ struct KotoDiffSidebarView: View {
                     emptyState(
                         icon: .fileSearch,
                         title: "变更审阅",
-                        subtitle: model.isActiveTargetReadOnly ? "所属设备离线，暂不可读取实时 Git 变更。" : "点击刷新以加载当前工作区变更。"
+                        subtitle: model.isActiveTargetReadOnly ? "所属设备离线，暂不可读取实时 Git 变更。" : "点击刷新以加载变更。"
                     )
                 }
             }
@@ -141,14 +151,14 @@ struct KotoDiffSidebarView: View {
                 variant: .ghost,
                 shape: .circle,
                 isLoading: model.isLoadingDiffSummary,
-                accessibilityLabel: "刷新工作区变更"
+                accessibilityLabel: "刷新变更"
             ) {
                 Task {
                     await model.refreshDiffSummary()
                 }
             }
             .disabled(model.isActiveTargetReadOnly || model.isLoadingDiffSummary)
-            .help("刷新工作区变更")
+            .help("刷新变更")
 
             KotoIconButton(
                 .x,
@@ -208,20 +218,96 @@ struct KotoDiffSidebarView: View {
         }
     }
 
-    private var headerControls: some View {
+    private var rangeControls: some View {
         HStack(spacing: KotoDesignTokens.Spacing.sm) {
             KotoSegmentedControl(
                 selection: Binding(
-                    get: { DiffScopeSegment(model.diffScope) },
-                    set: { model.setDiffScope($0.scope) }
+                    get: { model.comparingBranches },
+                    set: { model.compareBranches($0) }
                 ),
                 options: [
-                    KotoSegmentedOption(value: DiffScopeSegment.all, label: "全部"),
-                    KotoSegmentedOption(value: DiffScopeSegment.unstaged, label: "未暂存"),
-                    KotoSegmentedOption(value: DiffScopeSegment.staged, label: "已暂存"),
+                    KotoSegmentedOption(value: false, label: "工作区"),
+                    KotoSegmentedOption(value: true, label: "分支比较"),
                 ],
                 size: .sm
             )
+            if model.comparingBranches {
+                Spacer(minLength: 0)
+                Text("只读")
+                    .font(KotoDesignTokens.Typography.caption)
+                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+            }
+        }
+    }
+
+    @ViewBuilder private var branchControls: some View {
+        if let summary = model.activeDiffSummary, let base = summary.baseRef {
+            KotoSelect(
+                selection: Binding(get: { base }, set: { model.compareBranches(true, baseRef: $0) }),
+                options: summary.branchRefs ?? [base],
+                label: { ref in
+                    if ref.hasPrefix("refs/heads/") { return String(ref.dropFirst("refs/heads/".count)) }
+                    return String(ref.dropFirst("refs/remotes/".count))
+                },
+                maxWidth: 150,
+                alignment: .leading
+            )
+            .help("选择比较基线")
+            .accessibilityLabel("比较基线")
+            Text("与 \(summary.branch ?? "HEAD")")
+                .font(KotoDesignTokens.Typography.caption)
+                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        } else {
+            Text("比较当前分支与主分支")
+                .font(KotoDesignTokens.Typography.caption)
+                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+        }
+    }
+
+    private func reviewControls(_ progress: KotoReviewProgress) -> some View {
+        let complete = progress.files.count == progress.reviewed.count
+        return HStack(spacing: KotoDesignTokens.Spacing.sm) {
+            Text("已审阅 \(progress.reviewed.count)/\(progress.files.count)")
+                .font(KotoDesignTokens.Typography.caption)
+                .monospacedDigit()
+                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+            Spacer(minLength: 0)
+            Button(model.onlyUnreviewed ? "显示全部" : "仅未审阅") { model.toggleReviewFilter() }
+                .buttonStyle(KotoCapsuleButtonStyle(variant: .secondary, size: .sm))
+                .kotoPointerCursor()
+            KotoIconButton(.chevronUp, size: .sm, accessibilityLabel: "上一个未审阅文件") {
+                model.jumpToUnreviewed(backwards: true)
+            }
+            .disabled(complete)
+            .help("上一个未审阅文件")
+            KotoIconButton(.chevronDown, size: .sm, accessibilityLabel: "下一个未审阅文件") {
+                model.jumpToUnreviewed(backwards: false)
+            }
+            .disabled(complete)
+            .help("下一个未审阅文件")
+        }
+    }
+
+    private var headerControls: some View {
+        HStack(spacing: KotoDesignTokens.Spacing.sm) {
+            if model.comparingBranches {
+                branchControls
+            } else {
+                KotoSegmentedControl(
+                    selection: Binding(
+                        get: { DiffScopeSegment(model.diffScope) },
+                        set: { model.setDiffScope($0.scope) }
+                    ),
+                    options: [
+                        KotoSegmentedOption(value: DiffScopeSegment.all, label: "全部"),
+                        KotoSegmentedOption(value: DiffScopeSegment.unstaged, label: "未暂存"),
+                        KotoSegmentedOption(value: DiffScopeSegment.staged, label: "已暂存"),
+                    ],
+                    size: .sm
+                )
+            }
 
             Spacer(minLength: 0)
 
@@ -241,16 +327,28 @@ struct KotoDiffSidebarView: View {
 
     // MARK: - Changed Files List with File-Level Stage / Unstage / Discard
 
-    private func fileListStrip(summary: KotoSessionDiffSummaryResult) -> some View {
+    private func fileListStrip(summary: KotoSessionDiffSummaryResult, progress: KotoReviewProgress) -> some View {
         let sessionID = model.selectedSession?.sessionId
-        let files = model.currentPane?.workbench.diff.files(in: summary) ?? []
+        let files = model.onlyUnreviewed ? progress.remaining : progress.files
+        let targetID = model.currentPane?.workbench.diff.id
         return ScrollView(.vertical, showsIndicators: true) {
             LazyVStack(alignment: .leading, spacing: 4) {
-                if files.count > 1 || model.selectedDiffFilePath != nil {
+                if !model.onlyUnreviewed && (files.count > 1 || model.selectedDiffFilePath != nil) {
                     allFilesRow(count: files.count)
                 }
                 ForEach(Array(files.enumerated()), id: \.element.path) { index, file in
-                    fileRow(file).id(index)
+                    let reviewed = progress.reviewed.contains(file.path)
+                    HStack(spacing: KotoDesignTokens.Spacing.xs) {
+                        KotoIconButton(
+                            reviewed ? .circleCheck : .circle, size: .sm, isActive: reviewed,
+                            accessibilityLabel: reviewed ? "取消已审阅，\(file.path)" : "标为已审阅，\(file.path)"
+                        ) {
+                            if let targetID { model.toggleReview(file, summary: summary, targetID: targetID) }
+                        }
+                        .help(reviewed ? "取消已审阅" : "标为已审阅")
+                        fileRow(file)
+                    }
+                    .id(index)
                 }
             }
             .scrollTargetLayout()
@@ -336,7 +434,7 @@ struct KotoDiffSidebarView: View {
             .buttonStyle(.plain)
             .kotoPointerCursor()
 
-            HStack(spacing: 4) {
+            if !model.comparingBranches {
                 if isBusy {
                     ProgressView()
                         .controlSize(.mini)

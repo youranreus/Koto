@@ -63,7 +63,13 @@ struct KotoProjectInfoPopoverView: View {
 
             if model.selectedSession != nil {
                 groupDivider
-                gitAndChangesGroup
+                if model.isDiffSidebarOpen && model.comparingBranches {
+                    Text("分支比较为只读，切换到工作区后可操作 Git")
+                        .font(KotoDesignTokens.Typography.caption)
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                } else {
+                    gitAndChangesGroup
+                }
             }
 
             if model.selectedSession != nil,
@@ -272,7 +278,7 @@ struct KotoProjectInfoPopoverView: View {
     // MARK: - 2. Git & Changes (Existing Session Only)
 
     private var gitAndChangesGroup: some View {
-        let summary = model.activeDiffSummary
+        let summary = model.workspaceDiffSummary
         let indexed = model.activeRemoteIndexedDiffSummary
         let fileCount = summary?.files.count ?? indexed?.files.count ?? model.activeSessionDetail?.latestDiff?.files.count ?? 0
         let additions = summary?.totalAdditions ?? indexed?.totalAdditions ?? model.activeSessionDetail?.latestDiff?.totalAdditions ?? 0

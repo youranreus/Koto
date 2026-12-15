@@ -115,6 +115,7 @@ struct KotoSessionFilePaneView: View {
                 KotoMenuPopoverRow("查看变更", leadingIcon: .layers) {
                     showingActions = false
                     model.openDiffSidebar()
+                    store.setBranchComparison(false, sessionID: sessionID)
                     model.selectDiffFile(path)
                 }
                 if store.isLocalMachine(session.machineId) {

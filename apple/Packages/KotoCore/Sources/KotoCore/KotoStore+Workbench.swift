@@ -41,7 +41,15 @@ public struct KotoWorkbenchDiff: Equatable, Sendable {
     }
 }
 
+public struct KotoBranchComparison: Equatable, Sendable {
+    public let baseRef: String?
+    public fileprivate(set) var summary: KotoSessionDiffSummaryResult?
+    fileprivate var request: UUID?
+}
+
 public struct KotoWorkbenchTabs: Equatable, Sendable {
+    public fileprivate(set) var comparison: KotoBranchComparison?
+    public fileprivate(set) var onlyUnreviewed = false
     public private(set) var order: [KotoWorkbenchTab] = []
     public private(set) var selected: KotoWorkbenchTab?
     public internal(set) var scrollPositions: [KotoWorkbenchTab: Int] = [:]
@@ -100,7 +108,11 @@ public struct KotoWorkbenchTabs: Equatable, Sendable {
     mutating func close(_ tab: KotoWorkbenchTab) {
         guard let index = order.firstIndex(of: tab) else { return }
         order.remove(at: index)
-        if tab == .diff { diff = KotoWorkbenchDiff(path: nil, scope: .all) }
+        if tab == .diff {
+            diff = KotoWorkbenchDiff(path: nil, scope: .all)
+            comparison = nil
+            onlyUnreviewed = false
+        }
         pinned.remove(tab)
         scrollPositions[tab] = nil
         if selected == tab { selected = order.indices.contains(index) ? order[index] : order.last }
@@ -108,6 +120,45 @@ public struct KotoWorkbenchTabs: Equatable, Sendable {
 }
 
 extension KotoStore {
+    public func setBranchComparison(_ enabled: Bool, baseRef: String? = nil, sessionID: String) {
+        guard var pane = sessionFilePanes[sessionID], pane.workbench.order.contains(.diff) else { return }
+        pane.workbench.comparison = enabled ? KotoBranchComparison(baseRef: baseRef) : nil
+        pane.workbench.diff = KotoWorkbenchDiff(path: nil, scope: .all)
+        pane.workbench.onlyUnreviewed = false
+        pane.workbench.scrollPositions[.diff] = nil
+        sessionFilePanes[sessionID] = pane
+    }
+
+    public func setOnlyUnreviewed(_ enabled: Bool, sessionID: String) {
+        sessionFilePanes[sessionID]?.workbench.onlyUnreviewed = enabled
+    }
+
+    public func refreshBranchComparison(sessionID: String) async throws {
+        guard let comparison = sessionFilePanes[sessionID]?.workbench.comparison else { return }
+        let request = UUID()
+        sessionFilePanes[sessionID]?.workbench.comparison?.request = request
+        let summary: KotoSessionDiffSummaryResult = try await sendRoutedMachineRequest(
+            targetMachineId: sessionsById[sessionID]?.machineId,
+            method: "session.diff.summary",
+            params: KotoSessionDiffSummaryParams(compare: true, baseRef: comparison.baseRef, sessionId: sessionID)
+        )
+        guard sessionFilePanes[sessionID]?.workbench.comparison?.request == request else { throw CancellationError() }
+        guard summary.sessionId == sessionID, let base = summary.baseRef,
+              comparison.baseRef == nil || comparison.baseRef == base else {
+            throw KotoCoreError.decodingFailed("未能读取所选分支的变更")
+        }
+        sessionFilePanes[sessionID]?.workbench.comparison?.summary = summary
+    }
+
+    func requireWorkspaceGitAccess(_ sessionID: String) throws {
+        if let pane = sessionFilePanes[sessionID], pane.isVisible,
+           pane.workbench.selected == .diff, pane.workbench.comparison != nil {
+            throw KotoCoreError.wire(KotoError(
+                code: .forbidden, message: "分支比较为只读，请切换到工作区后再操作", retryable: false
+            ))
+        }
+    }
+
     public func setWorkbenchDiffScope(_ scope: KotoGitFileScope, sessionID: String) {
         guard let current = sessionFilePanes[sessionID]?.workbench.diff, current.scope != scope else { return }
         var path = current.path

@@ -904,7 +904,8 @@ public final class KotoStore {
         sessionId: String,
         diffHash: String? = nil,
         path: String? = nil,
-        scope: KotoGitFileScope = .all
+        scope: KotoGitFileScope = .all,
+        baseRef: String? = nil
     ) async throws -> KotoSessionDiffPatchResult {
         if let diffHash {
             let key = DiffPatchCacheKey(
@@ -922,6 +923,7 @@ public final class KotoStore {
             targetMachineId: sessionsById[sessionId]?.machineId,
             method: "session.diff.patch",
             params: KotoSessionDiffPatchParams(
+                baseRef: baseRef,
                 sessionId: sessionId,
                 diffHash: diffHash,
                 path: path,
@@ -959,6 +961,7 @@ public final class KotoStore {
         confirmDiscard: Bool = false,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoSessionGitFileActionResult {
+        try requireWorkspaceGitAccess(sessionId)
         let result: KotoSessionGitFileActionResult = try await sendRoutedMachineRequest(
             targetMachineId: sessionsById[sessionId]?.machineId,
             method: "session.git.file_action",
@@ -1487,6 +1490,7 @@ public final class KotoStore {
         branch: String? = nil,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoSessionGitCommitPushResult {
+        try requireWorkspaceGitAccess(sessionId)
         let result: KotoSessionGitCommitPushResult = try await sendRoutedMachineRequest(
             targetMachineId: sessionsById[sessionId]?.machineId,
             method: "session.git.commit_push",
@@ -1512,6 +1516,7 @@ public final class KotoStore {
         createBranch: Bool = false,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoSessionGitCheckoutResult {
+        try requireWorkspaceGitAccess(sessionId)
         let result: KotoSessionGitCheckoutResult = try await sendRoutedMachineRequest(
             targetMachineId: sessionsById[sessionId]?.machineId,
             method: "session.git.checkout",
