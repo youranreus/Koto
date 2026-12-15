@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - master
+      - migration/97-electron
   pull_request:
 
 concurrency:

@@ -12,6 +12,37 @@ const timer = setTimeout(() => {
   app.exit(1);
 }, 30000);
 
+async function checkStatusRefresh(content) {
+  // Replay only after testing real IPC. No fixture or override ships in the ASAR.
+  const readings = ["requiresApproval", "enabled"];
+  ipcMain.removeHandler("desktop:status");
+  let calls = 0;
+  ipcMain.handle("desktop:status", () => {
+    const service = readings[calls++];
+    assert.ok(service, "Unexpected status request");
+    return { service, automation: "unknown", disk: "granted", browserCount: 2 };
+  });
+  for (const service of ["等待批准", "已启用"]) {
+    const displayed = await content.executeJavaScript(`(async()=>{
+    const button = document.querySelector("button");
+    if (!button || button.textContent !== "重新检查") return null;
+    const done = new Promise(resolve => {
+      const observer = new MutationObserver(() => {
+        if (!button.disabled) {
+          observer.disconnect();
+          resolve(Array.from(document.querySelectorAll("dd"), item => item.textContent));
+        }
+      });
+      observer.observe(button, { attributes: true, attributeFilter: ["disabled"] });
+    });
+    button.click();
+    return done;
+  })()`);
+    assert.deepEqual(displayed, [service, "已允许", "未确定", "已找到 2 个"]);
+  }
+  assert.equal(calls, readings.length);
+}
+
 app.once("browser-window-created", (_event, window) => {
   if (process.argv.includes("--koto-test-sandbox")) return;
   const content = window.webContents;
@@ -67,34 +98,7 @@ app.once("browser-window-created", (_event, window) => {
       ]`),
         ["本机后台服务", "tabular-nums"],
       );
-      // Replay only after testing real IPC. No fixture or override ships in the ASAR.
-      const readings = ["requiresApproval", "enabled"];
-      ipcMain.removeHandler("desktop:status");
-      ipcMain.handle("desktop:status", () => ({
-        service: readings.shift(),
-        automation: "unknown",
-        disk: "granted",
-        browserCount: 2,
-      }));
-      for (const service of ["等待批准", "已启用"]) {
-        const displayed = await content.executeJavaScript(`(async()=>{
-          const button = document.querySelector("button");
-          if (!button || button.textContent !== "重新检查") return null;
-          const done = new Promise(resolve => {
-            const observer = new MutationObserver(() => {
-              if (!button.disabled) {
-                observer.disconnect();
-                resolve(Array.from(document.querySelectorAll("dd"), item => item.textContent));
-              }
-            });
-            observer.observe(button, { attributes: true, attributeFilter: ["disabled"] });
-          });
-          button.click();
-          return done;
-        })()`);
-        assert.deepEqual(displayed, [service, "已允许", "未确定", "已找到 2 个"]);
-      }
-      assert.equal(readings.length, 0);
+      await checkStatusRefresh(content);
       const notified = once(app, "second-instance");
       const second = spawn(process.execPath, process.argv.slice(1), { stdio: "inherit" });
       const [[code]] = await Promise.all([once(second, "exit"), notified]);

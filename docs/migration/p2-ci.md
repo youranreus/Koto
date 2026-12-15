@@ -22,7 +22,13 @@ pnpm --filter @koto/desktop smoke:package
 | 真实 IPC 检查完成后，由测试进程替换状态响应，依次点击两次「重新检查」 | 界面依次显示「等待批准」「已启用」，磁盘、自动化与浏览器三行也与样本相符。脚本未打入包，不操作系统服务 |
 | 全仓类型检查、lint 与两 worker 测试 | 全仓 520 项通过、1 项跳过，类型和 lint 通过 |
 
-[Desktop 工作流](../../.github/workflows/desktop.yml) 在集成分支、master 推送及 PR 执行。保留原 [Apple](../../.github/workflows/apple.yml) 和 [TS 与生成物](../../.github/workflows/ts-and-codegen.yml) 检查。组件回放只证明状态刷新路径，后续还需跨端同步、Storybook 与 Playwright 验收。
+## 审查后补测
+
+基于 `2b2ddf9`，本机用同一份包复核了临时签名与六项 Fuse 设置，严格深度验签通过。状态回放用原版 Electron 加载 ASAR，两个刷新动作各消费一次样本。额外注入第三次读取时，原脚本误判通过，修复后以实际调用 3 次、预期 2 次失败。正常回放及沙盒自检均通过。
+
+[Desktop 工作流](../../.github/workflows/desktop.yml) 还在 GitHub 托管的临时 Mac 上直接启动包内的 `Contents/MacOS/KotoMac --koto-test-sandbox`。打包器翻转 Fuse 后重新做 ad hoc 签名，工作流检查签名类型、严格深度验签并回读 Fuse。要求进程 35 秒内以 0 退出且输出 `Koto sandbox passed`，该步骤限时 2 分钟。本机已验证非托管环境会拒绝此入口，未启动同身份应用。托管启动结果待工作流实测，Developer ID 安装与授权另行验收。
+
+集成分支和 master 推送及 PR 均运行桌面和 [TS 与生成物](../../.github/workflows/ts-and-codegen.yml) 检查。[Apple](../../.github/workflows/apple.yml) 在上述分支和 PR 保留原路径过滤，新增桌面包、签名脚本和桌面工作流触发条件。组件回放只证明状态刷新路径，后续还需跨端同步、Storybook 与 Playwright 验收。
 
 ## 退出旧目标前
 

@@ -33,3 +33,13 @@ jobs:
         run: pnpm --filter @koto/desktop package:mac
       - name: Load packaged ASAR and verify sandbox, single instance and status refresh
         run: pnpm --filter @koto/desktop smoke:package
+      - name: Verify ad hoc signature and launch the packaged executable on the hosted Mac
+        timeout-minutes: 2
+        working-directory: apps/desktop
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          test "$RUNNER_KIND" = github-hosted
+          codesign --verify --deep --strict --verbose=2 dist/KotoMac.app
+          codesign --display --verbose=2 dist/KotoMac.app 2>&1 | grep -Fx 'Signature=adhoc'
+          node scripts/smoke.ts --hosted-app
