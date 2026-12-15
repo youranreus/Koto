@@ -61,7 +61,7 @@ function localSource(target: Target, url: URL) {
     return false;
   });
 }
-function externalUrl(raw: string, target: Target, assistant = false, terminal = false) {
+function externalUrl(raw: string, target: Target, source: "assistant" | "transcript" | "terminal") {
   if (!/^https?:\/\/[^/\\]/i.test(raw) || raw.includes("\\")) throw Error();
   const url = new URL(raw);
   if (url.username || url.password) throw Error();
@@ -71,7 +71,8 @@ function externalUrl(raw: string, target: Target, assistant = false, terminal = 
       /(^|\.)localhost$/.test(host) ||
       local.check(host) ||
       (host.startsWith("[") && local.check(host.slice(1, -1), "ipv6"))) &&
-    (assistant || (terminal ? target.remote !== false : !localSource(target, url)))
+    (source === "assistant" ||
+      (source === "terminal" ? target.remote !== false : !localSource(target, url)))
   )
     throw Error();
   return url.href;
@@ -115,7 +116,7 @@ export class ExternalTools {
       const target = this.io.target();
       if (!target?.connected || !target.sessionId || target.detail !== "ready" || !current())
         throw Error();
-      return externalUrl(raw, target, false, true);
+      return externalUrl(raw, target, "terminal");
     };
     const url = resolve();
     return this.open(url, this.browsers().browserId, () => resolve() === url);
@@ -210,7 +211,7 @@ export class ExternalTools {
         const resolve = () => {
           const target = this.io.target();
           if (!target || intent.targetKey !== target.targetKey) throw Error();
-          return externalUrl(intent.url, target, intent.assistant);
+          return externalUrl(intent.url, target, intent.assistant ? "assistant" : "transcript");
         };
         const url = resolve();
         return await this.open(url, this.browsers().browserId, () => resolve() === url);

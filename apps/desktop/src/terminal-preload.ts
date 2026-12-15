@@ -1,13 +1,14 @@
 import { ipcRenderer } from "electron";
-import {
-  parseTerminal,
-  type TerminalFrame,
-  terminalChannel,
-  terminalData,
-  terminalGesture,
-} from "./terminal-access.ts";
+import { parseTerminal, terminalChannel, terminalGesture } from "./terminal-access.ts";
+import { terminalKey } from "./terminal-key.ts";
+import { consumeTerminalReply } from "./terminal-replies.ts";
 
-let gesture: { event: Event; control: string } | undefined;
+export { observeTerminalOutput } from "./terminal-replies.ts";
+
+type Composition = { control: string; data: string; target: Element };
+let composing: Composition | undefined;
+let commit: Composition | undefined;
+let gesture: { event: Event; control: string; paste: string | undefined } | undefined;
 for (const type of [
   "click",
   "keydown",
@@ -23,13 +24,59 @@ for (const type of [
   window.addEventListener(
     type,
     (event) => {
-      if (!event.isTrusted || !(event.target instanceof Element)) return;
+      if (!(event.target instanceof Element)) return;
+      if (!event.isTrusted && !(type === "compositionend" && event instanceof CompositionEvent))
+        return;
       const control =
         type === "click"
           ? event.target.closest("button")?.dataset.terminalAction
           : event.target.closest<HTMLElement>("[data-terminal-input]")?.dataset.terminalInput;
       if (!control) return;
-      gesture = { event, control };
+      if (
+        type !== "click" &&
+        !(event instanceof MouseEvent) &&
+        (!event.target.matches("textarea.xterm-helper-textarea") ||
+          event.target !== document.activeElement)
+      )
+        return;
+      if (event instanceof InputEvent && event.inputType === "insertCompositionText") {
+        // Chromium can mark compositionend untrusted while the immediately
+        // preceding insertCompositionText carries the trusted committed text.
+        const input = { control, data: event.data ?? "", target: event.target };
+        composing = input;
+        setTimeout(() => {
+          if (composing === input) composing = undefined;
+        }, 0);
+        return;
+      }
+      if (type === "compositionend" && event instanceof CompositionEvent) {
+        if (
+          !event.isTrusted &&
+          (!composing ||
+            composing.control !== control ||
+            composing.target !== event.target ||
+            composing.data !== event.data)
+        )
+          return;
+        composing = undefined;
+        // xterm queues its send from a later listener on this same event.
+        // Keep just this committed text through that timer, independently of keydown.
+        const pending = { control, data: event.data, target: event.target };
+        commit = pending;
+        setTimeout(
+          () =>
+            setTimeout(() => {
+              if (commit === pending) commit = undefined;
+            }, 0),
+          0,
+        );
+        return;
+      }
+      const paste =
+        type === "paste"
+          ? (event as ClipboardEvent).clipboardData?.getData("text/plain").replace(/\r?\n/g, "\r")
+          : undefined;
+      gesture = { event, control, paste };
       setTimeout(() => {
         if (gesture?.event === event) gesture = undefined;
       }, 0);
@@ -37,18 +84,27 @@ for (const type of [
     true,
   );
 }
-function validInput(event: Event, data: string) {
+function validInput(event: Event, data: string, binary: boolean, paste: string | undefined) {
   if (event instanceof MouseEvent) {
-    // Mouse reporting must never be usable to type a command, even on hover.
-    return (
-      data.startsWith("\x1b") && /^(?:\[M[\s\S]{3}|\[<?\d+;\d+;\d+[mM]|\[[AB])$/.test(data.slice(1))
-    );
+    if (binary)
+      return (
+        data.startsWith("\x1b[M") &&
+        data.length === 6 &&
+        [...data.slice(3)].every(
+          (char, i) => char.charCodeAt(0) >= (i ? 33 : 32) && char.charCodeAt(0) <= 255,
+        )
+      );
+    if (event instanceof WheelEvent && event.deltaY) {
+      const direction = event.deltaY < 0 ? "A" : "B";
+      if (data === `\x1b[${direction}` || data === `\x1bO${direction}`) return true;
+    }
+    return data.startsWith("\x1b[<") && /^\d{1,3};\d{1,6};\d{1,6}[mM]$/.test(data.slice(3));
   }
-  if (event instanceof KeyboardEvent)
-    return data.length <= 32 && (!/[\r\n]/.test(data) || event.key === "Enter" || event.ctrlKey);
-  if (event instanceof CompositionEvent) return data === event.data;
-  if (event instanceof InputEvent) return !!event.data && data === event.data;
-  return event.type === "paste";
+  if (binary) return false;
+  if (event instanceof KeyboardEvent) return terminalKey(event, data);
+  if (event instanceof InputEvent)
+    return !event.isComposing && event.inputType === "insertText" && data === event.data;
+  return !!paste && (data === paste || data === `\x1b[200~${paste}\x1b[201~`);
 }
 let menu = false;
 export function receiveTerminalMenu(send: () => void) {
@@ -63,6 +119,21 @@ export async function terminal(...args: unknown[]) {
   const request = parseTerminal(args);
   if (request.kind === "toggle" && menu) menu = false;
   else if (request.kind !== "resize" && request.kind !== "scripts") {
+    if (request.kind === "input" && consumeTerminalReply(request))
+      return ipcRenderer.invoke(terminalChannel, request);
+    if (
+      request.kind === "input" &&
+      !request.binary &&
+      commit &&
+      commit.control === terminalGesture(request) &&
+      commit.data === request.data &&
+      commit.target === document.activeElement &&
+      commit.target.closest<HTMLElement>("[data-terminal-input]")?.dataset.terminalInput ===
+        commit.control
+    ) {
+      commit = undefined;
+      return ipcRenderer.invoke(terminalChannel, request);
+    }
     const token = gesture;
     gesture = undefined;
     if (
@@ -71,18 +142,11 @@ export async function terminal(...args: unknown[]) {
       (request.kind === "link"
         ? token.event.type !== "mouseup"
         : request.kind === "input"
-          ? !validInput(token.event, request.data)
+          ? !validInput(token.event, request.data, !!request.binary, token.paste)
           : token.event.type !== "click") ||
-      (token.event.eventPhase === Event.NONE && token.event.type !== "compositionend")
+      token.event.eventPhase === Event.NONE
     )
       throw Error("拒绝访问");
   }
   return ipcRenderer.invoke(terminalChannel, request);
-}
-export function onTerminal(listener: (frame: TerminalFrame) => void) {
-  const handler = (_event: Electron.IpcRendererEvent, frame: TerminalFrame) => listener(frame);
-  ipcRenderer.on(terminalData, handler);
-  return () => {
-    ipcRenderer.off(terminalData, handler);
-  };
 }
