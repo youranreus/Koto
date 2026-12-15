@@ -1,5 +1,6 @@
 import type { NativeStatus } from "./native.ts";
 import type { FirstMessage, LocalView } from "./onboarding-types.ts";
+import { validPastes } from "./paste.ts";
 
 export const page = "koto-app://desktop/index.html";
 export const sandboxFlag = "--koto-test-sandbox";
@@ -57,7 +58,10 @@ export function localIntent(
   )
     throw new StatusDenied("拒绝访问");
   const keys = Object.keys(request);
-  const { kind, projectId, harnessId, model, prompt } = request as Record<string, unknown>;
+  const { kind, projectId, harnessId, model, prompt, pastedTexts } = request as Record<
+    string,
+    unknown
+  >;
   switch (kind) {
     case "read":
     case "enable":
@@ -71,13 +75,24 @@ export function localIntent(
       break;
     case "send":
       if (
-        keys.every((key) => ["kind", "projectId", "harnessId", "prompt", "model"].includes(key)) &&
+        keys.every((key) =>
+          ["kind", "projectId", "harnessId", "prompt", "model", "pastedTexts"].includes(key),
+        ) &&
         nonempty(projectId) &&
         nonempty(harnessId) &&
-        nonempty(prompt) &&
+        typeof prompt === "string" &&
+        (pastedTexts === undefined || validPastes(pastedTexts)) &&
+        (nonempty(prompt) || pastedTexts !== undefined) &&
         (model === undefined || nonempty(model))
       )
-        return { kind, projectId, harnessId, prompt, ...(model ? { model } : {}) };
+        return {
+          kind,
+          projectId,
+          harnessId,
+          prompt,
+          ...(pastedTexts ? { pastedTexts } : {}),
+          ...(model ? { model } : {}),
+        };
   }
   throw new StatusDenied("拒绝访问");
 }

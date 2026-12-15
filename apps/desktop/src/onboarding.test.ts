@@ -153,3 +153,63 @@ it("disables new writes while confirmation is pending, including after a disconn
   render({ connected: false });
   expect(document.body.textContent).toContain("等待确认");
 });
+
+function paste(text: string) {
+  const event = new Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "clipboardData", {
+    value: { getData: (name: string) => (name === "text/plain" ? text : "") },
+  });
+  act(() => {
+    document.querySelector("textarea")?.dispatchEvent(event);
+  });
+  return event.defaultPrevented;
+}
+it("keeps a 32 KiB paste inline but sends larger pastes as removable, project-scoped text attachments", () => {
+  render({ ...connected, projectId: project.id });
+  expect(paste("x".repeat(32 * 1024))).toBe(false);
+  const text = "文".repeat(10923);
+  expect(paste(text)).toBe(true);
+  expect(document.querySelector("textarea")?.value).toBe("");
+  expect(document.body.textContent).toContain("粘贴的文本-1.txt");
+  render({ projectId: second.id });
+  expect(document.body.textContent).not.toContain("粘贴的文本-1.txt");
+  render({ projectId: project.id });
+  click("移除");
+  expect(document.body.textContent).not.toContain("粘贴的文本-1.txt");
+  paste(text);
+  click("Codex");
+  click("Small");
+  expect(props.onSend).not.toHaveBeenCalled();
+  click("发送");
+  expect(props.onSend).toHaveBeenCalledWith({
+    harnessId: "codex",
+    model: "small",
+    prompt: "",
+    projectId: "one",
+    pastedTexts: [text],
+  });
+  render({ connected: false });
+  render({ connected: true });
+  expect(document.body.textContent).toContain("粘贴的文本-1.txt");
+});
+it("shows a paste limit and retains the previous prompt and attachments for editing", () => {
+  render({ ...connected, projectId: project.id });
+  click("Codex");
+  typeDraft("请核对");
+  const text = "x".repeat(32769);
+  for (let i = 0; i < 6; i++) expect(paste(text)).toBe(true);
+  expect(document.querySelector("[role=alert]")?.textContent).toContain("5 个附件");
+  expect(document.querySelectorAll("li")).toHaveLength(5);
+  expect(paste("a".repeat(10485761))).toBe(true);
+  expect(document.querySelector("[role=alert]")?.textContent).toContain("10 MiB");
+  expect(document.querySelector("textarea")?.value).toBe("请核对");
+  click("移除");
+  expect(document.querySelector("[role=alert]")).toBeNull();
+  click("发送");
+  expect(props.onSend).toHaveBeenCalledWith({
+    harnessId: "codex",
+    projectId: "one",
+    prompt: "请核对",
+    pastedTexts: Array(4).fill(text),
+  });
+});

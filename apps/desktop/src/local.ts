@@ -181,12 +181,15 @@ export class LocalDesktop {
       (input.model && !tool.models.some((model) => model.id === input.model))
     )
       throw Error();
-    await this.client.createSession({
-      prompt: input.prompt,
-      harnessId: tool.harnessId,
-      runtimeMode: "approval-required",
-      ...(input.model ? { model: input.model } : {}),
-    });
+    await this.client.createSession(
+      {
+        prompt: input.prompt,
+        harnessId: tool.harnessId,
+        runtimeMode: "approval-required",
+        ...(input.model ? { model: input.model } : {}),
+      },
+      input.pastedTexts,
+    );
   }
   async run(intent: Intent): Promise<View> {
     if (intent.kind === "read") return this.view();
@@ -230,6 +233,9 @@ export class LocalDesktop {
         return { ...this.view(), error: "Koto 与本机后台服务版本不兼容，请升级后重新连接" };
       }
       const view = this.view();
+      if (intent.kind === "send" && intent.pastedTexts?.length && !view.pending && !view.failed) {
+        return { ...view, error: "未能发送，请检查本机连接和附件后重试。" };
+      }
       const error =
         intent.kind === "connect" || intent.kind === "enable"
           ? "无法连接本机，请确认本机后台服务已启动后重试"
