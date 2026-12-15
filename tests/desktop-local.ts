@@ -180,25 +180,39 @@ async function launch(mode: "first" | "reopen", discovery: Discovery) {
   if (signed) flags.push("--signed");
   if (loseReceipt) flags.push("--lose-receipt");
   if (measure) flags.push("--measure");
+  const launchTimeout = 30000;
   const start = process.hrtime.bigint();
   const child = spawn(electron, [join(desktop, "scripts/local-ui.cjs"), home, mode, ...flags], {
     cwd: home,
     env: { HOME: home, TMPDIR: home, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
     stdio: "inherit",
-    timeout: 30000,
+    timeout: launchTimeout,
     killSignal: "SIGKILL",
   });
   const closed = once(child, "close");
-  if (measure) {
+  async function afterMarker(marker: string, action: () => void | Promise<void>) {
     try {
       await Promise.race([
-        gate(mode),
-        closed.then(() => {
-          throw Error("Electron exited before measurement");
+        gate(marker),
+        closed.then(([code, signal]) => {
+          throw Error(`Electron exited before ${marker} (${signal ?? code})`);
         }),
       ]);
+      await action();
+    } catch (error) {
+      child.kill("SIGKILL");
+      await closed;
+      throw error;
+    }
+  }
+  if (measure) {
+    await afterMarker(mode, () => {
       const loaded = BigInt(readFileSync(join(home, mode), "utf8"));
       assert(loaded > start);
+      // Leave time to acknowledge the renderer's six-second wait and reap the child.
+      const elapsed = Number((process.hrtime.bigint() - start) / 1000000n);
+      const timeout = Math.min(4000, launchTimeout - elapsed - 1000);
+      assert(timeout > 0, "No time left to sample Electron");
       const snapshot = JSON.parse(
         execFileSync(
           process.execPath,
@@ -208,7 +222,7 @@ async function launch(mode: "first" | "reopen", discovery: Discovery) {
             String(child.pid),
             String(process.pid),
           ],
-          { encoding: "utf8" },
+          { encoding: "utf8", timeout, killSignal: "SIGKILL" },
         ),
       );
       assert(snapshot.client.members.length > 1);
@@ -216,20 +230,10 @@ async function launch(mode: "first" | "reopen", discovery: Discovery) {
         JSON.stringify({ mode, finishLoadMs: Number(loaded - start) / 1e6, ...snapshot }),
       );
       writeFileSync(join(home, `${mode}-sampled`), "", { flag: "wx" });
-    } catch (error) {
-      child.kill("SIGKILL");
-      await closed;
-      throw error;
-    }
+    });
   }
   if (outage && mode === "first") {
-    try {
-      await Promise.race([
-        gate("ready-for-outage"),
-        closed.then(([code, signal]) => {
-          throw Error(`Electron exited before outage (${signal ?? code})`);
-        }),
-      ]);
+    await afterMarker("ready-for-outage", async () => {
       await machine.shutdown({ drainTimeoutMs: 1000 });
       machine = newMachine();
       const resumed = await machine.start();
@@ -237,11 +241,7 @@ async function launch(mode: "first" | "reopen", discovery: Discovery) {
       assert.equal(resumed.epochId, discovery.epochId);
       await machine.getHarnessCatalogManager().refreshCatalog(["codex"]);
       writeFileSync(join(home, "restarted"), "", { flag: "wx" });
-    } catch (error) {
-      child.kill("SIGKILL");
-      await closed;
-      throw error;
-    }
+    });
   }
   const [code, signal] = await closed;
   assert.equal(code, 0, `Electron ${mode} failed (${signal ?? code})`);

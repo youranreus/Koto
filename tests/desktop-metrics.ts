@@ -13,7 +13,7 @@ export async function artifact(path: string) {
 }
 
 function rows(...args: string[]) {
-  return execFileSync("/bin/ps", args, { encoding: "utf8" })
+  return execFileSync("/bin/ps", args, { encoding: "utf8", timeout: 1200, killSignal: "SIGKILL" })
     .trim()
     .split("\n")
     .map((line) => line.trim().split(/\s+/).map(Number));
