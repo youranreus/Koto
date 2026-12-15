@@ -1,0 +1,420 @@
+import { randomUUID } from "node:crypto";
+import {
+  type DispatchProposal,
+  dispatchProposalListResultSchema,
+  dispatchProposalRespondResultSchema,
+  harnessIdSchema,
+  hubMachinesListResultSchema,
+  hubSessionHandoffResultSchema,
+  isRuntimeModeAtMost,
+  panicClearResultSchema,
+  panicStatusResultSchema,
+  panicTriggerResultSchema,
+  runtimeModeSchema,
+} from "@koto/protocol";
+import { z } from "zod";
+import { links, preview, summary } from "./dispatch-handoff.ts";
+import type { HubServices } from "./hub-services.ts";
+
+const id = z.string().trim().min(1).max(512);
+const token = z.uuid();
+const panicTarget = z.discriminatedUnion("scope", [
+  z.strictObject({ scope: z.literal("global") }),
+  z.strictObject({ scope: z.literal("machine"), machineId: id }),
+]);
+const actions = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("preview"), token, machineId: id, sessionId: id }),
+  z.strictObject({
+    kind: z.literal("handoff"),
+    token,
+    previewId: z.uuid(),
+    targetMachineId: id,
+    targetProjectId: id,
+    targetHarnessId: harnessIdSchema,
+    note: z.string().trim().max(8192).optional(),
+    confirmed: z.literal(true),
+  }),
+  z.strictObject({
+    kind: z.literal("panic"),
+    token,
+    target: panicTarget,
+    lock: z.boolean(),
+    confirmed: z.literal(true),
+  }),
+  z.strictObject({ kind: z.literal("refresh"), token }),
+  z.strictObject({
+    kind: z.literal("approve"),
+    token,
+    proposalId: id,
+    prompt: z.string().max(65536),
+    runtimeMode: runtimeModeSchema,
+  }),
+  z.strictObject({ kind: z.literal("reject"), token, proposalId: id }),
+]);
+export type DispatchAction = z.infer<typeof actions>;
+export function parseDispatchAction(raw: unknown): DispatchAction {
+  const action = actions.safeParse(raw);
+  if (!action.success) throw Error("操作无效，请刷新后重试。");
+  return action.data;
+}
+function card({
+  proposalId,
+  status,
+  action,
+  prompt,
+  editedPrompt,
+  title,
+  workspace,
+  mindMaxRuntimeMode,
+  requestedRuntimeMode,
+  targetMachineId,
+  targetMachineName,
+  targetProjectId,
+  targetProjectName,
+  targetHarnessId,
+  targetSessionId,
+  dispatchedSessionId,
+  expiresAt,
+}: DispatchProposal) {
+  return {
+    proposalId,
+    status,
+    action,
+    prompt: editedPrompt ?? prompt,
+    title,
+    workspace: workspace.target,
+    branch: workspace.branch,
+    dirty: workspace.dirty,
+    mindMaxRuntimeMode,
+    requestedRuntimeMode,
+    targetMachineId,
+    targetMachineName,
+    targetProjectId,
+    targetProjectName,
+    targetHarnessId,
+    targetSessionId,
+    dispatchedSessionId,
+    expiresAt,
+  };
+}
+export type DispatchView = {
+  token: string;
+  connected: boolean;
+  pending: string[];
+  notice: string;
+  machines: Array<{ machineId: string; name: string; online: boolean; locked: boolean }>;
+  globalLocked: boolean;
+  preview?: Awaited<ReturnType<typeof preview>> | undefined;
+  links: Awaited<ReturnType<typeof links>>;
+  proposals: ReturnType<typeof card>[];
+};
+function initial(): DispatchView {
+  return {
+    token: randomUUID(),
+    connected: false,
+    pending: [],
+    notice: "",
+    machines: [],
+    links: [],
+    globalLocked: false,
+    proposals: [],
+  };
+}
+async function list(hub: HubServices) {
+  const [directory, locks, pending, recent, lineage] = await Promise.all([
+    hub.request("hub.machines.list", {}).then((v) => hubMachinesListResultSchema.parse(v)),
+    hub.request("panic.status", {}).then((v) => panicStatusResultSchema.parse(v)),
+    hub
+      .request("dispatch.proposal.list", { status: "pending", limit: 200 })
+      .then((v) => dispatchProposalListResultSchema.parse(v)),
+    hub
+      .request("dispatch.proposal.list", { limit: 32 })
+      .then((v) => dispatchProposalListResultSchema.parse(v)),
+    links(hub),
+  ]);
+  if ([directory, locks, pending, recent].some((r) => r.epochId !== hub.epochId))
+    throw Error("连接已变更，请刷新。");
+  const proposals = new Map(pending.proposals.map((p) => [p.proposalId, card(p)]));
+  for (const p of recent.proposals) proposals.set(p.proposalId, card(p));
+  return {
+    links: lineage,
+    machines: directory.machines.map((m) => ({
+      machineId: m.machineId,
+      name: m.name,
+      online: m.status === "online",
+      locked:
+        !!m.panicLocked ||
+        locks.machines.some((lock) => lock.active && lock.machineId === m.machineId),
+    })),
+    globalLocked: locks.global.active,
+    proposals: [...proposals.values()],
+  };
+}
+
+export class DispatchClient {
+  private hub: HubServices | undefined;
+  private view = initial();
+  private listeners = new Set<() => void>();
+  private subscriptions: (() => void)[] = [];
+  private busy = new Set<string>();
+  private refreshTask: Promise<void> | undefined;
+  private dirty = false;
+  subscribe(listener: () => void) {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+  snapshot(): DispatchView {
+    return structuredClone({ ...this.view, pending: [...this.busy] });
+  }
+  private update(patch: Partial<DispatchView>) {
+    Object.assign(this.view, patch);
+    for (const listener of this.listeners) listener();
+  }
+  disconnect() {
+    for (const stop of this.subscriptions.splice(0)) stop();
+    this.hub = undefined;
+    this.refreshTask = undefined;
+    this.busy.clear();
+    this.view = initial();
+    this.update({});
+  }
+  async connect(hub: HubServices) {
+    this.disconnect();
+    this.hub = hub;
+    this.subscriptions.push(
+      hub.onClose(() => {
+        if (this.hub === hub) this.disconnect();
+      }),
+      hub.onEvent((frame) => {
+        if (
+          this.hub === hub &&
+          /^(dispatch\.|panic\.|machine\.|session\.created|session\.deleted|sync\.)/.test(
+            frame.event,
+          )
+        )
+          void this.refresh(hub).catch(() => {});
+      }),
+    );
+    await this.refresh(hub);
+  }
+  private refresh(hub: HubServices) {
+    if (this.refreshTask) {
+      this.dirty = true;
+      return this.refreshTask;
+    }
+    this.refreshTask = (async () => {
+      try {
+        do {
+          this.dirty = false;
+          const state = await list(hub);
+          if (hub !== this.hub || !hub.connected) return;
+          const changed = this.view.proposals.some(
+            (p) =>
+              p.status === "pending" &&
+              !this.busy.has(p.proposalId) &&
+              !state.proposals.some((q) => q.proposalId === p.proposalId && q.status === "pending"),
+          );
+          this.update({
+            ...state,
+            connected: true,
+            ...(changed ? { notice: "派发请求已处理或已过期。" } : {}),
+          });
+        } while (this.dirty);
+      } catch {
+        if (hub === this.hub)
+          this.update({ connected: false, notice: "未能更新派发状态，请刷新。" });
+        throw Error("未能更新派发状态，请刷新。");
+      } finally {
+        if (hub === this.hub) this.refreshTask = undefined;
+      }
+    })();
+    return this.refreshTask;
+  }
+  async run(input: DispatchAction): Promise<void> {
+    const action = parseDispatchAction(input);
+    const hub = this.hub;
+    if (!hub?.connected || action.token !== this.view.token) throw Error("连接已变更，请刷新。");
+    if (action.kind === "refresh") return this.refresh(hub);
+    if (!this.view.connected) throw Error("请先刷新派发状态。");
+    const key =
+      action.kind === "panic"
+        ? "panic"
+        : action.kind === "preview" || action.kind === "handoff"
+          ? "handoff"
+          : action.proposalId;
+    if (this.busy.has(key)) throw Error("正在核对结果。");
+    this.busy.add(key);
+    this.update({ notice: "" });
+    try {
+      switch (action.kind) {
+        case "preview": {
+          this.update({ preview: undefined });
+          const data = await preview(hub, action.machineId, action.sessionId);
+          if (this.hub === hub) this.update({ preview: data });
+          break;
+        }
+        case "handoff":
+          await this.handoff(hub, action);
+          break;
+        case "panic":
+          await this.panic(hub, action);
+          break;
+        default:
+          await this.decide(hub, action);
+      }
+    } finally {
+      if (this.hub === hub) {
+        await this.refresh(hub).catch(() => {});
+        if (this.hub === hub) {
+          this.busy.delete(key);
+          this.update({});
+        }
+      }
+    }
+  }
+  private async handoff(hub: HubServices, a: Extract<DispatchAction, { kind: "handoff" }>) {
+    const original = this.view.preview;
+    if (!original || original.previewId !== a.previewId) throw Error("请先核对交接简报。");
+    const { targetMachineId, targetProjectId, targetHarnessId } = a;
+    const target = this.view.machines.find((m) => m.machineId === targetMachineId);
+    if (!target?.online || target.locked || this.view.globalLocked)
+      throw Error("目标设备离线或已锁定。");
+    const findTarget = (data: Awaited<ReturnType<typeof summary>>) =>
+      data.targets.find((p) => p.machineId === targetMachineId && p.projectId === targetProjectId);
+    const project = findTarget(original);
+    if (!project) throw Error("交接目标无效。");
+    const { machineId: sourceMachineId, sessionId: sourceSessionId } = original;
+    const fresh = await summary(hub, sourceMachineId, sourceSessionId);
+    if (
+      this.hub !== hub ||
+      !hub.connected ||
+      findTarget(fresh)?.path !== project.path ||
+      fresh.projectId !== original.projectId ||
+      fresh.sessionSeq !== original.sessionSeq ||
+      fresh.verified !== original.verified ||
+      fresh.changedFilesCount !== original.changedFilesCount ||
+      fresh.unpushedCommitCount !== original.unpushedCommitCount ||
+      fresh.branch !== original.branch
+    )
+      throw Error("交接信息已变化，请重新预览。");
+    this.update({ preview: undefined });
+    try {
+      const result = hubSessionHandoffResultSchema.parse(
+        await hub.request(
+          "hub.session.handoff",
+          {
+            sourceMachineId,
+            sourceSessionId,
+            targetMachineId,
+            targetProjectId,
+            targetHarnessId,
+            ...(a.note ? { note: a.note } : {}),
+            autoStartTurn: true,
+            useMainWorkspace: true,
+            runtimeMode: "approval-required",
+          },
+          randomUUID(),
+        ),
+      );
+      const child = result.session;
+      if (
+        result.hubEpochId !== hub.epochId ||
+        child.machineId !== targetMachineId ||
+        child.projectId !== targetProjectId ||
+        child.harnessId !== targetHarnessId ||
+        child.handoffFromSessionId !== sourceSessionId
+      )
+        throw Error();
+      if (this.hub === hub) this.update({ notice: "已交接，可打开派生会话。" });
+    } catch {
+      if (this.hub === hub) this.update({ notice: "未收到交接结果，请先查看派生会话。" });
+      throw Error("请先核对派生会话，避免重复交接。");
+    }
+  }
+  private async panic(hub: HubServices, a: Extract<DispatchAction, { kind: "panic" }>) {
+    const { target, lock } = a;
+    const machineId = target.scope === "machine" ? target.machineId : undefined;
+    const current =
+      target.scope === "global"
+        ? this.view.globalLocked
+        : this.view.machines.find((m) => m.machineId === machineId)?.locked;
+    if (current === undefined || current === lock || (machineId && this.view.globalLocked))
+      throw Error("锁定状态已变化，请刷新。");
+    try {
+      const raw = await hub.request(lock ? "panic.trigger" : "panic.clear", target, randomUUID());
+      const result = (lock ? panicTriggerResultSchema : panicClearResultSchema).parse(raw);
+      if (
+        result.epochId !== hub.epochId ||
+        result.panic.active !== lock ||
+        result.panic.scope !== target.scope ||
+        result.panic.machineId !== machineId
+      )
+        throw Error();
+      const missing = result.machineResults.filter(
+        (m) => !!m.error || !m.reachable || m.locked !== lock,
+      ).length;
+      if (this.hub === hub)
+        this.update({
+          notice:
+            (lock ? "已启用紧急停止。" : "已解除所选范围的锁定。") +
+            (missing ? `仍有 ${missing} 台设备需要核对。` : ""),
+        });
+    } catch {
+      throw Error("未能确认锁定状态，请刷新后核对。");
+    }
+  }
+  private async decide(
+    hub: HubServices,
+    a: Extract<DispatchAction, { kind: "approve" | "reject" }>,
+  ) {
+    const proposal = this.view.proposals.find((p) => p.proposalId === a.proposalId);
+    if (proposal?.status !== "pending" || Date.parse(proposal.expiresAt) <= Date.now())
+      throw Error("此派发请求已处理或已过期。");
+    const target = this.view.machines.find((m) => m.machineId === proposal.targetMachineId);
+    if (a.kind === "approve") {
+      if (!target?.online || target.locked || this.view.globalLocked)
+        throw Error("设备离线或已锁定，暂时无法批准。");
+      if (!isRuntimeModeAtMost(a.runtimeMode, proposal.mindMaxRuntimeMode))
+        throw Error("执行权限超出允许范围。");
+      if (proposal.action !== "interrupt_coding_session" && !a.prompt.trim())
+        throw Error("请填写任务内容。");
+    }
+    try {
+      const decision =
+        a.kind === "approve"
+          ? {
+              decision: "approve",
+              runtimeMode: a.runtimeMode,
+              ...(proposal.action === "interrupt_coding_session" ? {} : { prompt: a.prompt }),
+            }
+          : { decision: "reject" };
+      const result = dispatchProposalRespondResultSchema.parse(
+        await hub.request(
+          "dispatch.proposal.respond",
+          { proposalId: a.proposalId, ...decision },
+          randomUUID(),
+        ),
+      );
+      if (
+        result.epochId !== hub.epochId ||
+        result.proposal.proposalId !== a.proposalId ||
+        result.proposal.status !== (a.kind === "approve" ? "approved" : "rejected")
+      )
+        throw Error();
+      if (this.hub === hub)
+        this.update({
+          notice:
+            a.kind === "reject"
+              ? "已拒绝派发请求。"
+              : result.dispatched
+                ? "已批准并派发。"
+                : "已批准，请核对执行结果。",
+        });
+    } catch {
+      if (this.hub === hub) this.update({ notice: "请核对派发结果，其他设备可能已经处理。" });
+      throw Error("未收到有效回执，请核对派发结果。");
+    }
+  }
+}

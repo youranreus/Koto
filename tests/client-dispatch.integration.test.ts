@@ -1,0 +1,294 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+import { HubDaemon } from "../apps/hub/src/daemon.ts";
+import { MachineDaemon } from "../apps/machine/src/daemon.ts";
+import type { HarnessAdapter } from "../apps/machine/src/harness/adapter.ts";
+import { createDefaultCodexCapabilities } from "../apps/machine/src/harness/codex-adapter.ts";
+import { enrollMachineWithHub } from "../apps/machine/src/hub-credentials.ts";
+import {
+  DispatchClient,
+  parseDispatchAction,
+} from "../packages/client-core/src/dispatch-client.ts";
+import { connectHub, connectLoopback, enrollHub } from "../packages/client-core/src/index.ts";
+import { projectRegisterResultSchema } from "../packages/protocol/src/index.ts";
+
+const cleanup: (() => unknown)[] = [];
+afterEach(async () => {
+  for (const stop of cleanup.splice(0).reverse()) await stop();
+});
+async function setup() {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "dispatch-client-")));
+  cleanup.push(() => rmSync(dir, { force: true, recursive: true }));
+  const server = new HubDaemon({ dataDir: join(dir, "hub"), host: "127.0.0.1", port: 0 });
+  await server.start();
+  cleanup.push(() => server.shutdown({ drainTimeoutMs: 1000 }));
+  const prompts: string[] = [];
+  async function attach(name: string) {
+    const baseDir = join(dir, name);
+    const { machineId } = await enrollMachineWithHub({
+      baseDir,
+      enrollUri: server.issueLocalEnrollCode({ role: "machine" }).enrollUri,
+      deviceName: name,
+    });
+    writeFileSync(
+      join(baseDir, "userdata", "config.json"),
+      JSON.stringify({
+        name,
+        localCeiling: "approve-required",
+        maxRuntimeMode: "full-access",
+        mindMaxRuntimeMode: "auto-accept-edits",
+        loopbackPort: 0,
+      }),
+    );
+    const adapter: HarnessAdapter = {
+      harnessId: "codex",
+      getDefaultCapabilities: createDefaultCodexCapabilities,
+      async createSession() {
+        return {
+          harnessId: "codex",
+          harnessSessionId: crypto.randomUUID(),
+          capabilities: createDefaultCodexCapabilities(),
+        };
+      },
+      async resumeSession() {
+        throw Error("unexpected resume");
+      },
+      async prompt({ prompt }) {
+        prompts.push(prompt);
+        return { stopReason: "end_turn" };
+      },
+      async cancel() {},
+      async unloadSession() {},
+      isSessionLoaded() {
+        return true;
+      },
+      async dispose() {},
+    };
+    const machine = new MachineDaemon({
+      baseDir,
+      port: 0,
+      autoProbeHarnessesOnStart: false,
+      shellCapturer: async () => ({}),
+      harnessAdapters: new Map([["codex", adapter]]),
+    });
+    const discovery = await machine.start();
+    cleanup.push(() => machine.shutdown({ drainTimeoutMs: 1000 }));
+    await machine.waitForHubSynced(5000);
+    const local = await connectLoopback(discovery);
+    cleanup.push(() => local.close());
+    const project = join(dir, `${name}-repo`);
+    mkdirSync(project);
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: project, stdio: "ignore" });
+    git("init", "-b", "main");
+    git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@invalid.test",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "first",
+    );
+    await local.request(
+      "machine.policy.update",
+      { authorizationLevel: "approve-required", mindMaxRuntimeMode: "auto-accept-edits" },
+      crypto.randomUUID(),
+    );
+    const {
+      project: { projectId },
+    } = projectRegisterResultSchema.parse(
+      await local.request("project.register", { rootPath: project }, crypto.randomUUID()),
+    );
+    await expect.poll(() => server.getStore().getProject(projectId)).toBeDefined();
+    return { machineId, projectId, machine, project, local };
+  }
+  const options = { allowInsecureLoopback: true };
+  async function open() {
+    const auth = await enrollHub(
+      server.issueLocalEnrollCode({ role: "client" }).enrollUri,
+      "test",
+      options,
+    );
+    const hub = await connectHub(auth, options);
+    cleanup.push(() => hub.close());
+    const client = new DispatchClient();
+    cleanup.push(() => client.disconnect());
+    if (!hub.services) throw Error("no services");
+    await client.connect(hub.services);
+    return { client, services: hub.services };
+  }
+  async function propose(projectId: string) {
+    const info = server.getInternalLoopbackInfo();
+    if (!info) throw Error("no test server");
+    const reply = await fetch(info.mcpUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${info.authToken}` },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "create_coding_session",
+          arguments: {
+            projectId,
+            harnessId: "codex",
+            prompt: "first",
+            sourceMindSessionId: "assistant",
+          },
+        },
+      }),
+    });
+    const data = (await reply.json()) as { result: { structuredContent: { proposalId: string } } };
+    expect(data.result.structuredContent).toHaveProperty("proposalId");
+    return data.result.structuredContent.proposalId;
+  }
+  return { attach, open, propose, prompts };
+}
+it("requires a scoped IPC action and refuses additional or ambiguous fields", () => {
+  expect(() =>
+    parseDispatchAction({ kind: "panic", scope: "global", machineId: "m", confirmed: true }),
+  ).toThrow();
+  expect(() =>
+    parseDispatchAction({
+      kind: "respond",
+      decision: "reject",
+      proposalId: "a",
+      prompt: "x",
+      token: "bad",
+    }),
+  ).toThrow();
+});
+it("arbitrates competing decisions at Hub and only runs the winning edited prompt", async () => {
+  const { open, attach, propose, prompts } = await setup();
+  const { projectId } = await attach("one");
+  const [{ client: a }, { client: b }] = await Promise.all([open(), open()]);
+  const proposalId = await propose(projectId);
+  for (const client of [a, b])
+    await expect.poll(() => client.snapshot().proposals[0]?.proposalId).toBe(proposalId);
+  const decide = (client: DispatchClient, prompt: string) =>
+    client.run({
+      kind: "approve",
+      token: client.snapshot().token,
+      proposalId,
+      prompt,
+      runtimeMode: "approval-required",
+    });
+  const results = await Promise.allSettled([decide(a, "edit-A"), decide(b, "edit-B")]);
+  expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+  await expect
+    .poll(() => prompts)
+    .toEqual([results[0]?.status === "fulfilled" ? "edit-A" : "edit-B"]);
+  for (const client of [a, b])
+    await expect.poll(() => client.snapshot().proposals[0]?.status).toBe("approved");
+}, 15000);
+it("keeps offline rejection available, verifies late receipts without replay and rejects stale clients", async () => {
+  const { attach, open, propose } = await setup();
+  const a = await attach("one");
+  const { client, services } = await open();
+  const token = client.snapshot().token;
+  const proposalId = await propose(a.projectId);
+  await a.machine.shutdown({ drainTimeoutMs: 1000 });
+  await expect.poll(() => client.snapshot().machines[0]?.online).toBe(false);
+  await expect(
+    client.run({
+      kind: "approve",
+      token,
+      proposalId,
+      prompt: "approve",
+      runtimeMode: "approval-required",
+    }),
+  ).rejects.toThrow();
+  const request = services.request.bind(services);
+  const spy = vi.spyOn(services, "request").mockImplementation(async (method, params, id) => {
+    const value = await request(method, params, id);
+    if (method === "dispatch.proposal.respond") throw Error("lost");
+    return value;
+  });
+  await expect(client.run({ kind: "reject", token, proposalId })).rejects.toThrow();
+  expect(client.snapshot().proposals[0]?.status).toBe("rejected");
+  await client.connect(services);
+  await expect(client.run({ kind: "reject", token, proposalId })).rejects.toThrow();
+  expect(spy.mock.calls.filter(([m]) => m === "dispatch.proposal.respond")).toHaveLength(1);
+}, 15000);
+it("only stops the selected machine or explicitly all machines and checks each release", async () => {
+  const { attach, open } = await setup();
+  const one = await attach("one");
+  await attach("two");
+  const { client } = await open();
+  const token = client.snapshot().token;
+  for (const target of [
+    { scope: "machine" as const, machineId: one.machineId },
+    { scope: "global" as const },
+  ]) {
+    await client.run({ kind: "panic", token, target, lock: true, confirmed: true });
+    expect(client.snapshot().globalLocked).toBe(target.scope === "global");
+    expect(client.snapshot().machines.filter((m) => m.locked)).toHaveLength(
+      target.scope === "global" ? 2 : 1,
+    );
+    await client.run({ kind: "panic", token, target, lock: false, confirmed: true });
+    await expect.poll(() => client.snapshot().machines.filter((m) => m.locked)).toHaveLength(0);
+    expect(client.snapshot().globalLocked).toBe(false);
+  }
+}, 15000);
+it("previews unsaved files, checks the exact trusted target, and opens one linked child", async () => {
+  const { attach, open } = await setup();
+  const one = await attach("first");
+  const two = await attach("second");
+  const { client, services } = await open();
+  const token = client.snapshot().token;
+  const created = (await one.local.request(
+    "session.create",
+    {
+      projectId: one.projectId,
+      harnessId: "codex",
+      title: "Source",
+      prompt: "retain the earlier discussion",
+    },
+    crypto.randomUUID(),
+  )) as { session: { sessionId: string } };
+  const sessionId = created.session.sessionId;
+  writeFileSync(join(one.project, "uncommitted.txt"), "change");
+  const source = { machineId: one.machineId, sessionId };
+  await expect
+    .poll(async () =>
+      (
+        (await services.request("hub.session.transcript", source)) as {
+          entries: { event: string }[];
+        }
+      ).entries.map((e) => e.event),
+    )
+    .toContain("session.turn.completed");
+  await vi.waitFor(() => client.run({ kind: "preview", token, ...source }));
+  const preview = client.snapshot().preview;
+  if (!preview) throw Error("no preview");
+  expect(preview.hasUncommittedChanges).toBe(true);
+  const handoff = {
+    kind: "handoff" as const,
+    token,
+    previewId: preview.previewId,
+    targetMachineId: two.machineId,
+    targetProjectId: two.projectId,
+    targetHarnessId: "codex" as const,
+    confirmed: true as const,
+  };
+  await expect(client.run({ ...handoff, targetProjectId: one.projectId })).rejects.toThrow();
+  expect(client.snapshot().preview?.sessionId).toBe(sessionId);
+  await client.run(handoff);
+  const child = client.snapshot().links.find((item) => item.parent.sessionId === sessionId)?.child;
+  expect(child).toMatchObject({ machineId: two.machineId, projectId: two.projectId });
+  await expect(client.run(handoff)).rejects.toThrow();
+  await client.run({ kind: "preview", token, ...source });
+  await two.machine.shutdown({ drainTimeoutMs: 1000 });
+  await expect
+    .poll(() => client.snapshot().machines.find((m) => m.machineId === two.machineId)?.online)
+    .toBe(false);
+  await expect(
+    client.run({ ...handoff, previewId: client.snapshot().preview?.previewId ?? "" }),
+  ).rejects.toThrow();
+  expect(client.snapshot().preview?.sessionId).toBe(sessionId);
+  expect(client.snapshot().links).toHaveLength(1);
+}, 15000);
