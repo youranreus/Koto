@@ -9,6 +9,7 @@ struct KotoDiffSidebarView: View {
     @Environment(\.workbenchOverlay) private var overlay
     @State private var fold = DiffFoldCommand(collapsed: false)
     @State private var rangeOpen = false
+    @State private var branchOpen = false
     @State private var moreOpen = false
     @State private var hovered: String?
 
@@ -89,7 +90,6 @@ struct KotoDiffSidebarView: View {
     }
 
     private var rangeItems: [KotoCascadeMenuItem] {
-        let summary = model.activeDiffSummary
         let workspace = model.workspaceDiffSummary
         func scope(_ title: String, _ value: KotoGitFileScope, _ count: Int?) -> KotoCascadeMenuItem {
             .init(title, icon: .diff, detail: count.map(String.init),
@@ -98,18 +98,22 @@ struct KotoDiffSidebarView: View {
                 model.setDiffScope(value)
             }
         }
-        let branches = summary?.branchRefs?.map { ref in
-            KotoCascadeMenuItem(branchName(ref), icon: .gitBranch, mark: .radio(ref == summary?.baseRef)) {
-                model.compareBranches(true, baseRef: ref)
-            }
-        }
         return [
             scope("全部未提交", .all, workspace?.files.count),
             scope("未暂存", .unstaged, workspace?.unstagedCount),
             scope("已暂存", .staged, workspace?.stagedCount),
             .init("分支比较", icon: .gitBranch, detail: "只读", mark: .radio(model.comparingBranches),
-                  children: branches) { model.compareBranches(true) },
+                  children: model.activeDiffSummary?.branchRefs == nil ? nil : branchItems) { model.compareBranches(true) },
         ]
+    }
+
+    private var branchItems: [KotoCascadeMenuItem] {
+        let summary = model.activeDiffSummary
+        return (summary?.branchRefs ?? []).map { ref in
+            KotoCascadeMenuItem(branchName(ref), icon: .gitBranch, mark: .radio(ref == summary?.baseRef)) {
+                model.compareBranches(true, baseRef: ref)
+            }
+        }
     }
 
     private var tools: [KotoCascadeMenuItem] {
@@ -137,11 +141,11 @@ struct KotoDiffSidebarView: View {
                 HStack(spacing: 4) {
                     KotoIcon(.diff, size: 16)
                     Text(rangeTitle).fixedSize()
-                    if let base = model.activeDiffSummary?.baseRef {
+                    if width < 480, let base = model.activeDiffSummary?.baseRef {
                         Text(verbatim: branchName(base)).truncationMode(.middle)
                     } else if width >= 480, let summary = model.activeDiffSummary, model.diffScope == .all {
-                        Text("+\(summary.totalAdditions)").foregroundStyle(KotoDesignTokens.Colors.statusOnline)
-                        Text("−\(summary.totalDeletions)").foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                        Text("+\(summary.totalAdditions)").foregroundStyle(KotoDesignTokens.Colors.statusOnlineText)
+                        Text("−\(summary.totalDeletions)").foregroundStyle(KotoDesignTokens.Colors.statusDangerText)
                     }
                     KotoIcon(.chevronDown, size: 12)
                 }
@@ -149,6 +153,18 @@ struct KotoDiffSidebarView: View {
             }
             .buttonStyle(.plain).kotoPointerCursor()
             .kotoCascadeMenu(isPresented: $rangeOpen) { rangeItems }
+            if width >= 480, let summary = model.activeDiffSummary, summary.branchRefs?.isEmpty == false {
+                Button { branchOpen.toggle() } label: {
+                    HStack(spacing: 4) {
+                        KotoIcon(.gitBranch, size: 14)
+                        Text(verbatim: branchName(summary.baseRef ?? summary.branch ?? "HEAD"))
+                            .truncationMode(.middle)
+                        KotoIcon(.chevronDown, size: 12)
+                    }.frame(maxWidth: 148, alignment: .leading).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).kotoPointerCursor().help("选择比较基线")
+                .kotoCascadeMenu(isPresented: $branchOpen) { branchItems }
+            }
             Spacer(minLength: 0)
             if let progress = model.reviewProgress {
                 Text("\(progress.reviewed.count)/\(progress.files.count)").fixedSize()
@@ -268,9 +284,9 @@ struct KotoDiffSidebarView: View {
                                 Spacer(minLength: 4)
                                 HStack(spacing: 4) {
                                     Text("+\(file.additions)")
-                                        .foregroundStyle(KotoDesignTokens.Colors.statusOnline)
+                                        .foregroundStyle(KotoDesignTokens.Colors.statusOnlineText)
                                     Text("-\(file.deletions)")
-                                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                                        .foregroundStyle(KotoDesignTokens.Colors.statusDangerText)
                                 }
                                 .font(KotoDesignTokens.Typography.monoCaption)
                             }
@@ -297,8 +313,8 @@ struct KotoDiffSidebarView: View {
 
     private func compactFileStatusBadge(for status: KotoDiffFileStatus) -> some View {
         let (letter, color): (String, Color) = switch status {
-        case .added: ("A", KotoDesignTokens.Colors.statusOnline)
-        case .deleted: ("D", KotoDesignTokens.Colors.statusDanger)
+        case .added: ("A", KotoDesignTokens.Colors.statusOnlineText)
+        case .deleted: ("D", KotoDesignTokens.Colors.statusDangerText)
         case .renamed: ("R", KotoDesignTokens.accentColor)
         case .modified, .unknown: ("M", KotoDesignTokens.Colors.statusAttention)
         }
@@ -311,10 +327,10 @@ struct KotoDiffSidebarView: View {
     private func errorBanner(_ message: String) -> some View {
         HStack(spacing: 6) {
             KotoIcon(.triangleAlert, size: KotoDesignTokens.Icon.Size.xs, variant: .fill)
-                .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                .foregroundStyle(KotoDesignTokens.Colors.statusDangerText)
             Text(message)
                 .font(KotoDesignTokens.Typography.caption)
-                .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                .foregroundStyle(KotoDesignTokens.Colors.statusDangerText)
                 .lineLimit(2)
             Spacer(minLength: 0)
             Button {

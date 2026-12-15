@@ -94,17 +94,18 @@ export class ContinuousReview {
   private quote = document.createElement("div");
   private observer?: IntersectionObserver;
   private restore: { row: Row; y: number } | undefined;
-  private frame = 0;
+  private scrollTimer = 0;
+  private ordered: Row[] = [];
 
   constructor() {
     window.addEventListener(
       "scroll",
       () => {
-        if (this.review && !this.frame)
-          this.frame = requestAnimationFrame(() => {
-            this.frame = 0;
+        if (this.review && !this.scrollTimer)
+          this.scrollTimer = window.setTimeout(() => {
+            this.scrollTimer = 0;
             this.follow();
-          });
+          }, 40);
       },
       { passive: true },
     );
@@ -142,6 +143,7 @@ export class ContinuousReview {
     this.observer?.disconnect();
     for (const row of this.rows.values()) for (const instance of row.instances) instance.cleanUp();
     this.rows.clear();
+    this.ordered = [];
     this.visible.clear();
     this.loading = 0;
     this.restore = undefined;
@@ -173,6 +175,7 @@ export class ContinuousReview {
       body.textContent = "正在读取变更…";
       const row: Row = { section, header, body, file, instances: [], state: "idle" };
       this.rows.set(file.path, row);
+      this.ordered.push(row);
       this.header(row);
       section.append(header, body);
       root.append(section);
@@ -244,15 +247,15 @@ export class ContinuousReview {
   }
 
   private current() {
-    const sections = document.querySelectorAll<HTMLElement>(".review section");
+    const sections = this.ordered;
     let low = 0,
       high = sections.length;
     while (low + 1 < high) {
       const mid = (low + high) >> 1;
-      if ((sections[mid]?.getBoundingClientRect().top ?? 0) <= 1) low = mid;
+      if ((sections[mid]?.section.getBoundingClientRect().top ?? 0) <= 1) low = mid;
       else high = mid;
     }
-    return this.rows.get(sections[low]?.dataset.path ?? "");
+    return sections[low];
   }
   private follow() {
     const row = this.current();
@@ -266,7 +269,10 @@ export class ContinuousReview {
     const row = this.current();
     const y = row?.section.getBoundingClientRect().top ?? 0;
     change();
-    if (row) window.scrollBy(0, row.section.getBoundingClientRect().top - y);
+    if (row) {
+      const offset = Math.min(-y, row.section.offsetHeight - 1);
+      window.scrollBy(0, row.section.getBoundingClientRect().top + offset);
+    }
   }
 
   jump(path: string, y = 0) {

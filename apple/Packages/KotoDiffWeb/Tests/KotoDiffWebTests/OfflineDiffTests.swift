@@ -64,8 +64,10 @@ import WebKit
         if (!review) return "missing review";
         const files = Array.from({ length: 100 }, (_,i) => ({path: i+".ts", version:"v"+i, additions:1, deletions:1}));
         const loaded = [];
+        let current;
         window.addEventListener("koto:diff:message", ({detail}) => {
             if (detail.type === "load") loaded.push(detail.payload.path);
+            if (detail.type === "position") current=detail.payload.path;
         });
         const options = {id:"now", files, theme:"dark", viewMode:"unified"};
         review.show(options);
@@ -87,6 +89,13 @@ import WebKit
         await wait();
         const code = document.querySelector("diffs-container")?.shadowRoot?.textContent;
         if (!code?.includes("hidden0")) return "missing context";
+        const headers=document.querySelectorAll("header");
+        window.scrollBy(0,40);
+        await wait();
+        if(current !== "98.ts" || Math.abs(headers[98].getBoundingClientRect().top)>1) return "lost anchor "+current;
+        headers[99].parentNode.scrollIntoView();
+        await wait();
+        if(current !== "99.ts" || Math.abs(headers[99].getBoundingClientRect().top)>1) return "did not follow "+[current,headers[99].getBoundingClientRect().top,window.scrollY,window.innerHeight,document.visibilityState];
         review.fold(true);
         if (document.querySelector("diffs-container")?.getClientRects().length) return "still visible";
         return "ok";

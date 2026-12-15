@@ -324,7 +324,7 @@ export class GitDiffManager {
         killed?: boolean;
       };
       const exitCode = typeof err.code === "number" ? err.code : 1;
-      if (options?.allowExitCodes?.includes(exitCode)) {
+      if (typeof err.code === "number" && options?.allowExitCodes?.includes(exitCode)) {
         return {
           stdout: err.stdout ?? "",
           stderr: err.stderr ?? "",
@@ -411,14 +411,7 @@ export class GitDiffManager {
     };
   }
 
-  // Resolve both ends once. A branch moving while we read files must not produce
-  // a summary assembled from multiple commits. Never evaluate a user revision.
-  private async compareBranches(
-    sessionId: string,
-    root: string,
-    current: string | undefined,
-    requested?: string,
-  ) {
+  private async branchTips(root: string) {
     const refs = await this.runGit(root, [
       "for-each-ref",
       "--format=%(refname)%09%(objectname)%09%(symref)",
@@ -434,6 +427,18 @@ export class GitDiffManager {
       else if (name.endsWith("/HEAD") && (!primary || name === "refs/remotes/origin/HEAD"))
         primary = target;
     }
+    return { commits, primary };
+  }
+
+  // Resolve both ends once. A branch moving while we read files must not produce
+  // a summary assembled from multiple commits. Never evaluate a user revision.
+  private async compareBranches(
+    sessionId: string,
+    root: string,
+    current: string | undefined,
+    requested?: string,
+  ) {
+    const { commits, primary } = await this.branchTips(root);
     const session = this.store.getSession(sessionId);
     const registered = session && this.store.getProject(session.projectId)?.defaultBranch;
     const configured = await this.runGit(root, ["config", "--get", "init.defaultBranch"], {
@@ -518,7 +523,6 @@ export class GitDiffManager {
           "--no-textconv",
           "--no-color",
           ...options,
-
           ...revisions,
           "--",
           entry.path,
@@ -667,52 +671,65 @@ export class GitDiffManager {
     let stagedCount = 0;
     let unstagedCount = 0;
 
+    let incomplete = false;
     for (const entry of entries) {
-      const computed = await this.computeFilePatch(
-        repo.repoRoot,
-        repo.hasHead,
-        entry,
-        "all",
-        comparison?.revisions,
-      );
+      // One unreadable path must not suppress the rest of the review. An
+      // unavailable version can never match the SHA-256 of a real patch.
+      const read = async (scope: GitFileScope): Promise<ComputedPatch | undefined> => {
+        try {
+          return await this.computeFilePatch(
+            repo.repoRoot,
+            repo.hasHead,
+            entry,
+            scope,
+            comparison?.revisions,
+          );
+        } catch (error) {
+          if (!(error instanceof KotoTransportError)) throw error;
+          return undefined;
+        }
+      };
+      const computed = await read("all");
       if (entry.staged) {
         stagedCount += 1;
       }
       if (entry.unstaged) {
         unstagedCount += 1;
       }
-      totalAdditions += computed.additions;
-      totalDeletions += computed.deletions;
+      totalAdditions += computed?.additions ?? 0;
+      totalDeletions += computed?.deletions ?? 0;
 
       // For partially staged files the combined patch alone cannot identify
       // either side of the index. Avoid extra Git calls for ordinary files.
       const partial = entry.staged && entry.unstaged;
-      const staged = partial
-        ? await this.computeFilePatch(repo.repoRoot, repo.hasHead, entry, "staged")
-        : computed;
-      const unstaged = partial
-        ? await this.computeFilePatch(repo.repoRoot, repo.hasHead, entry, "unstaged")
-        : computed;
-      if (entry.staged) stagedParts.push(formatEntryHashPart(entry, staged.diffHash));
-      if (entry.unstaged) unstagedParts.push(formatEntryHashPart(entry, unstaged.diffHash));
+      const staged = partial ? await read("staged") : computed;
+      const unstaged = partial ? await read("unstaged") : computed;
+      if (entry.staged)
+        stagedParts.push(formatEntryHashPart(entry, staged?.diffHash ?? "unavailable"));
+      if (entry.unstaged)
+        unstagedParts.push(formatEntryHashPart(entry, unstaged?.diffHash ?? "unavailable"));
       const fileSummary: GitDiffFileSummary = {
-        ...(entry.staged ? { stagedHash: staged.diffHash } : {}),
-        ...(entry.unstaged ? { unstagedHash: unstaged.diffHash } : {}),
+        ...(entry.staged ? { stagedHash: staged?.diffHash ?? "unavailable" } : {}),
+        ...(entry.unstaged ? { unstagedHash: unstaged?.diffHash ?? "unavailable" } : {}),
         path: entry.path,
         ...(entry.previousPath !== undefined ? { previousPath: entry.previousPath } : {}),
         status: entry.status,
         staged: entry.staged,
         unstaged: entry.unstaged,
         untracked: entry.untracked,
-        ...(computed.isBinary ? { binary: true } : {}),
-        additions: computed.additions,
-        deletions: computed.deletions,
-        diffHash: computed.diffHash,
+        ...(computed?.isBinary ? { binary: true } : {}),
+        additions: computed?.additions ?? 0,
+        deletions: computed?.deletions ?? 0,
+        diffHash: computed?.diffHash ?? "unavailable",
       };
       files.push(fileSummary);
 
-      allPatches.append(computed);
-      hashParts.push(formatEntryHashPart(entry, computed.diffHash));
+      hashParts.push(formatEntryHashPart(entry, fileSummary.diffHash));
+      if (!computed) {
+        incomplete = true;
+        continue;
+      }
+      if (!incomplete) allPatches.append(computed);
 
       // Pre-populate per-file patch cache for immediate diffHash hits
       this.setCachedPatch({
@@ -742,7 +759,7 @@ export class GitDiffManager {
       scope: "all",
       patch: combinedPatch,
       isBinary: files.some((f) => f.binary === true),
-      truncated: combinedTruncated,
+      truncated: incomplete || combinedTruncated,
       byteLength: combinedByteLength,
       generatedAt,
     });
@@ -752,7 +769,10 @@ export class GitDiffManager {
       cwd: repo.repoRoot,
       ...(repo.branch !== undefined ? { branch: repo.branch } : {}),
       isGitRepository: true,
-      ...(comparison ? { baseRef: comparison.baseRef, branchRefs: comparison.branchRefs } : {}),
+      ...(comparison ? { baseRef: comparison.baseRef } : {}),
+      branchRefs: comparison?.branchRefs ?? [
+        ...(await this.branchTips(repo.repoRoot)).commits.keys(),
+      ],
       diffHash: summaryDiffHash,
       ...(stagedCount ? { stagedHash: sha256Hex(stagedParts.join("\n")) } : {}),
       ...(unstagedCount ? { unstagedHash: sha256Hex(unstagedParts.join("\n")) } : {}),

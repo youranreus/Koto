@@ -155,6 +155,32 @@ describe("koto-machine git diff & file-level actions integration", () => {
     return session.sessionId;
   }
 
+  it("keeps other files readable when one tracked patch exceeds Git's output limit", async () => {
+    const root = mkdtempSync(join(tmpdir(), "koto-isolated-diff-"));
+    tempDirs.push(root);
+    const repo = createTempGitRepo(root);
+    const { mux, close } = await startDaemonAndConnect(join(root, "home"));
+    try {
+      const sessionId = await createReviewSession(mux, repo);
+      writeFileSync(join(repo, "README.md"), "x".repeat(MAX_PATCH_BYTES * 5));
+      writeFileSync(join(repo, "src/index.ts"), "export const visible = true;\n");
+      const summary = sessionDiffSummaryResultSchema.parse(
+        await mux.request("session.diff.summary", { sessionId }),
+      );
+      expect(summary.files.map((f) => f.path)).toEqual(["README.md", "src/index.ts"]);
+      const patch = sessionDiffPatchResultSchema.parse(
+        await mux.request("session.diff.patch", {
+          sessionId,
+          path: "src/index.ts",
+          includeContext: true,
+        }),
+      );
+      expect(patch.patch).toContain("+export const visible");
+    } finally {
+      await close();
+    }
+  });
+
   it("expands omitted context from the selected Git versions, even with a dirty working tree", async () => {
     const root = mkdtempSync(join(tmpdir(), "koto-context-"));
     tempDirs.push(root);
@@ -175,6 +201,11 @@ describe("koto-machine git diff & file-level actions integration", () => {
       save("index", "original");
       runGit(repo, ["add", path]);
       save("index", "dirty");
+      const workspace = sessionDiffSummaryResultSchema.parse(
+        await mux.request("session.diff.summary", { sessionId }),
+      );
+      expect(workspace.branchRefs).toContain("refs/heads/main");
+      expect(workspace.branchRefs).toContain("refs/heads/topic");
       for (const [scope, baseRef, expected] of [
         ["all", "refs/heads/main", "-base"],
         ["staged", undefined, "-branch"],
