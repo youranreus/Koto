@@ -67,7 +67,15 @@ export function runtimeScenario(
       sessionId = input.sessionId;
       prompts.push(input.prompt);
       assert.ok(callbacks.onPermissionRequest);
-      const common = { harnessSessionId: input.harnessSessionId, title: "Run command: git status" };
+      const common = {
+        harnessSessionId: input.harnessSessionId,
+        title:
+          mode === "text"
+            ? "Input Required"
+            : mode === "decline"
+              ? "Run command: Run shell command"
+              : "Run command: git status",
+      };
       const answer = callbacks.onPermissionRequest(
         mode === "multi"
           ? {

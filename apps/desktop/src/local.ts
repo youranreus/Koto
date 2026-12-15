@@ -40,11 +40,16 @@ function tools(catalog: Catalog) {
 }
 
 function requestTitle(title: string) {
-  if (title === "Input required") return "请补充信息";
+  if (title === "Input required" || title === "Input Required") return "请补充信息";
   if (title.endsWith(": Input required"))
     return title.replace(/: Input required$/, " 需要补充信息");
   if (title === "Apply file changes") return "应用文件更改";
-  if (title === "Run command") return "运行命令";
+  if (
+    title === "Run command" ||
+    title === "Run shell command" ||
+    title === "Run command: Run shell command"
+  )
+    return "运行命令";
   if (title === "Tool Call") return "调用工具";
   return title
     .replace(/^Run command: /, "运行命令：")

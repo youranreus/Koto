@@ -3,10 +3,13 @@ const assert = require("node:assert/strict");
 module.exports = async function runtimeUI({ mode, js, waitFor, click, visible }) {
   const question = mode === "ask" || mode === "text" || mode === "multi";
   const selector = question ? 'section[aria-label="补充提问"]' : 'section[aria-label="权限请求"]';
+  const expectedTitle =
+    mode === "text" ? "请补充信息" : mode === "decline" ? "运行命令" : "运行命令：git status";
   await waitFor(
     "runtime card",
-    `document.querySelector('${selector}')?.textContent.includes("运行命令：git status")`,
+    `document.querySelector('${selector}')?.querySelector("h3")?.textContent`,
   );
+  assert.equal(await js(`document.querySelector('${selector} h3').textContent`), expectedTitle);
   if (question) {
     if (mode === "ask" || mode === "multi") await click("Test only");
     await js(`(()=>{
