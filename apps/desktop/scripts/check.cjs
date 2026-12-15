@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
 const { once } = require("node:events");
-const { app, BrowserWindow, ipcMain } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, Menu } = require("electron");
 
 app.setPath("appData", process.argv[2]);
 app.setPath("sessionData", process.argv[2]);
@@ -74,6 +74,44 @@ async function checkRemoteMode(content) {
   assert.deepEqual(result, ["remote", "unpaired", true, true, 0, true, false]);
 }
 
+async function checkWindowLifecycle(window) {
+  const menu = Menu.getApplicationMenu();
+  assert.equal(menu.getMenuItemById("info").enabled, false);
+  assert.equal(menu.getMenuItemById("refresh").enabled, false);
+  assert.equal(menu.getMenuItemById("terminal").enabled, false);
+  const ask = dialog.showMessageBoxSync;
+  let cancelled = false;
+  try {
+    dialog.showMessageBoxSync = (owner, options) => {
+      assert.equal(owner, window);
+      assert.equal(options.buttons[options.cancelId], "取消");
+      cancelled = true;
+      return options.cancelId;
+    };
+    app.quit();
+    assert.equal(cancelled, true);
+    assert.equal(window.isDestroyed(), false);
+  } finally {
+    dialog.showMessageBoxSync = ask;
+  }
+
+  const closed = once(window, "closed");
+  window.close();
+  await closed;
+  assert.equal(BrowserWindow.getAllWindows().length, 0);
+  const created = once(app, "browser-window-created");
+  app.emit("activate");
+  const [, reopened] = await created;
+  assert.notEqual(reopened.id, window.id);
+  await once(reopened.webContents, "did-finish-load");
+  assert.equal(BrowserWindow.getAllWindows().length, 1);
+  assert.equal(
+    (await reopened.webContents.executeJavaScript('window.koto.local({kind:"read"})')).mode,
+    "remote",
+  );
+  console.log("Menu state, cancelled quit, close and reactivate passed");
+}
+
 app.once("browser-window-created", (_event, window) => {
   if (process.argv.includes("--koto-test-sandbox")) return;
   const content = window.webContents;
@@ -141,6 +179,7 @@ app.once("browser-window-created", (_event, window) => {
         BrowserWindow.getAllWindows().map((w) => w.id),
         [window.id],
       );
+      await checkWindowLifecycle(window);
       console.log("Desktop smoke passed", result);
       clearTimeout(timer);
       app.exit(0);
