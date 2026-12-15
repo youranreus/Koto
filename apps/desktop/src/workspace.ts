@@ -19,6 +19,7 @@ import { LocalDesktop } from "./local.ts";
 import { PreviewStore } from "./preview-store.ts";
 import type { DesktopProfile } from "./profile.ts";
 import { sessionDirectory } from "./session-directory.ts";
+import type { FileIntent } from "./system-external.ts";
 import { parseDesktopLink } from "./system-routing.ts";
 
 interface Operations extends AttachmentServices {
@@ -154,6 +155,7 @@ export class DesktopWorkspace {
   }
   close() {
     this.closed = true;
+    this.displayedFile = undefined;
     this.readController?.abort();
     this.searchController?.abort();
     this.assistant?.close();
@@ -165,6 +167,7 @@ export class DesktopWorkspace {
     this.dual?.disconnect();
   }
   private bind(id?: string) {
+    this.displayedFile = undefined;
     const client = id ? this.dual.select(id) : this.local;
     this.active?.close();
     this.assistant?.invalidate();
@@ -426,6 +429,28 @@ export class DesktopWorkspace {
   readonly previews = new PreviewStore();
   private searchController?: AbortController;
   private readController?: AbortController;
+  private displayedFile: { scope: string; path: string; revision: string } | undefined;
+  async authorizeFile(input: FileIntent) {
+    const displayed = this.displayedFile;
+    if (
+      !displayed ||
+      displayed.path !== input.path ||
+      displayed.scope !== input.scope ||
+      this.closed ||
+      this.remote ||
+      this.key !== input.targetKey ||
+      this.currentView().workbench?.scope !== input.scope
+    )
+      throw new StatusDenied();
+    await this.active.workspaceFiles(input.sessionId).verify(input.path, displayed.revision);
+    if (
+      this.closed ||
+      this.displayedFile !== displayed ||
+      this.key !== input.targetKey ||
+      this.remote
+    )
+      throw new StatusDenied();
+  }
   async files(input: FileRequest): Promise<FileResult> {
     const active = this.active;
     const current = () => {
@@ -438,6 +463,7 @@ export class DesktopWorkspace {
       );
     };
     if (!current()) throw new StatusDenied();
+    if (input.kind === "read") this.displayedFile = undefined;
     try {
       const client = active.workspaceFiles(input.sessionId);
       if (input.kind === "list") {
@@ -461,7 +487,7 @@ export class DesktopWorkspace {
         ...(input.revision ? { revision: input.revision } : {}),
       });
       if (!current() || job.signal.aborted) throw new StatusDenied();
-      return {
+      const result: FileResult = {
         kind: "read",
         document:
           doc.kind !== "text"
@@ -470,6 +496,9 @@ export class DesktopWorkspace {
               ? this.previews.publishText(doc, current)
               : doc,
       };
+      if (!this.remote)
+        this.displayedFile = { scope: input.scope, path: doc.path, revision: doc.revision };
+      return result;
     } catch (error) {
       if (!current() || error instanceof StatusDenied) throw new StatusDenied();
       const issue = error instanceof Error ? error.message : "";

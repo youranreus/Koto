@@ -85,6 +85,11 @@ const tools = macTools(
   directory,
   () => main,
   () => workspace?.currentView(),
+  async (intent) => {
+    if (!workspace || !main?.isFocused() || panels) throw new StatusDenied();
+    await workspace.authorizeFile(intent);
+    if (!main?.isFocused() || panels) throw new StatusDenied();
+  },
 );
 function publish(view: View) {
   const content = main?.webContents;

@@ -1,6 +1,6 @@
 import { realpathSync, statSync } from "node:fs";
 import { BlockList } from "node:net";
-import { isAbsolute, join, relative } from "node:path";
+import { resolve as absolute, isAbsolute, join, relative } from "node:path";
 import { PrivateJsonFile } from "@koto/client-core";
 import { terminalCommands, validBrowser } from "./system-access.ts";
 import type { SystemIntent, SystemResult } from "./system-types.ts";
@@ -17,7 +17,9 @@ type Target = {
   detail: string;
   rows: readonly { text: string }[];
 };
+export type FileIntent = Extract<SystemIntent, { kind: "file" }>;
 interface SystemIO {
+  authorizeFile(intent: FileIntent): Promise<void>;
   target(): Target | undefined;
   browsers(): string[];
   reveal(path: string): void;
@@ -94,13 +96,13 @@ export class ExternalTools {
     }
     return { browsers, browserId: browsers.includes(browserId) ? browserId : "" };
   }
-  private async open(target: string, bundle: string, revalidate: () => boolean) {
+  private async open(target: string, bundle: string, revalidate: () => boolean | Promise<boolean>) {
     if (bundle) {
       try {
         await this.io.open(target, bundle);
         return {};
       } catch {
-        if (!revalidate()) throw Error();
+        if (!(await revalidate())) throw Error();
         await this.io.open(target);
         return { message: "所选应用不可用，已使用系统默认应用。" };
       }
@@ -108,7 +110,7 @@ export class ExternalTools {
     await this.io.open(target);
     return {};
   }
-  private async file(intent: Extract<SystemIntent, { kind: "file" }>) {
+  private async file(intent: FileIntent) {
     const cwd = this.io.target()?.session?.cwd;
     if (!cwd || !isAbsolute(cwd)) throw Error();
     const resolve = () => {
@@ -127,14 +129,30 @@ export class ExternalTools {
       )
         throw Error();
       const root = realpathSync(cwd);
-      const path = realpathSync(join(root, intent.path));
+      const expected =
+        process.platform === "darwin"
+          ? absolute(cwd).replace(/^\/(tmp|var|etc)(?=\/|$)/, "/private/$1")
+          : absolute(cwd);
+      if (root !== expected) throw Error();
+      const candidate = join(root, intent.path);
+      const path = realpathSync(candidate);
+      if (path !== candidate) throw Error();
       const rel = relative(root, path);
       if (rel === ".." || rel.startsWith("../") || isAbsolute(rel)) throw Error();
       return path;
     };
     const path = resolve();
     const file = statSync(path);
-    if (!file.isFile() && !file.isDirectory()) throw Error();
+    if (!file.isFile()) throw Error();
+    const permitted = async () => {
+      await this.io.authorizeFile(intent);
+      if (resolve() !== path) return false;
+      const current = statSync(path);
+      return (
+        current.dev === file.dev && current.ino === file.ino && current.ctimeMs === file.ctimeMs
+      );
+    };
+    if (!(await permitted())) throw Error();
     if (intent.editor === "finder") {
       this.io.reveal(path);
       return {};
@@ -146,7 +164,7 @@ export class ExternalTools {
       zed: "dev.zed.Zed",
       xcode: "com.apple.dt.Xcode",
     }[intent.editor];
-    return this.open(path, bundle, () => resolve() === path);
+    return this.open(path, bundle, permitted);
   }
   async run(intent: SystemIntent): Promise<SystemResult> {
     try {

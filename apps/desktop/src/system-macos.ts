@@ -4,7 +4,7 @@ import { promisify } from "node:util";
 import { clipboard, dialog, shell } from "electron";
 import type { View } from "./access.ts";
 import { installedBrowsers } from "./native.ts";
-import { ExternalTools } from "./system-external.ts";
+import { ExternalTools, type FileIntent } from "./system-external.ts";
 
 const execute = promisify(execFile);
 const options = { timeout: 15000, env: { PATH: "/usr/bin:/bin" } };
@@ -12,9 +12,11 @@ export function macTools(
   directory: string,
   owner: () => Electron.BrowserWindow | undefined,
   target: () => View | undefined,
+  authorizeFile: (intent: FileIntent) => Promise<void>,
 ) {
   return new ExternalTools(directory, {
     target,
+    authorizeFile,
     browsers: installedBrowsers,
     async open(value, bundle) {
       if (bundle) {

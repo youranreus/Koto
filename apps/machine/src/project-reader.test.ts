@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isKotoTransportError } from "@koto/transport";
@@ -19,6 +27,60 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
   afterEach(() => {
     for (const dir of tempDirs.splice(0)) {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a substituted ancestor when a checkout has an identically named file", async () => {
+    const root = makeTempDir("koto-scope-");
+    const store = new MachineStore({ dbPath: join(root, "store.db"), machineId: "m" });
+    try {
+      const cwd = join(root, "managed", "branch");
+      for (const name of ["managed", "other"]) {
+        const dir = join(root, name, "branch");
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "file.ts"), name);
+      }
+      const { project } = store.registerProject({ rootPath: cwd, name: "Branch" });
+      const { session } = store.createSession({
+        projectId: project.projectId,
+        cwd,
+        harnessId: "codex",
+        title: "Code",
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        origin: "user",
+        capabilities: {
+          resumeSession: true,
+          loadSession: true,
+          listSessions: true,
+          cancelTurn: true,
+          steerTurn: false,
+          requestPermission: true,
+          thinkingStream: true,
+          planStream: true,
+          diffStream: true,
+          imageInput: true,
+          embeddedContext: true,
+          rewindCheckpoint: false,
+        },
+      });
+      const manager = new ProjectReadManager({ store, getEnv: () => process.env });
+      const request = {
+        projectId: project.projectId,
+        sessionId: session.sessionId,
+        expectedCwd: cwd,
+        path: "file.ts",
+        offset: 0,
+      };
+      expect(Buffer.from((await manager.readFileChunk(request)).data, "base64").toString()).toBe(
+        "managed",
+      );
+      renameSync(join(root, "managed"), join(root, "old"));
+      symlinkSync(join(root, "other"), join(root, "managed"));
+      await expect(manager.readFileChunk(request)).rejects.toMatchObject({ code: "conflict" });
+      expect(() => manager.listDirectory({ ...request, path: "." })).toThrow();
+    } finally {
+      store.close();
     }
   });
 

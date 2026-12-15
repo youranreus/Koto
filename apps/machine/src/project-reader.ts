@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { constants, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { constants, readdirSync, realpathSync, statSync } from "node:fs";
 import { type FileHandle, open } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -174,10 +174,12 @@ export class ProjectReadManager {
     }
 
     const actualCwd = withSourceFileErrors(() => realpathSync(cwd));
-    if (
-      expectedCwd !== undefined &&
-      (expectedCwd !== cwd || withSourceFileErrors(() => lstatSync(cwd)).isSymbolicLink())
-    ) {
+    // Check every path component, allowing only macOS system aliases.
+    const registered =
+      process.platform === "darwin"
+        ? resolve(cwd).replace(/^\/(tmp|var|etc)(?=\/|$)/, "/private/$1")
+        : resolve(cwd);
+    if (expectedCwd !== undefined && (expectedCwd !== cwd || registered !== actualCwd)) {
       throw new KotoTransportError(createKotoError("conflict", "Workspace changed", false));
     }
     return {

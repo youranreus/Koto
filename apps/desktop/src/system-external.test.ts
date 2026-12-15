@@ -1,4 +1,12 @@
-import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
@@ -22,6 +30,7 @@ function fixture(after: (fn: () => void) => void) {
   };
   const io = {
     target: () => view,
+    authorizeFile: vi.fn(async () => {}),
     open: vi.fn(async (_target: string, _bundle?: string) => {}),
     browsers: vi.fn(() => ["com.browser.test"]),
     reveal: vi.fn(),
@@ -169,4 +178,88 @@ test("local Markdown links with parenthesized paths authorize only the complete 
   expect((await visit("http://localhost:3000/a")).message).toBeTruthy();
   await visit("http://localhost:3000/a(b)");
   expect(io.open.mock.calls).toEqual([["http://localhost:3000/a(b)"]]);
+});
+
+test("Finder and editors cannot follow a redirected session root or its parent", async ({
+  onTestFinished,
+}) => {
+  const { tools, root, view, io } = fixture(onTestFinished);
+  view.remote = false;
+  const file = {
+    kind: "file",
+    targetKey: "k",
+    sessionId: "s",
+    scope: view.workbench.scope,
+    path: "file.ts",
+    editor: "finder",
+  } as const;
+  const parent = join(root, "managed");
+  view.session.cwd = join(parent, "branch");
+  const other = join(root, "other");
+  for (const path of [parent, other]) {
+    mkdirSync(join(path, "branch"), { recursive: true });
+    writeFileSync(join(path, "branch", "file.ts"), path);
+  }
+  await tools.run(file);
+  expect(io.reveal).toHaveBeenCalledWith(join(view.session.cwd, file.path));
+  io.reveal.mockClear();
+  renameSync(parent, join(root, "original"));
+  symlinkSync(other, parent);
+  expect((await tools.run(file)).message).toBeTruthy();
+  expect((await tools.run({ ...file, editor: "vscode" })).message).toBeTruthy();
+  expect(io.open).not.toHaveBeenCalled();
+  expect(io.reveal).not.toHaveBeenCalled();
+});
+test("denied reads and revocation during editor fallback prevent external opens", async ({
+  onTestFinished,
+}) => {
+  const { tools, root, view, io } = fixture(onTestFinished);
+  view.remote = false;
+  const file = {
+    kind: "file",
+    targetKey: "k",
+    sessionId: "s",
+    scope: view.workbench.scope,
+    path: "file.ts",
+    editor: "vscode",
+  } as const;
+  writeFileSync(join(root, file.path), "local");
+  io.authorizeFile.mockRejectedValueOnce(Error("revoked"));
+  expect((await tools.run({ ...file, editor: "finder" })).message).toBeTruthy();
+  expect(io.reveal).not.toHaveBeenCalled();
+  io.open.mockImplementationOnce(async () => {
+    io.authorizeFile.mockRejectedValueOnce(Error("denied"));
+    throw Error("missing editor");
+  });
+  expect((await tools.run(file)).message).toBeTruthy();
+  expect(io.open).toHaveBeenCalledTimes(1);
+});
+
+test("the checked file cannot be swapped while the Machine is answering", async ({
+  onTestFinished,
+}) => {
+  const { tools, view, io } = fixture(onTestFinished);
+  view.remote = false;
+  const root = mkdtempSync("/tmp/koto-checked-");
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  view.session.cwd = root;
+  const file = {
+    kind: "file",
+    targetKey: "k",
+    sessionId: "s",
+    scope: view.workbench.scope,
+    path: "file.ts",
+    editor: "finder",
+  } as const;
+  const path = join(root, file.path);
+  writeFileSync(path, "first");
+  await tools.run(file);
+  expect(io.reveal).toHaveBeenCalledWith(realpathSync(path));
+  io.reveal.mockClear();
+  io.authorizeFile.mockImplementationOnce(async () => {
+    renameSync(path, join(root, "old.ts"));
+    writeFileSync(path, "second");
+  });
+  expect((await tools.run(file)).message).toBeTruthy();
+  expect(io.reveal).not.toHaveBeenCalled();
 });
